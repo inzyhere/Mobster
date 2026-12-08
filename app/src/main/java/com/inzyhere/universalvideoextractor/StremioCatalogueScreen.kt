@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -60,7 +61,8 @@ import kotlinx.coroutines.launch
 internal fun StremioCatalogueScreen(
     onBack: () -> Unit,
     initialType: String = "movie",
-    initialQuery: String = ""
+    initialQuery: String = "",
+    onPlayArchive: (String, String, String) -> Unit
 ) {
     val discovery = remember { StremioCatalogueDiscovery() }
     val scope = rememberCoroutineScope()
@@ -77,6 +79,9 @@ internal fun StremioCatalogueScreen(
     var loadingItems by remember { mutableStateOf(false) }
     var loadingMetadata by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var archiveItems by remember { mutableStateOf(emptyList<InternetArchiveMovieDiscovery.Item>()) }
+    var archiveLoading by remember { mutableStateOf(false) }
+    var archiveError by remember { mutableStateOf<String?>(null) }
 
     BackHandler(enabled = selectedItem != null) {
         selectedItem = null
@@ -343,6 +348,97 @@ internal fun StremioCatalogueScreen(
                             }
                             details.description?.takeIf { it.isNotBlank() }?.let {
                                 Text(it, style = MaterialTheme.typography.bodyMedium)
+                            }
+                            if (details.type == "movie") {
+                                Button(
+                                    onClick = {
+                                        scope.launch {
+                                            archiveLoading = true
+                                            archiveError = null
+                                            archiveItems = emptyList()
+                                            catalogueResult {
+                                                InternetArchiveMovieDiscovery.search(details.name)
+                                            }.onSuccess { archiveItems = it }
+                                                .onFailure {
+                                                    android.util.Log.w("MobsterCatalogue", "Open archive search failed", it)
+                                                    archiveError = "Couldn't search the public archive. Try again."
+                                                }
+                                            archiveLoading = false
+                                        }
+                                    },
+                                    enabled = !archiveLoading,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(if (archiveLoading) "Searching public archive…" else "Find openly licensed archive copies")
+                                }
+                                Text(
+                                    "Only results with an explicit Creative Commons or public-domain rights marker are shown.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (archiveError != null) {
+                                    Text(archiveError.orEmpty(), color = MaterialTheme.colorScheme.error)
+                                    TextButton(onClick = {
+                                        scope.launch {
+                                            archiveLoading = true
+                                            archiveError = null
+                                            catalogueResult { InternetArchiveMovieDiscovery.search(details.name) }
+                                                .onSuccess { archiveItems = it }
+                                                .onFailure { archiveError = "Couldn't search the public archive. Try again." }
+                                            archiveLoading = false
+                                        }
+                                    }) { Text("Try again") }
+                                }
+                                archiveItems.forEach { archiveItem ->
+                                    Row(
+                                        Modifier.fillMaxWidth().clickable {
+                                            onPlayArchive(
+                                                archiveItem.pageUrl,
+                                                archiveItem.title,
+                                                archiveItem.thumbnailUrl
+                                            )
+                                        }.padding(vertical = MobsterSpacing.xs),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        CatalogueArtwork(
+                                            imageUrl = archiveItem.thumbnailUrl,
+                                            title = archiveItem.title,
+                                            modifier = Modifier.size(width = 72.dp, height = 96.dp)
+                                        )
+                                        Spacer(Modifier.width(MobsterSpacing.sm))
+                                        Column(
+                                            Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(archiveItem.title, fontWeight = FontWeight.Medium)
+                                            Text(
+                                                listOf(archiveItem.creator, archiveItem.year)
+                                                    .filter { it.isNotBlank() }.joinToString(" · "),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Text(
+                                                "Open licence · Internet Archive",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                        TextButton(onClick = {
+                                            onPlayArchive(
+                                                archiveItem.pageUrl,
+                                                archiveItem.title,
+                                                archiveItem.thumbnailUrl
+                                            )
+                                        }) { Text("Play") }
+                                    }
+                                }
+                                if (!archiveLoading && archiveItems.isEmpty() && archiveError == null) {
+                                    Text(
+                                        "Search the archive to see matching openly licensed films.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                             if (details.type == "series") {
                                 Text("Episodes", style = MaterialTheme.typography.titleMedium,
