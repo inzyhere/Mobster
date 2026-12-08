@@ -981,6 +981,23 @@ def _commons_plain_text(value, limit=1200):
     return " ".join(text_value.split())[:limit]
 
 
+def _commons_allowed_license(short_name, license_url):
+    """Allow reusable Commons files with an explicit, commercially compatible licence."""
+    short = str(short_name or "").strip().lower()
+    parsed = urlparse(str(license_url or "").strip())
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or host != "creativecommons.org" or parsed.username or parsed.password:
+        return "public domain" in short and not license_url
+    path = parsed.path.lower().rstrip("/") + "/"
+    if path.startswith("/publicdomain/"):
+        return True
+    if path.startswith("/licenses/by/") or path.startswith("/licenses/by-sa/"):
+        return "nc" not in short and "noncommercial" not in short
+    if path.startswith("/publicdomain/zero/"):
+        return True
+    return False
+
+
 def _commons_https_media_url(value):
     value = str(value or "").strip()
     parsed = urlparse(value)
@@ -1139,9 +1156,12 @@ def _fetch_wikimedia_commons_videos(query, per_source, offset=0):
             value = extmetadata.get(key) or {}
             return value.get("value", "") if isinstance(value, dict) else value
         page_url = "https://commons.wikimedia.org/wiki/" + quote(title.replace(" ", "_"), safe="")
+        license_short_name = _commons_plain_text(meta_value("LicenseShortName"), 100)
         license_url = str(meta_value("LicenseUrl") or "").strip()
+        if not _commons_allowed_license(license_short_name, license_url):
+            continue
         license_parts = urlparse(license_url)
-        if license_parts.scheme != "https" or not license_parts.hostname:
+        if license_parts.scheme != "https" or license_parts.hostname != "creativecommons.org":
             license_url = ""
         thumbnail = ""
         thumburls = info.get("thumburls") or []
@@ -1165,7 +1185,7 @@ def _fetch_wikimedia_commons_videos(query, per_source, offset=0):
             "duration": _safe_nonnegative_int(info.get("duration")),
             "upload_date": timestamps.get(title, ""),
             "view_count": 0,
-            "license": _commons_plain_text(meta_value("LicenseShortName"), 100),
+            "license": license_short_name,
             "license_url": license_url,
             "category": "Wikimedia Commons",
             "mime_type": selected_mime,
@@ -1176,6 +1196,12 @@ def _fetch_wikimedia_commons_videos(query, per_source, offset=0):
         if len(rows) >= count:
             break
     return rows
+
+
+def search_wikimedia_commons_catalogue_json(query, limit=8):
+    """Small JSON bridge for the Movies & Series catalogue UI."""
+    rows = _fetch_wikimedia_commons_videos(query, max(1, min(12, int(limit or 8))), 0)
+    return json.dumps(rows, ensure_ascii=False)
 
 
 def search_peertube_catalogue_json(query, limit=8):
