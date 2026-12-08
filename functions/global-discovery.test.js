@@ -874,7 +874,7 @@ test("global discovery persists one canonical record with separate provider sour
       }
     ]
   });
-  const result = await service.search({ query: "public film", limit: 10 });
+  const result = await service.search({ uid: "test-user", query: "public film", limit: 10 });
   assert.equal(result.items.length, 1);
   assert.deepEqual(result.indexing, { status: "stored", indexedCount: 1 });
   const contentWrites = db.writes.filter(write => /^globalDiscoveryContent\\/[^/]+$/.test(write.path));
