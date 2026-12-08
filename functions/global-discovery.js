@@ -356,6 +356,247 @@ function createPeerTubeDiscoveryAdapter({ fetchImpl = globalThis.fetch, timeoutM
   };
 }
 
+
+/**
+ * Wikimedia Commons discovery adapter. Searches file namespace entries,
+ * resolves videoinfo derivatives, and only surfaces explicitly reusable
+ * public-domain / Creative Commons records.
+ */
+function createWikimediaCommonsDiscoveryAdapter({ fetchImpl = globalThis.fetch, timeoutMs = 7_000 } = {}) {
+  function safeCommonsUrl(value) {
+    if (typeof value !== "string" || !value.trim()) return "";
+    try {
+      const url = new URL(value);
+      if (url.protocol !== "https:" ||
+          !["upload.wikimedia.org", "commons.wikimedia.org"].includes(url.hostname.toLowerCase()) ||
+          url.username || url.password || (url.port && url.port !== "443")) return "";
+      return url.toString();
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function allowedLicense(shortName, licenseUrl) {
+    const short = String(shortName || "").trim().toLowerCase();
+    if (!licenseUrl) return short.includes("public domain");
+    try {
+      const url = new URL(licenseUrl);
+      if (url.protocol !== "https:" || url.hostname.toLowerCase() !== "creativecommons.org" ||
+          url.username || url.password || (url.port && url.port !== "443")) return false;
+      const path = url.pathname.toLowerCase().replace(/\/+$/, "") + "/";
+      if (path.startsWith("/publicdomain/") || path.startsWith("/zero/")) return true;
+      if (path.startsWith("/licenses/by/") || path.startsWith("/licenses/by-sa/")) {
+        return !short.includes("non commercial") && !short.includes("noncommercial") &&
+          !/\bnc\b/.test(short);
+      }
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function plainText(value, maxLength) {
+    return String(value || "").replace(/<[^>]*>/g, " ")
+      .replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&")
+      .replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'")
+      .replace(/\s+/g, " ").trim().slice(0, maxLength);
+  }
+
+  function metadataValue(metadata, key) {
+    const value = metadata && metadata[key];
+    return value && typeof value === "object" ? value.value : value;
+  }
+
+  return {
+    providerId: "wikimedia_commons",
+    isConfigured() { return typeof fetchImpl === "function"; },
+    async search(input) {
+      const request = normalizeSearchRequest(input);
+      const offset = request.cursor ? Number(request.cursor) : 0;
+      if (!Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000) {
+        throw discoveryError("invalid_discovery_cursor", "The Wikimedia Commons search cursor is invalid.");
+      }
+      const searchUrl = new URL("https://commons.wikimedia.org/w/api.php");
+      searchUrl.search = new URLSearchParams({
+        action: "query",
+        list: "search",
+        srsearch: request.query,
+        srnamespace: "6",
+        srlimit: String(Math.min(50, Math.max(request.limit * 3, request.limit))),
+        sroffset: String(offset),
+        srprop: "timestamp",
+        format: "json",
+        formatversion: "2"
+      }).toString();
+
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const headers = {
+          Accept: "application/json",
+          "User-Agent": "Mobster/1.0 (public video discovery; https://github.com/inzyhere/UniversalVideoExtractor)"
+        };
+        const searchResponse = await fetchImpl(searchUrl, { method: "GET", headers, signal: controller.signal });
+        if (!searchResponse.ok) {
+          throw discoveryError("provider_search_failed", "Wikimedia Commons search is temporarily unavailable.", 502);
+        }
+        const searchPayload = await searchResponse.json();
+        const searchRows = searchPayload?.query?.search;
+        if (!Array.isArray(searchRows)) {
+          throw discoveryError("invalid_provider_response", "Wikimedia Commons returned an invalid search response.", 502);
+        }
+        const candidates = [];
+        const timestamps = new Map();
+        for (const row of searchRows) {
+          const title = typeof row?.title === "string" ? row.title.trim() : "";
+          if (!title.startsWith("File:") || timestamps.has(title)) continue;
+          timestamps.set(title, typeof row.timestamp === "string" ? row.timestamp : null);
+          candidates.push(title);
+        }
+        if (!candidates.length) {
+          const nextOffset = Number(searchPayload?.continue?.sroffset);
+          return {
+            providerId: "wikimedia_commons",
+            items: [],
+            nextCursor: Number.isSafeInteger(nextOffset) && nextOffset > offset ? String(nextOffset) : null
+          };
+        }
+
+        const infoUrl = new URL("https://commons.wikimedia.org/w/api.php");
+        infoUrl.search = new URLSearchParams({
+          action: "query",
+          prop: "videoinfo",
+          titles: candidates.slice(0, 50).join("|"),
+          viprop: "url|size|mime|mediatype|extmetadata|derivatives|thumburls",
+          viextmetadatalanguage: "en",
+          viextmetadatafilter: "LicenseShortName|LicenseUrl|Artist|ImageDescription|ObjectName",
+          viurlwidth: "640",
+          format: "json",
+          formatversion: "2"
+        }).toString();
+        const infoResponse = await fetchImpl(infoUrl, { method: "GET", headers, signal: controller.signal });
+        if (!infoResponse.ok) {
+          throw discoveryError("provider_search_failed", "Wikimedia Commons video details are temporarily unavailable.", 502);
+        }
+        const infoPayload = await infoResponse.json();
+        let pages = infoPayload?.query?.pages;
+        if (pages && !Array.isArray(pages) && typeof pages === "object") pages = Object.values(pages);
+        if (!Array.isArray(pages)) {
+          throw discoveryError("invalid_provider_response", "Wikimedia Commons returned invalid video details.", 502);
+        }
+
+        const extensionRank = { ".mp4": 0, ".m4v": 0, ".mov": 1, ".webm": 2, ".m3u8": 4, ".mpd": 4 };
+        const items = [];
+        const seen = new Set();
+        for (const page of pages) {
+          if (!page || typeof page !== "object") continue;
+          const title = typeof page.title === "string" ? page.title : "";
+          const info = Array.isArray(page.videoinfo) ? page.videoinfo[0] : null;
+          if (!info || typeof info !== "object") continue;
+          const mime = String(info.mime || "").toLowerCase();
+          const mediaType = String(info.mediatype || "").toUpperCase();
+          if (!mime.startsWith("video/") && mediaType !== "VIDEO") continue;
+
+          const derivatives = Array.isArray(info.derivatives) ? info.derivatives : [];
+          const mediaCandidates = [];
+          for (const derivative of derivatives) {
+            if (!derivative || typeof derivative !== "object") continue;
+            const mediaUrl = safeCommonsUrl(derivative.src);
+            if (!mediaUrl) continue;
+            const derivativeType = String(derivative.type || "").toLowerCase();
+            const extension = new URL(mediaUrl).pathname.toLowerCase().match(/\.[a-z0-9]+$/)?.[0] || "";
+            if (extensionRank[extension] === undefined ||
+                !(derivativeType.startsWith("video/") ||
+                  ["application/dash+xml", "application/vnd.apple.mpegurl", "application/x-mpegurl"].includes(derivativeType))) continue;
+            const height = Number(derivative.height) || 0;
+            const bandwidth = Number(derivative.bandwidth) || 0;
+            const codecText = (derivativeType + " " + String(derivative.transcodekey || "")).toLowerCase();
+            const codecRank = /avc|h264/.test(codecText) ? 0 : /mpeg4|mp4v/.test(codecText) ? 1 :
+              /vp9|vp8/.test(codecText) ? 3 : 2;
+            mediaCandidates.push({
+              url: mediaUrl, type: derivativeType,
+              height, width: Number(derivative.width) || 0, bandwidth,
+              rank: [extension === ".m3u8" || extension === ".mpd" ? 1 : 0,
+                height > 1080 ? 1 : 0, codecRank, -height, -bandwidth]
+            });
+          }
+          const originalUrl = safeCommonsUrl(info.url);
+          if (originalUrl && mime.startsWith("video/")) {
+            const extension = new URL(originalUrl).pathname.toLowerCase().match(/\.[a-z0-9]+$/)?.[0] || "";
+            if (extensionRank[extension] !== undefined) {
+              mediaCandidates.push({ url: originalUrl, type: mime, height: 0, width: 0, bandwidth: 0,
+                rank: [0, 0, 2, 0, 0] });
+            }
+          }
+          mediaCandidates.sort((a, b) => {
+            for (let index = 0; index < a.rank.length; index += 1) {
+              if (a.rank[index] !== b.rank[index]) return a.rank[index] - b.rank[index];
+            }
+            return a.url.localeCompare(b.url);
+          });
+          const selected = mediaCandidates[0];
+          if (!selected) continue;
+
+          const metadata = info.extmetadata && typeof info.extmetadata === "object" ? info.extmetadata : {};
+          const license = plainText(metadataValue(metadata, "LicenseShortName"), 100);
+          const rawLicenseUrl = String(metadataValue(metadata, "LicenseUrl") || "").trim();
+          if (!allowedLicense(license, rawLicenseUrl)) continue;
+          let licenseUrl = "";
+          try {
+            const parsedLicense = new URL(rawLicenseUrl);
+            if (parsedLicense.protocol === "https:" &&
+                parsedLicense.hostname.toLowerCase() === "creativecommons.org" &&
+                !parsedLicense.username && !parsedLicense.password &&
+                (!parsedLicense.port || parsedLicense.port === "443")) licenseUrl = parsedLicense.toString();
+          } catch (_) {}
+          const pageId = String(page.pageid || title).slice(0, 200);
+          if (seen.has(pageId)) continue;
+          seen.add(pageId);
+          const sourceUrl = "https://commons.wikimedia.org/wiki/" + encodeURIComponent(title.replace(/ /g, "_"));
+          const thumburls = Array.isArray(info.thumburls) ? info.thumburls : [];
+          const thumbnailUrl = thumburls.map(item => safeCommonsUrl(item?.thumburl || item?.url))
+            .find(Boolean) || "";
+          items.push({
+            contentId: "wikimedia_commons:" + createHash("sha256").update(pageId).digest("hex"),
+            providerId: "wikimedia_commons",
+            providerContentId: pageId,
+            canonicalUrl: selected.url,
+            sourceUrl,
+            title: plainText(metadataValue(metadata, "ObjectName"), 240) || title.replace(/^File:/, "").slice(0, 240),
+            description: plainText(metadataValue(metadata, "ImageDescription"), 1_000),
+            creatorName: plainText(metadataValue(metadata, "Artist"), 160),
+            creatorId: "",
+            thumbnailUrl,
+            publishedAt: timestamps.get(title) || null,
+            contentType: "video",
+            liveState: "none",
+            availabilityState: "unknown",
+            durationSeconds: Number.isFinite(Number(info.duration)) && Number(info.duration) >= 0
+              ? Math.floor(Number(info.duration)) : null,
+            license,
+            licenseUrl,
+            mimeType: selected.type,
+            width: selected.width,
+            height: selected.height
+          });
+          if (items.length >= request.limit) break;
+        }
+        const nextOffset = Number(searchPayload?.continue?.sroffset);
+        return {
+          providerId: "wikimedia_commons",
+          items,
+          nextCursor: Number.isSafeInteger(nextOffset) && nextOffset > offset ? String(nextOffset) : null
+        };
+      } catch (error) {
+        if (error && error.code) throw error;
+        throw discoveryError("provider_search_failed", "Wikimedia Commons search could not reach the public catalogue.", 502);
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+  };
+}
+
 const GLOBAL_DAILY_SEARCH_BUDGET = 70;
 const USER_DAILY_SEARCH_LIMIT = 20;
 const USER_MINUTE_SEARCH_LIMIT = 5;
