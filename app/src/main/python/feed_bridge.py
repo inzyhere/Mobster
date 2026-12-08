@@ -80,6 +80,11 @@ def _is_music_candidate(item):
     title = str(item.get("title") or "").strip().lower()
     category = str(item.get("category") or "").strip().lower()
     platform = str(item.get("platform") or "").strip().lower()
+    # Live and scheduled broadcasts have their own dedicated surface. Do not
+    # let them enter the Music track queue just because their title/tags match.
+    live_status = str(item.get("live_status") or "").strip().lower()
+    if _explicit_true(item.get("is_live")) or live_status in ("is_live", "is_upcoming"):
+        return False
     tags = item.get("tags") or []
     if isinstance(tags, str):
         tags = [tags]

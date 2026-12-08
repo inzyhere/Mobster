@@ -377,6 +377,35 @@ class YouTubeLiveDiscoveryTests(unittest.TestCase):
         self.assertIn("sp=EgJAAQ%3D%3D", fake.search_url)
 
 
+class MusicCandidateFilterTests(unittest.TestCase):
+    def test_music_tracks_are_accepted_from_music_sources(self):
+        self.assertTrue(feed_bridge._is_music_candidate({
+            "title": "Independent release", "platform": "SoundCloud"
+        }))
+        self.assertTrue(feed_bridge._is_music_candidate({
+            "title": "Artist - Song", "platform": "YouTube",
+            "category": "Music",
+        }))
+
+    def test_live_and_upcoming_music_broadcasts_stay_out_of_music_tracks(self):
+        self.assertFalse(feed_bridge._is_music_candidate({
+            "title": "Official music video", "platform": "YouTube",
+            "is_live": True, "live_status": "is_live",
+        }))
+        self.assertFalse(feed_bridge._is_music_candidate({
+            "title": "Live music performance", "platform": "YouTube",
+            "live_status": "is_upcoming",
+        }))
+
+    def test_podcast_and_spoken_word_results_are_not_music_tracks(self):
+        self.assertFalse(feed_bridge._is_music_candidate({
+            "title": "Music industry interview", "platform": "SoundCloud"
+        }))
+        self.assertFalse(feed_bridge._is_music_candidate({
+            "title": "Spoken word performance", "platform": "Bandcamp"
+        }))
+
+
 class ShortsCandidateFilterTests(unittest.TestCase):
     def test_explicit_shorts_and_reels_routes_are_accepted_without_duration(self):
         self.assertTrue(feed_bridge._is_short_candidate({
