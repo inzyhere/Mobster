@@ -89,6 +89,7 @@ internal fun StremioCatalogueScreen(
     var selectedCatalog by remember { mutableStateOf<StremioAddonManifest.Catalog?>(null) }
     var catalogItems by remember { mutableStateOf(emptyList<StremioCatalogApi.CatalogItem>()) }
     var selectedItem by remember { mutableStateOf<StremioCatalogApi.CatalogItem?>(null) }
+    var selectedSeason by remember(selectedItem?.id) { mutableStateOf<Int?>(null) }
     var metadata by remember { mutableStateOf<StremioCatalogApi.Metadata?>(null) }
     var loadingCatalogues by remember { mutableStateOf(true) }
     var loadingItems by remember { mutableStateOf(false) }
@@ -536,7 +537,30 @@ internal fun StremioCatalogueScreen(
                             }
                         }
                         if (details.type == "series") {
-                            columnItems(details.videos, key = { it.id }) { episode ->
+                            val seasons = details.videos.mapNotNull { it.season }.distinct().sorted()
+                            if (seasons.size > 1) {
+                                Row(
+                                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
+                                ) {
+                                    FilterChip(
+                                        selected = selectedSeason == null,
+                                        onClick = { selectedSeason = null },
+                                        label = { Text("All seasons") }
+                                    )
+                                    seasons.forEach { season ->
+                                        FilterChip(
+                                            selected = selectedSeason == season,
+                                            onClick = { selectedSeason = season },
+                                            label = { Text("Season $season") }
+                                        )
+                                    }
+                                }
+                            }
+                            columnItems(
+                                details.videos.filter { selectedSeason == null || it.season == selectedSeason },
+                                key = { it.id }
+                            ) { episode ->
                                 Row(
                                     Modifier.fillMaxWidth().padding(vertical = MobsterSpacing.xs),
                                     verticalAlignment = Alignment.CenterVertically
