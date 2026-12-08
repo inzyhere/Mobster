@@ -16,6 +16,14 @@ The adapters normalize results into provider-neutral records containing stable p
 
 Live and upcoming broadcasts are identified from the official `snippet.liveBroadcastContent` field. Ordinary search results are labeled `video`, not `long_form`: YouTube search results do not provide enough metadata to reliably distinguish Shorts from long-form videos. A later metadata-enrichment step must make that classification before the mixed feed assigns workload-specific playback behavior.
 
+## Source registry and health
+
+Each registered adapter declares explicit search, pagination and media capabilities. The current registry records video search for all four sources; YouTube additionally advertises live/upcoming search discovery. No provider currently claims reliable Shorts classification.
+
+The service tracks process-local search outcomes: unknown before the first result, unstable after an initial failure, degraded after repeated consecutive failures, and available after a successful search. Unconfigured adapters are excluded from search. A successful request clears the consecutive-failure state. This is an operational signal, not an uptime guarantee or a provider-wide health check.
+
+Health counters are currently in-memory per function instance and are not durable or shared across deployed instances. Persistent source-health aggregation and a separate operational status endpoint remain future work. A provider's declared capabilities describe the adapter contract; they do not guarantee that every returned item is playable.
+
 ## Quota and abuse controls
 
 YouTube's current quota documentation assigns `search.list` its own bucket with a default limit of 100 calls per day; each search call costs one unit in that bucket. The backend therefore reserves a maximum of 70 discovery searches per YouTube quota day (midnight Pacific Time) by default, leaving 30 calls of headroom in that separate search bucket. Firestore transactions enforce:
