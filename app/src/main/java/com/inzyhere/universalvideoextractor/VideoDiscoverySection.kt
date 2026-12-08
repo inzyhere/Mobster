@@ -211,11 +211,8 @@ fun VideoDiscoverySection(
     homeReselectKey: Int = 0,
     initialFeedQuery: String = "",
     onSearch: () -> Unit = {},
-    onOpenDownloads: () -> Unit = {},
-    onOpenHistory: () -> Unit = {},
-    onOpenShorts: () -> Unit = {},
     onOpenNotifications: () -> Unit = {},
-    onOpenCommunity: () -> Unit = {}
+    onOpenMovies: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -1037,6 +1034,10 @@ fun VideoDiscoverySection(
             feedCategories.forEach { category ->
                 Surface(
                     onClick = {
+                        if (category == "Movies & Series") {
+                            onOpenMovies()
+                            return@Surface
+                        }
                         val term = if (category == "For You") "" else "$category videos"
                         query = term
                         feedQuery = term
@@ -1816,7 +1817,8 @@ private fun homeFeedCategories(): List<String> = listOf(
     "For You",
     "Trending",
     "Music",
-    "Live"
+    "Live",
+    "Movies & Series"
 )
 
 private fun rememberWatched(context: Context, title: String) {
