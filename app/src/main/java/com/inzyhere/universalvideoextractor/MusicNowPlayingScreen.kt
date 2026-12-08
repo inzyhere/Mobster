@@ -2,6 +2,7 @@ package com.inzyhere.universalvideoextractor
 
 import android.app.Activity
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -69,6 +70,8 @@ internal fun MusicNowPlayingScreen(
     repeatMode: Int,
     onShuffleToggle: () -> Unit,
     onRepeatCycle: () -> Unit,
+    queueItems: List<PlayerQueueItem>,
+    onQueueItemClick: (Int) -> Unit,
     onSeek: (Long) -> Unit
 ) {
     val duration = durationMs.coerceAtLeast(0L)
@@ -223,6 +226,49 @@ internal fun MusicNowPlayingScreen(
             )
         }
         Spacer(Modifier.height(12.dp))
+        if (queueItems.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Text("UP NEXT", color = Color.White.copy(alpha = .62f),
+                style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.align(Alignment.Start))
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 132.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                queueItems.take(3).forEachIndexed { index, item ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { onQueueItemClick(index) }
+                            .padding(vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            modifier = Modifier.size(38.dp),
+                            shape = RoundedCornerShape(6.dp),
+                            color = Color(0xFF29272C)
+                        ) {
+                            if (item.thumbnail.startsWith("https://") || item.thumbnail.startsWith("http://")) {
+                                AsyncImage(model = item.thumbnail, contentDescription = null,
+                                    modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                            } else Box(contentAlignment = Alignment.Center) {
+                                Text("♪", color = Color.White.copy(alpha = .7f))
+                            }
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(item.title, color = Color.White, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium)
+                            Text(item.uploader.ifBlank { item.platform }, color = Color.White.copy(alpha = .5f),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelSmall)
+                        }
+                        Text("${index + 1}", color = Color.White.copy(alpha = .42f),
+                            style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        }
         Text(
             "Playing through Mobster",
             color = Color.White.copy(alpha = .42f),

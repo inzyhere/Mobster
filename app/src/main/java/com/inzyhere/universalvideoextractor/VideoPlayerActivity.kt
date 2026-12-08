@@ -2113,6 +2113,14 @@ internal fun ResolvedMediaPlayer(
                     repeatMode = musicRepeatMode,
                     onShuffleToggle = { musicShuffleEnabled = !musicShuffleEnabled },
                     onRepeatCycle = { musicRepeatMode = (musicRepeatMode + 1) % 3 },
+                    queueItems = recommendationItems,
+                    onQueueItemClick = { index ->
+                        val selected = recommendationItems.getOrNull(index)
+                        if (selected != null) {
+                            musicHistory = (musicHistory + currentMusicQueueItem()).takeLast(20)
+                            launchQueuedVideo(selected, recommendationItems.drop(index + 1))
+                        }
+                    },
                     onSeek = { target ->
                         player.seekTo(target)
                         currentPosition = target
