@@ -1488,7 +1488,7 @@ private fun isTransientPlaybackResolutionFailure(message: String): Boolean {
 
 @OptIn(UnstableApi::class)
 @Composable
-fun ResolvedMediaPlayer(
+internal fun ResolvedMediaPlayer(
     pageUrl: String,
     mediaTitle: String,
     requestHeadersJson: String,
