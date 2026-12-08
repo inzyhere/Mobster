@@ -58,12 +58,16 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun StremioCatalogueScreen(
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    initialType: String = "movie",
+    initialQuery: String = ""
 ) {
     val discovery = remember { StremioCatalogueDiscovery() }
     val scope = rememberCoroutineScope()
-    var contentType by remember { mutableStateOf("movie") }
-    var searchQuery by remember { mutableStateOf("") }
+    var contentType by remember {
+        mutableStateOf(initialType.takeIf { it == "movie" || it == "series" } ?: "movie")
+    }
+    var searchQuery by remember { mutableStateOf(initialQuery.trim().take(160)) }
     var catalogues by remember { mutableStateOf(emptyList<StremioAddonManifest.Catalog>()) }
     var selectedCatalog by remember { mutableStateOf<StremioAddonManifest.Catalog?>(null) }
     var catalogItems by remember { mutableStateOf(emptyList<StremioCatalogApi.CatalogItem>()) }
