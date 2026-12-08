@@ -3034,6 +3034,28 @@ class WikimediaCommonsVideoDiscoveryTests(unittest.TestCase):
         self.assertEqual(rows[0]["uploader"], "Jane Doe")
         self.assertEqual(rows[0]["description"], "Public sample film")
 
+    def test_commons_search_rejects_noncommercial_or_missing_licences(self):
+        base = {
+            "mime": "video/mp4",
+            "mediatype": "VIDEO",
+            "url": "https://upload.wikimedia.org/wikipedia/commons/original.mp4",
+            "derivatives": [
+                {"src": "https://upload.wikimedia.org/wikipedia/commons/transcoded/video.mp4",
+                 "type": "video/mp4", "height": 360}
+            ],
+            "extmetadata": {
+                "LicenseShortName": {"value": "CC BY-NC 4.0"},
+                "LicenseUrl": {"value": "https://creativecommons.org/licenses/by-nc/4.0/"},
+            },
+        }
+        with patch.object(feed_bridge, "urlopen", side_effect=self._responses(base)):
+            self.assertEqual(feed_bridge._fetch_wikimedia_commons_videos("sample", 8, 0), [])
+
+        unknown = dict(base)
+        unknown["extmetadata"] = {}
+        with patch.object(feed_bridge, "urlopen", side_effect=self._responses(unknown)):
+            self.assertEqual(feed_bridge._fetch_wikimedia_commons_videos("sample", 8, 0), [])
+
     def test_commons_search_discards_non_video_and_untrusted_media_urls(self):
         image = {
             "mime": "image/jpeg",
