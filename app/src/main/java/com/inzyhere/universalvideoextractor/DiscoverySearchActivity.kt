@@ -198,7 +198,7 @@ private fun DiscoverySearchScreen(
     var query by remember { mutableStateOf(defaultQuery) }
     var selectedTab by remember {
         mutableStateOf(
-            initialTab.takeIf { it in setOf("All", "Web", "Videos", "Playlists", "Music", "Shorts", "Live") } ?: "All"
+            initialTab.takeIf { it in setOf("All", "Web", "Videos", "Playlists", "Music", "Shorts", "Live", "Movies", "Series") } ?: "All"
         )
     }
     var results by remember { mutableStateOf(emptyList<DiscoverySearchResult>()) }
@@ -738,10 +738,25 @@ private fun DiscoverySearchScreen(
                     .padding(horizontal = MobsterSpacing.sm, vertical = MobsterSpacing.xs),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                listOf("All", "Web", "Videos", "Playlists", "Music", "Shorts", "Live").forEach { tab ->
+                listOf("All", "Movies", "Series", "Web", "Videos", "Playlists", "Music", "Shorts", "Live").forEach { tab ->
                     FilterChip(
                         selected = selectedTab == tab,
-                        onClick = { if (selectedTab != tab) runSearch(query, tab) },
+                        onClick = {
+                            if (selectedTab != tab) {
+                                if (tab == "Movies" || tab == "Series") {
+                                    focusManager.clearFocus()
+                                    context.startActivity(
+                                        StremioCatalogueActivity.createIntent(
+                                            context = context,
+                                            type = if (tab == "Movies") "movie" else "series",
+                                            query = query.trim()
+                                        )
+                                    )
+                                } else {
+                                    runSearch(query, tab)
+                                }
+                            }
+                        },
                         label = { Text(tab) },
                         leadingIcon = if (selectedTab == tab) {
                             { Icon(if (tab == "Music") Icons.Outlined.MusicNote else Icons.Outlined.SmartDisplay, null, Modifier.size(16.dp)) }
