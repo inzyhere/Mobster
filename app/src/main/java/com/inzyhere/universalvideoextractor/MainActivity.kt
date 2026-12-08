@@ -537,7 +537,7 @@ private fun ExtractorScreen(
                     selectedTab = when (activeTab) {
                         1 -> historyReturnTab
                         3 -> downloadsReturnTab
-                        9 -> 0
+                        7, 9 -> 5
                         else -> activeTab
                     }
                 ) { destination ->
