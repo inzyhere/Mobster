@@ -647,6 +647,95 @@ function decodeProviderCursor(cursor, request) {
   }
 }
 
+function canonicalDiscoveryUrl(raw) {
+  if (typeof raw !== "string" || !raw.trim() || raw.length > 2_048) return null;
+  try {
+    const url = new URL(raw);
+    if (!["http:", "https:"].includes(url.protocol) || !url.hostname ||
+        url.username || url.password ||
+        (url.port && !((url.protocol === "https:" && url.port === "443") ||
+          (url.protocol === "http:" && url.port === "80")))) return null;
+    url.hash = "";
+    for (const key of [...url.searchParams.keys()]) {
+      const normalized = key.toLowerCase();
+      if (normalized.startsWith("utm_") ||
+          ["fbclid", "gclid", "dclid", "msclkid", "mc_cid", "mc_eid", "ref_src"].includes(normalized)) {
+        url.searchParams.delete(key);
+      }
+    }
+    if (url.pathname.length > 1) url.pathname = url.pathname.replace(/\/+$/, "");
+    return url.toString();
+  } catch (_) {
+    return null;
+  }
+}
+
+function mergeProviderResults(successful, limit) {
+  const merged = new Map();
+  const maxRows = Math.max(...successful.map(item => item.result.items.length), 0);
+  for (let index = 0; index < maxRows; index += 1) {
+    for (const outcome of successful) {
+      const item = outcome.result.items[index];
+      if (!item || typeof item !== "object") continue;
+      const providerId = outcome.providerId;
+      const canonicalUrl = item.canonicalUrl === undefined
+        ? null : canonicalDiscoveryUrl(item.canonicalUrl);
+      // A provider-supplied URL must pass validation. Records without a URL
+      // remain supported for provider-specific identifiers and test adapters.
+      if (item.canonicalUrl !== undefined && !canonicalUrl) continue;
+      const key = canonicalUrl ? "url:" + canonicalUrl :
+        typeof item.contentId === "string" && item.contentId
+          ? "id:" + providerId + ":" + item.contentId : null;
+      if (!key) {
+        if (merged.size < limit) {
+          merged.set("anonymous:" + providerId + ":" + index, {
+            ...item,
+            sourceProviders: [providerId],
+            sourceRecords: [{
+              providerId,
+              providerContentId: item.providerContentId || null,
+              sourceUrl: item.sourceUrl || item.canonicalUrl || null,
+              license: item.license || null,
+              licenseUrl: item.licenseUrl || null
+            }]
+          });
+        }
+        continue;
+      }
+      const existing = merged.get(key);
+      const sourceRecord = {
+        providerId,
+        providerContentId: item.providerContentId || null,
+        sourceUrl: item.sourceUrl || item.canonicalUrl || null,
+        license: item.license || null,
+        licenseUrl: item.licenseUrl || null
+      };
+      if (existing) {
+        if (!existing.sourceProviders.includes(providerId)) existing.sourceProviders.push(providerId);
+        if (!existing.sourceRecords.some(record =>
+          record.providerId === sourceRecord.providerId &&
+          record.providerContentId === sourceRecord.providerContentId &&
+          record.sourceUrl === sourceRecord.sourceUrl
+        )) existing.sourceRecords.push(sourceRecord);
+        // Preserve useful licensing/attribution metadata even when the first
+        // provider's record did not include it.
+        if (!existing.license && item.license) existing.license = item.license;
+        if (!existing.licenseUrl && item.licenseUrl) existing.licenseUrl = item.licenseUrl;
+        if (!existing.sourceUrl && item.sourceUrl) existing.sourceUrl = item.sourceUrl;
+        continue;
+      }
+      if (merged.size >= limit) continue;
+      merged.set(key, {
+        ...item,
+        ...(canonicalUrl ? { canonicalUrl } : {}),
+        sourceProviders: [providerId],
+        sourceRecords: [sourceRecord]
+      });
+    }
+  }
+  return [...merged.values()];
+}
+
 function createGlobalDiscoveryService({
   adapters = [], db = null, clock = () => Date.now(),
   globalDailyLimit = GLOBAL_DAILY_SEARCH_BUDGET,
@@ -735,14 +824,7 @@ function createGlobalDiscoveryService({
         }
         else if (hasSuccessfulMore && outcome.skipped) nextCursors[outcome.providerId] = "!";
       }
-      const items = [];
-      const maxRows = Math.max(...successful.map(item => item.result.items.length), 0);
-      for (let index = 0; index < maxRows && items.length < request.limit; index += 1) {
-        for (const outcome of successful) {
-          const item = outcome.result.items[index];
-          if (item && items.length < request.limit) items.push(item);
-        }
-      }
+      const items = mergeProviderResults(successful, request.limit);
       return {
         providerId: successful.length === 1 ? successful[0].providerId : "multi",
         providerIds: successful.map(item => item.providerId),
