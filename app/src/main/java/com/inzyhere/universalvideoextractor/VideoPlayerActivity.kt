@@ -642,7 +642,7 @@ private fun PlayerScreen(
 
             // A single stable player instance serves compact and fullscreen layouts.
             Box(
-                modifier = if (fullscreen) Modifier.fillMaxWidth().weight(0.62f)
+                modifier = if (fullscreen) Modifier.fillMaxSize()
                     else Modifier.fillMaxWidth().aspectRatio(16f / 9f)
             ) {
                 if (youtubeId != null) {
@@ -691,92 +691,6 @@ private fun PlayerScreen(
                         providerStreamId = liveProviderStreamId.orEmpty(),
                         modifier = Modifier.fillMaxSize()
                     )
-                }
-            }
-
-            if (fullscreen) {
-                Column(
-                    Modifier.weight(0.38f).fillMaxWidth()
-                        .verticalScroll(recommendationScrollState)
-                        .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
-                    verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "Recommended videos",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Spacer(Modifier.weight(1f))
-                        Text("Autoplay", style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Switch(
-                            checked = autoplayNext,
-                            onCheckedChange = {
-                                autoplayNext = it
-                                playerPreferences.edit().putBoolean("autoplay_next", it).apply()
-                            }
-                        )
-                    }
-                    recommendationItems.forEachIndexed { index, item ->
-                        Surface(
-                            onClick = { launchQueuedVideo(item, recommendationItems.drop(index + 1)) },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(MobsterCorners.card),
-                            color = MaterialTheme.colorScheme.background
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(MobsterSpacing.xs),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
-                            ) {
-                                if (item.thumbnail.startsWith("https://") || item.thumbnail.startsWith("http://")) {
-                                    AsyncImage(
-                                        model = item.thumbnail,
-                                        contentDescription = item.title,
-                                        modifier = Modifier.size(width = 112.dp, height = 63.dp)
-                                            .clip(RoundedCornerShape(MobsterCorners.control)),
-                                        contentScale = ContentScale.Crop
-                                    )
-                                } else {
-                                    Box(
-                                        modifier = Modifier.size(width = 112.dp, height = 63.dp)
-                                            .background(MaterialTheme.colorScheme.background,
-                                                RoundedCornerShape(MobsterCorners.control)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(Icons.Outlined.PlayArrow, contentDescription = null)
-                                    }
-                                }
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(item.title, style = MaterialTheme.typography.titleSmall,
-                                        maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                    Text(item.uploader.ifBlank { item.platform },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                        }
-                    }
-                    if (recommendationsLoading || recommendationItems.isEmpty()) {
-                        Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                            if (recommendationsLoading) {
-                                androidx.compose.material3.CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp), strokeWidth = 2.dp
-                                )
-                            } else {
-                                Text(
-                                    "Suggestions aren't available right now.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
                 }
             }
 
@@ -1154,6 +1068,15 @@ internal fun YouTubeCustomPlayer(
             factory = { viewContext ->
                 SwipeAwareYouTubeWebView(viewContext).apply {
                     webView = this
+                    // WebView can consume taps even when the custom Mobster controls
+                    // have auto-hidden. Observe taps without consuming them so the
+                    // Compose overlay can always be revealed again.
+                    setOnTouchListener { _, event ->
+                        if (event.action == MotionEvent.ACTION_UP && !fullscreenControlsVisible) {
+                            revealFullscreenControls()
+                        }
+                        false
+                    }
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
