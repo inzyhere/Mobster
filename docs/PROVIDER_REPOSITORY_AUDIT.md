@@ -276,3 +276,20 @@ None of the inspected implementations is approved for Mobster integration on the
 - Do not add third-party subtitle add-ons to the video provider registry. A future subtitle feature needs its own source-by-source terms, attribution, privacy, and safety review.
 - Treat an endpoint returning JSON as an implementation detail, not proof that it is a documented public API or that its media is authorized for Mobster.
 - No resolver code was copied. No Mobster runtime code was changed, compiled, or device-tested. This is a bounded static review of the inspected range, not a complete audit of all remaining resolver functions.
+
+
+## Kitsu anime catalogue integration (2026-12-09)
+
+The CineStream source review identified Kitsu as a separate metadata/catalogue path. The live public manifest at `https://anime-kitsu.strem.fun/manifest.json` was inspected on 2026-12-09:
+
+- Add-on ID: `community.anime.kitsu`, version `0.0.10`.
+- Declares `catalog`, `meta`, and `subtitles` resources.
+- Declares anime catalogue entries including trending, airing, popular, rating and search.
+- Does **not** declare a `stream` resource. It is not a playback provider.
+- Mobster now registers it only as a built-in metadata catalogue for Anime. Cinemeta remains the metadata source for Movies and Series.
+- Mobster does not execute or import CloudStream `.cs3` code, and the playback-source allowlist remains empty.
+- This is a dependency on an unofficial third-party Stremio catalogue endpoint. Manifest availability is not a guarantee of uptime, completeness, or ownership of every metadata field. Keep it isolated and removable if the endpoint becomes unreliable.
+
+Implementation commit: `3680bb6e29a8eaf367a4ba111a5e3677560276bc`.
+
+No CSX movie-site scraper, external media-host resolver, torrent source, Cloudflare challenge handler, or account/token-dependent resolver was ported. Those remain excluded pending lawful source authorization and separate review.
