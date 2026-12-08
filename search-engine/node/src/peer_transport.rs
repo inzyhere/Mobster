@@ -167,7 +167,7 @@ mod tests {
         let responder = crate::identity::NodeIdentity::load_or_create(responder_dir.path()).unwrap();
         let expected_node_id = responder.node_id();
         let expected_public_key = responder.public_key_hex();
-        let (address, root_pem, server) = start_test_tls_peer(responder).await;
+        let (address, root_pem, server) = start_test_tls_peer(responder, 2).await;
         let client = test_tls_client(address, &root_pem);
         let base_url = format!("https://seed.test:{}", address.port());
         let peer = crate::federation::TrustedPeer {
@@ -195,7 +195,7 @@ mod tests {
         let wrong_ca_pem = wrong_ca.cert.pem();
         let requester = crate::identity::NodeIdentity::load_or_create(requester_dir.path()).unwrap();
         let responder = crate::identity::NodeIdentity::load_or_create(responder_dir.path()).unwrap();
-        let (address, _real_root_pem, server) = start_test_tls_peer(responder.clone()).await;
+        let (address, _real_root_pem, server) = start_test_tls_peer(responder.clone(), 2).await;
         let client = test_tls_client(address, &wrong_ca_pem);
         let base_url = format!("https://seed.test:{}", address.port());
         let peer = crate::federation::TrustedPeer {
@@ -213,13 +213,17 @@ mod tests {
     }
 
     fn test_tls_client(address: SocketAddr, root_pem: &str) -> Client {
+        test_tls_client_with_timeout(address, root_pem, Duration::from_secs(4))
+    }
+
+    fn test_tls_client_with_timeout(address: SocketAddr, root_pem: &str, timeout: Duration) -> Client {
         let root = reqwest::Certificate::from_pem(root_pem.as_bytes()).unwrap();
         Client::builder()
             .https_only(true)
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(2))
-            .timeout(Duration::from_secs(4))
+            .timeout(timeout)
             .add_root_certificate(root)
             .resolve_to_addrs("seed.test", &[address])
             .build()
@@ -228,6 +232,7 @@ mod tests {
 
     async fn start_test_tls_peer(
         responder: crate::identity::NodeIdentity,
+        request_count: usize,
     ) -> (SocketAddr, String, tokio::task::JoinHandle<()>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use tokio_rustls::{TlsAcceptor, rustls};
@@ -248,7 +253,7 @@ mod tests {
         let server = tokio::spawn(async move {
             // Each response closes its connection so the tiny test server can
             // handle the challenge and search requests independently.
-            for _ in 0..2 {
+            for _ in 0..request_count {
                 let (tcp, _) = listener.accept().await.unwrap();
                 let mut tls = match acceptor.accept(tcp).await {
                     Ok(stream) => stream,
@@ -304,6 +309,80 @@ mod tests {
             }
         });
 
+        (address, root_pem, server)
+    }
+
+    #[tokio::test]
+    async fn pinned_tls_transport_rejects_valid_certificate_with_wrong_peer_identity() {
+        let requester_dir = tempfile::tempdir().unwrap();
+        let responder_dir = tempfile::tempdir().unwrap();
+        let impostor_dir = tempfile::tempdir().unwrap();
+        let requester = crate::identity::NodeIdentity::load_or_create(requester_dir.path()).unwrap();
+        let responder = crate::identity::NodeIdentity::load_or_create(responder_dir.path()).unwrap();
+        let impostor = crate::identity::NodeIdentity::load_or_create(impostor_dir.path()).unwrap();
+        let (address, root_pem, server) = start_test_tls_peer(responder, 1).await;
+        let client = test_tls_client(address, &root_pem);
+        let base_url = format!("https://seed.test:{}", address.port());
+        let peer = crate::federation::TrustedPeer {
+            node_id: impostor.node_id(),
+            public_key: impostor.public_key_hex(),
+            base_url: base_url.clone(),
+        };
+
+        let result = query_peer_with_client(
+            &client, Url::parse(&base_url).unwrap(), &peer, &requester,
+            "wrong pinned identity", 3,
+        ).await;
+
+        assert!(result.is_err(), "TLS trust must not replace Ed25519 peer identity verification");
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn pinned_tls_transport_times_out_when_peer_stalls() {
+        let requester_dir = tempfile::tempdir().unwrap();
+        let responder_dir = tempfile::tempdir().unwrap();
+        let requester = crate::identity::NodeIdentity::load_or_create(requester_dir.path()).unwrap();
+        let responder = crate::identity::NodeIdentity::load_or_create(responder_dir.path()).unwrap();
+        let (address, root_pem, server) = start_stalled_tls_peer().await;
+        let client = test_tls_client_with_timeout(address, &root_pem, Duration::from_millis(200));
+        let base_url = format!("https://seed.test:{}", address.port());
+        let peer = crate::federation::TrustedPeer {
+            node_id: responder.node_id(),
+            public_key: responder.public_key_hex(),
+            base_url: base_url.clone(),
+        };
+
+        let result = query_peer_with_client(
+            &client, Url::parse(&base_url).unwrap(), &peer, &requester,
+            "timeout test", 3,
+        ).await;
+
+        assert!(result.is_err(), "a stalled peer must be bounded by the HTTP timeout");
+        server.await.unwrap();
+    }
+
+    async fn start_stalled_tls_peer() -> (SocketAddr, String, tokio::task::JoinHandle<()>) {
+        use tokio_rustls::{TlsAcceptor, rustls};
+
+        let certified = rcgen::generate_simple_self_signed(vec!["seed.test".to_owned()]).unwrap();
+        let root_pem = certified.cert.pem();
+        let private_key = rustls::pki_types::PrivateKeyDer::Pkcs8(
+            rustls::pki_types::PrivatePkcs8KeyDer::from(certified.key_pair.serialize_der()),
+        );
+        let server_config = rustls::ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(vec![certified.cert.der().clone()], private_key)
+            .unwrap();
+        let acceptor = TlsAcceptor::from(std::sync::Arc::new(server_config));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let _tls = acceptor.accept(tcp).await.unwrap();
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        });
         (address, root_pem, server)
     }
 
