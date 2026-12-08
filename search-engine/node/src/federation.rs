@@ -134,6 +134,10 @@ fn canonical_result_url(raw: &str) -> Option<(String, String)> {
 /// Tantivy scores. Reciprocal-rank fusion combines rank positions instead.
 /// Invalid URLs and duplicate entries from a single peer are discarded.
 pub fn merge_ranked_results(registry: &PeerRegistry, batches: &[PeerResults], limit: usize) -> Vec<MergedHit> {
+    merge_ranked_results_with_local(registry, batches, "", limit)
+}
+
+pub fn merge_ranked_results_with_local(registry: &PeerRegistry, batches: &[PeerResults], local_node_id: &str, limit: usize) -> Vec<MergedHit> {
     if limit == 0 {
         return Vec::new();
     }
@@ -141,7 +145,7 @@ pub fn merge_ranked_results(registry: &PeerRegistry, batches: &[PeerResults], li
     let mut seen_nodes = HashSet::new();
 
     for batch in batches.iter().take(MAX_TRUSTED_PEERS) {
-        if !registry.contains(&batch.node_id) || !seen_nodes.insert(batch.node_id.clone()) {
+        if (batch.node_id != local_node_id && !registry.contains(&batch.node_id)) || !seen_nodes.insert(batch.node_id.clone()) {
             continue;
         }
         let mut seen_urls = HashSet::new();
@@ -248,6 +252,7 @@ mod tests {
     fn registry_rejects_duplicate_identity_and_duplicate_endpoint() {
         let peer = TrustedPeer {
             node_id: "node_identity_0001".into(),
+            public_key: "00".repeat(32),
             base_url: "https://search.example".into(),
         };
         assert!(PeerRegistry::new(vec![peer.clone(), peer.clone()]).is_err());

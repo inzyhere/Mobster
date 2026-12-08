@@ -80,6 +80,7 @@ struct AppState {
     node_identity: Arc<identity::NodeIdentity>,
     peer_challenge_slots: Arc<Semaphore>,
     peer_search_slots: Arc<Semaphore>,
+    peer_registry: Arc<tokio::sync::Mutex<peer_registry::PeerRegistryStore>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1446,7 +1447,67 @@ async fn search(
     }).await
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, format!("search worker failed: {error}")))?;
 
-    result.map(Json)
+    let mut local = result.map_err(|(status, message)| (status, message))?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
+    let trusted_peers = {
+        let registry = state.peer_registry.lock().await;
+        match registry.trusted_peers(now) {
+            Ok(peers) => peers,
+            Err(error) => { warn!(%error, "could not load trusted peer registry; serving local search only"); Vec::new() }
+        }
+    };
+    if !trusted_peers.is_empty() {
+        let registry = match federation::PeerRegistry::new(trusted_peers.clone()) {
+            Ok(registry) => registry,
+            Err(error) => { warn!(%error, "trusted peer registry failed validation; serving local search only"); return Ok(Json(local)); }
+        };
+        let local_node_id = state.node_identity.node_id();
+        let mut batches = vec![federation::PeerResults {
+            node_id: local_node_id.clone(),
+            results: local.results.iter().map(|hit| federation::PeerHit {
+                title: hit.title.clone(), url: hit.url.clone(), domain: hit.domain.clone(), snippet: hit.snippet.clone(),
+            }).collect(),
+        }];
+        let mut tasks = tokio::task::JoinSet::new();
+        for peer in trusted_peers.iter().take(8).cloned() {
+            let identity = state.node_identity.clone();
+            let query = query.clone();
+            let peer_id = peer.node_id.clone();
+            let peer_limit = limit.min(MAX_PAGE_SIZE) as u8;
+            tasks.spawn(async move {
+                let result = peer_transport::query_peer(&peer, &identity, &query, peer_limit).await;
+                (peer_id, result)
+            });
+        }
+        let mut unavailable = Vec::new();
+        while let Some(joined) = tasks.join_next().await {
+            match joined {
+                Ok((peer_id, Ok(response))) => batches.push(federation::PeerResults {
+                    node_id: peer_id,
+                    results: response.payload.results.into_iter().map(|hit| federation::PeerHit {
+                        title: hit.title, url: hit.url, domain: hit.domain, snippet: hit.snippet,
+                    }).collect(),
+                }),
+                Ok((peer_id, Err(error))) => {
+                    warn!(peer = %peer_id, %error, "trusted search peer failed verification or query");
+                    unavailable.push((peer_id, error.to_string()));
+                }
+                Err(error) => warn!(%error, "peer search task failed"),
+            }
+        }
+        if !unavailable.is_empty() {
+            let mut peer_store = state.peer_registry.lock().await;
+            for (peer_id, reason) in unavailable { let _ = peer_store.mark_unavailable(&peer_id, &reason); }
+        }
+        let merged = federation::merge_ranked_results_with_local(&registry, &batches, &local_node_id, limit);
+        local.results = merged.into_iter().map(|hit| SearchHit {
+            title: hit.title, url: hit.url, domain: hit.domain, snippet: hit.snippet,
+            content_type: "web".into(), video_description: None, thumbnail_url: None,
+            duration: None, published_at: None,
+        }).collect();
+    }
+    Ok(Json(local))
 }
 
 fn search_sync(
@@ -1861,6 +1922,7 @@ async fn main() -> Result<()> {
                 node_identity: Arc::new(identity),
                 peer_challenge_slots: Arc::new(Semaphore::new(8)),
                 peer_search_slots: Arc::new(Semaphore::new(4)),
+                peer_registry: Arc::new(tokio::sync::Mutex::new(peer_registry::PeerRegistryStore::open(&data_dir.join("peers.sqlite"))?)),
             });
             let app = Router::new()
                 .route("/healthz", get(health))
