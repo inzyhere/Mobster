@@ -5,6 +5,7 @@ pub mod identity;
 pub mod advertisement;
 pub mod peer_registry;
 pub mod peer_auth;
+pub mod peer_search;
 pub mod peer_transport;
 pub mod fetch;
 pub mod robots;
