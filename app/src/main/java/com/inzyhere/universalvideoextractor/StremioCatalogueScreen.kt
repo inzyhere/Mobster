@@ -13,18 +13,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.items as columnItems
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Movie
@@ -34,7 +32,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -52,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
@@ -63,7 +61,7 @@ internal fun StremioCatalogueScreen(
     var contentType by remember { mutableStateOf("movie") }
     var catalogues by remember { mutableStateOf(emptyList<StremioAddonManifest.Catalog>()) }
     var selectedCatalog by remember { mutableStateOf<StremioAddonManifest.Catalog?>(null) }
-    var items by remember { mutableStateOf(emptyList<StremioCatalogApi.CatalogItem>()) }
+    var catalogItems by remember { mutableStateOf(emptyList<StremioCatalogApi.CatalogItem>()) }
     var selectedItem by remember { mutableStateOf<StremioCatalogApi.CatalogItem?>(null) }
     var metadata by remember { mutableStateOf<StremioCatalogApi.Metadata?>(null) }
     var loadingCatalogues by remember { mutableStateOf(true) }
@@ -80,7 +78,7 @@ internal fun StremioCatalogueScreen(
     LaunchedEffect(Unit) {
         loadingCatalogues = true
         error = null
-        runCatching { discovery.availableCatalogues() }
+        catalogueResult { discovery.availableCatalogues() }
             .onSuccess { catalogues = it }
             .onFailure {
                 android.util.Log.w("MobsterCatalogue", "Catalogue manifest request failed", it)
@@ -95,7 +93,7 @@ internal fun StremioCatalogueScreen(
             selectedCatalog?.id != next?.id
         ) selectedCatalog = next
         if (next == null) {
-            items = emptyList()
+            catalogItems = emptyList()
             selectedItem = null
             metadata = null
             loadingItems = false
@@ -108,8 +106,8 @@ internal fun StremioCatalogueScreen(
         error = null
         selectedItem = null
         metadata = null
-        runCatching { discovery.browse(catalog.type, catalog.id) }
-            .onSuccess { items = it }
+        catalogueResult { discovery.browse(catalog.type, catalog.id) }
+            .onSuccess { catalogItems = it }
             .onFailure {
                 android.util.Log.w("MobsterCatalogue", "Catalogue request failed", it)
                 error = "Couldn't load titles. Try again."
@@ -122,7 +120,7 @@ internal fun StremioCatalogueScreen(
         loadingMetadata = true
         metadata = null
         error = null
-        runCatching { discovery.metadata(item.type, item.id) }
+        catalogueResult { discovery.metadata(selectedTitle.type, selectedTitle.id) }
             .onSuccess { metadata = it }
             .onFailure {
                 android.util.Log.w("MobsterCatalogue", "Title metadata request failed", it)
@@ -217,7 +215,7 @@ internal fun StremioCatalogueScreen(
                         }
                     }
                 }
-                items.isEmpty() -> CatalogueEmpty()
+                catalogItems.isEmpty() -> CatalogueEmpty()
                 else -> LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = 112.dp),
                     modifier = Modifier.fillMaxSize(),
@@ -225,14 +223,14 @@ internal fun StremioCatalogueScreen(
                     horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
                     verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
                 ) {
-                    items(items, key = { it.type + ":" + it.id }) { item ->
+                    gridItems(catalogItems, key = { it.type + ":" + it.id }) { item ->
                         Column(
                             Modifier.fillMaxWidth().clickable { selectedItem = item },
                             verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
                         ) {
                             CatalogueArtwork(
-                                imageUrl = item.poster,
-                                title = item.name,
+                                imageUrl = selectedTitle.poster,
+                                title = selectedTitle.name,
                                 modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f)
                             )
                             Text(
@@ -254,7 +252,7 @@ internal fun StremioCatalogueScreen(
                 }
             }
         } else {
-            val item = selectedItem!!
+            val selectedTitle = selectedItem!!
             when {
                 loadingMetadata -> CatalogueLoading()
                 metadata != null -> {
@@ -281,7 +279,7 @@ internal fun StremioCatalogueScreen(
                                     Text(details.name, style = MaterialTheme.typography.titleLarge,
                                         fontWeight = FontWeight.SemiBold)
                                     Text(
-                                        listOfNotNull(details.releaseInfo, item.imdbRating?.let { "★ $it" })
+                                        listOfNotNull(details.releaseInfo, selectedTitle.imdbRating?.let { "★ $it" })
                                             .joinToString(" · "),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -302,7 +300,7 @@ internal fun StremioCatalogueScreen(
                             }
                         }
                         if (details.type == "series") {
-                            items(details.videos, key = { it.id }) { episode ->
+                            columnItems(details.videos, key = { it.id }) { episode ->
                                 Row(
                                     Modifier.fillMaxWidth().padding(vertical = MobsterSpacing.xs),
                                     verticalAlignment = Alignment.CenterVertically
@@ -335,7 +333,7 @@ internal fun StremioCatalogueScreen(
                     scope.launch {
                         loadingMetadata = true
                         error = null
-                        runCatching { discovery.metadata(item.type, item.id) }
+                        catalogueResult { discovery.metadata(selectedTitle.type, selectedTitle.id) }
                             .onSuccess { metadata = it }
                             .onFailure {
                                 android.util.Log.w("MobsterCatalogue", "Title metadata retry failed", it)
@@ -348,6 +346,16 @@ internal fun StremioCatalogueScreen(
             }
         }
     }
+}
+
+private suspend inline fun <T> catalogueResult(
+    crossinline block: suspend () -> T
+): Result<T> = try {
+    Result.success(block())
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (failure: Throwable) {
+    Result.failure(failure)
 }
 
 @Composable
