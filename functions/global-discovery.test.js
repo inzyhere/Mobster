@@ -420,10 +420,12 @@ test("PeerTube adapter returns only explicit public reusable-licence videos and 
   assert.equal(requested.searchParams.get("nsfw"), "false");
   assert.equal(result.items.length, 1);
   assert.equal(result.items[0].providerId, "peertube");
-  assert.equal(result.items[0].contentId, "peertube:video-public-1");
+  assert.match(result.items[0].contentId, /^peertube:[a-f0-9]{64}$/);
+  assert.equal(result.items[0].providerContentId, "tube.example:video-public-1");
   assert.equal(result.items[0].creatorName, "Creator");
   assert.equal(result.items[0].thumbnailUrl, "https://tube.example/lazy-static/thumbnails/1.jpg");
   assert.equal(result.items[0].license, "Attribution - Share Alike");
+  assert.equal(result.items[0].licenseUrl, "https://creativecommons.org/licenses/by-sa/4.0/");
   assert.equal(result.nextCursor, "10");
 });
 
