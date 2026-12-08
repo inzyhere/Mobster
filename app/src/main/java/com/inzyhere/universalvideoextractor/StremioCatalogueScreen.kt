@@ -120,7 +120,7 @@ internal fun StremioCatalogueScreen(
         loadingMetadata = true
         metadata = null
         error = null
-        catalogueResult { discovery.metadata(selectedTitle.type, selectedTitle.id) }
+        catalogueResult { discovery.metadata(item.type, item.id) }
             .onSuccess { metadata = it }
             .onFailure {
                 android.util.Log.w("MobsterCatalogue", "Title metadata request failed", it)
@@ -193,7 +193,7 @@ internal fun StremioCatalogueScreen(
                         error = null
                         if (catalogues.isEmpty()) {
                             loadingCatalogues = true
-                            runCatching { discovery.availableCatalogues() }
+                            catalogueResult { discovery.availableCatalogues() }
                                 .onSuccess { catalogues = it }
                                 .onFailure {
                                     android.util.Log.w("MobsterCatalogue", "Catalogue retry failed", it)
@@ -204,8 +204,8 @@ internal fun StremioCatalogueScreen(
                             val catalog = selectedCatalog
                             if (catalog != null) {
                                 loadingItems = true
-                                runCatching { discovery.browse(catalog.type, catalog.id) }
-                                    .onSuccess { items = it }
+                                catalogueResult { discovery.browse(catalog.type, catalog.id) }
+                                    .onSuccess { catalogItems = it }
                                     .onFailure {
                                         android.util.Log.w("MobsterCatalogue", "Catalogue retry failed", it)
                                         error = "Couldn't load titles. Try again."
@@ -229,8 +229,8 @@ internal fun StremioCatalogueScreen(
                             verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
                         ) {
                             CatalogueArtwork(
-                                imageUrl = selectedTitle.poster,
-                                title = selectedTitle.name,
+                                imageUrl = item.poster,
+                                title = item.name,
                                 modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f)
                             )
                             Text(
@@ -268,7 +268,7 @@ internal fun StremioCatalogueScreen(
                                 horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
                             ) {
                                 CatalogueArtwork(
-                                    imageUrl = details.poster ?: item.poster,
+                                    imageUrl = details.poster ?: selectedTitle.poster,
                                     title = details.name,
                                     modifier = Modifier.width(112.dp).aspectRatio(2f / 3f)
                                 )
