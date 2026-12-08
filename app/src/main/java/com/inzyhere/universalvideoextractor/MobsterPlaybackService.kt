@@ -194,6 +194,15 @@ class MobsterPlaybackService : MediaSessionService() {
         }
 
         fun playAudioResolved(payload: String, playbackKey: String) {
+            if (activePlaybackKey == playbackKey &&
+                player.playerError == null &&
+                player.playbackState != Player.STATE_IDLE &&
+                player.playbackState != Player.STATE_ENDED
+            ) {
+                activeAudioOnly = true
+                player.play()
+                return
+            }
             activeAudioOnly = true
             restoreJob?.cancel()
             restoreJob = null
