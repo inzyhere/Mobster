@@ -53,6 +53,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
@@ -67,6 +68,7 @@ internal fun StremioCatalogueScreen(
 ) {
     val discovery = remember { StremioCatalogueDiscovery() }
     val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
     var contentType by remember {
         mutableStateOf(initialType.takeIf { it == "movie" || it == "series" } ?: "movie")
@@ -609,6 +611,16 @@ internal fun StremioCatalogueScreen(
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.primary
                                         )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
+                                            TextButton(onClick = { uriHandler.openUri(commonsItem.sourceUrl) }) {
+                                                Text("Source")
+                                            }
+                                            if (commonsItem.licenceUrl.isNotBlank()) {
+                                                TextButton(onClick = { uriHandler.openUri(commonsItem.licenceUrl) }) {
+                                                    Text("Licence")
+                                                }
+                                            }
+                                        }
                                     }
                                     Column(horizontalAlignment = Alignment.End) {
                                         TextButton(onClick = {
