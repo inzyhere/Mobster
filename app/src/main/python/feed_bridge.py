@@ -64,6 +64,46 @@ MUSIC_PLATFORM_SEARCHES = [
     ("websearch", "Bandcamp", "bandcamp.com"),
 ]
 
+_MUSIC_EXCLUDED_TERMS = (
+    "podcast", "audiobook", "audio book", "interview", "spoken word",
+    "lecture", "speech", "talk show", "commentary",
+)
+_MUSIC_TITLE_MARKERS = (
+    "official music video", "official video", "official audio",
+    "lyrics", "lyric video", "music video", "full song", "audio",
+    "soundtrack", "ost", "single",
+)
+
+
+def _is_music_candidate(item):
+    """Conservative metadata gate for the dedicated Music surface."""
+    title = str(item.get("title") or "").strip().lower()
+    category = str(item.get("category") or "").strip().lower()
+    platform = str(item.get("platform") or "").strip().lower()
+    tags = item.get("tags") or []
+    if isinstance(tags, str):
+        tags = [tags]
+    tag_text = " ".join(str(tag).lower() for tag in tags[:80])
+    metadata_text = " ".join((
+        str(item.get("artist") or ""),
+        str(item.get("track") or ""),
+        str(item.get("album") or ""),
+        str(item.get("genre") or ""),
+        tag_text,
+    )).lower()
+    searchable = title + " " + metadata_text
+    if any(term in searchable for term in _MUSIC_EXCLUDED_TERMS):
+        return False
+    if platform in ("soundcloud", "bandcamp"):
+        return True
+    if category == "music":
+        return True
+    if any(str(item.get(key) or "").strip() for key in ("artist", "track", "album")):
+        return True
+    if any(marker in searchable for marker in _MUSIC_TITLE_MARKERS):
+        return True
+    return any(tag.strip() in ("music", "song", "songs", "soundtrack") for tag in tags if isinstance(tag, str))
+
 # Bounded, per-provider circuit-breaker state. A half-open probe lease prevents
 # every concurrent feed request from hitting a provider immediately after its
 # cooldown expires. The lease expires even if a timed-out worker never reports.
@@ -1870,6 +1910,11 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
                                 (entry.get("categories") or [""])[0]
                                 if isinstance(entry.get("categories"), list) else ""
                             ),
+                            "artist": entry.get("artist") or entry.get("creator") or "",
+                            "track": entry.get("track") or "",
+                            "album": entry.get("album") or "",
+                            "genre": entry.get("genre") or "",
+                            "tags": entry.get("tags") or [],
                             "language": entry.get("language") or entry.get("audio_language") or entry.get("original_language") or "",
                             "view_count": _safe_nonnegative_int(entry.get("view_count")),
                             "download_count": _safe_nonnegative_int(entry.get("download_count")),
@@ -1911,6 +1956,9 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         errors.extend("%s: temporarily cooling down after repeated failures" % label
                       for label in cooling_providers)
 
+    if surface == "music":
+        # Do not allow the general video ranker to refill Music with unrelated videos.
+        videos = [item for item in videos if _is_music_candidate(item)]
     if surface == "live":
         # Only provider-confirmed live broadcasts belong in this tab. Upcoming
         # and ended streams are deliberately excluded rather than mislabeled.

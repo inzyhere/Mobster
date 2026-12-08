@@ -274,6 +274,7 @@ private fun DiscoverySearchScreen(
             return
         }
         context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
+            putExtra(VideoPlayerActivity.EXTRA_PLAYER_SURFACE, if (selectedTab == "Music") "music" else surfaceFor(selectedTab))
             putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, item.url)
             putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, item.title)
             putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, item.thumbnail)
@@ -282,7 +283,7 @@ private fun DiscoverySearchScreen(
             putExtra(VideoPlayerActivity.EXTRA_PLAYER_CHANNEL_ID, item.channelId)
             putExtra(VideoPlayerActivity.EXTRA_PLAYER_CHANNEL_URL, item.channelUrl)
             val currentIndex = results.indexOfFirst { it.url == item.url }
-            val queue = if (item.isLive || currentIndex < 0) emptyList() else {
+            val queue = if (item.isLive || currentIndex < 0 || selectedTab == "Music") emptyList() else {
                 results.drop(currentIndex + 1)
                     .filterNot { it.isLive || isShortSearchResult(it) }
                     .take(20)

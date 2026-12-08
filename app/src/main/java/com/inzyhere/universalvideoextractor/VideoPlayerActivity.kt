@@ -1465,6 +1465,7 @@ internal fun ResolvedMediaPlayer(
     var automaticDecoderRecoveryAttempts by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
     var preferAvcOnNextResolve by remember(pageUrl, requestHeadersJson) { mutableStateOf(false) }
     var streamUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
+    var resolvedPayload by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var videoTrackUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var audioTrackUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var resolvedMimeType by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
@@ -1511,6 +1512,7 @@ internal fun ResolvedMediaPlayer(
             retryDelayMs = 0L
         }
         streamUrl = ""
+        resolvedPayload = ""
         resolveCompletedAtMs = 0L
         mediaSourceSubmittedAtMs = 0L
         playbackBuffering = false
@@ -1561,6 +1563,7 @@ internal fun ResolvedMediaPlayer(
                     " provider=" + json.optString("provider_id", "unknown")
             )
             if (json.optBoolean("ok")) {
+                resolvedPayload = raw
                 streamUrl = json.optString("url")
                 videoTrackUrl = json.optString("video_url")
                 audioTrackUrl = json.optString("audio_url")
@@ -1707,8 +1710,9 @@ internal fun ResolvedMediaPlayer(
                 androidx.compose.material3.CircularProgressIndicator()
             }
         } else {
-        LaunchedEffect(player) {            val audioOnlyPreference = context.getSharedPreferences("mobster_playback_state", 0)
-                .getBoolean("audio_only", false)
+        LaunchedEffect(player) {            val audioOnlyPreference = recommendationSurface == "music" ||
+                context.getSharedPreferences("mobster_playback_state", 0)
+                    .getBoolean("audio_only", false)
             audioOnlyPlayback = audioOnlyPreference
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, audioOnlyPreference).build()
             playbackBinder?.setAudioOnly(audioOnlyPreference)
@@ -1877,6 +1881,10 @@ internal fun ResolvedMediaPlayer(
             fun mediaSourceFactory(headers: Map<String, String>): DefaultMediaSourceFactory =
                 MediaPlaybackCache.mediaSourceFactory(context, headers)
             try {
+                if (recommendationSurface == "music") {
+                    require(resolvedPayload.isNotBlank()) { "Music stream metadata is unavailable." }
+                    playbackBinder?.playAudioResolved(resolvedPayload, pageUrl)
+                } else {
                 val mediaSourceBuildStartedAtMs = SystemClock.elapsedRealtime()
                 if (videoTrackUrl.isNotBlank() && audioTrackUrl.isNotBlank()) {
                     val videoFactory = mediaSourceFactory(videoHeaders)
@@ -1936,6 +1944,7 @@ internal fun ResolvedMediaPlayer(
                             (mediaSourceSubmittedAtMs - resolveCompletedAtMs).takeIf { resolveCompletedAtMs > 0L }
                     )
                     playbackBinder?.play(mediaSource, pageUrl, restoreDescriptor, item)
+                }
                 }
             } catch (playbackError: Exception) {
                 android.util.Log.e("MobsterPlayer", "Could not prepare media source host=${runCatching { Uri.parse(pageUrl).host }.getOrNull() ?: "unknown"} error=${playbackError.javaClass.simpleName}")
