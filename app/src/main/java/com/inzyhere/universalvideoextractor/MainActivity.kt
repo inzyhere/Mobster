@@ -533,7 +533,7 @@ private fun ExtractorScreen(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
         bottomBar = {
-            if (activeTab !in setOf(2, 4, 8, 10, 11)) {
+            if (activeTab !in setOf(2, 4, 8, 11)) {
                 MobsterBottomBar(
                     selectedTab = when (activeTab) {
                         1 -> historyReturnTab
