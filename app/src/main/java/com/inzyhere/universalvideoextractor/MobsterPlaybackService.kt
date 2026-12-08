@@ -103,9 +103,15 @@ class MobsterPlaybackService : MediaSessionService() {
         }
     }
 
+    @Volatile private var activeAudioOnly: Boolean = false
+
     inner class LocalBinder : Binder() {
         val player: ExoPlayer
             get() = this@MobsterPlaybackService.player
+        val currentPlaybackKey: String
+            get() = activePlaybackKey.orEmpty()
+        val isAudioOnlyPlayback: Boolean
+            get() = activeAudioOnly
 
         fun play(
             source: MediaSource,
@@ -113,6 +119,7 @@ class MobsterPlaybackService : MediaSessionService() {
             restoreDescriptor: String = "",
             mediaItem: MediaItem? = null
         ) {
+            activeAudioOnly = false
             restoreJob?.cancel()
             restoreJob = null
             val requestedMediaUri = mediaItem?.localConfiguration?.uri
@@ -187,6 +194,7 @@ class MobsterPlaybackService : MediaSessionService() {
         }
 
         fun playAudioResolved(payload: String, playbackKey: String) {
+            activeAudioOnly = true
             restoreJob?.cancel()
             restoreJob = null
             persistPlaybackPosition()
@@ -248,6 +256,7 @@ class MobsterPlaybackService : MediaSessionService() {
             playbackKey: String,
             audioOnly: Boolean = false
         ) {
+            activeAudioOnly = audioOnly
             require(uri.scheme.equals("content", true) || uri.scheme.equals("file", true)) {
                 "Local media URI must use content:// or file://"
             }
