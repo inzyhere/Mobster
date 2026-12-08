@@ -1062,7 +1062,6 @@ fun VideoDiscoverySection(
                 }
             }
         }
-    }
     LazyColumn(
         modifier = Modifier.weight(1f).fillMaxWidth(),
         state = listState,
