@@ -2028,7 +2028,32 @@ internal fun ResolvedMediaPlayer(
                     delay(250)
                 }
             }
-            Box(surfaceModifier) {
+            if (recommendationSurface == "music") {
+                MusicNowPlayingScreen(
+                    modifier = surfaceModifier,
+                    title = mediaTitle,
+                    artist = uploader.ifBlank { platform.ifBlank { "Mobster Music" } },
+                    artworkUrl = thumbnailUrl,
+                    positionMs = currentPosition,
+                    durationMs = totalDuration,
+                    isPlaying = playerIsPlaying,
+                    isBuffering = playbackBuffering,
+                    canGoPrevious = player.hasPreviousMediaItem(),
+                    canGoNext = player.hasNextMediaItem(),
+                    onPlayPause = {
+                        if (playerIsPlaying) player.pause() else {
+                            if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
+                            player.play()
+                        }
+                    },
+                    onPrevious = { if (player.hasPreviousMediaItem()) player.seekToPreviousMediaItem() },
+                    onNext = { if (player.hasNextMediaItem()) player.seekToNextMediaItem() },
+                    onSeek = { target ->
+                        player.seekTo(target)
+                        currentPosition = target
+                    }
+                )
+            } else Box(surfaceModifier) {
 
                 if (isLiveStream) {
                     Surface(
