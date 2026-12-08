@@ -579,7 +579,6 @@ private fun ExtractorScreen(
                     themeMode = themeMode,
                     onThemeModeChange = onThemeModeChange,
                     onBack = { activeTab = 5 },
-                    onOpenAccountPrivacy = { activeTab = 10 },
                     onOpenAbout = { aboutReturnTab = 4; activeTab = 8 }
                 )
             }
