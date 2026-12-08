@@ -234,7 +234,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         requestedTab = intent.getIntExtra(EXTRA_OPEN_TAB, -1)
-            .takeIf { it in setOf(0, 2, 5, 7) } ?: -1
+            .takeIf { it in setOf(0, 2, 5, 6, 7) } ?: -1
         if (requestedTab >= 0) navigationSequence++
         incomingNotificationId = intent.getStringExtra("mobster_notification_id")
             ?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{16,80}")) }
@@ -359,7 +359,7 @@ private fun ExtractorScreen(
     val downloadScope = rememberCoroutineScope()
     var activeTab by remember {
         mutableIntStateOf(
-            requestedTab.takeIf { it in setOf(0, 2, 5, 7) }
+            requestedTab.takeIf { it in setOf(0, 2, 5, 6, 7) }
                 ?: if (initialNotificationId != null) 5 else 0
         )
     }
@@ -386,7 +386,7 @@ private fun ExtractorScreen(
         if (!initialNotificationId.isNullOrBlank()) activeTab = 5
     }
     LaunchedEffect(requestedTab, navigationSequence) {
-        if (requestedTab in setOf(0, 2, 5, 7)) activeTab = requestedTab
+        if (requestedTab in setOf(0, 2, 5, 6, 7)) activeTab = requestedTab
     }
     BackHandler(enabled = true) {
         if (activeTab == 1) {
@@ -550,9 +550,7 @@ private fun ExtractorScreen(
                         else -> activeTab
                     }
                 ) { destination ->
-                    if (destination == 6) {
-                        context.startActivity(android.content.Intent(context, DiscoverySearchActivity::class.java).putExtra(DiscoverySearchActivity.EXTRA_QUERY, ""))
-                    } else if (destination == 0 && activeTab == 0) homeReselectKey++
+                    if (destination == 0 && activeTab == 0) homeReselectKey++
                     else {
                         if (destination == 3) downloadsReturnTab = activeTab
                         activeTab = destination
@@ -577,12 +575,22 @@ private fun ExtractorScreen(
                     },
                     onOpenShorts = { activeTab = 2 },
                     onOpenNotifications = { activeTab = 7 },
-                    onOpenCommunity = { activeTab = 9 },
                     homeReselectKey = homeReselectKey
                 )
             }
             1 -> Box(Modifier.fillMaxSize().padding(padding)) { WatchHistoryScreen() }
             2 -> Box(Modifier.fillMaxSize()) { ShortsFeedScreen(modifier = Modifier.fillMaxSize()) }
+            6 -> Box(Modifier.fillMaxSize().padding(padding)) {
+                VideoDiscoverySection(
+                    modifier = Modifier.fillMaxSize(),
+                    initialFeedQuery = "Live videos",
+                    onSearch = { context.startActivity(android.content.Intent(context, DiscoverySearchActivity::class.java).putExtra(DiscoverySearchActivity.EXTRA_QUERY, "")) },
+                    onOpenDownloads = { downloadsReturnTab = 6; activeTab = 3 },
+                    onOpenHistory = { historyReturnTab = 6; activeTab = 1 },
+                    onOpenShorts = { activeTab = 2 },
+                    onOpenNotifications = { activeTab = 7 }
+                )
+            }
             3 -> Box(Modifier.fillMaxSize().padding(padding)) { DownloadsScreen() }
             4 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 SettingsScreen(
