@@ -106,13 +106,24 @@ internal fun StremioCatalogueScreen(
         }
     }
 
-    LaunchedEffect(selectedCatalog) {
+    LaunchedEffect(selectedCatalog, searchQuery) {
         val catalog = selectedCatalog ?: return@LaunchedEffect
+        val term = searchQuery.trim()
+        if (term.isNotBlank() && "search" !in catalog.extra) {
+            catalogItems = emptyList()
+            error = "Search isn't supported by this catalogue."
+            loadingItems = false
+            return@LaunchedEffect
+        }
+        if (term.isNotBlank()) kotlinx.coroutines.delay(320)
         loadingItems = true
         error = null
         selectedItem = null
         metadata = null
-        catalogueResult { discovery.browse(catalog.type, catalog.id) }
+        catalogueResult {
+            if (term.isBlank()) discovery.browse(catalog.type, catalog.id)
+            else discovery.search(catalog.type, term)
+        }
             .onSuccess { catalogItems = it }
             .onFailure {
                 android.util.Log.w("MobsterCatalogue", "Catalogue request failed", it)
@@ -236,8 +247,11 @@ internal fun StremioCatalogueScreen(
                             val catalog = selectedCatalog
                             if (catalog != null) {
                                 loadingItems = true
-                                catalogueResult { discovery.browse(catalog.type, catalog.id) }
-                                    .onSuccess { catalogItems = it }
+                                catalogueResult {
+                                    val term = searchQuery.trim()
+                                    if (term.isBlank()) discovery.browse(catalog.type, catalog.id)
+                                    else discovery.search(catalog.type, term)
+                                }.onSuccess { catalogItems = it }
                                     .onFailure {
                                         android.util.Log.w("MobsterCatalogue", "Catalogue retry failed", it)
                                         error = "Couldn't load titles. Try again."
