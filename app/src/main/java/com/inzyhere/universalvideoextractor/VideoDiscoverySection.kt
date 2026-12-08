@@ -1235,7 +1235,7 @@ fun VideoDiscoverySection(
                                 VideoPlayerActivity.EXTRA_PLAYER_QUEUE_JSON,
                                 encodePlayerQueue(
                                     videos.dropWhile { it.url != video.url }.drop(1)
-                                        .filter { !it.isLive && !it.isShort }
+                                        .filter { !it.isLive && !it.isShort && (!video.isMusic || it.isMusic) }
                                         .take(20)
                                         .map {
                                             PlayerQueueItem(
