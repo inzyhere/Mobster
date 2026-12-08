@@ -2136,6 +2136,22 @@ mod tests {
             now,
         ).unwrap();
 
+        // Simulate a failed peer, fresh signed advertisement, deliberate
+        // re-approval, and then a permanent local revocation.
+        {
+            let mut registry = requester.peer_registry.lock().await;
+            registry.mark_unavailable(&responder.node_identity.node_id(), "test outage").unwrap();
+            assert!(registry.trusted_peers(now).unwrap().is_empty());
+            registry.register_candidate(&advertisement, now).unwrap();
+            assert!(registry.trusted_peers(now).unwrap().is_empty());
+            assert_eq!(registry.list().unwrap()[0].state, "candidate");
+            registry.approve(&responder.node_identity.node_id(), now).unwrap();
+            assert_eq!(registry.trusted_peers(now).unwrap().len(), 1);
+            registry.revoke(&responder.node_identity.node_id()).unwrap();
+            assert!(registry.register_candidate(&advertisement, now).is_err());
+            assert!(registry.trusted_peers(now).unwrap().is_empty());
+        }
+
         let replay = peer_search_handler(State(responder), Json(request)).await;
         assert!(matches!(replay, Err((StatusCode::UNAUTHORIZED, _))));
     }
