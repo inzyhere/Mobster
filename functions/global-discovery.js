@@ -732,12 +732,14 @@ function mergeProviderResults(successful, limit) {
         continue;
       }
       const existing = merged.get(key);
+      const providerRecord = Array.isArray(item.sourceRecords)
+        ? item.sourceRecords.find(record => record?.providerId === providerId) : null;
       const sourceRecord = {
         providerId,
-        providerContentId: item.providerContentId || null,
-        sourceUrl: item.sourceUrl || item.canonicalUrl || null,
-        license: item.license || null,
-        licenseUrl: item.licenseUrl || null
+        providerContentId: item.providerContentId || providerRecord?.providerContentId || null,
+        sourceUrl: item.sourceUrl || providerRecord?.sourceUrl || item.canonicalUrl || null,
+        license: item.license || providerRecord?.license || null,
+        licenseUrl: item.licenseUrl || providerRecord?.licenseUrl || null
       };
       if (existing) {
         if (!existing.sourceProviders.includes(providerId)) existing.sourceProviders.push(providerId);
@@ -748,8 +750,12 @@ function mergeProviderResults(successful, limit) {
         )) existing.sourceRecords.push(sourceRecord);
         // Preserve useful licensing/attribution metadata even when the first
         // provider's record did not include it.
-        if (!existing.license && item.license) existing.license = item.license;
-        if (!existing.licenseUrl && item.licenseUrl) existing.licenseUrl = item.licenseUrl;
+        if (!existing.license && (item.license || sourceRecord.license)) {
+          existing.license = item.license || sourceRecord.license;
+        }
+        if (!existing.licenseUrl && (item.licenseUrl || sourceRecord.licenseUrl)) {
+          existing.licenseUrl = item.licenseUrl || sourceRecord.licenseUrl;
+        }
         if (!existing.sourceUrl && item.sourceUrl) existing.sourceUrl = item.sourceUrl;
         continue;
       }
@@ -758,7 +764,9 @@ function mergeProviderResults(successful, limit) {
         ...item,
         ...(canonicalUrl ? { canonicalUrl } : {}),
         sourceProviders: [providerId],
-        sourceRecords: [sourceRecord]
+        sourceRecords: [sourceRecord],
+        license: item.license || sourceRecord.license || null,
+        licenseUrl: item.licenseUrl || sourceRecord.licenseUrl || null
       });
     }
   }
