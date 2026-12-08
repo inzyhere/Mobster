@@ -952,8 +952,12 @@ fun VideoDiscoverySection(
         }.distinctUntilChanged().debounce(180).collect { candidate ->
             if (!homeScreenResumed) return@collect
             val playing = activePlayer
-            if (playing != null && (candidate == null ||
-                    candidate.url != playing.url || candidate.url == suppressedAutoPlayUrl)) {
+            // On returning from Search/another Activity, the LazyColumn can
+            // briefly report no visible candidate before its first layout pass.
+            // Treat that as a transient layout gap, not as a request to destroy
+            // the still-playing service session.
+            if (playing != null && candidate != null &&
+                    (candidate.url != playing.url || candidate.url == suppressedAutoPlayUrl)) {
                 // The inline player is service-owned. Stop it when its card is no
                 // longer the active feed item; never replace it with another card.
                 context.startService(Intent(context, MobsterPlaybackService::class.java)
