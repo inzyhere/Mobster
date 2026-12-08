@@ -1511,6 +1511,9 @@ internal fun ResolvedMediaPlayer(
     onUserInteraction: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val localProgressKey = remember(pageUrl, contentContext) {
+        LocalPlaybackProgressStore.key(pageUrl, contentContext)
+    }
     var playbackBinder by remember { mutableStateOf<MobsterPlaybackService.LocalBinder?>(null) }
     DisposableEffect(context) {
         val appContext = context.applicationContext
@@ -1544,7 +1547,13 @@ internal fun ResolvedMediaPlayer(
     var resolvedMimeType by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var resolvedHeight by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
     var preferredMaxVideoHeight by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
-    var pendingQualitySeekPositionMs by remember(pageUrl, requestHeadersJson) { mutableStateOf<Long?>(null) }
+    var pendingQualitySeekPositionMs by remember(pageUrl, requestHeadersJson, localProgressKey) {
+        val saved = if (contentContext != null) LocalPlaybackProgressStore.get(context, localProgressKey) else null
+        mutableStateOf(saved?.takeIf {
+            !it.completed && it.positionMs >= 5_000L &&
+                (it.durationMs <= 0L || it.positionMs < it.durationMs - 15_000L)
+        }?.positionMs)
+    }
     var resolvedIsLive by remember(pageUrl, requestHeadersJson) { mutableStateOf(false) }
     var retryDelayMs by remember(pageUrl, requestHeadersJson) { mutableStateOf(0L) }
     var httpHeaders by remember(pageUrl, requestHeadersJson) { mutableStateOf(emptyMap<String, String>()) }
@@ -1789,6 +1798,11 @@ internal fun ResolvedMediaPlayer(
                             uploader, platform, value = second,
                             duration = (player.duration / 1000L).coerceAtLeast(0L),
                             surface = recommendationSurface, thumbnail = thumbnailUrl)
+                        if (contentContext != null && !resolvedIsLive) {
+                            LocalPlaybackProgressStore.save(
+                                context, localProgressKey, player.currentPosition, player.duration
+                            )
+                        }
                         lastRecordedSecond = second
                     }
                 }
@@ -1823,6 +1837,11 @@ internal fun ResolvedMediaPlayer(
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     playbackBuffering = playbackState == Player.STATE_BUFFERING
                     if (playbackState == Player.STATE_ENDED) {
+                        if (contentContext != null && !resolvedIsLive) {
+                            LocalPlaybackProgressStore.save(
+                                context, localProgressKey, player.duration, player.duration, completed = true
+                            )
+                        }
                         FeedEngagement.record(context, "watch_complete", pageUrl, mediaTitle,
                             uploader, platform, value = (player.duration / 1000L).coerceAtLeast(0L),
                             duration = (player.duration / 1000L).coerceAtLeast(0L),
