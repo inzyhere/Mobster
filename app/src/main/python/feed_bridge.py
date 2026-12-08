@@ -1210,6 +1210,18 @@ def search_peertube_catalogue_json(query, limit=8):
     return json.dumps(rows, ensure_ascii=False)
 
 
+def _peertube_catalogue_license_allowed(label):
+    """Only include videos with an explicit reusable CC or public-domain licence."""
+    normalized = " ".join(str(label or "").strip().lower().replace("-", " ").split())
+    if not normalized or "non commercial" in normalized or "noncommercial" in normalized:
+        return False
+    return (
+        "attribution" in normalized or
+        "public domain" in normalized or
+        normalized in {"cc0", "cc zero", "creative commons zero"}
+    )
+
+
 def _fetch_sepia_search_videos(query, per_source, offset=0):
     """Search the public federated PeerTube index through its documented API."""
     query = str(query or "").strip()
@@ -1280,6 +1292,9 @@ def _fetch_sepia_search_videos(query, per_source, offset=0):
             language = {}
         if not isinstance(category, dict):
             category = {}
+        licence_label = str(licence.get("label") or "").strip()
+        if not _peertube_catalogue_license_allowed(licence_label):
+            continue
         live_status = str(item.get("liveStatus") or item.get("live_status") or "").strip().lower()
         is_live = _explicit_true(item.get("isLive")) or _explicit_true(item.get("is_live")) or live_status == "is_live"
         rows.append({
@@ -1299,7 +1314,7 @@ def _fetch_sepia_search_videos(query, per_source, offset=0):
             "upload_date": str(item.get("publishedAt") or item.get("createdAt") or ""),
             "view_count": _safe_nonnegative_int(item.get("views")),
             "like_count": _safe_nonnegative_int(item.get("likes")),
-            "license": str(licence.get("label") or ""),
+            "license": licence_label,
             "language": str(language.get("id") or ""),
             "category": str(category.get("label") or ""),
             "_indexed_result": True,
