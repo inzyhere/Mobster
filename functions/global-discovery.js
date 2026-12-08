@@ -804,7 +804,7 @@ async function persistCanonicalResults(db, items, clock = () => Date.now()) {
       height: Number.isInteger(item.height) && item.height > 0 ? Math.min(item.height, 100_000) : null,
       updatedAt: now
     };
-    batch.set(contentRef, { ...content, createdAt: now }, { merge: true });
+    batch.set(contentRef, content, { merge: true });
 
     const sourceRecords = Array.isArray(item.sourceRecords) ? item.sourceRecords : [];
     for (const source of sourceRecords) {
