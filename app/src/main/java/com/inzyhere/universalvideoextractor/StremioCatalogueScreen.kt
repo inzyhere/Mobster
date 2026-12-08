@@ -88,6 +88,9 @@ internal fun StremioCatalogueScreen(
     var peerTubeItems by remember { mutableStateOf(emptyList<PeerTubeMovieDiscovery.Item>()) }
     var peerTubeLoading by remember { mutableStateOf(false) }
     var peerTubeError by remember { mutableStateOf<String?>(null) }
+    var commonsItems by remember { mutableStateOf(emptyList<WikimediaCommonsMovieDiscovery.Item>()) }
+    var commonsLoading by remember { mutableStateOf(false) }
+    var commonsError by remember { mutableStateOf<String?>(null) }
 
     BackHandler(enabled = selectedItem != null) {
         selectedItem = null
@@ -154,6 +157,9 @@ internal fun StremioCatalogueScreen(
         peerTubeItems = emptyList()
         peerTubeError = null
         peerTubeLoading = false
+        commonsItems = emptyList()
+        commonsError = null
+        commonsLoading = false
         archiveDownload = null
         val item = selectedItem ?: return@LaunchedEffect
         loadingMetadata = true
@@ -536,6 +542,87 @@ internal fun StremioCatalogueScreen(
                             if (!peerTubeLoading && peerTubeItems.isEmpty() && peerTubeError == null) {
                                 Text(
                                     "Search the federated PeerTube network for independently hosted videos.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    scope.launch {
+                                        commonsLoading = true
+                                        commonsError = null
+                                        commonsItems = emptyList()
+                                        catalogueResult {
+                                            WikimediaCommonsMovieDiscovery.search(context = context, query = details.name)
+                                        }.onSuccess { commonsItems = it }
+                                            .onFailure {
+                                                android.util.Log.w("MobsterCatalogue", "Wikimedia Commons search failed", it)
+                                                commonsError = "Couldn't search Wikimedia Commons. Try again."
+                                            }
+                                        commonsLoading = false
+                                    }
+                                },
+                                enabled = !commonsLoading,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(if (commonsLoading) "Searching Wikimedia Commons…" else "Find openly licensed videos on Wikimedia Commons")
+                            }
+                            if (commonsError != null) {
+                                Text(commonsError.orEmpty(), color = MaterialTheme.colorScheme.error)
+                                TextButton(onClick = {
+                                    scope.launch {
+                                        commonsLoading = true
+                                        commonsError = null
+                                        catalogueResult {
+                                            WikimediaCommonsMovieDiscovery.search(context = context, query = details.name)
+                                        }.onSuccess { commonsItems = it }
+                                            .onFailure { commonsError = "Couldn't search Wikimedia Commons. Try again." }
+                                        commonsLoading = false
+                                    }
+                                }) { Text("Try again") }
+                            }
+                            commonsItems.forEach { commonsItem ->
+                                Row(
+                                    Modifier.fillMaxWidth().padding(vertical = MobsterSpacing.xs),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CatalogueArtwork(
+                                        imageUrl = commonsItem.thumbnailUrl,
+                                        title = commonsItem.title,
+                                        modifier = Modifier.size(width = 88.dp, height = 64.dp)
+                                    )
+                                    Spacer(Modifier.width(MobsterSpacing.sm))
+                                    Column(
+                                        Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(commonsItem.title, fontWeight = FontWeight.Medium)
+                                        Text(
+                                            listOf(commonsItem.creator, commonsItem.licence)
+                                                .filter { it.isNotBlank() }.joinToString(" · "),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2
+                                        )
+                                        Text(
+                                            "Wikimedia Commons · Open licence",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        TextButton(onClick = {
+                                            onPlayArchive(commonsItem.mediaUrl, commonsItem.title, commonsItem.thumbnailUrl)
+                                        }) { Text("Play") }
+                                        TextButton(onClick = {
+                                            archiveDownload = Triple(commonsItem.mediaUrl, commonsItem.title, commonsItem.thumbnailUrl)
+                                        }) { Text("Download") }
+                                    }
+                                }
+                            }
+                            if (!commonsLoading && commonsItems.isEmpty() && commonsError == null) {
+                                Text(
+                                    "Search Commons for freely licensed video files.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
