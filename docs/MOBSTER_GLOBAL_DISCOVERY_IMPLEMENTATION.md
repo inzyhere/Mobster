@@ -28,9 +28,9 @@ The 100-call default is subject to change and may differ for this Google Cloud p
 
 ## Important boundaries
 
-- The endpoint queries the three registered adapters above; it does not query the standalone Rust web crawler/index and must not be described as complete global discovery.
+- The endpoint queries the four registered adapters: YouTube Data API, Internet Archive, PeerTube through Sepia Search, and Wikimedia Commons. It does not query the standalone Rust web crawler/index and must not be described as complete global discovery.
 - PeerTube results are limited to records explicitly marked public with a reusable Attribution, public-domain, or CC0-style licence. Private, unknown-licence and non-commercial records are excluded. The adapter returns canonical video pages and metadata; successful search does not prove playback availability.
-- Wikimedia Commons is currently integrated in the Android catalogue flow, not yet registered in this backend multi-provider endpoint.
+- Wikimedia Commons is registered in this backend endpoint. It searches file namespace entries, resolves video derivatives through `videoinfo`, validates media hosts, and includes source-page and Creative Commons attribution links. Results with unknown or non-commercial licences are excluded; public-domain records require an explicit public-domain marker when no licence URL is present.
 - This endpoint returns transient search results; it does not yet persist a canonical global content index.
 - It does not scrape arbitrary websites, bypass provider restrictions, resolve signed playback URLs, or claim universal coverage.
 - Provider errors fail closed with bounded user-facing messages. API keys remain in Secret Manager-backed function configuration and are never returned to clients.
@@ -38,12 +38,11 @@ The 100-call default is subject to change and may differ for this Google Cloud p
 
 ## Next implementation stages
 
-1. Register the existing Wikimedia Commons public-media adapter in this backend endpoint with the same licence and URL validation rules.
-2. Add source-health and provider capability metadata to the registry.
-3. Add a normalized canonical index with separate source records and bounded candidate retrieval.
-4. Connect the standalone Rust search node through an authenticated, bounded service boundary; it is currently loopback-only and isolated.
-5. Add explicit Shorts classification using reliable metadata rather than guessing from titles or duration alone.
-6. Verify mixed-feed pagination, partial provider failure, Android integration, deployment and real-device playback.
+1. Add source-health and provider capability metadata to the registry.
+2. Add a normalized canonical index with separate source records and bounded candidate retrieval.
+3. Connect the standalone Rust search node through an authenticated, bounded service boundary; it is currently loopback-only and isolated.
+4. Add explicit Shorts classification using reliable metadata rather than guessing from titles or duration alone.
+5. Verify mixed-feed pagination, partial provider failure, Android integration, deployment and real-device playback.
 
 
 ## Replacement direction
