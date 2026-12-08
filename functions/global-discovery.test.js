@@ -1056,7 +1056,7 @@ test("canonical index tracks source observations without deleting sources not se
           }]
         }],
         nextCursor: null
-      }
+      })
     }]
   });
 
