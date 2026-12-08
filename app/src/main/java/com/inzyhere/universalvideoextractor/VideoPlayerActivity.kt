@@ -2186,7 +2186,7 @@ internal fun ResolvedMediaPlayer(
                             if (canSeekToLive) Modifier.clickable { player.seekToDefaultPosition() }
                             else Modifier
                         ),
-                        color = androidx.compose.ui.graphics.Color(0xFFD32F2F),
+                        color = MobsterPalette.BrandRed,
                         contentColor = androidx.compose.ui.graphics.Color.White,
                         shape = RoundedCornerShape(50),
                         shadowElevation = 3.dp

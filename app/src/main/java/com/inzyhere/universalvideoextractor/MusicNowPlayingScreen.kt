@@ -88,7 +88,7 @@ internal fun MusicNowPlayingScreen(
 
     Column(
         modifier = modifier.fillMaxSize()
-            .background(Brush.verticalGradient(listOf(MaterialTheme.colorScheme.background, MaterialTheme.colorScheme.background, MaterialTheme.colorScheme.background)))
+            .background(Brush.verticalGradient(listOf(Color(0xFF28252B), Color(0xFF111114), Color(0xFF080809))))
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 26.dp)
             .padding(top = 34.dp, bottom = 20.dp),
@@ -99,11 +99,11 @@ internal fun MusicNowPlayingScreen(
                 onClick = { activity?.finish() },
                 modifier = Modifier.align(Alignment.CenterStart).size(42.dp)
             ) {
-                Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = "Close music player", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(30.dp))
+                Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = "Close music player", tint = Color.White, modifier = Modifier.size(30.dp))
             }
             Text(
                 "NOW PLAYING",
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = .62f),
+                color = Color.White.copy(alpha = .62f),
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.align(Alignment.Center)
@@ -113,7 +113,7 @@ internal fun MusicNowPlayingScreen(
         Surface(
             modifier = Modifier.fillMaxWidth().aspectRatio(1f).heightIn(max = 340.dp),
             shape = RoundedCornerShape(18.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant,
+            color = Color(0xFF29272C),
             shadowElevation = 18.dp
         ) {
             if (artworkUrl.isNotBlank()) {
@@ -125,14 +125,14 @@ internal fun MusicNowPlayingScreen(
                 )
             } else {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("♪", color = MaterialTheme.colorScheme.onSurface.copy(alpha = .72f), style = MaterialTheme.typography.displayLarge)
+                    Text("♪", color = Color.White.copy(alpha = .72f), style = MaterialTheme.typography.displayLarge)
                 }
             }
         }
         Spacer(Modifier.height(30.dp))
         Text(
             title.ifBlank { "Unknown track" },
-            color = MaterialTheme.colorScheme.onSurface,
+            color = Color.White,
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
             maxLines = 2,
@@ -141,7 +141,7 @@ internal fun MusicNowPlayingScreen(
         Spacer(Modifier.height(5.dp))
         Text(
             artist.ifBlank { "Unknown artist" },
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .62f),
+            color = Color.White.copy(alpha = .62f),
             style = MaterialTheme.typography.bodyLarge,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -162,8 +162,8 @@ internal fun MusicNowPlayingScreen(
             enabled = duration > 0L
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(formatMusicTime(scrubPosition.toLong()), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .58f), style = MaterialTheme.typography.labelSmall)
-            Text("-${formatMusicTime((duration - scrubPosition.toLong()).coerceAtLeast(0L))}", color = MaterialTheme.colorScheme.onSurface.copy(alpha = .58f), style = MaterialTheme.typography.labelSmall)
+            Text(formatMusicTime(scrubPosition.toLong()), color = Color.White.copy(alpha = .58f), style = MaterialTheme.typography.labelSmall)
+            Text("-${formatMusicTime((duration - scrubPosition.toLong()).coerceAtLeast(0L))}", color = Color.White.copy(alpha = .58f), style = MaterialTheme.typography.labelSmall)
         }
         Spacer(Modifier.height(18.dp))
         Row(
@@ -172,24 +172,24 @@ internal fun MusicNowPlayingScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onPrevious, enabled = canGoPrevious, modifier = Modifier.size(54.dp)) {
-                Icon(Icons.Outlined.SkipPrevious, contentDescription = "Previous track", tint = if (canGoPrevious) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = .25f), modifier = Modifier.size(34.dp))
+                Icon(Icons.Outlined.SkipPrevious, contentDescription = "Previous track", tint = if (canGoPrevious) Color.White else Color.White.copy(alpha = .25f), modifier = Modifier.size(34.dp))
             }
-            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(76.dp)) {
+            Surface(shape = CircleShape, color = Color.White, modifier = Modifier.size(76.dp)) {
                 IconButton(onClick = onPlayPause, modifier = Modifier.fillMaxSize()) {
                     if (isBuffering) {
-                        CircularProgressIndicator(modifier = Modifier.size(28.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
+                        CircularProgressIndicator(modifier = Modifier.size(28.dp), color = Color.Black, strokeWidth = 2.dp)
                     } else {
                         Icon(
                             if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                             contentDescription = if (isPlaying) "Pause" else "Play",
-                            tint = MaterialTheme.colorScheme.onPrimary,
+                            tint = Color.Black,
                             modifier = Modifier.size(42.dp)
                         )
                     }
                 }
             }
             IconButton(onClick = onNext, enabled = canGoNext, modifier = Modifier.size(54.dp)) {
-                Icon(Icons.Outlined.SkipNext, contentDescription = "Next track", tint = if (canGoNext) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = .25f), modifier = Modifier.size(34.dp))
+                Icon(Icons.Outlined.SkipNext, contentDescription = "Next track", tint = if (canGoNext) Color.White else Color.White.copy(alpha = .25f), modifier = Modifier.size(34.dp))
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -202,7 +202,7 @@ internal fun MusicNowPlayingScreen(
                 Icon(
                     Icons.Outlined.Shuffle,
                     contentDescription = if (shuffleEnabled) "Turn shuffle off" else "Turn shuffle on",
-                    tint = if (shuffleEnabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = .48f)
+                    tint = if (shuffleEnabled) Color.White else Color.White.copy(alpha = .48f)
                 )
             }
             IconButton(onClick = onRepeatCycle) {
@@ -214,24 +214,24 @@ internal fun MusicNowPlayingScreen(
                             2 -> "Repeat all"
                             else -> "Repeat off"
                         },
-                        tint = if (repeatMode == 0) MaterialTheme.colorScheme.onSurface.copy(alpha = .48f) else MaterialTheme.colorScheme.onSurface
+                        tint = if (repeatMode == 0) Color.White.copy(alpha = .48f) else Color.White
                     )
                     if (repeatMode == 1) {
-                        Text("1", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelSmall,
+                        Text("1", color = Color.White, style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold)
                     }
                 }
             }
             Text(
                 when (repeatMode) { 1 -> "Repeat one"; 2 -> "Repeat all"; else -> "Repeat off" },
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = .58f),
+                color = Color.White.copy(alpha = .58f),
                 style = MaterialTheme.typography.labelSmall
             )
         }
         Spacer(Modifier.height(12.dp))
         if (queueItems.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
-            Text("UP NEXT", color = MaterialTheme.colorScheme.onSurface.copy(alpha = .62f),
+            Text("UP NEXT", color = Color.White.copy(alpha = .62f),
                 style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.align(Alignment.Start))
             Column(
@@ -248,25 +248,25 @@ internal fun MusicNowPlayingScreen(
                         Surface(
                             modifier = Modifier.size(38.dp),
                             shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant
+                            color = Color(0xFF29272C)
                         ) {
                             if (item.thumbnail.startsWith("https://") || item.thumbnail.startsWith("http://")) {
                                 AsyncImage(model = item.thumbnail, contentDescription = null,
                                     modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                             } else Box(contentAlignment = Alignment.Center) {
-                                Text("♪", color = MaterialTheme.colorScheme.onSurface.copy(alpha = .7f))
+                                Text("♪", color = Color.White.copy(alpha = .7f))
                             }
                         }
                         Column(Modifier.weight(1f)) {
-                            Text(item.title, color = MaterialTheme.colorScheme.onSurface, maxLines = 1,
+                            Text(item.title, color = Color.White, maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Medium)
-                            Text(item.artist.ifBlank { item.uploader.ifBlank { item.platform } }, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .5f),
+                            Text(item.artist.ifBlank { item.uploader.ifBlank { item.platform } }, color = Color.White.copy(alpha = .5f),
                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.labelSmall)
                         }
-                        Text("${index + 1}", color = MaterialTheme.colorScheme.onSurface.copy(alpha = .42f),
+                        Text("${index + 1}", color = Color.White.copy(alpha = .42f),
                             style = MaterialTheme.typography.labelSmall)
                     }
                 }
@@ -274,7 +274,7 @@ internal fun MusicNowPlayingScreen(
         }
         Text(
             "Playing through Mobster",
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .42f),
+            color = Color.White.copy(alpha = .42f),
             style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.align(Alignment.CenterHorizontally)
         )

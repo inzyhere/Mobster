@@ -48,14 +48,7 @@ private val MobsterLightColors = lightColorScheme(
     outline = MobsterPalette.Black.copy(alpha = 0f),
     outlineVariant = MobsterPalette.Black.copy(alpha = 0f),
     inverseSurface = MobsterPalette.Black, inverseOnSurface = MobsterPalette.White,
-    inversePrimary = MobsterPalette.BrandRed,
-    error = MobsterPalette.BrandRed, onError = MobsterPalette.White,
-    errorContainer = MobsterPalette.BrandRed, onErrorContainer = MobsterPalette.White,
-    surfaceDim = MobsterPalette.White, surfaceBright = MobsterPalette.White,
-    surfaceContainerLowest = MobsterPalette.White, surfaceContainerLow = MobsterPalette.White,
-    surfaceContainer = MobsterPalette.White, surfaceContainerHigh = MobsterPalette.White,
-    surfaceContainerHighest = MobsterPalette.White,
-    surfaceTint = MobsterPalette.BrandRed
+    inversePrimary = MobsterPalette.BrandRed
 )
 
 private val MobsterDarkColors = darkColorScheme(
@@ -70,14 +63,7 @@ private val MobsterDarkColors = darkColorScheme(
     outline = MobsterPalette.White.copy(alpha = 0f),
     outlineVariant = MobsterPalette.White.copy(alpha = 0f),
     inverseSurface = MobsterPalette.White, inverseOnSurface = MobsterPalette.Black,
-    inversePrimary = MobsterPalette.BrandRed,
-    error = MobsterPalette.BrandRed, onError = MobsterPalette.White,
-    errorContainer = MobsterPalette.BrandRed, onErrorContainer = MobsterPalette.White,
-    surfaceDim = MobsterPalette.Black, surfaceBright = MobsterPalette.Black,
-    surfaceContainerLowest = MobsterPalette.Black, surfaceContainerLow = MobsterPalette.Black,
-    surfaceContainer = MobsterPalette.Black, surfaceContainerHigh = MobsterPalette.Black,
-    surfaceContainerHighest = MobsterPalette.Black,
-    surfaceTint = MobsterPalette.BrandRed
+    inversePrimary = MobsterPalette.BrandRed
 )
 
 // Clean sans-serif hierarchy keeps the media-first interface readable at every size.

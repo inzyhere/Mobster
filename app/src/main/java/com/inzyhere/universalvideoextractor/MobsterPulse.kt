@@ -132,14 +132,14 @@ fun MobsterPulseOverlay(
         .mapValues { (_, entries) -> entries.sumOf { it.value } }
         .maxByOrNull { it.value }?.key
     val energyColor = when (dominantExpression) {
-        "excited" -> Color(0xFFFF765E)
-        "amused" -> Color(0xFFFFD166)
-        "surprised" -> Color(0xFF70C7FF)
-        "curious" -> Color(0xFFB39DDB)
-        "confused" -> Color(0xFF9FA8DA)
-        "appreciative" -> Color(0xFF71D6B1)
-        "disagreeing" -> Color(0xFF90A4AE)
-        "frustrated" -> Color(0xFFFF9A76)
+        "excited" -> MobsterPalette.BrandRed
+        "amused" -> MobsterPalette.BrandRed
+        "surprised" -> MobsterPalette.BrandRed
+        "curious" -> MobsterPalette.BrandRed
+        "confused" -> MobsterPalette.BrandRed
+        "appreciative" -> MobsterPalette.BrandRed
+        "disagreeing" -> MobsterPalette.BrandRed
+        "frustrated" -> MobsterPalette.BrandRed
         else -> MaterialTheme.colorScheme.primary
     }
 
