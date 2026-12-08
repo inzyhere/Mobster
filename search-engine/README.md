@@ -32,6 +32,10 @@ The source includes a local crawler, WARC archive, Tantivy index and loopback AP
 
 The peer-advertise command does not make a node publicly reachable. The service still binds to loopback only; a public HTTPS endpoint and independent operational/security review are prerequisites.
 
+## Contributor onboarding
+
+- [Local node operator quick start and safety limits](CONTRIBUTOR_GUIDE.md)
+
 ## Read next
 
 - [Architecture and feasibility gates](ARCHITECTURE.md)
