@@ -575,9 +575,6 @@ private fun ExtractorScreen(
                     modifier = Modifier.fillMaxSize(),
                     initialFeedQuery = "Live videos",
                     onSearch = { context.startActivity(android.content.Intent(context, DiscoverySearchActivity::class.java).putExtra(DiscoverySearchActivity.EXTRA_QUERY, "")) },
-                    onOpenDownloads = { downloadsReturnTab = 6; activeTab = 3 },
-                    onOpenHistory = { historyReturnTab = 6; activeTab = 1 },
-                    onOpenShorts = { activeTab = 2 },
                     onOpenNotifications = { activeTab = 7 }
                 )
             }
