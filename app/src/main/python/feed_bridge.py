@@ -1178,6 +1178,12 @@ def _fetch_wikimedia_commons_videos(query, per_source, offset=0):
     return rows
 
 
+def search_peertube_catalogue_json(query, limit=8):
+    """Small JSON bridge for the Movies & Series catalogue UI."""
+    rows = _fetch_sepia_search_videos(query, max(1, min(12, int(limit or 8))), 0)
+    return json.dumps(rows, ensure_ascii=False)
+
+
 def _fetch_sepia_search_videos(query, per_source, offset=0):
     """Search the public federated PeerTube index through its documented API."""
     query = str(query or "").strip()
