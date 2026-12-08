@@ -69,29 +69,16 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier) {
         onDispose { auth.removeAuthStateListener(listener) }
     }
     val entries by MobsterCloudInteractions.historyFlow.collectAsState()
-    val savedEntries by MobsterCloudInteractions.savedFlow.collectAsState()
-    val likedEntries by MobsterCloudInteractions.likedFlow.collectAsState()
-    var collection by remember { mutableStateOf("history") }
     var query by remember { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
-    val sourceEntries = when (collection) {
-        "liked" -> likedEntries
-        "saved" -> savedEntries
-        else -> entries
-    }
-    val filtered = sourceEntries.filter {
+    val filtered = entries.filter {
         query.isBlank() || it.title.contains(query, true) || it.uploader.contains(query, true) || it.platform.contains(query, true)
     }
     Column(modifier.fillMaxSize().padding(horizontal = MobsterSpacing.md)) {
         Row(Modifier.fillMaxWidth().padding(top = MobsterSpacing.lg, bottom = MobsterSpacing.xs).heightIn(min = MobsterTouchTarget.minimum), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("YOUR ACTIVITY", style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                Text(when (collection) { "liked" -> "Liked videos"; "saved" -> "Watch later"; else -> "History" },
-                    style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-                Text(when (collection) { "liked" -> "Videos you've liked"; "saved" -> "Videos you've saved"; else -> "Videos you've watched" },
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("History", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
             }
             Box {
                 IconButton(onClick = { menu = true }, enabled = entries.isNotEmpty()) {
@@ -103,11 +90,6 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier) {
                         onClick = { confirmClear = true; menu = false })
                 }
             }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
-            FilterChip(selected = collection == "history", onClick = { collection = "history" }, label = { Text("History") })
-            FilterChip(selected = collection == "liked", onClick = { collection = "liked" }, label = { Text("Liked") })
-            FilterChip(selected = collection == "saved", onClick = { collection = "saved" }, label = { Text("Saved") })
         }
         TextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(),
             singleLine = true, shape = RoundedCornerShape(MobsterCorners.control),
@@ -135,13 +117,8 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier) {
             Box(Modifier.fillMaxSize().padding(MobsterSpacing.xl), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
                     Icon(Icons.Outlined.History, null, modifier = Modifier.size(42.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    val emptyMessage = when (collection) {
-                        "liked" -> "You haven't liked any videos yet"
-                        "saved" -> "Your Watch later list is empty"
-                        else -> "Your watch history is empty"
-                    }
-                    Text(if (sourceEntries.isEmpty()) emptyMessage else "No matching videos", style = MaterialTheme.typography.titleMedium)
-                    Text(if (sourceEntries.isEmpty()) "Videos you interact with in Mobster will appear here." else "Try another title or creator.",
+                    Text(if (entries.isEmpty()) "Your watch history is empty" else "No matching videos", style = MaterialTheme.typography.titleMedium)
+                    Text(if (entries.isEmpty()) "Videos you watch in Mobster will appear here." else "Try another title or creator.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -164,14 +141,8 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier) {
                                     putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, entry.platform)
                                 })
                             },
-                            onRemove = {
-                                when (collection) {
-                                    "liked" -> FeedEngagement.removeLike(context, entry.url)
-                                    "saved" -> FeedEngagement.removeSaved(context, entry.url)
-                                    else -> WatchHistoryStore.remove(context, entry.url)
-                                }
-                            },
-                            removeLabel = when (collection) { "liked" -> "Remove like"; "saved" -> "Remove from Watch later"; else -> "Remove from watch history" }
+                            onRemove = { WatchHistoryStore.remove(context, entry.url) },
+                            removeLabel = "Remove from watch history"
                         )
                     }
                 }
