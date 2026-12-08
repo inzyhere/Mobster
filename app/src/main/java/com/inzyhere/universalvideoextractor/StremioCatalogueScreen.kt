@@ -52,6 +52,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
@@ -65,6 +66,7 @@ internal fun StremioCatalogueScreen(
     onPlayArchive: (String, String, String) -> Unit
 ) {
     val discovery = remember { StremioCatalogueDiscovery() }
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var contentType by remember {
         mutableStateOf(initialType.takeIf { it == "movie" || it == "series" } ?: "movie")
