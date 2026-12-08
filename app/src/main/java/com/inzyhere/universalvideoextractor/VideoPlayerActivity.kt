@@ -379,6 +379,7 @@ private fun PlayerScreen(
         mutableStateOf(playerPreferences.getBoolean("autoplay_next", false))
     }
     var nextNavigationStarted by remember(url) { mutableStateOf(false) }
+    var musicHistory by remember(url) { mutableStateOf(emptyList<PlayerQueueItem>()) }
     val accountToken by YouTubeAccountSession.accessToken.collectAsState()
     val accountProfileRevision by YouTubeAccountSession.profileRevision.collectAsState()
     val mobsterCreatorFollows by MobsterCloudInteractions.creatorFollowsFlow.collectAsState()
@@ -432,9 +433,37 @@ private fun PlayerScreen(
         }
     }
 
+    fun currentMusicQueueItem() = PlayerQueueItem(
+        url = url,
+        title = mediaTitle,
+        thumbnail = thumbnailUrl,
+        uploader = uploader,
+        platform = platform,
+        channelId = channelId,
+        channelUrl = channelUrl,
+        contentContext = contentContext
+    )
+
+    fun playNextMusicTrack() {
+        val next = recommendationItems.firstOrNull() ?: return
+        musicHistory = (musicHistory + currentMusicQueueItem()).takeLast(20)
+        launchQueuedVideo(next, recommendationItems.drop(1))
+    }
+
+    fun playPreviousMusicTrack() {
+        val previous = musicHistory.lastOrNull() ?: return
+        musicHistory = musicHistory.dropLast(1)
+        launchQueuedVideo(previous, listOf(currentMusicQueueItem()) + recommendationItems)
+    }
+
     fun advanceQueue() {
-        if (autoplayNext) recommendationItems.firstOrNull()?.let {
-            launchQueuedVideo(it, recommendationItems.drop(1))
+        if (recommendationSurface == "music" || autoplayNext) {
+            recommendationItems.firstOrNull()?.let {
+                if (recommendationSurface == "music") {
+                    musicHistory = (musicHistory + currentMusicQueueItem()).takeLast(20)
+                }
+                launchQueuedVideo(it, recommendationItems.drop(1))
+            }
         }
     }
 
@@ -2043,16 +2072,16 @@ internal fun ResolvedMediaPlayer(
                     durationMs = totalDuration,
                     isPlaying = playerIsPlaying,
                     isBuffering = playbackBuffering,
-                    canGoPrevious = player.hasPreviousMediaItem(),
-                    canGoNext = player.hasNextMediaItem(),
+                    canGoPrevious = musicHistory.isNotEmpty(),
+                    canGoNext = recommendationItems.isNotEmpty(),
                     onPlayPause = {
                         if (playerIsPlaying) player.pause() else {
                             if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
                             player.play()
                         }
                     },
-                    onPrevious = { if (player.hasPreviousMediaItem()) player.seekToPreviousMediaItem() },
-                    onNext = { if (player.hasNextMediaItem()) player.seekToNextMediaItem() },
+                    onPrevious = { playPreviousMusicTrack() },
+                    onNext = { playNextMusicTrack() },
                     onSeek = { target ->
                         player.seekTo(target)
                         currentPosition = target
