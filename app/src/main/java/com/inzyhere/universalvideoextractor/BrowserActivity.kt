@@ -358,7 +358,7 @@ private fun MobsterBrowser(
                         }
                         override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): android.webkit.WebResourceResponse? {
                             val requestUri = request?.url
-                            if (requestUri != null && shouldBlockBrowserRequest(
+                            if (requestUri != null && BrowserRequestFilter.shouldBlock(
                                     isMainFrame = request?.isForMainFrame == true,
                                     scheme = requestUri.scheme,
                                     host = requestUri.host.orEmpty()
@@ -367,14 +367,7 @@ private fun MobsterBrowser(
                                 // Block only known third-party ad delivery hosts. Keep this
                                 // deliberately narrow: no path keyword matching, no main-frame
                                 // blocking, and no broad analytics/tag-manager suppression.
-                                return android.webkit.WebResourceResponse(
-                                    "text/plain",
-                                    "UTF-8",
-                                    204,
-                                    "No Content",
-                                    emptyMap(),
-                                    java.io.ByteArrayInputStream(ByteArray(0))
-                                )
+                                return BrowserRequestFilter.blockedResponse()
                             }
                             val mediaUri = request?.url
                             val raw = mediaUri?.toString().orEmpty()
@@ -540,59 +533,4 @@ private fun instagramWebFallback(intentUrl: String): String? {
     val reelId = Regex("""/reel/([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
         .find(decoded)?.groupValues?.getOrNull(1)
     return reelId?.let { "https://www.instagram.com/reel/$it/" }
-}
-
-/**
- * Conservative third-party ad delivery host filter for the in-app WebView.
- * Host suffix matching is boundary-safe (e.g. notevil-doubleclick.net is not
- * treated as doubleclick.net). This is not a complete ad blocker.
- */
-private val knownAdServingDomains = setOf(
-    "doubleclick.net",
-    "googlesyndication.com",
-    "googleadservices.com",
-    "adservice.google.com",
-    "amazon-adsystem.com",
-    "adnxs.com",
-    "adsrvr.org",
-    "criteo.com",
-    "taboola.com",
-    "outbrain.com",
-    "pubmatic.com",
-    "rubiconproject.com",
-    "openx.net"
-)
-
-private val knownTrackingDomains = setOf(
-    "google-analytics.com",
-    "analytics.google.com",
-    "hotjar.com",
-    "segment.io",
-    "segment.com",
-    "fullstory.com",
-    "clarity.ms",
-    "bat.bing.com",
-    "scorecardresearch.com",
-    "quantserve.com",
-    "analytics.tiktok.com"
-)
-
-private fun matchesKnownDomain(host: String, domains: Set<String>): Boolean {
-    val normalized = host.trim().trimEnd('.').lowercase()
-    if (normalized.isBlank()) return false
-    return domains.any { domain -> normalized == domain || normalized.endsWith(".$domain") }
-}
-
-internal fun isKnownAdServingHost(host: String): Boolean =
-    matchesKnownDomain(host, knownAdServingDomains)
-
-internal fun isKnownTrackingHost(host: String): Boolean =
-    matchesKnownDomain(host, knownTrackingDomains)
-
-/** Pure request policy so navigation and media-request safeguards are unit-testable. */
-internal fun shouldBlockBrowserRequest(isMainFrame: Boolean, scheme: String?, host: String): Boolean {
-    if (isMainFrame) return false
-    val normalizedScheme = scheme.orEmpty().lowercase()
-    if (normalizedScheme != "http" && normalizedScheme != "https") return false
-    return isKnownAdServingHost(host) || isKnownTrackingHost(host)
 }
