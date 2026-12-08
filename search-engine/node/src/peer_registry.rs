@@ -94,7 +94,7 @@ impl PeerRegistryStore {
                 }
             } else {
                 self.connection.execute(
-                    "UPDATE seed_peers SET operator_label = ?2, advertisement_json = ?3,
+                    "UPDATE seed_peers SET state = CASE WHEN state = 'unavailable' THEN 'candidate' ELSE state END,\n                     operator_label = ?2, advertisement_json = ?3,
                      issued_at = ?4, expires_at = ?5, last_seen_at = ?6, last_error = NULL
                      WHERE node_id = ?1",
                     params![payload.node_id, payload.operator_label, serialized,
