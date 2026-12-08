@@ -710,3 +710,77 @@ test("global discovery does not merge different URLs merely because titles match
   assert.equal(result.items.length, 2);
   assert.deepEqual(result.items.map(item => item.sourceProviders), [["youtube"], ["youtube"]]);
 });
+
+
+test("source registry exposes declared capabilities and starts configured sources as available", () => {
+  const service = createGlobalDiscoveryService({
+    adapters: [
+      {
+        providerId: "youtube",
+        capabilities: { search: true, pagination: true, video: true, live: true, shortsClassification: false },
+        isConfigured: () => true,
+        search: async () => ({ items: [], nextCursor: null })
+      },
+      {
+        providerId: "archive_test",
+        capabilities: { search: true, pagination: true, video: true, live: false },
+        isConfigured: () => false,
+        search: async () => ({ items: [], nextCursor: null })
+      }
+    ]
+  });
+  const sources = service.getSources();
+  assert.equal(sources.length, 2);
+  assert.deepEqual(sources[0].capabilities, {
+    search: true, pagination: true, video: true, live: true, shortsClassification: false
+  });
+  assert.equal(sources[0].status, "available");
+  assert.equal(sources[1].status, "unconfigured");
+});
+
+test("source health degrades after repeated failures and recovers after a successful search", async () => {
+  let now = Date.parse("2026-12-08T00:00:00Z");
+  let shouldFail = true;
+  const service = createGlobalDiscoveryService({
+    clock: () => now,
+    adapters: [{
+      providerId: "peertube",
+      capabilities: { search: true, pagination: true, video: true, live: false },
+      search: async () => {
+        if (shouldFail) {
+          const error = new Error("temporary provider outage");
+          error.code = "provider_search_failed";
+          throw error;
+        }
+        return { items: [], nextCursor: null };
+      }
+    }]
+  });
+
+  await assert.rejects(service.search({ query: "public videos" }));
+  now += 1_000;
+  await assert.rejects(service.search({ query: "public videos" }));
+  let source = service.getSources()[0];
+  assert.equal(source.status, "degraded");
+  assert.equal(source.failureCount, 2);
+  assert.equal(source.consecutiveFailures, 2);
+  assert.equal(source.lastErrorCode, "provider_search_failed");
+
+  shouldFail = false;
+  now += 1_000;
+  await service.search({ query: "public videos" });
+  source = service.getSources()[0];
+  assert.equal(source.status, "available");
+  assert.equal(source.successCount, 1);
+  assert.equal(source.consecutiveFailures, 0);
+  assert.equal(source.lastErrorCode, null);
+  assert.equal(source.lastSuccessAt, new Date(now).toISOString());
+});
+
+test("source registry rejects duplicate or malformed provider IDs", () => {
+  const adapter = { providerId: "youtube", search: async () => ({ items: [], nextCursor: null }) };
+  assert.throws(() => createGlobalDiscoveryService({ adapters: [adapter, adapter] }), /unique provider IDs/);
+  assert.throws(() => createGlobalDiscoveryService({
+    adapters: [{ providerId: "Bad Provider", search: async () => ({ items: [] }) }]
+  }), /unique provider IDs/);
+});
