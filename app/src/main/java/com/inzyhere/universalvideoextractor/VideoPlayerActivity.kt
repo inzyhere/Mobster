@@ -154,6 +154,7 @@ class VideoPlayerActivity : ComponentActivity() {
         val musicHistory = parsePlayerQueue(intent.getStringExtra(EXTRA_PLAYER_HISTORY_JSON).orEmpty())
         val musicShuffleEnabled = intent.getBooleanExtra(EXTRA_PLAYER_SHUFFLE_ENABLED, false)
         val musicRepeatMode = intent.getIntExtra(EXTRA_PLAYER_REPEAT_MODE, 0).coerceIn(0, 2)
+        val startPositionMs = intent.getLongExtra(EXTRA_START_POSITION_MS, 0L).coerceAtLeast(0L)
         if (!isValidPlayerUrl(url)) {
             finish()
             return
@@ -187,6 +188,7 @@ class VideoPlayerActivity : ComponentActivity() {
                     initialMusicHistory = musicHistory,
                     initialMusicShuffleEnabled = musicShuffleEnabled,
                     initialMusicRepeatMode = musicRepeatMode,
+                    startPositionMs = startPositionMs,
                     startFullscreen = intent.getBooleanExtra(EXTRA_START_FULLSCREEN, false) ||
                         recommendationSurface == "music",
                     onBack = { finish() },
@@ -220,6 +222,7 @@ class VideoPlayerActivity : ComponentActivity() {
         const val EXTRA_PLAYER_REPEAT_MODE = "com.inzyhere.mobster.PLAYER_REPEAT_MODE"
         const val EXTRA_PLAYER_CONTENT_CONTEXT = "com.inzyhere.mobster.PLAYER_CONTENT_CONTEXT"
         const val EXTRA_START_FULLSCREEN = "com.inzyhere.mobster.START_FULLSCREEN"
+        const val EXTRA_START_POSITION_MS = "com.inzyhere.mobster.START_POSITION_MS"
         const val EXTRA_MOBSTER_LIVE_STREAM_ID = "com.inzyhere.mobster.LIVE_STREAM_ID"
         const val EXTRA_MOBSTER_LIVE_PROVIDER = "com.inzyhere.mobster.LIVE_PROVIDER"
         const val EXTRA_MOBSTER_LIVE_PROVIDER_STREAM_ID = "com.inzyhere.mobster.LIVE_PROVIDER_STREAM_ID"
@@ -376,6 +379,7 @@ private fun PlayerScreen(
     initialMusicHistory: List<PlayerQueueItem>,
     initialMusicShuffleEnabled: Boolean,
     initialMusicRepeatMode: Int,
+    startPositionMs: Long,
     startFullscreen: Boolean,
     onBack: () -> Unit,
     onPlaybackStarted: () -> Unit
@@ -739,6 +743,11 @@ private fun PlayerScreen(
                         modifier = Modifier.fillMaxSize(),
                         onPlaybackStarted = onPlaybackStarted,
                         isFullscreen = fullscreen,
+                        initialPositionMs = startPositionMs,
+                        onProgress = { position, duration ->
+                            val key = LocalPlaybackProgressStore.key(url, contentContext)
+                            LocalPlaybackProgressStore.save(context, key, position, duration)
+                        },
                         onToggleFullscreen = { fullscreen = !fullscreen },
                         onDownload = { showDownloadOptions = true },
                         onEnded = { advanceQueue() }
@@ -1034,6 +1043,7 @@ internal fun YouTubeCustomPlayer(
     shouldPlay: Boolean? = null,
     onEnded: (() -> Unit)? = null,
     onProgress: ((positionMs: Long, durationMs: Long) -> Unit)? = null,
+    initialPositionMs: Long = 0L,
     showFullscreenButton: Boolean = true,
     externalPlaybackControl: Boolean = false,
     onPlayingChanged: (Boolean) -> Unit = {},
@@ -1056,6 +1066,7 @@ internal fun YouTubeCustomPlayer(
     var playerReady by remember(videoId) { mutableStateOf(false) }
     var currentPositionMs by remember(videoId) { mutableStateOf(0L) }
     var totalDurationMs by remember(videoId) { mutableStateOf(0L) }
+    var initialSeekApplied by remember(videoId, initialPositionMs) { mutableStateOf(false) }
     var muted by remember(videoId) { mutableStateOf(autoplayMuted) }
     var captionsEnabled by remember(videoId) { mutableStateOf(false) }
     val controlsVisibility = rememberMobsterPlayerControlsVisibility(videoId, playing, isFullscreen)
@@ -1074,6 +1085,14 @@ internal fun YouTubeCustomPlayer(
     }
     fun revealFullscreenControls() {
         controlsVisibility.reveal()
+    }
+
+    LaunchedEffect(webView, playerReady, initialPositionMs) {
+        val activeWebView = webView
+        if (activeWebView != null && playerReady && initialPositionMs > 0L && !initialSeekApplied) {
+            activeWebView.evaluateJavascript("mobsterSeek(" + (initialPositionMs / 1000f) + ")", null)
+            initialSeekApplied = true
+        }
     }
 
     LaunchedEffect(webView, playerReady, shouldPlay) {

@@ -1154,6 +1154,7 @@ fun VideoDiscoverySection(
                         // VideoPlayerActivity binds to the same player and can
                         // retain its current media item/playhead.
                         context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
+                            putExtra(VideoPlayerActivity.EXTRA_START_POSITION_MS, currentPositionMs)
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, video.url)
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, video.title)
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, video.thumbnail)
@@ -1387,7 +1388,7 @@ private fun FeedVideoCard(
     video: FeedVideo,
     isPlaying: Boolean,
     isFullscreen: Boolean,
-    onFullscreenChange: (Boolean) -> Unit,
+    onFullscreenChange: (Boolean, Long) -> Unit,
     onClosePlayer: () -> Unit,
     onPlay: () -> Unit,
     onLike: () -> Unit,
@@ -1416,6 +1417,8 @@ private fun FeedVideoCard(
     val cloudSaved by MobsterCloudInteractions.savedFlow.collectAsState()
     var moreExpanded by remember(video.url) { mutableStateOf(false) }
     var playerIsActuallyPlaying by remember(video.url) { mutableStateOf(false) }
+    var currentPositionMs by remember(video.url) { mutableStateOf(0L) }
+    var lastSavedProgressSecond by remember(video.url) { mutableStateOf(0L) }
     var playerOverlayVisible by remember(video.url) { mutableStateOf(true) }
     var playerOverlayInteractionRevision by remember(video.url) { mutableIntStateOf(0) }
 
@@ -1541,7 +1544,7 @@ private fun FeedVideoCard(
                 }
                 val downloadAction = {
                     revealPlayerOverlay()
-                    onFullscreenChange(false)
+                    onFullscreenChange(false, currentPositionMs)
                     onDownload()
                 }
                 val pulseProvider = when (video.platform.trim().lowercase()) {
@@ -1567,11 +1570,22 @@ private fun FeedVideoCard(
                             modifier = Modifier.fillMaxSize(),
                             onPlaybackStarted = playbackStarted,
                             isFullscreen = isFullscreen,
-                            onToggleFullscreen = { revealPlayerOverlay(); onFullscreenChange(!isFullscreen) },
+                            onToggleFullscreen = { revealPlayerOverlay(); onFullscreenChange(!isFullscreen, currentPositionMs) },
                             onDownload = downloadAction,
                             onDoubleTapLike = { if (!video.isLive) setLiked(true) },
                             autoplayMuted = false,
                             shouldPlay = isPlaying,
+                            onProgress = { position, duration ->
+                                currentPositionMs = position
+                                val second = position / 1000L
+                                if (second >= lastSavedProgressSecond + 5L) {
+                                    LocalPlaybackProgressStore.save(
+                                        context, LocalPlaybackProgressStore.key(video.url, null),
+                                        position, duration
+                                    )
+                                    lastSavedProgressSecond = second
+                                }
+                            },
                             onPlayingChanged = { playerIsActuallyPlaying = it },
                             onUserInteraction = ::revealPlayerOverlay
                         )
