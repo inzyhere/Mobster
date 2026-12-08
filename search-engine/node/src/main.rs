@@ -1173,7 +1173,7 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
             };
             writer.delete_term(Term::from_field_text(fields.content_hash, &fingerprint));
             record.add_text(fields.content_hash, &fingerprint);
-            record.add_u64(fields.fetched_at, 0);
+            record.add_u64(fields.fetched_at, response.fetched_at);
             writer.add_document(record).context("add replayed WARC video document to index")?;
             accepted += 1;
         }
@@ -1612,8 +1612,10 @@ fn search_sync(
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     let candidate_pool_full = docs.len() == MAX_CANDIDATES;
 
-    let mut candidates = Vec::with_capacity(docs.len());
-    for (_score, address) in docs {
+    let now_unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default().as_secs();
+    let mut candidates: Vec<(f32, SearchHit)> = Vec::with_capacity(docs.len());
+    for (bm25_score, address) in docs {
         let doc: TantivyDocument = searcher.doc(address)
             .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
         let title = doc.get_first(state.fields.title).and_then(|v| v.as_str()).unwrap_or("").to_owned();
@@ -1627,10 +1629,22 @@ fn search_sync(
         let thumbnail_url = doc.get_first(state.fields.thumbnail_url).and_then(|v| v.as_str()).map(str::to_owned);
         let duration = doc.get_first(state.fields.duration).and_then(|v| v.as_str()).map(str::to_owned);
         let published_at = doc.get_first(state.fields.published_at).and_then(|v| v.as_str()).map(str::to_owned);
-        candidates.push(SearchHit { title, url, domain, snippet, content_type, video_description, thumbnail_url, duration, published_at });
+        let fetched_at = doc.get_first(state.fields.fetched_at).and_then(|value| value.as_u64()).unwrap_or(0);
+        // Apply a small, bounded recency signal only when the index has a real
+        // fetch timestamp. Old/imported records with timestamp 0 keep pure BM25.
+        let freshness_multiplier = if fetched_at > 0 && fetched_at <= now_unix {
+            let age_days = now_unix.saturating_sub(fetched_at) as f64 / 86_400.0;
+            1.0 + 0.15 * (-age_days / 30.0).exp()
+        } else {
+            1.0
+        };
+        candidates.push((bm25_score * freshness_multiplier as f32, SearchHit {
+            title, url, domain, snippet, content_type, video_description, thumbnail_url, duration, published_at
+        }));
     }
 
-    let mut ordered = diversify_search_hits(candidates);
+    candidates.sort_by(|left, right| right.0.total_cmp(&left.0));
+    let mut ordered = diversify_search_hits(candidates.into_iter().map(|(_, hit)| hit).collect());
     let offset = page.saturating_mul(limit);
     let end = offset.saturating_add(limit);
     let has_more = page < MAX_PAGE && (ordered.len() > end || candidate_pool_full);

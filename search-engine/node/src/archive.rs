@@ -47,6 +47,8 @@ pub struct ArchivedResponse {
     pub target_url: String,
     pub status_line: String,
     pub headers: Vec<(String, String)>,
+    /// Unix timestamp from the immutable WARC-Date written at fetch time.
+    pub fetched_at: u64,
     pub body: Vec<u8>,
 }
 
@@ -118,6 +120,11 @@ where
             .find_map(|line| line.strip_prefix("WARC-Target-URI: "))
             .ok_or_else(|| anyhow!("WARC target URI missing"))?
             .to_owned();
+        let fetched_at = warc_header.lines()
+            .find_map(|line| line.strip_prefix("WARC-Date: "))
+            .and_then(|value| OffsetDateTime::parse(value, &Rfc3339).ok())
+            .map(|date| date.unix_timestamp().max(0) as u64)
+            .unwrap_or(0);
         let content_length = warc_header.lines()
             .find_map(|line| line.strip_prefix("Content-Length: "))
             .ok_or_else(|| anyhow!("WARC content length missing"))?
@@ -138,7 +145,7 @@ where
             headers.push((name.to_owned(), value.trim_start().to_owned()));
         }
         let body = block[http_header_end + 4..].to_vec();
-        visit(ArchivedResponse { target_url, status_line, headers, body })?;
+        visit(ArchivedResponse { target_url, status_line, headers, fetched_at, body })?;
         visited = visited.saturating_add(1);
         end_offset = reader.stream_position()?;
     }
