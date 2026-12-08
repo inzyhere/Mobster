@@ -35,4 +35,22 @@ class BrowserAdFilterTest {
         assertFalse(isKnownAdServingHost("example.com"))
         assertFalse(isKnownTrackingHost(""))
     }
+
+    @Test
+    fun blocksOnlyHttpSubresourceRequests() {
+        assertTrue(shouldBlockBrowserRequest(false, "https", "doubleclick.net"))
+        assertTrue(shouldBlockBrowserRequest(false, "http", "metrics.hotjar.com"))
+        assertFalse(shouldBlockBrowserRequest(true, "https", "doubleclick.net"))
+        assertFalse(shouldBlockBrowserRequest(true, "http", "google-analytics.com"))
+        assertFalse(shouldBlockBrowserRequest(false, "file", "doubleclick.net"))
+        assertFalse(shouldBlockBrowserRequest(false, "data", "googlesyndication.com"))
+        assertFalse(shouldBlockBrowserRequest(false, null, "doubleclick.net"))
+    }
+
+    @Test
+    fun doesNotBlockNormalOrMediaHosts() {
+        assertFalse(shouldBlockBrowserRequest(false, "https", "example.com"))
+        assertFalse(shouldBlockBrowserRequest(false, "https", "r1---sn.googlevideo.com"))
+        assertFalse(shouldBlockBrowserRequest(false, "https", "cdn.example.org"))
+    }
 }
