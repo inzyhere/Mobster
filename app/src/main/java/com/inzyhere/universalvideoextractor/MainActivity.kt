@@ -367,6 +367,7 @@ private fun ExtractorScreen(
     var selectedNotificationSequence by remember { mutableIntStateOf(0) }
     var historyReturnTab by remember { mutableIntStateOf(if (initialNotificationId != null) 5 else 0) }
     var downloadsReturnTab by remember { mutableIntStateOf(0) }
+    var notificationsReturnTab by remember { mutableIntStateOf(0) }
     var aboutReturnTab by remember { mutableIntStateOf(5) }
     var homeReselectKey by remember { mutableIntStateOf(0) }
     var url by remember { mutableStateOf("") }
@@ -389,7 +390,9 @@ private fun ExtractorScreen(
         if (requestedTab in setOf(0, 2, 5, 6, 7)) activeTab = requestedTab
     }
     BackHandler(enabled = true) {
-        if (activeTab == 1) {
+        if (activeTab == 7) {
+            activeTab = notificationsReturnTab
+        } else if (activeTab == 1) {
             // Return to the surface that opened History (Home or Me).
             activeTab = historyReturnTab
         } else if (activeTab == 3) {
@@ -554,7 +557,7 @@ private fun ExtractorScreen(
             0 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 HomeDashboard(
                     onSearch = { context.startActivity(android.content.Intent(context, DiscoverySearchActivity::class.java).putExtra(DiscoverySearchActivity.EXTRA_QUERY, "")) },
-                    onOpenNotifications = { activeTab = 7 },
+                    onOpenNotifications = { notificationsReturnTab = 0; activeTab = 7 },
                     onOpenMovies = { activeTab = 11 },
                     homeReselectKey = homeReselectKey
                 )
@@ -566,7 +569,7 @@ private fun ExtractorScreen(
                     modifier = Modifier.fillMaxSize(),
                     initialFeedQuery = "Live videos",
                     onSearch = { context.startActivity(android.content.Intent(context, DiscoverySearchActivity::class.java).putExtra(DiscoverySearchActivity.EXTRA_QUERY, "")) },
-                    onOpenNotifications = { activeTab = 7 }
+                    onOpenNotifications = { notificationsReturnTab = 6; activeTab = 7 }
                 )
             }
             3 -> Box(Modifier.fillMaxSize().padding(padding)) { DownloadsScreen() }
