@@ -398,8 +398,6 @@ private fun ExtractorScreen(
         } else if (activeTab == 3) {
             // Downloads return to the Home or Me surface that opened them.
             activeTab = downloadsReturnTab
-        } else if (activeTab == 10) {
-            activeTab = 4
         } else if (activeTab == 4) {
             activeTab = 5
         } else if (activeTab == 8) {
@@ -625,19 +623,6 @@ private fun ExtractorScreen(
             }
             11 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 StremioCatalogueScreen(onBack = { activeTab = 0 })
-            }
-            10 -> Box(Modifier.fillMaxSize().padding(padding)) {
-                MeScreen(
-                    onOpenHistory = {
-                        if (MobsterBackend.currentUser == null) context.startActivity(android.content.Intent(context, MobsterAuthenticationActivity::class.java))
-                        else { historyReturnTab = 5; activeTab = 1 }
-                    },
-                    onOpenDownloads = { downloadsReturnTab = 5; activeTab = 3 },
-                    onOpenSettings = { activeTab = 4 },
-                    onOpenAbout = { aboutReturnTab = 10; activeTab = 8 },
-                    startInAccountSettings = true,
-                    onExitAccountSettings = { activeTab = 4 }
-                )
             }
         }
         if (activeTab == 0 && clipboardUrl?.isNotBlank() == true &&
