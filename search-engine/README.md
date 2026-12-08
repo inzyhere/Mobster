@@ -20,7 +20,7 @@ Investigate a federation of complete search nodes rather than a single central i
 
 Each node owns its crawler, durable document archive, local full-text index, ranking, and HTTP API. Trusted nodes can exchange immutable crawl shards and answer federated queries. The Mobster client uses one API contract and can query a changing set of healthy nodes.
 
-The source includes a local crawler, WARC archive, Tantivy index and loopback API. It also includes a continuous single-worker crawler command and safe index rebuild from WARC. Federation is still limited to peer validation and result-rank fusion; no remote query transport, shard exchange, public node, or volunteer network exists. This is not a claim that a reliable global index already exists.
+The source includes a local crawler, WARC archive, Tantivy index and loopback API. It also includes a continuous single-worker crawler command and safe index rebuild from WARC. Peer federation is implemented in source for signed challenge-response, signed search requests/responses, DNS-pinned HTTPS transport, explicitly trusted peers, bounded fan-out and reciprocal-rank fusion. It is not publicly reachable: the node rejects non-loopback binding, no live peer or seed directory is configured, and shard replication is not implemented. The Android Web tab has a native client scaffold, but no public HTTPS endpoint is configured. Source implementation is not proof of compilation, test execution, production readiness or global coverage.
 
 ## Read next
 

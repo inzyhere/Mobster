@@ -80,13 +80,14 @@ Video results also include nullable `video_description`, `thumbnail_url`, `durat
 
 ## Deliberately absent
 
-- Authentication and public Internet exposure.
+- Public user authentication and public Internet exposure. Peer-to-peer authentication exists for explicitly trusted nodes, but it does not authorize public API access.
 - Per-origin crawler telemetry, measured corpus freshness, and partial-network metadata.
-- Federation and peer selection.
+- Public peer discovery/seed-directory service and automatic peer selection.
+- Shard replication and cross-node index synchronization.
 - Provider fallback.
 - Ads, sponsored results or analytics.
 - Search suggestions and autocomplete.
-- Any dependency from Mobster's existing backend or Android app.
+- Any live dependency from Mobster's existing backend or Android app. The Android client scaffold is present but has no configured endpoint.
 
 These are not forgotten features. They are excluded until the underlying engine is proven and each addition has a clear user benefit.
 
