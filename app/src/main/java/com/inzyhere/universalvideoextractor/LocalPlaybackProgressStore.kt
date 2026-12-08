@@ -22,12 +22,12 @@ internal object LocalPlaybackProgressStore {
 
     fun key(sourceUrl: String, contentContext: CatalogContentContext?): String {
         val identity = contentContext?.takeIf { it.isValid() }?.let {
-            "catalog|{it.addonManifestUrl}||"
-        } ?: "url|"
+            "catalog|" + it.addonManifestUrl + "|" + it.metaId + "|" + it.streamVideoId
+        } ?: "url|" + sourceUrl
         val digest = MessageDigest.getInstance("SHA-256")
             .digest(identity.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
-        return "p_"
+        return "p_" + digest
     }
 
     fun get(context: Context, key: String): Progress? {
