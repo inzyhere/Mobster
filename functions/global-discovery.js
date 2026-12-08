@@ -1,4 +1,5 @@
 const { createHash } = require("node:crypto");
+const { isIP } = require("node:net");
 
 const YOUTUBE_SEARCH_URL = "https://www.googleapis.com/youtube/v3/search";
 
@@ -647,11 +648,35 @@ function decodeProviderCursor(cursor, request) {
   }
 }
 
+function isPublicDiscoveryHost(hostname) {
+  const host = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "");
+  if (!host || host === "localhost" || host.endsWith(".localhost") ||
+      host.endsWith(".local") || host.endsWith(".internal") ||
+      host.endsWith(".test") || host.endsWith(".invalid")) return false;
+  const ipVersion = isIP(host);
+  if (ipVersion === 4) {
+    const octets = host.split(".").map(Number);
+    const [a, b] = octets;
+    if (a === 0 || a === 10 || a === 127 || a >= 224 ||
+        (a === 100 && b >= 64 && b <= 127) ||
+        (a === 169 && b === 254) ||
+        (a === 172 && b >= 16 && b <= 31) ||
+        (a === 192 && (b === 0 || b === 168)) ||
+        (a === 198 && (b === 18 || b === 19))) return false;
+  } else if (ipVersion === 6) {
+    if (host === "::" || host === "::1" ||
+        /^(?:fc|fd|fe[89ab])/i.test(host)) return false;
+    const mapped = host.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
+    if (mapped && !isPublicDiscoveryHost(mapped[1])) return false;
+  }
+  return true;
+}
+
 function canonicalDiscoveryUrl(raw) {
   if (typeof raw !== "string" || !raw.trim() || raw.length > 2_048) return null;
   try {
     const url = new URL(raw);
-    if (!["http:", "https:"].includes(url.protocol) || !url.hostname ||
+    if (!["http:", "https:"].includes(url.protocol) || !isPublicDiscoveryHost(url.hostname) ||
         url.username || url.password ||
         (url.port && !((url.protocol === "https:" && url.port === "443") ||
           (url.protocol === "http:" && url.port === "80")))) return null;
