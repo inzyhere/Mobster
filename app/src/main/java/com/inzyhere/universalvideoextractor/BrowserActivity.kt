@@ -357,6 +357,24 @@ private fun MobsterBrowser(
                             }
                         }
                         override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): android.webkit.WebResourceResponse? {
+                            val requestUri = request?.url
+                            val requestHost = requestUri?.host.orEmpty().lowercase().trimEnd('.')
+                            if (request != null && !request.isForMainFrame &&
+                                (requestUri?.scheme == "https" || requestUri?.scheme == "http") &&
+                                isKnownAdServingHost(requestHost)
+                            ) {
+                                // Block only known third-party ad delivery hosts. Keep this
+                                // deliberately narrow: no path keyword matching, no main-frame
+                                // blocking, and no broad analytics/tag-manager suppression.
+                                return android.webkit.WebResourceResponse(
+                                    "text/plain",
+                                    "UTF-8",
+                                    204,
+                                    "No Content",
+                                    emptyMap(),
+                                    java.io.ByteArrayInputStream(ByteArray(0))
+                                )
+                            }
                             val mediaUri = request?.url
                             val raw = mediaUri?.toString().orEmpty()
                             val host = mediaUri?.host.orEmpty().lowercase()
@@ -521,4 +539,29 @@ private fun instagramWebFallback(intentUrl: String): String? {
     val reelId = Regex("""/reel/([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
         .find(decoded)?.groupValues?.getOrNull(1)
     return reelId?.let { "https://www.instagram.com/reel/$it/" }
+}
+
+/**
+ * Conservative third-party ad delivery host filter for the in-app WebView.
+ * Host suffix matching is boundary-safe (e.g. notevil-doubleclick.net is not
+ * treated as doubleclick.net). This is not a complete ad blocker.
+ */
+private fun isKnownAdServingHost(host: String): Boolean {
+    if (host.isBlank()) return false
+    val blockedDomains = setOf(
+        "doubleclick.net",
+        "googlesyndication.com",
+        "googleadservices.com",
+        "adservice.google.com",
+        "amazon-adsystem.com",
+        "adnxs.com",
+        "adsrvr.org",
+        "criteo.com",
+        "taboola.com",
+        "outbrain.com",
+        "pubmatic.com",
+        "rubiconproject.com",
+        "openx.net"
+    )
+    return blockedDomains.any { domain -> host == domain || host.endsWith(".$domain") }
 }
