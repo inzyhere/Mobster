@@ -166,3 +166,8 @@ Targets are gates to test, not claims that the current network meets them.
 
 
 HTML sitemap discovery: successful, crawlable HTML pages may declare up to 20 safe `<link rel="sitemap" href="…">` targets. These are queued through the same canonical URL validation, deduplication, per-host cap, robots policy and polite scheduling as other crawl targets. Global/nofollow directives suppress this discovery. No arbitrary guessed sitemap paths are probed.
+
+
+### Host-diverse frontier scheduling
+
+A bounded frontier claim selects only the highest-priority due URL for each host before applying the global batch limit. This prevents a large backlog from one domain from occupying the candidate window and hiding due work from other domains. Existing per-host active-lease exclusion, origin crawl-delay scheduling, URL safety and robots checks remain authoritative.
