@@ -788,7 +788,7 @@ function scoreIndexedCandidate(item, tokens, query) {
   return exactTitle + phrase + titleMatches * 8 + matched.length * 3;
 }
 
-async function retrieveCanonicalCandidates(db, query, limit = 20) {
+async function retrieveCanonicalCandidates(db, query, limit = 20, clock = () => Date.now()) {
   if (!db || typeof db.collection !== "function") return [];
   const tokens = querySearchTokens(query);
   if (!tokens.length) return [];
@@ -797,10 +797,21 @@ async function retrieveCanonicalCandidates(db, query, limit = 20) {
       .where("searchTokens", "array-contains-any", tokens)
       .limit(80)
       .get();
+    const now = clock();
     const candidates = (snapshot.docs || []).map(doc => ({
       id: doc.id,
       ...(doc.data() || {})
-    })).filter(item => canonicalDiscoveryUrl(item.canonicalUrl));
+    })).filter(item => {
+      if (!canonicalDiscoveryUrl(item.canonicalUrl)) return false;
+      const observedAt = item.lastObservedAt && typeof item.lastObservedAt.toMillis === "function"
+        ? item.lastObservedAt.toMillis()
+        : Date.parse(item.lastObservedAt || "");
+      const ageMs = Number.isFinite(observedAt) ? Math.max(0, now - observedAt) : Infinity;
+      // A cached live/upcoming result is not trustworthy after its short observation window.
+      if ((item.contentType === "live" || ["live", "upcoming"].includes(item.liveState)) &&
+          ageMs > LIVE_DISCOVERY_FRESHNESS_MS) return false;
+      return true;
+    });
     candidates.sort((a, b) =>
       scoreIndexedCandidate(b, tokens, query) - scoreIndexedCandidate(a, tokens, query));
     const selected = candidates.slice(0, Math.min(limit, 20));
@@ -815,6 +826,10 @@ async function retrieveCanonicalCandidates(db, query, limit = 20) {
             providerId: /^[a-z0-9_]{2,32}$/.test(source.providerId || "") ? source.providerId : null,
             providerContentId: safeIndexText(source.providerContentId, 320) || null,
             sourceUrl: canonicalDiscoveryUrl(source.sourceUrl),
+            lastSeenAt: source.lastSeenAt && typeof source.lastSeenAt.toDate === "function"
+              ? source.lastSeenAt.toDate().toISOString()
+              : source.lastSeenAt instanceof Date ? source.lastSeenAt.toISOString()
+                : typeof source.lastSeenAt === "string" ? source.lastSeenAt : null,
             license: safeIndexText(source.license, 120) || null,
             licenseUrl: safeIndexText(source.licenseUrl, 2_048) || null
           };
@@ -838,7 +853,17 @@ async function retrieveCanonicalCandidates(db, query, limit = 20) {
         publishedAt: item.publishedAt || null,
         contentType: item.contentType || "video",
         liveState: item.liveState || "none",
-        availabilityState: item.availabilityState || "unknown",
+        availabilityState: (() => {
+          const observedAt = item.lastObservedAt && typeof item.lastObservedAt.toMillis === "function"
+            ? item.lastObservedAt.toMillis()
+            : Date.parse(item.lastObservedAt || "");
+          return Number.isFinite(observedAt) && clock() - observedAt > VIDEO_DISCOVERY_FRESHNESS_MS
+            ? "unknown" : item.availabilityState || "unknown";
+        })(),
+        lastObservedAt: Number.isFinite(item.lastObservedAt && item.lastObservedAt.toMillis
+          ? item.lastObservedAt.toMillis() : Date.parse(item.lastObservedAt || ""))
+          ? new Date(item.lastObservedAt && item.lastObservedAt.toMillis
+            ? item.lastObservedAt.toMillis() : Date.parse(item.lastObservedAt)).toISOString() : null,
         durationSeconds: Number.isFinite(item.durationSeconds) ? item.durationSeconds : null,
         mimeType: item.mimeType || "",
         width: item.width || null,
@@ -895,6 +920,9 @@ function safeIndexText(value, maxLength) {
   return typeof value === "string" ? value.slice(0, maxLength) : "";
 }
 
+const LIVE_DISCOVERY_FRESHNESS_MS = 15 * 60 * 1000;
+const VIDEO_DISCOVERY_FRESHNESS_MS = 30 * 24 * 60 * 60 * 1000;
+
 async function persistCanonicalResults(db, items, clock = () => Date.now()) {
   if (!db || typeof db.batch !== "function" || !Array.isArray(items) || !items.length) {
     return { status: "disabled", indexedCount: 0 };
@@ -907,12 +935,13 @@ async function persistCanonicalResults(db, items, clock = () => Date.now()) {
     const contentId = canonicalContentId(canonicalUrl);
     const contentRef = db.collection("globalDiscoveryContent").doc(contentId);
     const now = new Date(clock());
-    const content = { canonicalUrl, updatedAt: now };
+    const content = { canonicalUrl, updatedAt: now, lastObservedAt: now };
     const sourceProviders = [...new Set([
       ...(Array.isArray(item.sourceProviders) ? item.sourceProviders : []),
       ...(Array.isArray(item.sourceRecords) ? item.sourceRecords.map(source => source.providerId) : [])
     ].filter(providerId => typeof providerId === "string" && /^[a-z0-9_]{2,32}$/.test(providerId)))];
-    if (sourceProviders.length) content.sourceProviders = sourceProviders;
+    // Provider membership is derived from source documents at read time. Do not
+    // overwrite the full set when a later search observes only one provider.
     const searchTokens = discoverySearchTokens(item);
     if (searchTokens.length) content.searchTokens = searchTokens;
     for (const [field, maxLength] of [
@@ -948,7 +977,9 @@ async function persistCanonicalResults(db, items, clock = () => Date.now()) {
         .update(providerId + "\n" + (providerContentId || sourceUrl || canonicalUrl))
         .digest("hex");
       const sourceRef = contentRef.collection("sources").doc(sourceKey);
-      const sourceData = { providerId, updatedAt: now };
+      const sourceData = {
+        providerId, updatedAt: now, lastSeenAt: now, observationState: "observed"
+      };
       if (providerContentId) sourceData.providerContentId = providerContentId;
       if (sourceUrl) sourceData.sourceUrl = sourceUrl;
       const license = safeIndexText(source.license, 120);
@@ -1063,7 +1094,7 @@ function createGlobalDiscoveryService({
       const cursors = decodeProviderCursor(request.cursor, request);
       const indexQueried = Boolean(db && !request.cursor);
       const indexedItems = indexQueried
-        ? await retrieveCanonicalCandidates(db, request.query, request.limit) : [];
+        ? await retrieveCanonicalCandidates(db, request.query, request.limit, clock) : [];
       const active = Array.from(registry.values()).filter(adapter => sourceStatus(adapter).configured);
       if (!active.length && !indexedItems.length) {
         throw discoveryError("discovery_unavailable", "No supported video discovery provider or indexed result is currently available.", 503);
