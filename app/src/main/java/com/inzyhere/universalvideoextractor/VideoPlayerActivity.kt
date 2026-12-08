@@ -386,6 +386,7 @@ private fun PlayerScreen(
 ) {
     val context = LocalContext.current
     var showDownloadOptions by remember(url) { mutableStateOf(false) }
+    var lastYouTubeProgressSecond by remember(url) { mutableStateOf(0L) }
     var fullscreen by remember(url) { mutableStateOf(startFullscreen) }
     var recommendationItems by remember(url) { mutableStateOf(upNext) }
     var recommendationCursor by remember(url) { mutableStateOf<String?>(null) }
@@ -745,8 +746,12 @@ private fun PlayerScreen(
                         isFullscreen = fullscreen,
                         initialPositionMs = startPositionMs,
                         onProgress = { position, duration ->
-                            val key = LocalPlaybackProgressStore.key(url, contentContext)
-                            LocalPlaybackProgressStore.save(context, key, position, duration)
+                            val second = position / 1000L
+                            if (second >= lastYouTubeProgressSecond + 5L) {
+                                val key = LocalPlaybackProgressStore.key(url, contentContext)
+                                LocalPlaybackProgressStore.save(context, key, position, duration)
+                                lastYouTubeProgressSecond = second
+                            }
                         },
                         onToggleFullscreen = { fullscreen = !fullscreen },
                         onDownload = { showDownloadOptions = true },
@@ -1052,10 +1057,14 @@ internal fun YouTubeCustomPlayer(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var webView by remember(videoId) { mutableStateOf<WebView?>(null) }
-    DisposableEffect(lifecycleOwner, webView) {
+    DisposableEffect(lifecycleOwner, webView, shouldPlay) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
-                webView?.evaluateJavascript("mobsterPause()", null)
+            when (event) {
+                Lifecycle.Event.ON_STOP -> webView?.evaluateJavascript("mobsterPause()", null)
+                Lifecycle.Event.ON_RESUME -> if (shouldPlay == true) {
+                    webView?.evaluateJavascript("mobsterPlay()", null)
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)

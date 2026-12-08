@@ -1148,13 +1148,13 @@ fun VideoDiscoverySection(
                 video = video,
                 isPlaying = activePlayer?.url == video.url,
                 isFullscreen = false,
-                onFullscreenChange = { enterFullscreen ->
+                onFullscreenChange = { enterFullscreen, positionMs ->
                     if (enterFullscreen) {
                         // Do not stop the shared service player during handoff.
                         // VideoPlayerActivity binds to the same player and can
                         // retain its current media item/playhead.
                         context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
-                            putExtra(VideoPlayerActivity.EXTRA_START_POSITION_MS, currentPositionMs)
+                            putExtra(VideoPlayerActivity.EXTRA_START_POSITION_MS, positionMs)
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, video.url)
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, video.title)
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, video.thumbnail)
