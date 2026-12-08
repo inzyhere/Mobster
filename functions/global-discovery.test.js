@@ -785,3 +785,118 @@ test("source registry rejects duplicate or malformed provider IDs", () => {
     adapters: [{ providerId: "Bad Provider", search: async () => ({ items: [] }) }]
   }), /unique provider IDs/);
 });
+
+
+function createMemoryDiscoveryDb({ failCommit = false } = {}) {
+  const documents = new Map();
+  const writes = [];
+  function makeRef(path) {
+    return {
+      path,
+      collection(name) {
+        return { doc: id => makeRef(path + "/" + name + "/" + id) };
+      }
+    };
+  }
+  return {
+    documents,
+    writes,
+    collection(name) {
+      return { doc: id => makeRef(name + "/" + id) };
+    },
+    batch() {
+      const pending = [];
+      return {
+        set(ref, value, options) { pending.push({ path: ref.path, value, options }); },
+        async commit() {
+          if (failCommit) throw new Error("simulated Firestore outage");
+          for (const write of pending) {
+            writes.push(write);
+            documents.set(write.path, {
+              ...(write.options?.merge ? documents.get(write.path) || {} : {}),
+              ...write.value
+            });
+          }
+        }
+      };
+    }
+  };
+}
+
+test("global discovery persists one canonical record with separate provider source records", async () => {
+  const db = createMemoryDiscoveryDb();
+  const service = createGlobalDiscoveryService({
+    db,
+    adapters: [
+      {
+        providerId: "youtube",
+        search: async () => ({
+          items: [{
+            contentId: "youtube:abcdefghijk",
+            providerContentId: "abcdefghijk",
+            canonicalUrl: "https://video.example/watch/123?utm_source=search#player",
+            title: "Public film",
+            contentType: "video",
+            sourceRecords: [{
+              providerId: "youtube",
+              providerContentId: "abcdefghijk",
+              sourceUrl: "https://video.example/watch/123",
+              license: null
+            }]
+          }],
+          nextCursor: null
+        })
+      },
+      {
+        providerId: "peertube",
+        search: async () => ({
+          items: [{
+            contentId: "peertube:copy",
+            providerContentId: "tube.example:uuid",
+            canonicalUrl: "https://video.example/watch/123",
+            title: "Public film mirror",
+            sourceRecords: [{
+              providerId: "peertube",
+              providerContentId: "tube.example:uuid",
+              sourceUrl: "https://tube.example/videos/watch/uuid",
+              license: "CC BY",
+              licenseUrl: "https://creativecommons.org/licenses/by/4.0/"
+            }]
+          }],
+          nextCursor: null
+        })
+      }
+    ]
+  });
+  const result = await service.search({ query: "public film", limit: 10 });
+  assert.equal(result.items.length, 1);
+  assert.deepEqual(result.indexing, { status: "stored", indexedCount: 1 });
+  const contentWrites = db.writes.filter(write => /^globalDiscoveryContent\\/[^/]+$/.test(write.path));
+  const sourceWrites = db.writes.filter(write => write.path.includes("/sources/"));
+  assert.equal(contentWrites.length, 1);
+  assert.equal(sourceWrites.length, 2);
+  assert.equal(contentWrites[0].value.canonicalUrl, "https://video.example/watch/123");
+  assert.equal(sourceWrites.map(write => write.value.providerId).sort().join(","), "peertube,youtube");
+  assert.equal(sourceWrites.find(write => write.value.providerId === "peertube").value.license, "CC BY");
+});
+
+test("global discovery returns search results when canonical indexing fails", async () => {
+  const db = createMemoryDiscoveryDb({ failCommit: true });
+  const service = createGlobalDiscoveryService({
+    db,
+    adapters: [{
+      providerId: "internet_archive",
+      search: async () => ({
+        items: [{
+          contentId: "internet_archive:film",
+          canonicalUrl: "https://archive.org/details/film",
+          title: "Public film"
+        }],
+        nextCursor: null
+      })
+    }]
+  });
+  const result = await service.search({ query: "public film", limit: 10 });
+  assert.equal(result.items.length, 1);
+  assert.deepEqual(result.indexing, { status: "unavailable", indexedCount: 0 });
+});
