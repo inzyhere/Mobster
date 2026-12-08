@@ -237,6 +237,13 @@ function createPeerTubeDiscoveryAdapter({ fetchImpl = globalThis.fetch, timeoutM
     }
   }
 
+  function safeCreativeCommonsLicenseUrl(value) {
+    const safe = safePublicHttpsUrl(value);
+    if (!safe) return "";
+    try { return new URL(safe).hostname.toLowerCase() === "creativecommons.org" ? safe : ""; }
+    catch (_) { return ""; }
+  }
+
   function reusableLicense(label) {
     const normalized = String(label || "").trim().toLowerCase()
       .replace(/[-_]/g, " ").replace(/\s+/g, " ");
@@ -306,11 +313,13 @@ function createPeerTubeDiscoveryAdapter({ fetchImpl = globalThis.fetch, timeoutM
           const liveStatus = String(item.liveStatus || item.live_status || "").trim().toLowerCase();
           const isLive = item.isLive === true || item.is_live === true || liveStatus === "is_live";
           const uuid = typeof item.uuid === "string" ? item.uuid.slice(0, 160) : "";
+          const instanceHost = new URL(pageUrl).hostname.toLowerCase();
+          const providerContentId = (instanceHost + ":" + (uuid || pageUrl)).slice(0, 320);
           const duration = Number(item.duration);
           return [{
-            contentId: "peertube:" + (uuid || createHash("sha256").update(pageUrl).digest("hex")),
+            contentId: "peertube:" + createHash("sha256").update(providerContentId).digest("hex"),
             providerId: "peertube",
-            providerContentId: uuid || pageUrl,
+            providerContentId,
             canonicalUrl: pageUrl,
             title: String(item.name || item.title || "PeerTube video").slice(0, 300),
             description: String(item.description || "").slice(0, 1_000),
@@ -325,7 +334,7 @@ function createPeerTubeDiscoveryAdapter({ fetchImpl = globalThis.fetch, timeoutM
             availabilityState: "unknown",
             durationSeconds: Number.isFinite(duration) && duration >= 0 ? Math.floor(duration) : null,
             license: licenseLabel.slice(0, 120),
-            licenseUrl: safePublicHttpsUrl(license.url || item.licenseUrl || item.licenceUrl),
+            licenseUrl: safeCreativeCommonsLicenseUrl(license.url || item.licenseUrl || item.licenceUrl),
             language: String(item.language?.id || "").slice(0, 16)
           }];
         });
