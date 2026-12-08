@@ -82,7 +82,10 @@ internal fun StremioCatalogueScreen(
     var archiveItems by remember { mutableStateOf(emptyList<InternetArchiveMovieDiscovery.Item>()) }
     var archiveLoading by remember { mutableStateOf(false) }
     var archiveError by remember { mutableStateOf<String?>(null) }
-    var archiveDownload by remember { mutableStateOf<InternetArchiveMovieDiscovery.Item?>(null) }
+    var archiveDownload by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+    var peerTubeItems by remember { mutableStateOf(emptyList<PeerTubeMovieDiscovery.Item>()) }
+    var peerTubeLoading by remember { mutableStateOf(false) }
+    var peerTubeError by remember { mutableStateOf<String?>(null) }
 
     BackHandler(enabled = selectedItem != null) {
         selectedItem = null
@@ -432,7 +435,7 @@ internal fun StremioCatalogueScreen(
                                                     archiveItem.thumbnailUrl
                                                 )
                                             }) { Text("Play") }
-                                            TextButton(onClick = { archiveDownload = archiveItem }) {
+                                            TextButton(onClick = { archiveDownload = Triple(archiveItem.pageUrl, archiveItem.title, archiveItem.thumbnailUrl) }) {
                                                 Text("Download")
                                             }
                                         }
@@ -445,6 +448,88 @@ internal fun StremioCatalogueScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
+                            }
+                            Button(
+                                onClick = {
+                                    scope.launch {
+                                        peerTubeLoading = true
+                                        peerTubeError = null
+                                        peerTubeItems = emptyList()
+                                        catalogueResult {
+                                            PeerTubeMovieDiscovery.search(context = context, query = details.name)
+                                        }.onSuccess { peerTubeItems = it }
+                                            .onFailure {
+                                                android.util.Log.w("MobsterCatalogue", "PeerTube search failed", it)
+                                                peerTubeError = "Couldn't search PeerTube. Try again."
+                                            }
+                                        peerTubeLoading = false
+                                    }
+                                },
+                                enabled = !peerTubeLoading,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(if (peerTubeLoading) "Searching PeerTube…" else "Find videos on PeerTube")
+                            }
+                            if (peerTubeError != null) {
+                                Text(peerTubeError.orEmpty(), color = MaterialTheme.colorScheme.error)
+                                TextButton(onClick = {
+                                    scope.launch {
+                                        peerTubeLoading = true
+                                        peerTubeError = null
+                                        catalogueResult {
+                                            PeerTubeMovieDiscovery.search(context = context, query = details.name)
+                                        }.onSuccess { peerTubeItems = it }
+                                            .onFailure { peerTubeError = "Couldn't search PeerTube. Try again." }
+                                        peerTubeLoading = false
+                                    }
+                                }) { Text("Try again") }
+                            }
+                            peerTubeItems.forEach { peerItem ->
+                                Row(
+                                    Modifier.fillMaxWidth().padding(vertical = MobsterSpacing.xs),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CatalogueArtwork(
+                                        imageUrl = peerItem.thumbnailUrl,
+                                        title = peerItem.title,
+                                        modifier = Modifier.size(width = 88.dp, height = 64.dp)
+                                    )
+                                    Spacer(Modifier.width(MobsterSpacing.sm))
+                                    Column(
+                                        Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(peerItem.title, fontWeight = FontWeight.Medium)
+                                        Text(
+                                            listOf(peerItem.channel, peerItem.licence.takeIf { it.isNotBlank() })
+                                                .filterNotNull().filter { it.isNotBlank() }.joinToString(" · ")
+                                                .ifBlank { "PeerTube · Licence not specified" },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2
+                                        )
+                                        Text(
+                                            "Independent PeerTube instance",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        TextButton(onClick = {
+                                            onPlayArchive(peerItem.url, peerItem.title, peerItem.thumbnailUrl)
+                                        }) { Text("Play") }
+                                        TextButton(onClick = {
+                                            archiveDownload = Triple(peerItem.url, peerItem.title, peerItem.thumbnailUrl)
+                                        }) { Text("Download") }
+                                    }
+                                }
+                            }
+                            if (!peerTubeLoading && peerTubeItems.isEmpty() && peerTubeError == null) {
+                                Text(
+                                    "Search the federated PeerTube network for independently hosted videos.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                             if (details.type == "series") {
                                 Text("Episodes", style = MaterialTheme.typography.titleMedium,
@@ -501,9 +586,9 @@ internal fun StremioCatalogueScreen(
 
     archiveDownload?.let { item ->
         DownloadOptionsSheet(
-            url = item.pageUrl,
-            mediaTitle = item.title,
-            thumbnailUrl = item.thumbnailUrl,
+            url = item.first,
+            mediaTitle = item.second,
+            thumbnailUrl = item.third,
             onDismiss = { archiveDownload = null }
         )
     }
