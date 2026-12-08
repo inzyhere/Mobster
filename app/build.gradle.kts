@@ -17,7 +17,8 @@ android {
         targetSdk = 36
         versionCode = 7
         versionName = "0.6.0"
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"\n        buildConfigField("String", "MOBSTER_SEARCH_API_BASE_URL", "\\\"$mobsterSearchApiBaseUrl\\\"")
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "MOBSTER_SEARCH_API_BASE_URL", "\"$mobsterSearchApiBaseUrl\"")
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -26,6 +27,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     compileOptions {
