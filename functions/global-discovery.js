@@ -1044,8 +1044,9 @@ function createGlobalDiscoveryService({
     async search({ uid, query, cursor = null, limit = 20, regionCode, language }) {
       const request = normalizeSearchRequest({ query, cursor, limit, regionCode, language });
       const cursors = decodeProviderCursor(request.cursor, request);
-      const indexedItems = request.cursor ? [] :
-        await retrieveCanonicalCandidates(db, request.query, request.limit);
+      const indexQueried = Boolean(db && !request.cursor);
+      const indexedItems = indexQueried
+        ? await retrieveCanonicalCandidates(db, request.query, request.limit) : [];
       const active = Array.from(registry.values()).filter(adapter => sourceStatus(adapter).configured);
       if (!active.length && !indexedItems.length) {
         throw discoveryError("discovery_unavailable", "No supported video discovery provider or indexed result is currently available.", 503);
@@ -1116,7 +1117,7 @@ function createGlobalDiscoveryService({
         })),
         sources: Array.from(registry.values()).map(sourceStatus),
         indexing,
-        index: { queried: indexedItems.length > 0, candidateLimit: 80, returnedCount: indexedItems.length }
+        index: { queried: indexQueried, candidateLimit: 80, returnedCount: indexedItems.length }
       };
     }
   };
