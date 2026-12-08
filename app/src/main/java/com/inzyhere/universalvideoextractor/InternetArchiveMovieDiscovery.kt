@@ -73,11 +73,18 @@ internal object InternetArchiveMovieDiscovery {
                     if (!Regex("[A-Za-z0-9._-]{1,120}").matches(id)) continue
                     val license = doc.optString("licenseurl").trim()
                     val rights = doc.optString("rights").trim()
-                    val openRights = license.contains("creativecommons.org/licenses/", true) ||
-                        license.contains("creativecommons.org/publicdomain/", true) ||
-                        license.contains("creativecommons.org/zero/", true) ||
-                        rights.contains("public domain", true) ||
-                        rights.contains("creative commons", true)
+                    val licenseUri = runCatching { Uri.parse(license) }.getOrNull()
+                    val licensePath = licenseUri?.path.orEmpty().lowercase()
+                    val trustedCreativeCommons = licenseUri?.scheme.equals("https", true) &&
+                        licenseUri?.host.equals("creativecommons.org", true) &&
+                        (
+                            licensePath.startsWith("/publicdomain/") ||
+                            licensePath.startsWith("/zero/") ||
+                            licensePath.startsWith("/licenses/by/") ||
+                            licensePath.startsWith("/licenses/by-sa/") ||
+                            licensePath.startsWith("/licenses/by-nd/")
+                        )
+                    val openRights = trustedCreativeCommons || rights.contains("public domain", true)
                     if (!openRights) continue
                     val creatorValue = doc.opt("creator")
                     val creator = when (creatorValue) {
