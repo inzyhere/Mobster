@@ -613,3 +613,98 @@ test("global discovery keeps Wikimedia Commons results when other providers fail
   assert.deepEqual(result.items.map(item => item.contentId), ["wikimedia_commons:open"]);
   assert.deepEqual(result.providerErrors, [{ providerId: "youtube", code: "provider_search_failed" }]);
 });
+
+
+test("global discovery deduplicates cross-provider canonical URLs and preserves source attribution", async () => {
+  const service = createGlobalDiscoveryService({
+    adapters: [
+      {
+        providerId: "youtube",
+        search: async () => ({
+          providerId: "youtube",
+          items: [
+            {
+              contentId: "youtube:abcdefghijk",
+              providerContentId: "abcdefghijk",
+              canonicalUrl: "https://www.youtube.com/watch?v=abcdefghijk&utm_source=feed#comments",
+              title: "Same public film",
+              creatorName: "Original creator",
+              thumbnailUrl: "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg"
+            },
+            {
+              contentId: "youtube:unrelated",
+              canonicalUrl: "https://www.youtube.com/watch?v=lmnopqrstuv",
+              title: "Same title, different video"
+            }
+          ],
+          nextCursor: "yt-next"
+        })
+      },
+      {
+        providerId: "internet_archive",
+        search: async () => ({
+          providerId: "internet_archive",
+          items: [
+            {
+              contentId: "internet_archive:archive-copy",
+              providerContentId: "archive-copy",
+              canonicalUrl: "https://www.youtube.com/watch?v=abcdefghijk&fbclid=tracking",
+              title: "Same public film - archive listing",
+              sourceUrl: "https://archive.org/details/archive-copy",
+              license: "Public Domain",
+              licenseUrl: "https://creativecommons.org/publicdomain/mark/1.0/"
+            }
+          ],
+          nextCursor: null
+        })
+      }
+    ]
+  });
+  const result = await service.search({ query: "same public film", limit: 10 });
+  assert.equal(result.items.length, 2);
+  const duplicate = result.items.find(item => item.canonicalUrl === "https://www.youtube.com/watch?v=abcdefghijk");
+  assert.ok(duplicate);
+  assert.deepEqual(duplicate.sourceProviders, ["youtube", "internet_archive"]);
+  assert.equal(duplicate.license, "Public Domain");
+  assert.equal(duplicate.sourceUrl, "https://archive.org/details/archive-copy");
+  assert.deepEqual(duplicate.sourceRecords.map(item => item.providerId), ["youtube", "internet_archive"]);
+  assert.equal(duplicate.sourceRecords[1].licenseUrl, "https://creativecommons.org/publicdomain/mark/1.0/");
+});
+
+test("global discovery rejects invalid provider result URLs without dropping valid provider results", async () => {
+  const service = createGlobalDiscoveryService({
+    adapters: [{
+      providerId: "peertube",
+      search: async () => ({
+        providerId: "peertube",
+        items: [
+          { contentId: "unsafe", canonicalUrl: "http://127.0.0.1/private", title: "Unsafe" },
+          { contentId: "javascript", canonicalUrl: "javascript:alert(1)", title: "Invalid" },
+          { contentId: "safe", canonicalUrl: "https://tube.example/videos/watch/123", title: "Safe" }
+        ],
+        nextCursor: null
+      })
+    }]
+  });
+  const result = await service.search({ query: "public videos", limit: 10 });
+  assert.deepEqual(result.items.map(item => item.contentId), ["safe"]);
+});
+
+test("global discovery does not merge different URLs merely because titles match", async () => {
+  const service = createGlobalDiscoveryService({
+    adapters: [{
+      providerId: "youtube",
+      search: async () => ({
+        providerId: "youtube",
+        items: [
+          { contentId: "one", canonicalUrl: "https://video.example/one", title: "Identical title" },
+          { contentId: "two", canonicalUrl: "https://video.example/two", title: "Identical title" }
+        ],
+        nextCursor: null
+      })
+    }]
+  });
+  const result = await service.search({ query: "identical title", limit: 10 });
+  assert.equal(result.items.length, 2);
+  assert.deepEqual(result.items.map(item => item.sourceProviders), [["youtube"], ["youtube"]]);
+});
