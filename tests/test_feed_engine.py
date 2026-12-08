@@ -2916,7 +2916,11 @@ class PeerTubeGlobalSearchTests(unittest.TestCase):
             self.assertEqual(feed_bridge._fetch_sepia_search_videos("test", 8, 0), [])
 
     def test_sepia_search_rejects_non_https_video_urls(self):
-        payload = {"data": [{"uuid": "bad", "url": "http://video.example.org/videos/watch/bad"}]}
+        payload = {"data": [{
+            "uuid": "12345678-1234-1234-1234-123456789abc",
+            "url": "http://video.example.org/videos/watch/12345678-1234-1234-1234-123456789abc",
+            "privacy": {"id": 1, "label": "Public"},
+        }]}
 
         class FakeResponse:
             def __enter__(self):
