@@ -215,6 +215,138 @@ function createInternetArchiveDiscoveryAdapter({ fetchImpl = globalThis.fetch, t
   };
 }
 
+
+/**
+ * Federated PeerTube search through Sepia Search. Only explicitly public
+ * records with a reusable licence are eligible for this discovery surface.
+ */
+function createPeerTubeDiscoveryAdapter({ fetchImpl = globalThis.fetch, timeoutMs = 5_000 } = {}) {
+  function safePublicHttpsUrl(value) {
+    if (typeof value !== "string" || !value.trim()) return "";
+    try {
+      const url = new URL(value);
+      const host = url.hostname.toLowerCase();
+      if (url.protocol !== "https:" || !host || url.username || url.password ||
+          (url.port && url.port !== "443") ||
+          host === "localhost" || host.endsWith(".localhost") ||
+          host.endsWith(".local") || host.endsWith(".internal") ||
+          host.endsWith(".test") || host.endsWith(".invalid")) return "";
+      return url.toString();
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function reusableLicense(label) {
+    const normalized = String(label || "").trim().toLowerCase()
+      .replace(/[-_]/g, " ").replace(/\s+/g, " ");
+    if (!normalized || normalized.includes("non commercial") ||
+        normalized.includes("noncommercial")) return false;
+    return normalized.includes("attribution") ||
+      normalized.includes("public domain") ||
+      ["cc0", "cc zero", "creative commons zero"].includes(normalized);
+  }
+
+  return {
+    providerId: "peertube",
+    isConfigured() { return typeof fetchImpl === "function"; },
+    async search(input) {
+      const request = normalizeSearchRequest(input);
+      const offset = request.cursor ? Number(request.cursor) : 0;
+      if (!Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000) {
+        throw discoveryError("invalid_discovery_cursor", "The PeerTube search cursor is invalid.");
+      }
+      const url = new URL("https://sepiasearch.org/api/v1/search/videos");
+      url.searchParams.set("search", request.query);
+      url.searchParams.set("start", String(offset));
+      url.searchParams.set("count", String(Math.min(30, request.limit)));
+      url.searchParams.set("sort", "-match");
+      url.searchParams.set("nsfw", "false");
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const response = await fetchImpl(url, {
+          method: "GET",
+          headers: {
+            Accept: "application/json",
+            "User-Agent": "Mobster/1.0 (federated public video discovery)"
+          },
+          signal: controller.signal
+        });
+        if (!response.ok) {
+          throw discoveryError("provider_search_failed", "PeerTube search is temporarily unavailable.", 502);
+        }
+        const payload = await response.json();
+        if (!payload || !Array.isArray(payload.data)) {
+          throw discoveryError("invalid_provider_response", "PeerTube returned an invalid response.", 502);
+        }
+        const seen = new Set();
+        const items = payload.data.flatMap(item => {
+          if (!item || typeof item !== "object") return [];
+          const privacy = item.privacy;
+          const isPublic = privacy && typeof privacy === "object"
+            ? privacy.id === 1 || String(privacy.label || "").trim().toLowerCase() === "public"
+            : privacy === 1;
+          if (!isPublic) return [];
+          const license = item.licence || item.license || {};
+          const licenseLabel = typeof license === "string"
+            ? license : String(license.label || "");
+          if (!reusableLicense(licenseLabel)) return [];
+          const pageUrl = safePublicHttpsUrl(item.url);
+          if (!pageUrl || seen.has(pageUrl)) return [];
+          seen.add(pageUrl);
+          const account = item.account && typeof item.account === "object" ? item.account : {};
+          const channel = item.channel && typeof item.channel === "object" ? item.channel : {};
+          const thumbnailValue = item.thumbnailUrl || item.thumbnail ||
+            (typeof item.thumbnailPath === "string" && item.thumbnailPath.startsWith("/")
+              ? new URL(item.thumbnailPath, pageUrl).toString()
+              : typeof item.previewPath === "string" && item.previewPath.startsWith("/")
+                ? new URL(item.previewPath, pageUrl).toString() : "");
+          const thumbnailUrl = safePublicHttpsUrl(thumbnailValue);
+          const liveStatus = String(item.liveStatus || item.live_status || "").trim().toLowerCase();
+          const isLive = item.isLive === true || item.is_live === true || liveStatus === "is_live";
+          const uuid = typeof item.uuid === "string" ? item.uuid.slice(0, 160) : "";
+          const duration = Number(item.duration);
+          return [{
+            contentId: "peertube:" + (uuid || createHash("sha256").update(pageUrl).digest("hex")),
+            providerId: "peertube",
+            providerContentId: uuid || pageUrl,
+            canonicalUrl: pageUrl,
+            title: String(item.name || item.title || "PeerTube video").slice(0, 300),
+            description: String(item.description || "").slice(0, 1_000),
+            creatorName: String(account.displayName || account.name ||
+              channel.displayName || channel.name || "").slice(0, 160),
+            creatorId: String(account.id || channel.id || "").slice(0, 128),
+            thumbnailUrl,
+            publishedAt: typeof item.publishedAt === "string" ? item.publishedAt :
+              typeof item.createdAt === "string" ? item.createdAt : null,
+            contentType: isLive ? "live" : "video",
+            liveState: isLive ? "live" : "none",
+            availabilityState: "unknown",
+            durationSeconds: Number.isFinite(duration) && duration >= 0 ? Math.floor(duration) : null,
+            license: licenseLabel.slice(0, 120),
+            licenseUrl: safePublicHttpsUrl(license.url || item.licenseUrl || item.licenceUrl),
+            language: String(item.language?.id || "").slice(0, 16)
+          }];
+        });
+        const hasMore = payload.total !== undefined
+          ? offset + request.limit < Number(payload.total)
+          : payload.data.length >= request.limit;
+        return {
+          providerId: "peertube",
+          items,
+          nextCursor: hasMore ? String(offset + request.limit) : null
+        };
+      } catch (error) {
+        if (error && error.code) throw error;
+        throw discoveryError("provider_search_failed", "PeerTube search could not reach the public index.", 502);
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+  };
+}
+
 const GLOBAL_DAILY_SEARCH_BUDGET = 70;
 const USER_DAILY_SEARCH_LIMIT = 20;
 const USER_MINUTE_SEARCH_LIMIT = 5;
