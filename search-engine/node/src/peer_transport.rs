@@ -76,6 +76,69 @@ pub async fn build_pinned_client(base_url: &str) -> Result<(Client, Url, Vec<Soc
     Ok((client, parsed, addresses))
 }
 
+
+/// Challenge and query a peer over the same DNS-pinned HTTPS client.
+/// The pinned identity is supplied by the local trusted registry.
+pub async fn query_peer(
+    peer: &crate::federation::TrustedPeer,
+    local_identity: &crate::identity::NodeIdentity,
+    query: &str,
+    limit: u8,
+) -> Result<crate::peer_search::SignedSearchResponse> {
+    use anyhow::Context;
+    use crate::peer_auth::{ChallengeRequest, ChallengeResponse};
+
+    let (client, mut endpoint, _) = build_pinned_client(&peer.base_url).await?;
+    let now = unix_now();
+    let challenge = ChallengeRequest::create(local_identity, now)?;
+    endpoint.set_path("/v1/peer/challenge");
+    endpoint.set_query(None);
+    endpoint.set_fragment(None);
+    let challenge_response = client.post(endpoint.clone()).json(&challenge).send().await
+        .context("send signed peer identity challenge")?
+        .error_for_status().context("peer challenge endpoint returned an error status")?;
+    let challenge_bytes = read_bounded(challenge_response, crate::peer_auth::max_challenge_body_bytes()).await?;
+    let proof: ChallengeResponse = serde_json::from_slice(&challenge_bytes)
+        .context("decode signed peer challenge response")?;
+    proof.verify(&challenge, &peer.node_id, &peer.public_key, unix_now())
+        .context("peer failed pinned identity challenge")?;
+
+    let request = crate::peer_search::SignedSearchRequest::create(
+        local_identity, &peer.node_id, query, limit, unix_now(),
+    )?;
+    endpoint.set_path("/v1/peer/search");
+    let response = client.post(endpoint).json(&request).send().await
+        .context("send signed peer search query")?
+        .error_for_status().context("peer search endpoint returned an error status")?;
+    let body = read_bounded(response, crate::peer_search::max_message_bytes()).await?;
+    let signed: crate::peer_search::SignedSearchResponse = serde_json::from_slice(&body)
+        .context("decode signed peer search response")?;
+    signed.verify(&request, &peer.node_id, &peer.public_key, unix_now())
+        .context("peer search response failed signature or nonce verification")?;
+    Ok(signed)
+}
+
+async fn read_bounded(response: reqwest::Response, max_bytes: usize) -> Result<Vec<u8>> {
+    use anyhow::bail;
+    if response.content_length().is_some_and(|length| length > max_bytes as u64) {
+        bail!("peer response exceeds body size limit");
+    }
+    let mut response = response;
+    let mut body = Vec::with_capacity(2048);
+    while let Some(chunk) = response.chunk().await.context("read peer response body")? {
+        if body.len().saturating_add(chunk.len()) > max_bytes {
+            bail!("peer response exceeds body size limit");
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

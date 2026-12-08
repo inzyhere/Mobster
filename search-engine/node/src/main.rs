@@ -79,6 +79,7 @@ struct AppState {
     query_slots: Arc<Semaphore>,
     node_identity: Arc<identity::NodeIdentity>,
     peer_challenge_slots: Arc<Semaphore>,
+    peer_search_slots: Arc<Semaphore>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1334,6 +1335,41 @@ async fn peer_challenge(
     Ok(Json(response))
 }
 
+async fn peer_search_handler(
+    State(state): State<Arc<AppState>>,
+    Json(request): Json<peer_search::SignedSearchRequest>,
+) -> Result<Json<peer_search::SignedSearchResponse>, (StatusCode, String)> {
+    let _permit = state.peer_search_slots.clone().try_acquire_owned()
+        .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "peer search capacity is temporarily exhausted".into()))?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
+    request.verify(&state.node_identity.node_id(), now)
+        .map_err(|error| (StatusCode::UNAUTHORIZED, error.to_string()))?;
+
+    let query = validate_query(&request.payload.query)
+        .map_err(|message| (StatusCode::BAD_REQUEST, message))?;
+    let worker_state = state.clone();
+    let limit = usize::from(request.payload.limit).clamp(1, MAX_PAGE_SIZE);
+    let permit = state.query_slots.clone().try_acquire_owned()
+        .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "local search capacity is temporarily exhausted".into()))?;
+    let local = tokio::task::spawn_blocking(move || {
+        search_sync(worker_state, query, 0, limit, None, permit)
+    }).await
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, format!("peer search worker failed: {error}")))?
+        .map_err(|(status, message)| (status, message))?;
+
+    let hits = local.results.into_iter().map(|hit| peer_search::SearchHit {
+        title: hit.title,
+        url: hit.url,
+        domain: hit.domain,
+        snippet: hit.snippet,
+    }).collect();
+    let response = peer_search::SignedSearchResponse::create(
+        &state.node_identity, &request, hits, now,
+    ).map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
+    Ok(Json(response))
+}
+
 async fn health() -> impl IntoResponse {
     (StatusCode::OK, Json(serde_json::json!({"status":"ok","service":"mobster-search"})))
 }
@@ -1824,6 +1860,7 @@ async fn main() -> Result<()> {
                 query_slots: Arc::new(Semaphore::new(4)),
                 node_identity: Arc::new(identity),
                 peer_challenge_slots: Arc::new(Semaphore::new(8)),
+                peer_search_slots: Arc::new(Semaphore::new(4)),
             });
             let app = Router::new()
                 .route("/healthz", get(health))
@@ -1831,6 +1868,8 @@ async fn main() -> Result<()> {
                 .route("/v1/search", get(search))
                 .route("/v1/peer/challenge", post(peer_challenge)
                     .layer(DefaultBodyLimit::max(peer_auth::max_challenge_body_bytes())))
+                .route("/v1/peer/search", post(peer_search_handler)
+                    .layer(DefaultBodyLimit::max(peer_search::max_message_bytes())))
                 .with_state(state);
             let listener = TcpListener::bind(bind).await.context("bind search API")?;
             info!(%bind, "Mobster Search API listening");

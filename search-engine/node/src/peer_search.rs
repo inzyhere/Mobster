@@ -14,6 +14,7 @@ const MAX_URL_CHARS: usize = 2048;
 const MAX_DOMAIN_CHARS: usize = 253;
 const MAX_SNIPPET_CHARS: usize = 1000;
 const MAX_MESSAGE_BYTES: usize = 64 * 1024;
+pub fn max_message_bytes() -> usize { MAX_MESSAGE_BYTES }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SearchHit {
