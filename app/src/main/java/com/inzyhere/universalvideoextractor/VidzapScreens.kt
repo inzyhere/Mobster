@@ -641,7 +641,6 @@ fun SettingsScreen(
     themeMode: String,
     onThemeModeChange: (String) -> Unit,
     onBack: () -> Unit,
-    onOpenAccountPrivacy: () -> Unit = {},
     onOpenAbout: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -769,13 +768,6 @@ fun SettingsScreen(
             title = "Settings",
             description = "Make Mobster work the way you want."
         )
-
-        SettingsGroup("ACCOUNT & PRIVACY") {
-            SettingsPreferenceRow(
-                "Account & privacy",
-                "Profile, credentials, security and social settings"
-            ) { onOpenAccountPrivacy() }
-        }
 
         SettingsGroup("APPEARANCE") {
             Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
