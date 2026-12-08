@@ -409,7 +409,7 @@ private fun DiscoverySearchScreen(
 
         // Playlist discovery has an independent deadline. The video-search
         // first-paint window used to cancel slower YouTube playlist parsing.
-        if (tab in setOf("All", "Videos", "Playlists", "Music")) {
+        if (tab in setOf("All", "Playlists", "Music")) {
             val playlistPage = if (append) page + 1 else 0
             scope.launch {
                 val playlistPayload = withContext(Dispatchers.IO) {
