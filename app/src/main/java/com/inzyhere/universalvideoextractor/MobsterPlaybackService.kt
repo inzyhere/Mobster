@@ -163,6 +163,9 @@ class MobsterPlaybackService : MediaSessionService() {
                 }
                 player.trackSelectionParameters = textSelection.build()
             }
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
+                .build()
             player.setMediaSource(managedSource ?: source)
             mediaItem?.let { item ->
                 val index = preloadedHomeSources[item.mediaId]?.index
@@ -179,6 +182,37 @@ class MobsterPlaybackService : MediaSessionService() {
                 "stage=prepare_start surface=home playback_key_hash=" +
                     playbackKey.hashCode().toUInt().toString(16)
             )
+            player.prepare()
+            player.playWhenReady = true
+        }
+
+        fun playAudioResolved(payload: String, playbackKey: String) {
+            restoreJob?.cancel()
+            restoreJob = null
+            persistPlaybackPosition()
+            val resolved = JSONObject(payload)
+            val source = createResolvedMediaSource(resolved)
+            preloadedHomeSources.values.forEach { preloadManager.remove(it.source) }
+            preloadedHomeSources.clear()
+            homePreloadPolicy.currentIndex = C.INDEX_UNSET
+            preloadManager.invalidate()
+            activePlaybackKey = playbackKey
+            preferences.edit()
+                .putString(KEY_ACTIVE_PLAYBACK_KEY, playbackKey)
+                .remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR)
+                .putBoolean(KEY_PLAY_WHEN_READY, true)
+                .apply()
+            player.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build(),
+                true
+            )
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
+                .build()
+            player.setMediaSource(source)
             player.prepare()
             player.playWhenReady = true
         }
@@ -247,6 +281,9 @@ class MobsterPlaybackService : MediaSessionService() {
                     .build(),
                 true
             )
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, audioOnly)
+                .build()
             val item = MediaItem.Builder()
                 .setMediaId(playbackKey)
                 .setUri(uri)
