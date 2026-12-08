@@ -1209,6 +1209,13 @@ def _fetch_sepia_search_videos(query, per_source, offset=0):
     for item in data:
         if not isinstance(item, dict):
             continue
+        privacy = item.get("privacy")
+        if isinstance(privacy, dict):
+            if privacy.get("id") != 1 and str(privacy.get("label") or "").strip().lower() != "public":
+                continue
+        elif privacy != 1:
+            # Do not surface records whose public visibility cannot be confirmed.
+            continue
         video_url = str(item.get("url") or "").strip()
         account = item.get("account") or {}
         if not isinstance(account, dict):
