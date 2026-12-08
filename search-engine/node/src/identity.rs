@@ -62,13 +62,23 @@ impl NodeIdentity {
         }
     }
 
-    /// Load a previously generated key. Reject malformed or oversized files.
+    /// Load a previously generated key only from a regular, owner-private file.
     pub fn load(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
-        let metadata = fs::metadata(path)
+        let metadata = fs::symlink_metadata(path)
             .with_context(|| format!("read identity metadata {}", path.display()))?;
+        if !metadata.file_type().is_file() {
+            bail!("private identity key must be a regular file, not a symlink or special file");
+        }
         if metadata.len() != PRIVATE_KEY_BYTES as u64 {
             bail!("private identity key must be exactly {PRIVATE_KEY_BYTES} bytes");
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if metadata.permissions().mode() & 0o077 != 0 {
+                bail!("private identity key permissions are too broad; run chmod 600 on {}", path.display());
+            }
         }
 
         let mut bytes = [0u8; PRIVATE_KEY_BYTES];
@@ -156,6 +166,31 @@ mod tests {
         assert_eq!(first.node_id(), second.node_id());
         assert_eq!(first.public_key_bytes(), second.public_key_bytes());
         assert_eq!(fs::metadata(NodeIdentity::key_path(dir.path())).unwrap().len(), 32);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn loading_rejects_group_or_world_readable_private_key() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempdir().unwrap();
+        let identity = NodeIdentity::load_or_create(dir.path()).unwrap();
+        let key_path = NodeIdentity::key_path(dir.path());
+        fs::set_permissions(&key_path, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(NodeIdentity::load(&key_path).unwrap_err().to_string().contains("permissions are too broad"));
+        // Restore the fixture's key before the temporary directory is removed.
+        fs::set_permissions(&key_path, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(NodeIdentity::load(&key_path).unwrap().node_id(), identity.node_id());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn loading_rejects_symlink_identity_files() {
+        let dir = tempdir().unwrap();
+        let identity = NodeIdentity::load_or_create(dir.path()).unwrap();
+        let link = dir.path().join("linked-key");
+        std::os::unix::fs::symlink(NodeIdentity::key_path(dir.path()), &link).unwrap();
+        assert!(NodeIdentity::load(&link).unwrap_err().to_string().contains("regular file"));
+        assert!(NodeIdentity::load(&NodeIdentity::key_path(dir.path())).is_ok());
     }
 
     #[test]
