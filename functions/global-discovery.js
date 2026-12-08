@@ -765,6 +765,115 @@ function mergeProviderResults(successful, limit) {
   return [...merged.values()];
 }
 
+function discoverySearchTokens(item) {
+  const text = [item?.title, item?.description, item?.creatorName]
+    .filter(value => typeof value === "string").join(" ").toLowerCase();
+  return [...new Set(text.normalize("NFKC").match(/[\p{L}\p{N}]{2,}/gu) || [])].slice(0, 30);
+}
+
+function querySearchTokens(query) {
+  return [...new Set(query.toLowerCase().normalize("NFKC")
+    .match(/[\p{L}\p{N}]{2,}/gu) || [])].slice(0, 10);
+}
+
+function scoreIndexedCandidate(item, tokens, query) {
+  const title = String(item.title || "").toLowerCase().normalize("NFKC");
+  const description = String(item.description || "").toLowerCase().normalize("NFKC");
+  const creator = String(item.creatorName || "").toLowerCase().normalize("NFKC");
+  const matched = tokens.filter(token =>
+    title.includes(token) || description.includes(token) || creator.includes(token));
+  const titleMatches = tokens.filter(token => title.includes(token)).length;
+  const exactTitle = title.trim() === query.toLowerCase().trim() ? 100 : 0;
+  const phrase = title.includes(query.toLowerCase().trim()) ? 35 : 0;
+  const recency = item.updatedAt && typeof item.updatedAt.toMillis === "function"
+    ? Math.min(10, item.updatedAt.toMillis() / 1e15) : 0;
+  return exactTitle + phrase + titleMatches * 8 + matched.length * 3 + recency;
+}
+
+async function retrieveCanonicalCandidates(db, query, limit = 20) {
+  if (!db || typeof db.collection !== "function") return [];
+  const tokens = querySearchTokens(query);
+  if (!tokens.length) return [];
+  try {
+    const snapshot = await db.collection("globalDiscoveryContent")
+      .where("searchTokens", "array-contains-any", tokens)
+      .limit(80)
+      .get();
+    const candidates = (snapshot.docs || []).map(doc => ({
+      id: doc.id,
+      ...(doc.data() || {})
+    })).filter(item => canonicalDiscoveryUrl(item.canonicalUrl));
+    candidates.sort((a, b) =>
+      scoreIndexedCandidate(b, tokens, query) - scoreIndexedCandidate(a, tokens, query));
+    const selected = candidates.slice(0, Math.min(limit, 20));
+    return await Promise.all(selected.map(async item => {
+      let sourceRecords = [];
+      try {
+        const sourceSnapshot = await db.collection("globalDiscoveryContent").doc(item.id)
+          .collection("sources").limit(8).get();
+        sourceRecords = (sourceSnapshot.docs || []).map(sourceDoc => sourceDoc.data()).filter(Boolean);
+      } catch (_) {}
+      const sourceProviders = [...new Set(sourceRecords.map(source => source.providerId)
+        .filter(providerId => typeof providerId === "string"))];
+      return {
+        contentId: "index:" + item.id,
+        canonicalUrl: canonicalDiscoveryUrl(item.canonicalUrl),
+        sourceUrl: sourceRecords.find(source => source.sourceUrl)?.sourceUrl || item.canonicalUrl,
+        title: safeIndexText(item.title, 300),
+        description: safeIndexText(item.description, 1_000),
+        creatorName: safeIndexText(item.creatorName, 160),
+        creatorId: safeIndexText(item.creatorId, 128),
+        thumbnailUrl: safeIndexText(item.thumbnailUrl, 2_048),
+        publishedAt: item.publishedAt || null,
+        contentType: item.contentType || "video",
+        liveState: item.liveState || "none",
+        availabilityState: item.availabilityState || "unknown",
+        durationSeconds: Number.isFinite(item.durationSeconds) ? item.durationSeconds : null,
+        mimeType: item.mimeType || "",
+        width: item.width || null,
+        height: item.height || null,
+        sourceProviders,
+        sourceRecords
+      };
+    }));
+  } catch (_) {
+    // An absent composite/index configuration or transient Firestore failure
+    // must never take down upstream provider search.
+    return [];
+  }
+}
+
+function mergeIndexedAndProviderResults(providerItems, indexedItems, limit) {
+  const merged = new Map();
+  for (const item of [...providerItems, ...indexedItems]) {
+    const canonicalUrl = canonicalDiscoveryUrl(item?.canonicalUrl);
+    if (!canonicalUrl) continue;
+    const existing = merged.get(canonicalUrl);
+    if (!existing) {
+      merged.set(canonicalUrl, { ...item, canonicalUrl });
+      continue;
+    }
+    const sourceRecords = Array.isArray(item.sourceRecords) ? item.sourceRecords : [];
+    const existingRecords = Array.isArray(existing.sourceRecords) ? existing.sourceRecords : [];
+    for (const source of sourceRecords) {
+      if (!existingRecords.some(record =>
+        record.providerId === source.providerId &&
+        record.providerContentId === source.providerContentId &&
+        record.sourceUrl === source.sourceUrl)) existingRecords.push(source);
+    }
+    existing.sourceRecords = existingRecords;
+    existing.sourceProviders = [...new Set([
+      ...(existing.sourceProviders || []),
+      ...(item.sourceProviders || []),
+      ...sourceRecords.map(source => source.providerId).filter(Boolean)
+    ])];
+    for (const field of ["license", "licenseUrl", "sourceUrl", "thumbnailUrl", "description", "creatorName"]) {
+      if (!existing[field] && item[field]) existing[field] = item[field];
+    }
+  }
+  return [...merged.values()].slice(0, limit);
+}
+
 function canonicalContentId(canonicalUrl) {
   return createHash("sha256").update(canonicalUrl).digest("hex");
 }
@@ -787,6 +896,11 @@ async function persistCanonicalResults(db, items, clock = () => Date.now()) {
     const now = new Date(clock());
     const content = {
       canonicalUrl,
+      searchTokens: discoverySearchTokens(item),
+      sourceProviders: [...new Set([
+        ...(Array.isArray(item.sourceProviders) ? item.sourceProviders : []),
+        ...(Array.isArray(item.sourceRecords) ? item.sourceRecords.map(source => source.providerId) : [])
+      ].filter(providerId => typeof providerId === "string" && /^[a-z0-9_]{2,32}$/.test(providerId)))],
       title: safeIndexText(item.title, 300),
       description: safeIndexText(item.description, 1_000),
       creatorName: safeIndexText(item.creatorName, 160),
@@ -930,8 +1044,12 @@ function createGlobalDiscoveryService({
     async search({ uid, query, cursor = null, limit = 20, regionCode, language }) {
       const request = normalizeSearchRequest({ query, cursor, limit, regionCode, language });
       const cursors = decodeProviderCursor(request.cursor, request);
+      const indexedItems = request.cursor ? [] :
+        await retrieveCanonicalCandidates(db, request.query, request.limit);
       const active = Array.from(registry.values()).filter(adapter => sourceStatus(adapter).configured);
-      if (!active.length) throw discoveryError("discovery_unavailable", "No supported video discovery provider is currently configured.", 503);
+      if (!active.length && !indexedItems.length) {
+        throw discoveryError("discovery_unavailable", "No supported video discovery provider or indexed result is currently available.", 503);
+      }
       let available = active;
       if (active.some(adapter => adapter.providerId === "youtube")) {
         try {
@@ -963,7 +1081,7 @@ function createGlobalDiscoveryService({
         }
       }));
       const successful = outcomes.filter(item => item.result);
-      if (!successful.length) {
+      if (!successful.length && !indexedItems.length) {
         const firstError = outcomes.find(item => item.error)?.error;
         throw firstError || discoveryError("discovery_unavailable", "All video search providers are unavailable.", 503);
       }
@@ -976,11 +1094,12 @@ function createGlobalDiscoveryService({
         }
         else if (hasSuccessfulMore && outcome.skipped) nextCursors[outcome.providerId] = "!";
       }
-      const items = mergeProviderResults(successful, request.limit);
+      const providerItems = successful.length ? mergeProviderResults(successful, request.limit) : [];
+      const items = mergeIndexedAndProviderResults(providerItems, indexedItems, request.limit);
       let indexing = { status: "disabled", indexedCount: 0 };
-      if (db) {
+      if (db && providerItems.length) {
         try {
-          indexing = await persistCanonicalResults(db, items, clock);
+          indexing = await persistCanonicalResults(db, providerItems, clock);
         } catch (_) {
           // Search remains useful during an indexing outage; the next search
           // can retry the canonical upsert without losing provider results.
@@ -988,7 +1107,7 @@ function createGlobalDiscoveryService({
         }
       }
       return {
-        providerId: successful.length === 1 ? successful[0].providerId : "multi",
+        providerId: successful.length === 1 ? successful[0].providerId : successful.length ? "multi" : "index",
         providerIds: successful.map(item => item.providerId),
         items,
         nextCursor: Object.keys(nextCursors).length ? encodeProviderCursor(nextCursors, request) : null,
@@ -996,7 +1115,8 @@ function createGlobalDiscoveryService({
           providerId: item.providerId, code: item.error.code || "provider_search_failed"
         })),
         sources: Array.from(registry.values()).map(sourceStatus),
-        indexing
+        indexing,
+        index: { queried: indexedItems.length > 0, candidateLimit: 80, returnedCount: indexedItems.length }
       };
     }
   };
