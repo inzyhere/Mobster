@@ -1,6 +1,5 @@
 package com.inzyhere.universalvideoextractor
 
-import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -44,7 +43,13 @@ class BrowserWebViewFilterInstrumentedTest {
                             if (blocked) return BrowserRequestFilter.blockedResponse()
                         }
                         if (uri.host == "r1---sn.googlevideo.com") {
-                            mediaWasAllowed.set(!blocked)
+                            mediaWasAllowed.set(
+                                !blocked && BrowserRequestFilter.isMediaCandidate(
+                                    uri.host.orEmpty(),
+                                    uri.encodedPath.orEmpty(),
+                                    uri.encodedQuery.orEmpty()
+                                )
+                            )
                             callbacks.countDown()
                         }
                         return null
