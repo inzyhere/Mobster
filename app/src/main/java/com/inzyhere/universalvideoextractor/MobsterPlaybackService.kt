@@ -316,6 +316,9 @@ class MobsterPlaybackService : MediaSessionService() {
             player.playWhenReady = true
         }
         fun stopPlayback() {
+            // Capture the live playhead before stop()/clearMediaItems() reset it.
+            // This checkpoint is required when Home is genuinely dismissed.
+            persistPlaybackPosition()
             restoreJob?.cancel()
             restoreJob = null
             player.stop()

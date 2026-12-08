@@ -937,13 +937,9 @@ fun VideoDiscoverySection(
     // leaves the active position. Visibility never starts playback.
     LaunchedEffect(listState, videos, videoItemsStartIndex, homeScreenResumed) {
         if (!homeScreenResumed) {
-            if (activePlayer != null) {
-                context.startService(
-                    Intent(context, MobsterPlaybackService::class.java)
-                        .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK)
-                )
-                activePlayer = null
-            }
+            // Search and other temporary Activities cover Home without ending
+            // the feed session. Keep its service-owned player and card identity
+            // alive so returning from Search resumes the same playhead.
             return@LaunchedEffect
         }
         snapshotFlow {
@@ -1154,9 +1150,9 @@ fun VideoDiscoverySection(
                 isFullscreen = false,
                 onFullscreenChange = { enterFullscreen ->
                     if (enterFullscreen) {
-                        context.startService(Intent(context, MobsterPlaybackService::class.java)
-                            .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
-                        activePlayer = null
+                        // Do not stop the shared service player during handoff.
+                        // VideoPlayerActivity binds to the same player and can
+                        // retain its current media item/playhead.
                         context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, video.url)
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, video.title)

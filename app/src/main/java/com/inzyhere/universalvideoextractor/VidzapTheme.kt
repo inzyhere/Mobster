@@ -20,44 +20,50 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-// Palette 01 — keep the restrained Mobster red and neutral foundations intact.
-private val MobsterAccent = Color(0xFFFA233B)
-private val MobsterAccentStrong = Color(0xFFD91D32)
-private val LightCanvas = Color(0xFFF7F7F8)
-private val LightSurface = Color(0xFFFFFFFF)
-private val LightRaised = Color(0xFFFFFFFF)
-private val LightInk = Color(0xFF111318)
-private val LightMuted = Color(0xFF68707C)
-private val DarkCanvas = Color(0xFF121212)
-private val DarkSurface = Color(0xFF1C1C1E)
-private val DarkRaised = Color(0xFF242428)
-private val DarkInk = Color(0xFFF5F7FA)
-private val DarkMuted = Color(0xFF9AA2B1)
+/**
+ * Mobster brand palette — the only approved UI colour source.
+ * Light: white canvas/surfaces, black content, Mobster red accent.
+ * Dark: black canvas/surfaces, white content, the same red accent.
+ * Do not introduce grey, blue, green, or one-off colour values in UI.
+ */
+internal object MobsterPalette {
+    val BrandRed = Color(0xFFE5092A)
+    val Black = Color(0xFF000000)
+    val White = Color(0xFFFFFFFF)
+    val LightBackground = White
+    val LightForeground = Black
+    val DarkBackground = Black
+    val DarkForeground = White
+}
 
 private val MobsterLightColors = lightColorScheme(
-    primary = MobsterAccentStrong, onPrimary = Color.White,
-    primaryContainer = Color(0xFFFFE7EA), onPrimaryContainer = Color(0xFF5D0715),
-    secondary = Color(0xFF68707C), onSecondary = Color.White,
-    secondaryContainer = Color(0xFFFFFFFF), onSecondaryContainer = LightInk,
-    tertiary = Color(0xFF68707C),
-    background = LightCanvas, onBackground = LightInk,
-    surface = LightRaised, onSurface = LightInk,
-    surfaceVariant = LightSurface, onSurfaceVariant = LightMuted,
-    outline = Color(0x1F68707C), outlineVariant = Color(0x1477808D),
-    inverseSurface = LightInk, inverseOnSurface = LightCanvas, inversePrimary = MobsterAccent
+    primary = MobsterPalette.BrandRed, onPrimary = MobsterPalette.White,
+    primaryContainer = MobsterPalette.BrandRed, onPrimaryContainer = MobsterPalette.White,
+    secondary = MobsterPalette.BrandRed, onSecondary = MobsterPalette.White,
+    secondaryContainer = MobsterPalette.White, onSecondaryContainer = MobsterPalette.Black,
+    tertiary = MobsterPalette.BrandRed, onTertiary = MobsterPalette.White,
+    background = MobsterPalette.LightBackground, onBackground = MobsterPalette.LightForeground,
+    surface = MobsterPalette.White, onSurface = MobsterPalette.Black,
+    surfaceVariant = MobsterPalette.White, onSurfaceVariant = MobsterPalette.Black,
+    outline = MobsterPalette.Black.copy(alpha = 0f),
+    outlineVariant = MobsterPalette.Black.copy(alpha = 0f),
+    inverseSurface = MobsterPalette.Black, inverseOnSurface = MobsterPalette.White,
+    inversePrimary = MobsterPalette.BrandRed
 )
 
 private val MobsterDarkColors = darkColorScheme(
-    primary = MobsterAccentStrong, onPrimary = Color.White,
-    primaryContainer = Color(0xFF4A1720), onPrimaryContainer = Color(0xFFFFDADF),
-    secondary = DarkMuted, onSecondary = DarkCanvas,
-    secondaryContainer = Color(0xFF242428), onSecondaryContainer = DarkInk,
-    tertiary = Color(0xFFB7C0CE),
-    background = DarkCanvas, onBackground = DarkInk,
-    surface = DarkSurface, onSurface = DarkInk,
-    surfaceVariant = DarkRaised, onSurfaceVariant = DarkMuted,
-    outline = Color(0x26FFFFFF), outlineVariant = Color(0x14FFFFFF),
-    inverseSurface = DarkInk, inverseOnSurface = DarkCanvas, inversePrimary = MobsterAccent
+    primary = MobsterPalette.BrandRed, onPrimary = MobsterPalette.White,
+    primaryContainer = MobsterPalette.BrandRed, onPrimaryContainer = MobsterPalette.White,
+    secondary = MobsterPalette.BrandRed, onSecondary = MobsterPalette.White,
+    secondaryContainer = MobsterPalette.Black, onSecondaryContainer = MobsterPalette.White,
+    tertiary = MobsterPalette.BrandRed, onTertiary = MobsterPalette.White,
+    background = MobsterPalette.DarkBackground, onBackground = MobsterPalette.DarkForeground,
+    surface = MobsterPalette.Black, onSurface = MobsterPalette.White,
+    surfaceVariant = MobsterPalette.Black, onSurfaceVariant = MobsterPalette.White,
+    outline = MobsterPalette.White.copy(alpha = 0f),
+    outlineVariant = MobsterPalette.White.copy(alpha = 0f),
+    inverseSurface = MobsterPalette.White, inverseOnSurface = MobsterPalette.Black,
+    inversePrimary = MobsterPalette.BrandRed
 )
 
 // Clean sans-serif hierarchy keeps the media-first interface readable at every size.
