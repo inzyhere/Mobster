@@ -148,6 +148,13 @@ internal fun StremioCatalogueScreen(
     }
 
     LaunchedEffect(selectedItem) {
+        archiveItems = emptyList()
+        archiveError = null
+        archiveLoading = false
+        peerTubeItems = emptyList()
+        peerTubeError = null
+        peerTubeLoading = false
+        archiveDownload = null
         val item = selectedItem ?: return@LaunchedEffect
         loadingMetadata = true
         metadata = null
