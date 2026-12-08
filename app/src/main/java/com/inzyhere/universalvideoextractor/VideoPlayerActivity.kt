@@ -149,7 +149,7 @@ class VideoPlayerActivity : ComponentActivity() {
         val mobsterLiveProviderStreamId = intent.getStringExtra(EXTRA_MOBSTER_LIVE_PROVIDER_STREAM_ID)
             ?.trim()?.takeIf { it.isNotEmpty() && it.length <= 2048 }
         val recommendationSurface = intent.getStringExtra(EXTRA_PLAYER_SURFACE)
-            ?.takeIf { it == "shorts" } ?: "home"
+            ?.takeIf { it == "shorts" || it == "music" } ?: "home"
         val upNext = parsePlayerQueue(intent.getStringExtra(EXTRA_PLAYER_QUEUE_JSON).orEmpty())
         if (!isValidPlayerUrl(url)) {
             finish()
@@ -181,7 +181,8 @@ class VideoPlayerActivity : ComponentActivity() {
                     liveProvider = mobsterLiveProvider,
                     liveProviderStreamId = mobsterLiveProviderStreamId,
                     upNext = upNext,
-                    startFullscreen = intent.getBooleanExtra(EXTRA_START_FULLSCREEN, false),
+                    startFullscreen = intent.getBooleanExtra(EXTRA_START_FULLSCREEN, false) ||
+                        recommendationSurface == "music",
                     onBack = { finish() },
                     onPlaybackStarted = {
                         if (!historyRecorded) {
@@ -645,7 +646,7 @@ private fun PlayerScreen(
                 modifier = if (fullscreen) Modifier.fillMaxSize()
                     else Modifier.fillMaxWidth().aspectRatio(16f / 9f)
             ) {
-                if (youtubeId != null) {
+                if (youtubeId != null && recommendationSurface != "music") {
                     // Use YouTube's official embedded player for playback. The
                     // yt-dlp resolver remains the download/metadata path, but a
                     // PO-token or anti-bot challenge must not prevent ordinary
