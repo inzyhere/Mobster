@@ -209,6 +209,7 @@ private fun isTransientHomeDiscoveryFailure(error: Throwable): Boolean {
 fun VideoDiscoverySection(
     modifier: Modifier = Modifier,
     homeReselectKey: Int = 0,
+    initialFeedQuery: String = "",
     onSearch: () -> Unit = {},
     onOpenDownloads: () -> Unit = {},
     onOpenHistory: () -> Unit = {},
@@ -244,8 +245,8 @@ fun VideoDiscoverySection(
     val playbackTuning by MobsterInstantPlaybackEngine.observeTuning(context).collectAsState()
     val scope = rememberCoroutineScope()
     // Search input stays empty; discovery runs independently.
-    var query by remember { mutableStateOf("") }
-    var feedQuery by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf(initialFeedQuery) }
+    var feedQuery by remember { mutableStateOf(initialFeedQuery) }
     var videos by remember { mutableStateOf(emptyList<FeedVideo>()) }
     var playlists by remember { mutableStateOf(emptyList<FeedPlaylist>()) }
     var loading by remember { mutableStateOf(true) }
@@ -746,6 +747,15 @@ fun VideoDiscoverySection(
     }
 
     LaunchedEffect(Unit) {
+        if (initialFeedQuery.isNotBlank()) {
+            query = initialFeedQuery
+            feedQuery = initialFeedQuery
+            page = 0
+            hasMore = true
+            loading = true
+            load(initialFeedQuery, 0, append = false, force = true)
+            return@LaunchedEffect
+        }
         val prefs = mobsterAccountPreferences(context, "mobster_discovery")
         val restored = withContext(Dispatchers.IO) {
             runCatching {
@@ -1021,36 +1031,6 @@ fun VideoDiscoverySection(
             }
             IconButton(onClick = onSearch) {
                 Icon(Icons.Outlined.Search, contentDescription = "Search")
-            }
-        }
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md),
-            horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(
-                Modifier.weight(1f).padding(vertical = MobsterSpacing.xs),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    "Watch",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Box(
-                    Modifier.fillMaxWidth().height(2.dp).background(
-                        MaterialTheme.colorScheme.primary,
-                        RoundedCornerShape(2.dp)
-                    )
-                )
-            }
-            TextButton(onClick = onSearch, modifier = Modifier.weight(1f)) {
-                Text("Discover")
-            }
-            TextButton(onClick = onOpenCommunity, modifier = Modifier.weight(1f)) {
-                Text("Connect")
             }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1747,12 +1727,6 @@ private fun FeedVideoCard(
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            video.platform,
-                            color = Color.White.copy(alpha = 0.82f),
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1
                         )
                     }
                 }
