@@ -1,6 +1,7 @@
 package com.inzyhere.universalvideoextractor
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -89,6 +90,12 @@ internal fun StremioCatalogueScreen(
         if (selectedCatalog?.type != contentType ||
             selectedCatalog?.id != next?.id
         ) selectedCatalog = next
+        if (next == null) {
+            items = emptyList()
+            selectedItem = null
+            metadata = null
+            loadingItems = false
+        }
     }
 
     LaunchedEffect(selectedCatalog) {
@@ -207,12 +214,10 @@ internal fun StremioCatalogueScreen(
                             Modifier.fillMaxWidth().clickable { selectedItem = item },
                             verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
                         ) {
-                            AsyncImage(
-                                model = item.poster,
-                                contentDescription = item.name,
+                            CatalogueArtwork(
+                                imageUrl = item.poster,
+                                title = item.name,
                                 modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f)
-                                    .clip(RoundedCornerShape(MobsterCorners.card)),
-                                contentScale = ContentScale.Crop
                             )
                             Text(
                                 item.name,
@@ -248,12 +253,10 @@ internal fun StremioCatalogueScreen(
                                 Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
                             ) {
-                                AsyncImage(
-                                    model = details.poster ?: item.poster,
-                                    contentDescription = details.name,
+                                CatalogueArtwork(
+                                    imageUrl = details.poster ?: item.poster,
+                                    title = details.name,
                                     modifier = Modifier.width(112.dp).aspectRatio(2f / 3f)
-                                        .clip(RoundedCornerShape(MobsterCorners.card)),
-                                    contentScale = ContentScale.Crop
                                 )
                                 Column(
                                     Modifier.weight(1f),
@@ -288,12 +291,10 @@ internal fun StremioCatalogueScreen(
                                     Modifier.fillMaxWidth().padding(vertical = MobsterSpacing.xs),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    AsyncImage(
-                                        model = episode.thumbnail,
-                                        contentDescription = null,
+                                    CatalogueArtwork(
+                                        imageUrl = episode.thumbnail,
+                                        title = episode.title,
                                         modifier = Modifier.size(width = 104.dp, height = 64.dp)
-                                            .clip(RoundedCornerShape(MobsterCorners.control)),
-                                        contentScale = ContentScale.Crop
                                     )
                                     Spacer(Modifier.width(MobsterSpacing.sm))
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -326,6 +327,32 @@ internal fun StremioCatalogueScreen(
                 }
                 else -> CatalogueEmpty()
             }
+        }
+    }
+}
+
+@Composable
+private fun CatalogueArtwork(
+    imageUrl: String?,
+    title: String,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier.clip(RoundedCornerShape(MobsterCorners.card))
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center
+    ) {
+        if (imageUrl.isNullOrBlank()) {
+            Icon(Icons.Outlined.Movie, contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(28.dp))
+        } else {
+            AsyncImage(
+                model = imageUrl,
+                contentDescription = title,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
         }
     }
 }
