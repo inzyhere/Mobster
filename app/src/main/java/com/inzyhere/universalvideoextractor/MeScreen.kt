@@ -82,9 +82,7 @@ fun MeScreen(
     notification: MobsterNotification? = null,
     onNotificationHandled: () -> Unit = {},
     startInCommunity: Boolean = false,
-    onExitCommunity: () -> Unit = {},
-    startInAccountSettings: Boolean = false,
-    onExitAccountSettings: () -> Unit = {}
+    onExitCommunity: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val saved by MobsterCloudInteractions.savedFlow.collectAsState()
@@ -100,7 +98,7 @@ fun MeScreen(
     var displayName by remember(signedInUid) { mutableStateOf(auth.currentUser?.displayName?.takeIf(String::isNotBlank) ?: "Mobster user") }
     var showEditName by remember { mutableStateOf(false) }
     var nameDraft by remember(displayName) { mutableStateOf(displayName) }
-    var showSettings by remember(startInAccountSettings) { mutableStateOf(startInAccountSettings) }
+    var showSettings by remember { mutableStateOf(false) }
     var showDiscoverUsers by remember { mutableStateOf(false) }
     var showCommunity by remember(startInCommunity) { mutableStateOf(startInCommunity) }
     var profileLookupTarget by remember { mutableStateOf<String?>(null) }
@@ -233,7 +231,7 @@ fun MeScreen(
             showDiscoverUsers -> showDiscoverUsers = false
             showLibrary -> showLibrary = false
             showCommunity -> if (startInCommunity) onExitCommunity() else showCommunity = false
-            showSettings -> if (startInAccountSettings) onExitAccountSettings() else showSettings = false
+            showSettings -> showSettings = false
         }
     }
 
