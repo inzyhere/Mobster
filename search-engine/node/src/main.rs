@@ -4,6 +4,8 @@ pub mod federation;
 pub mod identity;
 pub mod advertisement;
 pub mod peer_registry;
+pub mod peer_auth;
+pub mod peer_transport;
 pub mod fetch;
 pub mod robots;
 pub mod crawler;
@@ -12,10 +14,10 @@ pub mod url_safety;
 use anyhow::{Context, Result, anyhow};
 use axum::{
     Json, Router,
-    extract::{Query, State},
+    extract::{DefaultBodyLimit, Query, State},
     http::StatusCode,
     response::IntoResponse,
-    routing::get,
+    routing::{get, post},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -74,6 +76,8 @@ struct AppState {
     fields: Fields,
     data_dir: PathBuf,
     query_slots: Arc<Semaphore>,
+    node_identity: Arc<identity::NodeIdentity>,
+    peer_challenge_slots: Arc<Semaphore>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1314,6 +1318,21 @@ fn ingest_jsonl(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
     Ok(accepted)
 }
 
+async fn peer_challenge(
+    State(state): State<Arc<AppState>>,
+    Json(request): Json<peer_auth::ChallengeRequest>,
+) -> Result<Json<peer_auth::ChallengeResponse>, (StatusCode, String)> {
+    let _permit = state.peer_challenge_slots.clone().try_acquire_owned()
+        .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "peer challenge capacity is temporarily exhausted".into()))?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
+    request.verify(now)
+        .map_err(|error| (StatusCode::UNAUTHORIZED, error.to_string()))?;
+    let response = peer_auth::ChallengeResponse::create(&state.node_identity, &request, now)
+        .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
+    Ok(Json(response))
+}
+
 async fn health() -> impl IntoResponse {
     (StatusCode::OK, Json(serde_json::json!({"status":"ok","service":"mobster-search"})))
 }
@@ -1799,11 +1818,18 @@ async fn main() -> Result<()> {
             let identity = identity::NodeIdentity::load_or_create(&data_dir)?;
             info!(node_id = %identity.node_id(), public_key = %identity.public_key_hex(), "search node identity ready");
             let reader = index.reader().context("open index reader")?;
-            let state = Arc::new(AppState { index, reader, fields, data_dir: data_dir.clone(), query_slots: Arc::new(Semaphore::new(4)) });
+            let state = Arc::new(AppState {
+                index, reader, fields, data_dir: data_dir.clone(),
+                query_slots: Arc::new(Semaphore::new(4)),
+                node_identity: Arc::new(identity),
+                peer_challenge_slots: Arc::new(Semaphore::new(8)),
+            });
             let app = Router::new()
                 .route("/healthz", get(health))
                 .route("/status", get(status))
                 .route("/v1/search", get(search))
+                .route("/v1/peer/challenge", post(peer_challenge)
+                    .layer(DefaultBodyLimit::max(peer_auth::max_challenge_body_bytes())))
                 .with_state(state);
             let listener = TcpListener::bind(bind).await.context("bind search API")?;
             info!(%bind, "Mobster Search API listening");
