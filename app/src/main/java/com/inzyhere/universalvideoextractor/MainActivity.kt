@@ -253,7 +253,7 @@ class MainActivity : ComponentActivity() {
         importSharedMedia(payload)
         incomingAnalyzeUrl = null
         requestedTab = intent.getIntExtra(EXTRA_OPEN_TAB, -1)
-            .takeIf { it in setOf(0, 2, 5, 7) } ?: -1
+            .takeIf { it in setOf(0, 2, 5, 6, 7) } ?: -1
         if (requestedTab >= 0) navigationSequence++
         incomingNotificationId = intent.getStringExtra("mobster_notification_id")
             ?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{16,80}")) }
@@ -541,7 +541,7 @@ private fun ExtractorScreen(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
         bottomBar = {
-            if (activeTab !in setOf(2, 4, 8, 10)) {
+            if (activeTab !in setOf(2, 4, 8, 10, 11)) {
                 MobsterBottomBar(
                     selectedTab = when (activeTab) {
                         1 -> historyReturnTab
@@ -563,18 +563,8 @@ private fun ExtractorScreen(
             0 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 HomeDashboard(
                     onSearch = { context.startActivity(android.content.Intent(context, DiscoverySearchActivity::class.java).putExtra(DiscoverySearchActivity.EXTRA_QUERY, "")) },
-                    onOpenDownloads = { downloadsReturnTab = 0; activeTab = 3 },
-                    onOpenSource = { target ->
-                        context.startActivity(android.content.Intent(context, BrowserActivity::class.java).apply {
-                            putExtra(BrowserActivity.EXTRA_START_URL, target)
-                        })
-                    },
-                    onOpenHistory = {
-                        if (MobsterBackend.currentUser == null) context.startActivity(android.content.Intent(context, MobsterAuthenticationActivity::class.java))
-                        else { historyReturnTab = 0; activeTab = 1 }
-                    },
-                    onOpenShorts = { activeTab = 2 },
                     onOpenNotifications = { activeTab = 7 },
+                    onOpenMovies = { activeTab = 11 },
                     homeReselectKey = homeReselectKey
                 )
             }
@@ -641,6 +631,9 @@ private fun ExtractorScreen(
                     startInCommunity = true,
                     onExitCommunity = { activeTab = 0 }
                 )
+            }
+            11 -> Box(Modifier.fillMaxSize().padding(padding)) {
+                StremioCatalogueScreen(onBack = { activeTab = 0 })
             }
             10 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 MeScreen(
