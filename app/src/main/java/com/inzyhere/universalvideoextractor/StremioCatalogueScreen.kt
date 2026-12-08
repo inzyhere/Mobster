@@ -1,0 +1,365 @@
+package com.inzyhere.universalvideoextractor
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import kotlinx.coroutines.launch
+
+@Composable
+internal fun StremioCatalogueScreen(
+    onBack: () -> Unit
+) {
+    val discovery = remember { StremioCatalogueDiscovery() }
+    val scope = rememberCoroutineScope()
+    var contentType by remember { mutableStateOf("movie") }
+    var catalogues by remember { mutableStateOf(emptyList<StremioAddonManifest.Catalog>()) }
+    var selectedCatalog by remember { mutableStateOf<StremioAddonManifest.Catalog?>(null) }
+    var items by remember { mutableStateOf(emptyList<StremioCatalogApi.CatalogItem>()) }
+    var selectedItem by remember { mutableStateOf<StremioCatalogApi.CatalogItem?>(null) }
+    var metadata by remember { mutableStateOf<StremioCatalogApi.Metadata?>(null) }
+    var loadingCatalogues by remember { mutableStateOf(true) }
+    var loadingItems by remember { mutableStateOf(false) }
+    var loadingMetadata by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        loadingCatalogues = true
+        error = null
+        runCatching { discovery.availableCatalogues() }
+            .onSuccess { catalogues = it }
+            .onFailure { error = it.localizedMessage ?: "Could not load the catalogue." }
+        loadingCatalogues = false
+    }
+
+    LaunchedEffect(contentType, catalogues) {
+        val next = catalogues.firstOrNull { it.type == contentType }
+        if (selectedCatalog?.type != contentType ||
+            selectedCatalog?.id != next?.id
+        ) selectedCatalog = next
+    }
+
+    LaunchedEffect(selectedCatalog) {
+        val catalog = selectedCatalog ?: return@LaunchedEffect
+        loadingItems = true
+        error = null
+        selectedItem = null
+        metadata = null
+        runCatching { discovery.browse(catalog.type, catalog.id) }
+            .onSuccess { items = it }
+            .onFailure { error = it.localizedMessage ?: "Could not load titles." }
+        loadingItems = false
+    }
+
+    LaunchedEffect(selectedItem) {
+        val item = selectedItem ?: return@LaunchedEffect
+        loadingMetadata = true
+        metadata = null
+        error = null
+        runCatching { discovery.metadata(item.type, item.id) }
+            .onSuccess { metadata = it }
+            .onFailure { error = it.localizedMessage ?: "Could not load title details." }
+        loadingMetadata = false
+    }
+
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = MobsterSpacing.md),
+        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(top = MobsterSpacing.xs),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = {
+                if (selectedItem != null) {
+                    selectedItem = null
+                    metadata = null
+                    error = null
+                } else onBack()
+            }) {
+                Icon(Icons.Outlined.ArrowBack, contentDescription = "Back")
+            }
+            Text(
+                selectedItem?.name ?: "Movies & Series",
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        if (selectedItem == null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
+                FilterChip(
+                    selected = contentType == "movie",
+                    onClick = { contentType = "movie" },
+                    label = { Text("Movies") }
+                )
+                FilterChip(
+                    selected = contentType == "series",
+                    onClick = { contentType = "series" },
+                    label = { Text("Series") }
+                )
+            }
+
+            val availableForType = catalogues.filter { it.type == contentType }
+            if (availableForType.size > 1) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
+                ) {
+                    availableForType.forEach { catalog ->
+                        FilterChip(
+                            selected = selectedCatalog?.id == catalog.id,
+                            onClick = { selectedCatalog = catalog },
+                            label = { Text(catalog.name, maxLines = 1) }
+                        )
+                    }
+                }
+            }
+
+            when {
+                loadingCatalogues || loadingItems -> CatalogueLoading()
+                error != null -> CatalogueError(error.orEmpty()) {
+                    scope.launch {
+                        error = null
+                        if (catalogues.isEmpty()) {
+                            loadingCatalogues = true
+                            runCatching { discovery.availableCatalogues() }
+                                .onSuccess { catalogues = it }
+                                .onFailure { error = it.localizedMessage ?: "Could not load the catalogue." }
+                            loadingCatalogues = false
+                        } else {
+                            val catalog = selectedCatalog
+                            if (catalog != null) {
+                                loadingItems = true
+                                runCatching { discovery.browse(catalog.type, catalog.id) }
+                                    .onSuccess { items = it }
+                                    .onFailure { error = it.localizedMessage ?: "Could not load titles." }
+                                loadingItems = false
+                            }
+                        }
+                    }
+                }
+                items.isEmpty() -> CatalogueEmpty()
+                else -> LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 112.dp),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = MobsterSpacing.xl),
+                    horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
+                ) {
+                    items(items, key = { it.type + ":" + it.id }) { item ->
+                        Column(
+                            Modifier.fillMaxWidth().clickable { selectedItem = item },
+                            verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
+                        ) {
+                            AsyncImage(
+                                model = item.poster,
+                                contentDescription = item.name,
+                                modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f)
+                                    .clip(RoundedCornerShape(MobsterCorners.card)),
+                                contentScale = ContentScale.Crop
+                            )
+                            Text(
+                                item.name,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val year = item.releaseInfo.orEmpty()
+                            if (year.isNotBlank()) Text(
+                                year,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            val item = selectedItem!!
+            when {
+                loadingMetadata -> CatalogueLoading()
+                metadata != null -> {
+                    val details = metadata!!
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = MobsterSpacing.xl),
+                        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
+                    ) {
+                        item {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
+                            ) {
+                                AsyncImage(
+                                    model = details.poster ?: item.poster,
+                                    contentDescription = details.name,
+                                    modifier = Modifier.width(112.dp).aspectRatio(2f / 3f)
+                                        .clip(RoundedCornerShape(MobsterCorners.card)),
+                                    contentScale = ContentScale.Crop
+                                )
+                                Column(
+                                    Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
+                                ) {
+                                    Text(details.name, style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        listOfNotNull(details.releaseInfo, item.imdbRating?.let { "★ $it" })
+                                            .joinToString(" · "),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        if (details.type == "series") "Series" else "Movie",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            details.description?.takeIf { it.isNotBlank() }?.let {
+                                Text(it, style = MaterialTheme.typography.bodyMedium)
+                            }
+                            if (details.type == "series") {
+                                Text("Episodes", style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        if (details.type == "series") {
+                            items(details.videos, key = { it.id }) { episode ->
+                                Row(
+                                    Modifier.fillMaxWidth().padding(vertical = MobsterSpacing.xs),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    AsyncImage(
+                                        model = episode.thumbnail,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(width = 104.dp, height = 64.dp)
+                                            .clip(RoundedCornerShape(MobsterCorners.control)),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                    Spacer(Modifier.width(MobsterSpacing.sm))
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(episode.title, style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium)
+                                        Text(
+                                            listOfNotNull(
+                                                episode.season?.let { "Season $it" },
+                                                episode.episode?.let { "Episode $it" },
+                                                episode.released
+                                            ).joinToString(" · "),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                error != null -> CatalogueError(error.orEmpty()) {
+                    scope.launch {
+                        loadingMetadata = true
+                        error = null
+                        runCatching { discovery.metadata(item.type, item.id) }
+                            .onSuccess { metadata = it }
+                            .onFailure { error = it.localizedMessage ?: "Could not load title details." }
+                        loadingMetadata = false
+                    }
+                }
+                else -> CatalogueEmpty()
+            }
+        }
+    }
+}
+
+@Composable
+private fun CatalogueLoading() {
+    Box(Modifier.fillMaxWidth().padding(MobsterSpacing.xl), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator()
+    }
+}
+
+@Composable
+private fun CatalogueError(message: String, onRetry: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().padding(MobsterSpacing.xl),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
+    ) {
+        Text(message, style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TextButton(onClick = onRetry) {
+            Icon(Icons.Outlined.Refresh, contentDescription = null)
+            Spacer(Modifier.width(MobsterSpacing.xs))
+            Text("Try again")
+        }
+    }
+}
+
+@Composable
+private fun CatalogueEmpty() {
+    Column(
+        Modifier.fillMaxWidth().padding(MobsterSpacing.xl),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
+    ) {
+        Icon(Icons.Outlined.Movie, contentDescription = null,
+            modifier = Modifier.size(36.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Nothing here yet", style = MaterialTheme.typography.titleMedium)
+        Text("There are no titles available in this catalogue.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
