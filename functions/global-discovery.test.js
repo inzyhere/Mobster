@@ -1002,3 +1002,35 @@ test("global discovery does not re-query the canonical index on continuation pag
   await service.search({ query: "public film", cursor: "opaque-cursor", limit: 10 });
   assert.equal(indexQueries, 0);
 });
+
+
+test("canonical index upserts do not erase stronger metadata with empty provider fields", async () => {
+  const db = createMemoryDiscoveryDb();
+  let weakMetadata = false;
+  const service = createGlobalDiscoveryService({
+    db,
+    adapters: [{
+      providerId: "archive_test",
+      search: async () => ({
+        items: [{
+          contentId: "archive_test:one",
+          canonicalUrl: "https://archive.example/film",
+          title: weakMetadata ? "" : "Known film title",
+          description: weakMetadata ? "" : "Useful description",
+          creatorName: weakMetadata ? "" : "Known creator"
+        }],
+        nextCursor: null
+      })
+    }]
+  });
+  await service.search({ query: "known film", limit: 10 });
+  const contentPath = db.writes.find(write =>
+    write.path.startsWith("globalDiscoveryContent/") && write.path.split("/").length === 2
+  ).path;
+  weakMetadata = true;
+  await service.search({ query: "known film", limit: 10 });
+  const stored = db.documents.get(contentPath);
+  assert.equal(stored.title, "Known film title");
+  assert.equal(stored.description, "Useful description");
+  assert.equal(stored.creatorName, "Known creator");
+});
