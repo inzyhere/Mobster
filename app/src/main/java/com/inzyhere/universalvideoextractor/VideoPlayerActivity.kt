@@ -300,7 +300,10 @@ internal data class PlayerQueueItem(
     val platform: String = "",
     val channelId: String = "",
     val channelUrl: String = "",
-    val contentContext: CatalogContentContext? = null
+    val contentContext: CatalogContentContext? = null,
+    val artist: String = "",
+    val album: String = "",
+    val genre: String = ""
 )
 
 internal fun encodePlayerQueue(items: List<PlayerQueueItem>): String =
@@ -319,6 +322,9 @@ internal fun encodePlayerQueue(items: List<PlayerQueueItem>): String =
                         .put("platform", item.platform.take(80))
                         .put("channelId", item.channelId.take(128))
                         .put("channelUrl", item.channelUrl.take(2048))
+                        .put("artist", item.artist.take(160))
+                        .put("album", item.album.take(160))
+                        .put("genre", item.genre.take(80))
                         .put("contentContext", item.contentContext?.toJson())
                 )
             }
@@ -341,7 +347,10 @@ private fun parsePlayerQueue(raw: String): List<PlayerQueueItem> {
                     platform = item.optString("platform").take(80),
                     channelId = item.optString("channelId").take(128),
                     channelUrl = item.optString("channelUrl").take(2048),
-                    contentContext = CatalogContentContext.fromJson(item.optJSONObject("contentContext"))
+                    contentContext = CatalogContentContext.fromJson(item.optJSONObject("contentContext")),
+                    artist = item.optString("artist").take(160),
+                    album = item.optString("album").take(160),
+                    genre = item.optString("genre").take(80)
                 )
             )
         }
@@ -460,7 +469,10 @@ private fun PlayerScreen(
         platform = platform,
         channelId = channelId,
         channelUrl = channelUrl,
-        contentContext = contentContext
+        contentContext = contentContext,
+        artist = artist,
+        album = album,
+        genre = genre
     )
 
     fun playNextMusicTrack() {

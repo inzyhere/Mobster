@@ -262,7 +262,7 @@ internal fun MusicNowPlayingScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Medium)
-                            Text(item.uploader.ifBlank { item.platform }, color = Color.White.copy(alpha = .5f),
+                            Text(item.artist.ifBlank { item.uploader.ifBlank { item.platform } }, color = Color.White.copy(alpha = .5f),
                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.labelSmall)
                         }

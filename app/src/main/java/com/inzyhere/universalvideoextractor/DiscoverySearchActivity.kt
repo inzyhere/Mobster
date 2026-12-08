@@ -119,7 +119,10 @@ private data class DiscoverySearchResult(
     val isLive: Boolean = false,
     val liveStatus: String = "",
     val width: Int = 0,
-    val height: Int = 0
+    val height: Int = 0,
+    val artist: String = "",
+    val album: String = "",
+    val genre: String = ""
 )
 
 
@@ -299,7 +302,10 @@ private fun DiscoverySearchScreen(
                             uploader = it.uploader,
                             platform = it.platform,
                             channelId = it.channelId,
-                            channelUrl = it.channelUrl
+                            channelUrl = it.channelUrl,
+                            artist = it.artist,
+                            album = it.album,
+                            genre = it.genre
                         )
                     }
             }
@@ -539,7 +545,10 @@ private fun DiscoverySearchScreen(
                                 item.optBoolean("is_live"),
                                 item.optString("live_status"),
                                 item.optInt("width"),
-                                item.optInt("height")
+                                item.optInt("height"),
+                                item.optString("artist"),
+                                item.optString("album"),
+                                item.optString("genre")
                             ))
                         }
                     }
