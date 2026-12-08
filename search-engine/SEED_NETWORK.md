@@ -76,6 +76,40 @@ The directory is an optional signed-advertisement bulletin board, not a root of 
 
 Directories can be mirrored. Clients should support multiple configured directory URLs and cache still-valid advertisements.
 
+## Directory snapshot API v1 (contract; not yet implemented)
+
+A directory is a replaceable discovery source. It publishes candidate advertisements only; it does not authenticate operators, perform peer queries, or grant trust.
+
+### Read endpoint
+
+- `GET /v1/directory/peers?limit=100&cursor=<opaque>`
+- Response content type: `application/json`.
+- A page contains `protocol_version: 1`, `generated_at`, `next_cursor` (nullable), and `advertisements[]` containing complete signed-advertisement v1 objects.
+- Maximum page size: 100 advertisements; maximum response body: 1 MiB; maximum cursor length: 512 bytes.
+- Cursor is opaque, directory-specific, short-lived, and must not encode user identity or query history. Clients stop on repeated cursors and cap one sync to 20 pages (2,000 candidates).
+- The directory may return `ETag`; clients may send `If-None-Match`. A 304 means reuse the still-valid cached snapshot, not extend advertisement expiry.
+- A directory may expose `GET /v1/directory/healthz` for operator monitoring. Health status is not proof that any listed peer is healthy.
+
+### Publication and removal
+
+- `POST /v1/directory/peers` accepts exactly one signed advertisement v1 object. The request body is capped at 16 KiB.
+- `DELETE /v1/directory/peers/{node_id}` is an authenticated operator withdrawal. Directories must not allow an unauthenticated caller to withdraw another operator's listing.
+- Publication verifies the advertisement signature, node-ID fingerprint, HTTPS endpoint policy, protocol version and expiry before accepting it. Duplicate node IDs with a different key are rejected; one endpoint cannot be claimed by multiple active identities.
+- The directory may reject submissions using abuse limits, but it must not rewrite signed fields or extend expiry. Expired entries are omitted from snapshots. Withdrawn entries are omitted on subsequent snapshots.
+- Directory operators must publish their own contact/abuse-report policy and retention limits. Replicas should identify their upstream and snapshot age.
+
+### Client validation and trust
+
+- Treat the directory response, pagination metadata, labels, and every advertisement as untrusted input.
+- Enforce HTTPS, response-size/page-count/candidate-count limits, JSON depth/field limits, and request timeouts. Do not follow redirects to a different origin; do not use ambient proxies for peer transport.
+- Verify every advertisement independently at the local current time. Reject malformed, expired, future-dated, wrong-version, invalid-signature, duplicate-identity, or unsafe-endpoint entries.
+- Register valid entries as local `candidate` records only. Directory membership, popularity, uptime claims, TLS certificates, and successful directory fetches never auto-approve a peer.
+- Keep manually configured peers working if a directory is offline. Support multiple directory origins and isolate their failures.
+- Cache advertisements only until their signed `expires_at`; a fresh directory snapshot must not extend an individual advertisement's signed lifetime.
+- Do not send search queries, account data, device identifiers, cookies, location, or browsing history to a directory. Directory sync is independent of search and crawl.
+
+This contract defines an interoperability target only. No directory server, HTTP client, registration endpoint, production URL, or automatic sync is implemented by this document.
+
 ## Operational reality
 No production seed directory, verified public peer endpoint or contributor node is configured in this repository today. Do not add fabricated endpoints. A directory needs an independently operated HTTPS service and abuse controls; a node needs an always-on host, storage and bandwidth. Local development may use manually configured peers on a private test network. Production admission remains disabled until identity and transport tests pass.
 
@@ -83,6 +117,6 @@ No production seed directory, verified public peer endpoint or contributor node 
 1. Implemented in source: Ed25519 node identity persistence, signed advertisements, local candidate/trusted/unavailable/revoked registry, signed challenge-response, bounded signed search messages, challenge-before-query transport, trusted-peer fan-out and RRF fusion.
 2. Added handler-level two-node integration coverage for signed advertisement registration, explicit approval, signed challenge-response, signed search response and replay rejection. This does not yet exercise the public HTTPS/DNS-pinned transport. Implemented in source: local CLI trust controls (`peer-import`, `peer-list`, `peer-approve`, `peer-revoke`), identity-based inbound request limits, and fail-closed unavailable-peer circuit breaking. Still required: IP/network-level limits, end-to-end multi-node tests for DNS rebinding/redirects/timeouts/partial outages, and independent compilation/test verification.
 3. Still required before public binding: operational TLS deployment, abuse controls, rate budgets, observability, operator opt-in and review of the complete public attack surface.
-4. Optional later work: independent signed-advertisement directory service and client. No central directory is required for manually exchanged advertisements.
+4. Specified (not implemented): signed-advertisement directory snapshot and publication API v1 in this document. Still required: directory server, authenticated operator withdrawal, client sync/cache, multi-origin failure handling, and abuse controls. No central directory is required for manually exchanged advertisements.
 
 No public-network deployment or production-readiness claim is implied.
