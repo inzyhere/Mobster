@@ -98,7 +98,7 @@ fun MeScreen(
     var displayName by remember(signedInUid) { mutableStateOf(auth.currentUser?.displayName?.takeIf(String::isNotBlank) ?: "Mobster user") }
     var showEditName by remember { mutableStateOf(false) }
     var nameDraft by remember(displayName) { mutableStateOf(displayName) }
-    var showSettings by remember { mutableStateOf(false) }
+    var showAccountPrivacy by remember { mutableStateOf(false) }
     var showDiscoverUsers by remember { mutableStateOf(false) }
     var showCommunity by remember(startInCommunity) { mutableStateOf(startInCommunity) }
     var profileLookupTarget by remember { mutableStateOf<String?>(null) }
@@ -160,7 +160,7 @@ fun MeScreen(
         }
     }
 
-    LaunchedEffect(signedInUid, profileUsername, showSettings, showCommunity, showOwnProfile) {
+    LaunchedEffect(signedInUid, profileUsername, showAccountPrivacy, showCommunity, showOwnProfile) {
         val expectedUid = signedInUid ?: return@LaunchedEffect
         val username = profileUsername.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
         try {
@@ -183,7 +183,7 @@ fun MeScreen(
             activeNotificationId = notificationId.takeIf { payloadUidMatches }
             showDiscoverUsers = false
             showLibrary = false
-            showSettings = true
+            showAccountPrivacy = true
         }
         notification?.let { opened ->
             val expectedUid = signedInUid
@@ -225,13 +225,13 @@ fun MeScreen(
 
     // Android system Back should unwind nested Me destinations before leaving
     // the parent tab/activity. The handler is disabled on the root profile view.
-    BackHandler(enabled = showCommunity || showDiscoverUsers || showLibrary || showSettings || showOwnProfile) {
+    BackHandler(enabled = showCommunity || showDiscoverUsers || showLibrary || showAccountPrivacy || showOwnProfile) {
         when {
             showOwnProfile -> showOwnProfile = false
             showDiscoverUsers -> showDiscoverUsers = false
             showLibrary -> showLibrary = false
             showCommunity -> if (startInCommunity) onExitCommunity() else showCommunity = false
-            showSettings -> showSettings = false
+            showAccountPrivacy -> showAccountPrivacy = false
         }
     }
 
@@ -239,7 +239,7 @@ fun MeScreen(
         showOwnProfile -> {
             MobsterOwnProfileScreen(
                 onBack = { showOwnProfile = false },
-                onEditProfile = { showOwnProfile = false; showSettings = true },
+                onEditProfile = { showOwnProfile = false; showAccountPrivacy = true },
                 onChangeAvatar = { if (!profilePhotoBusy) profilePhotoPicker.launch("image/*") },
                 avatarBitmap = profilePhoto
             )
@@ -277,19 +277,19 @@ fun MeScreen(
                 }
             }
         }
-        showSettings -> {
+        showAccountPrivacy -> {
             Column(Modifier.fillMaxSize()) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = {
-                        if (startInAccountSettings) onExitAccountSettings() else showSettings = false
+                        showAccountPrivacy = false
                     }) {
                         Icon(Icons.Outlined.ArrowBack, contentDescription = "Back")
                     }
                     Text(
-                        if (startInAccountSettings) "Account & privacy" else "Account & settings",
+                        "Account & privacy",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -307,7 +307,7 @@ fun MeScreen(
                             showLibrary = false
                             showDiscoverUsers = false
                             if (notification.type in setOf("new_follower", "follow_request", "follow_accepted")) {
-                                showSettings = true
+                                showAccountPrivacy = true
                                 notification.actorUsername?.takeIf(String::isNotBlank)?.let { actor ->
                                     profileLookupTarget = actor
                                     profileLookupSequence += 1
@@ -316,12 +316,12 @@ fun MeScreen(
                                 !notification.entityId.isNullOrBlank()
                             ) {
                                 // Hand the post ID to the social section, where its post state lives.
-                                showSettings = true
+                                showAccountPrivacy = true
                                 pendingNotificationPostId = notification.entityId
                                 notificationPostSequence += 1
                                 profileLookupTarget = null
                             } else {
-                                showSettings = true
+                                showAccountPrivacy = true
                             }
                         }
                     ) }
@@ -606,7 +606,7 @@ fun MeScreen(
                         MeQuickAction(Icons.Outlined.PersonSearch, "Find people",
                             "Discover public and opt-in private profiles") { showDiscoverUsers = true }
                         MeQuickAction(Icons.Outlined.Person, "Account & privacy",
-                            "Profile, connections and privacy controls") { showSettings = true }
+                            "Profile, connections and privacy controls") { showAccountPrivacy = true }
                         MeQuickAction(Icons.Outlined.Settings, "Settings",
                             "Appearance, downloads and automatic detection", onOpenSettings)
                     } else {
