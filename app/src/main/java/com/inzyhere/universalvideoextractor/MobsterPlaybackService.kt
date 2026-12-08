@@ -202,6 +202,64 @@ class MobsterPlaybackService : MediaSessionService() {
                 true
             )
         }
+
+        /**
+         * Routes downloaded/local media through the same long-lived player used
+         * for streamed media. Activities only attach a PlayerView; they never
+         * create or release their own ExoPlayer instances.
+         */
+        fun playLocalMedia(
+            uri: android.net.Uri,
+            title: String,
+            playbackKey: String,
+            audioOnly: Boolean = false
+        ) {
+            require(uri.scheme.equals("content", true) || uri.scheme.equals("file", true)) {
+                "Local media URI must use content:// or file://"
+            }
+            restoreJob?.cancel()
+            restoreJob = null
+            val currentUri = player.currentMediaItem?.localConfiguration?.uri
+            if (activePlaybackKey == playbackKey && currentUri == uri &&
+                player.playerError == null && player.playbackState != Player.STATE_IDLE &&
+                player.playbackState != Player.STATE_ENDED
+            ) {
+                player.playWhenReady = true
+                player.play()
+                return
+            }
+
+            persistPlaybackPosition()
+            preloadedHomeSources.values.forEach { preloadManager.remove(it.source) }
+            preloadedHomeSources.clear()
+            homePreloadPolicy.currentIndex = C.INDEX_UNSET
+            preloadManager.invalidate()
+            activePlaybackKey = playbackKey
+            preferences.edit()
+                .putString(KEY_ACTIVE_PLAYBACK_KEY, playbackKey)
+                .remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR)
+                .putBoolean(KEY_PLAY_WHEN_READY, true)
+                .apply()
+            player.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(if (audioOnly) C.AUDIO_CONTENT_TYPE_MUSIC else C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build(),
+                true
+            )
+            val item = MediaItem.Builder()
+                .setMediaId(playbackKey)
+                .setUri(uri)
+                .setMediaMetadata(
+                    androidx.media3.common.MediaMetadata.Builder()
+                        .setTitle(title.ifBlank { "Downloaded media" })
+                        .build()
+                )
+                .build()
+            player.setMediaItem(item)
+            player.prepare()
+            player.playWhenReady = true
+        }
         fun stopPlayback() {
             restoreJob?.cancel()
             restoreJob = null
