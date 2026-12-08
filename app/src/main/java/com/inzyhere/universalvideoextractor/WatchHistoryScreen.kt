@@ -62,9 +62,9 @@ object WatchHistoryStore {
 fun WatchHistoryScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val auth = remember { FirebaseAuth.getInstance() }
-    var signedIn by remember { mutableStateOf(auth.currentUser != null) }
+    var signedIn by remember { mutableStateOf(auth.currentUser?.takeUnless { it.isAnonymous } != null) }
     DisposableEffect(auth) {
-        val listener = FirebaseAuth.AuthStateListener { signedIn = it.currentUser != null }
+        val listener = FirebaseAuth.AuthStateListener { signedIn = it.currentUser?.takeUnless { user -> user.isAnonymous } != null }
         auth.addAuthStateListener(listener)
         onDispose { auth.removeAuthStateListener(listener) }
     }
