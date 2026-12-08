@@ -607,7 +607,11 @@ private fun PlayerScreen(
         val window = activity?.window
         val decor = window?.decorView
         if (fullscreen) {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            activity?.requestedOrientation = if (recommendationSurface == "music") {
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            }
             window?.let { androidx.core.view.WindowCompat.setDecorFitsSystemWindows(it, false) }
             decor?.systemUiVisibility = (View.SYSTEM_UI_FLAG_FULLSCREEN
                 or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
