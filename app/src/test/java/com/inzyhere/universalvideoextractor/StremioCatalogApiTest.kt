@@ -27,7 +27,7 @@ class StremioCatalogApiTest {
 
     @Test fun encodesExtraFiltersWithoutDoubleEncoding() {
         assertEquals(
-            "https://catalog.example.org/catalog/movie/search.json?search=Spider%20Man&skip=20",
+            "https://catalog.example.org/catalog/movie/search/search=Spider%20Man&skip=20.json",
             StremioCatalogApi.catalogUrl(
                 manifestUrl,
                 "movie",
