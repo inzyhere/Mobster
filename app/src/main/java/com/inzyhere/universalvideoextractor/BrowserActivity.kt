@@ -546,7 +546,7 @@ private fun instagramWebFallback(intentUrl: String): String? {
  * Host suffix matching is boundary-safe (e.g. notevil-doubleclick.net is not
  * treated as doubleclick.net). This is not a complete ad blocker.
  */
-private fun isKnownAdServingHost(host: String): Boolean {
+internal fun isKnownAdServingHost(host: String): Boolean {
     if (host.isBlank()) return false
     val blockedDomains = setOf(
         "doubleclick.net",
