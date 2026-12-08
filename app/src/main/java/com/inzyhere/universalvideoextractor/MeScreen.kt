@@ -76,7 +76,6 @@ fun MeScreen(
     onOpenHistory: () -> Unit,
     onOpenDownloads: () -> Unit,
     onOpenSettings: () -> Unit = {},
-    onOpenAbout: () -> Unit = {},
     notificationId: String? = null,
     notificationLaunchSequence: Int = 0,
     notification: MobsterNotification? = null,
@@ -617,8 +616,6 @@ fun MeScreen(
                     }
                     MeQuickAction(Icons.Outlined.Groups, "Community & posts",
                         "Publish text, audio or voice and follow updates") { showCommunity = true }
-                    MeQuickAction(Icons.Outlined.Info, "About Mobster",
-                        "App information and project links", onOpenAbout)
                 }
             }
         }
