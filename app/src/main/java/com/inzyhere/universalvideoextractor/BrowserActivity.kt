@@ -75,7 +75,7 @@ class BrowserActivity : ComponentActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = android.graphics.Color.TRANSPARENT
         window.navigationBarColor = android.graphics.Color.TRANSPARENT
-        val startUrl = intent.getStringExtra(EXTRA_START_URL).orEmpty().ifBlank { "about:blank" }
+        val startUrl = intent.getStringExtra(EXTRA_START_URL).orEmpty().ifBlank { "https://www.google.com" }
         setContent {
             MobsterAppTheme {
                 MobsterBrowser(startUrl = startUrl, onDownload = { mediaUrl, headersJson ->
@@ -170,17 +170,11 @@ private fun MobsterBrowser(
     fun navigate(raw: String) {
         val value = raw.trim()
         if (value.isBlank()) return
-        val explicitUrl = value.startsWith("https://", ignoreCase = true) ||
-            value.startsWith("http://", ignoreCase = true)
-        val looksLikeDomain = value.contains(".") && !value.any(Char::isWhitespace)
-        if (!explicitUrl && !looksLikeDomain) {
-            context.startActivity(Intent(context, DiscoverySearchActivity::class.java).apply {
-                putExtra(DiscoverySearchActivity.EXTRA_QUERY, value)
-                putExtra(DiscoverySearchActivity.EXTRA_INITIAL_TAB, "Web")
-            })
-            return
+        val target = when {
+            value.startsWith("https://") || value.startsWith("http://") -> value
+            value.contains(".") && !value.contains(" ") -> "https://$value"
+            else -> "https://www.google.com/search?q=" + Uri.encode(value)
         }
-        val target = if (explicitUrl) value else "https://$value"
         address.value = target
         webViewState.value?.loadUrl(target)
     }

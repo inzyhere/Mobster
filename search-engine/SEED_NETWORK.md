@@ -1,0 +1,76 @@
+# Mobster Seed Network — protocol and trust model
+
+**Status:** design baseline for implementation; no public seed directory or live peers exist yet.
+
+## Goal
+Anyone may operate a Mobster search node and request admission. Permissionless means any operator may apply and run a node; it does not mean arbitrary Internet endpoints are queried automatically.
+
+## Roles
+- Node operator: runs the crawler/index/API and controls crawl policy, storage and bandwidth.
+- Seed directory: optional discovery service publishing signed node advertisements. It is not a search provider and cannot make a node trusted merely by listing it.
+- Client/coordinator: validates advertisements and queries only locally trusted peers.
+- Peer: serves bounded search requests and proves possession of its identity key.
+
+There is no mandatory central directory. Operators may exchange signed advertisements out of band or configure multiple directory URLs. Directory failure must not disable already configured peers.
+
+## Cryptographic node identity
+- Generate an Ed25519 keypair locally on first node initialization.
+- Node ID is lowercase hex SHA-256 of the 32-byte Ed25519 public key.
+- The private key never leaves the node data directory; use owner-only file permissions where supported.
+- Never derive identity from DNS, IP address, GitHub account, email or editable label.
+- Key rotation creates a new identity. Continuity requires an old-key-signed rotation statement; otherwise fresh trust approval is required.
+
+## Signed advertisement v1
+Each advertisement carries protocol version, node ID, public key, HTTPS base URL, issued-at and expiry timestamps, API versions, capabilities, an untrusted operator label, and an Ed25519 signature over canonical JSON.
+
+Validation: recompute the fingerprint; verify signature; enforce expiry and clock-skew bounds; require clean HTTPS; reject credentials, nonstandard ports, IP literals, private/reserved/metadata destinations; revalidate DNS and every redirect at connection time; bound payload sizes, peer counts and endpoint lengths.
+
+A valid signature proves control of a key, not honesty, safety, index quality or operator identity.
+
+## Admission and trust
+- Registration is open; a valid operator may publish an advertisement without prior membership.
+- New advertisements enter candidate state, never the trusted query set.
+- User/operator explicitly approves a candidate or pins its node ID/public key.
+- Trust can be revoked locally at any time.
+- Reputation, uptime and directory presence are advisory and never replace key pinning.
+- UI must distinguish candidate, trusted, unavailable and revoked peers.
+
+## Query protocol
+- Only trusted peers receive queries.
+- HTTPS plus signed challenge-response proves endpoint control of the pinned node key; TLS alone is not node identity.
+- Requests include nonce, timestamp, request ID, bounded query parameters and short expiry.
+- Responses sign request ID/nonce, node ID, timestamp and bounded result payload.
+- Reject replayed, stale, oversized, malformed or incorrectly signed responses.
+- Apply hard per-peer deadlines, bounded parallel fan-out, total response-byte and result-count limits.
+- Skip unavailable peers for that query; do not automatically revoke trust.
+- Merge ranked lists using reciprocal-rank fusion; never compare raw BM25 scores across indexes.
+- Deduplicate canonical public HTTP(S) URLs and diversify hosts.
+
+## Abuse controls and privacy
+- Query fan-out is opt-in at the node/operator level.
+- Never forward account identifiers, cookies, device IDs, precise location or browser history.
+- Send only query and required pagination/filter fields.
+- Apply concurrency limits, rate limits, request budgets and circuit breakers.
+- Federation v1 is search-only. Do not accept peer crawl commands, shard transfer or remote crawl control.
+- Never execute remote code or install plugins due to peer discovery.
+- Render result text safely; peer responses are untrusted data, not trusted HTML.
+
+## Directory behavior
+The directory is an optional signed-advertisement bulletin board, not a root of trust. It may accept signed advertisements, enforce size/rate/expiry limits, publish candidates and remove expired/withdrawn entries. It must not silently approve peers, proxy searches, claim online status without fresh health checks, or distribute executable code/crawl instructions.
+
+Directories can be mirrored. Clients should support multiple configured directory URLs and cache still-valid advertisements.
+
+## Operational reality
+No production seed directory, verified public peer endpoint or contributor node is configured in this repository today. Do not add fabricated endpoints. A directory needs an independently operated HTTPS service and abuse controls; a node needs an always-on host, storage and bandwidth. Local development may use manually configured peers on a private test network. Production admission remains disabled until identity and transport tests pass.
+
+## Implementation order
+1. Ed25519 node identity generation, persistence and fingerprint tests.
+2. Canonical signed advertisement serialization, verification, expiry and URL-policy tests.
+3. Candidate registry and explicit local trust/pin/revoke operations.
+4. Signed challenge-response and authenticated bounded peer search transport.
+5. Optional directory API/client; multiple directory sources and cache.
+6. Federation fan-out, deadlines, circuit breakers and result fusion.
+7. Multi-node tests covering wrong keys, replay, DNS rebinding, redirects, timeouts, malformed payloads and partial outages.
+8. Only then expose peer-network status and search results in Mobster UI.
+
+No public-network deployment or production-readiness claim is implied.
