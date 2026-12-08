@@ -81,6 +81,7 @@ struct AppState {
     peer_challenge_slots: Arc<Semaphore>,
     peer_search_slots: Arc<Semaphore>,
     peer_registry: Arc<tokio::sync::Mutex<peer_registry::PeerRegistryStore>>,
+    peer_search_nonces: Arc<tokio::sync::Mutex<std::collections::HashMap<String, i64>>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1336,6 +1337,21 @@ async fn peer_challenge(
     Ok(Json(response))
 }
 
+fn accept_peer_search_nonce(
+    seen: &mut std::collections::HashMap<String, i64>,
+    nonce_key: String,
+    now: i64,
+) -> bool {
+    const MAX_NONCES: usize = 4_096;
+    const NONCE_TTL_SECS: i64 = 120;
+    seen.retain(|_, accepted_at| now.saturating_sub(*accepted_at) <= NONCE_TTL_SECS);
+    if seen.contains_key(&nonce_key) || seen.len() >= MAX_NONCES {
+        return false;
+    }
+    seen.insert(nonce_key, now);
+    true
+}
+
 async fn peer_search_handler(
     State(state): State<Arc<AppState>>,
     Json(request): Json<peer_search::SignedSearchRequest>,
@@ -1346,6 +1362,13 @@ async fn peer_search_handler(
         .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
     request.verify(&state.node_identity.node_id(), now)
         .map_err(|error| (StatusCode::UNAUTHORIZED, error.to_string()))?;
+    let nonce_key = format!("{}:{}", request.payload.requester_node_id, request.payload.nonce);
+    {
+        let mut seen = state.peer_search_nonces.lock().await;
+        if !accept_peer_search_nonce(&mut seen, nonce_key, now) {
+            return Err((StatusCode::UNAUTHORIZED, "peer search request nonce was replayed or capacity is exhausted".into()));
+        }
+    }
 
     let query = validate_query(&request.payload.query)
         .map_err(|message| (StatusCode::BAD_REQUEST, message))?;
@@ -1924,6 +1947,7 @@ async fn main() -> Result<()> {
                 peer_challenge_slots: Arc::new(Semaphore::new(8)),
                 peer_search_slots: Arc::new(Semaphore::new(4)),
                 peer_registry: Arc::new(tokio::sync::Mutex::new(peer_registry::PeerRegistryStore::open(&data_dir.join("peers.sqlite"))?)),
+                peer_search_nonces: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
             });
             let app = Router::new()
                 .route("/healthz", get(health))
@@ -1947,6 +1971,14 @@ async fn main() -> Result<()> {
 mod tests {
     use super::*;
 
+
+    #[test]
+    fn peer_search_nonce_cache_rejects_replay_and_expires_old_entries() {
+        let mut seen = std::collections::HashMap::new();
+        assert!(accept_peer_search_nonce(&mut seen, "peer:nonce".into(), 1_000));
+        assert!(!accept_peer_search_nonce(&mut seen, "peer:nonce".into(), 1_001));
+        assert!(accept_peer_search_nonce(&mut seen, "peer:nonce".into(), 1_121));
+    }
 
     #[test]
     fn video_sitemap_extracts_safe_page_urls_and_video_metadata() {
