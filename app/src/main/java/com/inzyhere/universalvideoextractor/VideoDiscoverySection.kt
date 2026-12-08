@@ -1606,6 +1606,7 @@ private fun FeedVideoCard(
                             onDoubleTapLike = { if (!video.isLive) setLiked(true) },
                             onDownload = downloadAction,
                             onPlaybackStarted = playbackStarted,
+                            onProgress = { position, _ -> currentPositionMs = position },
                             onPlayingChanged = { playerIsActuallyPlaying = it },
                             onUserInteraction = ::revealPlayerOverlay
                         )

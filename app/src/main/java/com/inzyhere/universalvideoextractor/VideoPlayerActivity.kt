@@ -1541,6 +1541,7 @@ internal fun ResolvedMediaPlayer(
     onDoubleTapLike: (() -> Unit)? = null,
     onMetadata: (String) -> Unit = {},
     onEnded: (() -> Unit)? = null,
+    onProgress: ((positionMs: Long, durationMs: Long) -> Unit)? = null,
     onPlayingChanged: (Boolean) -> Unit = {},
     onUserInteraction: () -> Unit = {}
 ) {
@@ -2128,9 +2129,15 @@ internal fun ResolvedMediaPlayer(
                 }
             }
             LaunchedEffect(player) {
+                var lastProgressCallbackSecond = -1L
                 while (true) {
                     currentPosition = player.currentPosition.coerceAtLeast(0L)
                     totalDuration = player.duration.takeIf { it > 0L } ?: 0L
+                    val progressSecond = currentPosition / 1000L
+                    if (progressSecond != lastProgressCallbackSecond) {
+                        onProgress?.invoke(currentPosition, totalDuration)
+                        lastProgressCallbackSecond = progressSecond
+                    }
                     playerIsPlaying = player.isPlaying
                     playbackBuffering = player.playbackState == Player.STATE_BUFFERING
                     isLiveStream = player.isCommandAvailable(Player.COMMAND_GET_CURRENT_MEDIA_ITEM) &&
