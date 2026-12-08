@@ -192,12 +192,12 @@ impl PeerRegistryStore {
     /// unavailable peers, revoked peers and expired advertisements are excluded.
     pub fn trusted_peers(&self, now: i64) -> Result<Vec<TrustedPeer>> {
         let mut statement = self.connection.prepare(
-            "SELECT node_id, base_url FROM seed_peers
+            "SELECT node_id, public_key, base_url FROM seed_peers
              WHERE state = 'trusted' AND expires_at > ?1
              ORDER BY node_id LIMIT 64"
         )?;
         let rows = statement.query_map(params![now], |row| {
-            Ok(TrustedPeer { node_id: row.get(0)?, base_url: row.get(1)? })
+            Ok(TrustedPeer { node_id: row.get(0)?, public_key: row.get(1)?, base_url: row.get(2)? })
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .context("load trusted seed peers")

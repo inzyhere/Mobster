@@ -11,6 +11,9 @@ pub struct TrustedPeer {
     /// Operator-pinned logical identity. The transport layer must verify that
     /// the remote node proves this identity before accepting its results.
     pub node_id: String,
+    /// Locally pinned Ed25519 public key from the approved advertisement.
+    /// Never replace this with a key supplied by a live peer response.
+    pub public_key: String,
     /// HTTPS base URL configured by the local node operator.
     pub base_url: String,
 }
@@ -218,10 +221,12 @@ mod tests {
         let registry = PeerRegistry::new(vec![
             TrustedPeer {
                 node_id: "node_identity_0001".into(),
+                public_key: "00".repeat(32),
                 base_url: "https://search-one.example".into(),
             },
             TrustedPeer {
                 node_id: "node_identity_0002".into(),
+                public_key: "00".repeat(32),
                 base_url: "https://search-two.example/api".into(),
             },
         ]).unwrap();
@@ -229,10 +234,12 @@ mod tests {
         assert!(registry.contains("node_identity_0001"));
         assert!(PeerRegistry::new(vec![TrustedPeer {
             node_id: "node_identity_0003".into(),
+            public_key: "00".repeat(32),
             base_url: "http://search.example".into(),
         }]).is_err());
         assert!(PeerRegistry::new(vec![TrustedPeer {
             node_id: "node_identity_0004".into(),
+            public_key: "00".repeat(32),
             base_url: "https://127.0.0.1:443".into(),
         }]).is_err());
     }
@@ -248,6 +255,7 @@ mod tests {
             peer.clone(),
             TrustedPeer {
                 node_id: "node_identity_0002".into(),
+                public_key: "00".repeat(32),
                 base_url: "https://search.example/".into(),
             },
         ]).is_err());
@@ -272,8 +280,8 @@ mod tests {
             },
         ];
         let registry = PeerRegistry::new(vec![
-            TrustedPeer { node_id: "node_identity_0001".into(), base_url: "https://peer-one.example".into() },
-            TrustedPeer { node_id: "node_identity_0002".into(), base_url: "https://peer-two.example".into() },
+            TrustedPeer { node_id: "node_identity_0001".into(), public_key: "00".repeat(32), base_url: "https://peer-one.example".into() },
+            TrustedPeer { node_id: "node_identity_0002".into(), public_key: "00".repeat(32), base_url: "https://peer-two.example".into() },
         ]).unwrap();
         let merged = merge_ranked_results(&registry, &batches, 10);
         assert_eq!(merged.len(), 2);
@@ -291,7 +299,7 @@ mod tests {
             results: vec![hit("file:///etc/passwd", "bad"), hit("https://example.org/good", "good")],
         };
         let registry = PeerRegistry::new(vec![TrustedPeer {
-            node_id: "node_identity_0001".into(), base_url: "https://peer-one.example".into(),
+            node_id: "node_identity_0001".into(), public_key: "00".repeat(32), base_url: "https://peer-one.example".into(),
         }]).unwrap();
         let merged = merge_ranked_results(&registry, &[batch.clone(), batch], 10);
         assert_eq!(merged.len(), 1);
@@ -309,7 +317,7 @@ mod tests {
             ],
         }];
         let registry = PeerRegistry::new(vec![TrustedPeer {
-            node_id: "node_identity_0001".into(), base_url: "https://peer-one.example".into(),
+            node_id: "node_identity_0001".into(), public_key: "00".repeat(32), base_url: "https://peer-one.example".into(),
         }]).unwrap();
         let merged = merge_ranked_results(&registry, &batches, 2);
         assert_eq!(merged.len(), 2);
