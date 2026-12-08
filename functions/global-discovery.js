@@ -907,28 +907,34 @@ async function persistCanonicalResults(db, items, clock = () => Date.now()) {
     const now = new Date(clock());
     const content = {
       canonicalUrl,
-      searchTokens: discoverySearchTokens(item),
       sourceProviders: [...new Set([
         ...(Array.isArray(item.sourceProviders) ? item.sourceProviders : []),
         ...(Array.isArray(item.sourceRecords) ? item.sourceRecords.map(source => source.providerId) : [])
       ].filter(providerId => typeof providerId === "string" && /^[a-z0-9_]{2,32}$/.test(providerId)))],
-      title: safeIndexText(item.title, 300),
-      description: safeIndexText(item.description, 1_000),
-      creatorName: safeIndexText(item.creatorName, 160),
-      creatorId: safeIndexText(item.creatorId, 128),
-      thumbnailUrl: safeIndexText(item.thumbnailUrl, 2_048),
-      publishedAt: typeof item.publishedAt === "string" ? item.publishedAt.slice(0, 64) : null,
-      contentType: ["video", "live", "short"].includes(item.contentType) ? item.contentType : "video",
-      liveState: ["none", "live", "upcoming"].includes(item.liveState) ? item.liveState : "none",
-      availabilityState: ["available", "unavailable", "unknown"].includes(item.availabilityState)
-        ? item.availabilityState : "unknown",
-      durationSeconds: Number.isFinite(item.durationSeconds) && item.durationSeconds >= 0
-        ? Math.floor(item.durationSeconds) : null,
-      mimeType: safeIndexText(item.mimeType, 100),
-      width: Number.isInteger(item.width) && item.width > 0 ? Math.min(item.width, 100_000) : null,
-      height: Number.isInteger(item.height) && item.height > 0 ? Math.min(item.height, 100_000) : null,
       updatedAt: now
     };
+    const searchTokens = discoverySearchTokens(item);
+    if (searchTokens.length) content.searchTokens = searchTokens;
+    for (const [field, maxLength] of [
+      ["title", 300], ["description", 1_000], ["creatorName", 160],
+      ["creatorId", 128], ["thumbnailUrl", 2_048], ["mimeType", 100]
+    ]) {
+      const value = safeIndexText(item[field], maxLength);
+      if (value) content[field] = value;
+    }
+    if (typeof item.publishedAt === "string" && item.publishedAt) {
+      content.publishedAt = item.publishedAt.slice(0, 64);
+    }
+    if (["video", "live", "short"].includes(item.contentType)) content.contentType = item.contentType;
+    if (["none", "live", "upcoming"].includes(item.liveState)) content.liveState = item.liveState;
+    if (["available", "unavailable"].includes(item.availabilityState)) {
+      content.availabilityState = item.availabilityState;
+    }
+    if (Number.isFinite(item.durationSeconds) && item.durationSeconds >= 0) {
+      content.durationSeconds = Math.floor(item.durationSeconds);
+    }
+    if (Number.isInteger(item.width) && item.width > 0) content.width = Math.min(item.width, 100_000);
+    if (Number.isInteger(item.height) && item.height > 0) content.height = Math.min(item.height, 100_000);
     batch.set(contentRef, content, { merge: true });
 
     const sourceRecords = Array.isArray(item.sourceRecords) ? item.sourceRecords : [];
@@ -942,14 +948,14 @@ async function persistCanonicalResults(db, items, clock = () => Date.now()) {
         .update(providerId + "\n" + (providerContentId || sourceUrl || canonicalUrl))
         .digest("hex");
       const sourceRef = contentRef.collection("sources").doc(sourceKey);
-      batch.set(sourceRef, {
-        providerId,
-        providerContentId: providerContentId || null,
-        sourceUrl: sourceUrl || null,
-        license: safeIndexText(source.license, 120) || null,
-        licenseUrl: safeIndexText(source.licenseUrl, 2_048) || null,
-        updatedAt: now
-      }, { merge: true });
+      const sourceData = { providerId, updatedAt: now };
+      if (providerContentId) sourceData.providerContentId = providerContentId;
+      if (sourceUrl) sourceData.sourceUrl = sourceUrl;
+      const license = safeIndexText(source.license, 120);
+      const licenseUrl = safeIndexText(source.licenseUrl, 2_048);
+      if (license) sourceData.license = license;
+      if (licenseUrl) sourceData.licenseUrl = licenseUrl;
+      batch.set(sourceRef, sourceData, { merge: true });
     }
     indexedCount += 1;
   }
