@@ -413,7 +413,7 @@ fn extract_html_title(input: &str) -> Option<String> {
         let start = search_from + relative;
         let after_name = start + "<title".len();
         let boundary = lower.as_bytes().get(after_name).copied();
-        if !matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n')) {
+        if !matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(9) | Some(13) | Some(10)) {
             search_from = after_name;
             continue;
         }
