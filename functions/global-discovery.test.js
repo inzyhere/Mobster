@@ -804,6 +804,12 @@ function createMemoryDiscoveryDb({ failCommit = false } = {}) {
     collection(name) {
       return { doc: id => makeRef(name + "/" + id) };
     },
+    async runTransaction(callback) {
+      return callback({
+        async get() { return { exists: false, data: () => ({}) }; },
+        set() {}
+      });
+    },
     batch() {
       const pending = [];
       return {
