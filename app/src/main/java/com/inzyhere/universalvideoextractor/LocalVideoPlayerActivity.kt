@@ -138,6 +138,7 @@ private fun LocalPersistentMediaSurface(
 ) {
     val context = LocalContext.current
     val player = binder.player
+    val persistentPlayer = player
     var isPlaying by remember(player) { mutableStateOf(player.isPlaying) }
     var controlsVisible by remember(player) { mutableStateOf(true) }
     var controlsRevision by remember(player) { mutableStateOf(0) }
@@ -169,7 +170,7 @@ private fun LocalPersistentMediaSurface(
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                     setShutterBackgroundColor(android.graphics.Color.BLACK)
                     setKeepContentOnPlayerReset(true)
-                    player = this@LocalPersistentMediaSurface.player
+                    player = persistentPlayer
                 }
             },
             update = { view ->
