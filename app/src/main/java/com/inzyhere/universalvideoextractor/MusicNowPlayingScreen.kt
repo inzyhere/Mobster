@@ -1,5 +1,6 @@
 package com.inzyhere.universalvideoextractor
 
+import android.app.Activity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,12 +17,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -36,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -63,6 +67,7 @@ internal fun MusicNowPlayingScreen(
     onSeek: (Long) -> Unit
 ) {
     val duration = durationMs.coerceAtLeast(0L)
+    val activity = LocalContext.current as? Activity
     var scrubPosition by remember(title, duration) { mutableFloatStateOf(positionMs.toFloat()) }
     var pendingSeek by remember(title, duration) { mutableFloatStateOf(positionMs.toFloat()) }
     var isScrubbing by remember(title, duration) { mutableStateOf(false) }
@@ -78,13 +83,21 @@ internal fun MusicNowPlayingScreen(
             .padding(top = 34.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.Center
     ) {
-        Text(
-            "NOW PLAYING",
-            color = Color.White.copy(alpha = .62f),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.align(Alignment.CenterHorizontally)
-        )
+        Box(Modifier.fillMaxWidth()) {
+            IconButton(
+                onClick = { activity?.finish() },
+                modifier = Modifier.align(Alignment.CenterStart).size(42.dp)
+            ) {
+                Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = "Close music player", tint = Color.White, modifier = Modifier.size(30.dp))
+            }
+            Text(
+                "NOW PLAYING",
+                color = Color.White.copy(alpha = .62f),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.align(Alignment.Center)
+            )
+        }
         Spacer(Modifier.height(28.dp))
         Surface(
             modifier = Modifier.fillMaxWidth().aspectRatio(1f).heightIn(max = 340.dp),
