@@ -1548,7 +1548,7 @@ internal fun ResolvedMediaPlayer(
     var resolvedHeight by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
     var preferredMaxVideoHeight by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
     var pendingQualitySeekPositionMs by remember(pageUrl, requestHeadersJson, localProgressKey) {
-        val saved = if (contentContext != null) LocalPlaybackProgressStore.get(context, localProgressKey) else null
+        val saved = LocalPlaybackProgressStore.get(context, localProgressKey)
         mutableStateOf(saved?.takeIf {
             !it.completed && it.positionMs >= 5_000L &&
                 (it.durationMs <= 0L || it.positionMs < it.durationMs - 15_000L)
@@ -1798,7 +1798,7 @@ internal fun ResolvedMediaPlayer(
                             uploader, platform, value = second,
                             duration = (player.duration / 1000L).coerceAtLeast(0L),
                             surface = recommendationSurface, thumbnail = thumbnailUrl)
-                        if (contentContext != null && !resolvedIsLive) {
+                        if (!resolvedIsLive) {
                             LocalPlaybackProgressStore.save(
                                 context, localProgressKey, player.currentPosition, player.duration
                             )
@@ -1837,7 +1837,7 @@ internal fun ResolvedMediaPlayer(
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     playbackBuffering = playbackState == Player.STATE_BUFFERING
                     if (playbackState == Player.STATE_ENDED) {
-                        if (contentContext != null && !resolvedIsLive) {
+                        if (!resolvedIsLive) {
                             LocalPlaybackProgressStore.save(
                                 context, localProgressKey, player.duration, player.duration, completed = true
                             )
@@ -2019,6 +2019,11 @@ internal fun ResolvedMediaPlayer(
                 playerFailure = playbackError.message ?: "This video could not be prepared."
             }
             onDispose {
+                if (!resolvedIsLive) {
+                    LocalPlaybackProgressStore.save(
+                        context, localProgressKey, player.currentPosition, player.duration
+                    )
+                }
                 player.removeListener(listener)
                 // The service owns the player; keep it alive for background playback.
             }
