@@ -1,6 +1,6 @@
 # Mobster Seed Network — protocol and trust model
 
-**Status:** design baseline for implementation; no public seed directory or live peers exist yet.
+**Status:** local protocol implementation in progress; no public seed directory or live peers exist yet.
 
 ## Goal
 Anyone may operate a Mobster search node and request admission. Permissionless means any operator may apply and run a node; it does not mean arbitrary Internet endpoints are queried automatically.
@@ -40,12 +40,13 @@ A valid signature proves control of a key, not honesty, safety, index quality or
 - HTTPS plus signed challenge-response proves endpoint control of the pinned node key; TLS alone is not node identity.
 - The current challenge endpoint is `POST /v1/peer/challenge`. The requester sends its node ID, public key, fresh 32-byte random nonce, timestamp and Ed25519 signature. The responder returns its node ID, public key, the exact nonce, response timestamp and Ed25519 signature.
 - Challenge signatures use domain-separated v1 payloads. Both timestamps are limited to a 120-second clock-skew window; the responder signature binds the requester identity, both timestamps and nonce. The caller must compare responder ID and public key against its locally pinned values.
-- The challenge endpoint has a 4 KiB request-body cap and an eight-request in-process concurrency ceiling. It does not enable public binding: the search node remains loopback-only until broader TLS, abuse and operational controls are complete.
+- The challenge endpoint has a 4 KiB request-body cap and an eight-request in-process concurrency ceiling. The signed search endpoint is `POST /v1/peer/search`, with a 64 KiB body cap and four concurrent peer-search handlers. It accepts a signed query bound to the intended responder identity, enforces a 512-character query and 1–20 result limit, and returns a signed response bound to the requester and request nonce. A bounded in-memory nonce cache rejects duplicate signed requests.
+- The outbound caller uses the same DNS-pinned HTTPS client for challenge and search, verifies the challenge against the locally pinned node ID/public key before sending the query, and verifies the signed response and nonce before accepting results. Redirects and ambient proxies remain disabled.
 - Outbound peer transport resolves the hostname, rejects the entire result set if any DNS answer is non-public, pins the accepted addresses into the HTTP client, disables redirects and ambient proxies, and applies connection/total timeouts. This prevents a second DNS lookup from silently changing the destination.
 - Requests include nonce, timestamp, bounded query parameters and short expiry.
 - Responses sign request ID/nonce, node ID, timestamp and bounded result payload.
 - Reject replayed, stale, oversized, malformed or incorrectly signed responses.
-- Apply hard per-peer deadlines, bounded parallel fan-out, total response-byte and result-count limits.
+- Current fan-out loads only locally trusted, unexpired registry entries, queries at most eight peers concurrently, bounds peer responses to 64 KiB and 20 results, and marks failed trusted peers unavailable. A failed peer is not silently restored to trusted state.
 - Skip unavailable peers for that query; do not automatically revoke trust.
 - Merge ranked lists using reciprocal-rank fusion; never compare raw BM25 scores across indexes.
 - Deduplicate canonical public HTTP(S) URLs and diversify hosts.
@@ -67,14 +68,10 @@ Directories can be mirrored. Clients should support multiple configured director
 ## Operational reality
 No production seed directory, verified public peer endpoint or contributor node is configured in this repository today. Do not add fabricated endpoints. A directory needs an independently operated HTTPS service and abuse controls; a node needs an always-on host, storage and bandwidth. Local development may use manually configured peers on a private test network. Production admission remains disabled until identity and transport tests pass.
 
-## Implementation order
-1. Ed25519 node identity generation, persistence and fingerprint tests.
-2. Canonical signed advertisement serialization, verification, expiry and URL-policy tests.
-3. Candidate registry and explicit local trust/pin/revoke operations.
-4. Signed challenge-response and authenticated bounded peer search transport.
-5. Optional directory API/client; multiple directory sources and cache.
-6. Federation fan-out, deadlines, circuit breakers and result fusion.
-7. Multi-node tests covering wrong keys, replay, DNS rebinding, redirects, timeouts, malformed payloads and partial outages.
-8. Only then expose peer-network status and search results in Mobster UI.
+## Implementation status and remaining order
+1. Implemented in source: Ed25519 node identity persistence, signed advertisements, local candidate/trusted/unavailable/revoked registry, signed challenge-response, bounded signed search messages, challenge-before-query transport, trusted-peer fan-out and RRF fusion.
+2. Still required: executable trust-management interface for operators, per-peer rate limits and circuit breakers, end-to-end multi-node tests for DNS rebinding/redirects/timeouts/partial outages, and independent compilation/test verification.
+3. Still required before public binding: operational TLS deployment, abuse controls, rate budgets, observability, operator opt-in and review of the complete public attack surface.
+4. Optional later work: independent signed-advertisement directory service and client. No central directory is required for manually exchanged advertisements.
 
 No public-network deployment or production-readiness claim is implied.
