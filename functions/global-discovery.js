@@ -857,7 +857,7 @@ async function retrieveCanonicalCandidates(db, query, limit = 20, clock = () => 
           const observedAt = item.lastObservedAt && typeof item.lastObservedAt.toMillis === "function"
             ? item.lastObservedAt.toMillis()
             : Date.parse(item.lastObservedAt || "");
-          return Number.isFinite(observedAt) && clock() - observedAt > VIDEO_DISCOVERY_FRESHNESS_MS
+          return !Number.isFinite(observedAt) || clock() - observedAt > VIDEO_DISCOVERY_FRESHNESS_MS
             ? "unknown" : item.availabilityState || "unknown";
         })(),
         lastObservedAt: Number.isFinite(item.lastObservedAt && item.lastObservedAt.toMillis
