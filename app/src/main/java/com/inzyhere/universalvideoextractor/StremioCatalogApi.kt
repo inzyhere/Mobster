@@ -59,12 +59,17 @@ internal object StremioCatalogApi {
         requireContentType(type)
         requireSafeId(catalogId)
         require(extras.size <= 16) { "Too many catalogue filters" }
-        val query = extras.joinToString("&") { extra ->
+        val extraPath = extras.joinToString("&") { extra ->
             require(extra.name.matches(Regex("[A-Za-z][A-Za-z0-9_-]{0,31}")))
             require(extra.value.isNotBlank() && extra.value.length <= 256)
             "${encode(extra.name)}=${encode(extra.value)}"
         }
-        return endpoint(manifestUrl, "/catalog/$type/${encodePathSegment(catalogId)}.json", query)
+        val catalogPath = buildString {
+            append("/catalog/$type/${encodePathSegment(catalogId)}")
+            if (extraPath.isNotEmpty()) append("/").append(extraPath)
+            append(".json")
+        }
+        return endpoint(manifestUrl, catalogPath)
     }
 
     fun metadataUrl(manifestUrl: String, type: String, metaId: String): String {
