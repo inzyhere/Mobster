@@ -13,10 +13,26 @@ class BrowserAdFilterTest {
     }
 
     @Test
+    fun blocksKnownThirdPartyTrackingHosts() {
+        assertTrue(isKnownTrackingHost("google-analytics.com"))
+        assertTrue(isKnownTrackingHost("region1.analytics.google.com"))
+        assertTrue(isKnownTrackingHost("metrics.hotjar.com"))
+        assertTrue(isKnownTrackingHost("analytics.tiktok.com"))
+    }
+
+    @Test
+    fun normalizesHostCaseAndTrailingDot() {
+        assertTrue(isKnownAdServingHost("ADS.CRITEO.COM."))
+        assertTrue(isKnownTrackingHost("Google-Analytics.com"))
+    }
+
+    @Test
     fun doesNotBlockLookalikeOrUnlistedHosts() {
         assertFalse(isKnownAdServingHost("notdoubleclick.net"))
         assertFalse(isKnownAdServingHost("doubleclick.net.example.org"))
+        assertFalse(isKnownTrackingHost("notgoogle-analytics.com"))
+        assertFalse(isKnownTrackingHost("analytics.google.com.example.org"))
         assertFalse(isKnownAdServingHost("example.com"))
-        assertFalse(isKnownAdServingHost(""))
+        assertFalse(isKnownTrackingHost(""))
     }
 }
