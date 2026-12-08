@@ -85,10 +85,25 @@ pub async fn query_peer(
     query: &str,
     limit: u8,
 ) -> Result<crate::peer_search::SignedSearchResponse> {
+    let (client, endpoint, _) = build_pinned_client(&peer.base_url).await?;
+    query_peer_with_client(&client, endpoint, peer, local_identity, query, limit).await
+}
+
+/// Execute the signed challenge/search exchange over an already configured
+/// client. Keeping client construction separate allows controlled transport
+/// tests to inject a test CA and pinned loopback address without changing the
+/// production DNS/public-address policy.
+async fn query_peer_with_client(
+    client: &Client,
+    mut endpoint: Url,
+    peer: &crate::federation::TrustedPeer,
+    local_identity: &crate::identity::NodeIdentity,
+    query: &str,
+    limit: u8,
+) -> Result<crate::peer_search::SignedSearchResponse> {
     use anyhow::Context;
     use crate::peer_auth::{ChallengeRequest, ChallengeResponse};
 
-    let (client, mut endpoint, _) = build_pinned_client(&peer.base_url).await?;
     let now = unix_now();
     let challenge = ChallengeRequest::create(local_identity, now)?;
     endpoint.set_path("/v1/peer/challenge");
