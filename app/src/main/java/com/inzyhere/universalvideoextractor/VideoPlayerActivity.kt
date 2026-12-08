@@ -152,6 +152,8 @@ class VideoPlayerActivity : ComponentActivity() {
             ?.takeIf { it == "shorts" || it == "music" } ?: "home"
         val upNext = parsePlayerQueue(intent.getStringExtra(EXTRA_PLAYER_QUEUE_JSON).orEmpty())
         val musicHistory = parsePlayerQueue(intent.getStringExtra(EXTRA_PLAYER_HISTORY_JSON).orEmpty())
+        val musicShuffleEnabled = intent.getBooleanExtra(EXTRA_PLAYER_SHUFFLE_ENABLED, false)
+        val musicRepeatMode = intent.getIntExtra(EXTRA_PLAYER_REPEAT_MODE, 0).coerceIn(0, 2)
         if (!isValidPlayerUrl(url)) {
             finish()
             return
@@ -183,6 +185,8 @@ class VideoPlayerActivity : ComponentActivity() {
                     liveProviderStreamId = mobsterLiveProviderStreamId,
                     upNext = upNext,
                     initialMusicHistory = musicHistory,
+                    initialMusicShuffleEnabled = musicShuffleEnabled,
+                    initialMusicRepeatMode = musicRepeatMode,
                     startFullscreen = intent.getBooleanExtra(EXTRA_START_FULLSCREEN, false) ||
                         recommendationSurface == "music",
                     onBack = { finish() },
@@ -212,6 +216,8 @@ class VideoPlayerActivity : ComponentActivity() {
         const val EXTRA_PLAYER_SURFACE = "com.inzyhere.mobster.PLAYER_SURFACE"
         const val EXTRA_PLAYER_QUEUE_JSON = "com.inzyhere.mobster.PLAYER_QUEUE_JSON"
         const val EXTRA_PLAYER_HISTORY_JSON = "com.inzyhere.mobster.PLAYER_HISTORY_JSON"
+        const val EXTRA_PLAYER_SHUFFLE_ENABLED = "com.inzyhere.mobster.PLAYER_SHUFFLE_ENABLED"
+        const val EXTRA_PLAYER_REPEAT_MODE = "com.inzyhere.mobster.PLAYER_REPEAT_MODE"
         const val EXTRA_PLAYER_CONTENT_CONTEXT = "com.inzyhere.mobster.PLAYER_CONTENT_CONTEXT"
         const val EXTRA_START_FULLSCREEN = "com.inzyhere.mobster.START_FULLSCREEN"
         const val EXTRA_MOBSTER_LIVE_STREAM_ID = "com.inzyhere.mobster.LIVE_STREAM_ID"
@@ -359,6 +365,8 @@ private fun PlayerScreen(
     liveProviderStreamId: String?,
     upNext: List<PlayerQueueItem>,
     initialMusicHistory: List<PlayerQueueItem>,
+    initialMusicShuffleEnabled: Boolean,
+    initialMusicRepeatMode: Int,
     startFullscreen: Boolean,
     onBack: () -> Unit,
     onPlaybackStarted: () -> Unit
@@ -384,8 +392,8 @@ private fun PlayerScreen(
     }
     var nextNavigationStarted by remember(url) { mutableStateOf(false) }
     var musicHistory by remember(url) { mutableStateOf(initialMusicHistory) }
-    var musicShuffleEnabled by remember(url) { mutableStateOf(false) }
-    var musicRepeatMode by remember(url) { mutableStateOf(0) } // 0=off, 1=one, 2=all
+    var musicShuffleEnabled by remember(url) { mutableStateOf(initialMusicShuffleEnabled) }
+    var musicRepeatMode by remember(url) { mutableStateOf(initialMusicRepeatMode.coerceIn(0, 2)) } // 0=off, 1=one, 2=all
     val accountToken by YouTubeAccountSession.accessToken.collectAsState()
     val accountProfileRevision by YouTubeAccountSession.profileRevision.collectAsState()
     val mobsterCreatorFollows by MobsterCloudInteractions.creatorFollowsFlow.collectAsState()
@@ -431,6 +439,8 @@ private fun PlayerScreen(
             putExtra(VideoPlayerActivity.EXTRA_PLAYER_QUEUE_JSON, encodePlayerQueue(remaining))
             if (recommendationSurface == "music") {
                 putExtra(VideoPlayerActivity.EXTRA_PLAYER_HISTORY_JSON, encodePlayerQueue(musicHistory))
+                putExtra(VideoPlayerActivity.EXTRA_PLAYER_SHUFFLE_ENABLED, musicShuffleEnabled)
+                putExtra(VideoPlayerActivity.EXTRA_PLAYER_REPEAT_MODE, musicRepeatMode)
             }
         }
         runCatching {
