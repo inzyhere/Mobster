@@ -598,7 +598,6 @@ private fun ExtractorScreen(
                     },
                     onOpenDownloads = { downloadsReturnTab = 5; activeTab = 3 },
                     onOpenSettings = { activeTab = 4 },
-                    onOpenAbout = { aboutReturnTab = 5; activeTab = 8 },
                     notificationId = selectedNotification?.id ?: initialNotificationId,
                     notificationLaunchSequence = notificationLaunchSequence + selectedNotificationSequence,
                     notification = selectedNotification,
@@ -616,7 +615,6 @@ private fun ExtractorScreen(
                     },
                     onOpenDownloads = { downloadsReturnTab = 0; activeTab = 3 },
                     onOpenSettings = { activeTab = 4 },
-                    onOpenAbout = { aboutReturnTab = 0; activeTab = 8 },
                     startInCommunity = true,
                     onExitCommunity = { activeTab = 0 }
                 )
