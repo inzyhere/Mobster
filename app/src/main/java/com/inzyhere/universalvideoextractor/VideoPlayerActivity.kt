@@ -480,8 +480,7 @@ private fun PlayerScreen(
         if (recommendationSurface == "music") {
             when (musicRepeatMode) {
                 1 -> {
-                    player.seekTo(0L)
-                    player.play()
+                    launchQueuedVideo(currentMusicQueueItem(), recommendationItems)
                     return
                 }
                 else -> {
