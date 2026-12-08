@@ -24,8 +24,9 @@ internal object InternetArchiveMovieDiscovery {
     suspend fun search(title: String, limit: Int = 12): List<Item> = withContext(Dispatchers.IO) {
         val term = title.trim().take(120)
         require(term.isNotBlank()) { "Enter a title to search the public archive." }
-        val escaped = term.replace(Regex("([+\\-&|!(){}\\[\\]^\\\"~*?:\\\\/])"), "\\\\$1")
-        val query = "mediatype:movies AND (title:\\"$escaped\\" OR description:\\"$escaped\\")"
+        val safeTerm = term.filter { it.isLetterOrDigit() || it.isWhitespace() || it in ".,'-" }.trim()
+        require(safeTerm.isNotBlank()) { "Enter a searchable movie title." }
+        val query = "mediatype:movies AND (title:\"$safeTerm\" OR description:\"$safeTerm\")"
         val url = Uri.parse("https://archive.org/advancedsearch.php").buildUpon()
             .appendQueryParameter("q", query)
             .appendQueryParameter("fl[]", "identifier")
