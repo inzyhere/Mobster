@@ -358,10 +358,11 @@ private fun MobsterBrowser(
                         }
                         override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): android.webkit.WebResourceResponse? {
                             val requestUri = request?.url
-                            val requestHost = requestUri?.host.orEmpty().lowercase().trimEnd('.')
-                            if (request != null && !request.isForMainFrame &&
-                                (requestUri?.scheme == "https" || requestUri?.scheme == "http") &&
-                                (isKnownAdServingHost(requestHost) || isKnownTrackingHost(requestHost))
+                            if (requestUri != null && shouldBlockBrowserRequest(
+                                    isMainFrame = request?.isForMainFrame == true,
+                                    scheme = requestUri.scheme,
+                                    host = requestUri.host.orEmpty()
+                                )
                             ) {
                                 // Block only known third-party ad delivery hosts. Keep this
                                 // deliberately narrow: no path keyword matching, no main-frame
@@ -587,3 +588,11 @@ internal fun isKnownAdServingHost(host: String): Boolean =
 
 internal fun isKnownTrackingHost(host: String): Boolean =
     matchesKnownDomain(host, knownTrackingDomains)
+
+/** Pure request policy so navigation and media-request safeguards are unit-testable. */
+internal fun shouldBlockBrowserRequest(isMainFrame: Boolean, scheme: String?, host: String): Boolean {
+    if (isMainFrame) return false
+    val normalizedScheme = scheme.orEmpty().lowercase()
+    if (normalizedScheme != "http" && normalizedScheme != "https") return false
+    return isKnownAdServingHost(host) || isKnownTrackingHost(host)
+}
