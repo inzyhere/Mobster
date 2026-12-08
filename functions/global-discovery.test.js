@@ -1134,6 +1134,17 @@ test("cached live entries expire quickly and old video availability becomes unkn
       })
     },
     {
+      id: "legacy-video",
+      data: () => ({
+        canonicalUrl: "https://video.example/legacy-film",
+        title: "Legacy video",
+        searchTokens: ["legacy", "video"],
+        contentType: "video",
+        liveState: "none",
+        availabilityState: "available"
+      })
+    },
+    {
       id: "fresh-live",
       data: () => ({
         canonicalUrl: "https://video.example/current-live",
@@ -1178,10 +1189,13 @@ test("cached live entries expire quickly and old video availability becomes unkn
   };
   const service = createGlobalDiscoveryService({ db, clock: () => now, adapters: [] });
   const result = await service.search({ query: "live event", limit: 10 });
-  assert.deepEqual(result.items.map(item => item.contentId), ["index:fresh-live", "index:stale-video"]);
+  assert.deepEqual(result.items.map(item => item.contentId), [
+    "index:fresh-live", "index:stale-video", "index:legacy-video"
+  ]);
   const staleVideo = result.items.find(item => item.contentId === "index:stale-video");
   assert.equal(staleVideo.availabilityState, "unknown");
   assert.equal(staleVideo.lastObservedAt, observedLongAgo.toISOString());
+  assert.equal(result.items.find(item => item.contentId === "index:legacy-video").availabilityState, "unknown");
   assert.equal(result.items.some(item => item.contentId === "index:stale-live"), false);
   assert.equal(result.items[0].sourceRecords[0].lastSeenAt, observedRecently.toISOString());
 });
