@@ -2021,7 +2021,12 @@ internal fun ResolvedMediaPlayer(
             onDispose {
                 if (!resolvedIsLive) {
                     LocalPlaybackProgressStore.save(
-                        context, localProgressKey, player.currentPosition, player.duration
+                        context,
+                        localProgressKey,
+                        player.currentPosition,
+                        player.duration,
+                        completed = player.duration > 0L &&
+                            player.currentPosition >= (player.duration - 15_000L).coerceAtLeast(0L)
                     )
                 }
                 player.removeListener(listener)
