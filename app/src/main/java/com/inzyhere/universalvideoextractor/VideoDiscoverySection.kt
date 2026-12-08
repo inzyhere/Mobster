@@ -1103,7 +1103,6 @@ fun VideoDiscoverySection(
             }
         }
     LazyColumn(
-    LazyColumn(
         modifier = Modifier.weight(1f).fillMaxWidth(),
         state = listState,
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
