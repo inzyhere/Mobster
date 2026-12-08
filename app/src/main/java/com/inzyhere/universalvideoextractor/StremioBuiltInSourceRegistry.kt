@@ -1,5 +1,7 @@
 package com.inzyhere.universalvideoextractor
 
+import kotlinx.coroutines.CancellationException
+
 /**
  * Mobster-owned source allowlist.
  *
@@ -40,17 +42,27 @@ internal class StremioCatalogueDiscovery {
 
     private fun repositoryForType(type: String) = StremioCatalogRepository(sourceForType(type))
 
-    suspend fun availableCatalogues(): List<StremioAddonManifest.Catalog> =
-        StremioBuiltInSourceRegistry.catalogueSources.flatMap { source ->
+    suspend fun availableCatalogues(): List<StremioAddonManifest.Catalog> {
+        val result = mutableListOf<StremioAddonManifest.Catalog>()
+        for (source in StremioBuiltInSourceRegistry.catalogueSources) {
             val supportedTypes = when (source.sourceKey) {
                 "cinemeta" -> setOf("movie", "series")
                 "kitsu-anime" -> setOf("anime")
                 else -> emptySet()
             }
-            runCatching { StremioCatalogRepository(source).manifest().catalogs }
-                .getOrDefault(emptyList())
-                .filter { it.type in supportedTypes && it.id.isNotBlank() }
+            val sourceCatalogues = try {
+                StremioCatalogRepository(source).manifest().catalogs
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                emptyList()
+            }
+            result += sourceCatalogues.filter {
+                it.type in supportedTypes && it.id.isNotBlank()
+            }
         }
+        return result
+    }
 
     suspend fun browse(
         type: String,
