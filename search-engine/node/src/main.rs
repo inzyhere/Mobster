@@ -1660,7 +1660,8 @@ async fn main() -> Result<()> {
         "init" => {
             let data_dir = PathBuf::from(args.get(1).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
             let (_index, _) = open_or_create_index(&data_dir)?;
-            info!(path = %data_dir.display(), "search index initialized");
+            let identity = identity::NodeIdentity::load_or_create(&data_dir)?;
+            info!(path = %data_dir.display(), node_id = %identity.node_id(), public_key = %identity.public_key_hex(), "search index and node identity initialized");
         }
         "ingest-jsonl" => {
             let input = args.get(1).ok_or_else(|| anyhow!("missing input JSONL path"))?;
@@ -1793,6 +1794,8 @@ async fn main() -> Result<()> {
                 .context("invalid bind address")?;
             validate_bind(bind)?;
             let (index, fields) = open_or_create_index(&data_dir)?;
+            let identity = identity::NodeIdentity::load_or_create(&data_dir)?;
+            info!(node_id = %identity.node_id(), public_key = %identity.public_key_hex(), "search node identity ready");
             let reader = index.reader().context("open index reader")?;
             let state = Arc::new(AppState { index, reader, fields, data_dir: data_dir.clone(), query_slots: Arc::new(Semaphore::new(4)) });
             let app = Router::new()
