@@ -72,6 +72,7 @@ function createYouTubeDiscoveryAdapter({
 
   return {
     providerId: "youtube",
+    capabilities: { search: true, pagination: true, video: true, live: true, shortsClassification: false },
     isConfigured() {
       return Boolean(readApiKey());
     },
@@ -160,6 +161,7 @@ function createYouTubeDiscoveryAdapter({
 function createInternetArchiveDiscoveryAdapter({ fetchImpl = globalThis.fetch, timeoutMs = 7_000 } = {}) {
   return {
     providerId: "internet_archive",
+    capabilities: { search: true, pagination: true, video: true, live: false, shortsClassification: false },
     isConfigured() { return typeof fetchImpl === "function"; },
     async search(input) {
       const request = normalizeSearchRequest(input);
@@ -257,6 +259,7 @@ function createPeerTubeDiscoveryAdapter({ fetchImpl = globalThis.fetch, timeoutM
 
   return {
     providerId: "peertube",
+    capabilities: { search: true, pagination: true, video: true, live: false, shortsClassification: false },
     isConfigured() { return typeof fetchImpl === "function"; },
     async search(input) {
       const request = normalizeSearchRequest(input);
@@ -410,6 +413,7 @@ function createWikimediaCommonsDiscoveryAdapter({ fetchImpl = globalThis.fetch, 
 
   return {
     providerId: "wikimedia_commons",
+    capabilities: { search: true, pagination: true, video: true, live: false, shortsClassification: false },
     isConfigured() { return typeof fetchImpl === "function"; },
     async search(input) {
       const request = normalizeSearchRequest(input);
@@ -767,7 +771,57 @@ function createGlobalDiscoveryService({
   userDailyLimit = USER_DAILY_SEARCH_LIMIT,
   userMinuteLimit = USER_MINUTE_SEARCH_LIMIT
 } = {}) {
-  const registry = new Map(adapters.map(adapter => [adapter.providerId, adapter]));
+  const registry = new Map();
+  const health = new Map();
+  for (const adapter of adapters) {
+    if (!adapter || typeof adapter.providerId !== "string" ||
+        !/^[a-z0-9_]{2,32}$/.test(adapter.providerId) ||
+        typeof adapter.search !== "function" || registry.has(adapter.providerId)) {
+      throw new TypeError("Discovery adapters require unique provider IDs and a search function.");
+    }
+    registry.set(adapter.providerId, adapter);
+    health.set(adapter.providerId, {
+      consecutiveFailures: 0, successCount: 0, failureCount: 0,
+      lastSuccessAt: null, lastFailureAt: null, lastErrorCode: null
+    });
+  }
+
+  function sourceStatus(adapter) {
+    const state = health.get(adapter.providerId);
+    let configured = false;
+    try {
+      configured = typeof adapter.isConfigured !== "function" || Boolean(adapter.isConfigured());
+    } catch (_) {}
+    return {
+      providerId: adapter.providerId,
+      configured,
+      status: !configured ? "unconfigured" :
+        state.consecutiveFailures >= 2 ? "degraded" : "available",
+      capabilities: { ...(adapter.capabilities || { search: true, pagination: false, video: true }) },
+      successCount: state.successCount,
+      failureCount: state.failureCount,
+      consecutiveFailures: state.consecutiveFailures,
+      lastSuccessAt: state.lastSuccessAt,
+      lastFailureAt: state.lastFailureAt,
+      lastErrorCode: state.lastErrorCode
+    };
+  }
+
+  function recordSourceOutcome(providerId, error = null) {
+    const state = health.get(providerId);
+    if (!state) return;
+    if (error) {
+      state.failureCount += 1;
+      state.consecutiveFailures += 1;
+      state.lastFailureAt = new Date(clock()).toISOString();
+      state.lastErrorCode = error.code || "provider_search_failed";
+      return;
+    }
+    state.successCount += 1;
+    state.consecutiveFailures = 0;
+    state.lastSuccessAt = new Date(clock()).toISOString();
+    state.lastErrorCode = null;
+  }
 
   async function consumeQuota(uid) {
     if (!db) return;
@@ -800,12 +854,13 @@ function createGlobalDiscoveryService({
   }
 
   return {
+    getSources() {
+      return Array.from(registry.values()).map(sourceStatus);
+    },
     async search({ uid, query, cursor = null, limit = 20, regionCode, language }) {
       const request = normalizeSearchRequest({ query, cursor, limit, regionCode, language });
       const cursors = decodeProviderCursor(request.cursor, request);
-      const active = Array.from(registry.values()).filter(adapter =>
-        typeof adapter.isConfigured !== "function" || adapter.isConfigured()
-      );
+      const active = Array.from(registry.values()).filter(adapter => sourceStatus(adapter).configured);
       if (!active.length) throw discoveryError("discovery_unavailable", "No supported video discovery provider is currently configured.", 503);
       let available = active;
       if (active.some(adapter => adapter.providerId === "youtube")) {
@@ -830,8 +885,10 @@ function createGlobalDiscoveryService({
           const result = await adapter.search({
             ...request, cursor: cursors[adapter.providerId] || null, limit: perProviderLimit
           });
+          recordSourceOutcome(adapter.providerId);
           return { providerId: adapter.providerId, result };
         } catch (error) {
+          recordSourceOutcome(adapter.providerId, error);
           return { providerId: adapter.providerId, error };
         }
       }));
@@ -857,7 +914,8 @@ function createGlobalDiscoveryService({
         nextCursor: Object.keys(nextCursors).length ? encodeProviderCursor(nextCursors, request) : null,
         providerErrors: outcomes.filter(item => item.error).map(item => ({
           providerId: item.providerId, code: item.error.code || "provider_search_failed"
-        }))
+        })),
+        sources: Array.from(registry.values()).map(sourceStatus)
       };
     }
   };
