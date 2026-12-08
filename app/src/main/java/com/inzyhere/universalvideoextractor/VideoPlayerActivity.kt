@@ -384,6 +384,8 @@ private fun PlayerScreen(
     }
     var nextNavigationStarted by remember(url) { mutableStateOf(false) }
     var musicHistory by remember(url) { mutableStateOf(initialMusicHistory) }
+    var musicShuffleEnabled by remember(url) { mutableStateOf(false) }
+    var musicRepeatMode by remember(url) { mutableStateOf(0) } // 0=off, 1=one, 2=all
     val accountToken by YouTubeAccountSession.accessToken.collectAsState()
     val accountProfileRevision by YouTubeAccountSession.profileRevision.collectAsState()
     val mobsterCreatorFollows by MobsterCloudInteractions.creatorFollowsFlow.collectAsState()
@@ -452,9 +454,20 @@ private fun PlayerScreen(
     )
 
     fun playNextMusicTrack() {
-        val next = recommendationItems.firstOrNull() ?: return
+        if (recommendationItems.isEmpty()) {
+            if (musicRepeatMode == 2 && musicHistory.isNotEmpty()) {
+                val restart = musicHistory.first()
+                musicHistory = emptyList()
+                launchQueuedVideo(restart, emptyList())
+            }
+            return
+        }
+        val nextIndex = if (musicShuffleEnabled && recommendationItems.size > 1) {
+            recommendationItems.indices.random()
+        } else 0
+        val next = recommendationItems[nextIndex]
         musicHistory = (musicHistory + currentMusicQueueItem()).takeLast(20)
-        launchQueuedVideo(next, recommendationItems.drop(1))
+        launchQueuedVideo(next, recommendationItems.filterIndexed { index, _ -> index != nextIndex })
     }
 
     fun playPreviousMusicTrack() {
@@ -464,13 +477,21 @@ private fun PlayerScreen(
     }
 
     fun advanceQueue() {
-        if (recommendationSurface == "music" || autoplayNext) {
-            recommendationItems.firstOrNull()?.let {
-                if (recommendationSurface == "music") {
-                    musicHistory = (musicHistory + currentMusicQueueItem()).takeLast(20)
+        if (recommendationSurface == "music") {
+            when (musicRepeatMode) {
+                1 -> {
+                    player.seekTo(0L)
+                    player.play()
+                    return
                 }
-                launchQueuedVideo(it, recommendationItems.drop(1))
+                else -> {
+                    playNextMusicTrack()
+                    return
+                }
             }
+        }
+        if (autoplayNext) recommendationItems.firstOrNull()?.let {
+            launchQueuedVideo(it, recommendationItems.drop(1))
         }
     }
 
@@ -2089,6 +2110,10 @@ internal fun ResolvedMediaPlayer(
                     },
                     onPrevious = { playPreviousMusicTrack() },
                     onNext = { playNextMusicTrack() },
+                    shuffleEnabled = musicShuffleEnabled,
+                    repeatMode = musicRepeatMode,
+                    onShuffleToggle = { musicShuffleEnabled = !musicShuffleEnabled },
+                    onRepeatCycle = { musicRepeatMode = (musicRepeatMode + 1) % 3 },
                     onSeek = { target ->
                         player.seekTo(target)
                         currentPosition = target
