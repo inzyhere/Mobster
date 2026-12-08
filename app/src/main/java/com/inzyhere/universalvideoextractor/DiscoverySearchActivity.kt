@@ -137,6 +137,7 @@ private suspend fun searchMobsterDirectory(query: String, page: Int): MobsterDir
         val requestUrl = URL("$baseUrl/v1/search?q=${Uri.encode(query)}&page=$page&limit=10&kind=web")
         val connection = (requestUrl.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
+            instanceFollowRedirects = false
             connectTimeout = 8_000
             readTimeout = 12_000
             setRequestProperty("Accept", "application/json")

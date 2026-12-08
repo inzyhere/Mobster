@@ -1,13 +1,15 @@
 # Mobster Search API contract
 
 **Version:** v1 prototype  
-**Status:** Local-node API only; not approved for public production exposure.
+**Status:** Local-node API only; not approved for public production exposure. Android has a native client scaffold for this contract, but no endpoint is configured.
 
 ## Transport
 
 The prototype serves HTTP on loopback only. Binding to a non-loopback address is rejected until authentication, TLS termination, rate limiting, abuse controls and operational monitoring exist.
 
 Default address: 127.0.0.1:8787
+
+The Android client expects the base URL through the Gradle project property `MOBSTER_SEARCH_API_BASE_URL` and calls the versioned `/v1/search` route over HTTPS. Do not point a production app at loopback: `127.0.0.1` on Android refers to the phone itself. Do not put provider credentials or private node credentials in the app.
 
 ## Health
 

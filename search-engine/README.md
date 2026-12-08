@@ -2,7 +2,7 @@
 
 This directory is an isolated, standalone search-engine project for Mobster.
 
-**Status: local Rust crawler/index/API prototype with continuous CLI worker and rebuild support. Not production-ready or Mobster-integrated.**
+**Status: local Rust crawler/index/API prototype with continuous CLI worker and rebuild support. The Android Web tab now has a native Mobster Directory client scaffold, but no reachable HTTPS search endpoint is configured. Not production-ready.**
 
 ## Non-negotiable constraints
 
@@ -11,7 +11,8 @@ This directory is an isolated, standalone search-engine project for Mobster.
 - No search workload, index storage, or crawler work on Mobster users' phones.
 - No dependency from video playback, downloads, authentication, or the existing Mobster backend on search availability.
 - One stable search API contract. Multiple independently operated nodes may implement that same contract.
-- Performance and coverage must be measured before the Android app integrates the engine.
+- Performance and coverage must be measured before a live endpoint is connected to the Android client.
+- The Android client reads `MOBSTER_SEARCH_API_BASE_URL` from a Gradle project property. Leave it unset until a secure, reachable, authenticated/rate-limited service exists; the current loopback-only node cannot serve Android devices.
 
 ## Current direction
 
