@@ -2864,6 +2864,7 @@ class PeerTubeGlobalSearchTests(unittest.TestCase):
                 "licence": {"label": "Attribution"},
                 "language": {"id": "en"},
                 "category": {"label": "Science & Technology"},
+                "privacy": {"id": 1, "label": "Public"},
             }]
         }
 
@@ -2895,6 +2896,24 @@ class PeerTubeGlobalSearchTests(unittest.TestCase):
                          "https://video.example.org/lazy-static/thumbnails/sample.jpg")
         self.assertIn("nsfw=false", captured[0][0])
         self.assertLessEqual(captured[0][1], 3.0)
+
+    def test_sepia_search_rejects_results_without_explicit_public_privacy(self):
+        payload = {"data": [{
+            "uuid": "12345678-1234-1234-1234-123456789abc",
+            "url": "https://video.example.org/videos/watch/12345678-1234-1234-1234-123456789abc",
+            "name": "Visibility unknown",
+        }]}
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def read(self, _limit):
+                return json.dumps(payload).encode("utf-8")
+
+        with patch.object(feed_bridge, "urlopen", return_value=FakeResponse()):
+            self.assertEqual(feed_bridge._fetch_sepia_search_videos("test", 8, 0), [])
 
     def test_sepia_search_rejects_non_https_video_urls(self):
         payload = {"data": [{"uuid": "bad", "url": "http://video.example.org/videos/watch/bad"}]}
