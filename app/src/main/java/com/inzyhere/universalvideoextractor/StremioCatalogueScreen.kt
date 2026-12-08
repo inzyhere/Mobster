@@ -59,6 +59,17 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
+private data class UnifiedCatalogueSourceItem(
+    val title: String,
+    val creator: String,
+    val source: String,
+    val licence: String,
+    val playUrl: String,
+    val thumbnailUrl: String,
+    val sourceUrl: String = "",
+    val licenceUrl: String = ""
+)
+
 @Composable
 internal fun StremioCatalogueScreen(
     onBack: () -> Unit,
@@ -93,6 +104,9 @@ internal fun StremioCatalogueScreen(
     var commonsItems by remember { mutableStateOf(emptyList<WikimediaCommonsMovieDiscovery.Item>()) }
     var commonsLoading by remember { mutableStateOf(false) }
     var commonsError by remember { mutableStateOf<String?>(null) }
+    var unifiedItems by remember { mutableStateOf(emptyList<UnifiedCatalogueSourceItem>()) }
+    var unifiedLoading by remember { mutableStateOf(false) }
+    var unifiedError by remember { mutableStateOf<String?>(null) }
 
     BackHandler(enabled = selectedItem != null) {
         selectedItem = null
@@ -162,6 +176,9 @@ internal fun StremioCatalogueScreen(
         commonsItems = emptyList()
         commonsError = null
         commonsLoading = false
+        unifiedItems = emptyList()
+        unifiedError = null
+        unifiedLoading = false
         archiveDownload = null
         val item = selectedItem ?: return@LaunchedEffect
         loadingMetadata = true
@@ -370,145 +387,102 @@ internal fun StremioCatalogueScreen(
                             details.description?.takeIf { it.isNotBlank() }?.let {
                                 Text(it, style = MaterialTheme.typography.bodyMedium)
                             }
-                            if (details.type == "movie") {
-                                Button(
-                                    onClick = {
-                                        scope.launch {
-                                            archiveLoading = true
-                                            archiveError = null
-                                            archiveItems = emptyList()
-                                            catalogueResult {
-                                                InternetArchiveMovieDiscovery.search(details.name)
-                                            }.onSuccess { archiveItems = it }
-                                                .onFailure {
-                                                    android.util.Log.w("MobsterCatalogue", "Open archive search failed", it)
-                                                    archiveError = "Couldn't search the public archive. Try again."
-                                                }
-                                            archiveLoading = false
-                                        }
-                                    },
-                                    enabled = !archiveLoading,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(if (archiveLoading) "Searching public archive…" else "Find openly licensed archive copies")
-                                }
-                                Text(
-                                    "Only results with an explicit Creative Commons or public-domain rights marker are shown.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                if (archiveError != null) {
-                                    Text(archiveError.orEmpty(), color = MaterialTheme.colorScheme.error)
-                                    TextButton(onClick = {
-                                        scope.launch {
-                                            archiveLoading = true
-                                            archiveError = null
+                            Text(
+                                "Search across public video sources",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                "Mobster checks Internet Archive, PeerTube and Wikimedia Commons together. Source and licence details stay visible.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Button(
+                                onClick = {
+                                    scope.launch {
+                                        unifiedLoading = true
+                                        unifiedError = null
+                                        unifiedItems = emptyList()
+                                        val found = mutableListOf<UnifiedCatalogueSourceItem>()
+                                        var failures = 0
+                                        if (details.type == "movie") {
                                             catalogueResult { InternetArchiveMovieDiscovery.search(details.name) }
-                                                .onSuccess { archiveItems = it }
-                                                .onFailure { archiveError = "Couldn't search the public archive. Try again." }
-                                            archiveLoading = false
+                                                .onSuccess { rows ->
+                                                    found += rows.map { row ->
+                                                        UnifiedCatalogueSourceItem(
+                                                            title = row.title,
+                                                            creator = row.creator,
+                                                            source = "Internet Archive",
+                                                            licence = "Open licence",
+                                                            playUrl = row.pageUrl,
+                                                            thumbnailUrl = row.thumbnailUrl
+                                                        )
+                                                    }
+                                                }.onFailure { failures++ }
                                         }
-                                    }) { Text("Try again") }
-                                }
-                                archiveItems.forEach { archiveItem ->
-                                    Row(
-                                        Modifier.fillMaxWidth().clickable {
-                                            onPlayArchive(
-                                                archiveItem.pageUrl,
-                                                archiveItem.title,
-                                                archiveItem.thumbnailUrl
-                                            )
-                                        }.padding(vertical = MobsterSpacing.xs),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        CatalogueArtwork(
-                                            imageUrl = archiveItem.thumbnailUrl,
-                                            title = archiveItem.title,
-                                            modifier = Modifier.size(width = 72.dp, height = 96.dp)
-                                        )
-                                        Spacer(Modifier.width(MobsterSpacing.sm))
-                                        Column(
-                                            Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            Text(archiveItem.title, fontWeight = FontWeight.Medium)
-                                            Text(
-                                                listOf(archiveItem.creator, archiveItem.year)
-                                                    .filter { it.isNotBlank() }.joinToString(" · "),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            Text(
-                                                "Open licence · Internet Archive",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
-                                        }
-                                        Column(horizontalAlignment = Alignment.End) {
-                                            TextButton(onClick = {
-                                                onPlayArchive(
-                                                    archiveItem.pageUrl,
-                                                    archiveItem.title,
-                                                    archiveItem.thumbnailUrl
+                                        catalogueResult {
+                                            PeerTubeMovieDiscovery.search(context = context, query = details.name)
+                                        }.onSuccess { rows ->
+                                            found += rows.map { row ->
+                                                UnifiedCatalogueSourceItem(
+                                                    title = row.title,
+                                                    creator = row.channel,
+                                                    source = "PeerTube",
+                                                    licence = row.licence.ifBlank { "Licence not specified" },
+                                                    playUrl = row.url,
+                                                    thumbnailUrl = row.thumbnailUrl
                                                 )
-                                            }) { Text("Play") }
-                                            TextButton(onClick = { archiveDownload = Triple(archiveItem.pageUrl, archiveItem.title, archiveItem.thumbnailUrl) }) {
-                                                Text("Download")
                                             }
+                                        }.onFailure { failures++ }
+                                        catalogueResult {
+                                            WikimediaCommonsMovieDiscovery.search(context = context, query = details.name)
+                                        }.onSuccess { rows ->
+                                            found += rows.map { row ->
+                                                UnifiedCatalogueSourceItem(
+                                                    title = row.title,
+                                                    creator = row.creator,
+                                                    source = "Wikimedia Commons",
+                                                    licence = row.licence,
+                                                    playUrl = row.mediaUrl,
+                                                    thumbnailUrl = row.thumbnailUrl,
+                                                    sourceUrl = row.sourceUrl,
+                                                    licenceUrl = row.licenceUrl
+                                                )
+                                            }
+                                        }.onFailure { failures++ }
+                                        unifiedItems = found.distinctBy { it.playUrl }
+                                        if (found.isEmpty() && failures > 0) {
+                                            unifiedError = "Public sources couldn't be reached. Try again."
                                         }
-                                    }
-                                }
-                                if (!archiveLoading && archiveItems.isEmpty() && archiveError == null) {
-                                    Text(
-                                        "Search the archive to see matching openly licensed films.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            Button(
-                                onClick = {
-                                    scope.launch {
-                                        peerTubeLoading = true
-                                        peerTubeError = null
-                                        peerTubeItems = emptyList()
-                                        catalogueResult {
-                                            PeerTubeMovieDiscovery.search(context = context, query = details.name)
-                                        }.onSuccess { peerTubeItems = it }
-                                            .onFailure {
-                                                android.util.Log.w("MobsterCatalogue", "PeerTube search failed", it)
-                                                peerTubeError = "Couldn't search PeerTube. Try again."
-                                            }
-                                        peerTubeLoading = false
+                                        unifiedLoading = false
                                     }
                                 },
-                                enabled = !peerTubeLoading,
+                                enabled = !unifiedLoading,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text(if (peerTubeLoading) "Searching PeerTube…" else "Find videos on PeerTube")
+                                Text(if (unifiedLoading) "Searching all sources…" else "Search all public sources")
                             }
-                            if (peerTubeError != null) {
-                                Text(peerTubeError.orEmpty(), color = MaterialTheme.colorScheme.error)
+                            if (unifiedLoading) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(vertical = MobsterSpacing.sm),
+                                    horizontalArrangement = Arrangement.Center
+                                ) { CircularProgressIndicator() }
+                            }
+                            unifiedError?.let { message ->
+                                Text(message, color = MaterialTheme.colorScheme.error)
                                 TextButton(onClick = {
-                                    scope.launch {
-                                        peerTubeLoading = true
-                                        peerTubeError = null
-                                        catalogueResult {
-                                            PeerTubeMovieDiscovery.search(context = context, query = details.name)
-                                        }.onSuccess { peerTubeItems = it }
-                                            .onFailure { peerTubeError = "Couldn't search PeerTube. Try again." }
-                                        peerTubeLoading = false
-                                    }
-                                }) { Text("Try again") }
+                                    unifiedError = null
+                                    unifiedItems = emptyList()
+                                }) { Text("Dismiss") }
                             }
-                            peerTubeItems.forEach { peerItem ->
+                            unifiedItems.forEach { item ->
                                 Row(
                                     Modifier.fillMaxWidth().padding(vertical = MobsterSpacing.xs),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     CatalogueArtwork(
-                                        imageUrl = peerItem.thumbnailUrl,
-                                        title = peerItem.title,
+                                        imageUrl = item.thumbnailUrl,
+                                        title = item.title,
                                         modifier = Modifier.size(width = 88.dp, height = 64.dp)
                                     )
                                     Spacer(Modifier.width(MobsterSpacing.sm))
@@ -516,125 +490,42 @@ internal fun StremioCatalogueScreen(
                                         Modifier.weight(1f),
                                         verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
-                                        Text(peerItem.title, fontWeight = FontWeight.Medium)
+                                        Text(item.title, fontWeight = FontWeight.Medium, maxLines = 2)
                                         Text(
-                                            listOf(peerItem.channel, peerItem.licence.takeIf { it.isNotBlank() })
-                                                .filterNotNull().filter { it.isNotBlank() }.joinToString(" · ")
-                                                .ifBlank { "PeerTube · Licence not specified" },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 2
-                                        )
-                                        Text(
-                                            "Independent PeerTube instance",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                    Column(horizontalAlignment = Alignment.End) {
-                                        TextButton(onClick = {
-                                            onPlayArchive(peerItem.url, peerItem.title, peerItem.thumbnailUrl)
-                                        }) { Text("Play") }
-                                        TextButton(onClick = {
-                                            archiveDownload = Triple(peerItem.url, peerItem.title, peerItem.thumbnailUrl)
-                                        }) { Text("Download") }
-                                    }
-                                }
-                            }
-                            if (!peerTubeLoading && peerTubeItems.isEmpty() && peerTubeError == null) {
-                                Text(
-                                    "Search the federated PeerTube network for independently hosted videos.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Button(
-                                onClick = {
-                                    scope.launch {
-                                        commonsLoading = true
-                                        commonsError = null
-                                        commonsItems = emptyList()
-                                        catalogueResult {
-                                            WikimediaCommonsMovieDiscovery.search(context = context, query = details.name)
-                                        }.onSuccess { commonsItems = it }
-                                            .onFailure {
-                                                android.util.Log.w("MobsterCatalogue", "Wikimedia Commons search failed", it)
-                                                commonsError = "Couldn't search Wikimedia Commons. Try again."
-                                            }
-                                        commonsLoading = false
-                                    }
-                                },
-                                enabled = !commonsLoading,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(if (commonsLoading) "Searching Wikimedia Commons…" else "Find openly licensed videos on Wikimedia Commons")
-                            }
-                            if (commonsError != null) {
-                                Text(commonsError.orEmpty(), color = MaterialTheme.colorScheme.error)
-                                TextButton(onClick = {
-                                    scope.launch {
-                                        commonsLoading = true
-                                        commonsError = null
-                                        catalogueResult {
-                                            WikimediaCommonsMovieDiscovery.search(context = context, query = details.name)
-                                        }.onSuccess { commonsItems = it }
-                                            .onFailure { commonsError = "Couldn't search Wikimedia Commons. Try again." }
-                                        commonsLoading = false
-                                    }
-                                }) { Text("Try again") }
-                            }
-                            commonsItems.forEach { commonsItem ->
-                                Row(
-                                    Modifier.fillMaxWidth().padding(vertical = MobsterSpacing.xs),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    CatalogueArtwork(
-                                        imageUrl = commonsItem.thumbnailUrl,
-                                        title = commonsItem.title,
-                                        modifier = Modifier.size(width = 88.dp, height = 64.dp)
-                                    )
-                                    Spacer(Modifier.width(MobsterSpacing.sm))
-                                    Column(
-                                        Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        Text(commonsItem.title, fontWeight = FontWeight.Medium)
-                                        Text(
-                                            listOf(commonsItem.creator, commonsItem.licence)
+                                            listOf(item.creator, item.source, item.licence)
                                                 .filter { it.isNotBlank() }.joinToString(" · "),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 2
+                                            maxLines = 3
                                         )
-                                        Text(
-                                            "Wikimedia Commons · Open licence",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
-                                            TextButton(onClick = { uriHandler.openUri(commonsItem.sourceUrl) }) {
-                                                Text("Source")
-                                            }
-                                            if (commonsItem.licenceUrl.isNotBlank()) {
-                                                TextButton(onClick = { uriHandler.openUri(commonsItem.licenceUrl) }) {
-                                                    Text("Licence")
+                                        if (item.sourceUrl.isNotBlank() || item.licenceUrl.isNotBlank()) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
+                                                if (item.sourceUrl.isNotBlank()) {
+                                                    TextButton(onClick = { uriHandler.openUri(item.sourceUrl) }) {
+                                                        Text("Source")
+                                                    }
+                                                }
+                                                if (item.licenceUrl.isNotBlank()) {
+                                                    TextButton(onClick = { uriHandler.openUri(item.licenceUrl) }) {
+                                                        Text("Licence")
+                                                    }
                                                 }
                                             }
                                         }
                                     }
                                     Column(horizontalAlignment = Alignment.End) {
                                         TextButton(onClick = {
-                                            onPlayArchive(commonsItem.mediaUrl, commonsItem.title, commonsItem.thumbnailUrl)
+                                            onPlayArchive(item.playUrl, item.title, item.thumbnailUrl)
                                         }) { Text("Play") }
                                         TextButton(onClick = {
-                                            archiveDownload = Triple(commonsItem.mediaUrl, commonsItem.title, commonsItem.thumbnailUrl)
+                                            archiveDownload = Triple(item.playUrl, item.title, item.thumbnailUrl)
                                         }) { Text("Download") }
                                     }
                                 }
                             }
-                            if (!commonsLoading && commonsItems.isEmpty() && commonsError == null) {
+                            if (!unifiedLoading && unifiedItems.isEmpty() && unifiedError == null) {
                                 Text(
-                                    "Search Commons for freely licensed video files.",
+                                    "Search to find matching videos across the available public sources.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
