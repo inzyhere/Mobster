@@ -785,9 +785,7 @@ function scoreIndexedCandidate(item, tokens, query) {
   const titleMatches = tokens.filter(token => title.includes(token)).length;
   const exactTitle = title.trim() === query.toLowerCase().trim() ? 100 : 0;
   const phrase = title.includes(query.toLowerCase().trim()) ? 35 : 0;
-  const recency = item.updatedAt && typeof item.updatedAt.toMillis === "function"
-    ? Math.min(10, item.updatedAt.toMillis() / 1e15) : 0;
-  return exactTitle + phrase + titleMatches * 8 + matched.length * 3 + recency;
+  return exactTitle + phrase + titleMatches * 8 + matched.length * 3;
 }
 
 async function retrieveCanonicalCandidates(db, query, limit = 20) {
@@ -811,10 +809,21 @@ async function retrieveCanonicalCandidates(db, query, limit = 20) {
       try {
         const sourceSnapshot = await db.collection("globalDiscoveryContent").doc(item.id)
           .collection("sources").limit(8).get();
-        sourceRecords = (sourceSnapshot.docs || []).map(sourceDoc => sourceDoc.data()).filter(Boolean);
+        sourceRecords = (sourceSnapshot.docs || []).map(sourceDoc => {
+          const source = sourceDoc.data() || {};
+          return {
+            providerId: /^[a-z0-9_]{2,32}$/.test(source.providerId || "") ? source.providerId : null,
+            providerContentId: safeIndexText(source.providerContentId, 320) || null,
+            sourceUrl: canonicalDiscoveryUrl(source.sourceUrl),
+            license: safeIndexText(source.license, 120) || null,
+            licenseUrl: safeIndexText(source.licenseUrl, 2_048) || null
+          };
+        }).filter(source => source.providerId);
       } catch (_) {}
-      const sourceProviders = [...new Set(sourceRecords.map(source => source.providerId)
-        .filter(providerId => typeof providerId === "string"))];
+      const sourceProviders = [...new Set([
+        ...(Array.isArray(item.sourceProviders) ? item.sourceProviders : []),
+        ...sourceRecords.map(source => source.providerId)
+      ].filter(providerId => typeof providerId === "string" && /^[a-z0-9_]{2,32}$/.test(providerId)))];
       return {
         contentId: "index:" + item.id,
         canonicalUrl: canonicalDiscoveryUrl(item.canonicalUrl),
