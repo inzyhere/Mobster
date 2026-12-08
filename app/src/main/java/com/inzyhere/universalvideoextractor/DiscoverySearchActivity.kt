@@ -772,23 +772,26 @@ private fun DiscoverySearchScreen(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (selectedTab == "Web") {
-                val webSearchUrl = "https://www.google.com/search?q=${Uri.encode(query)}"
-                key(webSearchUrl) {
-                    androidx.compose.ui.viewinterop.AndroidView(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        factory = { viewContext ->
-                            android.webkit.WebView(viewContext).apply {
-                                settings.javaScriptEnabled = true
-                                settings.domStorageEnabled = true
-                                settings.loadsImagesAutomatically = true
-                                webViewClient = android.webkit.WebViewClient()
-                                webChromeClient = android.webkit.WebChromeClient()
-                                loadUrl(webSearchUrl)
-                            }
-                        },
-                        update = { webView ->
-                            if (webView.url != webSearchUrl) webView.loadUrl(webSearchUrl)
-                        }
+                Column(
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        Icons.Outlined.Search,
+                        contentDescription = null,
+                        modifier = Modifier.size(36.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        "Mobster Search index is not connected",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        "Google results have been removed. Web listings will appear here when a Mobster search node is available.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             } else if (selectedTab == "Shorts") {
