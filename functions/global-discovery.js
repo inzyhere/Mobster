@@ -847,10 +847,12 @@ function mergeIndexedAndProviderResults(providerItems, indexedItems, limit) {
   const merged = new Map();
   for (const item of [...providerItems, ...indexedItems]) {
     const canonicalUrl = canonicalDiscoveryUrl(item?.canonicalUrl);
-    if (!canonicalUrl) continue;
-    const existing = merged.get(canonicalUrl);
+    const key = canonicalUrl || (item?.contentId
+      ? "provider:" + (item.providerId || "unknown") + ":" + item.contentId : null);
+    if (!key) continue;
+    const existing = merged.get(key);
     if (!existing) {
-      merged.set(canonicalUrl, { ...item, canonicalUrl });
+      merged.set(key, { ...item, ...(canonicalUrl ? { canonicalUrl } : {}) });
       continue;
     }
     const sourceRecords = Array.isArray(item.sourceRecords) ? item.sourceRecords : [];
@@ -1062,8 +1064,8 @@ function createGlobalDiscoveryService({
           available = active.filter(adapter => adapter.providerId !== "youtube");
         }
       }
-      if (!available.length) {
-        throw discoveryError("discovery_quota_exhausted", "Today's YouTube search quota is exhausted and no other public catalogue is available.", 429);
+      if (!available.length && !indexedItems.length) {
+        throw discoveryError("discovery_quota_exhausted", "Today's YouTube search quota is exhausted and no other public catalogue or indexed result is available.", 429);
       }
       const perProviderLimit = Math.max(1, Math.ceil(request.limit / available.length));
       const outcomes = await Promise.all(available.map(async adapter => {
