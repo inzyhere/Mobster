@@ -2897,6 +2897,36 @@ class PeerTubeGlobalSearchTests(unittest.TestCase):
         self.assertIn("nsfw=false", captured[0][0])
         self.assertLessEqual(captured[0][1], 3.0)
 
+    def test_sepia_search_requires_reusable_explicit_creative_commons_licence(self):
+        base = {
+            "uuid": "12345678-1234-1234-1234-123456789abc",
+            "url": "https://video.example.org/videos/watch/12345678-1234-1234-1234-123456789abc",
+            "privacy": {"id": 1, "label": "Public"},
+        }
+        class FakeResponse:
+            def __init__(self, payload):
+                self.payload = json.dumps(payload).encode("utf-8")
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+            def read(self, _limit):
+                return self.payload
+
+        for licence in ({}, {"label": "Attribution - Non Commercial"},
+                        {"label": "Unknown"}):
+            row = dict(base, licence=licence)
+            with patch.object(feed_bridge, "urlopen",
+                              return_value=FakeResponse({"data": [row]})):
+                self.assertEqual(feed_bridge._fetch_sepia_search_videos("test", 8, 0), [])
+
+        row = dict(base, licence={"label": "Attribution - Share Alike"})
+        with patch.object(feed_bridge, "urlopen",
+                          return_value=FakeResponse({"data": [row]})):
+            rows = feed_bridge._fetch_sepia_search_videos("test", 8, 0)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["license"], "Attribution - Share Alike")
+
     def test_sepia_search_rejects_results_without_explicit_public_privacy(self):
         payload = {"data": [{
             "uuid": "12345678-1234-1234-1234-123456789abc",
