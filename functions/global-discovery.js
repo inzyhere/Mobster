@@ -759,6 +759,8 @@ function createGlobalDiscoveryService({
 module.exports = {
   createYouTubeDiscoveryAdapter,
   createInternetArchiveDiscoveryAdapter,
+  createPeerTubeDiscoveryAdapter,
+  createWikimediaCommonsDiscoveryAdapter,
   createGlobalDiscoveryService,
   normalizeSearchRequest,
   youtubeQuotaDayKey
