@@ -55,7 +55,9 @@ A valid signature proves control of a key, not honesty, safety, index quality or
 - Query fan-out is opt-in at the node/operator level.
 - Never forward account identifiers, cookies, device IDs, precise location or browser history.
 - Send only query and required pagination/filter fields.
-- Apply concurrency limits, rate limits, request budgets and circuit breakers.
+- Inbound peer challenge requests are limited to 10 per minute per signed requester identity; signed peer-search requests are limited to 20 per minute per requester identity. The in-memory limiter tracks at most 4,096 identities and fails closed when full. These identity-based limits are not a substitute for IP/network-level controls before public binding.
+- Peer challenge concurrency is capped at eight and peer-search concurrency at four. Failed outbound peers transition from trusted to unavailable, which acts as a fail-closed circuit breaker: they are skipped until a fresh advertisement is imported and an operator explicitly approves them again.
+- Federation currently applies only to page zero of general/web search; video-only requests and later pages remain local to avoid mixing incompatible result sets.
 - Federation v1 is search-only. Do not accept peer crawl commands, shard transfer or remote crawl control.
 - Never execute remote code or install plugins due to peer discovery.
 - Render result text safely; peer responses are untrusted data, not trusted HTML.
@@ -70,7 +72,7 @@ No production seed directory, verified public peer endpoint or contributor node 
 
 ## Implementation status and remaining order
 1. Implemented in source: Ed25519 node identity persistence, signed advertisements, local candidate/trusted/unavailable/revoked registry, signed challenge-response, bounded signed search messages, challenge-before-query transport, trusted-peer fan-out and RRF fusion.
-2. Still required: executable trust-management interface for operators, per-peer rate limits and circuit breakers, end-to-end multi-node tests for DNS rebinding/redirects/timeouts/partial outages, and independent compilation/test verification.
+2. Implemented in source: local CLI trust controls (`peer-import`, `peer-list`, `peer-approve`, `peer-revoke`), identity-based inbound request limits, and fail-closed unavailable-peer circuit breaking. Still required: IP/network-level limits, end-to-end multi-node tests for DNS rebinding/redirects/timeouts/partial outages, and independent compilation/test verification.
 3. Still required before public binding: operational TLS deployment, abuse controls, rate budgets, observability, operator opt-in and review of the complete public attack surface.
 4. Optional later work: independent signed-advertisement directory service and client. No central directory is required for manually exchanged advertisements.
 

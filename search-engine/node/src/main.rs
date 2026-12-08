@@ -1504,6 +1504,9 @@ async fn search(
         return Err((StatusCode::BAD_REQUEST, "kind must be either 'video' or 'web'".into()));
     }
     let kind = kind.map(str::to_owned);
+    // Federation v1 currently merges only the first page of general/web search.
+    // Do not mix video-only requests or later local pages with peer page zero.
+    let federation_enabled = page == 0 && kind.as_deref() != Some("video");
     let result = tokio::task::spawn_blocking(move || {
         search_sync(worker_state, query, page, limit, kind, permit)
     }).await
@@ -1519,7 +1522,7 @@ async fn search(
             Err(error) => { warn!(%error, "could not load trusted peer registry; serving local search only"); Vec::new() }
         }
     };
-    if !trusted_peers.is_empty() {
+    if federation_enabled && !trusted_peers.is_empty() {
         let registry = match federation::PeerRegistry::new(trusted_peers.clone()) {
             Ok(registry) => registry,
             Err(error) => { warn!(%error, "trusted peer registry failed validation; serving local search only"); return Ok(Json(local)); }
