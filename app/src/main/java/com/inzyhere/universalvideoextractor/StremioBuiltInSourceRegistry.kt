@@ -42,9 +42,15 @@ internal class StremioCatalogueDiscovery {
 
     suspend fun availableCatalogues(): List<StremioAddonManifest.Catalog> =
         StremioBuiltInSourceRegistry.catalogueSources.flatMap { source ->
+            val supportedTypes = when (source.sourceKey) {
+                "cinemeta" -> setOf("movie", "series")
+                "kitsu-anime" -> setOf("anime")
+                else -> emptySet()
+            }
             runCatching { StremioCatalogRepository(source).manifest().catalogs }
                 .getOrDefault(emptyList())
-        }.filter { it.type in setOf("movie", "series", "anime") && it.id.isNotBlank() }
+                .filter { it.type in supportedTypes && it.id.isNotBlank() }
+        }
 
     suspend fun browse(
         type: String,

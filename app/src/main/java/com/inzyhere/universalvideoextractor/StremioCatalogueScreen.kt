@@ -127,12 +127,13 @@ internal fun StremioCatalogueScreen(
         loadingCatalogues = false
     }
 
-    LaunchedEffect(contentType, catalogues) {
+    LaunchedEffect(contentType, catalogues, searchQuery) {
         val matching = catalogues.filter { it.type == contentType }
-        val next = if (contentType == "anime") {
-            matching.firstOrNull { "search" !in it.extra } ?: matching.firstOrNull()
-        } else {
+        val preferSearch = contentType != "anime" || searchQuery.isNotBlank()
+        val next = if (preferSearch) {
             matching.firstOrNull { "search" in it.extra } ?: matching.firstOrNull()
+        } else {
+            matching.firstOrNull { "search" !in it.extra } ?: matching.firstOrNull()
         }
         if (selectedCatalog?.type != contentType ||
             selectedCatalog?.id != next?.id
@@ -235,17 +236,17 @@ internal fun StremioCatalogueScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
                 FilterChip(
                     selected = contentType == "movie",
-                    onClick = { contentType = "movie" },
+                    onClick = { contentType = "movie"; searchQuery = "" },
                     label = { Text("Movies") }
                 )
                 FilterChip(
                     selected = contentType == "series",
-                    onClick = { contentType = "series" },
+                    onClick = { contentType = "series"; searchQuery = "" },
                     label = { Text("Series") }
                 )
                 FilterChip(
                     selected = contentType == "anime",
-                    onClick = { contentType = "anime" },
+                    onClick = { contentType = "anime"; searchQuery = "" },
                     label = { Text("Anime") }
                 )
             }
