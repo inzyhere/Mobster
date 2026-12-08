@@ -17,6 +17,48 @@ pub fn validate_peer_endpoint(base_url: &str) -> Result<Url> {
 
 /// Resolve once, reject every non-public DNS answer, and pin the complete
 /// accepted address set into the client. Redirects and ambient proxies are off.
+/// Perform the signed identity challenge against the node's fixed API route.
+/// The expected key must come from the local trusted registry, never from the
+/// remote response itself.
+pub async fn verify_peer_identity(
+    base_url: &str,
+    expected_node_id: &str,
+    expected_public_key: &str,
+    local_identity: &crate::identity::NodeIdentity,
+) -> Result<()> {
+    let (client, mut endpoint, _) = build_pinned_client(base_url).await?;
+    endpoint.set_path("/v1/peer/challenge");
+    endpoint.set_query(None);
+    endpoint.set_fragment(None);
+
+    let request = crate::peer_auth::ChallengeRequest::create(local_identity, unix_now())?;
+    let response = client.post(endpoint).json(&request).send().await
+        .context("send signed peer challenge")?
+        .error_for_status().context("peer challenge endpoint returned an error status")?;
+
+    if response.content_length().is_some_and(|length| length > crate::peer_auth::max_challenge_body_bytes() as u64) {
+        bail!("peer challenge response exceeds body limit");
+    }
+    let mut response = response;
+    let mut body = Vec::with_capacity(1024);
+    while let Some(chunk) = response.chunk().await.context("read peer challenge response")? {
+        if body.len().saturating_add(chunk.len()) > crate::peer_auth::max_challenge_body_bytes() {
+            bail!("peer challenge response exceeds body limit");
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let proof: crate::peer_auth::ChallengeResponse =
+        serde_json::from_slice(&body).context("decode peer challenge response")?;
+    proof.verify(&request, expected_node_id, expected_public_key, unix_now())
+        .context("peer failed pinned Ed25519 identity challenge")?;
+    Ok(())
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64
+}
+
 pub async fn build_pinned_client(base_url: &str) -> Result<(Client, Url, Vec<SocketAddr>)> {
     let parsed = validate_peer_endpoint(base_url)?;
     let host = parsed.host_str().context("peer endpoint has no hostname")?.to_owned();
