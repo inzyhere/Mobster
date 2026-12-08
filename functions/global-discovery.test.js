@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const {
   createYouTubeDiscoveryAdapter,
   createInternetArchiveDiscoveryAdapter,
+  createPeerTubeDiscoveryAdapter,
   createGlobalDiscoveryService,
   normalizeSearchRequest,
   youtubeQuotaDayKey
@@ -360,4 +361,111 @@ test("Internet Archive remains searchable after the shared YouTube daily quota i
   const result = await service.search({ uid: "viewer-1", query: "public films", limit: 10 });
   assert.deepEqual(result.providerIds, ["internet_archive"]);
   assert.deepEqual(result.items.map(item => item.contentId), ["ia:quota-independent"]);
+});
+
+
+test("PeerTube adapter returns only explicit public reusable-licence videos and paginates", async () => {
+  let requested;
+  const adapter = createPeerTubeDiscoveryAdapter({
+    fetchImpl: async url => {
+      requested = new URL(url);
+      return response({
+        total: 45,
+        data: [
+          {
+            uuid: "video-public-1",
+            url: "https://tube.example/videos/watch/video-public-1",
+            name: "Public federated video",
+            description: "Openly reusable video",
+            privacy: { id: 1, label: "Public" },
+            licence: { label: "Attribution - Share Alike", url: "https://creativecommons.org/licenses/by-sa/4.0/" },
+            account: { displayName: "Creator" },
+            thumbnailPath: "/lazy-static/thumbnails/1.jpg",
+            duration: 90,
+            publishedAt: "2026-01-01T00:00:00Z"
+          },
+          {
+            uuid: "video-private",
+            url: "https://tube.example/videos/watch/video-private",
+            privacy: { id: 2, label: "Private" },
+            licence: { label: "Attribution" }
+          },
+          {
+            uuid: "video-nc",
+            url: "https://tube.example/videos/watch/video-nc",
+            privacy: 1,
+            licence: { label: "Attribution - Non Commercial" }
+          },
+          {
+            uuid: "video-unknown",
+            url: "https://tube.example/videos/watch/video-unknown",
+            privacy: 1,
+            licence: {}
+          },
+          {
+            uuid: "video-unsafe",
+            url: "http://127.0.0.1/videos/watch/video-unsafe",
+            privacy: 1,
+            licence: { label: "Attribution" }
+          }
+        ]
+      });
+    }
+  });
+  const result = await adapter.search({ query: "public films", limit: 10 });
+  assert.equal(requested.hostname, "sepiasearch.org");
+  assert.equal(requested.searchParams.get("search"), "public films");
+  assert.equal(requested.searchParams.get("start"), "0");
+  assert.equal(requested.searchParams.get("count"), "10");
+  assert.equal(requested.searchParams.get("nsfw"), "false");
+  assert.equal(result.items.length, 1);
+  assert.equal(result.items[0].providerId, "peertube");
+  assert.equal(result.items[0].contentId, "peertube:video-public-1");
+  assert.equal(result.items[0].creatorName, "Creator");
+  assert.equal(result.items[0].thumbnailUrl, "https://tube.example/lazy-static/thumbnails/1.jpg");
+  assert.equal(result.items[0].license, "Attribution - Share Alike");
+  assert.equal(result.nextCursor, "10");
+});
+
+test("PeerTube adapter validates pagination cursors and isolates provider failures", async () => {
+  const adapter = createPeerTubeDiscoveryAdapter({
+    fetchImpl: async () => response({ total: 30, data: [] })
+  });
+  await assert.rejects(
+    adapter.search({ query: "public films", cursor: "-1" }),
+    error => error.code === "invalid_discovery_cursor"
+  );
+  const result = await adapter.search({ query: "public films", cursor: "20", limit: 10 });
+  assert.equal(result.nextCursor, null);
+
+  const unavailable = createPeerTubeDiscoveryAdapter({
+    fetchImpl: async () => response({}, false, 503)
+  });
+  await assert.rejects(
+    unavailable.search({ query: "public films" }),
+    error => error.code === "provider_search_failed" && error.status === 502
+  );
+});
+
+test("global discovery keeps PeerTube results when YouTube is unavailable", async () => {
+  const service = createGlobalDiscoveryService({
+    adapters: [
+      {
+        providerId: "youtube",
+        search: async () => { throw Object.assign(new Error("offline"), { code: "provider_search_failed" }); }
+      },
+      {
+        providerId: "peertube",
+        search: async () => ({
+          providerId: "peertube",
+          items: [{ contentId: "peertube:available" }],
+          nextCursor: null
+        })
+      }
+    ]
+  });
+  const result = await service.search({ query: "public videos", limit: 10 });
+  assert.deepEqual(result.providerIds, ["peertube"]);
+  assert.deepEqual(result.items.map(item => item.contentId), ["peertube:available"]);
+  assert.deepEqual(result.providerErrors, [{ providerId: "youtube", code: "provider_search_failed" }]);
 });
