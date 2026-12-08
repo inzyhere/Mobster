@@ -25,8 +25,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -34,6 +36,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -59,6 +63,7 @@ internal fun StremioCatalogueScreen(
     val discovery = remember { StremioCatalogueDiscovery() }
     val scope = rememberCoroutineScope()
     var contentType by remember { mutableStateOf("movie") }
+    var searchQuery by remember { mutableStateOf("") }
     var catalogues by remember { mutableStateOf(emptyList<StremioAddonManifest.Catalog>()) }
     var selectedCatalog by remember { mutableStateOf<StremioAddonManifest.Catalog?>(null) }
     var catalogItems by remember { mutableStateOf(emptyList<StremioCatalogApi.CatalogItem>()) }
@@ -88,7 +93,8 @@ internal fun StremioCatalogueScreen(
     }
 
     LaunchedEffect(contentType, catalogues) {
-        val next = catalogues.firstOrNull { it.type == contentType }
+        val next = catalogues.firstOrNull { it.type == contentType && "search" in it.extra }
+            ?: catalogues.firstOrNull { it.type == contentType }
         if (selectedCatalog?.type != contentType ||
             selectedCatalog?.id != next?.id
         ) selectedCatalog = next
@@ -167,6 +173,32 @@ internal fun StremioCatalogueScreen(
                     selected = contentType == "series",
                     onClick = { contentType = "series" },
                     label = { Text("Series") }
+                )
+            }
+
+            val searchAvailable = selectedCatalog?.extra?.contains("search") == true
+            if (searchAvailable) {
+                TextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    placeholder = { Text("Search movies and series") },
+                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (searchQuery.isNotBlank()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Outlined.Clear, contentDescription = "Clear search")
+                            }
+                        }
+                    },
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                        unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent
+                    )
                 )
             }
 
