@@ -712,6 +712,66 @@ fun VideoDiscoverySection(
             }
             android.util.Log.e("MobsterFeed", "Feed load failed", error)
         } finally {
+            // Fetch audio-first recommendations independently from the fast
+            // video feed. Music providers have a longer resolution window, so
+            // putting them in Home's first-paint fan-out made them time out or
+            // sit behind unrelated video providers.
+            if (requestId == requestGeneration && !append && isGenericHomeDiscoveryQuery(search)) {
+                val musicProfile = FeedEngagement.profile(context).toString()
+                scope.launch {
+                    val musicRaw = withContext(Dispatchers.IO) {
+                        runCatching {
+                            ensureVidzapPython(context)
+                            Python.getInstance().getModule("feed_bridge")
+                                .callAttr("search_videos", "music performances", 8, 0,
+                                    musicProfile, "music").toString()
+                        }.getOrNull()
+                    }
+                    if (requestId == requestGeneration && !musicRaw.isNullOrBlank()) {
+                        runCatching {
+                            val musicJson = JSONObject(musicRaw)
+                            val array = musicJson.optJSONArray("videos") ?: JSONArray()
+                            val musicItems = buildList {
+                                for (index in 0 until array.length()) {
+                                    val item = array.optJSONObject(index) ?: continue
+                                    val url = item.optString("url")
+                                    if (!url.startsWith("https://") && !url.startsWith("http://")) continue
+                                    add(FeedVideo(
+                                        item.optString("id", url),
+                                        item.optString("title", "Music"),
+                                        url,
+                                        item.optString("thumbnail"),
+                                        item.optString("uploader"),
+                                        item.optInt("duration"),
+                                        item.optString("platform", "Music"),
+                                        item.optLong("view_count"),
+                                        item.optLong("like_count"),
+                                        item.optLong("channel_follower_count"),
+                                        item.optString("channel_id"),
+                                        item.optString("channel_url"),
+                                        item.optString("creator_avatar"),
+                                        item.optString("source_url"),
+                                        item.optString("license"),
+                                        item.optString("license_url"),
+                                        item.optBoolean("is_live"),
+                                        item.optString("live_status"),
+                                        item.optInt("width"),
+                                        item.optInt("height")
+                                    ))
+                                }
+                            }
+                            if (musicJson.optBoolean("ok") && musicItems.isNotEmpty()) {
+                                val wasEmpty = videos.isEmpty()
+                                videos = (videos + musicItems).distinctBy { it.url }
+                                hasMore = hasMore || musicJson.optBoolean("has_more")
+                                if (wasEmpty) message = "Recommended music"
+                            }
+                        }.onFailure {
+                            android.util.Log.w("MobsterFeed", "Independent music discovery response was invalid", it)
+                        }
+                    }
+                }
+            }
             if (requestId == requestGeneration) {
                 loading = false
                 if (retryPage != null) {

@@ -23,12 +23,11 @@ import ytdlp_bridge
 
 
 class MusicAndPlaylistDiscoveryTests(unittest.TestCase):
-    def test_home_registry_includes_audio_first_providers_without_duplicate_youtube(self):
-        labels = [label for _prefix, label, _domain in feed_bridge.HOME_PLATFORM_SEARCHES]
+    def test_music_registry_includes_audio_first_providers(self):
+        labels = [label for _prefix, label, _domain in feed_bridge.MUSIC_PLATFORM_SEARCHES]
         self.assertIn("YouTube", labels)
         self.assertIn("SoundCloud", labels)
         self.assertIn("Bandcamp", labels)
-        self.assertEqual(labels.count("YouTube"), 1)
 
     def test_playlist_search_uses_independent_pagination(self):
         expected = [{"url": "https://www.youtube.com/playlist?list=PL123", "title": "Songs"}]

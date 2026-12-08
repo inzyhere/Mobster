@@ -64,12 +64,6 @@ MUSIC_PLATFORM_SEARCHES = [
     ("websearch", "Bandcamp", "bandcamp.com"),
 ]
 
-# Home is a mixed media feed: keep the full video catalogue and add audio-first
-# providers without issuing a duplicate YouTube search.
-HOME_PLATFORM_SEARCHES = VIDEO_PLATFORM_SEARCHES + [
-    source for source in MUSIC_PLATFORM_SEARCHES if source not in VIDEO_PLATFORM_SEARCHES
-]
-
 _MUSIC_EXCLUDED_TERMS = (
     "podcast", "audiobook", "audio book", "interview", "spoken word",
     "lecture", "speech", "talk show", "commentary",
@@ -1721,9 +1715,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         search_sources = LIVE_PLATFORM_SEARCHES
     elif surface == "music":
         search_sources = MUSIC_PLATFORM_SEARCHES
-    elif surface == "home":
-        search_sources = HOME_PLATFORM_SEARCHES
-    elif surface == "videos":
+    elif surface in ("videos", "home"):
         search_sources = VIDEO_PLATFORM_SEARCHES
     else:
         search_sources = PLATFORM_SEARCHES
@@ -1777,10 +1769,10 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
     # yt-dlp's native search; other providers use domain-targeted public-index
     # searches. Unavailable providers are allowed to fail independently.
     if generic_home:
-        search_sources = HOME_PLATFORM_SEARCHES
+        search_sources = VIDEO_PLATFORM_SEARCHES
     elif generic_shorts:
-        # Shorts use the video registry; Home additionally includes audio-first
-        # providers so music is not excluded from the mixed discovery feed.
+        # Home and Shorts use the same video registry; Home's independent music
+        # lane is requested separately so it cannot delay the first video paint.
         search_sources = VIDEO_PLATFORM_SEARCHES
     per_source = max(
         12 if surface == "music" else (3 if surface in ("home", "shorts") else 8),

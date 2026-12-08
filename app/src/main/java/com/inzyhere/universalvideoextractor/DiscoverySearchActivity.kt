@@ -1223,7 +1223,7 @@ private fun fetchDiscoverySuggestions(query: String): List<String> {
     return try {
         val encodedQuery = Uri.encode(query.trim().take(160))
         connection = URL(
-            "https://ac.duckduckgo.com/ac/?q=$encodedQuery&type=list"
+            "https://ac.duckduckgo.com/ac/?q=$encodedQuery"
         ).openConnection() as? HttpURLConnection ?: return emptyList()
         connection.connectTimeout = 2500
         connection.readTimeout = 2500
