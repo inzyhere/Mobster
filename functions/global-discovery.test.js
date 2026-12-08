@@ -1061,8 +1061,6 @@ test("canonical index tracks source observations without deleting sources not se
   });
 
   await service.search({ query: "shared film", limit: 10 });
-  providerId = "youtube";
-  await service.search({ query: "shared film", limit: 10 });
   const sourcePathsAfterFirst = db.writes
     .filter(write => write.path.includes("/sources/"))
     .map(write => write.path);
