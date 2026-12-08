@@ -524,9 +524,12 @@ private fun DiscoverySearchScreen(
                     val combined = (if (append) results else emptyList()) + globalResults
                     results = combined.distinctBy { it.url }
                     hasMore = json.optBoolean("has_more", false) || globalCursor != null
-                    status = if (results.isNotEmpty()) "${results.size} results"
-                        else if (hasMore) "Search source is temporarily unavailable…"
-                        else json.optString("error", "No results found. Try another search.")
+                    status = when {
+                        results.isNotEmpty() -> "${results.size} results"
+                        playlists.isNotEmpty() -> "${playlists.size} playlists found"
+                        hasMore -> "Search source is temporarily unavailable…"
+                        else -> json.optString("error", "No results found. Try another search.")
+                    }
                     if (json.optBoolean("retryable") && attempt < 3) {
                         scope.launch {
                             delay(700L * (attempt + 1))
@@ -599,10 +602,12 @@ private fun DiscoverySearchScreen(
                     results = (if (append) results + combinedFound else combinedFound).distinctBy { it.url }
                     val sourceHasMore = json.optBoolean("has_more", false)
                     hasMore = sourceHasMore || globalCursor != null
-                    status = if (results.isEmpty() && playlists.isEmpty()) {
-                        if (sourceHasMore) "No matches in this batch · checking more sources…"
-                        else "No results found. Try a different phrase."
-                    } else "${results.size} results"
+                    status = when {
+                        results.isNotEmpty() -> "${results.size} results"
+                        playlists.isNotEmpty() -> "${playlists.size} playlists found"
+                        sourceHasMore -> "No matches in this batch · checking more sources…"
+                        else -> "No results found. Try a different phrase."
+                    }
                     if (combinedFound.isEmpty() && foundPlaylists.isEmpty() && hasMore && consecutiveEmptyPages < 3) {
                         consecutiveEmptyPages += 1
                         val retryNumber = consecutiveEmptyPages
