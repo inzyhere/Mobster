@@ -734,7 +734,7 @@ test("source registry exposes declared capabilities and starts configured source
   assert.deepEqual(sources[0].capabilities, {
     search: true, pagination: true, video: true, live: true, shortsClassification: false
   });
-  assert.equal(sources[0].status, "available");
+  assert.equal(sources[0].status, "unknown");
   assert.equal(sources[1].status, "unconfigured");
 });
 
@@ -758,6 +758,7 @@ test("source health degrades after repeated failures and recovers after a succes
   });
 
   await assert.rejects(service.search({ query: "public videos" }));
+  assert.equal(service.getSources()[0].status, "unstable");
   now += 1_000;
   await assert.rejects(service.search({ query: "public videos" }));
   let source = service.getSources()[0];
