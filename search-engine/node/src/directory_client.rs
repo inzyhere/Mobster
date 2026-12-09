@@ -1,5 +1,5 @@
 use crate::{advertisement::SignedAdvertisement, peer_registry::PeerRegistryStore, url_safety};
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use std::{collections::HashSet, path::Path, time::Duration};
 use url::Url;
