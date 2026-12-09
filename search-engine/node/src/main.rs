@@ -213,6 +213,14 @@ fn open_or_create_index_at(index_dir: &Path) -> Result<(Index, Fields)> {
                 "existing Tantivy index schema does not match this search-node version; refusing to query or ingest with incompatible field IDs"
             ));
         }
+        // Opening meta.json alone does not prove that the referenced segment
+        // files are readable. Force Tantivy to construct a reader before this
+        // index is accepted; on failure, preserve the files and require an
+        // explicit WARC-backed rebuild rather than silently creating an empty index.
+        let reader = index.reader().context(
+            "existing Tantivy index failed reader validation; preserve it and run rebuild-index from the WARC archive"
+        )?;
+        let _ = reader.searcher().num_docs();
         index
     } else {
         Index::create_in_dir(index_dir, schema).context("create Tantivy index")?
