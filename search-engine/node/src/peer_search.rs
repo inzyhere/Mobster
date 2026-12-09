@@ -174,6 +174,14 @@ fn validate_request_payload(payload: &SearchRequestPayload, now: i64) -> Result<
     Ok(())
 }
 
+fn public_url_matches_domain(raw_url: &str, domain: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(raw_url) else { return false; };
+    matches!(parsed.scheme(), "http" | "https")
+        && parsed.host_str().is_some_and(|host| host.eq_ignore_ascii_case(domain))
+        && parsed.username().is_empty()
+        && parsed.password().is_none()
+}
+
 fn validate_hits(hits: &[SearchHit]) -> Result<()> {
     if hits.len() > MAX_RESULTS { bail!("peer search returned more than 20 results"); }
     for hit in hits {
@@ -184,8 +192,8 @@ fn validate_hits(hits: &[SearchHit]) -> Result<()> {
         {
             bail!("peer search result field exceeds its size limit");
         }
-        if !matches!(url::Url::parse(&hit.url), Ok(ref url) if matches!(url.scheme(), "http" | "https") && url.host_str().is_some() && url.username().is_empty() && url.password().is_none()) {
-            bail!("peer search result contains an invalid public URL");
+        if !public_url_matches_domain(&hit.url, &hit.domain) {
+            bail!("peer search result URL and publisher domain do not match");
         }
         if hit.alternate_sources.len() > MAX_ALTERNATE_SOURCES {
             bail!("peer search result contains more than {MAX_ALTERNATE_SOURCES} alternate sources");
@@ -194,9 +202,9 @@ fn validate_hits(hits: &[SearchHit]) -> Result<()> {
             if source.title.chars().count() > MAX_TITLE_CHARS
                 || source.url.chars().count() > MAX_URL_CHARS
                 || source.domain.chars().count() > MAX_DOMAIN_CHARS
-                || !matches!(url::Url::parse(&source.url), Ok(ref url) if matches!(url.scheme(), "http" | "https") && url.host_str().is_some() && url.username().is_empty() && url.password().is_none())
+                || !public_url_matches_domain(&source.url, &source.domain)
             {
-                bail!("peer search alternate source is invalid or exceeds its size limit");
+                bail!("peer search alternate source URL and publisher domain do not match or exceed size limits");
             }
         }
     }
@@ -268,6 +276,36 @@ mod tests {
         assert!(hit.alternate_sources.is_empty());
         let encoded = serde_json::to_value(hit).unwrap();
         assert!(encoded.get("alternate_sources").is_none());
+    }
+
+    #[test]
+    fn peer_result_domains_must_match_their_urls() {
+        assert!(public_url_matches_domain("https://example.org/page", "example.org"));
+        assert!(public_url_matches_domain("https://EXAMPLE.org/page", "example.org"));
+        assert!(!public_url_matches_domain("https://example.org/page", "trusted-looking.example"));
+        assert!(!public_url_matches_domain("javascript:alert(1)", "example.org"));
+
+        let mismatched_primary = SearchHit {
+            title: "Example".into(),
+            url: "https://example.org/page".into(),
+            domain: "attacker.example".into(),
+            snippet: "text".into(),
+            alternate_sources: Vec::new(),
+        };
+        assert!(validate_hits(&[mismatched_primary]).is_err());
+
+        let mismatched_alternate = SearchHit {
+            title: "Example".into(),
+            url: "https://example.org/page".into(),
+            domain: "example.org".into(),
+            snippet: "text".into(),
+            alternate_sources: vec![AlternateSource {
+                title: "Mirror".into(),
+                url: "https://mirror.example/page".into(),
+                domain: "example.org".into(),
+            }],
+        };
+        assert!(validate_hits(&[mismatched_alternate]).is_err());
     }
 
     #[test]
