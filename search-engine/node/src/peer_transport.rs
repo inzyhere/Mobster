@@ -383,9 +383,9 @@ mod tests {
 
     #[test]
     fn search_signature_domains_are_nul_terminated_and_distinct() {
-        assert!(REQUEST_DOMAIN.ends_with(&[0]));
-        assert!(RESPONSE_DOMAIN.ends_with(&[0]));
-        assert_ne!(REQUEST_DOMAIN, RESPONSE_DOMAIN);
+        assert!(crate::peer_search::REQUEST_DOMAIN.ends_with(&[0]));
+        assert!(crate::peer_search::RESPONSE_DOMAIN.ends_with(&[0]));
+        assert_ne!(crate::peer_search::REQUEST_DOMAIN, crate::peer_search::RESPONSE_DOMAIN);
     }
 
     #[test]
