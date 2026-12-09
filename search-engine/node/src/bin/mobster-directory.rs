@@ -14,16 +14,15 @@ use axum::{
     response::IntoResponse,
     routing::{delete, get},
 };
+use deadpool_postgres::{Config as PgPoolConfig, Pool, Runtime};
 use ed25519_dalek::VerifyingKey;
-use rusqlite::{Connection, OptionalExtension, params};
+use postgres_native_tls::MakeTlsConnector;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, VecDeque},
     env,
     net::SocketAddr,
-    path::{Path as FsPath, PathBuf},
     sync::Arc,
-    time::Duration,
 };
 use tokio::{net::TcpListener, sync::Mutex};
 use tracing::{info, warn};
@@ -38,7 +37,7 @@ const WITHDRAWAL_DOMAIN: &[u8] = b"mobster-directory-withdrawal-v1\0";
 
 #[derive(Clone)]
 struct AppState {
-    database: PathBuf,
+    pool: Pool,
     rates: Arc<Mutex<HashMap<String, VecDeque<i64>>>>,
 }
 
@@ -65,39 +64,12 @@ struct WithdrawalRequest {
     signature: String,
 }
 
-fn open_database(path: &FsPath) -> Result<Connection> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("create directory database folder {}", parent.display()))?;
-    }
-    let connection = Connection::open(path).context("open directory database")?;
-    connection.busy_timeout(Duration::from_secs(5))?;
-    connection.execute_batch(
-        "PRAGMA journal_mode=WAL;
-         PRAGMA synchronous=FULL;
-         CREATE TABLE IF NOT EXISTS directory_peers (
-           node_id TEXT PRIMARY KEY NOT NULL,
-           public_key TEXT NOT NULL,
-           base_url TEXT NOT NULL UNIQUE,
-           advertisement_json TEXT NOT NULL,
-           expires_at INTEGER NOT NULL,
-           updated_at INTEGER NOT NULL
-         );
-         CREATE INDEX IF NOT EXISTS directory_expiry_idx
-           ON directory_peers(expires_at, node_id);
-         CREATE TABLE IF NOT EXISTS directory_withdrawal_nonces (
-           node_id TEXT NOT NULL,
-           nonce TEXT NOT NULL,
-           expires_at INTEGER NOT NULL,
-           PRIMARY KEY(node_id, nonce)
-         );"
-    ).context("initialize directory database")?;
-    Ok(connection)
-}
-
 fn now_unix() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+        .min(i64::MAX as u64) as i64
 }
 
 async fn allow_rate(state: &AppState, key: String, now: i64, limit: usize) -> bool {
@@ -119,8 +91,14 @@ async fn allow_rate(state: &AppState, key: String, now: i64, limit: usize) -> bo
     true
 }
 
-async fn health() -> impl IntoResponse {
-    (StatusCode::OK, "ok")
+async fn health(State(state): State<AppState>) -> impl IntoResponse {
+    match state.pool.get().await {
+        Ok(client) => match client.simple_query("SELECT 1").await {
+            Ok(_) => (StatusCode::OK, "ok"),
+            Err(_) => (StatusCode::SERVICE_UNAVAILABLE, "database unavailable"),
+        },
+        Err(_) => (StatusCode::SERVICE_UNAVAILABLE, "database unavailable"),
+    }
 }
 
 async fn list_peers(
@@ -129,19 +107,20 @@ async fn list_peers(
 ) -> Result<impl IntoResponse, (StatusCode, String)> {
     let limit = query.limit.unwrap_or(MAX_PAGE_SIZE).clamp(1, MAX_PAGE_SIZE);
     let now = now_unix();
-    let connection = open_database(&state.database)
-        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
-    connection.execute("DELETE FROM directory_peers WHERE expires_at <= ?1", params![now])
-        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    let client = state.pool.get().await
+        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error.to_string()))?;
+    client.execute(
+        "DELETE FROM mobster_directory.peers WHERE expires_at <= $1",
+        &[&now],
+    ).await.map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
 
     let (after_id, snapshot_max_id, generated_at) = match query.cursor.as_deref() {
         None | Some("") => {
-            let max_id = connection.query_row(
-                "SELECT COALESCE(MAX(rowid), 0) FROM directory_peers",
-                [],
-                |row| row.get::<_, i64>(0)
-            ).map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
-            (0i64, max_id, now)
+            let row = client.query_one(
+                "SELECT COALESCE(MAX(id), 0)::BIGINT FROM mobster_directory.peers",
+                &[],
+            ).await.map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+            (0i64, row.get::<_, i64>(0), now)
         }
         Some(cursor) if cursor.len() <= MAX_CURSOR_BYTES => {
             let parts = cursor.split(':').collect::<Vec<_>>();
@@ -162,17 +141,17 @@ async fn list_peers(
         Some(_) => return Err((StatusCode::BAD_REQUEST, "cursor too long".into())),
     };
 
-    let mut statement = connection.prepare(
-        "SELECT rowid, node_id, advertisement_json FROM directory_peers
-         WHERE expires_at > ?1 AND rowid > ?2 AND rowid <= ?3
-         ORDER BY rowid LIMIT ?4"
-    ).map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
-    let rows = statement.query_map(params![now, after_id, snapshot_max_id, (limit + 1) as i64], |row| {
-        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
-    }).map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    let rows = client.query(
+        "SELECT id, advertisement_json FROM mobster_directory.peers
+         WHERE expires_at > $1 AND id > $2 AND id <= $3
+         ORDER BY id LIMIT $4",
+        &[&now, &after_id, &snapshot_max_id, &((limit + 1) as i64)],
+    ).await.map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+
     let mut entries = Vec::new();
     for row in rows {
-        let (row_id, _node_id, json) = row.map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+        let row_id: i64 = row.get(0);
+        let json: String = row.get(1);
         match serde_json::from_str::<SignedAdvertisement>(&json) {
             Ok(advertisement) => entries.push((row_id, advertisement)),
             Err(error) => warn!(%error, "corrupt directory advertisement skipped"),
@@ -182,7 +161,9 @@ async fn list_peers(
     entries.truncate(limit);
     let next_cursor = if has_more {
         entries.last().map(|(row_id, _)| format!("{row_id}:{snapshot_max_id}:{generated_at}"))
-    } else { None };
+    } else {
+        None
+    };
     let snapshot = Snapshot {
         protocol_version: 1,
         generated_at,
@@ -190,7 +171,10 @@ async fn list_peers(
         advertisements: entries.into_iter().map(|(_, advertisement)| advertisement).collect(),
     };
     let mut response = Json(snapshot).into_response();
-    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=30"));
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=30"),
+    );
     Ok(response)
 }
 
@@ -206,46 +190,57 @@ async fn publish(
     }
     advertisement.verify(now)
         .map_err(|error| (StatusCode::UNPROCESSABLE_ENTITY, error.to_string()))?;
-    if !allow_rate(&state, format!("publish:{}", advertisement.payload.node_id), now, PUBLISHES_PER_MINUTE).await {
+    let node_id = &advertisement.payload.node_id;
+    if !allow_rate(&state, format!("publish:{node_id}"), now, PUBLISHES_PER_MINUTE).await {
         return Err((StatusCode::TOO_MANY_REQUESTS, "publication rate limit exceeded".into()));
     }
     let payload = &advertisement.payload;
     let serialized = String::from_utf8(bytes)
         .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
-    let connection = open_database(&state.database)
-        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
-    let existing: Option<(String, String)> = connection.query_row(
-        "SELECT public_key, base_url FROM directory_peers WHERE node_id=?1",
-        params![payload.node_id],
-        |row| Ok((row.get(0)?, row.get(1)?))
-    ).optional().map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
-    if let Some((key, _)) = existing {
+    let client = state.pool.get().await
+        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error.to_string()))?;
+
+    let existing = client.query_opt(
+        "SELECT public_key FROM mobster_directory.peers WHERE node_id = $1",
+        &[&payload.node_id],
+    ).await.map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    if let Some(row) = existing {
+        let key: String = row.get(0);
         if key != payload.public_key {
             return Err((StatusCode::CONFLICT, "node ID is bound to another public key".into()));
         }
     }
-    let endpoint_owner: Option<String> = connection.query_row(
-        "SELECT node_id FROM directory_peers WHERE base_url=?1 AND node_id != ?2",
-        params![payload.base_url, payload.node_id],
-        |row| row.get(0)
-    ).optional().map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    let endpoint_owner = client.query_opt(
+        "SELECT node_id FROM mobster_directory.peers WHERE base_url = $1 AND node_id <> $2",
+        &[&payload.base_url, &payload.node_id],
+    ).await.map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     if endpoint_owner.is_some() {
         return Err((StatusCode::CONFLICT, "endpoint is already listed under another node identity".into()));
     }
-    connection.execute(
-        "INSERT INTO directory_peers(node_id, public_key, base_url, advertisement_json, expires_at, updated_at)
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6)
-         ON CONFLICT(node_id) DO UPDATE SET
-           public_key=excluded.public_key, base_url=excluded.base_url,
-           advertisement_json=excluded.advertisement_json,
-           expires_at=excluded.expires_at, updated_at=excluded.updated_at",
-        params![payload.node_id, payload.public_key, payload.base_url, serialized, payload.expires_at, now]
-    ).map_err(|error| (StatusCode::CONFLICT, error.to_string()))?;
+
+    let result = client.execute(
+        "INSERT INTO mobster_directory.peers
+           (node_id, public_key, base_url, advertisement_json, expires_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (node_id) DO UPDATE SET
+           public_key = EXCLUDED.public_key,
+           base_url = EXCLUDED.base_url,
+           advertisement_json = EXCLUDED.advertisement_json,
+           expires_at = EXCLUDED.expires_at,
+           updated_at = EXCLUDED.updated_at",
+        &[&payload.node_id, &payload.public_key, &payload.base_url, &serialized,
+          &payload.expires_at, &now],
+    ).await;
+    if let Err(error) = result {
+        return Err((StatusCode::CONFLICT, error.to_string()));
+    }
     Ok((StatusCode::CREATED, "advertisement published"))
 }
 
 fn decode_hex<const N: usize>(value: &str) -> Result<[u8; N]> {
-    if value.len() != N * 2 || !value.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()) {
+    if value.len() != N * 2
+        || !value.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+    {
         bail!("invalid lowercase hexadecimal value");
     }
     let mut output = [0u8; N];
@@ -261,7 +256,8 @@ impl WithdrawalRequest {
     fn verify(&self, path_node_id: &str, now: i64) -> Result<()> {
         if self.node_id != path_node_id || self.issued_at < 0
             || self.issued_at > now.saturating_add(120)
-            || now.saturating_sub(self.issued_at) > 120 {
+            || now.saturating_sub(self.issued_at) > 120
+        {
             bail!("withdrawal identity or timestamp is invalid");
         }
         let public_key = decode_hex::<32>(&self.public_key)?;
@@ -271,8 +267,10 @@ impl WithdrawalRequest {
         }
         let nonce = decode_hex::<32>(&self.nonce)?;
         let timestamp = self.issued_at.to_string();
-        let bytes = [WITHDRAWAL_DOMAIN, self.node_id.as_bytes(), b"\0",
-            self.public_key.as_bytes(), b"\0", timestamp.as_bytes(), b"\0", &nonce].concat();
+        let bytes = [
+            WITHDRAWAL_DOMAIN, self.node_id.as_bytes(), b"\0",
+            self.public_key.as_bytes(), b"\0", timestamp.as_bytes(), b"\0", &nonce,
+        ].concat();
         let key = VerifyingKey::from_bytes(&public_key).context("invalid withdrawal public key")?;
         key.verify_strict(&bytes, &ed25519_dalek::Signature::from_bytes(&signature))
             .context("withdrawal signature verification failed")?;
@@ -291,49 +289,73 @@ async fn withdraw(
     if !allow_rate(&state, format!("withdraw:{node_id}"), now, WITHDRAWALS_PER_MINUTE).await {
         return Err((StatusCode::TOO_MANY_REQUESTS, "withdrawal rate limit exceeded".into()));
     }
-    let mut connection = open_database(&state.database)
+    let mut client = state.pool.get().await
+        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error.to_string()))?;
+    let transaction = client.transaction().await
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
-    let transaction = connection.transaction()
-        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
-    let owner_key: Option<String> = transaction.query_row(
-        "SELECT public_key FROM directory_peers WHERE node_id=?1",
-        params![node_id],
-        |row| row.get(0)
-    ).optional().map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+
+    let owner = transaction.query_opt(
+        "SELECT public_key FROM mobster_directory.peers WHERE node_id = $1 FOR UPDATE",
+        &[&node_id],
+    ).await.map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    let owner_key = owner.map(|row| row.get::<_, String>(0));
     if owner_key.as_deref() != Some(request.public_key.as_str()) {
         return Err((StatusCode::FORBIDDEN, "withdrawal key does not own this listing".into()));
     }
-    transaction.execute("DELETE FROM directory_withdrawal_nonces WHERE expires_at <= ?1", params![now])
-        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+
     transaction.execute(
-        "INSERT INTO directory_withdrawal_nonces(node_id, nonce, expires_at) VALUES(?1, ?2, ?3)",
-        params![node_id, request.nonce, now.saturating_add(120)]
-    ).map_err(|_| (StatusCode::CONFLICT, "withdrawal request nonce was already used".into()))?;
-    let removed = transaction.execute("DELETE FROM directory_peers WHERE node_id=?1", params![node_id])
-        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+        "DELETE FROM mobster_directory.withdrawal_nonces WHERE expires_at <= $1",
+        &[&now],
+    ).await.map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    if let Err(_) = transaction.execute(
+        "INSERT INTO mobster_directory.withdrawal_nonces(node_id, nonce, expires_at)
+         VALUES ($1, $2, $3)",
+        &[&node_id, &request.nonce, &now.saturating_add(120)],
+    ).await {
+        return Err((StatusCode::CONFLICT, "withdrawal request nonce was already used".into()));
+    }
+
+    let removed = transaction.execute(
+        "DELETE FROM mobster_directory.peers WHERE node_id = $1",
+        &[&node_id],
+    ).await.map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     if removed != 1 {
         return Err((StatusCode::NOT_FOUND, "listing not found".into()));
     }
-    transaction.commit().map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    transaction.commit().await
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     Ok((StatusCode::OK, "listing withdrawn"))
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "info".into()),
+        )
         .with_target(false)
         .init();
-    let mut args = env::args().skip(1);
-    let data_dir = PathBuf::from(args.next().unwrap_or_else(|| "./mobster-directory-data".into()));
-    let bind: SocketAddr = args.next().unwrap_or_else(|| "127.0.0.1:8788".into())
-        .parse().context("invalid directory bind address")?;
-    if !bind.ip().is_loopback() {
-        bail!("directory service binds to loopback only; place an authenticated, rate-limited HTTPS reverse proxy in front of it");
+
+    let database_url = env::var("DATABASE_URL")
+        .context("DATABASE_URL environment variable is required")?;
+    let mut pg_config = PgPoolConfig::new();
+    pg_config.url = Some(database_url);
+    let tls = MakeTlsConnector::new(
+        native_tls::TlsConnector::builder().build()
+            .context("initialize PostgreSQL TLS connector")?,
+    );
+    let pool = pg_config.create_pool(Some(Runtime::Tokio1), tls)
+        .context("create PostgreSQL connection pool")?;
+    {
+        let client = pool.get().await.context("connect to PostgreSQL")?;
+        client.simple_query("SELECT 1").await.context("verify PostgreSQL connection")?;
     }
-    let database = data_dir.join("directory.sqlite");
-    open_database(&database)?;
-    let state = AppState { database, rates: Arc::new(Mutex::new(HashMap::new())) };
+
+    let port = env::var("PORT").unwrap_or_else(|_| "8788".into())
+        .parse::<u16>().context("PORT must be a valid TCP port")?;
+    let bind = SocketAddr::from(([0, 0, 0, 0], port));
+    let state = AppState { pool, rates: Arc::new(Mutex::new(HashMap::new())) };
     let app = Router::new()
         .route("/healthz", get(health))
         .route("/v1/directory/peers", get(list_peers).post(publish)
@@ -342,7 +364,7 @@ async fn main() -> Result<()> {
             .layer(DefaultBodyLimit::max(4 * 1024)))
         .with_state(state);
     let listener = TcpListener::bind(bind).await.context("bind directory service")?;
-    info!(%bind, "Mobster seed directory listening (loopback only; TLS proxy required)");
+    info!(%bind, "Mobster seed directory listening with PostgreSQL storage");
     axum::serve(listener, app).await.context("serve directory API")?;
     Ok(())
 }
