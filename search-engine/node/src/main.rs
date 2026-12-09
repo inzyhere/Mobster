@@ -437,7 +437,7 @@ fn extract_html_description(input: &str) -> Option<String> {
     while let Some(relative) = lower.get(search_from..)?.find("<meta") {
         let start = search_from + relative;
         let boundary = lower.as_bytes().get(start + 5).copied();
-        if !matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\\t') | Some(b'\\r') | Some(b'\\n')) {
+        if !matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n')) {
             search_from = start + 5;
             continue;
         }
@@ -471,7 +471,7 @@ fn extract_html_social_title(input: &str) -> Option<String> {
     while let Some(relative) = lower.get(search_from..)?.find("<meta") {
         let start = search_from + relative;
         let boundary = lower.as_bytes().get(start + 5).copied();
-        if !matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\\t') | Some(b'\\r') | Some(b'\\n')) {
+        if !matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n')) {
             search_from = start + 5;
             continue;
         }
@@ -1042,7 +1042,7 @@ pub fn extract_html_sitemap_links(input: &str, base_url: &str) -> Vec<String> {
         let Some(relative) = lower[search_from..].find("<link") else { break };
         let start = search_from + relative;
         let boundary = lower.as_bytes().get(start + 5).copied();
-        if !matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\\t') | Some(b'\\r') | Some(b'\\n')) {
+        if !matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n')) {
             search_from = start + 5;
             continue;
         }
