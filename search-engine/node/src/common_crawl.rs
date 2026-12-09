@@ -1,0 +1,134 @@
+use anyhow::{Context, Result, anyhow, bail};
+use rusqlite::{Connection, OptionalExtension, params};
+use sha2::{Digest, Sha256};
+use std::{fs, io::BufRead, path::Path};
+
+const MAX_MANIFEST_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_ROW_BYTES: usize = 8 * 1024;
+const MAX_BATCH: usize = 1_000;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Record { url: String, filename: String, offset: u64, length: u64 }
+
+fn parse_csv_record(line: &str) -> Result<Vec<String>> {
+    let mut fields=Vec::new(); let mut field=String::new();
+    let mut quoted=false; let mut after_quote=false; let b=line.as_bytes(); let mut i=0;
+    while i<b.len() {
+        let c=b[i];
+        if quoted {
+            if c==b'"' {
+                if b.get(i+1)==Some(&b'"') { field.push('"'); i+=2; continue; }
+                quoted=false; after_quote=true;
+            } else { field.push(c as char); }
+        } else if after_quote {
+            if c==b',' { fields.push(std::mem::take(&mut field)); after_quote=false; }
+            else if !matches!(c,b' '|b'\t'|b'\r') { bail!("unexpected character after quoted CSV field"); }
+        } else {
+            match c {
+                b','=>fields.push(std::mem::take(&mut field)),
+                b'"' if field.is_empty()=>quoted=true,
+                b'"'=>bail!("quote inside unquoted CSV field"),
+                _=>field.push(c as char),
+            }
+        }
+        i+=1;
+    }
+    if quoted { bail!("unterminated quoted CSV field"); }
+    fields.push(field); Ok(fields)
+}
+
+fn parse_record(line:&str)->Result<Record>{
+    let f=parse_csv_record(line)?;
+    if f.len()<4 { bail!("expected URL, WARC filename, offset and length"); }
+    let url=f[0].trim().to_owned();
+    let parsed=crate::url_safety::validate_crawl_url(&url).context("manifest URL failed URL safety validation")?;
+    if parsed.as_str()!=url { bail!("manifest URL must be canonicalized"); }
+    let filename=f[1].trim().to_owned();
+    if filename.len()>2048 || !filename.starts_with("crawl-data/") || !filename.ends_with(".warc.gz")
+        || filename.contains("..") || filename.contains('\\') || filename.contains('%')
+        || filename.contains('?') || filename.contains('#')
+        || filename.bytes().any(|x|x.is_ascii_control()) || filename.split('/').any(str::is_empty) {
+        bail!("invalid Common Crawl WARC filename");
+    }
+    let offset=f[2].trim().parse::<u64>().context("invalid WARC offset")?;
+    let length=f[3].trim().parse::<u64>().context("invalid WARC length")?;
+    if length==0 || length>12*1024*1024 { bail!("WARC range length outside 12 MiB limit"); }
+    offset.checked_add(length-1).ok_or_else(||anyhow!("WARC range overflows"))?;
+    Ok(Record{url,filename,offset,length})
+}
+
+fn manifest_hash(path:&Path)->Result<String>{
+    let meta=fs::metadata(path)?;
+    if meta.len()>MAX_MANIFEST_BYTES { bail!("records.csv exceeds 64 MiB"); }
+    let bytes=fs::read(path).context("read bounded manifest")?;
+    Ok(format!("{:x}",Sha256::digest(bytes)))
+}
+
+pub struct ImportReport { pub imported:usize,pub skipped:usize,pub failed:usize,pub resumed_after_line:u64,pub complete:bool }
+
+pub async fn import_records_csv(manifest:&Path,data_dir:&Path,max_records:usize)->Result<ImportReport>{
+    if !(1..=MAX_BATCH).contains(&max_records){bail!("max-records must be 1..={MAX_BATCH}");}
+    let hash=manifest_hash(manifest)?;
+    fs::create_dir_all(data_dir)?;
+    let db=Connection::open(data_dir.join("common-crawl-import.sqlite"))?;
+    db.busy_timeout(std::time::Duration::from_secs(5))?;
+    db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+      CREATE TABLE IF NOT EXISTS import_checkpoint(
+       manifest_sha256 TEXT PRIMARY KEY NOT NULL,last_line INTEGER NOT NULL CHECK(last_line>=0),
+       completed INTEGER NOT NULL DEFAULT 0 CHECK(completed IN(0,1)));")?;
+    let (checkpoint,done):(u64,bool)=db.query_row(
+      "SELECT last_line,completed FROM import_checkpoint WHERE manifest_sha256=?1",
+      params![hash],|r|Ok((r.get(0)?,r.get::<_,i64>(1)?!=0))).optional()?.unwrap_or((0,false));
+    if done{return Ok(ImportReport{imported:0,skipped:0,failed:0,resumed_after_line:checkpoint,complete:true});}
+
+    let file=fs::File::open(manifest)?; let mut reader=std::io::BufReader::new(file);
+    let mut line=String::new(); let mut n=0u64; let mut processed=0usize;
+    let(mut imported,mut skipped,mut failed)=(0,0,0);
+    let archive=data_dir.join("crawl.warc.gz");
+    loop{
+      line.clear(); let bytes=reader.read_line(&mut line)?; if bytes==0{break;} n+=1;
+      if n<=checkpoint{continue;}
+      let mut advance=true;
+      if line.len()>MAX_ROW_BYTES { skipped+=1; }
+      else {
+        let raw=line.trim_end_matches(['\r','\n']).trim();
+        if raw.is_empty() || (n==1 && raw.to_ascii_lowercase().starts_with("url,")) {}
+        else {
+          match parse_record(raw){
+            Err(e)=>{skipped+=1;tracing::warn!(line=n,error=%e,"skipping invalid Common Crawl row");}
+            Ok(record)=>{
+              let compressed=match crate::fetch::fetch_common_crawl_warc_range(&record.filename,record.offset,record.length).await{
+                Ok(v)=>v,Err(e)=>{failed+=1;advance=false;tracing::warn!(line=n,error=%e,"Common Crawl fetch failed; row remains pending");break;}
+              };
+              if let Err(e)=crate::archive::append_common_crawl_warc_gzip_member(&archive,&compressed){
+                failed+=1;advance=false;tracing::warn!(line=n,error=%e,"WARC rejected; row remains pending");break;
+              }
+              imported+=1;
+            }
+          }
+        }
+      }
+      if advance {
+        db.execute("INSERT INTO import_checkpoint(manifest_sha256,last_line,completed) VALUES(?1,?2,0)
+          ON CONFLICT(manifest_sha256) DO UPDATE SET last_line=excluded.last_line",params![hash,n])?;
+      }
+      processed+=1;
+      if processed>=max_records{break;}
+    }
+    let complete=failed==0 && processed<max_records;
+    if complete {db.execute("INSERT INTO import_checkpoint(manifest_sha256,last_line,completed) VALUES(?1,?2,1)
+      ON CONFLICT(manifest_sha256) DO UPDATE SET last_line=excluded.last_line,completed=1",params![hash,n])?;}
+    Ok(ImportReport{imported,skipped,failed,resumed_after_line:checkpoint,complete})
+}
+
+#[cfg(test)]
+mod tests{
+ use super::*;
+ #[test] fn quoted_csv_fields(){assert_eq!(parse_csv_record(r#""https://example.org/a,b","crawl-data/x.warc.gz",12,34"#).unwrap(),
+ vec!["https://example.org/a,b","crawl-data/x.warc.gz","12","34"]);}
+ #[test] fn malformed_csv_is_rejected(){assert!(parse_csv_record(r#""broken,x"#).is_err());assert!(parse_csv_record(r#"bad"quote,x"#).is_err());}
+ #[test] fn record_limits_and_url_policy(){assert!(parse_record("https://example.org/,crawl-data/x.warc.gz,0,10").is_ok());
+ assert!(parse_record("http://127.0.0.1/,crawl-data/x.warc.gz,0,10").is_err());
+ assert!(parse_record("https://example.org/,../x.warc.gz,0,10").is_err());
+ assert!(parse_record("https://example.org/,crawl-data/x.warc.gz,0,0").is_err());}
+}
