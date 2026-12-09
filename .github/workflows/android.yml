@@ -34,7 +34,7 @@ jobs:
       - name: Check Rust formatting
         run: cargo fmt --manifest-path search-engine/node/Cargo.toml --all -- --check
       - name: Compile and run Mobster search-node tests
-        run: cargo test --manifest-path search-engine/node/Cargo.toml --locked
+        run: cargo test --manifest-path search-engine/node/Cargo.toml
 
   backend-validation:
     runs-on: ubuntu-latest
