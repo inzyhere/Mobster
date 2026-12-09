@@ -82,7 +82,7 @@ impl SnapshotStorage {
         let url = action.sign(SIGNED_URL_TTL);
         let response = self.client
             .put(url)
-            .header(reqwest::header::CONTENT_LENGTH, metadata.len())
+            .header(reqwest::header::CONTENT_LENGTH, metadata.len().to_string())
             .body(reqwest::Body::wrap_stream(ReaderStream::new(file)))
             .send().await
             .context("upload snapshot object")?;
