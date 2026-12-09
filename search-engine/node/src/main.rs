@@ -379,6 +379,11 @@ fn recover_rebuild_activation(data_dir: &Path) -> Result<()> {
 }
 
 fn open_or_create_index(data_dir: &Path) -> Result<(Index, Fields)> {
+    let _maintenance_lock = lock_index_maintenance(data_dir)?;
+    open_or_create_index_under_maintenance_lock(data_dir)
+}
+
+fn open_or_create_index_under_maintenance_lock(data_dir: &Path) -> Result<(Index, Fields)> {
     recover_rebuild_activation(data_dir)?;
     open_or_create_index_at(&data_dir.join("index"))
 }
@@ -1617,7 +1622,7 @@ fn ingest_warc_incremental(
 ) -> Result<usize> {
     let _maintenance_lock = lock_index_maintenance(data_dir)?;
     let _archive_lock = lock_warc_archive_shared(archive_path)?;
-    let (index, fields) = open_or_create_index(data_dir)?;
+    let (index, fields) = open_or_create_index_under_maintenance_lock(data_dir)?;
     let archive_len = fs::metadata(archive_path)
         .with_context(|| format!("read WARC archive metadata {}", archive_path.display()))?
         .len();
