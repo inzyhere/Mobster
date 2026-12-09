@@ -142,22 +142,31 @@ fn snapshot_encryption_key() -> Result<[u8; 32]> {
     parse_key_hex(&value)
 }
 
-fn snapshot_decryption_key(expected_id: &str) -> Result<[u8; 32]> {
+fn resolve_snapshot_decryption_key(
+    expected_id: &str,
+    active: &[u8; 32],
+    keyring_json: Option<&str>,
+) -> Result<[u8; 32]> {
     if expected_id.len() != 64 || !expected_id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
         bail!("snapshot manifest encryption key ID is invalid");
     }
-    let active = snapshot_encryption_key()?;
-    if key_id(&active) == expected_id { return Ok(active); }
-
-    let raw = std::env::var("MOBSTER_SNAPSHOT_DECRYPTION_KEYS")
-        .context("snapshot requires an older key; configure MOBSTER_SNAPSHOT_DECRYPTION_KEYS with the retained keyring")?;
-    let entries: std::collections::HashMap<String, String> = serde_json::from_str(&raw)
+    if key_id(active) == expected_id { return Ok(*active); }
+    let raw = keyring_json.ok_or_else(|| anyhow!(
+        "snapshot requires an older key; configure MOBSTER_SNAPSHOT_DECRYPTION_KEYS with the retained keyring"
+    ))?;
+    let entries: std::collections::HashMap<String, String> = serde_json::from_str(raw)
         .context("MOBSTER_SNAPSHOT_DECRYPTION_KEYS must be a JSON object mapping SHA-256 key IDs to lowercase hex keys")?;
     let encoded = entries.get(expected_id)
         .ok_or_else(|| anyhow!("no configured snapshot decryption key matches manifest key ID {}", expected_id))?;
     let key = parse_key_hex(encoded)?;
     if key_id(&key) != expected_id { bail!("snapshot keyring entry does not match its key ID"); }
     Ok(key)
+}
+
+fn snapshot_decryption_key(expected_id: &str) -> Result<[u8; 32]> {
+    let active = snapshot_encryption_key()?;
+    let raw = std::env::var("MOBSTER_SNAPSHOT_DECRYPTION_KEYS").ok();
+    resolve_snapshot_decryption_key(expected_id, &active, raw.as_deref())
 }
 
 fn chunk_aad(path: &str, counter: u32, length: u32) -> Vec<u8> {
@@ -312,6 +321,48 @@ fn validate_relative_path(path: &str) -> Result<()> {
 mod snapshot_encryption_tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn key_rotation_restores_old_snapshots_and_fails_closed() {
+        let old_key = [0x11u8; 32];
+        let new_key = [0x22u8; 32];
+        let old_id = key_id(&old_key);
+        let new_id = key_id(&new_key);
+        let keyring = serde_json::json!({old_id.clone(): format!("{:02x}", 0x11).repeat(32)}).to_string();
+
+        assert_eq!(resolve_snapshot_decryption_key(&new_id, &new_key, None).unwrap(), new_key);
+        assert_eq!(resolve_snapshot_decryption_key(&old_id, &new_key, Some(&keyring)).unwrap(), old_key);
+        assert!(resolve_snapshot_decryption_key(&old_id, &new_key, None).is_err());
+        assert!(resolve_snapshot_decryption_key(&old_id, &new_key, Some("{}")).is_err());
+
+        let mismatched = serde_json::json!({old_id.clone(): format!("{:02x}", 0x33).repeat(32)}).to_string();
+        assert!(resolve_snapshot_decryption_key(&old_id, &new_key, Some(&mismatched)).is_err());
+    }
+
+    #[test]
+    fn legacy_v3_manifest_without_key_id_keeps_its_signed_payload_shape() {
+        let object = SnapshotObject {
+            path: "frontier.sqlite".into(),
+            key: "nodes/id/snapshots/generation/frontier.sqlite".into(),
+            size: 12,
+            sha256: "ab".repeat(32),
+        };
+        let legacy_json = serde_json::json!({
+            "format_version": 3,
+            "node_id": "node",
+            "created_at": 123,
+            "objects": [object],
+            "signature": "00".repeat(64)
+        });
+        let manifest: SnapshotManifest = serde_json::from_value(legacy_json).unwrap();
+        assert_eq!(manifest.encryption_key_id, None);
+        let payload = manifest_signing_bytes(
+            PREVIOUS_SNAPSHOT_FORMAT, &manifest.node_id, manifest.created_at,
+            &manifest.objects, manifest.encryption_key_id.as_deref()
+        ).unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+        assert!(value.get("encryption_key_id").is_none());
+    }
 
     #[test]
     fn encrypted_snapshot_round_trips_and_authenticates_chunks() {
