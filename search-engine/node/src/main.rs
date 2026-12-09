@@ -28,7 +28,7 @@ use sha2::{Digest, Sha256};
 use std::{
     env,
     fs::{self, File},
-    io::{self, BufRead, BufReader},
+    io::{self, BufRead, BufReader, Read, Seek, SeekFrom},
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::Arc,
@@ -1322,28 +1322,66 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
     Ok((accepted, replay.end_offset))
 }
 
+const WARC_CHECKPOINT_FINGERPRINT_BYTES: u64 = 64 * 1024;
+
+#[derive(Debug, Serialize, Deserialize)]
+struct WarcReplayCheckpoint {
+    offset: u64,
+    archive_len: u64,
+    prefix_fingerprint: String,
+}
+
 fn warc_checkpoint_path(data_dir: &Path) -> PathBuf {
     data_dir.join("crawl.warc.offset")
 }
 
-fn write_warc_checkpoint(data_dir: &Path, offset: u64) -> Result<()> {
+fn warc_prefix_fingerprint(archive_path: &Path, offset: u64) -> Result<String> {
+    let start = offset.saturating_sub(WARC_CHECKPOINT_FINGERPRINT_BYTES);
+    let length = offset.saturating_sub(start);
+    let mut file = File::open(archive_path)
+        .with_context(|| format!("open WARC archive {} for checkpoint fingerprint", archive_path.display()))?;
+    file.seek(SeekFrom::Start(start))?;
+    let mut bytes = vec![0u8; usize::try_from(length)?];
+    file.read_exact(&mut bytes).context("read WARC checkpoint fingerprint window")?;
+    Ok(format!("{:x}", Sha256::digest(&bytes)))
+}
+
+fn write_warc_checkpoint(data_dir: &Path, archive_path: &Path, offset: u64) -> Result<()> {
     fs::create_dir_all(data_dir)?;
+    let archive_len = fs::metadata(archive_path)
+        .with_context(|| format!("read WARC archive metadata {}", archive_path.display()))?
+        .len();
+    if offset > archive_len {
+        return Err(anyhow!("WARC replay checkpoint exceeds archive length"));
+    }
+    let checkpoint = WarcReplayCheckpoint {
+        offset,
+        archive_len,
+        prefix_fingerprint: warc_prefix_fingerprint(archive_path, offset)?,
+    };
     let path = warc_checkpoint_path(data_dir);
     let temporary = data_dir.join("crawl.warc.offset.tmp");
-    fs::write(&temporary, offset.to_string())
+    fs::write(&temporary, serde_json::to_vec(&checkpoint)?)
         .with_context(|| format!("write WARC checkpoint {}", temporary.display()))?;
     fs::rename(&temporary, &path)
         .with_context(|| format!("activate WARC checkpoint {}", path.display()))?;
     Ok(())
 }
 
-fn read_warc_checkpoint(data_dir: &Path) -> Result<u64> {
+fn read_warc_checkpoint(data_dir: &Path) -> Result<Option<WarcReplayCheckpoint>> {
     let path = warc_checkpoint_path(data_dir);
-    if !path.exists() { return Ok(0); }
+    if !path.exists() { return Ok(None); }
     let raw = fs::read_to_string(&path)
         .with_context(|| format!("read WARC checkpoint {}", path.display()))?;
-    raw.trim().parse::<u64>()
-        .context("WARC checkpoint must contain a valid byte offset")
+    if let Ok(checkpoint) = serde_json::from_str::<WarcReplayCheckpoint>(&raw) {
+        return Ok(Some(checkpoint));
+    }
+    // Legacy offset-only checkpoints have no archive identity. Force one
+    // complete replay rather than trusting an unverifiable byte position.
+    if raw.trim().parse::<u64>().is_ok() {
+        return Ok(None);
+    }
+    Err(anyhow!("WARC checkpoint must contain valid checkpoint JSON or a legacy byte offset"))
 }
 
 fn ingest_warc_incremental(
@@ -1352,15 +1390,25 @@ fn ingest_warc_incremental(
     archive_path: &Path,
     data_dir: &Path,
 ) -> Result<usize> {
-    let mut offset = read_warc_checkpoint(data_dir)?;
     let archive_len = fs::metadata(archive_path)
         .with_context(|| format!("read WARC archive metadata {}", archive_path.display()))?
         .len();
-    // Recovery may have truncated a damaged tail after the saved checkpoint.
-    // Replaying from zero is safe because WARC replacement is idempotent.
-    if offset > archive_len { offset = 0; }
+    let checkpoint = read_warc_checkpoint(data_dir)?;
+    let mut offset = checkpoint.as_ref().map(|c| c.offset).unwrap_or(0);
+
+    if let Some(checkpoint) = checkpoint {
+        let archive_was_replaced_or_truncated = archive_len < checkpoint.archive_len;
+        let prefix_changed = !archive_was_replaced_or_truncated
+            && (offset > archive_len
+                || warc_prefix_fingerprint(archive_path, offset)? != checkpoint.prefix_fingerprint);
+        if archive_was_replaced_or_truncated || prefix_changed {
+            warn!("WARC archive identity changed before saved replay checkpoint; rebuilding index from archive start");
+            offset = 0;
+        }
+    }
+
     let (count, end_offset) = ingest_warc_from(index, fields, archive_path, offset)?;
-    write_warc_checkpoint(data_dir, end_offset)?;
+    write_warc_checkpoint(data_dir, archive_path, end_offset)?;
     Ok(count)
 }
 
@@ -1372,7 +1420,7 @@ fn ingest_warc_and_checkpoint(
 ) -> Result<usize> {
     let count = ingest_warc(index, fields, archive_path)?;
     let end_offset = fs::metadata(archive_path)?.len();
-    write_warc_checkpoint(data_dir, end_offset)?;
+    write_warc_checkpoint(data_dir, input, end_offset)?;
     Ok(count)
 }
 
