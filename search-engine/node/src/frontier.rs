@@ -136,7 +136,7 @@ impl Frontier {
                 && host.len() <= MAX_HOST_BYTES
                 && host == host.to_ascii_lowercase()
                 && !host.ends_with('.')
-                && host.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b':'))
+                && host.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b':' | b'[' | b']'))
         }
 
         if !valid_host(source_host) {
