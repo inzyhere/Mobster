@@ -1,5 +1,7 @@
 use crate::{identity::NodeIdentity, snapshot_storage::SnapshotStorage};
 use anyhow::{Context, Result, anyhow, bail};
+use aes_gcm::{Aes256Gcm, KeyInit, Nonce, aead::{Aead, Payload}};
+use rand_core::{OsRng, RngCore};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -14,6 +16,9 @@ use uuid::Uuid;
 const SNAPSHOT_FORMAT: u32 = 2;
 const MAX_MANIFEST_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_RESTORED_FILE_BYTES: u64 = 10 * 1024 * 1024 * 1024;
+const MAX_ENCRYPTED_FILE_BYTES: u64 = MAX_RESTORED_FILE_BYTES + 1024 * 1024;
+const ENCRYPTION_CHUNK_BYTES: usize = 1024 * 1024;
+const ENCRYPTION_MAGIC: &[u8; 8] = b"MOBENC01";
 const SNAPSHOT_FILES: &[&str] = &[
     "node-ed25519.key",
     "crawl.warc.gz",
@@ -107,6 +112,123 @@ fn sha256_file(path: &Path) -> Result<(u64, String)> {
     Ok((size, format!("{:x}", hasher.finalize())))
 }
 
+fn snapshot_encryption_key() -> Result<[u8; 32]> {
+    let value = std::env::var("MOBSTER_SNAPSHOT_ENCRYPTION_KEY")
+        .context("MOBSTER_SNAPSHOT_ENCRYPTION_KEY must be configured for snapshot encryption and restore")?;
+    if value.len() != 64 || !value.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()) {
+        bail!("MOBSTER_SNAPSHOT_ENCRYPTION_KEY must be 64 lowercase hexadecimal characters");
+    }
+    let mut key = [0u8; 32];
+    for (index, pair) in value.as_bytes().chunks_exact(2).enumerate() {
+        let high = (pair[0] as char).to_digit(16).ok_or_else(|| anyhow!("invalid encryption key hex"))? as u8;
+        let low = (pair[1] as char).to_digit(16).ok_or_else(|| anyhow!("invalid encryption key hex"))? as u8;
+        key[index] = (high << 4) | low;
+    }
+    Ok(key)
+}
+
+fn chunk_nonce(prefix: &[u8; 8], counter: u32) -> [u8; 12] {
+    let mut nonce = [0u8; 12];
+    nonce[..8].copy_from_slice(prefix);
+    nonce[8..].copy_from_slice(&counter.to_be_bytes());
+    nonce
+}
+
+fn chunk_aad(path: &str, counter: u32, length: u32) -> Vec<u8> {
+    let mut aad = Vec::with_capacity(path.len() + 8);
+    aad.extend_from_slice(path.as_bytes());
+    aad.extend_from_slice(&counter.to_be_bytes());
+    aad.extend_from_slice(&length.to_be_bytes());
+    aad
+}
+
+/// Encrypts in bounded 1 MiB chunks; each chunk has an independent GCM tag.
+/// The authenticated zero-length final record detects truncation.
+fn encrypt_snapshot_file(source: &Path, destination: &Path, logical_path: &str, key: &[u8; 32]) -> Result<()> {
+    let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| anyhow!("invalid AES-256-GCM key"))?;
+    let mut input = File::open(source)?;
+    let mut output = File::create(destination)?;
+    let mut prefix = [0u8; 8];
+    OsRng.fill_bytes(&mut prefix);
+    output.write_all(ENCRYPTION_MAGIC)?;
+    output.write_all(&prefix)?;
+    let mut counter = 0u32;
+    let mut buffer = vec![0u8; ENCRYPTION_CHUNK_BYTES];
+
+    loop {
+        let count = input.read(&mut buffer)?;
+        let length = u32::try_from(count).context("snapshot encryption chunk length overflow")?;
+        let nonce_bytes = chunk_nonce(&prefix, counter);
+        let aad = chunk_aad(logical_path, counter, length);
+        let encrypted = cipher.encrypt(
+            Nonce::from_slice(&nonce_bytes),
+            Payload { msg: &buffer[..count], aad: &aad },
+        ).map_err(|_| anyhow!("snapshot encryption failed"))?;
+        output.write_all(&length.to_be_bytes())?;
+        output.write_all(&encrypted)?;
+        counter = counter.checked_add(1).ok_or_else(|| anyhow!("snapshot encryption chunk counter overflow"))?;
+        if count == 0 { break; }
+    }
+    output.sync_all()?;
+    Ok(())
+}
+
+fn decrypt_snapshot_file(source: &Path, destination: &Path, logical_path: &str, key: &[u8; 32]) -> Result<()> {
+    let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| anyhow!("invalid AES-256-GCM key"))?;
+    let mut input = File::open(source)?;
+    let mut magic = [0u8; 8];
+    input.read_exact(&mut magic).context("read encrypted snapshot header")?;
+    if &magic != ENCRYPTION_MAGIC {
+        bail!("snapshot object is not in the encrypted format");
+    }
+    let mut prefix = [0u8; 8];
+    input.read_exact(&mut prefix).context("read encrypted snapshot nonce prefix")?;
+    let mut output = File::create(destination)?;
+    let mut counter = 0u32;
+    let mut total_plaintext = 0u64;
+
+    loop {
+        let mut length_bytes = [0u8; 4];
+        input.read_exact(&mut length_bytes).context("encrypted snapshot is truncated before final record")?;
+        let length = u32::from_be_bytes(length_bytes);
+        if length as usize > ENCRYPTION_CHUNK_BYTES {
+            bail!("encrypted snapshot chunk exceeds configured limit");
+        }
+        let encrypted_length = length as usize + 16;
+        let mut encrypted = vec![0u8; encrypted_length];
+        input.read_exact(&mut encrypted).context("encrypted snapshot chunk is truncated")?;
+        let nonce_bytes = chunk_nonce(&prefix, counter);
+        let aad = chunk_aad(logical_path, counter, length);
+        let plaintext = cipher.decrypt(
+            Nonce::from_slice(&nonce_bytes),
+            Payload { msg: &encrypted, aad: &aad },
+        ).map_err(|_| anyhow!("snapshot authentication failed for {}", logical_path))?;
+
+        if length == 0 {
+            if !plaintext.is_empty() {
+                bail!("encrypted snapshot final record is invalid");
+            }
+            let mut trailing = [0u8; 1];
+            if input.read(&mut trailing)? != 0 {
+                bail!("encrypted snapshot contains trailing data");
+            }
+            break;
+        }
+        if plaintext.len() != length as usize {
+            bail!("decrypted snapshot chunk length is invalid");
+        }
+        total_plaintext = total_plaintext.checked_add(plaintext.len() as u64)
+            .ok_or_else(|| anyhow!("decrypted snapshot size overflow"))?;
+        if total_plaintext > MAX_RESTORED_FILE_BYTES {
+            bail!("decrypted snapshot file exceeds configured size limit");
+        }
+        output.write_all(&plaintext)?;
+        counter = counter.checked_add(1).ok_or_else(|| anyhow!("snapshot decryption chunk counter overflow"))?;
+    }
+    output.sync_all()?;
+    Ok(())
+}
+
 fn lock_warc_shared(data_dir: &Path) -> Result<File> {
     let archive = data_dir.join("crawl.warc.gz");
     // Always lock the stable sidecar, even before the archive exists. The
@@ -198,6 +320,7 @@ mod manifest_signature_tests {
 /// only after every object and the manifest have uploaded successfully.
 pub async fn upload(data_dir: &Path) -> Result<()> {
     let storage = SnapshotStorage::from_env()?;
+    let encryption_key = snapshot_encryption_key()?;
     fs::create_dir_all(data_dir)?;
     // Serialize the complete snapshot transaction, including latest.json
     // publication, across scheduler/manual invocations sharing this data dir.
@@ -242,11 +365,14 @@ pub async fn upload(data_dir: &Path) -> Result<()> {
 
         let mut objects = Vec::new();
         for (name, path) in &staged_paths {
-            let (size, sha256) = sha256_file(path)?;
-            if size > MAX_RESTORED_FILE_BYTES { bail!("snapshot file exceeds configured size limit"); }
+            let encrypted_path = staging.join(format!("{}.enc", name));
+            encrypt_snapshot_file(path, &encrypted_path, name, &encryption_key)?;
+            let (size, sha256) = sha256_file(&encrypted_path)?;
+            if size > MAX_ENCRYPTED_FILE_BYTES { bail!("encrypted snapshot file exceeds configured size limit"); }
             let key = format!("{}/{}", prefix, name);
-            storage.upload_file(&key, path).await?;
+            storage.upload_file(&key, &encrypted_path).await?;
             objects.push(SnapshotObject { path: name.clone(), key, size, sha256 });
+            fs::remove_file(&encrypted_path)?;
         }
 
         let signing_bytes = manifest_signing_bytes(
@@ -284,6 +410,7 @@ pub async fn upload(data_dir: &Path) -> Result<()> {
 /// directory rename. This avoids exposing a partially restored set of node files.
 pub async fn restore_latest(data_dir: &Path, node_id: &str) -> Result<()> {
     let storage = SnapshotStorage::from_env()?;
+    let encryption_key = snapshot_encryption_key()?;
     if node_id.len() != 64 || !node_id.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()) {
         bail!("node ID must be a lowercase 64-character SHA-256 fingerprint");
     }
@@ -359,16 +486,19 @@ pub async fn restore_latest(data_dir: &Path, node_id: &str) -> Result<()> {
             let expected_key = format!("{}/{}", snapshot_prefix, object.path);
             if !seen.insert(object.path.clone())
                 || object.key != expected_key
-                || object.size > MAX_RESTORED_FILE_BYTES
+                || object.size > MAX_ENCRYPTED_FILE_BYTES
             {
                 bail!("snapshot manifest contains an invalid object");
             }
-            let target = payload.join(&object.path);
-            storage.download_file(&object.key, &target).await?;
-            let (actual_size, actual_hash) = sha256_file(&target)?;
+            let encrypted_target = staging_root.join(format!("{}.enc", object.path));
+            storage.download_file(&object.key, &encrypted_target).await?;
+            let (actual_size, actual_hash) = sha256_file(&encrypted_target)?;
             if actual_size != object.size || actual_hash != object.sha256 {
                 bail!("snapshot integrity check failed for {}", object.path);
             }
+            let target = payload.join(&object.path);
+            decrypt_snapshot_file(&encrypted_target, &target, &object.path, &encryption_key)?;
+            fs::remove_file(&encrypted_target)?;
         }
 
         let identity_path = payload.join("node-ed25519.key");
