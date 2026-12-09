@@ -3021,29 +3021,6 @@ async fn main() -> Result<()> {
             let bind: SocketAddr = args.get(2).map(String::as_str).unwrap_or("127.0.0.1:8787").parse()
                 .context("invalid bind address")?;
             validate_bind(bind)?;
-            // Directory sync is optional and configured per node. Discovered
-            // advertisements remain candidates; this never grants peer trust.
-            if let Ok(directory_url) = env::var("MOBSTER_DIRECTORY_URL") {
-                let directory_url = directory_url.trim().to_owned();
-                if !directory_url.is_empty() {
-                    let registry_path = data_dir.join("peers.sqlite");
-                    tokio::spawn(async move {
-                        let mut interval = tokio::time::interval(std::time::Duration::from_secs(15 * 60));
-                        loop {
-                            interval.tick().await;
-                            let now = std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
-                            match directory_client::sync_directory(&directory_url, &registry_path, now).await {
-                                Ok((accepted, rejected)) => info!(accepted, rejected,
-                                    "automatic directory sync completed; candidates are not trusted automatically"),
-                                Err(error) => warn!(%error, "automatic directory sync failed; will retry"),
-                            }
-                        }
-                    });
-                    info!("automatic peer directory sync enabled (15-minute interval)");
-                }
-            }
             // On ephemeral hosts, restore the explicitly configured node snapshot
             // before opening the index or any SQLite state. Never guess an identity.
             let identity_path = data_dir.join("node-ed25519.key");
@@ -3078,6 +3055,32 @@ async fn main() -> Result<()> {
             let identity = identity::NodeIdentity::load_or_create(&data_dir)?;
             info!(node_id = %identity.node_id(), public_key = %identity.public_key_hex(), "search node identity ready");
 
+            // Start peer-directory sync only after restore and node initialization.
+            // Its immediate first tick may create peers.sqlite, which must not race
+            // snapshot restore into an initially empty data directory.
+            // Directory sync is optional and configured per node. Discovered
+            // advertisements remain candidates; this never grants peer trust.
+            if let Ok(directory_url) = env::var("MOBSTER_DIRECTORY_URL") {
+                let directory_url = directory_url.trim().to_owned();
+                if !directory_url.is_empty() {
+                    let registry_path = data_dir.join("peers.sqlite");
+                    tokio::spawn(async move {
+                        let mut interval = tokio::time::interval(std::time::Duration::from_secs(15 * 60));
+                        loop {
+                            interval.tick().await;
+                            let now = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
+                            match directory_client::sync_directory(&directory_url, &registry_path, now).await {
+                                Ok((accepted, rejected)) => info!(accepted, rejected,
+                                    "automatic directory sync completed; candidates are not trusted automatically"),
+                                Err(error) => warn!(%error, "automatic directory sync failed; will retry"),
+                            }
+                        }
+                    });
+                    info!("automatic peer directory sync enabled (15-minute interval)");
+                }
+            }
             // Periodically publish immutable snapshots when private object storage
             // is fully configured. The first interval tick is immediate.
             if snapshot_storage::SnapshotStorage::from_env().is_ok() {
