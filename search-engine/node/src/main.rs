@@ -130,6 +130,8 @@ struct SearchHit {
     thumbnail_url: Option<String>,
     duration: Option<String>,
     published_at: Option<String>,
+    #[serde(skip)]
+    content_simhash: Option<u64>,
 }
 
 fn schema_and_fields() -> (Schema, Fields) {
@@ -1293,6 +1295,7 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
             };
             writer.delete_term(Term::from_field_text(fields.content_hash, &fingerprint));
             record.add_text(fields.content_hash, &fingerprint);
+            if content_type == "web" { if let Some(signature) = content_simhash(&searchable_text) { record.add_text(fields.content_hash, &format!("simhash:{signature:016x}")); } }
             record.add_u64(fields.fetched_at, response.fetched_at);
             writer.add_document(record).context("add replayed WARC video document to index")?;
             accepted += 1;
@@ -1434,6 +1437,7 @@ fn ingest_jsonl(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
         let fingerprint = content_fingerprint(&doc.title, &searchable_text, content_type);
         writer.delete_term(Term::from_field_text(fields.content_hash, &fingerprint));
         record.add_text(fields.content_hash, &fingerprint);
+        if content_type == "web" { if let Some(signature) = content_simhash(&searchable_text) { record.add_text(fields.content_hash, &format!("simhash:{signature:016x}")); } }
         record.add_u64(fields.fetched_at, doc.fetched_at);
         writer.add_document(record).context("add document to index")?;
         accepted += 1;
@@ -1689,7 +1693,7 @@ async fn search(
         local.results = merged.into_iter().map(|hit| SearchHit {
             title: hit.title, url: hit.url, domain: hit.domain, snippet: hit.snippet,
             content_type: "web".into(), video_description: None, thumbnail_url: None,
-            duration: None, published_at: None,
+            duration: None, published_at: None, content_simhash: None,
         }).collect();
     }
     Ok(Json(local))
@@ -1749,6 +1753,8 @@ fn search_sync(
         let thumbnail_url = doc.get_first(state.fields.thumbnail_url).and_then(|v| v.as_str()).map(str::to_owned);
         let duration = doc.get_first(state.fields.duration).and_then(|v| v.as_str()).map(str::to_owned);
         let published_at = doc.get_first(state.fields.published_at).and_then(|v| v.as_str()).map(str::to_owned);
+        let content_simhash = doc.get_all(state.fields.content_hash).filter_map(|value| value.as_str())
+            .find_map(|value| value.strip_prefix("simhash:")).and_then(|value| u64::from_str_radix(value, 16).ok());
         let fetched_at = doc.get_first(state.fields.fetched_at).and_then(|value| value.as_u64()).unwrap_or(0);
         // Apply a small, bounded recency signal only when the index has a real
         // fetch timestamp. Old/imported records with timestamp 0 keep pure BM25.
@@ -1760,7 +1766,8 @@ fn search_sync(
         };
         let title_multiplier = title_relevance_multiplier(&title, &query);
         candidates.push((bm25_score * freshness_multiplier as f32 * title_multiplier, SearchHit {
-            title, url, domain, snippet, content_type, video_description, thumbnail_url, duration, published_at
+            title, url, domain, snippet, content_type, video_description, thumbnail_url, duration, published_at,
+            content_simhash,
         }));
     }
 
@@ -1820,55 +1827,66 @@ fn title_relevance_multiplier(title: &str, query: &str) -> f32 {
 /// Suppress near-identical pages that share a normalized title and have
 /// highly overlapping word-shingle previews. This is intentionally conservative:
 /// short snippets are not compared, and different titles are never collapsed.
+/// Compute a 64-bit SimHash over normalized three-word shingles.
+fn content_simhash(body: &str) -> Option<u64> {
+    let words = body.split(|ch: char| !ch.is_alphanumeric())
+        .filter(|word| !word.is_empty()).map(str::to_lowercase).collect::<Vec<_>>();
+    if words.len() < 17 { return None; }
+    let mut weights = [0i32; 64];
+    for window in words.windows(3) {
+        let digest = Sha256::digest(window.join(" ").as_bytes());
+        let hash = u64::from_be_bytes(digest[..8].try_into().ok()?);
+        for (bit, weight) in weights.iter_mut().enumerate() {
+            if hash & (1u64 << bit) != 0 { *weight += 1; } else { *weight -= 1; }
+        }
+    }
+    let mut signature = 0u64;
+    for (bit, weight) in weights.iter().enumerate() {
+        if *weight >= 0 { signature |= 1u64 << bit; }
+    }
+    Some(signature)
+}
+
 fn suppress_near_duplicate_hits(hits: Vec<(f32, SearchHit)>) -> Vec<(f32, SearchHit)> {
     use std::collections::HashSet;
-
     fn normalized_title(title: &str) -> String {
-        title.split_whitespace()
-            .map(|part| part.trim_matches(|ch: char| !ch.is_alphanumeric()).to_lowercase())
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ")
+        title.split_whitespace().map(|part| part.trim_matches(|ch: char| !ch.is_alphanumeric()).to_lowercase())
+            .filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ")
     }
-
     fn shingles(text: &str) -> HashSet<String> {
-        let words = text.split(|ch: char| !ch.is_alphanumeric())
-            .filter(|word| !word.is_empty())
-            .map(str::to_lowercase)
-            .collect::<Vec<_>>();
+        let words = text.split(|ch: char| !ch.is_alphanumeric()).filter(|word| !word.is_empty())
+            .map(str::to_lowercase).collect::<Vec<_>>();
         words.windows(3).map(|window| window.join(" ")).collect()
     }
-
     fn overlap(left: &HashSet<String>, right: &HashSet<String>) -> f32 {
         if left.is_empty() || right.is_empty() { return 0.0; }
         let common = left.intersection(right).count();
         common as f32 / (left.len() + right.len() - common) as f32
     }
-
-    // Keep the comparison pool bounded by the already bounded search candidate
-    // window. Video records are excluded: distinct clips can share page text.
-    let mut kept_previews: Vec<(String, HashSet<String>)> = Vec::new();
+    let mut kept_previews: Vec<(String, HashSet<String>, Option<u64>)> = Vec::new();
     let mut kept = Vec::with_capacity(hits.len());
     for (score, hit) in hits {
         let title_key = normalized_title(&hit.title);
         let preview_shingles = shingles(&hit.snippet);
-        let has_enough_evidence = preview_shingles.len() >= 15;
-        let duplicate = hit.content_type == "web"
-            && has_enough_evidence
-            && kept_previews.iter().any(|(previous_title, previous_shingles)| {
-                let similarity = overlap(previous_shingles, &preview_shingles);
-                if previous_title == &title_key {
-                    similarity >= 0.85
-                } else {
-                    // Different titles need much stronger body evidence to avoid
-                    // hiding separate articles that happen to cover the same topic.
-                    similarity >= 0.92
+        let enough_preview = preview_shingles.len() >= 15;
+        let duplicate = hit.content_type == "web" && kept_previews.iter().any(
+            |(previous_title, previous_shingles, previous_simhash)| {
+                match (hit.content_simhash, *previous_simhash) {
+                    (Some(current), Some(previous)) => {
+                        let distance = (current ^ previous).count_ones();
+                        if previous_title == &title_key { distance <= 5 } else { distance <= 3 }
+                    }
+                    _ if enough_preview => {
+                        let similarity = overlap(previous_shingles, &preview_shingles);
+                        if previous_title == &title_key { similarity >= 0.85 } else { similarity >= 0.92 }
+                    }
+                    _ => false,
                 }
-            });
-
+            }
+        );
         if duplicate { continue; }
-        if hit.content_type == "web" && has_enough_evidence {
-            kept_previews.push((title_key, preview_shingles));
+        if hit.content_type == "web" && (hit.content_simhash.is_some() || enough_preview) {
+            kept_previews.push((title_key, preview_shingles, hit.content_simhash));
         }
         kept.push((score, hit));
     }
@@ -2478,6 +2496,7 @@ mod tests {
             thumbnail_url: None,
             duration: None,
             published_at: None,
+            content_simhash: None,
         };
         let ordered = diversify_search_hits(vec![
             make_hit("same.example", "first"),
