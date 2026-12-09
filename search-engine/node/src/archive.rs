@@ -607,15 +607,15 @@ mod tests {
     fn common_crawl_import_append_is_idempotent_across_retries() {
         let temp = tempfile::tempdir().unwrap();
         let archive = temp.path().join("mobster.warc.gz");
-        let http = b"HTTP/1.1 200 OK\\r\\nContent-Type: text/html\\r\\n\\r\\n<title>Imported</title>";
+        let http = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<title>Imported</title>";
         let warc = format!(
-            "WARC/1.0\\r\\nWARC-Type: response\\r\\nWARC-Target-URI: https://example.org/imported\\r\\nContent-Length: {}\\r\\n\\r\\n",
+            "WARC/1.0\r\nWARC-Type: response\r\nWARC-Target-URI: https://example.org/imported\r\nContent-Length: {}\r\n\r\n",
             http.len()
         );
         let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
         encoder.write_all(warc.as_bytes()).unwrap();
         encoder.write_all(http).unwrap();
-        encoder.write_all(b"\\r\\n\\r\\n").unwrap();
+        encoder.write_all(b"\r\n\r\n").unwrap();
         let compressed = encoder.finish().unwrap();
 
         assert!(append_common_crawl_warc_gzip_member_idempotent(
