@@ -247,7 +247,7 @@ impl Frontier {
         source_count: u32,
     ) -> Result<()> {
         if algorithm_version.is_empty() || algorithm_version.len() > 64
-            || graph_edge_count > 100_000 || source_count == 0 || source_count > 128
+            || graph_edge_count > 100_000 || source_count > 128
             || scores.len() > 10_000
         {
             bail!("invalid host centrality snapshot metadata");
