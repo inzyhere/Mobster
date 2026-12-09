@@ -37,6 +37,16 @@ pub struct OriginSchedule {
     pub crawl_delay_ms: u64,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct HostCentralityScore {
+    pub host: String,
+    pub score: f64,
+    pub computed_at: i64,
+    pub algorithm_version: String,
+    pub graph_edge_count: u64,
+    pub source_count: u32,
+}
+
 /// Durable, bounded crawl frontier. This module does not perform network I/O:
 /// callers must validate URLs and enforce robots/DNS policy before fetching.
 pub struct Frontier {
@@ -96,7 +106,17 @@ impl Frontier {
                  CHECK(source_host <> destination_host)
              );
              CREATE INDEX IF NOT EXISTS host_link_edges_destination_idx
-                 ON host_link_edges(destination_host);"
+                 ON host_link_edges(destination_host);
+             CREATE TABLE IF NOT EXISTS host_centrality_scores (
+                 host TEXT PRIMARY KEY NOT NULL,
+                 score REAL NOT NULL CHECK(score >= 0.0 AND score <= 1.0),
+                 computed_at INTEGER NOT NULL,
+                 algorithm_version TEXT NOT NULL,
+                 graph_edge_count INTEGER NOT NULL CHECK(graph_edge_count >= 0),
+                 source_count INTEGER NOT NULL CHECK(source_count > 0)
+             );
+             CREATE INDEX IF NOT EXISTS host_centrality_scores_rank_idx
+                 ON host_centrality_scores(score DESC, host ASC);"
         ).context("initialize crawl frontier schema")?;
         let has_robots_status = {
             let mut statement = connection.prepare("PRAGMA table_info(origin_schedule)")?;
@@ -214,6 +234,68 @@ impl Frontier {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(Some(edges))
+    }
+
+    /// Atomically replace the latest score snapshot. Metadata is repeated per
+    /// row so readers can reject stale or mixed algorithm versions.
+    pub fn replace_host_centrality_scores(
+        &mut self,
+        scores: &std::collections::BTreeMap<String, f64>,
+        computed_at: i64,
+        algorithm_version: &str,
+        graph_edge_count: u64,
+        source_count: u32,
+    ) -> Result<()> {
+        if algorithm_version.is_empty() || algorithm_version.len() > 64
+            || graph_edge_count > 100_000 || source_count == 0 || source_count > 128
+            || scores.len() > 10_000
+        {
+            bail!("invalid host centrality snapshot metadata");
+        }
+        for (host, score) in scores {
+            if host.is_empty() || host.len() > MAX_HOST_BYTES
+                || host != &host.to_ascii_lowercase()
+                || host.ends_with('.')
+                || !host.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b':' | b'[' | b']'))
+                || !score.is_finite() || !(0.0..=1.0).contains(score)
+            {
+                bail!("invalid host centrality score");
+            }
+        }
+
+        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute("DELETE FROM host_centrality_scores", [])?;
+        for (host, score) in scores {
+            tx.execute(
+                "INSERT INTO host_centrality_scores(
+                    host, score, computed_at, algorithm_version, graph_edge_count, source_count
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![host, score, computed_at, algorithm_version, graph_edge_count as i64, i64::from(source_count)],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Read the latest persisted scores in descending score order.
+    pub fn top_host_centrality_scores(&self, limit: usize) -> Result<Vec<HostCentralityScore>> {
+        let limit = limit.min(1_000) as i64;
+        let mut statement = self.connection.prepare(
+            "SELECT host, score, computed_at, algorithm_version, graph_edge_count, source_count
+             FROM host_centrality_scores
+             ORDER BY score DESC, host ASC LIMIT ?1"
+        )?;
+        let rows = statement.query_map(params![limit], |row| {
+            Ok(HostCentralityScore {
+                host: row.get(0)?,
+                score: row.get(1)?,
+                computed_at: row.get(2)?,
+                algorithm_version: row.get(3)?,
+                graph_edge_count: row.get::<_, i64>(4)?.max(0) as u64,
+                source_count: row.get::<_, i64>(5)?.max(0) as u32,
+            })
+        })?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
     }
 
     /// Insert a URL once. Duplicate discoveries never reset completed work or
