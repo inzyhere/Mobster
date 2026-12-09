@@ -1950,8 +1950,6 @@ async fn status(State(state): State<Arc<AppState>>) -> Result<Json<serde_json::V
     let data_dir = state.data_dir.clone();
     let _maintenance_lock = lock_index_maintenance_shared(&state.data_dir)
         .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, format!("index maintenance lock failed: {error}")))?;
-    let _maintenance_lock = lock_index_maintenance_shared(&state.data_dir)
-        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, format!("index maintenance lock failed: {error}")))?;
     refresh_index_snapshot_under_maintenance_lock(&state)
         .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, format!("index refresh failed: {error}")))?;
     let snapshot = state.index_state.read()
@@ -2123,7 +2121,9 @@ fn search_sync(
     kind: Option<String>,
     _permit: OwnedSemaphorePermit,
 ) -> Result<SearchResponse, (StatusCode, String)> {
-    refresh_index_snapshot(&state)
+    let _maintenance_lock = lock_index_maintenance_shared(&state.data_dir)
+        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, format!("index maintenance lock failed: {error}")))?;
+    refresh_index_snapshot_under_maintenance_lock(&state)
         .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, format!("index refresh failed: {error}")))?;
     let snapshot = state.index_state.read()
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "search index state lock is poisoned".into()))?;
