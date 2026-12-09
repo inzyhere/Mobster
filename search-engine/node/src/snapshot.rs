@@ -130,6 +130,9 @@ pub async fn upload(data_dir: &Path) -> Result<()> {
             }
             staged_paths.push((name.to_string(), staged));
         }
+        // Release the archive lock before any network transfer; crawling may resume
+        // while the immutable staged copy is uploaded.
+        drop(_archive_lock);
 
         if !staged_paths.iter().any(|(name, _)| name == "node-ed25519.key") {
             bail!("snapshot cannot be created without the node identity");
@@ -205,13 +208,14 @@ pub async fn restore_latest(data_dir: &Path, node_id: &str) -> Result<()> {
             bail!("snapshot manifest object count is invalid");
         }
 
+        let snapshot_prefix = pointer.manifest_key.strip_suffix("/manifest.json")
+            .ok_or_else(|| anyhow!("snapshot manifest key is malformed"))?;
         let mut seen = std::collections::HashSet::new();
         for object in &manifest.objects {
             validate_relative_path(&object.path)?;
+            let expected_key = format!("{}/{}", snapshot_prefix, object.path);
             if !seen.insert(object.path.clone())
-                || !object.key.starts_with(&format!("nodes/{}/snapshots/", node_id))
-                || object.key.contains("..")
-                || object.key.contains(char::from(92))
+                || object.key != expected_key
                 || object.size > MAX_RESTORED_FILE_BYTES
             {
                 bail!("snapshot manifest contains an invalid object");
