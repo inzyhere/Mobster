@@ -13,6 +13,7 @@ pub mod robots;
 pub mod crawler;
 pub mod url_safety;
 pub mod host_rank;
+pub mod common_crawl;
 
 use anyhow::{Context, Result, anyhow};
 use axum::{
@@ -2306,7 +2307,7 @@ fn validate_bind(bind: SocketAddr) -> Result<()> {
     Ok(())
 }
 fn print_usage() {
-    eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  ingest-warc <file.warc.gz> [data-dir]\n  rebuild-index [data-dir] [archive.warc.gz]\n  rank-hosts [data-dir]\n  seed-file <file.txt> [data-dir]\n  common-crawl-hosts <hosts.csv> [data-dir]\n  peer-advertise <https-base-url> [data-dir] [operator-label] [ttl-seconds]\n  peer-sync <https-directory-url> [data-dir]\n  peer-import <advertisement.json> [data-dir]\n  peer-list [data-dir]\n  peer-approve <node-id> [data-dir]\n  peer-revoke <node-id> [data-dir]\n  crawl-once <url> [data-dir]\n  crawl-run <seed-url> <max-pages:1-1000> [data-dir]\n  crawl-daemon <seed-url> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
+    eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  ingest-warc <file.warc.gz> [data-dir]\n  rebuild-index [data-dir] [archive.warc.gz]\n  rank-hosts [data-dir]\n  seed-file <file.txt> [data-dir]\n  common-crawl-hosts <hosts.csv> [data-dir]\n  common-crawl-import <records.csv> [data-dir] [max-records:1-1000]\n  peer-advertise <https-base-url> [data-dir] [operator-label] [ttl-seconds]\n  peer-sync <https-directory-url> [data-dir]\n  peer-import <advertisement.json> [data-dir]\n  peer-list [data-dir]\n  peer-approve <node-id> [data-dir]\n  peer-revoke <node-id> [data-dir]\n  crawl-once <url> [data-dir]\n  crawl-run <seed-url> <max-pages:1-1000> [data-dir]\n  crawl-daemon <seed-url> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
 }
 
 #[tokio::main]
@@ -2450,6 +2451,20 @@ async fn main() -> Result<()> {
             let accepted = seed_frontier_from_common_crawl_hosts(&mut frontier, Path::new(input))?;
             info!(accepted, "Common Crawl host seeds imported; WARC records are not downloaded by this command");
         }
+        "common-crawl-import" => {
+            let input = args.get(1).ok_or_else(|| anyhow!("missing Common Crawl records.csv path"))?;
+            let data_dir = PathBuf::from(args.get(2).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
+            let max_records = args.get(3).map(String::as_str).unwrap_or("100")
+                .parse::<usize>().context("max-records must be an integer")?;
+            let report = common_crawl::import_records_csv(Path::new(input), &data_dir, max_records).await?;
+            info!(imported=report.imported, skipped=report.skipped, failed=report.failed,
+                resumed_after_line=report.resumed_after_line, complete=report.complete,
+                "Common Crawl import batch finished");
+            if report.failed > 0 {
+                return Err(anyhow!("Common Crawl import stopped at a failed row; rerun the same command to resume"));
+            }
+        }
+
         "crawl-once" => {
             let seed = args.get(1).ok_or_else(|| anyhow!("missing seed URL"))?;
             let data_dir = PathBuf::from(args.get(2).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
