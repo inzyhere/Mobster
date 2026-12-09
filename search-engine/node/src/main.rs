@@ -1758,7 +1758,8 @@ fn search_sync(
         } else {
             1.0
         };
-        let title_multiplier = title_relevance_multiplier(&title, &query);\n        candidates.push((bm25_score * freshness_multiplier as f32 * title_multiplier, SearchHit {
+        let title_multiplier = title_relevance_multiplier(&title, &query);
+        candidates.push((bm25_score * freshness_multiplier as f32 * title_multiplier, SearchHit {
             title, url, domain, snippet, content_type, video_description, thumbnail_url, duration, published_at
         }));
     }
