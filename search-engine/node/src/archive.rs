@@ -521,7 +521,7 @@ mod tests {
         encoder.write_all(b"\r\n\r\n").unwrap();
         let compressed = encoder.finish().unwrap();
 
-        append_common_crawl_warc_gzip_member(&archive, &compressed).unwrap();
+        append_common_crawl_warc_gzip_member(&archive, &compressed, "https://example.org/imported").unwrap();
         let mut imported = Vec::new();
         assert_eq!(for_each_response(&archive, |record| {
             imported.push(record);
@@ -551,6 +551,7 @@ mod tests {
             assert!(append_common_crawl_warc_gzip_member(
                 &temp.path().join("reject.warc.gz"),
                 &compressed,
+                target,
             ).is_err());
         }
     }
