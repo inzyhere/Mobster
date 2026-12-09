@@ -28,3 +28,19 @@ services:
         value: fluxhub-private
       - key: MOBSTER_APPLY_MIGRATIONS
         value: "false"
+
+  - type: web
+    name: mobster-directory
+    runtime: docker
+    plan: free
+    region: ohio
+    branch: feature/mobster-discovery-feed
+    dockerfilePath: ./search-engine/node/Dockerfile
+    dockerContext: ./search-engine/node
+    autoDeploy: true
+    healthCheckPath: /healthz
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: RUST_LOG
+        value: info
