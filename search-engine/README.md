@@ -2,7 +2,7 @@
 
 This directory is an isolated, standalone search-engine project for Mobster.
 
-**Status: local Rust crawler/index/API prototype with continuous CLI worker and rebuild support. The Android Web tab now has a native Mobster Directory client scaffold, but no reachable HTTPS search endpoint is configured. Not production-ready.**
+**Status: local Rust crawler/index/API prototype with continuous CLI worker, publisher-metadata extraction and rebuild support. The Android Web tab now has a native Mobster Directory client scaffold, but no reachable HTTPS search endpoint is configured. Not production-ready.**
 
 ## Non-negotiable constraints
 
