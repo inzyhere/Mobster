@@ -61,6 +61,24 @@ The optional `description` is indexed alongside `body`, so description-only reco
 
 The API binds only to loopback. Public binding remains disabled until authentication, TLS termination and abuse controls exist.
 
+## Local index-lock contention measurement
+
+A standard-library Python harness is available at `scripts/index_lock_contention.py`. It creates a temporary, isolated index, starts the loopback API, sends concurrent search requests, and runs JSONL ingestion in separate processes so shared search locks contend with the exclusive maintenance lock. It captures `search`, `status`, and `exclusive_maintenance` wait/hold samples and reports p50/p95/p99 microseconds.
+
+Build the node first, then run:
+
+```sh
+python3 scripts/index_lock_contention.py \
+  --binary ./target/release/mobster-search \
+  --fixture ./path/to/representative-corpus.jsonl \
+  --query video \
+  --searchers 4 \
+  --duration 30 \
+  --maintenance-runs 3
+```
+
+The harness uses only localhost and a temporary data directory; it does not open or modify the normal Mobster data directory. The fixture should contain enough representative records for the expected index size and the query should match those records. A tiny fixture is useful only as a smoke measurement, not as a production sizing signal. This is a synthetic local workload, not a production benchmark. Compare several corpus sizes and repeated runs before considering a lock redesign. The harness has been added to source but has not been executed in this environment.
+
 ## Implemented crawler behavior
 
 - Durable SQLite frontier with URL deduplication, a global one-million-record cap, per-host active-queue caps, depth limit 32, atomic leases, expired-lease recovery, retries and failure states. Successful-fetch timestamps are persisted and used by the seven-day recrawl schedule. ETag and Last-Modified validators are persisted per URL and sent with conditional requests on recrawl; HTTP 304 responses refresh freshness without downloading or re-indexing the page body.
