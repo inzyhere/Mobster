@@ -857,6 +857,25 @@ mod tests {
     }
 
     #[test]
+    fn host_link_snapshot_is_complete_and_deterministically_ordered() {
+        let dir = tempdir().unwrap();
+        let mut frontier = Frontier::open(&dir.path().join("frontier.sqlite")).unwrap();
+        frontier.record_host_links(
+            "z.example",
+            &["b.example".to_owned(), "a.example".to_owned()],
+            1,
+        ).unwrap();
+        frontier.record_host_links("a.example", &["c.example".to_owned()], 2).unwrap();
+
+        let snapshot = frontier.host_link_snapshot().unwrap().unwrap();
+        assert_eq!(snapshot, vec![
+            ("a.example".to_owned(), "c.example".to_owned()),
+            ("z.example".to_owned(), "a.example".to_owned()),
+            ("z.example".to_owned(), "b.example".to_owned()),
+        ]);
+    }
+
+    #[test]
     fn host_link_graph_rejects_invalid_hosts_and_normalizes_nothing_silently() {
         let dir = tempdir().unwrap();
         let mut frontier = Frontier::open(&dir.path().join("frontier.sqlite")).unwrap();
