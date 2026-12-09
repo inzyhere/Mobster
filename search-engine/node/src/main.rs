@@ -2980,7 +2980,7 @@ async fn main() -> Result<()> {
             while processed < max_pages {
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
                     .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
-                let mut due_jobs = frontier.claim_due(now, 3_600, 1)?;
+                let mut due_jobs = frontier.claim_due(now, 300, 1)?;
                 let Some(mut job) = due_jobs.pop() else {
                     let (queued, _, _, _) = frontier.counts()?;
                     if queued == 0 || idle_seconds >= 60 { break; }
