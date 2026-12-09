@@ -2456,8 +2456,12 @@ async fn main() -> Result<()> {
             let data_dir = PathBuf::from(args.get(2).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
             let max_records = args.get(3).map(String::as_str).unwrap_or("100")
                 .parse::<usize>().context("max-records must be an integer")?;
+            let (index, fields) = open_or_create_index(&data_dir)?;
             let report = common_crawl::import_records_csv(Path::new(input), &data_dir, max_records).await?;
-            info!(imported=report.imported, skipped=report.skipped, failed=report.failed,
+            let indexed = if report.imported > 0 {
+                ingest_warc_incremental(&index, &fields, &data_dir.join("crawl.warc.gz"), &data_dir)?
+            } else { 0 };
+            info!(imported=report.imported, indexed, skipped=report.skipped, failed=report.failed,
                 resumed_after_line=report.resumed_after_line, complete=report.complete,
                 "Common Crawl import batch finished");
             if report.failed > 0 {
