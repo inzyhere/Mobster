@@ -39,7 +39,9 @@ Inspected upstream `splch/mycel` main at commit `07a671d03c4fbb68f459d24af262a3d
 
 - Mycel computes harmonic centrality from a persisted directed host-link graph. It uses exact breadth-first traversal for smaller graphs and a HyperBall/HyperLogLog approximation above a configured host threshold, then percentile-normalizes scores.
 - It uses Common Crawl's host score only as a bootstrap seed; its own observed webgraph can later replace that estimate.
-- Mobster currently has URL discovery and crawl scheduling, but its frontier is not a substitute for a durable, deduplicated host-link graph. Ranking cannot be ported correctly until page-to-page links are recorded with source host, destination host, and appropriate nofollow/self-link handling.
+- Mobster previously had URL discovery and crawl scheduling but no durable host-link graph. The current implementation now records directed cross-host edges from accepted HTML hyperlinks in the existing SQLite frontier database. It excludes self-links, respects the existing link-level and response-level nofollow filters, deduplicates edges, tracks first/last observation and a bounded observation count, and caps storage at two million edges and 500 destinations per page.
+- Sitemap and feed discoveries still enter the crawl frontier but are deliberately excluded from the hyperlink graph; they are not equivalent to observed page-to-page links.
+- This is graph data collection only. There is not yet a host centrality computation, ranking integration, graph export/API, or external Common Crawl score import. Existing databases acquire the new table automatically on open; no destructive migration is intended.
 - Treat external host ranks as a bounded prior, not as unquestioned truth. Preserve a separate source/provenance field and avoid silently mixing external scores with Mobster-measured graph scores.
 
 ### License and adoption decision
