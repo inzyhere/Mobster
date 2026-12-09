@@ -422,11 +422,10 @@ fn read_index_generation(data_dir: &Path) -> Result<String> {
 }
 
 /// Reopen the active Tantivy index when a rebuild has activated a new
-/// generation. The shared maintenance lock prevents observing the directory
-/// rename sequence halfway through; it is released after the replacement
-/// reader is fully constructed.
-fn refresh_index_snapshot(state: &AppState) -> Result<()> {
-    let _maintenance_lock = lock_index_maintenance_shared(&state.data_dir)?;
+/// generation. The caller holds the shared maintenance lock for the complete
+/// request, preventing a rebuild from swapping the directory between refresh
+/// and the query that uses the selected reader.
+fn refresh_index_snapshot_under_maintenance_lock(state: &AppState) -> Result<()> {
     let generation = read_index_generation(&state.data_dir)?;
     {
         let snapshot = state.index_state.read()
@@ -1949,12 +1948,17 @@ async fn health() -> impl IntoResponse {
 
 async fn status(State(state): State<Arc<AppState>>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let data_dir = state.data_dir.clone();
-    refresh_index_snapshot(&state)
+    let _maintenance_lock = lock_index_maintenance_shared(&state.data_dir)
+        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, format!("index maintenance lock failed: {error}")))?;
+    let _maintenance_lock = lock_index_maintenance_shared(&state.data_dir)
+        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, format!("index maintenance lock failed: {error}")))?;
+    refresh_index_snapshot_under_maintenance_lock(&state)
         .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, format!("index refresh failed: {error}")))?;
     let snapshot = state.index_state.read()
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "search index state lock is poisoned".into()))?;
     let index_documents = snapshot.reader.searcher().num_docs();
     drop(snapshot);
+    drop(_maintenance_lock);
     let details = tokio::task::spawn_blocking(move || -> Result<serde_json::Value> {
         let frontier_path = data_dir.join("frontier.sqlite");
         let (queued, leased, done, failed) = if frontier_path.exists() {
