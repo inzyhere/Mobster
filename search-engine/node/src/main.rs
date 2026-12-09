@@ -28,7 +28,7 @@ use sha2::{Digest, Sha256};
 use std::{
     env,
     fs::{self, File},
-    io::{self, BufRead, BufReader, Read, Seek, SeekFrom},
+    io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write},
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::Arc,
@@ -1361,10 +1361,19 @@ fn write_warc_checkpoint(data_dir: &Path, archive_path: &Path, offset: u64) -> R
     };
     let path = warc_checkpoint_path(data_dir);
     let temporary = data_dir.join("crawl.warc.offset.tmp");
-    fs::write(&temporary, serde_json::to_vec(&checkpoint)?)
+    let encoded = serde_json::to_vec(&checkpoint)?;
+    let mut file = File::create(&temporary)
+        .with_context(|| format!("create WARC checkpoint {}", temporary.display()))?;
+    file.write_all(&encoded)
         .with_context(|| format!("write WARC checkpoint {}", temporary.display()))?;
+    file.sync_all()
+        .with_context(|| format!("sync WARC checkpoint {}", temporary.display()))?;
+    drop(file);
     fs::rename(&temporary, &path)
         .with_context(|| format!("activate WARC checkpoint {}", path.display()))?;
+    // Persist the rename itself so a power loss cannot roll back the directory entry.
+    File::open(data_dir)?.sync_all()
+        .with_context(|| format!("sync WARC checkpoint directory {}", data_dir.display()))?;
     Ok(())
 }
 
