@@ -85,7 +85,18 @@ impl Frontier {
                  etag TEXT,
                  last_modified TEXT,
                  updated_at INTEGER NOT NULL
-             );"
+             );
+             CREATE TABLE IF NOT EXISTS host_link_edges (
+                 source_host TEXT NOT NULL,
+                 destination_host TEXT NOT NULL,
+                 first_seen_at INTEGER NOT NULL,
+                 last_seen_at INTEGER NOT NULL,
+                 observations INTEGER NOT NULL DEFAULT 1 CHECK(observations > 0),
+                 PRIMARY KEY(source_host, destination_host),
+                 CHECK(source_host <> destination_host)
+             );
+             CREATE INDEX IF NOT EXISTS host_link_edges_destination_idx
+                 ON host_link_edges(destination_host);"
         ).context("initialize crawl frontier schema")?;
         let has_robots_status = {
             let mut statement = connection.prepare("PRAGMA table_info(origin_schedule)")?;
@@ -110,6 +121,77 @@ impl Frontier {
              ON frontier(state, completed_at);"
         )?;
         Ok(Self { connection })
+    }
+
+    /// Persist observed cross-host HTML links as a bounded, deduplicated directed graph.
+    /// Callers must pass only URLs already accepted by the crawler's URL safety policy.
+    pub fn record_host_links(
+        &mut self,
+        source_host: &str,
+        destination_hosts: &[String],
+        observed_at: i64,
+    ) -> Result<usize> {
+        fn valid_host(host: &str) -> bool {
+            !host.is_empty()
+                && host.len() <= MAX_HOST_BYTES
+                && host == host.to_ascii_lowercase()
+                && !host.ends_with('.')
+                && host.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b':'))
+        }
+
+        if !valid_host(source_host) {
+            bail!("invalid source host for link graph");
+        }
+
+        const MAX_LINKS_PER_PAGE: usize = 500;
+        const MAX_HOST_LINK_EDGES: i64 = 2_000_000;
+        let mut unique = HashSet::new();
+        for host in destination_hosts.iter().take(MAX_LINKS_PER_PAGE * 2) {
+            if !valid_host(host) || host == source_host {
+                continue;
+            }
+            unique.insert(host.as_str());
+            if unique.len() >= MAX_LINKS_PER_PAGE {
+                break;
+            }
+        }
+        if unique.is_empty() {
+            return Ok(0);
+        }
+
+        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut edge_count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM host_link_edges", [], |row| row.get(0)
+        )?;
+        let mut inserted_or_updated = 0usize;
+        for destination_host in unique {
+            let exists: bool = tx.query_row(
+                "SELECT EXISTS(
+                    SELECT 1 FROM host_link_edges
+                    WHERE source_host = ?1 AND destination_host = ?2
+                )",
+                params![source_host, destination_host],
+                |row| row.get(0),
+            )?;
+            if !exists && edge_count >= MAX_HOST_LINK_EDGES {
+                continue;
+            }
+            let changed = tx.execute(
+                "INSERT INTO host_link_edges(
+                    source_host, destination_host, first_seen_at, last_seen_at, observations
+                 ) VALUES (?1, ?2, ?3, ?3, 1)
+                 ON CONFLICT(source_host, destination_host) DO UPDATE SET
+                    last_seen_at = MAX(host_link_edges.last_seen_at, excluded.last_seen_at),
+                    observations = MIN(host_link_edges.observations + 1, 2147483647)",
+                params![source_host, destination_host, observed_at],
+            )?;
+            if changed > 0 {
+                inserted_or_updated += 1;
+                if !exists { edge_count += 1; }
+            }
+        }
+        tx.commit()?;
+        Ok(inserted_or_updated)
     }
 
     /// Insert a URL once. Duplicate discoveries never reset completed work or
