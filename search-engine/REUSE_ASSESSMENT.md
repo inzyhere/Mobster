@@ -2,7 +2,7 @@
 
 **Branch:** `feature/mobster-discovery-feed`  
 **Assessment date:** 2026-12-09  
-**Decision:** reuse-first; preserve Mobster's API and safety boundaries.
+**Decision:** reuse-first; preserve Mobster's API and safety boundaries. First adopted upstream component: Mozilla Public Suffix List support via the MIT-licensed `psl` crate.
 
 This assessment is a source-selection checkpoint, not a claim that any candidate has been integrated or tested.
 
@@ -25,7 +25,7 @@ The target is therefore **selective reuse of proven components**, not an uncondi
 ## Initial technical decision
 
 1. **Do not replace the current node wholesale.** Its Mobster-specific URL safety, WARC replay, index API and signed peer protocol are valuable and already implemented.
-2. **Investigate Spider first for a bounded crawler-library experiment.** Compare actual fetch, robots, redirect, sitemap, extraction, concurrency, persistence and error-retry behavior against the current implementation. No cloud or paid Spider service may be required or enabled.
+2. **Reuse Spider's small `psl` dependency, not its crawler fetch path.** Mobster now groups result hosts by registrable publisher domain using Mozilla's Public Suffix List. This fixes subdomain-based diversity loopholes (for example, `www.example.co.uk` and `blog.example.co.uk`) without changing result scoring or stored index schema. The crate is MIT licensed and is the same PSL dependency used by Spider. Spider's crawler itself remains unadopted: its own HTTP client/DNS behavior must not bypass Mobster's pinned fetcher and URL safety boundary.
 3. **Use mycel as the full-stack reference and possible AGPL donor.** Prioritize its Common Crawl bootstrap, host-graph ranking, WARC shard transfer/recovery, disk accounting and operator controls. Reuse source only with the AGPL consequences understood and preserved.
 4. **Keep Mobster's public API stable.** Any adopted component must sit behind the existing Mobster API or a versioned adapter. Android should not become coupled to an upstream project's private data model.
 5. **Retain security controls even if an upstream library has similar features.** Verify SSRF/DNS rebinding, redirect downgrade, robots semantics, decompression/body limits, archive integrity, peer authentication and resource quotas at the integration boundary.
@@ -33,7 +33,7 @@ The target is therefore **selective reuse of proven components**, not an uncondi
 
 ## Integration gates
 
-Before adopting any source or dependency:
+Before adopting any further source or dependency:
 
 - Verify the exact upstream commit, release, license and transitive licenses.
 - Identify the precise modules and behaviors to replace; document what remains Mobster-owned.
