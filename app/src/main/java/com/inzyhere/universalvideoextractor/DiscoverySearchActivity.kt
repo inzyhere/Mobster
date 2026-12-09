@@ -173,6 +173,7 @@ private suspend fun searchMobsterDirectory(query: String, page: Int): MobsterDir
                 for (index in 0 until minOf(array.length(), 100)) {
                     val item = array.optJSONObject(index) ?: continue
                     val rawUrl = item.optString("url").trim()
+                    if (rawUrl.length > 2_048) continue
                     val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: continue
                     if ((!uri.scheme.equals("https", true) && !uri.scheme.equals("http", true)) || uri.host.isNullOrBlank() || !uri.userInfo.isNullOrBlank()) continue
                     val domain = uri.host.orEmpty().removePrefix("www.")
@@ -181,13 +182,14 @@ private suspend fun searchMobsterDirectory(query: String, page: Int): MobsterDir
                         for (sourceIndex in 0 until sources.length()) {
                             val source = sources.optJSONObject(sourceIndex) ?: continue
                             val sourceUrl = source.optString("url").trim()
+                            if (sourceUrl.length > 2_048) continue
                             val sourceUri = runCatching { Uri.parse(sourceUrl) }.getOrNull() ?: continue
                             if ((!sourceUri.scheme.equals("https", true) && !sourceUri.scheme.equals("http", true)) || sourceUri.host.isNullOrBlank() || !sourceUri.userInfo.isNullOrBlank()) continue
                             val sourceDomain = sourceUri.host.orEmpty().removePrefix("www.")
-                            add(MobsterAlternateSource(source.optString("title").ifBlank { sourceDomain }, sourceUrl, sourceDomain))
+                            add(MobsterAlternateSource(source.optString("title").ifBlank { sourceDomain }.take(512), sourceUrl, sourceDomain))
                         }
                     }.distinctBy { it.url }.take(10)
-                    add(MobsterDirectoryResult(item.optString("title").ifBlank { domain }, rawUrl, domain, item.optString("snippet"), alternates))
+                    add(MobsterDirectoryResult(item.optString("title").ifBlank { domain }.take(512), rawUrl, domain, item.optString("snippet").take(1_000), alternates))
                 }
             }
             MobsterDirectoryPage(parsed.distinctBy { it.url }, payload.optBoolean("has_more"))
