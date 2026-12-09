@@ -4,8 +4,8 @@ use ed25519_dalek::VerifyingKey;
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 
-const REQUEST_DOMAIN: &[u8] = b"mobster-peer-search-request-v1\0";
-const RESPONSE_DOMAIN: &[u8] = b"mobster-peer-search-response-v1\0";
+pub(crate) const REQUEST_DOMAIN: &[u8] = b"mobster-peer-search-request-v1\0";
+pub(crate) const RESPONSE_DOMAIN: &[u8] = b"mobster-peer-search-response-v1\0";
 const CLOCK_SKEW_SECS: i64 = 120;
 const MAX_QUERY_CHARS: usize = 512;
 const MAX_RESULTS: usize = 20;
