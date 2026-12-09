@@ -151,7 +151,7 @@ private suspend fun searchMobsterDirectory(query: String, page: Int): MobsterDir
             val responseCode = connection.responseCode
             if (responseCode !in 200..299) throw IllegalStateException("Search service returned HTTP $responseCode")
             val maxResponseBytes = 2 * 1024 * 1024
-            if (connection.contentLengthLong > maxResponseBytes) {
+            if (connection.contentLengthLong > maxResponseBytes.toLong()) {
                 throw IllegalStateException("Search service response exceeded the size limit")
             }
             val body = connection.inputStream.use { stream ->
