@@ -428,6 +428,70 @@ fn extract_html_title(input: &str) -> Option<String> {
     None
 }
 
+
+fn extract_html_description(input: &str) -> Option<String> {
+    let lower = input.to_ascii_lowercase();
+    let mut search_from = 0usize;
+    let mut open_graph = None;
+    let mut twitter = None;
+    while let Some(relative) = lower.get(search_from..)?.find("<meta") {
+        let start = search_from + relative;
+        let boundary = lower.as_bytes().get(start + 5).copied();
+        if !matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\\t') | Some(b'\\r') | Some(b'\\n')) {
+            search_from = start + 5;
+            continue;
+        }
+        let end = find_html_tag_end(input, start)?;
+        let tag = &input[start..=end];
+        search_from = end + 1;
+        let name = html_attribute(tag, "name").unwrap_or("").trim();
+        let property = html_attribute(tag, "property").unwrap_or("").trim();
+        let key = if name.eq_ignore_ascii_case("description") { 1 }
+            else if property.eq_ignore_ascii_case("og:description") { 2 }
+            else if name.eq_ignore_ascii_case("twitter:description") { 3 }
+            else { continue };
+        let Some(raw) = html_attribute(tag, "content") else { continue };
+        let decoded = html_escape::decode_html_entities(raw);
+        let value = html_to_text(&decoded);
+        let value = value.trim();
+        if value.is_empty() { continue; }
+        let value = truncate_utf8(value, MAX_DESCRIPTION_BYTES).to_owned();
+        match key {
+            1 => return Some(value),
+            2 if open_graph.is_none() => open_graph = Some(value),
+            3 if twitter.is_none() => twitter = Some(value),
+            _ => {}
+        }
+    }
+    open_graph.or(twitter)
+}
+
+fn extract_html_social_title(input: &str) -> Option<String> {
+    let lower = input.to_ascii_lowercase();
+    let mut search_from = 0usize;
+    while let Some(relative) = lower.get(search_from..)?.find("<meta") {
+        let start = search_from + relative;
+        let boundary = lower.as_bytes().get(start + 5).copied();
+        if !matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\\t') | Some(b'\\r') | Some(b'\\n')) {
+            search_from = start + 5;
+            continue;
+        }
+        let end = find_html_tag_end(input, start)?;
+        let tag = &input[start..=end];
+        search_from = end + 1;
+        if !html_attribute(tag, "property").is_some_and(|value| value.eq_ignore_ascii_case("og:title")) {
+            continue;
+        }
+        let Some(raw) = html_attribute(tag, "content") else { continue };
+        let title = html_to_text(&html_escape::decode_html_entities(raw));
+        let title = title.trim();
+        if !title.is_empty() {
+            return Some(truncate_utf8(title, MAX_TITLE_BYTES).to_owned());
+        }
+    }
+    None
+}
+
 pub fn decode_response_text(content_type: &str, bytes: &[u8]) -> Option<String> {
     let charset = content_type.split(';').skip(1)
         .filter_map(|part| part.trim().split_once('='))
@@ -1155,8 +1219,23 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
         } else {
             truncate_utf8(&raw, MAX_BODY_BYTES).to_owned()
         };
-        let title = if is_html { extract_html_title(&raw) }
-            .unwrap_or_else(|| indexed_host.clone());
+        let page_description = if is_html { extract_html_description(&raw) } else { None };
+        let mut searchable_body = String::with_capacity(
+            body.len().saturating_add(page_description.as_deref().unwrap_or("").len()).min(MAX_BODY_BYTES),
+        );
+        if let Some(description) = page_description.as_deref() {
+            searchable_body.push_str(truncate_utf8(description, MAX_BODY_BYTES));
+            if !body.is_empty() && searchable_body.len() < MAX_BODY_BYTES {
+                searchable_body.push(' ');
+            }
+        }
+        if searchable_body.len() < MAX_BODY_BYTES {
+            let remaining = MAX_BODY_BYTES.saturating_sub(searchable_body.len());
+            searchable_body.push_str(truncate_utf8(&searchable_body, remaining));
+        }
+        let title = if is_html {
+            extract_html_title(&raw).or_else(|| extract_html_social_title(&raw))
+        } else { None }.unwrap_or_else(|| indexed_host.clone());
         let title = title.trim();
         let content_type = if is_video_sitemap || (is_html && html_has_video_metadata(&raw)) { "video" } else { "web" };
         let video_entries = if is_video_sitemap {
@@ -1169,7 +1248,7 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
         } else {
             Vec::new()
         };
-        if (body.is_empty() && content_type != "video") || video_entries.is_empty() { return Ok(()); }
+        if (searchable_body.is_empty() && content_type != "video") || video_entries.is_empty() { return Ok(()); }
 
         // Delete old page records once per URL, before adding any new entries.
         // Repeating this inside the write loop would delete earlier videos when
@@ -1187,10 +1266,10 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
                 .unwrap_or_else(|| indexed_host.clone());
             let indexed_title = metadata.title.as_deref().unwrap_or(&entry_host).trim();
             if indexed_title.is_empty() || indexed_title.len() > MAX_TITLE_BYTES { continue; }
-            let mut searchable_text = String::with_capacity(body.len().saturating_add(metadata.description.as_deref().unwrap_or("").len()).min(MAX_BODY_BYTES));
+            let mut searchable_text = String::with_capacity(searchable_body.len().saturating_add(metadata.description.as_deref().unwrap_or("").len()).min(MAX_BODY_BYTES));
             if let Some(description) = metadata.description.as_deref() {
                 searchable_text.push_str(truncate_utf8(description, MAX_BODY_BYTES));
-                if !body.is_empty() && searchable_text.len() < MAX_BODY_BYTES { searchable_text.push(' '); }
+                if !searchable_body.is_empty() && searchable_text.len() < MAX_BODY_BYTES { searchable_text.push(' '); }
             }
             if searchable_text.len() < MAX_BODY_BYTES {
                 let remaining = MAX_BODY_BYTES.saturating_sub(searchable_text.len());
