@@ -1704,7 +1704,9 @@ async fn status(State(state): State<Arc<AppState>>) -> Result<Json<serde_json::V
             .and_then(|metadata| metadata.modified().ok())
             .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|duration| duration.as_secs());
-        let checkpoint_offset = read_warc_checkpoint(&data_dir)?;
+        let checkpoint_offset = read_warc_checkpoint(&data_dir)?
+            .map(|checkpoint| checkpoint.offset)
+            .unwrap_or(0);
         let checkpoint_ahead_of_archive = archive_bytes
             .is_some_and(|length| checkpoint_offset > length);
         let unindexed_archive_bytes = archive_bytes
