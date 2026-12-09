@@ -13,7 +13,7 @@ use std::{
 };
 use uuid::Uuid;
 
-const SNAPSHOT_FORMAT: u32 = 2;
+const SNAPSHOT_FORMAT: u32 = 3;
 const MAX_MANIFEST_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_RESTORED_FILE_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 const MAX_ENCRYPTED_FILE_BYTES: u64 = MAX_RESTORED_FILE_BYTES + 1024 * 1024;
@@ -127,13 +127,6 @@ fn snapshot_encryption_key() -> Result<[u8; 32]> {
     Ok(key)
 }
 
-fn chunk_nonce(prefix: &[u8; 8], counter: u32) -> [u8; 12] {
-    let mut nonce = [0u8; 12];
-    nonce[..8].copy_from_slice(prefix);
-    nonce[8..].copy_from_slice(&counter.to_be_bytes());
-    nonce
-}
-
 fn chunk_aad(path: &str, counter: u32, length: u32) -> Vec<u8> {
     let mut aad = Vec::with_capacity(path.len() + 8);
     aad.extend_from_slice(path.as_bytes());
@@ -148,23 +141,22 @@ fn encrypt_snapshot_file(source: &Path, destination: &Path, logical_path: &str, 
     let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| anyhow!("invalid AES-256-GCM key"))?;
     let mut input = File::open(source)?;
     let mut output = File::create(destination)?;
-    let mut prefix = [0u8; 8];
-    OsRng.fill_bytes(&mut prefix);
     output.write_all(ENCRYPTION_MAGIC)?;
-    output.write_all(&prefix)?;
     let mut counter = 0u32;
     let mut buffer = vec![0u8; ENCRYPTION_CHUNK_BYTES];
 
     loop {
         let count = input.read(&mut buffer)?;
         let length = u32::try_from(count).context("snapshot encryption chunk length overflow")?;
-        let nonce_bytes = chunk_nonce(&prefix, counter);
+        let mut nonce_bytes = [0u8; 12];
+        OsRng.fill_bytes(&mut nonce_bytes);
         let aad = chunk_aad(logical_path, counter, length);
         let encrypted = cipher.encrypt(
             Nonce::from_slice(&nonce_bytes),
             Payload { msg: &buffer[..count], aad: &aad },
         ).map_err(|_| anyhow!("snapshot encryption failed"))?;
         output.write_all(&length.to_be_bytes())?;
+        output.write_all(&nonce_bytes)?;
         output.write_all(&encrypted)?;
         counter = counter.checked_add(1).ok_or_else(|| anyhow!("snapshot encryption chunk counter overflow"))?;
         if count == 0 { break; }
@@ -181,8 +173,6 @@ fn decrypt_snapshot_file(source: &Path, destination: &Path, logical_path: &str, 
     if &magic != ENCRYPTION_MAGIC {
         bail!("snapshot object is not in the encrypted format");
     }
-    let mut prefix = [0u8; 8];
-    input.read_exact(&mut prefix).context("read encrypted snapshot nonce prefix")?;
     let mut output = File::create(destination)?;
     let mut counter = 0u32;
     let mut total_plaintext = 0u64;
@@ -194,10 +184,11 @@ fn decrypt_snapshot_file(source: &Path, destination: &Path, logical_path: &str, 
         if length as usize > ENCRYPTION_CHUNK_BYTES {
             bail!("encrypted snapshot chunk exceeds configured limit");
         }
+        let mut nonce_bytes = [0u8; 12];
+        input.read_exact(&mut nonce_bytes).context("encrypted snapshot nonce is truncated")?;
         let encrypted_length = length as usize + 16;
         let mut encrypted = vec![0u8; encrypted_length];
         input.read_exact(&mut encrypted).context("encrypted snapshot chunk is truncated")?;
-        let nonce_bytes = chunk_nonce(&prefix, counter);
         let aad = chunk_aad(logical_path, counter, length);
         let plaintext = cipher.decrypt(
             Nonce::from_slice(&nonce_bytes),
@@ -282,6 +273,50 @@ fn validate_relative_path(path: &str) -> Result<()> {
         bail!("snapshot manifest contains an unsupported file path");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod snapshot_encryption_tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn encrypted_snapshot_round_trips_and_authenticates_chunks() {
+        let directory = tempdir().unwrap();
+        let source = directory.path().join("source.warc");
+        let encrypted = directory.path().join("source.warc.enc");
+        let restored = directory.path().join("restored.warc");
+        let content = vec![b'R'; ENCRYPTION_CHUNK_BYTES + 37];
+        fs::write(&source, &content).unwrap();
+        let key = [0x5au8; 32];
+
+        encrypt_snapshot_file(&source, &encrypted, "crawl.warc.gz", &key).unwrap();
+        decrypt_snapshot_file(&encrypted, &restored, "crawl.warc.gz", &key).unwrap();
+        assert_eq!(fs::read(&restored).unwrap(), content);
+
+        assert!(decrypt_snapshot_file(&encrypted, &restored, "frontier.sqlite", &key).is_err());
+        let mut tampered = fs::read(&encrypted).unwrap();
+        let last = tampered.len() - 1;
+        tampered[last] ^= 1;
+        fs::write(&encrypted, tampered).unwrap();
+        assert!(decrypt_snapshot_file(&encrypted, &restored, "crawl.warc.gz", &key).is_err());
+    }
+
+    #[test]
+    fn encrypted_snapshot_rejects_truncation_and_wrong_keys() {
+        let directory = tempdir().unwrap();
+        let source = directory.path().join("source");
+        let encrypted = directory.path().join("source.enc");
+        let restored = directory.path().join("restored");
+        fs::write(&source, b"private snapshot data").unwrap();
+        encrypt_snapshot_file(&source, &encrypted, "frontier.sqlite", &[1u8; 32]).unwrap();
+
+        assert!(decrypt_snapshot_file(&encrypted, &restored, "frontier.sqlite", &[2u8; 32]).is_err());
+        let mut bytes = fs::read(&encrypted).unwrap();
+        bytes.truncate(bytes.len() - 1);
+        fs::write(&encrypted, bytes).unwrap();
+        assert!(decrypt_snapshot_file(&encrypted, &restored, "frontier.sqlite", &[1u8; 32]).is_err());
+    }
 }
 
 #[cfg(test)]
