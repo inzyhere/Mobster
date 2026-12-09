@@ -174,7 +174,7 @@ private suspend fun searchMobsterDirectory(query: String, page: Int): MobsterDir
                     val item = array.optJSONObject(index) ?: continue
                     val rawUrl = item.optString("url").trim()
                     val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: continue
-                    if (!uri.scheme.equals("https", true) || uri.host.isNullOrBlank() || !uri.userInfo.isNullOrBlank()) continue
+                    if (!uri.scheme.equals("https", true) && !uri.scheme.equals("http", true) || uri.host.isNullOrBlank() || !uri.userInfo.isNullOrBlank()) continue
                     val domain = item.optString("domain").ifBlank { uri.host.orEmpty().removePrefix("www.") }
                     val alternates = buildList {
                         val sources = item.optJSONArray("alternate_sources") ?: JSONArray()
@@ -182,7 +182,7 @@ private suspend fun searchMobsterDirectory(query: String, page: Int): MobsterDir
                             val source = sources.optJSONObject(sourceIndex) ?: continue
                             val sourceUrl = source.optString("url").trim()
                             val sourceUri = runCatching { Uri.parse(sourceUrl) }.getOrNull() ?: continue
-                            if (!sourceUri.scheme.equals("https", true) || sourceUri.host.isNullOrBlank() || !sourceUri.userInfo.isNullOrBlank()) continue
+                            if (!sourceUri.scheme.equals("https", true) && !sourceUri.scheme.equals("http", true) || sourceUri.host.isNullOrBlank() || !sourceUri.userInfo.isNullOrBlank()) continue
                             val sourceDomain = source.optString("domain").ifBlank { sourceUri.host.orEmpty().removePrefix("www.") }
                             add(MobsterAlternateSource(source.optString("title").ifBlank { sourceDomain }, sourceUrl, sourceDomain))
                         }
