@@ -4,6 +4,7 @@ pub mod federation;
 pub mod identity;
 pub mod advertisement;
 pub mod peer_registry;
+pub mod directory_client;
 pub mod peer_auth;
 pub mod peer_search;
 pub mod peer_transport;
@@ -1882,7 +1883,7 @@ fn validate_bind(bind: SocketAddr) -> Result<()> {
     Ok(())
 }
 fn print_usage() {
-    eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  ingest-warc <file.warc.gz> [data-dir]\n  rebuild-index [data-dir] [archive.warc.gz]\n  seed-file <file.txt> [data-dir]\n  peer-advertise <https-base-url> [data-dir] [operator-label] [ttl-seconds]\n  peer-import <advertisement.json> [data-dir]\n  peer-list [data-dir]\n  peer-approve <node-id> [data-dir]\n  peer-revoke <node-id> [data-dir]\n  crawl-once <url> [data-dir]\n  crawl-run <seed-url> <max-pages:1-1000> [data-dir]\n  crawl-daemon <seed-url> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
+    eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  ingest-warc <file.warc.gz> [data-dir]\n  rebuild-index [data-dir] [archive.warc.gz]\n  seed-file <file.txt> [data-dir]\n  peer-advertise <https-base-url> [data-dir] [operator-label] [ttl-seconds]\n  peer-sync <https-directory-url> [data-dir]\n  peer-import <advertisement.json> [data-dir]\n  peer-list [data-dir]\n  peer-approve <node-id> [data-dir]\n  peer-revoke <node-id> [data-dir]\n  crawl-once <url> [data-dir]\n  crawl-run <seed-url> <max-pages:1-1000> [data-dir]\n  crawl-daemon <seed-url> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
 }
 
 #[tokio::main]
@@ -1949,6 +1950,17 @@ async fn main() -> Result<()> {
                 operator_label,
             )?;
             println!("{}", serde_json::to_string_pretty(&advertisement)?);
+        }
+        "peer-sync" => {
+            let directory_url = args.get(1).ok_or_else(|| anyhow!("missing HTTPS seed directory URL"))?;
+            let data_dir = PathBuf::from(args.get(2).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
+            let (accepted, rejected) = directory_client::sync_directory(
+                directory_url, &data_dir.join("peers.sqlite"), now
+            ).await?;
+            info!(accepted, rejected,
+                "directory sync finished; verified advertisements are candidates only, never auto-approved");
         }
         "peer-import" => {
             let input = args.get(1).ok_or_else(|| anyhow!("missing signed advertisement JSON path"))?;
