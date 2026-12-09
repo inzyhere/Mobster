@@ -162,6 +162,28 @@ mod tests {
     }
 
     #[test]
+    fn frontier_snapshot_can_be_scored_without_partial_graph_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut frontier = crate::frontier::Frontier::open(
+            &dir.path().join("frontier.sqlite")
+        ).unwrap();
+        frontier.record_host_links(
+            "a.example",
+            &["b.example".to_owned(), "c.example".to_owned()],
+            1,
+        ).unwrap();
+        frontier.record_host_links(
+            "b.example",
+            &["c.example".to_owned()],
+            2,
+        ).unwrap();
+
+        let scores = score_frontier(&frontier).unwrap().unwrap();
+        assert!(scores["c.example"] > scores["b.example"]);
+        assert!(scores["b.example"] > scores["a.example"]);
+    }
+
+    #[test]
     fn oversized_graph_is_rejected_instead_of_scored_partially() {
         let edges = vec![("a.example".into(), "b.example".into()); MAX_CENTRALITY_EDGES + 1];
         assert!(sampled_harmonic_centrality(&edges).is_none());
