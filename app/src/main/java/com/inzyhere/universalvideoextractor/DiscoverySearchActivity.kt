@@ -149,13 +149,28 @@ private suspend fun searchMobsterDirectory(query: String, page: Int): MobsterDir
         }
         try {
             val responseCode = connection.responseCode
-            val body = (if (responseCode in 200..299) connection.inputStream else connection.errorStream)
-                ?.bufferedReader()?.use { it.readText() }.orEmpty()
             if (responseCode !in 200..299) throw IllegalStateException("Search service returned HTTP $responseCode")
+            val maxResponseBytes = 2 * 1024 * 1024
+            if (connection.contentLengthLong > maxResponseBytes) {
+                throw IllegalStateException("Search service response exceeded the size limit")
+            }
+            val body = connection.inputStream.use { stream ->
+                val output = java.io.ByteArrayOutputStream(minOf(connection.contentLength.coerceAtLeast(0), maxResponseBytes))
+                val buffer = ByteArray(8 * 1024)
+                while (true) {
+                    val count = stream.read(buffer)
+                    if (count < 0) break
+                    if (output.size() + count > maxResponseBytes) {
+                        throw IllegalStateException("Search service response exceeded the size limit")
+                    }
+                    output.write(buffer, 0, count)
+                }
+                output.toString(Charsets.UTF_8.name())
+            }
             val payload = JSONObject(body)
             val array = payload.optJSONArray("results") ?: JSONArray()
             val parsed = buildList {
-                for (index in 0 until array.length()) {
+                for (index in 0 until minOf(array.length(), 100)) {
                     val item = array.optJSONObject(index) ?: continue
                     val rawUrl = item.optString("url").trim()
                     val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: continue
