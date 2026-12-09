@@ -322,7 +322,7 @@ fn enqueue_discovered_links(
                 for link in &page_links {
                     let Ok(parsed) = crate::url_safety::canonicalize_discovery_url(link) else { continue };
                     if let Some(host) = parsed.host_str() {
-                        destination_hosts.push(host.to_ascii_lowercase());
+                        destination_hosts.push(host.trim_end_matches('.').to_ascii_lowercase());
                     }
                 }
                 frontier.record_host_links(&source_host, &destination_hosts, unix_now())?;
