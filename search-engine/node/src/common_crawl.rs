@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, anyhow, bail};
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
-use std::{fs, io::BufRead, path::Path};
+use std::{fs, fs::OpenOptions, io::BufRead, path::Path};
 
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_ROW_BYTES: usize = 8 * 1024;
@@ -83,6 +83,13 @@ pub async fn import_records_csv(manifest:&Path,data_dir:&Path,max_records:usize)
     if !(1..=MAX_BATCH).contains(&max_records){bail!("max-records must be 1..={MAX_BATCH}");}
     let hash=manifest_hash(manifest)?;
     fs::create_dir_all(data_dir)?;
+    // Serialize importers for the same manifest across processes. The archive
+    // itself has its own lock; this lock protects checkpoint read/append/update.
+    use fs2::FileExt;
+    let lock_path = data_dir.join(format!("common-crawl-{hash}.lock"));
+    let import_lock = OpenOptions::new().create(true).read(true).write(true).open(&lock_path)
+        .with_context(|| format!("open importer lock {}", lock_path.display()))?;
+    import_lock.lock_exclusive().context("lock Common Crawl manifest importer")?;
     let db=Connection::open(data_dir.join("common-crawl-import.sqlite"))?;
     db.busy_timeout(std::time::Duration::from_secs(5))?;
     db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
