@@ -328,14 +328,14 @@ mod snapshot_encryption_tests {
         let new_key = [0x22u8; 32];
         let old_id = key_id(&old_key);
         let new_id = key_id(&new_key);
-        let keyring = serde_json::json!({old_id.clone(): format!("{:02x}", 0x11).repeat(32)}).to_string();
+        let keyring = serde_json::json!({(old_id.clone()): format!("{:02x}", 0x11).repeat(32)}).to_string();
 
         assert_eq!(resolve_snapshot_decryption_key(&new_id, &new_key, None).unwrap(), new_key);
         assert_eq!(resolve_snapshot_decryption_key(&old_id, &new_key, Some(&keyring)).unwrap(), old_key);
         assert!(resolve_snapshot_decryption_key(&old_id, &new_key, None).is_err());
         assert!(resolve_snapshot_decryption_key(&old_id, &new_key, Some("{}")).is_err());
 
-        let mismatched = serde_json::json!({old_id.clone(): format!("{:02x}", 0x33).repeat(32)}).to_string();
+        let mismatched = serde_json::json!({(old_id.clone()): format!("{:02x}", 0x33).repeat(32)}).to_string();
         assert!(resolve_snapshot_decryption_key(&old_id, &new_key, Some(&mismatched)).is_err());
     }
 
