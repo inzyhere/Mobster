@@ -230,7 +230,108 @@ fn open_or_create_index_at(index_dir: &Path) -> Result<(Index, Fields)> {
     Ok((index, fields))
 }
 
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RebuildActivationPhase {
+    Prepared,
+    PreviousMoved,
+    NewActivated,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct RebuildActivationJournal {
+    phase: RebuildActivationPhase,
+    backup_name: Option<String>,
+}
+
+fn rebuild_activation_journal_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("index.rebuild-activation.json")
+}
+
+fn write_rebuild_activation_journal(data_dir: &Path, journal: &RebuildActivationJournal) -> Result<()> {
+    let path = rebuild_activation_journal_path(data_dir);
+    let temporary = data_dir.join("index.rebuild-activation.json.tmp");
+    let bytes = serde_json::to_vec(journal).context("serialize rebuild activation journal")?;
+    let mut file = File::create(&temporary)
+        .with_context(|| format!("create rebuild activation journal {}", temporary.display()))?;
+    file.write_all(&bytes)?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(&temporary, &path)
+        .with_context(|| format!("publish rebuild activation journal {}", path.display()))?;
+    File::open(data_dir)?.sync_all()
+        .with_context(|| format!("sync rebuild journal directory {}", data_dir.display()))?;
+    Ok(())
+}
+
+fn sync_rebuild_directory(data_dir: &Path) -> Result<()> {
+    File::open(data_dir)?.sync_all()
+        .with_context(|| format!("sync rebuild directory {}", data_dir.display()))
+}
+
+fn recover_rebuild_activation(data_dir: &Path) -> Result<()> {
+    let journal_path = rebuild_activation_journal_path(data_dir);
+    if !journal_path.exists() {
+        return Ok(());
+    }
+    let bytes = fs::read(&journal_path)
+        .with_context(|| format!("read rebuild activation journal {}", journal_path.display()))?;
+    let mut journal: RebuildActivationJournal = serde_json::from_slice(&bytes)
+        .context("rebuild activation journal is corrupt; preserve index, staging, and backup directories for manual recovery")?;
+
+    let active = data_dir.join("index");
+    let staging = data_dir.join("index.rebuild");
+    let backup = match journal.backup_name.as_deref() {
+        Some(name) if name.starts_with("index.backup-") && Path::new(name).file_name().and_then(|v| v.to_str()) == Some(name) => Some(data_dir.join(name)),
+        Some(_) => return Err(anyhow!("rebuild activation journal contains an unsafe backup path; preserve all index directories")),
+        None => None,
+    };
+
+    // The filesystem state can be one rename ahead of the journal if power
+    // failed after rename+directory sync but before the next journal update.
+    if active.exists() && !staging.exists() {
+        journal.phase = RebuildActivationPhase::NewActivated;
+    } else if !active.exists() && staging.exists() {
+        if matches!(journal.phase, RebuildActivationPhase::Prepared) {
+            if let Some(backup_path) = backup.as_ref() {
+                if !backup_path.exists() {
+                    return Err(anyhow!("rebuild recovery expected previous index backup at {}; refusing to proceed", backup_path.display()));
+                }
+            }
+        }
+        fs::rename(&staging, &active).context("recover activation of staged Tantivy index")?;
+        sync_rebuild_directory(data_dir)?;
+        journal.phase = RebuildActivationPhase::NewActivated;
+    } else if !active.exists() && !staging.exists() {
+        if let Some(backup_path) = backup.as_ref().filter(|path| path.exists()) {
+            fs::rename(backup_path, &active).context("restore previous index after interrupted rebuild")?;
+            sync_rebuild_directory(data_dir)?;
+        } else {
+            return Err(anyhow!("rebuild recovery found no active, staging, or backup index; preserve data for manual recovery"));
+        }
+    } else if active.exists() && staging.exists() {
+        // Prepared means activation had not started. Preserve the old active
+        // index and abandon the staged rebuild rather than guessing its state.
+        fs::remove_dir_all(&staging).context("remove unactivated rebuild staging directory")?;
+        sync_rebuild_directory(data_dir)?;
+    }
+
+    if matches!(journal.phase, RebuildActivationPhase::NewActivated) && !active.exists() {
+        if let Some(backup_path) = backup.as_ref().filter(|path| path.exists()) {
+            fs::rename(backup_path, &active).context("restore backup because activated index is missing")?;
+            sync_rebuild_directory(data_dir)?;
+        } else {
+            return Err(anyhow!("activated rebuild index is missing and no backup is available"));
+        }
+    }
+    fs::remove_file(&journal_path).context("remove completed rebuild activation journal")?;
+    sync_rebuild_directory(data_dir)?;
+    Ok(())
+}
+
 fn open_or_create_index(data_dir: &Path) -> Result<(Index, Fields)> {
+    recover_rebuild_activation(data_dir)?;
     open_or_create_index_at(&data_dir.join("index"))
 }
 
@@ -264,19 +365,34 @@ fn rebuild_index_from_warc(data_dir: &Path, archive_path: &Path) -> Result<(usiz
             candidate = data_dir.join(format!("index.backup-{timestamp}-{suffix}"));
             suffix = suffix.saturating_add(1);
         }
-        fs::rename(&active, &candidate)
-            .with_context(|| format!("preserve previous index at {}", candidate.display()))?;
         Some(candidate)
     } else { None };
 
-    if let Err(error) = fs::rename(&staging, &active) {
-        if let Some(backup_path) = backup.as_ref() {
-            if let Err(restore_error) = fs::rename(backup_path, &active) {
-                return Err(anyhow!("activation failed ({error}); backup restoration failed ({}): {restore_error}", backup_path.display()));
-            }
-        }
-        return Err(error).context("activate rebuilt index; previous index restoration attempted");
+    let backup_name = backup.as_ref()
+        .map(|path| path.file_name().and_then(|name| name.to_str()).map(str::to_owned))
+        .flatten();
+    let mut journal = RebuildActivationJournal {
+        phase: RebuildActivationPhase::Prepared,
+        backup_name,
+    };
+    write_rebuild_activation_journal(data_dir, &journal)?;
+
+    if let Some(backup_path) = backup.as_ref() {
+        fs::rename(&active, backup_path)
+            .with_context(|| format!("preserve previous index at {}", backup_path.display()))?;
+        sync_rebuild_directory(data_dir)?;
     }
+    journal.phase = RebuildActivationPhase::PreviousMoved;
+    write_rebuild_activation_journal(data_dir, &journal)?;
+
+    fs::rename(&staging, &active).context("activate rebuilt Tantivy index")?;
+    sync_rebuild_directory(data_dir)?;
+    journal.phase = RebuildActivationPhase::NewActivated;
+    write_rebuild_activation_journal(data_dir, &journal)?;
+
+    let journal_path = rebuild_activation_journal_path(data_dir);
+    fs::remove_file(&journal_path).context("remove completed rebuild activation journal")?;
+    sync_rebuild_directory(data_dir)?;
     Ok((count, backup))
 }
 
