@@ -1756,6 +1756,17 @@ fn ingest_jsonl(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
     Ok(accepted)
 }
 
+
+/// Ingest JSONL while holding the same maintenance lock used by WARC replay
+/// and rebuild. Open the active index only after acquiring the lock, and keep
+/// it until the Tantivy writer has committed, so rebuild cannot swap the index
+/// underneath an in-flight JSONL writer.
+fn ingest_jsonl_with_maintenance(data_dir: &Path, input: &Path) -> Result<usize> {
+    let _maintenance_lock = lock_index_maintenance(data_dir)?;
+    let (index, fields) = open_or_create_index_under_maintenance_lock(data_dir)?;
+    ingest_jsonl(&index, &fields, input)
+}
+
 fn allow_peer_rate(
     rates: &mut std::collections::HashMap<String, std::collections::VecDeque<i64>>,
     key: String,
@@ -2635,8 +2646,7 @@ async fn main() -> Result<()> {
         "ingest-jsonl" => {
             let input = args.get(1).ok_or_else(|| anyhow!("missing input JSONL path"))?;
             let data_dir = PathBuf::from(args.get(2).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
-            let (index, fields) = open_or_create_index(&data_dir)?;
-            let count = ingest_jsonl(&index, &fields, Path::new(input))?;
+            let count = ingest_jsonl_with_maintenance(&data_dir, Path::new(input))?;
             info!(documents = count, "ingestion committed");        }
         "ingest-warc" => {
             let input = args.get(1).ok_or_else(|| anyhow!("missing input WARC path"))?;
