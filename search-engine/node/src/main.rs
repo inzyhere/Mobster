@@ -3027,6 +3027,48 @@ async fn main() -> Result<()> {
             let (index, fields) = open_or_create_index(&data_dir)?;
             let identity = identity::NodeIdentity::load_or_create(&data_dir)?;
             info!(node_id = %identity.node_id(), public_key = %identity.public_key_hex(), "search node identity ready");
+            if let (Ok(directory_url), Ok(public_base_url)) = (
+                env::var("MOBSTER_DIRECTORY_URL"),
+                env::var("MOBSTER_PUBLIC_BASE_URL"),
+            ) {
+                let directory_url = directory_url.trim().to_owned();
+                let public_base_url = public_base_url.trim().to_owned();
+                if !directory_url.is_empty() && !public_base_url.is_empty() {
+                    let publishing_identity = identity.clone();
+                    tokio::spawn(async move {
+                        let mut interval = tokio::time::interval(std::time::Duration::from_secs(24 * 60 * 60));
+                        loop {
+                            interval.tick().await;
+                            let now = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
+                            let advertisement = match advertisement::SignedAdvertisement::create(
+                                &publishing_identity,
+                                &public_base_url,
+                                now,
+                                now.saturating_add(7 * 24 * 60 * 60),
+                                vec!["v1".into()],
+                                vec!["web-search".into()],
+                                None,
+                            ) {
+                                Ok(advertisement) => advertisement,
+                                Err(error) => {
+                                    warn!(%error, "could not create signed directory advertisement");
+                                    continue;
+                                }
+                            };
+                            match directory_client::publish_advertisement(&directory_url, &advertisement, now).await {
+                                Ok(()) => info!(node_id = %advertisement.payload.node_id,
+                                    "signed node advertisement published to Mobster directory"),
+                                Err(error) => warn!(%error, "directory advertisement publication failed; will retry"),
+                            }
+                        }
+                    });
+                    info!("automatic signed directory publication enabled (24-hour renewal)");
+                } else {
+                    warn!("directory publication requires non-empty MOBSTER_DIRECTORY_URL and MOBSTER_PUBLIC_BASE_URL");
+                }
+            }
             let reader = index.reader().context("open index reader")?;
             let generation = read_index_generation(&data_dir)?;
             let state = Arc::new(AppState {
