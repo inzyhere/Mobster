@@ -296,6 +296,27 @@ pub fn append_common_crawl_warc_gzip_member(
     compressed_member: &[u8],
     expected_target_url: &str,
 ) -> Result<()> {
+    append_common_crawl_warc_gzip_member_inner(archive_path, compressed_member, expected_target_url, None).map(|_| ())
+}
+
+/// Import a manifest row idempotently. The key is stored in the native WARC
+/// record and checked while holding the archive lock, closing the append /
+/// checkpoint crash window.
+pub fn append_common_crawl_warc_gzip_member_idempotent(
+    archive_path: &Path,
+    compressed_member: &[u8],
+    expected_target_url: &str,
+    import_key: &str,
+) -> Result<bool> {
+    append_common_crawl_warc_gzip_member_inner(archive_path, compressed_member, expected_target_url, Some(import_key))
+}
+
+fn append_common_crawl_warc_gzip_member_inner(
+    archive_path: &Path,
+    compressed_member: &[u8],
+    expected_target_url: &str,
+    import_key: Option<&str>,
+) -> Result<bool> {
     use flate2::bufread::GzDecoder;
     use std::io::Cursor;
 
@@ -412,7 +433,7 @@ pub fn append_common_crawl_warc_gzip_member(
         return Err(anyhow!("Common Crawl response body exceeds the 10 MiB archive limit"));
     }
 
-    append_response(archive_path, target_url, status_line, &headers, body)
+    append_response_internal(archive_path, target_url, status_line, &headers, body, import_key)
 }
 
 /// Append one complete WARC response record as its own gzip member.
@@ -424,6 +445,17 @@ pub fn append_response(
     headers: &[(String, String)],
     body: &[u8],
 ) -> Result<()> {
+    append_response_internal(archive_path, target_url, status_line, headers, body, None).map(|_| ())
+}
+
+fn append_response_internal(
+    archive_path: &Path,
+    target_url: &str,
+    status_line: &str,
+    headers: &[(String, String)],
+    body: &[u8],
+    import_key: Option<&str>,
+) -> Result<bool> {
     if body.len() > MAX_RESPONSE_BODY_BYTES {
         return Err(anyhow!("WARC response body exceeds the 10 MiB archive limit"));
     }
@@ -470,10 +502,16 @@ pub fn append_response(
     http_message.extend_from_slice(b"\r\n");
     http_message.extend_from_slice(body);
 
+    if let Some(key) = import_key {
+        if key.len() > 128 || !key.bytes().all(|b| b.is_ascii_hexdigit() || b == b':') {
+            return Err(anyhow!("invalid Common Crawl import idempotency key"));
+        }
+    }
     let date = OffsetDateTime::now_utc().format(&Rfc3339)?;
     let record_id = Uuid::new_v4();
+    let import_header = import_key.map(|key| format!("WARC-Mobster-Import-Key: {key}\\r\\n")).unwrap_or_default();
     let warc_header = format!(
-        "WARC/1.1\r\nWARC-Type: response\r\nWARC-Record-ID: <urn:uuid:{record_id}>\r\nWARC-Date: {date}\r\nWARC-Target-URI: {}\r\nWARC-Content-Type: application/http; msgtype=response\r\nContent-Length: {}\r\n\r\n",
+        "WARC/1.1\\r\\nWARC-Type: response\\r\\nWARC-Record-ID: <urn:uuid:{record_id}>\\r\\nWARC-Date: {date}\\r\\nWARC-Target-URI: {}\\r\\n{import_header}WARC-Content-Type: application/http; msgtype=response\\r\\nContent-Length: {}\\r\\n\\r\\n",
         parsed,
         http_message.len()
     );
@@ -485,6 +523,11 @@ pub fn append_response(
     // A stable sidecar lock serializes recovery and append across processes.
     let _lock = lock_archive(archive_path)?;
     recover_archive_locked(archive_path)?;
+    if let Some(key) = import_key {
+        if archive_contains_import_key_locked(archive_path, key)? {
+            return Ok(false);
+        }
+    }
 
     let file = OpenOptions::new()
         .create(true)
@@ -497,7 +540,37 @@ pub fn append_response(
     encoder.write_all(b"\r\n\r\n")?;
     let file = encoder.finish().context("finish WARC gzip member")?;
     file.sync_all().context("sync completed WARC gzip member")?;
-    Ok(())
+    Ok(true)
+}
+
+/// Caller must hold the archive sidecar lock and have recovered the archive.
+fn archive_contains_import_key_locked(archive_path: &Path, key: &str) -> Result<bool> {
+    use flate2::bufread::GzDecoder;
+    use std::io::Seek;
+    let file = match File::open(archive_path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    let mut reader = BufReader::new(file);
+    loop {
+        if reader.fill_buf()?.is_empty() { return Ok(false); }
+        let mut decoded = Vec::new();
+        {
+            let decoder = GzDecoder::new(&mut reader);
+            let mut bounded = decoder.take((MAX_WARC_MEMBER_BYTES + 1) as u64);
+            bounded.read_to_end(&mut decoded).context("scan WARC import keys")?;
+        }
+        if decoded.len() > MAX_WARC_MEMBER_BYTES || !validate_warc_member(&decoded) {
+            return Err(anyhow!("invalid WARC member while checking import idempotency"));
+        }
+        let header_end = decoded.windows(4).position(|w| w == b"\\r\\n\\r\\n")
+            .ok_or_else(|| anyhow!("WARC header terminator missing during import scan"))?;
+        let header = std::str::from_utf8(&decoded[..header_end])?;
+        if header.lines().any(|line| line.strip_prefix("WARC-Mobster-Import-Key: ") == Some(key)) {
+            return Ok(true);
+        }
+    }
 }
 
 #[cfg(test)]
