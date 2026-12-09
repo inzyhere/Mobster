@@ -119,6 +119,13 @@ struct SearchResponse {
     results: Vec<SearchHit>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+struct AlternateSource {
+    title: String,
+    url: String,
+    domain: String,
+}
+
 #[derive(Debug, Serialize)]
 struct SearchHit {
     title: String,
@@ -130,6 +137,10 @@ struct SearchHit {
     thumbnail_url: Option<String>,
     duration: Option<String>,
     published_at: Option<String>,
+    /// Other independently indexed URLs carrying substantially the same page.
+    /// Additive API field: older clients can ignore it safely.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    alternate_sources: Vec<AlternateSource>,
     #[serde(skip)]
     content_simhash: Option<u64>,
     #[serde(skip)]
@@ -1695,7 +1706,7 @@ async fn search(
         local.results = merged.into_iter().map(|hit| SearchHit {
             title: hit.title, url: hit.url, domain: hit.domain, snippet: hit.snippet,
             content_type: "web".into(), video_description: None, thumbnail_url: None,
-            duration: None, published_at: None, content_simhash: None, content_fingerprint: None,
+            duration: None, published_at: None, alternate_sources: Vec::new(), content_simhash: None, content_fingerprint: None,
         }).collect();
     }
     Ok(Json(local))
@@ -1772,7 +1783,7 @@ fn search_sync(
         let title_multiplier = title_relevance_multiplier(&title, &query);
         candidates.push((bm25_score * freshness_multiplier as f32 * title_multiplier, SearchHit {
             title, url, domain, snippet, content_type, video_description, thumbnail_url, duration, published_at,
-            content_simhash, content_fingerprint,
+            alternate_sources: Vec::new(), content_simhash, content_fingerprint,
         }));
     }
 
@@ -1868,18 +1879,19 @@ fn suppress_near_duplicate_hits(hits: Vec<(f32, SearchHit)>) -> Vec<(f32, Search
         let common = left.intersection(right).count();
         common as f32 / (left.len() + right.len() - common) as f32
     }
-    let mut kept_previews: Vec<(String, HashSet<String>, Option<u64>, Option<String>)> = Vec::new();
-    let mut kept = Vec::with_capacity(hits.len());
-    for (score, hit) in hits {
+    // Keep the best-ranked document as the cluster representative, but retain
+    // each distinct publisher URL so users can choose the original or a mirror.
+    let mut representatives: Vec<(String, HashSet<String>, Option<u64>, Option<String>, usize)> = Vec::new();
+    let mut kept: Vec<(f32, SearchHit)> = Vec::with_capacity(hits.len());
+    for (score, mut hit) in hits {
         let title_key = normalized_title(&hit.title);
         let preview_shingles = shingles(&hit.snippet);
         let enough_preview = preview_shingles.len() >= 15;
-        let duplicate = hit.content_type == "web" && kept_previews.iter().any(
-            |(previous_title, previous_shingles, previous_simhash, previous_fingerprint)| {
-                if hit.content_fingerprint.is_some() && hit.content_fingerprint == *previous_fingerprint {
-                    return true;
-                }
-                match (hit.content_simhash, *previous_simhash) {
+        let duplicate_index = if hit.content_type == "web" {
+            representatives.iter().find_map(|(previous_title, previous_shingles, previous_simhash, previous_fingerprint, index)| {
+                let exact_match = hit.content_fingerprint.is_some()
+                    && hit.content_fingerprint == *previous_fingerprint;
+                let similar = match (hit.content_simhash, *previous_simhash) {
                     (Some(current), Some(previous)) => {
                         let distance = (current ^ previous).count_ones();
                         if previous_title == &title_key { distance <= 5 } else { distance <= 3 }
@@ -1889,12 +1901,29 @@ fn suppress_near_duplicate_hits(hits: Vec<(f32, SearchHit)>) -> Vec<(f32, Search
                         if previous_title == &title_key { similarity >= 0.85 } else { similarity >= 0.92 }
                     }
                     _ => false,
-                }
+                };
+                (exact_match || similar).then_some(*index)
+            })
+        } else { None };
+
+        if let Some(index) = duplicate_index {
+            let primary = &mut kept[index].1;
+            if hit.url != primary.url
+                && !primary.alternate_sources.iter().any(|source| source.url == hit.url)
+            {
+                primary.alternate_sources.push(AlternateSource {
+                    title: hit.title,
+                    url: hit.url,
+                    domain: hit.domain,
+                });
             }
-        );
-        if duplicate { continue; }
-        if hit.content_type == "web" && (hit.content_fingerprint.is_some() || hit.content_simhash.is_some() || enough_preview) {
-            kept_previews.push((title_key, preview_shingles, hit.content_simhash, hit.content_fingerprint.clone()));
+            continue;
+        }
+
+        if hit.content_type == "web"
+            && (hit.content_fingerprint.is_some() || hit.content_simhash.is_some() || enough_preview)
+        {
+            representatives.push((title_key, preview_shingles, hit.content_simhash, hit.content_fingerprint.clone(), kept.len()));
         }
         kept.push((score, hit));
     }
@@ -2504,6 +2533,7 @@ mod tests {
             thumbnail_url: None,
             duration: None,
             published_at: None,
+            alternate_sources: Vec::new(),
             content_simhash: None,
             content_fingerprint: None,
         };
