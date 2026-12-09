@@ -451,8 +451,7 @@ fn extract_html_description(input: &str) -> Option<String> {
             else if name.eq_ignore_ascii_case("twitter:description") { 3 }
             else { continue };
         let Some(raw) = html_attribute(tag, "content") else { continue };
-        let decoded = html_escape::decode_html_entities(raw);
-        let value = html_to_text(&decoded);
+        let value = html_to_text(raw);
         let value = value.trim();
         if value.is_empty() { continue; }
         let value = truncate_utf8(value, MAX_DESCRIPTION_BYTES).to_owned();
@@ -483,7 +482,7 @@ fn extract_html_social_title(input: &str) -> Option<String> {
             continue;
         }
         let Some(raw) = html_attribute(tag, "content") else { continue };
-        let title = html_to_text(&html_escape::decode_html_entities(raw));
+        let title = html_to_text(raw);
         let title = title.trim();
         if !title.is_empty() {
             return Some(truncate_utf8(title, MAX_TITLE_BYTES).to_owned());
@@ -1231,7 +1230,7 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
         }
         if searchable_body.len() < MAX_BODY_BYTES {
             let remaining = MAX_BODY_BYTES.saturating_sub(searchable_body.len());
-            searchable_body.push_str(truncate_utf8(&searchable_body, remaining));
+            searchable_body.push_str(truncate_utf8(&body, remaining));
         }
         let title = if is_html {
             extract_html_title(&raw).or_else(|| extract_html_social_title(&raw))
@@ -1264,7 +1263,7 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
             let entry_host = url::Url::parse(&entry_url).ok()
                 .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
                 .unwrap_or_else(|| indexed_host.clone());
-            let indexed_title = metadata.title.as_deref().unwrap_or(&entry_host).trim();
+            let indexed_title = metadata.title.as_deref().unwrap_or(title).trim();
             if indexed_title.is_empty() || indexed_title.len() > MAX_TITLE_BYTES { continue; }
             let mut searchable_text = String::with_capacity(searchable_body.len().saturating_add(metadata.description.as_deref().unwrap_or("").len()).min(MAX_BODY_BYTES));
             if let Some(description) = metadata.description.as_deref() {
