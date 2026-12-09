@@ -575,6 +575,7 @@ fn archive_contains_import_key_locked(archive_path: &Path, key: &str) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tempfile::tempdir;
     use flate2::read::MultiGzDecoder;
     use std::io::Read;
 
