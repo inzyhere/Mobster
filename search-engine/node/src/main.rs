@@ -1562,9 +1562,14 @@ async fn peer_search_handler(
         url: hit.url,
         domain: hit.domain,
         snippet: hit.snippet,
-        alternate_sources: hit.alternate_sources.into_iter().map(|source| peer_search::AlternateSource {
-            title: source.title, url: source.url, domain: source.domain,
-        }).collect(),
+        alternate_sources: hit.alternate_sources.into_iter()
+            .filter(|source| source.title.chars().count() <= 128
+                && source.url.chars().count() <= 512
+                && source.domain.chars().count() <= 128)
+            .take(1)
+            .map(|source| peer_search::AlternateSource {
+                title: source.title, url: source.url, domain: source.domain,
+            }).collect(),
     }).collect();
     let response = peer_search::SignedSearchResponse::create(
         &state.node_identity, &request, hits, now,
