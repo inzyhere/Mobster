@@ -102,13 +102,16 @@ fn now_unix() -> i64 {
 
 async fn allow_rate(state: &AppState, key: String, now: i64, limit: usize) -> bool {
     let mut rates = state.rates.lock().await;
+    rates.retain(|_, entries| {
+        while entries.front().is_some_and(|timestamp| now.saturating_sub(*timestamp) >= 60) {
+            entries.pop_front();
+        }
+        !entries.is_empty()
+    });
     if !rates.contains_key(&key) && rates.len() >= MAX_RATE_IDENTITIES {
         return false;
     }
     let entries = rates.entry(key).or_default();
-    while entries.front().is_some_and(|timestamp| now.saturating_sub(*timestamp) >= 60) {
-        entries.pop_front();
-    }
     if entries.len() >= limit {
         return false;
     }
