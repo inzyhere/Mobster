@@ -300,13 +300,36 @@ fn enqueue_discovered_links(
     let Some(document) = crate::decode_response_text(&content_type, &response.body) else {
         return Ok(0);
     };
-    let mut links = if is_html {
-        let mut discovered = crate::extract_html_links(&document, &response.final_url);
-        discovered.extend(crate::extract_html_sitemap_links(&document, &response.final_url));
-        discovered
+    let page_links = if is_html {
+        crate::extract_html_links(&document, &response.final_url)
     } else {
-        extract_xml_feed_urls(&document, &response.final_url)
+        Vec::new()
     };
+    let mut links = page_links.clone();
+    if is_html {
+        links.extend(crate::extract_html_sitemap_links(&document, &response.final_url));
+    } else {
+        links.extend(extract_xml_feed_urls(&document, &response.final_url));
+    }
+
+    // Only ordinary HTML hyperlinks contribute to the host graph. Sitemap and
+    // feed entries remain crawl discoveries, but are not treated as page links.
+    if is_html {
+        if let Ok(source_url) = crate::url_safety::validate_crawl_url(&response.final_url) {
+            if let Some(source_host) = source_url.host_str() {
+                let source_host = source_host.to_ascii_lowercase();
+                let mut destination_hosts = Vec::new();
+                for link in &page_links {
+                    let Ok(parsed) = crate::url_safety::canonicalize_discovery_url(link) else { continue };
+                    if let Some(host) = parsed.host_str() {
+                        destination_hosts.push(host.to_ascii_lowercase());
+                    }
+                }
+                frontier.record_host_links(&source_host, &destination_hosts, unix_now())?;
+            }
+        }
+    }
+
     let mut accepted = 0usize;
     let now = unix_now();
     for link in links {
