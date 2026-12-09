@@ -13,7 +13,8 @@ use std::{
 };
 use uuid::Uuid;
 
-const SNAPSHOT_FORMAT: u32 = 3;
+const SNAPSHOT_FORMAT: u32 = 4;
+const PREVIOUS_SNAPSHOT_FORMAT: u32 = 3;
 const MAX_MANIFEST_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_RESTORED_FILE_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 const MAX_ENCRYPTED_FILE_BYTES: u64 = MAX_RESTORED_FILE_BYTES + 1024 * 1024;
@@ -41,6 +42,8 @@ struct SnapshotManifest {
     node_id: String,
     created_at: u64,
     objects: Vec<SnapshotObject>,
+    #[serde(default)]
+    encryption_key_id: Option<String>,
     signature: String,
 }
 
@@ -50,6 +53,8 @@ struct SnapshotManifestSigningPayload<'a> {
     node_id: &'a str,
     created_at: u64,
     objects: &'a [SnapshotObject],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    encryption_key_id: Option<&'a str>,
 }
 
 fn manifest_signing_bytes(
@@ -57,12 +62,14 @@ fn manifest_signing_bytes(
     node_id: &str,
     created_at: u64,
     objects: &[SnapshotObject],
+    encryption_key_id: Option<&str>,
 ) -> Result<Vec<u8>> {
     Ok(serde_json::to_vec(&SnapshotManifestSigningPayload {
         format_version,
         node_id,
         created_at,
         objects,
+        encryption_key_id,
     })?)
 }
 
@@ -112,11 +119,13 @@ fn sha256_file(path: &Path) -> Result<(u64, String)> {
     Ok((size, format!("{:x}", hasher.finalize())))
 }
 
-fn snapshot_encryption_key() -> Result<[u8; 32]> {
-    let value = std::env::var("MOBSTER_SNAPSHOT_ENCRYPTION_KEY")
-        .context("MOBSTER_SNAPSHOT_ENCRYPTION_KEY must be configured for snapshot encryption and restore")?;
+fn key_id(key: &[u8; 32]) -> String {
+    format!("{:x}", Sha256::digest(key))
+}
+
+fn parse_key_hex(value: &str) -> Result<[u8; 32]> {
     if value.len() != 64 || !value.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()) {
-        bail!("MOBSTER_SNAPSHOT_ENCRYPTION_KEY must be 64 lowercase hexadecimal characters");
+        bail!("snapshot encryption keys must be 64 lowercase hexadecimal characters");
     }
     let mut key = [0u8; 32];
     for (index, pair) in value.as_bytes().chunks_exact(2).enumerate() {
@@ -124,6 +133,30 @@ fn snapshot_encryption_key() -> Result<[u8; 32]> {
         let low = (pair[1] as char).to_digit(16).ok_or_else(|| anyhow!("invalid encryption key hex"))? as u8;
         key[index] = (high << 4) | low;
     }
+    Ok(key)
+}
+
+fn snapshot_encryption_key() -> Result<[u8; 32]> {
+    let value = std::env::var("MOBSTER_SNAPSHOT_ENCRYPTION_KEY")
+        .context("MOBSTER_SNAPSHOT_ENCRYPTION_KEY must be configured for snapshot encryption")?;
+    parse_key_hex(&value)
+}
+
+fn snapshot_decryption_key(expected_id: &str) -> Result<[u8; 32]> {
+    if expected_id.len() != 64 || !expected_id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+        bail!("snapshot manifest encryption key ID is invalid");
+    }
+    let active = snapshot_encryption_key()?;
+    if key_id(&active) == expected_id { return Ok(active); }
+
+    let raw = std::env::var("MOBSTER_SNAPSHOT_DECRYPTION_KEYS")
+        .context("snapshot requires an older key; configure MOBSTER_SNAPSHOT_DECRYPTION_KEYS with the retained keyring")?;
+    let entries: std::collections::HashMap<String, String> = serde_json::from_str(&raw)
+        .context("MOBSTER_SNAPSHOT_DECRYPTION_KEYS must be a JSON object mapping SHA-256 key IDs to lowercase hex keys")?;
+    let encoded = entries.get(expected_id)
+        .ok_or_else(|| anyhow!("no configured snapshot decryption key matches manifest key ID {}", expected_id))?;
+    let key = parse_key_hex(encoded)?;
+    if key_id(&key) != expected_id { bail!("snapshot keyring entry does not match its key ID"); }
     Ok(key)
 }
 
@@ -334,11 +367,11 @@ mod manifest_signature_tests {
             size: 12,
             sha256: "ab".repeat(32),
         };
-        let bytes = manifest_signing_bytes( SNAPSHOT_FORMAT, &identity.node_id(), 123, &[object.clone()]).unwrap();
+        let bytes = manifest_signing_bytes(SNAPSHOT_FORMAT, &identity.node_id(), 123, &[object.clone()], Some(&"a".repeat(64))).unwrap();
         let signature = identity.sign(&bytes);
         NodeIdentity::verify(&identity.public_key_bytes(), &bytes, &signature).unwrap();
 
-        let tampered = manifest_signing_bytes(SNAPSHOT_FORMAT, &identity.node_id(), 124, &[object]).unwrap();
+        let tampered = manifest_signing_bytes(SNAPSHOT_FORMAT, &identity.node_id(), 124, &[object], Some(&"a".repeat(64))).unwrap();
         assert!(NodeIdentity::verify(&identity.public_key_bytes(), &tampered, &signature).is_err());
     }
 
@@ -356,6 +389,7 @@ mod manifest_signature_tests {
 pub async fn upload(data_dir: &Path) -> Result<()> {
     let storage = SnapshotStorage::from_env()?;
     let encryption_key = snapshot_encryption_key()?;
+    let encryption_key_id = key_id(&encryption_key);
     fs::create_dir_all(data_dir)?;
     // Serialize the complete snapshot transaction, including latest.json
     // publication, across scheduler/manual invocations sharing this data dir.
@@ -415,6 +449,7 @@ pub async fn upload(data_dir: &Path) -> Result<()> {
             &node_id,
             created_at,
             &objects,
+            Some(&encryption_key_id),
         )?;
         let manifest = SnapshotManifest {
             format_version: SNAPSHOT_FORMAT,
@@ -422,6 +457,7 @@ pub async fn upload(data_dir: &Path) -> Result<()> {
             created_at,
             signature: encode_signature(&identity.sign(&signing_bytes)),
             objects,
+            encryption_key_id: Some(encryption_key_id),
         };
         let manifest_bytes = serde_json::to_vec(&manifest)?;
         let manifest_path = staging.join("manifest.json");
@@ -445,7 +481,6 @@ pub async fn upload(data_dir: &Path) -> Result<()> {
 /// directory rename. This avoids exposing a partially restored set of node files.
 pub async fn restore_latest(data_dir: &Path, node_id: &str) -> Result<()> {
     let storage = SnapshotStorage::from_env()?;
-    let encryption_key = snapshot_encryption_key()?;
     if node_id.len() != 64 || !node_id.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()) {
         bail!("node ID must be a lowercase 64-character SHA-256 fingerprint");
     }
@@ -506,12 +541,21 @@ pub async fn restore_latest(data_dir: &Path, node_id: &str) -> Result<()> {
         let manifest_bytes = fs::read(&manifest_path)?;
         if manifest_bytes.len() as u64 > MAX_MANIFEST_BYTES { bail!("snapshot manifest is oversized"); }
         let manifest: SnapshotManifest = serde_json::from_slice(&manifest_bytes)?;
-        if manifest.format_version != SNAPSHOT_FORMAT || manifest.node_id != node_id {
+        if ![PREVIOUS_SNAPSHOT_FORMAT, SNAPSHOT_FORMAT].contains(&manifest.format_version) || manifest.node_id != node_id {
             bail!("snapshot format or node identity does not match");
         }
         if manifest.objects.is_empty() || manifest.objects.len() > SNAPSHOT_FILES.len() {
             bail!("snapshot manifest object count is invalid");
         }
+
+        let decryption_key = if manifest.format_version == PREVIOUS_SNAPSHOT_FORMAT {
+            if manifest.encryption_key_id.is_some() { bail!("legacy snapshot unexpectedly contains a key ID"); }
+            snapshot_encryption_key()?
+        } else {
+            let id = manifest.encryption_key_id.as_deref()
+                .ok_or_else(|| anyhow!("encrypted snapshot manifest is missing its key ID"))?;
+            snapshot_decryption_key(id)?
+        };
 
         let snapshot_prefix = pointer.manifest_key.strip_suffix("/manifest.json")
             .ok_or_else(|| anyhow!("snapshot manifest key is malformed"))?;
@@ -532,7 +576,7 @@ pub async fn restore_latest(data_dir: &Path, node_id: &str) -> Result<()> {
                 bail!("snapshot integrity check failed for {}", object.path);
             }
             let target = payload.join(&object.path);
-            decrypt_snapshot_file(&encrypted_target, &target, &object.path, &encryption_key)?;
+            decrypt_snapshot_file(&encrypted_target, &target, &object.path, &decryption_key)?;
             fs::remove_file(&encrypted_target)?;
         }
 
@@ -554,6 +598,7 @@ pub async fn restore_latest(data_dir: &Path, node_id: &str) -> Result<()> {
             &manifest.node_id,
             manifest.created_at,
             &manifest.objects,
+            manifest.encryption_key_id.as_deref(),
         )?;
         let signature = decode_signature(&manifest.signature)?;
         NodeIdentity::verify(
