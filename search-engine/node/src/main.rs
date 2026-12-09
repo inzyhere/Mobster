@@ -2458,9 +2458,14 @@ async fn main() -> Result<()> {
                 .parse::<usize>().context("max-records must be an integer")?;
             let (index, fields) = open_or_create_index(&data_dir)?;
             let report = common_crawl::import_records_csv(Path::new(input), &data_dir, max_records).await?;
-            let indexed = if report.imported > 0 {
-                ingest_warc_incremental(&index, &fields, &data_dir.join("crawl.warc.gz"), &data_dir)?
-            } else { 0 };
+            // Always reconcile the archive into Tantivy. A previous run may
+            // have synced a WARC member and crashed before its SQLite import
+            // checkpoint (or before indexing); an idempotent retry then reports
+            // a duplicate rather than a new append, but that record still needs
+            // to be replayed into the search index.
+            let indexed = ingest_warc_incremental(
+                &index, &fields, &data_dir.join("crawl.warc.gz"), &data_dir
+            )?;
             info!(imported=report.imported, indexed, skipped=report.skipped, failed=report.failed,
                 resumed_after_line=report.resumed_after_line, complete=report.complete,
                 "Common Crawl import batch finished");
