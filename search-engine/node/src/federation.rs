@@ -320,6 +320,29 @@ mod tests {
     }
 
     #[test]
+    fn fusion_derives_primary_and_alternate_domains_from_urls() {
+        let mut primary = hit("https://real-publisher.example/story", "Story");
+        primary.domain = "spoofed-publisher.example".into();
+        primary.alternate_sources.push(AlternateSource {
+            title: "Mirror".into(),
+            url: "https://real-mirror.example/story".into(),
+            domain: "spoofed-mirror.example".into(),
+        });
+        let batch = PeerResults {
+            node_id: "node_identity_0001".into(),
+            results: vec![primary],
+        };
+        let registry = PeerRegistry::new(vec![TrustedPeer {
+            node_id: "node_identity_0001".into(),
+            public_key: "00".repeat(32),
+            base_url: "https://peer-one.example".into(),
+        }]).unwrap();
+        let merged = merge_ranked_results(&registry, &[batch], 10);
+        assert_eq!(merged[0].domain, "real-publisher.example");
+        assert_eq!(merged[0].alternate_sources[0].domain, "real-mirror.example");
+    }
+
+    #[test]
     fn fusion_rejects_invalid_urls_and_duplicate_peer_batches() {
         let batch = PeerResults {
             node_id: "node_identity_0001".into(),
