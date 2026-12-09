@@ -6,6 +6,17 @@ pub const MAX_CENTRALITY_EDGES: usize = 100_000;
 pub const MAX_CENTRALITY_SOURCES: usize = 128;
 pub const MAX_CENTRALITY_DEPTH: usize = 6;
 
+/// Calculate scores from a complete SQLite frontier snapshot. Oversized
+/// graphs return None and are never silently sampled from a truncated prefix.
+pub fn score_frontier(
+    frontier: &crate::frontier::Frontier,
+) -> anyhow::Result<Option<BTreeMap<String, f64>>> {
+    let Some(edges) = frontier.host_link_snapshot()? else {
+        return Ok(None);
+    };
+    Ok(sampled_harmonic_centrality(&edges))
+}
+
 /// Deterministic sampled harmonic centrality over a directed host graph.
 ///
 /// Scores are the mean reciprocal shortest-path distance from a bounded,
