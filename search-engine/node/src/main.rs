@@ -1970,7 +1970,7 @@ async fn status(State(state): State<Arc<AppState>>) -> Result<Json<serde_json::V
     let _maintenance_lock = lock_index_maintenance_shared(&state.data_dir)
         .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, format!("index maintenance lock failed: {error}")))?;
     let _lock_timing = MaintenanceLockTiming {
-        operation: "search",
+        operation: "status",
         wait: lock_wait_started.elapsed(),
         acquired_at: std::time::Instant::now(),
     };
@@ -1980,6 +1980,7 @@ async fn status(State(state): State<Arc<AppState>>) -> Result<Json<serde_json::V
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "search index state lock is poisoned".into()))?;
     let index_documents = snapshot.reader.searcher().num_docs();
     drop(snapshot);
+    drop(_lock_timing);
     drop(_maintenance_lock);
     let details = tokio::task::spawn_blocking(move || -> Result<serde_json::Value> {
         let frontier_path = data_dir.join("frontier.sqlite");
@@ -2145,8 +2146,14 @@ fn search_sync(
     kind: Option<String>,
     _permit: OwnedSemaphorePermit,
 ) -> Result<SearchResponse, (StatusCode, String)> {
+    let lock_wait_started = std::time::Instant::now();
     let _maintenance_lock = lock_index_maintenance_shared(&state.data_dir)
         .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, format!("index maintenance lock failed: {error}")))?;
+    let _lock_timing = MaintenanceLockTiming {
+        operation: "search",
+        wait: lock_wait_started.elapsed(),
+        acquired_at: std::time::Instant::now(),
+    };
     refresh_index_snapshot_under_maintenance_lock(&state)
         .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, format!("index refresh failed: {error}")))?;
     let snapshot = state.index_state.read()
