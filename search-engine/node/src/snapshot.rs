@@ -171,19 +171,37 @@ pub async fn upload(data_dir: &Path) -> Result<()> {
 }
 
 /// Restore the latest snapshot for the node identity currently stored locally.
-/// Restore is refused into a non-empty data directory to avoid mixing generations.
+/// All files are verified in a sibling staging directory, then published as one
+/// directory rename. This avoids exposing a partially restored set of node files.
 pub async fn restore_latest(data_dir: &Path, node_id: &str) -> Result<()> {
     let storage = SnapshotStorage::from_env()?;
-    fs::create_dir_all(data_dir)?;
     if node_id.len() != 64 || !node_id.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()) {
         bail!("node ID must be a lowercase 64-character SHA-256 fingerprint");
     }
-    let local_identity_path = data_dir.join("node-ed25519.key");
 
-    let staging = data_dir.join(format!(".snapshot-restore-{}", Uuid::new_v4()));
-    fs::create_dir(&staging)?;
+    let parent = data_dir.parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let directory_name = data_dir.file_name()
+        .ok_or_else(|| anyhow!("restore target must have a final directory name"))?;
+    fs::create_dir_all(parent)?;
+
+    // Never replace an existing non-empty data directory. This check is repeated
+    // immediately before publication to catch accidental concurrent initialization.
+    if data_dir.exists() && fs::read_dir(data_dir)?.next().is_some() {
+        bail!("restore target is not empty; refusing to mix snapshot data with existing files");
+    }
+
+    let staging_root = parent.join(format!(
+        ".{}.snapshot-restore-{}",
+        directory_name.to_string_lossy(),
+        Uuid::new_v4()
+    ));
+    let payload = staging_root.join("payload");
+    fs::create_dir_all(&payload)?;
+
     let result = async {
-        let pointer_path = staging.join("latest.json");
+        let pointer_path = staging_root.join("latest.json");
         storage.download_file(&format!("nodes/{}/latest.json", node_id), &pointer_path).await?;
         let pointer_bytes = fs::read(&pointer_path)?;
         if pointer_bytes.len() as u64 > MAX_MANIFEST_BYTES { bail!("latest pointer is oversized"); }
@@ -196,7 +214,7 @@ pub async fn restore_latest(data_dir: &Path, node_id: &str) -> Result<()> {
             bail!("latest pointer contains an invalid manifest key");
         }
 
-        let manifest_path = staging.join("manifest.json");
+        let manifest_path = staging_root.join("manifest.json");
         storage.download_file(&pointer.manifest_key, &manifest_path).await?;
         let manifest_bytes = fs::read(&manifest_path)?;
         if manifest_bytes.len() as u64 > MAX_MANIFEST_BYTES { bail!("snapshot manifest is oversized"); }
@@ -220,7 +238,7 @@ pub async fn restore_latest(data_dir: &Path, node_id: &str) -> Result<()> {
             {
                 bail!("snapshot manifest contains an invalid object");
             }
-            let target = staging.join(&object.path);
+            let target = payload.join(&object.path);
             storage.download_file(&object.key, &target).await?;
             let (actual_size, actual_hash) = sha256_file(&target)?;
             if actual_size != object.size || actual_hash != object.sha256 {
@@ -228,56 +246,48 @@ pub async fn restore_latest(data_dir: &Path, node_id: &str) -> Result<()> {
             }
         }
 
+        let identity_path = payload.join("node-ed25519.key");
         if !seen.contains("node-ed25519.key") {
             bail!("snapshot does not contain the node identity");
         }
-        if fs::read_dir(data_dir)?.any(|entry| {
-            entry.map(|entry| entry.file_name() != staging.file_name().unwrap_or_default())
-                .unwrap_or(true)
-        }) {
-            bail!("restore target is not empty; refusing to mix snapshot data with existing files");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&identity_path, fs::Permissions::from_mode(0o600))?;
+        }
+        let restored_identity = NodeIdentity::load(&identity_path)?;
+        if restored_identity.node_id() != node_id {
+            bail!("restored private identity does not match snapshot node ID");
         }
 
-        // Publish only after every object has downloaded and passed its hash check.
-        // Track each move so ordinary filesystem/permission/identity errors roll
-        // the target back to its original empty state instead of leaving a
-        // half-restored node that could accidentally generate a new identity.
-        let mut published = Vec::<PathBuf>::new();
-        let publish_result = (|| -> Result<()> {
-            for name in SNAPSHOT_FILES {
-                let source = staging.join(name);
-                if source.is_file() {
-                    let destination = data_dir.join(name);
-                    fs::rename(&source, &destination)
-                        .with_context(|| format!("publish restored snapshot file {}", name))?;
-                    published.push(destination);
-                }
+        // Flush staged file contents before the directory becomes visible.
+        for name in SNAPSHOT_FILES {
+            let file_path = payload.join(name);
+            if file_path.is_file() {
+                File::open(&file_path)?.sync_all()?;
             }
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                fs::set_permissions(&local_identity_path, fs::Permissions::from_mode(0o600))?;
-            }
-            let restored_identity = NodeIdentity::load(&local_identity_path)?;
-            if restored_identity.node_id() != node_id {
-                bail!("restored private identity does not match snapshot node ID");
-            }
-            Ok(())
-        })();
-        if let Err(error) = publish_result {
-            for path in published.iter().rev() {
-                if let Err(cleanup_error) = fs::remove_file(path) {
-                    return Err(anyhow!(
-                        "snapshot restore failed ({error}); rollback also failed for {}: {cleanup_error}",
-                        path.display()
-                    ));
-                }
-            }
-            return Err(error).context("restore publication rolled back");
         }
+        File::open(&payload)?.sync_all()?;
+
+        // Recheck the target immediately before commit. Only an absent or empty
+        // directory is eligible; non-empty data is never overwritten.
+        if data_dir.exists() {
+            if fs::read_dir(data_dir)?.next().is_some() {
+                bail!("restore target changed during download; refusing to overwrite it");
+            }
+            fs::remove_dir(data_dir)
+                .with_context(|| format!("remove empty restore target {}", data_dir.display()))?;
+        }
+
+        // Staging and destination are siblings, so this rename stays on one
+        // filesystem. The target appears as a complete generation, never file by file.
+        fs::rename(&payload, data_dir)
+            .with_context(|| format!("publish restored data directory {}", data_dir.display()))?;
+        File::open(parent)?.sync_all()
+            .context("sync parent directory after snapshot restore publication")?;
         Ok::<(), anyhow::Error>(())
     }.await;
 
-    let _ = fs::remove_dir_all(&staging);
+    let _ = fs::remove_dir_all(&staging_root);
     result
 }
