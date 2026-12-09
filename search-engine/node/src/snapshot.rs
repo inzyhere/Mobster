@@ -238,22 +238,42 @@ pub async fn restore_latest(data_dir: &Path, node_id: &str) -> Result<()> {
             bail!("restore target is not empty; refusing to mix snapshot data with existing files");
         }
 
-        for name in SNAPSHOT_FILES {
-            let source = staging.join(name);
-            if source.is_file() {
-                let destination = data_dir.join(name);
-                fs::rename(&source, &destination)
-                    .with_context(|| format!("publish restored snapshot file {}", name))?;
+        // Publish only after every object has downloaded and passed its hash check.
+        // Track each move so ordinary filesystem/permission/identity errors roll
+        // the target back to its original empty state instead of leaving a
+        // half-restored node that could accidentally generate a new identity.
+        let mut published = Vec::<PathBuf>::new();
+        let publish_result = (|| -> Result<()> {
+            for name in SNAPSHOT_FILES {
+                let source = staging.join(name);
+                if source.is_file() {
+                    let destination = data_dir.join(name);
+                    fs::rename(&source, &destination)
+                        .with_context(|| format!("publish restored snapshot file {}", name))?;
+                    published.push(destination);
+                }
             }
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&local_identity_path, fs::Permissions::from_mode(0o600))?;
-        }
-        let restored_identity = NodeIdentity::load(&local_identity_path)?;
-        if restored_identity.node_id() != node_id {
-            bail!("restored private identity does not match snapshot node ID");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&local_identity_path, fs::Permissions::from_mode(0o600))?;
+            }
+            let restored_identity = NodeIdentity::load(&local_identity_path)?;
+            if restored_identity.node_id() != node_id {
+                bail!("restored private identity does not match snapshot node ID");
+            }
+            Ok(())
+        })();
+        if let Err(error) = publish_result {
+            for path in published.iter().rev() {
+                if let Err(cleanup_error) = fs::remove_file(path) {
+                    return Err(anyhow!(
+                        "snapshot restore failed ({error}); rollback also failed for {}: {cleanup_error}",
+                        path.display()
+                    ));
+                }
+            }
+            return Err(error).context("restore publication rolled back");
         }
         Ok::<(), anyhow::Error>(())
     }.await;
