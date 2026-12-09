@@ -132,6 +132,8 @@ struct SearchHit {
     published_at: Option<String>,
     #[serde(skip)]
     content_simhash: Option<u64>,
+    #[serde(skip)]
+    content_fingerprint: Option<String>,
 }
 
 fn schema_and_fields() -> (Schema, Fields) {
@@ -1693,7 +1695,7 @@ async fn search(
         local.results = merged.into_iter().map(|hit| SearchHit {
             title: hit.title, url: hit.url, domain: hit.domain, snippet: hit.snippet,
             content_type: "web".into(), video_description: None, thumbnail_url: None,
-            duration: None, published_at: None, content_simhash: None,
+            duration: None, published_at: None, content_simhash: None, content_fingerprint: None,
         }).collect();
     }
     Ok(Json(local))
@@ -1753,8 +1755,11 @@ fn search_sync(
         let thumbnail_url = doc.get_first(state.fields.thumbnail_url).and_then(|v| v.as_str()).map(str::to_owned);
         let duration = doc.get_first(state.fields.duration).and_then(|v| v.as_str()).map(str::to_owned);
         let published_at = doc.get_first(state.fields.published_at).and_then(|v| v.as_str()).map(str::to_owned);
-        let content_simhash = doc.get_all(state.fields.content_hash).filter_map(|value| value.as_str())
-            .find_map(|value| value.strip_prefix("simhash:")).and_then(|value| u64::from_str_radix(value, 16).ok());
+        let hash_values = doc.get_all(state.fields.content_hash).filter_map(|value| value.as_str()).collect::<Vec<_>>();
+        let content_simhash = hash_values.iter().find_map(|value| value.strip_prefix("simhash:"))
+            .and_then(|value| u64::from_str_radix(value, 16).ok());
+        let content_fingerprint = hash_values.iter().find(|value| value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .map(|value| (*value).to_owned());
         let fetched_at = doc.get_first(state.fields.fetched_at).and_then(|value| value.as_u64()).unwrap_or(0);
         // Apply a small, bounded recency signal only when the index has a real
         // fetch timestamp. Old/imported records with timestamp 0 keep pure BM25.
@@ -1767,7 +1772,7 @@ fn search_sync(
         let title_multiplier = title_relevance_multiplier(&title, &query);
         candidates.push((bm25_score * freshness_multiplier as f32 * title_multiplier, SearchHit {
             title, url, domain, snippet, content_type, video_description, thumbnail_url, duration, published_at,
-            content_simhash,
+            content_simhash, content_fingerprint,
         }));
     }
 
@@ -1863,14 +1868,17 @@ fn suppress_near_duplicate_hits(hits: Vec<(f32, SearchHit)>) -> Vec<(f32, Search
         let common = left.intersection(right).count();
         common as f32 / (left.len() + right.len() - common) as f32
     }
-    let mut kept_previews: Vec<(String, HashSet<String>, Option<u64>)> = Vec::new();
+    let mut kept_previews: Vec<(String, HashSet<String>, Option<u64>, Option<String>)> = Vec::new();
     let mut kept = Vec::with_capacity(hits.len());
     for (score, hit) in hits {
         let title_key = normalized_title(&hit.title);
         let preview_shingles = shingles(&hit.snippet);
         let enough_preview = preview_shingles.len() >= 15;
         let duplicate = hit.content_type == "web" && kept_previews.iter().any(
-            |(previous_title, previous_shingles, previous_simhash)| {
+            |(previous_title, previous_shingles, previous_simhash, previous_fingerprint)| {
+                if hit.content_fingerprint.is_some() && hit.content_fingerprint == *previous_fingerprint {
+                    return true;
+                }
                 match (hit.content_simhash, *previous_simhash) {
                     (Some(current), Some(previous)) => {
                         let distance = (current ^ previous).count_ones();
@@ -1886,7 +1894,7 @@ fn suppress_near_duplicate_hits(hits: Vec<(f32, SearchHit)>) -> Vec<(f32, Search
         );
         if duplicate { continue; }
         if hit.content_type == "web" && (hit.content_simhash.is_some() || enough_preview) {
-            kept_previews.push((title_key, preview_shingles, hit.content_simhash));
+            kept_previews.push((title_key, preview_shingles, hit.content_simhash, hit.content_fingerprint.clone()));
         }
         kept.push((score, hit));
     }
@@ -2497,6 +2505,7 @@ mod tests {
             duration: None,
             published_at: None,
             content_simhash: None,
+            content_fingerprint: None,
         };
         let ordered = diversify_search_hits(vec![
             make_hit("same.example", "first"),
