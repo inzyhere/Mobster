@@ -172,11 +172,41 @@ fn schema_and_fields() -> (Schema, Fields) {
     )
 }
 
+fn index_generation_path(index_dir: &Path) -> PathBuf {
+    index_dir.join("mobster.index-generation")
+}
+
+fn ensure_index_generation(index_dir: &Path, replace: bool) -> Result<String> {
+    let path = index_generation_path(index_dir);
+    if !replace && path.is_file() {
+        let existing = fs::read_to_string(&path)
+            .with_context(|| format!("read index generation {}", path.display()))?;
+        let existing = existing.trim();
+        if !existing.is_empty() {
+            return Ok(existing.to_owned());
+        }
+    }
+
+    let generation = uuid::Uuid::new_v4().to_string();
+    let temporary = index_dir.join("mobster.index-generation.tmp");
+    let mut file = File::create(&temporary)
+        .with_context(|| format!("create index generation {}", temporary.display()))?;
+    file.write_all(generation.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(&temporary, &path)
+        .with_context(|| format!("publish index generation {}", path.display()))?;
+    File::open(index_dir)?.sync_all()
+        .with_context(|| format!("sync index directory {}", index_dir.display()))?;
+    Ok(generation)
+}
+
 fn open_or_create_index_at(index_dir: &Path) -> Result<(Index, Fields)> {
     fs::create_dir_all(index_dir)
         .with_context(|| format!("create index directory {}", index_dir.display()))?;
     let (schema, fields) = schema_and_fields();
-    let index = if index_dir.join("meta.json").exists() {
+    let index_was_present = index_dir.join("meta.json").is_file();
+    let index = if index_was_present {
         let index = Index::open_in_dir(index_dir).context("open existing Tantivy index")?;
         if index.schema() != schema {
             return Err(anyhow!(
@@ -187,6 +217,8 @@ fn open_or_create_index_at(index_dir: &Path) -> Result<(Index, Fields)> {
     } else {
         Index::create_in_dir(index_dir, schema).context("create Tantivy index")?
     };
+    // A new Tantivy index must never inherit the previous index's replay offset.
+    ensure_index_generation(index_dir, !index_was_present)?;
     Ok((index, fields))
 }
 
@@ -1329,6 +1361,8 @@ struct WarcReplayCheckpoint {
     offset: u64,
     archive_len: u64,
     prefix_fingerprint: String,
+    #[serde(default)]
+    index_generation: String,
 }
 
 fn warc_checkpoint_path(data_dir: &Path) -> PathBuf {
@@ -1354,10 +1388,17 @@ fn write_warc_checkpoint(data_dir: &Path, archive_path: &Path, offset: u64) -> R
     if offset > archive_len {
         return Err(anyhow!("WARC replay checkpoint exceeds archive length"));
     }
+    let index_generation = fs::read_to_string(index_generation_path(&data_dir.join("index")))
+        .context("read active Tantivy index generation for WARC checkpoint")?;
+    let index_generation = index_generation.trim();
+    if index_generation.is_empty() {
+        return Err(anyhow!("active Tantivy index generation is empty"));
+    }
     let checkpoint = WarcReplayCheckpoint {
         offset,
         archive_len,
         prefix_fingerprint: warc_prefix_fingerprint(archive_path, offset)?,
+        index_generation: index_generation.to_owned(),
     };
     let path = warc_checkpoint_path(data_dir);
     let temporary = data_dir.join("crawl.warc.offset.tmp");
@@ -1403,15 +1444,27 @@ fn ingest_warc_incremental(
         .with_context(|| format!("read WARC archive metadata {}", archive_path.display()))?
         .len();
     let checkpoint = read_warc_checkpoint(data_dir)?;
+    let active_generation = fs::read_to_string(index_generation_path(&data_dir.join("index")))
+        .context("read active Tantivy index generation before WARC replay")?;
+    let active_generation = active_generation.trim();
+    if active_generation.is_empty() {
+        return Err(anyhow!("active Tantivy index generation is empty"));
+    }
     let mut offset = checkpoint.as_ref().map(|c| c.offset).unwrap_or(0);
 
     if let Some(checkpoint) = checkpoint {
+        let index_was_recreated = checkpoint.index_generation != active_generation;
         let archive_was_replaced_or_truncated = archive_len < checkpoint.archive_len;
         let prefix_changed = !archive_was_replaced_or_truncated
             && (offset > archive_len
                 || warc_prefix_fingerprint(archive_path, offset)? != checkpoint.prefix_fingerprint);
-        if archive_was_replaced_or_truncated || prefix_changed {
-            warn!("WARC archive identity changed before saved replay checkpoint; rebuilding index from archive start");
+        if index_was_recreated || archive_was_replaced_or_truncated || prefix_changed {
+            warn!(
+                index_was_recreated,
+                archive_was_replaced_or_truncated,
+                prefix_changed,
+                "WARC replay checkpoint is stale; rebuilding index from archive start"
+            );
             offset = 0;
         }
     }
@@ -3094,7 +3147,40 @@ mod tests {
         let parser = QueryParser::for_index(&index, vec![fields.title, fields.body]);
         assert_eq!(searcher.search(&parser.parse_query("incrementalfirstmarker").unwrap(), &TopDocs::with_limit(10)).unwrap().len(), 1);
         assert_eq!(searcher.search(&parser.parse_query("incrementalsecondmarker").unwrap(), &TopDocs::with_limit(10)).unwrap().len(), 1);
-        assert_eq!(read_warc_checkpoint(&data_dir).unwrap(), fs::metadata(&archive_path).unwrap().len());
+        assert_eq!(
+            read_warc_checkpoint(&data_dir).unwrap().unwrap().offset,
+            fs::metadata(&archive_path).unwrap().len()
+        );
+    }
+
+    #[test]
+    fn deleted_tantivy_index_does_not_reuse_old_warc_checkpoint() {
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().join("data");
+        fs::create_dir_all(&data_dir).unwrap();
+        let archive_path = data_dir.join("crawl.warc.gz");
+        archive::append_response(
+            &archive_path, "https://example.org/recovery", "HTTP/1.1 200 OK",
+            &[("Content-Type".into(), "text/html; charset=utf-8".into())],
+            b"<title>Recovery page</title><body>indexgenerationrecoverymarker</body>",
+        ).unwrap();
+
+        let (index, fields) = open_or_create_index(&data_dir).unwrap();
+        assert_eq!(ingest_warc_incremental(&index, &fields, &archive_path, &data_dir).unwrap(), 1);
+        drop(fields);
+        drop(index);
+
+        fs::remove_dir_all(data_dir.join("index")).unwrap();
+        let (rebuilt_index, rebuilt_fields) = open_or_create_index(&data_dir).unwrap();
+        assert_eq!(ingest_warc_incremental(&rebuilt_index, &rebuilt_fields, &archive_path, &data_dir).unwrap(), 1);
+
+        let reader = rebuilt_index.reader().unwrap();
+        let searcher = reader.searcher();
+        let parser = QueryParser::for_index(&rebuilt_index, vec![rebuilt_fields.title, rebuilt_fields.body]);
+        assert_eq!(
+            searcher.search(&parser.parse_query("indexgenerationrecoverymarker").unwrap(), &TopDocs::with_limit(10)).unwrap().len(),
+            1
+        );
     }
 
     #[test]
