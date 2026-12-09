@@ -76,6 +76,27 @@ fn lock_warc_shared(data_dir: &Path) -> Result<File> {
     Ok(file)
 }
 
+fn lock_snapshot_upload(data_dir: &Path) -> Result<File> {
+    let parent = data_dir.parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let directory_name = data_dir.file_name()
+        .ok_or_else(|| anyhow!("snapshot data directory must have a final path component"))?;
+    let mut lock_name = directory_name.to_os_string();
+    lock_name.push(".snapshot-upload.lock");
+    let lock_path = parent.join(lock_name);
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+        .with_context(|| format!("open snapshot upload lock {}", lock_path.display()))?;
+    use fs2::FileExt;
+    file.lock_exclusive().context("acquire exclusive snapshot upload lock")?;
+    Ok(file)
+}
+
 fn sqlite_consistent_copy(source: &Path, destination: &Path) -> Result<()> {
     if !source.is_file() { return Ok(()); }
     if destination.exists() { fs::remove_file(destination)?; }
@@ -101,6 +122,9 @@ fn validate_relative_path(path: &str) -> Result<()> {
 pub async fn upload(data_dir: &Path) -> Result<()> {
     let storage = SnapshotStorage::from_env()?;
     fs::create_dir_all(data_dir)?;
+    // Serialize the complete snapshot transaction, including latest.json
+    // publication, across scheduler/manual invocations sharing this data dir.
+    let _upload_lock = lock_snapshot_upload(data_dir)?;
     let identity = NodeIdentity::load_or_create(data_dir)?;
     let node_id = identity.node_id();
     let created_at = unix_now()?;
