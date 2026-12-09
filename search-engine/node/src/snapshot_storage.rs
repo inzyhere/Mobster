@@ -156,7 +156,7 @@ fn validate_object_key(key: &str) -> Result<()> {
         || key.len() > 1024
         || key.starts_with('/')
         || key.ends_with('/')
-        || key.contains('\\\\')
+        || key.contains(char::from(92))
         || key.bytes().any(|byte| byte.is_ascii_control())
         || key.split('/').any(|part| part.is_empty() || part == "." || part == "..")
     {
