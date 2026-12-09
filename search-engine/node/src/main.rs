@@ -1562,6 +1562,9 @@ async fn peer_search_handler(
         url: hit.url,
         domain: hit.domain,
         snippet: hit.snippet,
+        alternate_sources: hit.alternate_sources.into_iter().map(|source| peer_search::AlternateSource {
+            title: source.title, url: source.url, domain: source.domain,
+        }).collect(),
     }).collect();
     let response = peer_search::SignedSearchResponse::create(
         &state.node_identity, &request, hits, now,
@@ -1669,6 +1672,9 @@ async fn search(
             node_id: local_node_id.clone(),
             results: local.results.iter().map(|hit| federation::PeerHit {
                 title: hit.title.clone(), url: hit.url.clone(), domain: hit.domain.clone(), snippet: hit.snippet.clone(),
+                alternate_sources: hit.alternate_sources.iter().map(|source| federation::AlternateSource {
+                    title: source.title.clone(), url: source.url.clone(), domain: source.domain.clone(),
+                }).collect(),
             }).collect(),
         }];
         let mut tasks = tokio::task::JoinSet::new();
@@ -1689,6 +1695,9 @@ async fn search(
                     node_id: peer_id,
                     results: response.payload.results.into_iter().map(|hit| federation::PeerHit {
                         title: hit.title, url: hit.url, domain: hit.domain, snippet: hit.snippet,
+                        alternate_sources: hit.alternate_sources.into_iter().map(|source| federation::AlternateSource {
+                            title: source.title, url: source.url, domain: source.domain,
+                        }).collect(),
                     }).collect(),
                 }),
                 Ok((peer_id, Err(error))) => {
@@ -1706,7 +1715,11 @@ async fn search(
         local.results = merged.into_iter().map(|hit| SearchHit {
             title: hit.title, url: hit.url, domain: hit.domain, snippet: hit.snippet,
             content_type: "web".into(), video_description: None, thumbnail_url: None,
-            duration: None, published_at: None, alternate_sources: Vec::new(), content_simhash: None, content_fingerprint: None,
+            duration: None, published_at: None,
+            alternate_sources: hit.alternate_sources.into_iter().map(|source| AlternateSource {
+                title: source.title, url: source.url, domain: source.domain,
+            }).collect(),
+            content_simhash: None, content_fingerprint: None,
         }).collect();
     }
     Ok(Json(local))
