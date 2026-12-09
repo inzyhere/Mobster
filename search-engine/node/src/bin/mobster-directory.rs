@@ -29,7 +29,7 @@ use tokio::{net::TcpListener, sync::Mutex};
 use tracing::{info, warn};
 
 const MAX_AD_BYTES: usize = 16 * 1024;
-const MAX_PAGE_SIZE: usize = 100;
+const MAX_PAGE_SIZE: usize = 50;
 const MAX_CURSOR_BYTES: usize = 512;
 const MAX_RATE_IDENTITIES: usize = 4096;
 const PUBLISHES_PER_MINUTE: usize = 10;
