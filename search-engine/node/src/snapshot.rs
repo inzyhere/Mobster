@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 const SNAPSHOT_FORMAT: u32 = 1;
 const MAX_MANIFEST_BYTES: u64 = 2 * 1024 * 1024;
-const MAX_RESTORED_FILE_BYTES: u64 = 50 * 1024 * 1024 * 1024;
+const MAX_RESTORED_FILE_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 const SNAPSHOT_FILES: &[&str] = &[
     "node-ed25519.key",
     "crawl.warc.gz",
