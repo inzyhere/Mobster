@@ -14,6 +14,7 @@ pub mod crawler;
 pub mod url_safety;
 pub mod host_rank;
 pub mod common_crawl;
+pub mod snapshot_storage;
 
 use anyhow::{Context, Result, anyhow};
 use axum::{
