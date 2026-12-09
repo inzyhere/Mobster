@@ -1663,7 +1663,7 @@ fn ingest_warc_and_checkpoint(
 ) -> Result<usize> {
     let _maintenance_lock = lock_index_maintenance(data_dir)?;
     let _archive_lock = lock_warc_archive_shared(archive_path)?;
-    let (index, fields) = open_or_create_index(data_dir)?;
+    let (index, fields) = open_or_create_index_under_maintenance_lock(data_dir)?;
     let count = ingest_warc(&index, &fields, archive_path)?;
     let end_offset = fs::metadata(archive_path)?.len();
     write_warc_checkpoint(data_dir, archive_path, end_offset)?;
