@@ -1621,7 +1621,7 @@ fn ingest_warc_incremental(
         }
     }
 
-    let (count, end_offset) = ingest_warc_from(index, fields, archive_path, offset)?;
+    let (count, end_offset) = ingest_warc_from(&index, &fields, archive_path, offset)?;
     write_warc_checkpoint(data_dir, archive_path, end_offset)?;
     Ok(count)
 }
@@ -3285,8 +3285,8 @@ mod tests {
             &[("Content-Type".into(), "text/html; charset=utf-8".into())],
             b"<title>Second page</title><body>incrementalsecondmarker</body>",
         ).unwrap();
-        assert_eq!(ingest_warc_incremental(&index, &fields, &archive_path, &data_dir).unwrap(), 1);
-        assert_eq!(ingest_warc_incremental(&index, &fields, &archive_path, &data_dir).unwrap(), 0);
+        assert_eq!(ingest_warc_incremental(&archive_path, &data_dir).unwrap(), 1);
+        assert_eq!(ingest_warc_incremental(&archive_path, &data_dir).unwrap(), 0);
 
         let reader = index.reader().unwrap();
         let searcher = reader.searcher();
@@ -3312,7 +3312,7 @@ mod tests {
         ).unwrap();
 
         let (index, fields) = open_or_create_index(&data_dir).unwrap();
-        assert_eq!(ingest_warc_incremental(&index, &fields, &archive_path, &data_dir).unwrap(), 1);
+        assert_eq!(ingest_warc_incremental(&archive_path, &data_dir).unwrap(), 1);
         drop(fields);
         drop(index);
 
