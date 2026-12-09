@@ -1758,12 +1758,15 @@ fn search_sync(
         } else {
             1.0
         };
-        candidates.push((bm25_score * freshness_multiplier as f32, SearchHit {
+        let title_multiplier = title_relevance_multiplier(&title, &query);\n        candidates.push((bm25_score * freshness_multiplier as f32 * title_multiplier, SearchHit {
             title, url, domain, snippet, content_type, video_description, thumbnail_url, duration, published_at
         }));
     }
 
-    candidates.sort_by(|left, right| right.0.total_cmp(&left.0));
+    candidates.sort_by(|left, right| {
+        right.0.total_cmp(&left.0)
+            .then_with(|| left.1.url.cmp(&right.1.url))
+    });
     let mut ordered = diversify_search_hits(candidates.into_iter().map(|(_, hit)| hit).collect());
     let offset = page.saturating_mul(limit);
     let end = offset.saturating_add(limit);
@@ -1778,6 +1781,38 @@ fn search_sync(
         has_more,
         results,
     })
+}
+
+/// Apply a small title relevance signal after BM25. Exact normalized query
+/// phrases win over title token coverage; this is bounded so freshness cannot
+/// overwhelm textual relevance and title matches cannot dominate BM25.
+fn title_relevance_multiplier(title: &str, query: &str) -> f32 {
+    fn terms(value: &str) -> Vec<String> {
+        value.split(|ch: char| !ch.is_alphanumeric())
+            .filter(|part| !part.is_empty())
+            .map(str::to_lowercase)
+            .collect()
+    }
+
+    let query_terms = terms(query);
+    if query_terms.is_empty() { return 1.0; }
+    let title_terms = terms(title);
+    if title_terms.is_empty() { return 1.0; }
+
+    if title_terms.windows(query_terms.len()).any(|window| window == query_terms.as_slice()) {
+        return 1.20;
+    }
+
+    let matched = query_terms.iter()
+        .filter(|term| title_terms.iter().any(|title_term| title_term == *term))
+        .count();
+    if matched == query_terms.len() {
+        1.10
+    } else if matched > 0 {
+        1.0 + 0.03 * (matched as f32 / query_terms.len() as f32)
+    } else {
+        1.0
+    }
 }
 
 fn diversify_search_hits(hits: Vec<SearchHit>) -> Vec<SearchHit> {
