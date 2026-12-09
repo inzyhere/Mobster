@@ -1,6 +1,9 @@
 use anyhow::{Context, Result, anyhow, bail};
 use reqwest::{Client, redirect::Policy};
-use rusty_s3::{Bucket, Credentials, S3Action, UrlStyle};
+use rusty_s3::{
+    actions::{AbortMultipartUpload, CompleteMultipartUpload, CreateMultipartUpload, S3Action, UploadPart},
+    Bucket, Credentials, UrlStyle,
+};
 use std::{
     env,
     path::{Path, PathBuf},
@@ -8,12 +11,14 @@ use std::{
 };
 use tokio::{
     fs::{self, File, OpenOptions},
-    io::AsyncWriteExt,
+    io::{AsyncReadExt, AsyncWriteExt},
 };
 use tokio_util::io::ReaderStream;
 
 const SIGNED_URL_TTL: Duration = Duration::from_secs(15 * 60);
 const MAX_OBJECT_BYTES: u64 = 50 * 1024 * 1024 * 1024;
+const SINGLE_PUT_MAX_BYTES: u64 = 5_000_000_000;
+const MULTIPART_PART_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Private S3-compatible object storage used for durable search-node snapshots.
 /// Credentials are read only from the process environment and are never logged.
@@ -76,6 +81,9 @@ impl SnapshotStorage {
         if !metadata.is_file() || metadata.len() > MAX_OBJECT_BYTES {
             bail!("snapshot object is not a regular file or exceeds the 50 GiB limit");
         }
+        if metadata.len() > SINGLE_PUT_MAX_BYTES {
+            return self.upload_multipart_file(object_key, source, metadata.len()).await;
+        }
         let file = File::open(source).await
             .with_context(|| format!("open snapshot source {}", source.display()))?;
         let action = self.bucket.put_object(Some(&self.credentials), object_key);
@@ -88,6 +96,91 @@ impl SnapshotStorage {
             .context("upload snapshot object")?;
         if !response.status().is_success() {
             bail!("snapshot upload failed with HTTP {}", response.status());
+        }
+        Ok(())
+    }
+
+    /// Upload large objects with S3 multipart upload. Parts are bounded in memory,
+    /// uploaded in order, and the multipart session is aborted on any failure.
+    async fn upload_multipart_file(&self, object_key: &str, source: &Path, total_size: u64) -> Result<()> {
+        let create = CreateMultipartUpload::new(&self.bucket, Some(&self.credentials), object_key);
+        let create_response = self.client.post(create.sign(SIGNED_URL_TTL)).send().await
+            .context("start snapshot multipart upload")?
+            .error_for_status().context("S3 rejected snapshot multipart upload creation")?;
+        let create_body = create_response.text().await
+            .context("read multipart upload creation response")?;
+        let multipart = CreateMultipartUpload::parse_response(&create_body)
+            .context("parse multipart upload ID")?;
+        let upload_id = multipart.upload_id().to_owned();
+
+        let upload_result = async {
+            let mut file = File::open(source).await
+                .with_context(|| format!("open multipart snapshot source {}", source.display()))?;
+            let mut remaining = total_size;
+            let mut part_number = 1u16;
+            let mut etags = Vec::<String>::new();
+
+            while remaining > 0 {
+                if part_number > 10_000 {
+                    bail!("snapshot requires more than the S3 multipart limit of 10,000 parts");
+                }
+                let part_size = remaining.min(MULTIPART_PART_BYTES) as usize;
+                let mut bytes = vec![0u8; part_size];
+                file.read_exact(&mut bytes).await
+                    .with_context(|| format!("read snapshot multipart part {}", part_number))?;
+
+                let action = UploadPart::new(
+                    &self.bucket, Some(&self.credentials), object_key, part_number, &upload_id,
+                );
+                let response = self.client.put(action.sign(SIGNED_URL_TTL))
+                    .body(bytes)
+                    .send().await
+                    .with_context(|| format!("upload snapshot multipart part {}", part_number))?
+                    .error_for_status()
+                    .with_context(|| format!("S3 rejected snapshot multipart part {}", part_number))?;
+                let etag = response.headers().get(reqwest::header::ETAG)
+                    .ok_or_else(|| anyhow!("S3 multipart part {} response omitted ETag", part_number))?
+                    .to_str()
+                    .context("multipart ETag is not valid HTTP header text")?
+                    .to_owned();
+                etags.push(etag);
+                remaining -= part_size as u64;
+                part_number += 1;
+            }
+
+            let complete = CompleteMultipartUpload::new(
+                &self.bucket,
+                Some(&self.credentials),
+                object_key,
+                &upload_id,
+                etags.iter().map(String::as_str),
+            );
+            let complete_url = complete.sign(SIGNED_URL_TTL);
+            let complete_body = complete.body();
+            self.client.post(complete_url)
+                .header(reqwest::header::CONTENT_TYPE, "application/xml")
+                .body(complete_body)
+                .send().await
+                .context("complete snapshot multipart upload")?
+                .error_for_status()
+                .context("S3 rejected snapshot multipart completion")?;
+            Ok::<(), anyhow::Error>(())
+        }.await;
+
+        if let Err(error) = upload_result {
+            let abort = AbortMultipartUpload::new(
+                &self.bucket, Some(&self.credentials), object_key, &upload_id,
+            );
+            let abort_result = self.client.delete(abort.sign(SIGNED_URL_TTL)).send().await
+                .context("send multipart abort request")?
+                .error_for_status()
+                .context("S3 rejected multipart abort request");
+            if let Err(abort_error) = abort_result {
+                return Err(error).context(format!(
+                    "multipart upload failed and abort also failed: {abort_error}"
+                ));
+            }
+            return Err(error).context("multipart snapshot upload failed; incomplete upload aborted");
         }
         Ok(())
     }
