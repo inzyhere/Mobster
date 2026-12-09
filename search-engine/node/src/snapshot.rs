@@ -11,7 +11,7 @@ use std::{
 };
 use uuid::Uuid;
 
-const SNAPSHOT_FORMAT: u32 = 1;
+const SNAPSHOT_FORMAT: u32 = 2;
 const MAX_MANIFEST_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_RESTORED_FILE_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 const SNAPSHOT_FILES: &[&str] = &[
@@ -36,6 +36,51 @@ struct SnapshotManifest {
     node_id: String,
     created_at: u64,
     objects: Vec<SnapshotObject>,
+    signature: String,
+}
+
+#[derive(Serialize)]
+struct SnapshotManifestSigningPayload<'a> {
+    format_version: u32,
+    node_id: &'a str,
+    created_at: u64,
+    objects: &'a [SnapshotObject],
+}
+
+fn manifest_signing_bytes(
+    format_version: u32,
+    node_id: &str,
+    created_at: u64,
+    objects: &[SnapshotObject],
+) -> Result<Vec<u8>> {
+    Ok(serde_json::to_vec(&SnapshotManifestSigningPayload {
+        format_version,
+        node_id,
+        created_at,
+        objects,
+    })?)
+}
+
+fn encode_signature(signature: &[u8; 64]) -> String {
+    let mut encoded = String::with_capacity(128);
+    for byte in signature {
+        use std::fmt::Write as _;
+        let _ = write!(&mut encoded, "{byte:02x}");
+    }
+    encoded
+}
+
+fn decode_signature(value: &str) -> Result<[u8; 64]> {
+    if value.len() != 128 || !value.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()) {
+        bail!("snapshot manifest signature encoding is invalid");
+    }
+    let mut signature = [0u8; 64];
+    for (index, pair) in value.as_bytes().chunks_exact(2).enumerate() {
+        let high = (pair[0] as char).to_digit(16).ok_or_else(|| anyhow!("invalid signature hex"))? as u8;
+        let low = (pair[1] as char).to_digit(16).ok_or_else(|| anyhow!("invalid signature hex"))? as u8;
+        signature[index] = (high << 4) | low;
+    }
+    Ok(signature)
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -117,6 +162,38 @@ fn validate_relative_path(path: &str) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+mod manifest_signature_tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn manifest_signature_authenticates_snapshot_metadata_and_objects() {
+        let directory = tempdir().unwrap();
+        let identity = NodeIdentity::load_or_create(directory.path()).unwrap();
+        let object = SnapshotObject {
+            path: "frontier.sqlite".into(),
+            key: format!("nodes/{}/snapshots/generation/frontier.sqlite", identity.node_id()),
+            size: 12,
+            sha256: "ab".repeat(32),
+        };
+        let bytes = manifest_signing_bytes( SNAPSHOT_FORMAT, &identity.node_id(), 123, &[object.clone()]).unwrap();
+        let signature = identity.sign(&bytes);
+        NodeIdentity::verify(&identity.public_key_bytes(), &bytes, &signature).unwrap();
+
+        let tampered = manifest_signing_bytes(SNAPSHOT_FORMAT, &identity.node_id(), 124, &[object]).unwrap();
+        assert!(NodeIdentity::verify(&identity.public_key_bytes(), &tampered, &signature).is_err());
+    }
+
+    #[test]
+    fn manifest_signature_encoding_rejects_malformed_values() {
+        assert!(decode_signature("not-a-signature").is_err());
+        assert!(decode_signature(&"A".repeat(128)).is_err());
+        let encoded = encode_signature(&[7u8; 64]);
+        assert_eq!(decode_signature(&encoded).unwrap(), [7u8; 64]);
+    }
+}
+
 /// Upload an immutable, checksummed snapshot. The latest pointer is published
 /// only after every object and the manifest have uploaded successfully.
 pub async fn upload(data_dir: &Path) -> Result<()> {
@@ -172,10 +249,17 @@ pub async fn upload(data_dir: &Path) -> Result<()> {
             objects.push(SnapshotObject { path: name.clone(), key, size, sha256 });
         }
 
+        let signing_bytes = manifest_signing_bytes(
+            SNAPSHOT_FORMAT,
+            &node_id,
+            created_at,
+            &objects,
+        )?;
         let manifest = SnapshotManifest {
             format_version: SNAPSHOT_FORMAT,
             node_id: node_id.clone(),
             created_at,
+            signature: encode_signature(&identity.sign(&signing_bytes)),
             objects,
         };
         let manifest_bytes = serde_json::to_vec(&manifest)?;
@@ -300,6 +384,18 @@ pub async fn restore_latest(data_dir: &Path, node_id: &str) -> Result<()> {
         if restored_identity.node_id() != node_id {
             bail!("restored private identity does not match snapshot node ID");
         }
+        let signing_bytes = manifest_signing_bytes(
+            manifest.format_version,
+            &manifest.node_id,
+            manifest.created_at,
+            &manifest.objects,
+        )?;
+        let signature = decode_signature(&manifest.signature)?;
+        NodeIdentity::verify(
+            &restored_identity.public_key_bytes(),
+            &signing_bytes,
+            &signature,
+        ).context("snapshot manifest signature verification failed")?;
 
         // Flush staged file contents before the directory becomes visible.
         for name in SNAPSHOT_FILES {
