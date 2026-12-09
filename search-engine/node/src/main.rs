@@ -2619,6 +2619,18 @@ mod tests {
     }
 
     #[test]
+    fn publisher_authority_bonus_is_small_and_groups_subdomains() {
+        let scores = std::collections::HashMap::from([
+            ("example.co.uk".to_owned(), 1.0),
+            ("other.example".to_owned(), 0.5),
+        ]);
+        assert!((publisher_authority_multiplier("www.example.co.uk", &scores) - 1.03).abs() < 0.0001);
+        assert!((publisher_authority_multiplier("blog.example.co.uk", &scores) - 1.03).abs() < 0.0001);
+        assert!((publisher_authority_multiplier("other.example", &scores) - 1.015).abs() < 0.0001);
+        assert_eq!(publisher_authority_multiplier("unknown.example", &scores), 1.0);
+    }
+
+    #[test]
     fn search_publisher_diversity_preserves_rank_within_each_pass() {
         let make_hit = |domain: &str, title: &str| SearchHit {
             title: title.into(),
