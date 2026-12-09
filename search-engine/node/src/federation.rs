@@ -19,11 +19,19 @@ pub struct TrustedPeer {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlternateSource {
+    pub title: String,
+    pub url: String,
+    pub domain: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PeerHit {
     pub title: String,
     pub url: String,
     pub domain: String,
     pub snippet: String,
+    pub alternate_sources: Vec<AlternateSource>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +49,7 @@ pub struct MergedHit {
     pub snippet: String,
     pub fused_score: f64,
     pub source_nodes: Vec<String>,
+    pub alternate_sources: Vec<AlternateSource>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -165,10 +174,22 @@ pub fn merge_ranked_results_with_local(registry: &PeerRegistry, batches: &[PeerR
                 snippet: hit.snippet.chars().take(1_000).collect(),
                 fused_score: 0.0,
                 source_nodes: Vec::new(),
+                alternate_sources: Vec::new(),
             });
             entry.fused_score += contribution;
             if !entry.source_nodes.contains(&batch.node_id) {
                 entry.source_nodes.push(batch.node_id.clone());
+            }
+            for source in &hit.alternate_sources {
+                let Some((source_url, source_host)) = canonical_result_url(&source.url) else { continue; };
+                if source_url == entry.url || entry.alternate_sources.len() >= 10
+                    || entry.alternate_sources.iter().any(|existing| existing.url == source_url)
+                { continue; }
+                entry.alternate_sources.push(AlternateSource {
+                    title: source.title.chars().take(512).collect(),
+                    url: source_url,
+                    domain: if source.domain.is_empty() { source_host } else { source.domain.chars().take(253).collect() },
+                });
             }
             // Keep the best-ranked peer's display fields, not whichever peer
             // happened to finish its request first.
@@ -217,6 +238,7 @@ mod tests {
             url: url.into(),
             domain: String::new(),
             snippet: format!("snippet for {title}"),
+            alternate_sources: Vec::new(),
         }
     }
 
