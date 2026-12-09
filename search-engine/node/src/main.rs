@@ -295,6 +295,24 @@ fn lock_index_maintenance_shared(data_dir: &Path) -> Result<File> {
     Ok(file)
 }
 
+struct MaintenanceLockTiming {
+    operation: &'static str,
+    wait: std::time::Duration,
+    acquired_at: std::time::Instant,
+}
+
+impl Drop for MaintenanceLockTiming {
+    fn drop(&mut self) {
+        tracing::debug!(
+            target: "mobster::index_lock",
+            operation = self.operation,
+            wait_us = self.wait.as_micros() as u64,
+            hold_us = self.acquired_at.elapsed().as_micros() as u64,
+            "shared index maintenance lock timing"
+        );
+    }
+}
+
 fn lock_index_maintenance(data_dir: &Path) -> Result<File> {
     use fs2::FileExt;
 
@@ -1948,8 +1966,14 @@ async fn health() -> impl IntoResponse {
 
 async fn status(State(state): State<Arc<AppState>>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let data_dir = state.data_dir.clone();
+    let lock_wait_started = std::time::Instant::now();
     let _maintenance_lock = lock_index_maintenance_shared(&state.data_dir)
         .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, format!("index maintenance lock failed: {error}")))?;
+    let _lock_timing = MaintenanceLockTiming {
+        operation: "search",
+        wait: lock_wait_started.elapsed(),
+        acquired_at: std::time::Instant::now(),
+    };
     refresh_index_snapshot_under_maintenance_lock(&state)
         .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, format!("index refresh failed: {error}")))?;
     let snapshot = state.index_state.read()
