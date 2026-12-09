@@ -186,7 +186,7 @@ mod tests {
     #[test]
     fn loading_rejects_symlink_identity_files() {
         let dir = tempdir().unwrap();
-        let identity = NodeIdentity::load_or_create(dir.path()).unwrap();
+        NodeIdentity::load_or_create(dir.path()).unwrap();
         let link = dir.path().join("linked-key");
         std::os::unix::fs::symlink(NodeIdentity::key_path(dir.path()), &link).unwrap();
         assert!(NodeIdentity::load(&link).err().expect("symlink key must be rejected").to_string().contains("regular file"));
