@@ -125,7 +125,7 @@ pub async fn import_records_csv(manifest:&Path,data_dir:&Path,max_records:usize)
               ) {
                 Ok(true)=>imported+=1,
                 Ok(false)=>skipped+=1,
-                Err(e)=>{failed+=1;advance=false;tracing::warn!(line=n,error=%e,"WARC rejected; row remains pending");break;}
+                Err(e)=>{failed+=1;tracing::warn!(line=n,error=%e,"WARC rejected; row remains pending");break;}
               }
             }
           }
