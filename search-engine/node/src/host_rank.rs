@@ -191,6 +191,31 @@ mod tests {
     }
 
     #[test]
+    fn scoring_frontier_persists_scores_and_replaces_old_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut frontier = crate::frontier::Frontier::open(
+            &dir.path().join("frontier.sqlite")
+        ).unwrap();
+        frontier.record_host_links(
+            "a.example",
+            &["b.example".to_owned(), "c.example".to_owned()],
+            1,
+        ).unwrap();
+        frontier.record_host_links(
+            "b.example",
+            &["c.example".to_owned()],
+            2,
+        ).unwrap();
+
+        let count = score_and_persist_frontier(&mut frontier, 50).unwrap().unwrap();
+        assert_eq!(count, 3);
+        let top = frontier.top_host_centrality_scores(10).unwrap();
+        assert_eq!(top.len(), 3);
+        assert_eq!(top[0].host, "c.example");
+        assert_eq!(top[0].computed_at, 50);
+    }
+
+    #[test]
     fn frontier_snapshot_can_be_scored_without_partial_graph_reads() {
         let dir = tempfile::tempdir().unwrap();
         let mut frontier = crate::frontier::Frontier::open(
