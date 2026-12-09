@@ -113,7 +113,7 @@ pub async fn import_records_csv(manifest:&Path,data_dir:&Path,max_records:usize)
               let compressed=match crate::fetch::fetch_common_crawl_warc_range(&record.filename,record.offset,record.length).await{
                 Ok(v)=>v,Err(e)=>{failed+=1;advance=false;tracing::warn!(line=n,error=%e,"Common Crawl fetch failed; row remains pending");break;}
               };
-              if let Err(e)=crate::archive::append_common_crawl_warc_gzip_member(&archive,&compressed){
+              if let Err(e)=crate::archive::append_common_crawl_warc_gzip_member(&archive,&compressed,&record.url){
                 failed+=1;advance=false;tracing::warn!(line=n,error=%e,"WARC rejected; row remains pending");break;
               }
               imported+=1;
