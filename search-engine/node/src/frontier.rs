@@ -194,6 +194,28 @@ impl Frontier {
         Ok(inserted_or_updated)
     }
 
+    /// Read a complete, deterministic graph snapshot for bounded ranking.
+    /// Returns None rather than scoring a truncated graph when it exceeds the
+    /// centrality algorithm's edge budget.
+    pub fn host_link_snapshot(&self) -> Result<Option<Vec<(String, String)>>> {
+        const MAX_SNAPSHOT_EDGES: i64 = 100_000;
+        let count: i64 = self.connection.query_row(
+            "SELECT COUNT(*) FROM host_link_edges", [], |row| row.get(0)
+        )?;
+        if count > MAX_SNAPSHOT_EDGES {
+            return Ok(None);
+        }
+        let mut statement = self.connection.prepare(
+            "SELECT source_host, destination_host
+             FROM host_link_edges
+             ORDER BY source_host ASC, destination_host ASC"
+        )?;
+        let edges = statement.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(Some(edges))
+    }
+
     /// Insert a URL once. Duplicate discoveries never reset completed work or
     /// a currently leased job. Global and per-host caps bound disk growth.
     pub fn enqueue(
