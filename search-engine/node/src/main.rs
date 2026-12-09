@@ -256,7 +256,6 @@ struct RebuildActivationJournal {
 /// Archive append/recovery takes the same sidecar exclusively, so a replay or
 /// rebuild sees a stable archive boundary instead of racing a partial append.
 fn lock_warc_archive_shared(archive_path: &Path) -> Result<File> {
-    use fs2::FileExt;
 
     if let Some(parent) = archive_path.parent() {
         fs::create_dir_all(parent)
@@ -280,7 +279,6 @@ fn lock_warc_archive_shared(archive_path: &Path) -> Result<File> {
 /// The lock is a stable sidecar, not a lock on the index directory that rebuild
 /// renames. Callers open the active index only after acquiring this lock.
 fn lock_index_maintenance_shared(data_dir: &Path) -> Result<File> {
-    use fs2::FileExt;
 
     fs::create_dir_all(data_dir)
         .with_context(|| format!("create index data directory {}", data_dir.display()))?;
@@ -1134,6 +1132,7 @@ fn extract_xml_element_text(input: &str, tag_name: &str) -> Option<String> {
     Some(input[content_start..content_end].trim().trim_start_matches("<![CDATA[").trim_end_matches("]]>").trim().to_owned())
 }
 
+#[cfg(test)]
 fn extract_html_video_metadata(input: &str) -> Vec<VideoMetadata> {
     extract_html_video_metadata_for_page(input, None)
 }
@@ -2381,7 +2380,7 @@ fn suppress_near_duplicate_hits(hits: Vec<(f32, SearchHit)>) -> Vec<(f32, Search
     // each distinct publisher URL so users can choose the original or a mirror.
     let mut representatives: Vec<(String, HashSet<String>, Option<u64>, Option<String>, usize)> = Vec::new();
     let mut kept: Vec<(f32, SearchHit)> = Vec::with_capacity(hits.len());
-    for (score, mut hit) in hits {
+    for (score, hit) in hits {
         let title_key = normalized_title(&hit.title);
         let preview_shingles = shingles(&hit.snippet);
         let enough_preview = preview_shingles.len() >= 15;
