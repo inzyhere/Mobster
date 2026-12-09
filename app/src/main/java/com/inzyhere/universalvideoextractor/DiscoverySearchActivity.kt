@@ -127,7 +127,11 @@ private data class DiscoverySearchResult(
 
 
 
-private data class MobsterDirectoryResult(val title: String, val url: String, val domain: String, val snippet: String)
+private data class MobsterAlternateSource(val title: String, val url: String, val domain: String)
+private data class MobsterDirectoryResult(
+    val title: String, val url: String, val domain: String, val snippet: String,
+    val alternateSources: List<MobsterAlternateSource> = emptyList()
+)
 private data class MobsterDirectoryPage(val results: List<MobsterDirectoryResult>, val hasMore: Boolean)
 
 private suspend fun searchMobsterDirectory(query: String, page: Int): MobsterDirectoryPage =
@@ -157,7 +161,18 @@ private suspend fun searchMobsterDirectory(query: String, page: Int): MobsterDir
                     val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: continue
                     if (!uri.scheme.equals("https", true) || uri.host.isNullOrBlank() || !uri.userInfo.isNullOrBlank()) continue
                     val domain = item.optString("domain").ifBlank { uri.host.orEmpty().removePrefix("www.") }
-                    add(MobsterDirectoryResult(item.optString("title").ifBlank { domain }, rawUrl, domain, item.optString("snippet")))
+                    val alternates = buildList {
+                        val sources = item.optJSONArray("alternate_sources") ?: JSONArray()
+                        for (sourceIndex in 0 until sources.length()) {
+                            val source = sources.optJSONObject(sourceIndex) ?: continue
+                            val sourceUrl = source.optString("url").trim()
+                            val sourceUri = runCatching { Uri.parse(sourceUrl) }.getOrNull() ?: continue
+                            if (!sourceUri.scheme.equals("https", true) || sourceUri.host.isNullOrBlank() || !sourceUri.userInfo.isNullOrBlank()) continue
+                            val sourceDomain = source.optString("domain").ifBlank { sourceUri.host.orEmpty().removePrefix("www.") }
+                            add(MobsterAlternateSource(source.optString("title").ifBlank { sourceDomain }, sourceUrl, sourceDomain))
+                        }
+                    }.distinctBy { it.url }.take(10)
+                    add(MobsterDirectoryResult(item.optString("title").ifBlank { domain }, rawUrl, domain, item.optString("snippet"), alternates))
                 }
             }
             MobsterDirectoryPage(parsed.distinctBy { it.url }, payload.optBoolean("has_more"))
@@ -945,6 +960,28 @@ private fun DiscoverySearchScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
                                 Text(item.url, style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (item.alternateSources.isNotEmpty()) {
+                                    Text("Also available from", style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    item.alternateSources.forEach { source ->
+                                        Row(
+                                            Modifier.fillMaxWidth().clickable {
+                                                context.startActivity(Intent(context, BrowserActivity::class.java).apply {
+                                                    putExtra(BrowserActivity.EXTRA_START_URL, source.url)
+                                                })
+                                            }.padding(vertical = MobsterSpacing.xxs),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(source.domain, modifier = Modifier.weight(1f),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("Open", style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
