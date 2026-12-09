@@ -2403,7 +2403,7 @@ async fn main() -> Result<()> {
             let archive_path = args.get(2).map(PathBuf::from)
                 .unwrap_or_else(|| data_dir.join("crawl.warc.gz"));
             let (documents, backup) = rebuild_index_from_warc(&data_dir, &archive_path)?;
-            write_warc_checkpoint(&data_dir, fs::metadata(&archive_path)?.len())?;
+            write_warc_checkpoint(&data_dir, &archive_path, fs::metadata(&archive_path)?.len())?;
             if let Some(path) = backup {
                 info!(documents, backup = %path.display(), "rebuilt index activated; previous index preserved");
             } else {
