@@ -1420,7 +1420,7 @@ fn ingest_warc_and_checkpoint(
 ) -> Result<usize> {
     let count = ingest_warc(index, fields, archive_path)?;
     let end_offset = fs::metadata(archive_path)?.len();
-    write_warc_checkpoint(data_dir, input, end_offset)?;
+    write_warc_checkpoint(data_dir, archive_path, end_offset)?;
     Ok(count)
 }
 
