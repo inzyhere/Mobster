@@ -149,11 +149,6 @@ async fn read_bounded(response: reqwest::Response, max_bytes: usize) -> Result<V
     Ok(body)
 }
 
-fn unix_now() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
