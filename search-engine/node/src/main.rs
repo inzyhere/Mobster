@@ -2206,7 +2206,7 @@ fn search_sync(
     // Collect a bounded candidate window so host diversity is applied before
     // pagination. Every page therefore uses the same deterministic ordering.
     const MAX_CANDIDATES: usize = (MAX_PAGE + 1) * MAX_PAGE_SIZE + 1;
-    let docs = searcher.search(final_query.as_ref(), &TopDocs::with_limit(MAX_CANDIDATES))
+    let docs = searcher.search(final_query.as_ref(), &TopDocs::with_limit(MAX_CANDIDATES).order_by_score())
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     let candidate_pool_full = docs.len() == MAX_CANDIDATES;
 
