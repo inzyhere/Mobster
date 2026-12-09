@@ -33,7 +33,7 @@ fn parse_csv_record(line: &str) -> Result<Vec<String>> {
             if ch == ',' {
                 fields.push(std::mem::take(&mut field));
                 after_quote = false;
-            } else if !matches!(ch, ' ' | '\\t' | '\\r') {
+            } else if !matches!(ch, ' ' | '\t' | '\r') {
                 bail!("unexpected character after quoted CSV field");
             }
         } else {
