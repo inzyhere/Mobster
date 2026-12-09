@@ -26,7 +26,7 @@ The source includes a local crawler, WARC archive, Tantivy index and loopback AP
 
 - `init [data-dir]` creates the local index and persistent node identity.
 - `peer-advertise <https-base-url> [data-dir] [operator-label] [ttl-seconds]` prints a signed public advertisement (default TTL: seven days).
-- `peer-import <advertisement.json> [data-dir]` imports an advertisement as an untrusted candidate.
+- `peer-import <advertisement.json> [data-dir]` imports an advertisement as an untrusted candidate. `peer-sync <https-directory-url> [data-dir]` fetches bounded directory snapshot pages and independently verifies each advertisement before registering it as a candidate.
 - `peer-approve <node-id> [data-dir]` explicitly approves a candidate for federation.
 - `peer-list [data-dir]` and `peer-revoke <node-id> [data-dir]` inspect and revoke trust.
 
