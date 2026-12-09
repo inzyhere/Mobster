@@ -246,6 +246,30 @@ struct RebuildActivationJournal {
 }
 
 
+/// Hold the archive's existing sidecar lock in shared mode while replaying.
+/// Archive append/recovery takes the same sidecar exclusively, so a replay or
+/// rebuild sees a stable archive boundary instead of racing a partial append.
+fn lock_warc_archive_shared(archive_path: &Path) -> Result<File> {
+    use fs2::FileExt;
+
+    if let Some(parent) = archive_path.parent() {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("create WARC archive directory {}", parent.display()))?;
+    }
+    let mut lock_name = archive_path.as_os_str().to_os_string();
+    lock_name.push(".lock");
+    let lock_path = PathBuf::from(lock_name);
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+        .with_context(|| format!("open WARC archive lock {}", lock_path.display()))?;
+    file.lock_shared()
+        .with_context(|| format!("acquire shared WARC archive lock {}", lock_path.display()))?;
+    Ok(file)
+}
+
 /// Serialize operations that replay WARC into the active index or replace it.
 /// The lock is a stable sidecar, not a lock on the index directory that rebuild
 /// renames. Callers open the active index only after acquiring this lock.
@@ -364,6 +388,7 @@ fn open_or_create_index(data_dir: &Path) -> Result<(Index, Fields)> {
 fn rebuild_index_from_warc(data_dir: &Path, archive_path: &Path) -> Result<(usize, Option<PathBuf>)> {
     let _maintenance_lock = lock_index_maintenance(data_dir)?;
     recover_rebuild_activation(data_dir)?;
+    let _archive_lock = lock_warc_archive_shared(archive_path)?;
     if !archive_path.is_file() {
         return Err(anyhow!("WARC archive does not exist: {}", archive_path.display()));
     }
@@ -1591,6 +1616,7 @@ fn ingest_warc_incremental(
     data_dir: &Path,
 ) -> Result<usize> {
     let _maintenance_lock = lock_index_maintenance(data_dir)?;
+    let _archive_lock = lock_warc_archive_shared(archive_path)?;
     let (index, fields) = open_or_create_index(data_dir)?;
     let archive_len = fs::metadata(archive_path)
         .with_context(|| format!("read WARC archive metadata {}", archive_path.display()))?
@@ -1631,6 +1657,7 @@ fn ingest_warc_and_checkpoint(
     data_dir: &Path,
 ) -> Result<usize> {
     let _maintenance_lock = lock_index_maintenance(data_dir)?;
+    let _archive_lock = lock_warc_archive_shared(archive_path)?;
     let (index, fields) = open_or_create_index(data_dir)?;
     let count = ingest_warc(&index, &fields, archive_path)?;
     let end_offset = fs::metadata(archive_path)?.len();
