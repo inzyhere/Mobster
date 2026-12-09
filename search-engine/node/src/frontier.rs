@@ -939,6 +939,35 @@ mod tests {
     }
 
     #[test]
+    fn persisted_host_scores_are_replaced_atomically_and_ranked() {
+        let dir = tempdir().unwrap();
+        let mut frontier = Frontier::open(&dir.path().join("frontier.sqlite")).unwrap();
+        let mut scores = std::collections::BTreeMap::new();
+        scores.insert("a.example".to_owned(), 0.25);
+        scores.insert("b.example".to_owned(), 0.75);
+        frontier.replace_host_centrality_scores(
+            &scores, 100, "sampled-harmonic-v1", 4, 2
+        ).unwrap();
+
+        let top = frontier.top_host_centrality_scores(10).unwrap();
+        assert_eq!(top.len(), 2);
+        assert_eq!(top[0].host, "b.example");
+        assert_eq!(top[0].algorithm_version, "sampled-harmonic-v1");
+        assert_eq!(top[0].graph_edge_count, 4);
+
+        let replacement = std::collections::BTreeMap::from([
+            ("c.example".to_owned(), 0.5),
+        ]);
+        frontier.replace_host_centrality_scores(
+            &replacement, 200, "sampled-harmonic-v1", 1, 1
+        ).unwrap();
+        let current = frontier.top_host_centrality_scores(10).unwrap();
+        assert_eq!(current.len(), 1);
+        assert_eq!(current[0].host, "c.example");
+        assert_eq!(current[0].computed_at, 200);
+    }
+
+    #[test]
     fn host_link_snapshot_is_complete_and_deterministically_ordered() {
         let dir = tempdir().unwrap();
         let mut frontier = Frontier::open(&dir.path().join("frontier.sqlite")).unwrap();
