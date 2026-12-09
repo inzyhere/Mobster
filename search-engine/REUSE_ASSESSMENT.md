@@ -16,17 +16,41 @@ The target is therefore **selective reuse of proven components**, not an uncondi
 
 | Project | Relevant capability | License | Fit and decision |
 |---|---|---|---|
-| [mycel](https://github.com/splch/mycel) | Complete Rust crawler, WARC store, Tantivy index, SQLite state, ranking, Common Crawl bootstrap, peer federation and WARC shard sync | AGPL-3.0-only | Closest architectural match. Strong candidate for deeper code-level comparison and selective adoption. Any copied/derived server code carries AGPL obligations; do not merge source until the repository's licensing and source-publication obligations are made explicit. Its API, database schema, node identity and wire protocol are not drop-in compatible. |
+| [mycel](https://github.com/splch/mycel) | Complete Rust crawler, WARC store, Tantivy index, SQLite state, ranking, Common Crawl bootstrap, peer federation and WARC shard sync | AGPL-3.0-only | Closest architectural match. Strong reference for design, but source reuse has AGPL obligations. Its API, database schema, node identity and wire protocol are not drop-in compatible. |
 | [Spider](https://github.com/spider-rs/spider) | Rust crawler library; streaming pages, concurrency, crawl depth/delay and robots support | MIT | Best permissively licensed crawler candidate. Evaluate as a crawler adapter, not as a replacement for Mobster's frontier, archive or index. Must prove that its fetch path can preserve Mobster's DNS pinning, private-address/SSRF protections, redirect policy, per-origin politeness and bounded resource limits before production use. |
 | [YaCy](https://github.com/yacy/yacy_search_server) | Complete peer-to-peer web search engine and crawler | GPL-2.0-or-later with some LGPL components | Functionally relevant but Java-based and a substantial architecture/API mismatch. Keep as a behavior and operations reference; not the first integration target. |
 | [SearXNG](https://github.com/searxng/searxng) | Metasearch aggregation across upstream search services | AGPL-3.0 | Not a fit for Mobster's independent web index requirement. It aggregates external engines and must not be represented as Mobster's own crawler/index. |
 | [Apache Nutch](https://nutch.apache.org/) | Mature extensible web crawler and indexing ecosystem | Apache-2.0 | Permissive, but Java plus Hadoop/Solr-oriented integration adds substantial runtime and operational complexity compared with the existing Rust node. |
 
-## Initial technical decision
+## Source-level findings: Mycel
+
+Inspected upstream `splch/mycel` main at commit `07a671d03c4fbb68f459d24af262a3dec563c913`, including `src/bootstrap.rs`, `src/rank.rs`, `Cargo.toml`, and its license.
+
+### Common Crawl bootstrap
+
+- Mycel keeps dataset selection outside its Rust binary. DuckDB, Athena, or the Common Crawl CDX API produce two manifests: `hosts.csv` with host-level `hcrank10`, and `records.csv` with URL plus WARC filename, byte offset, and record length.
+- It seeds host centrality first, then issues HTTP byte-range requests to `data.commoncrawl.org`, appends the returned WARC members to its own archive, and routes them through its ordinary extraction/indexing pipeline.
+- It checkpoints progress in chunks and records failed URLs separately. This is a practical bootstrap pattern: import a selected corpus first, then let Mobster's own crawler expand and refresh it.
+- The public host-index recipe is explicitly described upstream as a **testing** dataset and its schema can change. It must not become a hard dependency or be presented as a stable production feed.
+- **Do not copy Mycel's fetch implementation into Mobster.** Its bootstrap creates a separate ordinary `reqwest::Client`; Mobster's fetch boundary is DNS-pinned and enforces its own URL/SSRF policy. The imported WARC path also needs explicit byte-range length, response-header, maximum-record-size, and archive-integrity checks before data is accepted. A trusted dataset pointer does not remove the need to validate every downloaded record.
+- Mobster already has a bounded WARC response archive and replay path, but the crawl frontier currently does not persist a durable host-to-host link graph or external centrality seed. Therefore, Common Crawl import is not just a downloader: it needs a deliberate adapter into Mobster's existing archive, metadata/indexing, and frontier models.
+
+### Host-graph ranking
+
+- Mycel computes harmonic centrality from a persisted directed host-link graph. It uses exact breadth-first traversal for smaller graphs and a HyperBall/HyperLogLog approximation above a configured host threshold, then percentile-normalizes scores.
+- It uses Common Crawl's host score only as a bootstrap seed; its own observed webgraph can later replace that estimate.
+- Mobster currently has URL discovery and crawl scheduling, but its frontier is not a substitute for a durable, deduplicated host-link graph. Ranking cannot be ported correctly until page-to-page links are recorded with source host, destination host, and appropriate nofollow/self-link handling.
+- Treat external host ranks as a bounded prior, not as unquestioned truth. Preserve a separate source/provenance field and avoid silently mixing external scores with Mobster-measured graph scores.
+
+### License and adoption decision
+
+Mycel declares **AGPL-3.0-only** in its package manifest. AGPL section 13 includes a source-offer requirement for modified network-interactive versions. Do not copy or adapt its bootstrap or rank source into Mobster without first deciding that the project can meet the applicable AGPL obligations. The current work reuses its architecture as a reference only; no Mycel source has been copied.
+
+## Initial technical decisions
 
 1. **Do not replace the current node wholesale.** Its Mobster-specific URL safety, WARC replay, index API and signed peer protocol are valuable and already implemented.
-2. **Reuse Spider's small `psl` dependency, not its crawler fetch path.** Mobster now groups result hosts by registrable publisher domain using Mozilla's Public Suffix List. This fixes subdomain-based diversity loopholes (for example, `www.example.co.uk` and `blog.example.co.uk`) without changing result scoring or stored index schema. The crate is MIT licensed and is the same PSL dependency used by Spider. Spider's crawler itself remains unadopted: its own HTTP client/DNS behavior must not bypass Mobster's pinned fetcher and URL safety boundary.
-3. **Use mycel as the full-stack reference and possible AGPL donor.** Prioritize its Common Crawl bootstrap, host-graph ranking, WARC shard transfer/recovery, disk accounting and operator controls. Reuse source only with the AGPL consequences understood and preserved.
+2. **Reuse Spider's small `psl` dependency, not its crawler fetch path.** Mobster groups result hosts by registrable publisher domain using Mozilla's Public Suffix List. This fixes subdomain-based diversity loopholes (for example, `www.example.co.uk` and `blog.example.co.uk`) without changing result scoring or stored index schema. The crate is MIT licensed and is the same PSL dependency used by Spider. Spider's crawler itself remains unadopted: its own HTTP client/DNS behavior must not bypass Mobster's pinned fetcher and URL safety boundary.
+3. **Use Mycel as a design reference, not a source donor for now.** The Common Crawl manifest workflow and host-graph ranking are worth adapting independently, but direct source reuse is blocked pending an explicit AGPL decision and a security-compatible Mobster importer.
 4. **Keep Mobster's public API stable.** Any adopted component must sit behind the existing Mobster API or a versioned adapter. Android should not become coupled to an upstream project's private data model.
 5. **Retain security controls even if an upstream library has similar features.** Verify SSRF/DNS rebinding, redirect downgrade, robots semantics, decompression/body limits, archive integrity, peer authentication and resource quotas at the integration boundary.
 6. **No fake completeness.** A crawler library is not a populated global index; a metasearch adapter is not an independent index; federation code is not a live volunteer network.
@@ -44,9 +68,11 @@ Before adopting any further source or dependency:
 
 ## Upstream references
 
-- mycel README and architecture: https://github.com/splch/mycel
-- mycel license: https://github.com/splch/mycel/blob/main/LICENSE
-- Spider README and MIT license: https://github.com/spider-rs/spider
-- YaCy repository and license notes: https://github.com/yacy/yacy_search_server
-- SearXNG repository and license: https://github.com/searxng/searxng
-- Apache Nutch: https://nutch.apache.org/
+- [Mycel source tree at inspected commit](https://github.com/splch/mycel/tree/07a671d03c4fbb68f459d24af262a3dec563c913)
+- [Mycel bootstrap implementation](https://github.com/splch/mycel/blob/07a671d03c4fbb68f459d24af262a3dec563c913/src/bootstrap.rs)
+- [Mycel host-graph ranking implementation](https://github.com/splch/mycel/blob/07a671d03c4fbb68f459d24af262a3dec563c913/src/rank.rs)
+- [Mycel license](https://github.com/splch/mycel/blob/07a671d03c4fbb68f459d24af262a3dec563c913/LICENSE)
+- [Spider README and MIT license](https://github.com/spider-rs/spider)
+- [YaCy repository and license notes](https://github.com/yacy/yacy_search_server)
+- [SearXNG repository and license](https://github.com/searxng/searxng)
+- [Apache Nutch](https://nutch.apache.org/)
