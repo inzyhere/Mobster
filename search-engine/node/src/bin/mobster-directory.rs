@@ -125,48 +125,64 @@ async fn list_peers(
     Query(query): Query<ListParams>,
 ) -> Result<impl IntoResponse, (StatusCode, String)> {
     let limit = query.limit.unwrap_or(MAX_PAGE_SIZE).clamp(1, MAX_PAGE_SIZE);
-    let after_id = match query.cursor.as_deref() {
-        None | Some("") => 0i64,
-        Some(cursor) if cursor.len() <= MAX_CURSOR_BYTES => cursor.parse::<i64>()
-            .ok().filter(|value| *value >= 0)
-            .ok_or((StatusCode::BAD_REQUEST, "invalid cursor".into()))?,
-        Some(_) => return Err((StatusCode::BAD_REQUEST, "cursor too long".into())),
-    };
     let now = now_unix();
     let connection = open_database(&state.database)
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     connection.execute("DELETE FROM directory_peers WHERE expires_at <= ?1", params![now])
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+
+    let (after_id, snapshot_max_id, generated_at) = match query.cursor.as_deref() {
+        None | Some("") => {
+            let max_id = connection.query_row(
+                "SELECT COALESCE(MAX(rowid), 0) FROM directory_peers",
+                [],
+                |row| row.get::<_, i64>(0)
+            ).map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+            (0i64, max_id, now)
+        }
+        Some(cursor) if cursor.len() <= MAX_CURSOR_BYTES => {
+            let parts = cursor.split(':').collect::<Vec<_>>();
+            if parts.len() != 3 {
+                return Err((StatusCode::BAD_REQUEST, "invalid cursor".into()));
+            }
+            let after = parts[0].parse::<i64>().ok().filter(|value| *value >= 0)
+                .ok_or((StatusCode::BAD_REQUEST, "invalid cursor".into()))?;
+            let max_id = parts[1].parse::<i64>().ok().filter(|value| *value >= after)
+                .ok_or((StatusCode::BAD_REQUEST, "invalid cursor".into()))?;
+            let issued = parts[2].parse::<i64>().ok()
+                .ok_or((StatusCode::BAD_REQUEST, "invalid cursor".into()))?;
+            if issued > now.saturating_add(60) || now.saturating_sub(issued) > 600 {
+                return Err((StatusCode::BAD_REQUEST, "cursor expired; restart directory sync".into()));
+            }
+            (after, max_id, issued)
+        }
+        Some(_) => return Err((StatusCode::BAD_REQUEST, "cursor too long".into())),
+    };
+
     let mut statement = connection.prepare(
-        "SELECT node_id, advertisement_json FROM directory_peers
-         WHERE expires_at > ?1 AND rowid > ?2 ORDER BY rowid LIMIT ?3"
+        "SELECT rowid, node_id, advertisement_json FROM directory_peers
+         WHERE expires_at > ?1 AND rowid > ?2 AND rowid <= ?3
+         ORDER BY rowid LIMIT ?4"
     ).map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
-    let rows = statement.query_map(params![now, after_id, (limit + 1) as i64], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    let rows = statement.query_map(params![now, after_id, snapshot_max_id, (limit + 1) as i64], |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
     }).map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     let mut entries = Vec::new();
     for row in rows {
-        let (node_id, json) = row.map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+        let (row_id, _node_id, json) = row.map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
         match serde_json::from_str::<SignedAdvertisement>(&json) {
-            Ok(advertisement) => entries.push((node_id, advertisement)),
+            Ok(advertisement) => entries.push((row_id, advertisement)),
             Err(error) => warn!(%error, "corrupt directory advertisement skipped"),
         }
     }
     let has_more = entries.len() > limit;
     entries.truncate(limit);
     let next_cursor = if has_more {
-        entries.last().and_then(|(node_id, _)| {
-            let connection = open_database(&state.database).ok()?;
-            connection.query_row(
-                "SELECT rowid FROM directory_peers WHERE node_id=?1",
-                params![node_id],
-                |row| row.get::<_, i64>(0)
-            ).optional().ok().flatten().map(|id| id.to_string())
-        })
+        entries.last().map(|(row_id, _)| format!("{row_id}:{snapshot_max_id}:{generated_at}"))
     } else { None };
     let snapshot = Snapshot {
         protocol_version: 1,
-        generated_at: now,
+        generated_at,
         next_cursor,
         advertisements: entries.into_iter().map(|(_, advertisement)| advertisement).collect(),
     };
