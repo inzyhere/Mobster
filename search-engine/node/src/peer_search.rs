@@ -257,6 +257,20 @@ mod tests {
     }
 
     #[test]
+    fn empty_alternate_sources_keep_v1_peer_payload_compatible() {
+        let value = serde_json::json!({
+            "title": "Mobster",
+            "url": "https://example.org/",
+            "domain": "example.org",
+            "snippet": "search result"
+        });
+        let hit: SearchHit = serde_json::from_value(value).unwrap();
+        assert!(hit.alternate_sources.is_empty());
+        let encoded = serde_json::to_value(hit).unwrap();
+        assert!(encoded.get("alternate_sources").is_none());
+    }
+
+    #[test]
     fn signed_search_round_trip_binds_peer_nonce_and_result_payload() {
         let requester = identity();
         let responder = identity();
