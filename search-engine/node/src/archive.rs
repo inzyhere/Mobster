@@ -286,6 +286,127 @@ fn recover_archive_locked(archive_path: &Path) -> Result<RecoveryReport> {
     Ok(RecoveryReport { complete_members, valid_bytes, truncated_bytes })
 }
 
+
+/// Validate and import one compressed Common Crawl WARC response member into
+/// Mobster's own archive format. The caller must obtain bytes through the
+/// fixed-origin, bounded range fetcher; this function independently validates
+/// the gzip envelope, WARC framing, embedded HTTP headers, target URL and sizes.
+pub fn append_common_crawl_warc_gzip_member(
+    archive_path: &Path,
+    compressed_member: &[u8],
+) -> Result<()> {
+    use flate2::bufread::GzDecoder;
+    use std::io::Cursor;
+
+    const MAX_COMPRESSED_MEMBER_BYTES: usize = 12 * 1024 * 1024;
+    if compressed_member.is_empty() || compressed_member.len() > MAX_COMPRESSED_MEMBER_BYTES {
+        return Err(anyhow!("Common Crawl gzip member is empty or exceeds the 12 MiB limit"));
+    }
+
+    let cursor = Cursor::new(compressed_member);
+    let mut decoder = GzDecoder::new(BufReader::new(cursor));
+    let mut decoded = Vec::new();
+    decoder.by_ref().take((MAX_WARC_MEMBER_BYTES + 1) as u64)
+        .read_to_end(&mut decoded)
+        .context("decompress Common Crawl WARC gzip member")?;
+    if decoded.len() > MAX_WARC_MEMBER_BYTES {
+        return Err(anyhow!("decompressed Common Crawl WARC record exceeds the archive member limit"));
+    }
+    let mut compressed_reader = decoder.into_inner();
+    if !compressed_reader.fill_buf()?.is_empty() {
+        return Err(anyhow!("Common Crawl range contains trailing bytes or multiple gzip members"));
+    }
+
+    let header_end = decoded.windows(4).position(|window| window == b"\r\n\r\n")
+        .ok_or_else(|| anyhow!("Common Crawl WARC header terminator missing"))?;
+    let header_text = std::str::from_utf8(&decoded[..header_end])
+        .context("Common Crawl WARC header is not UTF-8")?;
+    let mut lines = header_text.split("\r\n");
+    let version = lines.next().unwrap_or("");
+    if version != "WARC/1.0" && version != "WARC/1.1" {
+        return Err(anyhow!("unsupported Common Crawl WARC version"));
+    }
+
+    let mut record_type = None;
+    let mut target_url = None;
+    let mut content_length = None;
+    let mut seen = std::collections::HashSet::new();
+    for line in lines {
+        let (name, value) = line.split_once(':')
+            .ok_or_else(|| anyhow!("malformed Common Crawl WARC header"))?;
+        let value = value.trim_start_matches([' ', '\t']);
+        if !valid_header_name(name) || !valid_header_value(value) {
+            return Err(anyhow!("invalid Common Crawl WARC header field"));
+        }
+        let normalized = name.to_ascii_lowercase();
+        if !seen.insert(normalized.clone())
+            && matches!(normalized.as_str(), "warc-type" | "warc-target-uri" | "content-length")
+        {
+            return Err(anyhow!("duplicate critical Common Crawl WARC header"));
+        }
+        match normalized.as_str() {
+            "warc-type" => record_type = Some(value),
+            "warc-target-uri" => target_url = Some(value),
+            "content-length" => {
+                content_length = Some(value.parse::<usize>()
+                    .context("invalid Common Crawl WARC Content-Length")?);
+            }
+            _ => {}
+        }
+    }
+    if record_type != Some("response") {
+        return Err(anyhow!("Common Crawl WARC record is not a response"));
+    }
+    let target_url = target_url.ok_or_else(|| anyhow!("Common Crawl WARC target URI missing"))?;
+    if target_url.len() > MAX_TARGET_URL_BYTES {
+        return Err(anyhow!("Common Crawl WARC target URI exceeds the URL limit"));
+    }
+    let content_length = content_length.ok_or_else(|| anyhow!("Common Crawl WARC Content-Length missing"))?;
+    let block_start = header_end + 4;
+    let block_end = block_start.checked_add(content_length)
+        .ok_or_else(|| anyhow!("Common Crawl WARC block length overflow"))?;
+    if block_end.checked_add(4) != Some(decoded.len()) || &decoded[block_end..] != b"\r\n\r\n" {
+        return Err(anyhow!("Common Crawl WARC block length or record terminator is invalid"));
+    }
+    let block = &decoded[block_start..block_end];
+    let http_header_end = block.windows(4).position(|window| window == b"\r\n\r\n")
+        .ok_or_else(|| anyhow!("Common Crawl embedded HTTP header terminator missing"))?;
+    if http_header_end > MAX_HTTP_HEADER_BYTES {
+        return Err(anyhow!("Common Crawl embedded HTTP headers exceed the 64 KiB limit"));
+    }
+    let http_header = std::str::from_utf8(&block[..http_header_end])
+        .context("Common Crawl embedded HTTP headers are not UTF-8")?;
+    let mut http_lines = http_header.split("\r\n");
+    let status_line = http_lines.next()
+        .ok_or_else(|| anyhow!("Common Crawl embedded HTTP status line missing"))?;
+    let mut headers = Vec::new();
+    let mut header_bytes = 0usize;
+    for line in http_lines {
+        let (name, value) = line.split_once(':')
+            .ok_or_else(|| anyhow!("malformed Common Crawl embedded HTTP header"))?;
+        let value = value.trim_start_matches([' ', '\t']);
+        if !valid_header_name(name) || !valid_header_value(value) {
+            return Err(anyhow!("invalid Common Crawl embedded HTTP header"));
+        }
+        header_bytes = header_bytes.saturating_add(name.len()).saturating_add(value.len()).saturating_add(4);
+        if header_bytes > MAX_HTTP_HEADER_BYTES {
+            return Err(anyhow!("Common Crawl embedded HTTP headers exceed the 64 KiB limit"));
+        }
+        if name.eq_ignore_ascii_case("transfer-encoding")
+            && !value.eq_ignore_ascii_case("identity")
+        {
+            return Err(anyhow!("transfer-encoded Common Crawl responses are not imported"));
+        }
+        headers.push((name.to_owned(), value.to_owned()));
+    }
+    let body = &block[http_header_end + 4..];
+    if body.len() > MAX_RESPONSE_BODY_BYTES {
+        return Err(anyhow!("Common Crawl response body exceeds the 10 MiB archive limit"));
+    }
+
+    append_response(archive_path, target_url, status_line, &headers, body)
+}
+
 /// Append one complete WARC response record as its own gzip member.
 /// Multiple calls can append members to the same .warc.gz file.
 pub fn append_response(
