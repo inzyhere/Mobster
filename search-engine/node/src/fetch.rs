@@ -205,3 +205,104 @@ mod tests {
         }
     }
 }
+
+
+const COMMON_CRAWL_MAX_RANGE_BYTES: u64 = 12 * 1024 * 1024;
+
+/// Fetch one Common Crawl WARC byte range through the same DNS-pinned,
+/// redirect-disabled transport boundary as ordinary Mobster crawling.
+/// The manifest supplies only a path and byte coordinates; it never supplies
+/// an arbitrary host or URL.
+pub async fn fetch_common_crawl_warc_range(
+    filename: &str,
+    offset: u64,
+    length: u64,
+) -> Result<Vec<u8>> {
+    use reqwest::header::{CONTENT_RANGE, RANGE};
+
+    if filename.len() > 2_048
+        || !filename.starts_with("crawl-data/")
+        || !filename.ends_with(".warc.gz")
+        || filename.contains("..")
+        || filename.contains('\\\\')
+        || filename.contains('?')
+        || filename.contains('#')
+        || filename.bytes().any(|byte| byte.is_ascii_control())
+    {
+        bail!("invalid Common Crawl WARC filename");
+    }
+    if length == 0 || length > COMMON_CRAWL_MAX_RANGE_BYTES {
+        bail!("Common Crawl WARC range length must be between 1 byte and {COMMON_CRAWL_MAX_RANGE_BYTES} bytes");
+    }
+    let end = offset.checked_add(length - 1)
+        .ok_or_else(|| anyhow!("Common Crawl WARC byte range overflows"))?;
+    let url = Url::parse(&format!("https://data.commoncrawl.org/{filename}"))?;
+    if url.host_str() != Some("data.commoncrawl.org")
+        || url.scheme() != "https"
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        bail!("Common Crawl WARC URL failed origin validation");
+    }
+
+    let host = "data.commoncrawl.org";
+    let port = 443;
+    let pinned = tokio::time::timeout(
+        CONNECT_TIMEOUT,
+        crate::url_safety::resolve_public_addrs(host, port),
+    ).await.map_err(|_| anyhow!("DNS resolution timed out for {host}"))?
+        .with_context(|| format!("resolve public addresses for {host}"))?;
+    let client = Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(REQUEST_TIMEOUT)
+        .http1_only()
+        .user_agent("MobsterBot/0.1 (+https://github.com/inzyhere/UniversalVideoExtractor)")
+        .pool_max_idle_per_host(0)
+        .resolve_to_addrs(host, &pinned)
+        .build()
+        .context("build pinned Common Crawl HTTP client")?;
+
+    let response = client.get(url)
+        .header(ACCEPT_ENCODING, "identity")
+        .header(RANGE, format!("bytes={offset}-{end}"))
+        .send().await.context("request Common Crawl WARC byte range")?;
+    if response.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+        bail!("Common Crawl range request returned HTTP {}; expected 206 Partial Content", response.status());
+    }
+    if response.headers().get("content-encoding")
+        .is_some_and(|value| value.to_str().map_or(true, |value| !value.eq_ignore_ascii_case("identity")))
+    {
+        bail!("encoded Common Crawl range responses are not accepted");
+    }
+    let expected_range = format!("bytes {offset}-{end}/");
+    let content_range = response.headers().get(CONTENT_RANGE)
+        .ok_or_else(|| anyhow!("Common Crawl response omitted Content-Range"))?
+        .to_str().context("invalid Common Crawl Content-Range")?;
+    if !content_range.starts_with(&expected_range)
+        || !content_range[expected_range.len()..].bytes().all(|byte| byte.is_ascii_digit())
+        || content_range[expected_range.len()..].is_empty()
+    {
+        bail!("Common Crawl Content-Range does not match the requested byte interval");
+    }
+    if let Some(value) = response.headers().get(CONTENT_LENGTH) {
+        let actual = value.to_str()?.parse::<u64>().context("invalid Common Crawl Content-Length")?;
+        if actual != length {
+            bail!("Common Crawl Content-Length does not match the requested range");
+        }
+    }
+
+    let mut body = Vec::with_capacity(length as usize);
+    let mut response = response;
+    while let Some(chunk) = response.chunk().await.context("read Common Crawl WARC range")? {
+        if (body.len() as u64).saturating_add(chunk.len() as u64) > length {
+            bail!("Common Crawl returned more bytes than requested");
+        }
+        body.extend_from_slice(&chunk);
+    }
+    if body.len() as u64 != length {
+        bail!("Common Crawl returned a truncated byte range");
+    }
+    Ok(body)
+}
