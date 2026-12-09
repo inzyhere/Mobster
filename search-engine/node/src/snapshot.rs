@@ -186,6 +186,22 @@ pub async fn restore_latest(data_dir: &Path, node_id: &str) -> Result<()> {
         .ok_or_else(|| anyhow!("restore target must have a final directory name"))?;
     fs::create_dir_all(parent)?;
 
+    // Serialize restores targeting the same data directory. Without this stable
+    // sibling lock, two processes could both pass the empty-target check and race
+    // to publish different snapshot generations.
+    let mut lock_name = directory_name.to_os_string();
+    lock_name.push(".snapshot-restore.lock");
+    let lock_path = parent.join(lock_name);
+    let restore_lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+        .with_context(|| format!("open snapshot restore lock {}", lock_path.display()))?;
+    use fs2::FileExt;
+    restore_lock.lock_exclusive().context("acquire exclusive snapshot restore lock")?;
+
     // Never replace an existing non-empty data directory. This check is repeated
     // immediately before publication to catch accidental concurrent initialization.
     if data_dir.exists() && fs::read_dir(data_dir)?.next().is_some() {
