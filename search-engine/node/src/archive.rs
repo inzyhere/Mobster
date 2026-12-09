@@ -509,9 +509,9 @@ fn append_response_internal(
     }
     let date = OffsetDateTime::now_utc().format(&Rfc3339)?;
     let record_id = Uuid::new_v4();
-    let import_header = import_key.map(|key| format!("WARC-Mobster-Import-Key: {key}\\r\\n")).unwrap_or_default();
+    let import_header = import_key.map(|key| format!("WARC-Mobster-Import-Key: {key}\r\n")).unwrap_or_default();
     let warc_header = format!(
-        "WARC/1.1\\r\\nWARC-Type: response\\r\\nWARC-Record-ID: <urn:uuid:{record_id}>\\r\\nWARC-Date: {date}\\r\\nWARC-Target-URI: {}\\r\\n{import_header}WARC-Content-Type: application/http; msgtype=response\\r\\nContent-Length: {}\\r\\n\\r\\n",
+        "WARC/1.1\r\nWARC-Type: response\r\nWARC-Record-ID: <urn:uuid:{record_id}>\r\nWARC-Date: {date}\r\nWARC-Target-URI: {}\r\n{import_header}WARC-Content-Type: application/http; msgtype=response\r\nContent-Length: {}\r\n\r\n",
         parsed,
         http_message.len()
     );
@@ -546,8 +546,7 @@ fn append_response_internal(
 /// Caller must hold the archive sidecar lock and have recovered the archive.
 fn archive_contains_import_key_locked(archive_path: &Path, key: &str) -> Result<bool> {
     use flate2::bufread::GzDecoder;
-    use std::io::Seek;
-    let file = match File::open(archive_path) {
+        let file = match File::open(archive_path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error.into()),
@@ -564,7 +563,7 @@ fn archive_contains_import_key_locked(archive_path: &Path, key: &str) -> Result<
         if decoded.len() > MAX_WARC_MEMBER_BYTES || !validate_warc_member(&decoded) {
             return Err(anyhow!("invalid WARC member while checking import idempotency"));
         }
-        let header_end = decoded.windows(4).position(|w| w == b"\\r\\n\\r\\n")
+        let header_end = decoded.windows(4).position(|w| w == b"\r\n\r\n")
             .ok_or_else(|| anyhow!("WARC header terminator missing during import scan"))?;
         let header = std::str::from_utf8(&decoded[..header_end])?;
         if header.lines().any(|line| line.strip_prefix("WARC-Mobster-Import-Key: ") == Some(key)) {
