@@ -1990,22 +1990,21 @@ async fn health() -> impl IntoResponse {
 
 async fn status(State(state): State<Arc<AppState>>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let data_dir = state.data_dir.clone();
-    let lock_wait_started = std::time::Instant::now();
-    let _maintenance_lock = lock_index_maintenance_shared(&state.data_dir)
-        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, format!("index maintenance lock failed: {error}")))?;
-    let _lock_timing = MaintenanceLockTiming {
-        operation: "status",
-        wait: lock_wait_started.elapsed(),
-        acquired_at: std::time::Instant::now(),
+    let index_documents = {
+        let lock_wait_started = std::time::Instant::now();
+        let _maintenance_lock = lock_index_maintenance_shared(&state.data_dir)
+            .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, format!("index maintenance lock failed: {error}")))?;
+        let _lock_timing = MaintenanceLockTiming {
+            operation: "status",
+            wait: lock_wait_started.elapsed(),
+            acquired_at: std::time::Instant::now(),
+        };
+        refresh_index_snapshot_under_maintenance_lock(&state)
+            .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, format!("index refresh failed: {error}")))?;
+        let snapshot = state.index_state.read()
+            .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "search index state lock is poisoned".into()))?;
+        snapshot.reader.searcher().num_docs()
     };
-    refresh_index_snapshot_under_maintenance_lock(&state)
-        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, format!("index refresh failed: {error}")))?;
-    let snapshot = state.index_state.read()
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "search index state lock is poisoned".into()))?;
-    let index_documents = snapshot.reader.searcher().num_docs();
-    drop(snapshot);
-    drop(_lock_timing);
-    drop(_maintenance_lock);
     let details = tokio::task::spawn_blocking(move || -> Result<serde_json::Value> {
         let frontier_path = data_dir.join("frontier.sqlite");
         let (queued, leased, done, failed) = if frontier_path.exists() {
@@ -2207,7 +2206,7 @@ fn search_sync(
     // Collect a bounded candidate window so host diversity is applied before
     // pagination. Every page therefore uses the same deterministic ordering.
     const MAX_CANDIDATES: usize = (MAX_PAGE + 1) * MAX_PAGE_SIZE + 1;
-    let docs = searcher.search(final_query.as_ref(), TopDocs::with_limit(MAX_CANDIDATES))
+    let docs = searcher.search(final_query.as_ref(), &TopDocs::with_limit(MAX_CANDIDATES))
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     let candidate_pool_full = docs.len() == MAX_CANDIDATES;
 
