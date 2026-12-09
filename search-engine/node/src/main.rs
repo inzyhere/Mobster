@@ -1772,6 +1772,42 @@ fn search_sync(
 
     let now_unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default().as_secs();
+    // Authority is an optional, conservative signal. Search remains available
+    // if the crawl database is absent, stale, or temporarily unreadable.
+    let publisher_authority = {
+        let frontier_path = state.data_dir.join("frontier.sqlite");
+        if frontier_path.is_file() {
+            match frontier::Frontier::open(&frontier_path)
+                .and_then(|frontier| frontier.top_host_centrality_scores(1_000))
+            {
+                Ok(rows) => {
+                    let mut scores = std::collections::HashMap::<String, f32>::new();
+                    for row in rows {
+                        let fresh = row.computed_at > 0
+                            && row.computed_at as u64 <= now_unix
+                            && now_unix.saturating_sub(row.computed_at as u64) <= 7 * 24 * 60 * 60;
+                        if !fresh || row.graph_edge_count == 0
+                            || row.algorithm_version != "sampled-harmonic-v1"
+                        {
+                            continue;
+                        }
+                        let key = publisher_group_key(&row.host);
+                        let score = row.score.clamp(0.0, 1.0) as f32;
+                        scores.entry(key)
+                            .and_modify(|current| *current = current.max(score))
+                            .or_insert(score);
+                    }
+                    scores
+                }
+                Err(error) => {
+                    warn!(%error, "publisher authority scores unavailable; using text relevance only");
+                    std::collections::HashMap::new()
+                }
+            }
+        } else {
+            std::collections::HashMap::new()
+        }
+    };
     let mut candidates: Vec<(f32, SearchHit)> = Vec::with_capacity(docs.len());
     for (bm25_score, address) in docs {
         let doc: TantivyDocument = searcher.doc(address)
@@ -1802,7 +1838,8 @@ fn search_sync(
             1.0
         };
         let title_multiplier = title_relevance_multiplier(&title, &query);
-        candidates.push((bm25_score * freshness_multiplier as f32 * title_multiplier, SearchHit {
+        let authority_multiplier = publisher_authority_multiplier(&domain, &publisher_authority);
+        candidates.push((bm25_score * freshness_multiplier as f32 * title_multiplier * authority_multiplier, SearchHit {
             title, url, domain, snippet, content_type, video_description, thumbnail_url, duration, published_at,
             alternate_sources: Vec::new(), content_simhash, content_fingerprint,
         }));
@@ -1963,6 +2000,17 @@ fn publisher_group_key(host: &str) -> String {
         .and_then(|domain| std::str::from_utf8(domain.as_bytes()).ok())
         .map(str::to_owned)
         .unwrap_or(normalized)
+}
+
+/// Apply a tiny publisher authority bonus without replacing text relevance.
+/// The score is capped at +3%, and missing/stale publisher scores are neutral.
+fn publisher_authority_multiplier(
+    host: &str,
+    authority_scores: &std::collections::HashMap<String, f32>,
+) -> f32 {
+    let key = publisher_group_key(host);
+    let score = authority_scores.get(&key).copied().unwrap_or(0.0).clamp(0.0, 1.0);
+    1.0 + 0.03 * score
 }
 
 fn diversify_search_hits(hits: Vec<SearchHit>) -> Vec<SearchHit> {
