@@ -313,7 +313,25 @@ impl Drop for MaintenanceLockTiming {
     }
 }
 
-fn lock_index_maintenance(data_dir: &Path) -> Result<File> {
+struct ExclusiveMaintenanceLock {
+    _file: File,
+    wait: std::time::Duration,
+    acquired_at: std::time::Instant,
+}
+
+impl Drop for ExclusiveMaintenanceLock {
+    fn drop(&mut self) {
+        tracing::debug!(
+            target: "mobster::index_lock",
+            operation = "exclusive_maintenance",
+            wait_us = self.wait.as_micros() as u64,
+            hold_us = self.acquired_at.elapsed().as_micros() as u64,
+            "exclusive index maintenance lock timing"
+        );
+    }
+}
+
+fn lock_index_maintenance(data_dir: &Path) -> Result<ExclusiveMaintenanceLock> {
     use fs2::FileExt;
 
     fs::create_dir_all(data_dir)
@@ -325,9 +343,14 @@ fn lock_index_maintenance(data_dir: &Path) -> Result<File> {
         .write(true)
         .open(&path)
         .with_context(|| format!("open index maintenance lock {}", path.display()))?;
+    let wait_started = std::time::Instant::now();
     file.lock_exclusive()
         .with_context(|| format!("acquire index maintenance lock {}", path.display()))?;
-    Ok(file)
+    Ok(ExclusiveMaintenanceLock {
+        _file: file,
+        wait: wait_started.elapsed(),
+        acquired_at: std::time::Instant::now(),
+    })
 }
 
 fn rebuild_activation_journal_path(data_dir: &Path) -> PathBuf {
