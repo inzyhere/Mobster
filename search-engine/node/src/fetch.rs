@@ -207,6 +207,20 @@ mod tests {
 }
 
 
+
+fn valid_common_crawl_warc_filename(filename: &str) -> bool {
+    filename.len() <= 2_048
+        && filename.starts_with("crawl-data/")
+        && filename.ends_with(".warc.gz")
+        && !filename.contains("..")
+        && !filename.contains('\\\\')
+        && !filename.contains('?')
+        && !filename.contains('#')
+        && !filename.contains('%')
+        && !filename.bytes().any(|byte| byte.is_ascii_control())
+        && filename.split('/').all(|segment| !segment.is_empty())
+}
+
 const COMMON_CRAWL_MAX_RANGE_BYTES: u64 = 12 * 1024 * 1024;
 
 /// Fetch one Common Crawl WARC byte range through the same DNS-pinned,
@@ -220,15 +234,7 @@ pub async fn fetch_common_crawl_warc_range(
 ) -> Result<Vec<u8>> {
     use reqwest::header::{CONTENT_RANGE, RANGE};
 
-    if filename.len() > 2_048
-        || !filename.starts_with("crawl-data/")
-        || !filename.ends_with(".warc.gz")
-        || filename.contains("..")
-        || filename.contains('\\\\')
-        || filename.contains('?')
-        || filename.contains('#')
-        || filename.bytes().any(|byte| byte.is_ascii_control())
-    {
+    if !valid_common_crawl_warc_filename(filename) {
         bail!("invalid Common Crawl WARC filename");
     }
     if length == 0 || length > COMMON_CRAWL_MAX_RANGE_BYTES {
@@ -280,11 +286,12 @@ pub async fn fetch_common_crawl_warc_range(
     let content_range = response.headers().get(CONTENT_RANGE)
         .ok_or_else(|| anyhow!("Common Crawl response omitted Content-Range"))?
         .to_str().context("invalid Common Crawl Content-Range")?;
-    if !content_range.starts_with(&expected_range)
-        || !content_range[expected_range.len()..].bytes().all(|byte| byte.is_ascii_digit())
-        || content_range[expected_range.len()..].is_empty()
-    {
-        bail!("Common Crawl Content-Range does not match the requested byte interval");
+    let total = content_range.strip_prefix(&expected_range)
+        .filter(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
+        .and_then(|value| value.parse::<u64>().ok())
+        .ok_or_else(|| anyhow!("Common Crawl Content-Range does not match the requested byte interval"))?;
+    if total <= end {
+        bail!("Common Crawl Content-Range total is smaller than the requested interval");
     }
     if let Some(value) = response.headers().get(CONTENT_LENGTH) {
         let actual = value.to_str()?.parse::<u64>().context("invalid Common Crawl Content-Length")?;
