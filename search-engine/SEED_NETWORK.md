@@ -76,7 +76,7 @@ The directory is an optional signed-advertisement bulletin board, not a root of 
 
 Directories can be mirrored. Clients should support multiple configured directory URLs and cache still-valid advertisements.
 
-## Directory snapshot API v1 (contract; not yet implemented)
+## Directory snapshot API v1 (server contract; client sync implemented)
 
 A directory is a replaceable discovery source. It publishes candidate advertisements only; it does not authenticate operators, perform peer queries, or grant trust.
 
@@ -108,7 +108,7 @@ A directory is a replaceable discovery source. It publishes candidate advertisem
 - Cache advertisements only until their signed `expires_at`; a fresh directory snapshot must not extend an individual advertisement's signed lifetime.
 - Do not send search queries, account data, device identifiers, cookies, location, or browsing history to a directory. Directory sync is independent of search and crawl.
 
-This contract defines an interoperability target only. No directory server, HTTP client, registration endpoint, production URL, or automatic sync is implemented by this document.
+The node now has an operator-invoked `peer-sync <https-directory-url> [data-dir]` client. It fetches at most 20 pages of 100 entries, caps each response at 1 MiB, refuses redirects, uses HTTPS without ambient proxies, validates the snapshot version/time, independently verifies each signed advertisement, and registers valid entries as candidates. Invalid entries are counted and skipped. Sync does not approve peers. The client currently syncs one explicitly supplied directory per invocation; there is no configured production directory, background schedule, ETag cache, directory publication server, or automatic sync.
 
 ## Operational reality
 No production seed directory, verified public peer endpoint or contributor node is configured in this repository today. Do not add fabricated endpoints. A directory needs an independently operated HTTPS service and abuse controls; a node needs an always-on host, storage and bandwidth. Local development may use manually configured peers on a private test network. Production admission remains disabled until identity and transport tests pass.
