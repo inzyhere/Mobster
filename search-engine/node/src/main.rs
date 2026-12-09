@@ -311,8 +311,11 @@ fn recover_rebuild_activation(data_dir: &Path) -> Result<()> {
             return Err(anyhow!("rebuild recovery found no active, staging, or backup index; preserve data for manual recovery"));
         }
     } else if active.exists() && staging.exists() {
-        // Prepared means activation had not started. Preserve the old active
-        // index and abandon the staged rebuild rather than guessing its state.
+        if !matches!(journal.phase, RebuildActivationPhase::Prepared) {
+            return Err(anyhow!("rebuild activation journal conflicts with active and staging directories; preserve all index data for manual recovery"));
+        }
+        // Activation had not started. Preserve the old active index and
+        // abandon the staged rebuild rather than guessing its state.
         fs::remove_dir_all(&staging).context("remove unactivated rebuild staging directory")?;
         sync_rebuild_directory(data_dir)?;
     }
