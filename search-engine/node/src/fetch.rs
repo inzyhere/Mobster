@@ -213,7 +213,7 @@ fn valid_common_crawl_warc_filename(filename: &str) -> bool {
         && filename.starts_with("crawl-data/")
         && filename.ends_with(".warc.gz")
         && !filename.contains("..")
-        && !filename.contains('\\\\')
+        && !filename.contains('\\')
         && !filename.contains('?')
         && !filename.contains('#')
         && !filename.contains('%')
