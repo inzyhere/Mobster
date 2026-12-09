@@ -69,7 +69,7 @@ A single API contract does not mean one central server. Each node implements the
 
 `GET /v1/search?q={query}&page={page}&limit={limit}&kind={kind}`
 
-The current response is `query`, `page`, `has_more`, and `results[]`. Each result includes `title`, `url`, `domain`, `snippet`, `content_type`, and nullable video metadata fields (`video_description`, `thumbnail_url`, `duration`, `published_at`). `kind` accepts `web` or `video`. The Android client currently consumes the web subset. This local API does not yet expose elapsed time, responding-node count, partial-results metadata, index freshness or language filtering.
+The current response is `query`, `page`, `has_more`, and `results[]`. Each result includes `title`, `url`, `domain`, `snippet`, `content_type`, an optional `alternate_sources[]` list for clustered web-page publishers, and nullable video metadata fields (`video_description`, `thumbnail_url`, `duration`, `published_at`). `kind` accepts `web` or `video`. The Android client currently consumes the web subset. This local API does not yet expose elapsed time, responding-node count, partial-results metadata, index freshness or language filtering.
 
 Rules:
 - Only HTTP/HTTPS result URLs.
