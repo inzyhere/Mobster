@@ -105,13 +105,17 @@ fn canonical_payload_bytes(payload: &AdvertisementPayload) -> Result<Vec<u8>> {
 }
 
 fn validate_endpoint(raw: &str) -> Result<()> {
+    // validate_crawl_url intentionally strips fragments for crawl targets.
+    // Directory advertisements must reject them, so inspect the original URL
+    // before applying that normalization.
+    let original = Url::parse(raw).context("invalid advertisement endpoint URL")?;
+    if original.query().is_some() || original.fragment().is_some() {
+        bail!("seed node endpoint must not contain query or fragment");
+    }
     let parsed = url_safety::validate_crawl_url(raw)
         .context("advertisement endpoint failed public HTTPS URL policy")?;
     if parsed.scheme() != "https" {
         bail!("seed node endpoint must use HTTPS");
-    }
-    if parsed.query().is_some() || parsed.fragment().is_some() {
-        bail!("seed node endpoint must not contain query or fragment");
     }
     if parsed.port().is_some_and(|port| port != 443) {
         bail!("seed node endpoint must use standard HTTPS port");
