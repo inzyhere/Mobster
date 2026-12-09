@@ -9,6 +9,10 @@ description = "Standalone, zero-cost-first search node prototype for Mobster"
 name = "mobster-search"
 path = "src/main.rs"
 
+[[bin]]
+name = "mobster-directory"
+path = "src/bin/mobster-directory.rs"
+
 [dependencies]
 anyhow = "1"
 fs2 = "0.4"
