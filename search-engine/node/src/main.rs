@@ -1821,7 +1821,7 @@ fn title_relevance_multiplier(title: &str, query: &str) -> f32 {
 /// highly overlapping word-shingle previews. This is intentionally conservative:
 /// short snippets are not compared, and different titles are never collapsed.
 fn suppress_near_duplicate_hits(hits: Vec<(f32, SearchHit)>) -> Vec<(f32, SearchHit)> {
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashSet;
 
     fn normalized_title(title: &str) -> String {
         title.split_whitespace()
@@ -1836,9 +1836,7 @@ fn suppress_near_duplicate_hits(hits: Vec<(f32, SearchHit)>) -> Vec<(f32, Search
             .filter(|word| !word.is_empty())
             .map(str::to_lowercase)
             .collect::<Vec<_>>();
-        words.windows(3)
-            .map(|window| window.join(" "))
-            .collect()
+        words.windows(3).map(|window| window.join(" ")).collect()
     }
 
     fn overlap(left: &HashSet<String>, right: &HashSet<String>) -> f32 {
@@ -1847,21 +1845,30 @@ fn suppress_near_duplicate_hits(hits: Vec<(f32, SearchHit)>) -> Vec<(f32, Search
         common as f32 / (left.len() + right.len() - common) as f32
     }
 
-    let mut kept_by_title: HashMap<String, Vec<HashSet<String>>> = HashMap::new();
+    // Keep the comparison pool bounded by the already bounded search candidate
+    // window. Video records are excluded: distinct clips can share page text.
+    let mut kept_previews: Vec<(String, HashSet<String>)> = Vec::new();
     let mut kept = Vec::with_capacity(hits.len());
     for (score, hit) in hits {
         let title_key = normalized_title(&hit.title);
         let preview_shingles = shingles(&hit.snippet);
-        // A short excerpt has too little evidence for a safe similarity decision.
-        let duplicate = if !title_key.is_empty() && preview_shingles.len() >= 5 {
-            let previous = kept_by_title.entry(title_key.clone()).or_default();
-            previous.iter().any(|existing| overlap(existing, &preview_shingles) >= 0.85)
-        } else {
-            false
-        };
+        let has_enough_evidence = preview_shingles.len() >= 15;
+        let duplicate = hit.content_type == "web"
+            && has_enough_evidence
+            && kept_previews.iter().any(|(previous_title, previous_shingles)| {
+                let similarity = overlap(previous_shingles, &preview_shingles);
+                if previous_title == &title_key {
+                    similarity >= 0.85
+                } else {
+                    // Different titles need much stronger body evidence to avoid
+                    // hiding separate articles that happen to cover the same topic.
+                    similarity >= 0.92
+                }
+            });
+
         if duplicate { continue; }
-        if !title_key.is_empty() && preview_shingles.len() >= 5 {
-            kept_by_title.entry(title_key).or_default().push(preview_shingles);
+        if hit.content_type == "web" && has_enough_evidence {
+            kept_previews.push((title_key, preview_shingles));
         }
         kept.push((score, hit));
     }
