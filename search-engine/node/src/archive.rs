@@ -540,6 +540,16 @@ fn append_response_internal(
     encoder.write_all(b"\r\n\r\n")?;
     let file = encoder.finish().context("finish WARC gzip member")?;
     file.sync_all().context("sync completed WARC gzip member")?;
+    // Persist a newly created archive directory entry before the caller can
+    // mark its frontier job complete. File sync alone does not guarantee that
+    // the filename survives a sudden power loss.
+    let parent = archive_path.parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    File::open(parent)
+        .with_context(|| format!("open WARC parent directory {}", parent.display()))?
+        .sync_all()
+        .context("sync WARC parent directory after append")?;
     Ok(true)
 }
 
