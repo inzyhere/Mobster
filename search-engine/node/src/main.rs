@@ -1908,7 +1908,8 @@ fn suppress_near_duplicate_hits(hits: Vec<(f32, SearchHit)>) -> Vec<(f32, Search
 
         if let Some(index) = duplicate_index {
             let primary = &mut kept[index].1;
-            if hit.url != primary.url
+            if primary.alternate_sources.len() < 10
+                && hit.url != primary.url
                 && !primary.alternate_sources.iter().any(|source| source.url == hit.url)
             {
                 primary.alternate_sources.push(AlternateSource {
