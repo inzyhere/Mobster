@@ -1951,20 +1951,37 @@ fn suppress_near_duplicate_hits(hits: Vec<(f32, SearchHit)>) -> Vec<(f32, Search
     kept
 }
 
+/// Group subdomains under their registrable domain so one publisher cannot
+/// occupy several first-pass slots through www, blog, docs, or other aliases.
+/// Uses the Mozilla Public Suffix List via the same small MIT-licensed `psl`
+/// crate used by the Spider crawler. IP literals and unknown suffixes safely
+/// fall back to their normalized host instead of being merged together.
+fn publisher_group_key(host: &str) -> String {
+    let normalized = host.trim_end_matches('.').to_ascii_lowercase();
+    psl::domain(normalized.as_bytes())
+        .and_then(|domain| std::str::from_utf8(domain.as_bytes()).ok())
+        .map(str::to_owned)
+        .unwrap_or(normalized)
+}
+
 fn diversify_search_hits(hits: Vec<SearchHit>) -> Vec<SearchHit> {
-    let mut first_from_host = Vec::with_capacity(hits.len());
-    let mut additional_from_host = Vec::new();
-    let mut seen_hosts = std::collections::HashSet::new();
+    let mut first_from_publisher = Vec::with_capacity(hits.len());
+    let mut additional_from_publisher = Vec::new();
+    let mut seen_publishers = std::collections::HashSet::new();
     for hit in hits {
-        let host_key = if hit.domain.is_empty() { hit.url.clone() } else { hit.domain.to_ascii_lowercase() };
-        if seen_hosts.insert(host_key) {
-            first_from_host.push(hit);
+        let host_key = if hit.domain.is_empty() {
+            hit.url.clone()
         } else {
-            additional_from_host.push(hit);
+            publisher_group_key(&hit.domain)
+        };
+        if seen_publishers.insert(host_key) {
+            first_from_publisher.push(hit);
+        } else {
+            additional_from_publisher.push(hit);
         }
     }
-    first_from_host.extend(additional_from_host);
-    first_from_host
+    first_from_publisher.extend(additional_from_publisher);
+    first_from_publisher
 }
 
 fn make_snippet(body: &str, query: &str) -> String {
@@ -2543,7 +2560,17 @@ mod tests {
     }
 
     #[test]
-    fn search_host_diversity_preserves_rank_within_each_pass() {
+    fn publisher_grouping_uses_public_suffix_rules_and_safe_fallbacks() {
+        assert_eq!(publisher_group_key("www.example.co.uk"), "example.co.uk");
+        assert_eq!(publisher_group_key("docs.example.co.uk"), "example.co.uk");
+        assert_eq!(publisher_group_key("a.blogspot.com"), "a.blogspot.com");
+        assert_eq!(publisher_group_key("b.blogspot.com"), "b.blogspot.com");
+        assert_eq!(publisher_group_key("192.0.2.10"), "192.0.2.10");
+        assert_eq!(publisher_group_key("unknown.internal"), "unknown.internal");
+    }
+
+    #[test]
+    fn search_publisher_diversity_preserves_rank_within_each_pass() {
         let make_hit = |domain: &str, title: &str| SearchHit {
             title: title.into(),
             url: format!("https://{domain}/{title}"),
@@ -2559,14 +2586,14 @@ mod tests {
             content_fingerprint: None,
         };
         let ordered = diversify_search_hits(vec![
-            make_hit("same.example", "first"),
-            make_hit("same.example", "second"),
-            make_hit("other.example", "third"),
-            make_hit("third.example", "fourth"),
+            make_hit("www.example.co.uk", "first"),
+            make_hit("blog.example.co.uk", "second"),
+            make_hit("other.example.org", "third"),
+            make_hit("docs.example.co.uk", "fourth"),
         ]);
         assert_eq!(
             ordered.iter().map(|hit| hit.title.as_str()).collect::<Vec<_>>(),
-            vec!["first", "third", "fourth", "second"]
+            vec!["first", "third", "second", "fourth"]
         );
     }
 
