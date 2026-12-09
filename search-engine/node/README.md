@@ -1,6 +1,6 @@
 # Mobster Search Node — local crawler and federation foundations
 
-This crate contains a local Tantivy search API, a bounded robots-aware network crawler, and trusted-peer result-ranking utilities. The crawler can seed a URL, discover bounded HTML links and public sitemap/RSS/Atom entries, archive responses in WARC and replay them into a local index. The index distinguishes video-bearing pages from ordinary web pages using public HTML metadata; it stores the source page URL, not expiring media stream URLs. Federation currently stops at trusted-peer configuration and rank fusion; live peer query transport is not implemented.
+This crate contains a local Tantivy search API, a bounded robots-aware network crawler, and trusted-peer result-ranking utilities. The crawler can seed a URL, discover bounded HTML links and public sitemap/RSS/Atom entries, archive responses in WARC and replay them into a local index. The index distinguishes video-bearing pages from ordinary web pages using public HTML metadata; it stores the source page URL, not expiring media stream URLs. Federation source includes operator-pinned trusted peers, signed identity challenge-response, signed search requests and responses, DNS-pinned HTTPS transport, bounded concurrent fan-out to up to eight peers, and reciprocal-rank fusion. It remains experimental and loopback-only; no public peer discovery or shard replication is deployed.
 
 ## Requirements
 
@@ -82,7 +82,7 @@ The API binds only to loopback. Public binding remains disabled until authentica
 - HTML extraction is lightweight, not a standards-compliant HTML5 parser. Video classification only sees metadata exposed in fetched HTML; JavaScript-rendered pages, private/login-gated social content, DRM and full platform feeds are not discovered by this crawler.
 - Compressed HTTP entity bodies are rejected. There is no global worker concurrency semaphore or production crawl observability.
 - SQLite link enqueue and WARC append are not one atomic transaction. Full power-loss durability and directory-entry durability have not been established.
-- Federation includes an operator-pinned HTTPS peer registry and reciprocal-rank fusion only. Network query fan-out, peer identity proof, request authentication, signed shard transfer and peer discovery are not implemented.
+- Federation query transport is implemented in source: an operator-pinned HTTPS peer registry, signed identity challenge-response, signed request/response payloads, DNS-pinned HTTPS connections, bounded fan-out to up to eight peers, and reciprocal-rank fusion. It is not publicly reachable or production-qualified. Signed shard transfer, replicated indexes, automatic peer discovery and distributed crawl coordination are not implemented. V1 peer responses omit alternate-source metadata to preserve compatibility with older signed-payload verifiers.
 - The Rust source has not been compiled or tested in this environment. No live crawl has been verified. Run `cargo test` and `cargo build --release` in a Rust 1.85+ environment, then exercise the crawler against a controlled test site before integrating it into Mobster.
 
 
