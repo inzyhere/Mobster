@@ -294,6 +294,7 @@ fn recover_archive_locked(archive_path: &Path) -> Result<RecoveryReport> {
 pub fn append_common_crawl_warc_gzip_member(
     archive_path: &Path,
     compressed_member: &[u8],
+    expected_target_url: &str,
 ) -> Result<()> {
     use flate2::bufread::GzDecoder;
     use std::io::Cursor;
@@ -358,6 +359,13 @@ pub fn append_common_crawl_warc_gzip_member(
         return Err(anyhow!("Common Crawl WARC record is not a response"));
     }
     let target_url = target_url.ok_or_else(|| anyhow!("Common Crawl WARC target URI missing"))?;
+    let expected = crate::url_safety::validate_crawl_url(expected_target_url)
+        .context("invalid manifest target URL")?;
+    let actual = crate::url_safety::validate_crawl_url(target_url)
+        .context("invalid Common Crawl WARC target URL")?;
+    if actual != expected {
+        return Err(anyhow!("WARC target URL does not match the records.csv URL"));
+    }
     if target_url.len() > MAX_TARGET_URL_BYTES {
         return Err(anyhow!("Common Crawl WARC target URI exceeds the URL limit"));
     }
