@@ -16,7 +16,7 @@ use tokio::{
 use tokio_util::io::ReaderStream;
 
 const SIGNED_URL_TTL: Duration = Duration::from_secs(15 * 60);
-const MAX_OBJECT_BYTES: u64 = 50 * 1024 * 1024 * 1024;
+const MAX_OBJECT_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 const SINGLE_PUT_MAX_BYTES: u64 = 5_000_000_000;
 const MULTIPART_PART_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -171,10 +171,13 @@ impl SnapshotStorage {
             let abort = AbortMultipartUpload::new(
                 &self.bucket, Some(&self.credentials), object_key, &upload_id,
             );
-            let abort_result = self.client.delete(abort.sign(SIGNED_URL_TTL)).send().await
-                .context("send multipart abort request")?
-                .error_for_status()
-                .context("S3 rejected multipart abort request");
+            let abort_result = async {
+                self.client.delete(abort.sign(SIGNED_URL_TTL)).send().await
+                    .context("send multipart abort request")?
+                    .error_for_status()
+                    .context("S3 rejected multipart abort request")?;
+                Ok::<(), anyhow::Error>(())
+            }.await;
             if let Err(abort_error) = abort_result {
                 return Err(error).context(format!(
                     "multipart upload failed and abort also failed: {abort_error}"
