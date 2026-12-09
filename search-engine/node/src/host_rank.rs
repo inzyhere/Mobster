@@ -6,6 +6,35 @@ pub const MAX_CENTRALITY_EDGES: usize = 100_000;
 pub const MAX_CENTRALITY_SOURCES: usize = 128;
 pub const MAX_CENTRALITY_DEPTH: usize = 6;
 
+/// Recompute and atomically persist the current graph's scores. Returns
+/// None when the graph exceeds the snapshot budget; old scores remain intact
+/// in that case rather than being replaced by an incomplete calculation.
+pub fn score_and_persist_frontier(
+    frontier: &mut crate::frontier::Frontier,
+    computed_at: i64,
+) -> anyhow::Result<Option<usize>> {
+    const ALGORITHM_VERSION: &str = "sampled-harmonic-v1";
+    let Some(edges) = frontier.host_link_snapshot()? else {
+        return Ok(None);
+    };
+    let scores = sampled_harmonic_centrality(&edges)
+        .ok_or_else(|| anyhow::anyhow!("host graph exceeds centrality limits"))?;
+    let mut hosts = BTreeSet::new();
+    for (source, destination) in &edges {
+        hosts.insert(source.as_str());
+        hosts.insert(destination.as_str());
+    }
+    let source_count = hosts.len().min(MAX_CENTRALITY_SOURCES) as u32;
+    frontier.replace_host_centrality_scores(
+        &scores,
+        computed_at,
+        ALGORITHM_VERSION,
+        edges.len() as u64,
+        source_count,
+    )?;
+    Ok(Some(scores.len()))
+}
+
 /// Calculate scores from a complete SQLite frontier snapshot. Oversized
 /// graphs return None and are never silently sampled from a truncated prefix.
 pub fn score_frontier(
