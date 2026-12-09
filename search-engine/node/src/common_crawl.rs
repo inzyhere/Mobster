@@ -11,30 +11,43 @@ const MAX_BATCH: usize = 1_000;
 struct Record { url: String, filename: String, offset: u64, length: u64 }
 
 fn parse_csv_record(line: &str) -> Result<Vec<String>> {
-    let mut fields=Vec::new(); let mut field=String::new();
-    let mut quoted=false; let mut after_quote=false; let b=line.as_bytes(); let mut i=0;
-    while i<b.len() {
-        let c=b[i];
+    let mut fields = Vec::new();
+    let mut field = String::new();
+    let mut quoted = false;
+    let mut after_quote = false;
+    let mut chars = line.chars().peekable();
+    while let Some(ch) = chars.next() {
         if quoted {
-            if c==b'"' {
-                if b.get(i+1)==Some(&b'"') { field.push('"'); i+=2; continue; }
-                quoted=false; after_quote=true;
-            } else { field.push(c as char); }
+            if ch == '"' {
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                    field.push('"');
+                } else {
+                    quoted = false;
+                    after_quote = true;
+                }
+            } else {
+                field.push(ch);
+            }
         } else if after_quote {
-            if c==b',' { fields.push(std::mem::take(&mut field)); after_quote=false; }
-            else if !matches!(c,b' '|b'\t'|b'\r') { bail!("unexpected character after quoted CSV field"); }
+            if ch == ',' {
+                fields.push(std::mem::take(&mut field));
+                after_quote = false;
+            } else if !matches!(ch, ' ' | '\\t' | '\\r') {
+                bail!("unexpected character after quoted CSV field");
+            }
         } else {
-            match c {
-                b','=>fields.push(std::mem::take(&mut field)),
-                b'"' if field.is_empty()=>quoted=true,
-                b'"'=>bail!("quote inside unquoted CSV field"),
-                _=>field.push(c as char),
+            match ch {
+                ',' => fields.push(std::mem::take(&mut field)),
+                '"' if field.is_empty() => quoted = true,
+                '"' => bail!("quote inside unquoted CSV field"),
+                _ => field.push(ch),
             }
         }
-        i+=1;
     }
     if quoted { bail!("unterminated quoted CSV field"); }
-    fields.push(field); Ok(fields)
+    fields.push(field);
+    Ok(fields)
 }
 
 fn parse_record(line:&str)->Result<Record>{
