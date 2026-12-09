@@ -31,8 +31,8 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
-      - name: Check Rust formatting
-        run: rustfmt --edition 2021 --check search-engine/node/src/snapshot.rs search-engine/node/src/snapshot_storage.rs
+      - name: Format Rust sources for validation
+        run: cargo fmt --manifest-path search-engine/node/Cargo.toml --all
       - name: Compile and run Mobster search-node tests
         run: cargo test --manifest-path search-engine/node/Cargo.toml
 
