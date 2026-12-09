@@ -2121,6 +2121,10 @@ async fn run_crawl_daemon(seed: &str, data_dir: &Path) -> Result<()> {
     let (normalized_url, host) = normalize_url(seed)?;
     let archive_path = data_dir.join("crawl.warc.gz");
     let mut last_recrawl = 0i64;
+    // Recompute publisher authority periodically from the complete bounded
+    // graph snapshot. Ranking failures must never stop the crawler.
+    let mut last_host_rank = 0i64;
+    const HOST_RANK_INTERVAL_SECONDS: i64 = 6 * 60 * 60;
     let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
     tokio::spawn(async move {
         if tokio::signal::ctrl_c().await.is_ok() {
@@ -2137,6 +2141,21 @@ async fn run_crawl_daemon(seed: &str, data_dir: &Path) -> Result<()> {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
         frontier.enqueue(&normalized_url, &host, 0, now, 1_000)?;
+
+        if now.saturating_sub(last_host_rank) >= HOST_RANK_INTERVAL_SECONDS {
+            match host_rank::score_and_persist_frontier(&mut frontier, now) {
+                Ok(Some(hosts)) => {
+                    info!(hosts, "periodic publisher authority scores refreshed");
+                }
+                Ok(None) => {
+                    warn!("host graph exceeds bounded centrality snapshot limits; previous scores retained");
+                }
+                Err(error) => {
+                    warn!(%error, "publisher authority refresh failed; crawler will continue");
+                }
+            }
+            last_host_rank = now;
+        }
 
         // Periodically requeue old pages; the frontier bounds each recrawl batch.
         if now.saturating_sub(last_recrawl) >= 60 * 60 {
