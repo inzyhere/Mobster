@@ -466,7 +466,7 @@ pub async fn upload(data_dir: &Path) -> Result<()> {
                 fs::copy(&source, &staged)
                     .with_context(|| format!("stage snapshot file {}", name))?;
             }
-            if name == "node-ed25519.key" {
+            if *name == "node-ed25519.key" {
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::PermissionsExt;
