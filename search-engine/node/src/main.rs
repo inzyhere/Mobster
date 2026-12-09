@@ -1854,7 +1854,7 @@ fn suppress_near_duplicate_hits(hits: Vec<(f32, SearchHit)>) -> Vec<(f32, Search
         let preview_shingles = shingles(&hit.snippet);
         // A short excerpt has too little evidence for a safe similarity decision.
         let duplicate = if !title_key.is_empty() && preview_shingles.len() >= 5 {
-            let previous = kept_by_title.entry(title_key).or_default();
+            let previous = kept_by_title.entry(title_key.clone()).or_default();
             previous.iter().any(|existing| overlap(existing, &preview_shingles) >= 0.85)
         } else {
             false
