@@ -806,6 +806,44 @@ mod tests {
     }
 
     #[test]
+    fn host_link_graph_is_persistent_deduplicated_and_excludes_self_links() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("frontier.sqlite");
+        {
+            let mut frontier = Frontier::open(&path).unwrap();
+            let links = vec![
+                "target.example".to_owned(),
+                "target.example".to_owned(),
+                "source.example".to_owned(),
+                "other.example".to_owned(),
+            ];
+            assert_eq!(frontier.record_host_links("source.example", &links, 10).unwrap(), 2);
+            assert_eq!(frontier.record_host_links("source.example", &links, 20).unwrap(), 2);
+        }
+        let reopened = Frontier::open(&path).unwrap();
+        let (edge_count, observations, first_seen, last_seen): (i64, i64, i64, i64) =
+            reopened.connection.query_row(
+                "SELECT COUNT(*), SUM(observations), MIN(first_seen_at), MAX(last_seen_at)
+                 FROM host_link_edges",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            ).unwrap();
+        assert_eq!(edge_count, 2);
+        assert_eq!(observations, 4);
+        assert_eq!(first_seen, 10);
+        assert_eq!(last_seen, 20);
+    }
+
+    #[test]
+    fn host_link_graph_rejects_invalid_hosts_and_normalizes_nothing_silently() {
+        let dir = tempdir().unwrap();
+        let mut frontier = Frontier::open(&dir.path().join("frontier.sqlite")).unwrap();
+        assert!(frontier.record_host_links("Source.Example", &[], 1).is_err());
+        assert!(frontier.record_host_links("source.example", &["Bad Host".to_owned()], 1).unwrap() == 0);
+        assert!(frontier.record_host_links("source.example", &["source.example".to_owned()], 1).unwrap() == 0);
+    }
+
+    #[test]
     fn retry_and_failure_only_transition_leased_jobs() {
         let dir = tempdir().unwrap();
         let mut frontier = Frontier::open(&dir.path().join("frontier.sqlite")).unwrap();
