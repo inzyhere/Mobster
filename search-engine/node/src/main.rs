@@ -15,6 +15,7 @@ pub mod url_safety;
 pub mod host_rank;
 pub mod common_crawl;
 pub mod snapshot_storage;
+pub mod snapshot;
 
 use anyhow::{Context, Result, anyhow};
 use axum::{
@@ -2745,7 +2746,7 @@ fn validate_bind(bind: SocketAddr) -> Result<()> {
     Ok(())
 }
 fn print_usage() {
-    eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  ingest-warc <file.warc.gz> [data-dir]\n  rebuild-index [data-dir] [archive.warc.gz]\n  rank-hosts [data-dir]\n  seed-file <file.txt> [data-dir]\n  common-crawl-hosts <hosts.csv> [data-dir]\n  common-crawl-import <records.csv> [data-dir] [max-records:1-1000]\n  peer-advertise <https-base-url> [data-dir] [operator-label] [ttl-seconds]\n  peer-sync <https-directory-url> [data-dir]\n  peer-import <advertisement.json> [data-dir]\n  peer-list [data-dir]\n  peer-approve <node-id> [data-dir]\n  peer-revoke <node-id> [data-dir]\n  crawl-once <url> [data-dir]\n  crawl-run <seed-url> <max-pages:1-1000> [data-dir]\n  crawl-daemon <seed-url> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
+    eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  ingest-warc <file.warc.gz> [data-dir]\n  rebuild-index [data-dir] [archive.warc.gz]\n  rank-hosts [data-dir]\n  seed-file <file.txt> [data-dir]\n  common-crawl-hosts <hosts.csv> [data-dir]\n  common-crawl-import <records.csv> [data-dir] [max-records:1-1000]\n  peer-advertise <https-base-url> [data-dir] [operator-label] [ttl-seconds]\n  peer-sync <https-directory-url> [data-dir]\n  peer-import <advertisement.json> [data-dir]\n  peer-list [data-dir]\n  peer-approve <node-id> [data-dir]\n  peer-revoke <node-id> [data-dir]\n  snapshot-upload [data-dir]\n  snapshot-restore <node-id> [data-dir]\n  crawl-once <url> [data-dir]\n  crawl-run <seed-url> <max-pages:1-1000> [data-dir]\n  crawl-daemon <seed-url> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
 }
 
 #[tokio::main]
@@ -2864,6 +2865,24 @@ async fn main() -> Result<()> {
             let mut registry = peer_registry::PeerRegistryStore::open(&data_dir.join("peers.sqlite"))?;
             registry.approve(node_id, now)?;
             info!(%node_id, "peer explicitly approved and eligible for federated queries");
+        }
+        "snapshot-upload" => {
+            let data_dir = PathBuf::from(args.get(1).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
+            snapshot::upload(&data_dir).await?;
+            info!(path = %data_dir.display(), "checksummed private search-node snapshot uploaded");
+        }
+        "snapshot-restore" => {
+            let node_id = args.get(1).ok_or_else(|| anyhow!("missing node ID for snapshot restore"))?;
+            let data_dir = PathBuf::from(args.get(2).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
+            snapshot::restore_latest(&data_dir, node_id).await?;
+            let archive_path = data_dir.join("crawl.warc.gz");
+            if archive_path.is_file() {
+                let (documents, backup) = rebuild_index_from_warc(&data_dir, &archive_path)?;
+                info!(documents, backup = ?backup, "snapshot restored and search index rebuilt from durable WARC archive");
+            } else {
+                let _ = open_or_create_index(&data_dir)?;
+                info!("snapshot restored without a WARC archive; created an empty search index");
+            }
         }
         "peer-revoke" => {
             let node_id = args.get(1).ok_or_else(|| anyhow!("missing peer node ID"))?;
