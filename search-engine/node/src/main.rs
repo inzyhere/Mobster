@@ -47,6 +47,36 @@ use tracing::{info, warn};
 use url::Url;
 
 const DEFAULT_DATA_DIR: &str = "./mobster-search-data";
+
+/// Decide whether startup may create a new identity when the local key is absent.
+/// Persistent deployments opt in with MOBSTER_REQUIRE_PERSISTENT_IDENTITY=true;
+/// local development keeps the historical create-on-first-run behavior.
+fn snapshot_restore_node_id(
+    identity_exists: bool,
+    configured_node_id: Option<&str>,
+    require_persistent_identity: bool,
+) -> Result<Option<String>> {
+    let configured_node_id = configured_node_id.map(str::trim).filter(|value| !value.is_empty());
+    if !identity_exists && require_persistent_identity && configured_node_id.is_none() {
+        return Err(anyhow!(
+            "persistent node identity is required, but node-ed25519.key is missing and MOBSTER_SNAPSHOT_RESTORE_NODE_ID is not configured; refusing to generate a replacement identity"
+        ));
+    }
+    Ok(configured_node_id.map(str::to_owned))
+}
+
+fn persistent_identity_required() -> Result<bool> {
+    match env::var("MOBSTER_REQUIRE_PERSISTENT_IDENTITY") {
+        Ok(value) if value.trim().eq_ignore_ascii_case("true") => Ok(true),
+        Ok(value) if value.trim().eq_ignore_ascii_case("false") || value.trim().is_empty() => Ok(false),
+        Ok(_) => Err(anyhow!(
+            "MOBSTER_REQUIRE_PERSISTENT_IDENTITY must be either true or false"
+        )),
+        Err(env::VarError::NotPresent) => Ok(false),
+        Err(error) => Err(error).context("read MOBSTER_REQUIRE_PERSISTENT_IDENTITY"),
+    }
+}
+
 const MAX_QUERY_CHARS: usize = 512;
 const MAX_URL_BYTES: usize = 2_048;
 const MAX_TITLE_BYTES: usize = 512;
@@ -3024,21 +3054,28 @@ async fn main() -> Result<()> {
             // On ephemeral hosts, restore the explicitly configured node snapshot
             // before opening the index or any SQLite state. Never guess an identity.
             let identity_path = data_dir.join("node-ed25519.key");
+            let configured_node_id = match env::var("MOBSTER_SNAPSHOT_RESTORE_NODE_ID") {
+                Ok(value) => Some(value),
+                Err(env::VarError::NotPresent) => None,
+                Err(error) => return Err(error).context("read MOBSTER_SNAPSHOT_RESTORE_NODE_ID"),
+            };
+            let restore_node_id = snapshot_restore_node_id(
+                identity_path.is_file(),
+                configured_node_id.as_deref(),
+                persistent_identity_required()?,
+            )?;
             let mut restored_snapshot = false;
-            if let Ok(configured_node_id) = env::var("MOBSTER_SNAPSHOT_RESTORE_NODE_ID") {
-                let configured_node_id = configured_node_id.trim();
-                if !configured_node_id.is_empty() {
-                    if identity_path.is_file() {
-                        let existing = identity::NodeIdentity::load(&identity_path)?;
-                        if existing.node_id() != configured_node_id {
-                            return Err(anyhow!("MOBSTER_SNAPSHOT_RESTORE_NODE_ID does not match the local node identity"));
-                        }
-                    } else {
-                        info!(node_id = %configured_node_id, "local node identity missing; restoring configured durable snapshot");
-                        snapshot::restore_latest(&data_dir, configured_node_id).await
-                            .context("restore configured search-node snapshot before startup")?;
-                        restored_snapshot = true;
+            if let Some(configured_node_id) = restore_node_id.as_deref() {
+                if identity_path.is_file() {
+                    let existing = identity::NodeIdentity::load(&identity_path)?;
+                    if existing.node_id() != configured_node_id {
+                        return Err(anyhow!("MOBSTER_SNAPSHOT_RESTORE_NODE_ID does not match the local node identity"));
                     }
+                } else {
+                    info!(node_id = %configured_node_id, "local node identity missing; restoring configured durable snapshot");
+                    snapshot::restore_latest(&data_dir, configured_node_id).await
+                        .context("restore configured search-node snapshot before startup")?;
+                    restored_snapshot = true;
                 }
             }
             // Tantivy is intentionally not stored in object storage. Rebuild it
@@ -3183,6 +3220,36 @@ mod tests {
     use super::*;
 
 
+
+    #[test]
+    fn persistent_identity_policy_refuses_silent_replacement() {
+        let error = snapshot_restore_node_id(false, None, true)
+            .expect_err("missing persistent identity must fail closed");
+        assert!(error.to_string().contains("refusing to generate a replacement identity"));
+    }
+
+    #[test]
+    fn persistent_identity_policy_allows_configured_snapshot_restore() {
+        assert_eq!(
+            snapshot_restore_node_id(false, Some("  node-123  "), true).unwrap(),
+            Some("node-123".to_owned())
+        );
+    }
+
+    #[test]
+    fn persistent_identity_policy_accepts_existing_local_identity() {
+        assert_eq!(snapshot_restore_node_id(true, None, true).unwrap(), None);
+    }
+
+    #[test]
+    fn local_development_keeps_first_run_identity_creation() {
+        assert_eq!(snapshot_restore_node_id(false, None, false).unwrap(), None);
+    }
+
+    #[test]
+    fn blank_restore_node_id_is_treated_as_unconfigured() {
+        assert!(snapshot_restore_node_id(false, Some("   "), true).is_err());
+    }
 
     fn test_app_state(data_dir: &Path) -> Arc<AppState> {
         let (index, fields) = open_or_create_index(data_dir).unwrap();
