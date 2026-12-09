@@ -3047,6 +3047,7 @@ async fn main() -> Result<()> {
             // On ephemeral hosts, restore the explicitly configured node snapshot
             // before opening the index or any SQLite state. Never guess an identity.
             let identity_path = data_dir.join("node-ed25519.key");
+            let mut restored_snapshot = false;
             if let Ok(configured_node_id) = env::var("MOBSTER_SNAPSHOT_RESTORE_NODE_ID") {
                 let configured_node_id = configured_node_id.trim();
                 if !configured_node_id.is_empty() {
@@ -3059,7 +3060,18 @@ async fn main() -> Result<()> {
                         info!(node_id = %configured_node_id, "local node identity missing; restoring configured durable snapshot");
                         snapshot::restore_latest(&data_dir, configured_node_id).await
                             .context("restore configured search-node snapshot before startup")?;
+                        restored_snapshot = true;
                     }
+                }
+            }
+            // Tantivy is intentionally not stored in object storage. Rebuild it
+            // from the restored WARC before serving queries.
+            if restored_snapshot {
+                let archive_path = data_dir.join("crawl.warc.gz");
+                if archive_path.is_file() {
+                    let (count, _) = rebuild_index_from_warc(&data_dir, &archive_path)
+                        .context("rebuild search index from restored WARC archive")?;
+                    info!(count, "search index rebuilt from restored durable archive");
                 }
             }
             let (index, fields) = open_or_create_index(&data_dir)?;
