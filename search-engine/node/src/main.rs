@@ -12,6 +12,7 @@ pub mod fetch;
 pub mod robots;
 pub mod crawler;
 pub mod url_safety;
+pub mod host_rank;
 
 use anyhow::{Context, Result, anyhow};
 use axum::{
