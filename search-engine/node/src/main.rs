@@ -1678,11 +1678,19 @@ async fn search(
         }];
         let mut tasks = tokio::task::JoinSet::new();
         for peer in trusted_peers.iter().take(8).cloned() {
+            // Bound outbound fan-out with the same small peer-work budget used
+            // by inbound peer queries. A burst of local searches must not create
+            // an unbounded number of concurrent HTTPS requests.
+            let Ok(permit) = state.peer_search_slots.clone().try_acquire_owned() else {
+                warn!("peer search capacity is exhausted; skipping remaining federation requests");
+                break;
+            };
             let identity = state.node_identity.clone();
             let query = federation_query.clone();
             let peer_id = peer.node_id.clone();
             let peer_limit = limit.min(MAX_PAGE_SIZE) as u8;
             tasks.spawn(async move {
+                let _permit = permit;
                 let result = peer_transport::query_peer(&peer, &identity, &query, peer_limit).await;
                 (peer_id, result)
             });
