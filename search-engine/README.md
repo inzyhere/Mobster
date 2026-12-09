@@ -20,7 +20,7 @@ Investigate a federation of complete search nodes rather than a single central i
 
 Each node owns its crawler, durable document archive, local full-text index, ranking, and HTTP API. Trusted nodes can exchange immutable crawl shards and answer federated queries. The Mobster client uses one API contract and can query a changing set of healthy nodes.
 
-The source includes a local crawler, WARC archive, Tantivy index and loopback API. It also includes a continuous single-worker crawler command and safe index rebuild from WARC. Peer federation is implemented in source for signed challenge-response, signed search requests/responses, DNS-pinned HTTPS transport, explicitly trusted peers, bounded fan-out and reciprocal-rank fusion. It is not publicly reachable: the node rejects non-loopback binding, no live peer or seed directory is configured, and shard replication is not implemented. The Android Web tab has a native client scaffold, but no public HTTPS endpoint is configured. Source implementation is not proof of compilation, test execution, production readiness or global coverage.
+The source includes a local crawler, WARC archive, Tantivy index and loopback API. It also includes a continuous single-worker crawler command and safe index rebuild from WARC. Peer federation is implemented in source for signed challenge-response, signed search requests/responses, DNS-pinned HTTPS transport, explicitly trusted peers, bounded fan-out and reciprocal-rank fusion. It is not publicly reachable: the node rejects non-loopback binding, no live peer or production seed directory is configured, and shard replication is not implemented. A standalone directory server binary now exists in source but has not been deployed or independently verified. The Android Web tab has a native client scaffold, but no public HTTPS endpoint is configured. Source implementation is not proof of compilation, test execution, production readiness or global coverage.
 
 ## Local node CLI
 
@@ -28,7 +28,7 @@ The source includes a local crawler, WARC archive, Tantivy index and loopback AP
 - `peer-advertise <https-base-url> [data-dir] [operator-label] [ttl-seconds]` prints a signed public advertisement (default TTL: seven days).
 - `peer-import <advertisement.json> [data-dir]` imports an advertisement as an untrusted candidate. `peer-sync <https-directory-url> [data-dir]` fetches bounded directory snapshot pages and independently verifies each advertisement before registering it as a candidate.
 - `peer-approve <node-id> [data-dir]` explicitly approves a candidate for federation.
-- `peer-list [data-dir]` and `peer-revoke <node-id> [data-dir]` inspect and revoke trust.
+- `peer-list [data-dir]` and `peer-revoke <node-id> [data-dir]` inspect and revoke trust.\n- `mobster-directory [data-dir] [127.0.0.1:8788]` runs the separate SQLite-backed seed directory API (`GET`/`POST /v1/directory/peers`, signed-owner `DELETE /v1/directory/peers/{node_id}`, and `/healthz`). It binds to loopback only; public use requires a TLS reverse proxy with IP/network-level rate limits and operational abuse controls.
 
 The peer-advertise command does not make a node publicly reachable. The service still binds to loopback only; a public HTTPS endpoint and independent operational/security review are prerequisites.
 
