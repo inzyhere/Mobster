@@ -1562,7 +1562,163 @@ async fn peer_search_handler(
         url: hit.url,
         domain: hit.domain,
         snippet: hit.snippet,
+        // Keep v1 signed peer payloads compatible with older verifiers.
         alternate_sources: Vec::new(),
+    }).collect();
+    let response = peer_search::SignedSearchResponse::create(
+        &state.node_identity, &request, hits, now,
+    ).map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
+    Ok(Json(response))
+}
+
+async fn health() -> impl IntoResponse {
+    (StatusCode::OK, Json(serde_json::json!({"status":"ok","service":"mobster-search"})))
+}
+
+async fn status(State(state): State<Arc<AppState>>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let data_dir = state.data_dir.clone();
+    let index_documents = state.reader.searcher().num_docs();
+    let details = tokio::task::spawn_blocking(move || -> Result<serde_json::Value> {
+        let frontier_path = data_dir.join("frontier.sqlite");
+        let (queued, leased, done, failed) = if frontier_path.exists() {
+            frontier::Frontier::open(&frontier_path)?.counts()?
+        } else {
+            (0, 0, 0, 0)
+        };
+        let archive_path = data_dir.join("crawl.warc.gz");
+        let archive_metadata = fs::metadata(&archive_path).ok();
+        let archive_bytes = archive_metadata.as_ref().map(|metadata| metadata.len());
+        let archive_modified_unix = archive_metadata.as_ref()
+            .and_then(|metadata| metadata.modified().ok())
+            .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_secs());
+        let checkpoint_offset = read_warc_checkpoint(&data_dir)?;
+        let checkpoint_ahead_of_archive = archive_bytes
+            .is_some_and(|length| checkpoint_offset > length);
+        let unindexed_archive_bytes = archive_bytes
+            .map(|length| length.saturating_sub(checkpoint_offset));
+        Ok(serde_json::json!({
+            "crawler_frontier": {
+                "queued": queued,
+                "leased": leased,
+                "done": done,
+                "failed": failed
+            },
+            "index": {
+                "documents": index_documents,
+                "archive_bytes": archive_bytes,
+                "archive_modified_unix": archive_modified_unix,
+                "indexed_archive_offset": checkpoint_offset,
+                "unindexed_archive_bytes": unindexed_archive_bytes,
+                "checkpoint_ahead_of_archive": checkpoint_ahead_of_archive
+            }
+        }))
+    }).await.map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, format!("status worker failed: {error}")))?
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    Ok(Json(details))
+}
+
+async fn search(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<SearchParams>,
+) -> Result<Json<SearchResponse>, (StatusCode, String)> {
+    let query = validate_query(&params.q)
+        .map_err(|message| (StatusCode::BAD_REQUEST, message))?;
+
+    let page = params.page.min(MAX_PAGE);
+    let limit = params.limit.unwrap_or(DEFAULT_PAGE_SIZE).clamp(1, MAX_PAGE_SIZE);
+    // Never let requests queue without a bound behind the blocking search pool.
+    // When all four workers are occupied, fail fast so overload cannot turn into
+    // an unbounded latency and memory problem.
+    let permit = state.query_slots.clone().try_acquire_owned()
+        .map_err(|_| (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "search capacity is temporarily exhausted; retry shortly".into(),
+        ))?;
+    let federation_query = query.clone();
+    let worker_state = state.clone();
+
+    let kind = params.kind.as_deref().map(str::trim).filter(|value| !value.is_empty());
+    if kind.is_some_and(|value| !matches!(value, "video" | "web")) {
+        return Err((StatusCode::BAD_REQUEST, "kind must be either 'video' or 'web'".into()));
+    }
+    let kind = kind.map(str::to_owned);
+    // Federation v1 currently merges only the first page of general/web search.
+    // Do not mix video-only requests or later local pages with peer page zero.
+    let federation_enabled = page == 0 && kind.as_deref() != Some("video");
+    let result = tokio::task::spawn_blocking(move || {
+        search_sync(worker_state, query, page, limit, kind, permit)
+    }).await
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, format!("search worker failed: {error}")))?;
+
+    let mut local = result.map_err(|(status, message)| (status, message))?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
+    let trusted_peers = {
+        let registry = state.peer_registry.lock().await;
+        match registry.trusted_peers(now) {
+            Ok(peers) => peers,
+            Err(error) => { warn!(%error, "could not load trusted peer registry; serving local search only"); Vec::new() }
+        }
+    };
+    if federation_enabled && !trusted_peers.is_empty() {
+        let registry = match federation::PeerRegistry::new(trusted_peers.clone()) {
+            Ok(registry) => registry,
+            Err(error) => { warn!(%error, "trusted peer registry failed validation; serving local search only"); return Ok(Json(local)); }
+        };
+        let local_node_id = state.node_identity.node_id();
+        let mut batches = vec![federation::PeerResults {
+            node_id: local_node_id.clone(),
+            results: local.results.iter().map(|hit| federation::PeerHit {
+                title: hit.title.clone(), url: hit.url.clone(), domain: hit.domain.clone(), snippet: hit.snippet.clone(),
+                alternate_sources: hit.alternate_sources.iter().map(|source| federation::AlternateSource {
+                    title: source.title.clone(), url: source.url.clone(), domain: source.domain.clone(),
+                }).collect(),
+            }).collect(),
+        }];
+        let mut tasks = tokio::task::JoinSet::new();
+        for peer in trusted_peers.iter().take(8).cloned() {
+            let identity = state.node_identity.clone();
+            let query = federation_query.clone();
+            let peer_id = peer.node_id.clone();
+            let peer_limit = limit.min(MAX_PAGE_SIZE) as u8;
+            tasks.spawn(async move {
+                let result = peer_transport::query_peer(&peer, &identity, &query, peer_limit).await;
+                (peer_id, result)
+            });
+        }
+        let mut unavailable = Vec::new();
+        while let Some(joined) = tasks.join_next().await {
+            match joined {
+                Ok((peer_id, Ok(response))) => batches.push(federation::PeerResults {
+                    node_id: peer_id,
+                    results: response.payload.results.into_iter().map(|hit| federation::PeerHit {
+                        title: hit.title, url: hit.url, domain: hit.domain, snippet: hit.snippet,
+                        alternate_sources: hit.alternate_sources.into_iter().map(|source| federation::AlternateSource {
+                            title: source.title, url: source.url, domain: source.domain,
+                        }).collect(),
+                    }).collect(),
+                }),
+                Ok((peer_id, Err(error))) => {
+                    warn!(peer = %peer_id, %error, "trusted search peer failed verification or query");
+                    unavailable.push((peer_id, error.to_string()));
+                }
+                Err(error) => warn!(%error, "peer search task failed"),
+            }
+        }
+        if !unavailable.is_empty() {
+            let mut peer_store = state.peer_registry.lock().await;
+            for (peer_id, reason) in unavailable { let _ = peer_store.mark_unavailable(&peer_id, &reason); }
+        }
+        let merged = federation::merge_ranked_results_with_local(&registry, &batches, &local_node_id, limit);
+        local.results = merged.into_iter().map(|hit| SearchHit {
+            title: hit.title, url: hit.url, domain: hit.domain, snippet: hit.snippet,
+            content_type: "web".into(), video_description: None, thumbnail_url: None,
+            duration: None, published_at: None,
+            alternate_sources: hit.alternate_sources.into_iter().map(|source| AlternateSource {
+                title: source.title, url: source.url, domain: source.domain,
+            }).collect(),
+            content_simhash: None, content_fingerprint: None,
         }).collect();
     }
     Ok(Json(local))
