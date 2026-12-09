@@ -1954,6 +1954,7 @@ async fn status(State(state): State<Arc<AppState>>) -> Result<Json<serde_json::V
     let snapshot = state.index_state.read()
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "search index state lock is poisoned".into()))?;
     let index_documents = snapshot.reader.searcher().num_docs();
+    drop(snapshot);
     let details = tokio::task::spawn_blocking(move || -> Result<serde_json::Value> {
         let frontier_path = data_dir.join("frontier.sqlite");
         let (queued, leased, done, failed) = if frontier_path.exists() {
