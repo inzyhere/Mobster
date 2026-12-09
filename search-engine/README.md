@@ -28,7 +28,8 @@ The source includes a local crawler, WARC archive, Tantivy index and loopback AP
 - `peer-advertise <https-base-url> [data-dir] [operator-label] [ttl-seconds]` prints a signed public advertisement (default TTL: seven days).
 - `peer-import <advertisement.json> [data-dir]` imports an advertisement as an untrusted candidate. `peer-sync <https-directory-url> [data-dir]` fetches bounded directory snapshot pages and independently verifies each advertisement before registering it as a candidate.
 - `peer-approve <node-id> [data-dir]` explicitly approves a candidate for federation.
-- `peer-list [data-dir]` and `peer-revoke <node-id> [data-dir]` inspect and revoke trust.\n- `mobster-directory [data-dir] [127.0.0.1:8788]` runs the separate SQLite-backed seed directory API (`GET`/`POST /v1/directory/peers`, signed-owner `DELETE /v1/directory/peers/{node_id}`, and `/healthz`). It binds to loopback only; public use requires a TLS reverse proxy with IP/network-level rate limits and operational abuse controls.
+- `peer-list [data-dir]` and `peer-revoke <node-id> [data-dir]` inspect and revoke trust.
+- `mobster-directory [data-dir] [127.0.0.1:8788]` runs the separate SQLite-backed seed directory API (`GET`/`POST /v1/directory/peers`, signed-owner `DELETE /v1/directory/peers/{node_id}`, and `/healthz`). It binds to loopback only; public use requires a TLS reverse proxy with IP/network-level rate limits and operational abuse controls.
 
 The peer-advertise command does not make a node publicly reachable. The service still binds to loopback only; a public HTTPS endpoint and independent operational/security review are prerequisites.
 
