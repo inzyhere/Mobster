@@ -12,7 +12,7 @@ use axum::{
     extract::{DefaultBodyLimit, Path, Query, State},
     http::{HeaderValue, StatusCode, header},
     response::IntoResponse,
-    routing::{get, post},
+    routing::{delete, get, post},
 };
 use ed25519_dalek::VerifyingKey;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -304,7 +304,7 @@ async fn main() -> Result<()> {
         .route("/healthz", get(health))
         .route("/v1/directory/peers", get(list_peers).post(publish)
             .layer(DefaultBodyLimit::max(MAX_AD_BYTES)))
-        .route("/v1/directory/peers/{node_id}", post(withdraw)
+        .route("/v1/directory/peers/{node_id}", delete(withdraw)
             .layer(DefaultBodyLimit::max(4 * 1024)))
         .with_state(state);
     let listener = TcpListener::bind(bind).await.context("bind directory service")?;
