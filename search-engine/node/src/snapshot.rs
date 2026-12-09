@@ -62,9 +62,10 @@ fn sha256_file(path: &Path) -> Result<(u64, String)> {
     Ok((size, format!("{:x}", hasher.finalize())))
 }
 
-fn lock_warc_shared(data_dir: &Path) -> Result<Option<File>> {
+fn lock_warc_shared(data_dir: &Path) -> Result<File> {
     let archive = data_dir.join("crawl.warc.gz");
-    if !archive.exists() { return Ok(None); }
+    // Always lock the stable sidecar, even before the archive exists. The
+    // first append creates the archive while holding this same sidecar lock.
     let mut lock_name = archive.as_os_str().to_os_string();
     lock_name.push(".lock");
     let lock_path = PathBuf::from(lock_name);
@@ -72,7 +73,7 @@ fn lock_warc_shared(data_dir: &Path) -> Result<Option<File>> {
         .with_context(|| format!("open WARC lock {}", lock_path.display()))?;
     use fs2::FileExt;
     file.lock_shared().context("acquire shared WARC snapshot lock")?;
-    Ok(Some(file))
+    Ok(file)
 }
 
 fn sqlite_consistent_copy(source: &Path, destination: &Path) -> Result<()> {
