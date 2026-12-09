@@ -2115,6 +2115,95 @@ fn seed_frontier_from_file(frontier: &mut frontier::Frontier, input: &Path) -> R
     Ok(accepted)
 }
 
+/// Read the host column from a Common Crawl-style hosts.csv manifest.
+/// This imports crawl seeds only; it does not trust external WARC offsets or fetch URLs.
+fn seed_frontier_from_common_crawl_hosts(
+    frontier: &mut frontier::Frontier,
+    input: &Path,
+) -> Result<usize> {
+    const MAX_LINES: usize = 10_000;
+    const PER_HOST_SEED_LIMIT: u32 = 1_000;
+    let file = File::open(input)
+        .with_context(|| format!("open Common Crawl host manifest {}", input.display()))?;
+    let mut reader = BufReader::new(file);
+    let mut buffer = Vec::with_capacity(512);
+    let mut accepted = 0usize;
+    let mut line_number = 0usize;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
+
+    while let Some(within_limit) = read_bounded_line(&mut reader, &mut buffer, 4 * 1024)? {
+        line_number += 1;
+        if line_number > MAX_LINES {
+            warn!(max_lines = MAX_LINES, "Common Crawl host manifest line limit reached");
+            break;
+        }
+        if !within_limit {
+            warn!(line = line_number, "oversized Common Crawl manifest row ignored");
+            continue;
+        }
+        let Ok(line) = std::str::from_utf8(&buffer) else {
+            warn!(line = line_number, "non-UTF-8 Common Crawl manifest row ignored");
+            continue;
+        };
+        let line = line.trim();
+        if line.is_empty() { continue; }
+
+        // Read only the first CSV cell, supporting quoted cells and doubled quotes.
+        let first = if let Some(rest) = line.strip_prefix('"') {
+            let mut value = String::new();
+            let mut chars = rest.chars().peekable();
+            let mut closed = false;
+            while let Some(ch) = chars.next() {
+                if ch == '"' {
+                    if chars.peek() == Some(&'"') {
+                        chars.next();
+                        value.push('"');
+                    } else {
+                        closed = true;
+                        break;
+                    }
+                } else {
+                    value.push(ch);
+                }
+            }
+            if !closed || chars.next().is_some_and(|ch| ch != ',') {
+                warn!(line = line_number, "malformed quoted CSV host cell ignored");
+                continue;
+            }
+            value
+        } else {
+            line.split(',').next().unwrap_or("").trim().to_owned()
+        };
+        let candidate = first.trim();
+        if candidate.eq_ignore_ascii_case("host")
+            || candidate.eq_ignore_ascii_case("url")
+            || candidate.eq_ignore_ascii_case("domain")
+        {
+            continue;
+        }
+        if candidate.is_empty() { continue; }
+
+        let seed = if candidate.starts_with("https://") || candidate.starts_with("http://") {
+            candidate.to_owned()
+        } else {
+            format!("https://{candidate}/")
+        };
+        let (url, host) = match normalize_url(&seed) {
+            Ok(value) => value,
+            Err(error) => {
+                warn!(line = line_number, %error, "unsafe Common Crawl host seed ignored");
+                continue;
+            }
+        };
+        if frontier.enqueue(&url, &host, 0, now, PER_HOST_SEED_LIMIT)? {
+            accepted += 1;
+        }
+    }
+    Ok(accepted)
+}
+
 async fn run_crawl_daemon(seed: &str, data_dir: &Path) -> Result<()> {
     let (index, fields) = open_or_create_index(data_dir)?;
     let mut frontier = frontier::Frontier::open(&data_dir.join("frontier.sqlite"))?;
@@ -2217,7 +2306,7 @@ fn validate_bind(bind: SocketAddr) -> Result<()> {
     Ok(())
 }
 fn print_usage() {
-    eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  ingest-warc <file.warc.gz> [data-dir]\n  rebuild-index [data-dir] [archive.warc.gz]\n  rank-hosts [data-dir]\n  seed-file <file.txt> [data-dir]\n  peer-advertise <https-base-url> [data-dir] [operator-label] [ttl-seconds]\n  peer-sync <https-directory-url> [data-dir]\n  peer-import <advertisement.json> [data-dir]\n  peer-list [data-dir]\n  peer-approve <node-id> [data-dir]\n  peer-revoke <node-id> [data-dir]\n  crawl-once <url> [data-dir]\n  crawl-run <seed-url> <max-pages:1-1000> [data-dir]\n  crawl-daemon <seed-url> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
+    eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  ingest-warc <file.warc.gz> [data-dir]\n  rebuild-index [data-dir] [archive.warc.gz]\n  rank-hosts [data-dir]\n  seed-file <file.txt> [data-dir]\n  common-crawl-hosts <hosts.csv> [data-dir]\n  peer-advertise <https-base-url> [data-dir] [operator-label] [ttl-seconds]\n  peer-sync <https-directory-url> [data-dir]\n  peer-import <advertisement.json> [data-dir]\n  peer-list [data-dir]\n  peer-approve <node-id> [data-dir]\n  peer-revoke <node-id> [data-dir]\n  crawl-once <url> [data-dir]\n  crawl-run <seed-url> <max-pages:1-1000> [data-dir]\n  crawl-daemon <seed-url> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
 }
 
 #[tokio::main]
@@ -2353,6 +2442,13 @@ async fn main() -> Result<()> {
             let mut frontier = frontier::Frontier::open(&data_dir.join("frontier.sqlite"))?;
             let accepted = seed_frontier_from_file(&mut frontier, Path::new(input))?;
             info!(accepted, "safe public URL seeds queued");
+        }
+        "common-crawl-hosts" => {
+            let input = args.get(1).ok_or_else(|| anyhow!("missing Common Crawl hosts.csv path"))?;
+            let data_dir = PathBuf::from(args.get(2).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
+            let mut frontier = frontier::Frontier::open(&data_dir.join("frontier.sqlite"))?;
+            let accepted = seed_frontier_from_common_crawl_hosts(&mut frontier, Path::new(input))?;
+            info!(accepted, "Common Crawl host seeds imported; WARC records are not downloaded by this command");
         }
         "crawl-once" => {
             let seed = args.get(1).ok_or_else(|| anyhow!("missing seed URL"))?;
