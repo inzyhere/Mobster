@@ -479,7 +479,7 @@ pub async fn upload(data_dir: &Path) -> Result<()> {
         // while the immutable staged copy is uploaded.
         drop(_archive_lock);
 
-        if !staged_paths.iter().any(|(name, _)| name == "node-ed25519.key") {
+        if !staged_paths.iter().any(|(name, _)| *name == "node-ed25519.key") {
             bail!("snapshot cannot be created without the node identity");
         }
 
