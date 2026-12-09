@@ -74,9 +74,14 @@ struct Fields {
     fetched_at: Field,
 }
 
-struct AppState {
+struct IndexSnapshot {
     index: Index,
     reader: IndexReader,
+    generation: String,
+}
+
+struct AppState {
+    index_state: std::sync::RwLock<IndexSnapshot>,
     fields: Fields,
     data_dir: PathBuf,
     query_slots: Arc<Semaphore>,
@@ -273,6 +278,23 @@ fn lock_warc_archive_shared(archive_path: &Path) -> Result<File> {
 /// Serialize operations that replay WARC into the active index or replace it.
 /// The lock is a stable sidecar, not a lock on the index directory that rebuild
 /// renames. Callers open the active index only after acquiring this lock.
+fn lock_index_maintenance_shared(data_dir: &Path) -> Result<File> {
+    use fs2::FileExt;
+
+    fs::create_dir_all(data_dir)
+        .with_context(|| format!("create index data directory {}", data_dir.display()))?;
+    let path = data_dir.join("index.maintenance.lock");
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .open(&path)
+        .with_context(|| format!("open index maintenance lock {}", path.display()))?;
+    file.lock_shared()
+        .with_context(|| format!("acquire shared index maintenance lock {}", path.display()))?;
+    Ok(file)
+}
+
 fn lock_index_maintenance(data_dir: &Path) -> Result<File> {
     use fs2::FileExt;
 
@@ -386,6 +408,49 @@ fn open_or_create_index(data_dir: &Path) -> Result<(Index, Fields)> {
 fn open_or_create_index_under_maintenance_lock(data_dir: &Path) -> Result<(Index, Fields)> {
     recover_rebuild_activation(data_dir)?;
     open_or_create_index_at(&data_dir.join("index"))
+}
+
+fn read_index_generation(data_dir: &Path) -> Result<String> {
+    let path = index_generation_path(&data_dir.join("index"));
+    let generation = fs::read_to_string(&path)
+        .with_context(|| format!("read active index generation {}", path.display()))?;
+    let generation = generation.trim();
+    if generation.is_empty() {
+        return Err(anyhow!("active index generation marker is empty"));
+    }
+    Ok(generation.to_owned())
+}
+
+/// Reopen the active Tantivy index when a rebuild has activated a new
+/// generation. The shared maintenance lock prevents observing the directory
+/// rename sequence halfway through; it is released after the replacement
+/// reader is fully constructed.
+fn refresh_index_snapshot(state: &AppState) -> Result<()> {
+    let _maintenance_lock = lock_index_maintenance_shared(&state.data_dir)?;
+    let generation = read_index_generation(&state.data_dir)?;
+    {
+        let snapshot = state.index_state.read()
+            .map_err(|_| anyhow!("search index state lock is poisoned"))?;
+        if snapshot.generation == generation {
+            return Ok(());
+        }
+    }
+
+    let index_dir = state.data_dir.join("index");
+    let (schema, _) = schema_and_fields();
+    let index = Index::open_in_dir(&index_dir).context("open newly activated Tantivy index")?;
+    if index.schema() != schema {
+        return Err(anyhow!("newly activated Tantivy index schema does not match this search-node version"));
+    }
+    let reader = index.reader().context("open reader for newly activated Tantivy index")?;
+    let _ = reader.searcher().num_docs();
+
+    let mut snapshot = state.index_state.write()
+        .map_err(|_| anyhow!("search index state lock is poisoned"))?;
+    if snapshot.generation != generation {
+        *snapshot = IndexSnapshot { index, reader, generation };
+    }
+    Ok(())
 }
 
 /// Build separately from the durable WARC archive. The active index is not
@@ -1884,7 +1949,11 @@ async fn health() -> impl IntoResponse {
 
 async fn status(State(state): State<Arc<AppState>>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let data_dir = state.data_dir.clone();
-    let index_documents = state.reader.searcher().num_docs();
+    refresh_index_snapshot(&state)
+        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, format!("index refresh failed: {error}")))?;
+    let snapshot = state.index_state.read()
+        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "search index state lock is poisoned".into()))?;
+    let index_documents = snapshot.reader.searcher().num_docs();
     let details = tokio::task::spawn_blocking(move || -> Result<serde_json::Value> {
         let frontier_path = data_dir.join("frontier.sqlite");
         let (queued, leased, done, failed) = if frontier_path.exists() {
@@ -2049,9 +2118,13 @@ fn search_sync(
     kind: Option<String>,
     _permit: OwnedSemaphorePermit,
 ) -> Result<SearchResponse, (StatusCode, String)> {
-    let searcher = state.reader.searcher();
+    refresh_index_snapshot(&state)
+        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, format!("index refresh failed: {error}")))?;
+    let snapshot = state.index_state.read()
+        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "search index state lock is poisoned".into()))?;
+    let searcher = snapshot.reader.searcher();
     let mut parser = QueryParser::for_index(
-        &state.index,
+        &snapshot.index,
         vec![state.fields.title, state.fields.body],
     );
     parser.set_field_boost(state.fields.title, 2.0);
@@ -2874,8 +2947,10 @@ async fn main() -> Result<()> {
             let identity = identity::NodeIdentity::load_or_create(&data_dir)?;
             info!(node_id = %identity.node_id(), public_key = %identity.public_key_hex(), "search node identity ready");
             let reader = index.reader().context("open index reader")?;
+            let generation = read_index_generation(&data_dir)?;
             let state = Arc::new(AppState {
-                index, reader, fields, data_dir: data_dir.clone(),
+                index_state: std::sync::RwLock::new(IndexSnapshot { index, reader, generation }),
+                fields, data_dir: data_dir.clone(),
                 query_slots: Arc::new(Semaphore::new(4)),
                 node_identity: Arc::new(identity),
                 peer_challenge_slots: Arc::new(Semaphore::new(8)),
@@ -2911,10 +2986,10 @@ mod tests {
     fn test_app_state(data_dir: &Path) -> Arc<AppState> {
         let (index, fields) = open_or_create_index(data_dir).unwrap();
         let reader = index.reader().unwrap();
+        let generation = read_index_generation(data_dir).unwrap();
         let identity = identity::NodeIdentity::load_or_create(data_dir).unwrap();
         Arc::new(AppState {
-            index,
-            reader,
+            index_state: std::sync::RwLock::new(IndexSnapshot { index, reader, generation }),
             fields,
             data_dir: data_dir.to_path_buf(),
             query_slots: Arc::new(Semaphore::new(4)),
