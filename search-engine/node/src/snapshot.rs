@@ -169,22 +169,17 @@ pub async fn upload(data_dir: &Path) -> Result<()> {
 
 /// Restore the latest snapshot for the node identity currently stored locally.
 /// Restore is refused into a non-empty data directory to avoid mixing generations.
-pub async fn restore_latest(data_dir: &Path) -> Result<()> {
+pub async fn restore_latest(data_dir: &Path, node_id: &str) -> Result<()> {
     let storage = SnapshotStorage::from_env()?;
     fs::create_dir_all(data_dir)?;
+    if node_id.len() != 64 || !node_id.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()) {
+        bail!("node ID must be a lowercase 64-character SHA-256 fingerprint");
+    }
     let local_identity_path = data_dir.join("node-ed25519.key");
-    let expected_node_id = if local_identity_path.is_file() {
-        Some(NodeIdentity::load(&local_identity_path)?.node_id())
-    } else { None };
 
     let staging = data_dir.join(format!(".snapshot-restore-{}", Uuid::new_v4()));
     fs::create_dir(&staging)?;
     let result = async {
-        // Without a local identity the operator must provide the expected node
-        // ID explicitly; never guess which node's private identity to restore.
-        let node_id = expected_node_id.ok_or_else(|| anyhow!(
-            "automatic restore needs a local node identity; restore requires an explicit node ID"
-        ))?;
         let pointer_path = staging.join("latest.json");
         storage.download_file(&format!("nodes/{}/latest.json", node_id), &pointer_path).await?;
         let pointer_bytes = fs::read(&pointer_path)?;
