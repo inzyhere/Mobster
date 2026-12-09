@@ -174,9 +174,6 @@ async fn publish(
     Json(advertisement): Json<SignedAdvertisement>,
 ) -> Result<impl IntoResponse, (StatusCode, String)> {
     let now = now_unix();
-    if !allow_rate(&state, format!("publish:{}", advertisement.payload.node_id), now, PUBLISHES_PER_MINUTE).await {
-        return Err((StatusCode::TOO_MANY_REQUESTS, "publication rate limit exceeded".into()));
-    }
     let bytes = serde_json::to_vec(&advertisement)
         .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
     if bytes.len() > MAX_AD_BYTES {
@@ -184,6 +181,9 @@ async fn publish(
     }
     advertisement.verify(now)
         .map_err(|error| (StatusCode::UNPROCESSABLE_ENTITY, error.to_string()))?;
+    if !allow_rate(&state, format!("publish:{}", advertisement.payload.node_id), now, PUBLISHES_PER_MINUTE).await {
+        return Err((StatusCode::TOO_MANY_REQUESTS, "publication rate limit exceeded".into()));
+    }
     let payload = &advertisement.payload;
     let serialized = String::from_utf8(bytes)
         .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
@@ -261,11 +261,11 @@ async fn withdraw(
     Json(request): Json<WithdrawalRequest>,
 ) -> Result<impl IntoResponse, (StatusCode, String)> {
     let now = now_unix();
+    request.verify(&node_id, now)
+        .map_err(|error| (StatusCode::UNAUTHORIZED, error.to_string()))?;
     if !allow_rate(&state, format!("withdraw:{node_id}"), now, WITHDRAWALS_PER_MINUTE).await {
         return Err((StatusCode::TOO_MANY_REQUESTS, "withdrawal rate limit exceeded".into()));
     }
-    request.verify(&node_id, now)
-        .map_err(|error| (StatusCode::UNAUTHORIZED, error.to_string()))?;
     let connection = open_database(&state.database)
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     let owner_key: Option<String> = connection.query_row(
