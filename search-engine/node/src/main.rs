@@ -245,6 +245,27 @@ struct RebuildActivationJournal {
     backup_name: Option<String>,
 }
 
+
+/// Serialize operations that replay WARC into the active index or replace it.
+/// The lock is a stable sidecar, not a lock on the index directory that rebuild
+/// renames. Callers open the active index only after acquiring this lock.
+fn lock_index_maintenance(data_dir: &Path) -> Result<File> {
+    use fs2::FileExt;
+
+    fs::create_dir_all(data_dir)
+        .with_context(|| format!("create index data directory {}", data_dir.display()))?;
+    let path = data_dir.join("index.maintenance.lock");
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .open(&path)
+        .with_context(|| format!("open index maintenance lock {}", path.display()))?;
+    file.lock_exclusive()
+        .with_context(|| format!("acquire index maintenance lock {}", path.display()))?;
+    Ok(file)
+}
+
 fn rebuild_activation_journal_path(data_dir: &Path) -> PathBuf {
     data_dir.join("index.rebuild-activation.json")
 }
@@ -341,6 +362,8 @@ fn open_or_create_index(data_dir: &Path) -> Result<(Index, Fields)> {
 /// Build separately from the durable WARC archive. The active index is not
 /// touched until replay succeeds. The previous index is retained as a backup.
 fn rebuild_index_from_warc(data_dir: &Path, archive_path: &Path) -> Result<(usize, Option<PathBuf>)> {
+    let _maintenance_lock = lock_index_maintenance(data_dir)?;
+    recover_rebuild_activation(data_dir)?;
     if !archive_path.is_file() {
         return Err(anyhow!("WARC archive does not exist: {}", archive_path.display()));
     }
@@ -396,6 +419,8 @@ fn rebuild_index_from_warc(data_dir: &Path, archive_path: &Path) -> Result<(usiz
     let journal_path = rebuild_activation_journal_path(data_dir);
     fs::remove_file(&journal_path).context("remove completed rebuild activation journal")?;
     sync_rebuild_directory(data_dir)?;
+    write_warc_checkpoint(data_dir, archive_path, fs::metadata(archive_path)?.len())
+        .context("persist WARC replay checkpoint for rebuilt active index")?;
     Ok((count, backup))
 }
 
@@ -1562,11 +1587,11 @@ fn read_warc_checkpoint(data_dir: &Path) -> Result<Option<WarcReplayCheckpoint>>
 }
 
 fn ingest_warc_incremental(
-    index: &Index,
-    fields: &Fields,
     archive_path: &Path,
     data_dir: &Path,
 ) -> Result<usize> {
+    let _maintenance_lock = lock_index_maintenance(data_dir)?;
+    let (index, fields) = open_or_create_index(data_dir)?;
     let archive_len = fs::metadata(archive_path)
         .with_context(|| format!("read WARC archive metadata {}", archive_path.display()))?
         .len();
@@ -1602,12 +1627,12 @@ fn ingest_warc_incremental(
 }
 
 fn ingest_warc_and_checkpoint(
-    index: &Index,
-    fields: &Fields,
     archive_path: &Path,
     data_dir: &Path,
 ) -> Result<usize> {
-    let count = ingest_warc(index, fields, archive_path)?;
+    let _maintenance_lock = lock_index_maintenance(data_dir)?;
+    let (index, fields) = open_or_create_index(data_dir)?;
+    let count = ingest_warc(&index, &fields, archive_path)?;
     let end_offset = fs::metadata(archive_path)?.len();
     write_warc_checkpoint(data_dir, archive_path, end_offset)?;
     Ok(count)
@@ -2445,7 +2470,6 @@ fn seed_frontier_from_common_crawl_hosts(
 }
 
 async fn run_crawl_daemon(seed: &str, data_dir: &Path) -> Result<()> {
-    let (index, fields) = open_or_create_index(data_dir)?;
     let mut frontier = frontier::Frontier::open(&data_dir.join("frontier.sqlite"))?;
     let (normalized_url, host) = normalize_url(seed)?;
     let archive_path = data_dir.join("crawl.warc.gz");
@@ -2522,7 +2546,7 @@ async fn run_crawl_daemon(seed: &str, data_dir: &Path) -> Result<()> {
         }
 
         if archived > 0 && archive_path.is_file() {
-            let indexed = ingest_warc_incremental(&index, &fields, &archive_path, data_dir)?;
+            let indexed = ingest_warc_incremental(&archive_path, data_dir)?;
             info!(processed, archived, indexed, "new WARC records indexed");
             continue;
         }
@@ -2585,8 +2609,7 @@ async fn main() -> Result<()> {
         "ingest-warc" => {
             let input = args.get(1).ok_or_else(|| anyhow!("missing input WARC path"))?;
             let data_dir = PathBuf::from(args.get(2).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
-            let (index, fields) = open_or_create_index(&data_dir)?;
-            let count = ingest_warc_and_checkpoint(&index, &fields, Path::new(input), &data_dir)?;
+            let count = ingest_warc_and_checkpoint(Path::new(input), &data_dir)?;
             info!(documents = count, "WARC replay committed");
         }
         "rebuild-index" => {
@@ -2594,7 +2617,6 @@ async fn main() -> Result<()> {
             let archive_path = args.get(2).map(PathBuf::from)
                 .unwrap_or_else(|| data_dir.join("crawl.warc.gz"));
             let (documents, backup) = rebuild_index_from_warc(&data_dir, &archive_path)?;
-            write_warc_checkpoint(&data_dir, &archive_path, fs::metadata(&archive_path)?.len())?;
             if let Some(path) = backup {
                 info!(documents, backup = %path.display(), "rebuilt index activated; previous index preserved");
             } else {
@@ -2695,16 +2717,13 @@ async fn main() -> Result<()> {
             let data_dir = PathBuf::from(args.get(2).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
             let max_records = args.get(3).map(String::as_str).unwrap_or("100")
                 .parse::<usize>().context("max-records must be an integer")?;
-            let (index, fields) = open_or_create_index(&data_dir)?;
             let report = common_crawl::import_records_csv(Path::new(input), &data_dir, max_records).await?;
             // Always reconcile the archive into Tantivy. A previous run may
             // have synced a WARC member and crashed before its SQLite import
             // checkpoint (or before indexing); an idempotent retry then reports
             // a duplicate rather than a new append, but that record still needs
             // to be replayed into the search index.
-            let indexed = ingest_warc_incremental(
-                &index, &fields, &data_dir.join("crawl.warc.gz"), &data_dir
-            )?;
+            let indexed = ingest_warc_incremental(&data_dir.join("crawl.warc.gz"), &data_dir)?;
             info!(imported=report.imported, indexed, skipped=report.skipped, failed=report.failed,
                 resumed_after_line=report.resumed_after_line, complete=report.complete,
                 "Common Crawl import batch finished");
@@ -2716,7 +2735,6 @@ async fn main() -> Result<()> {
         "crawl-once" => {
             let seed = args.get(1).ok_or_else(|| anyhow!("missing seed URL"))?;
             let data_dir = PathBuf::from(args.get(2).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
-            let (index, fields) = open_or_create_index(&data_dir)?;
             let frontier_path = data_dir.join("frontier.sqlite");
             let mut frontier = frontier::Frontier::open(&frontier_path)?;
             let (normalized_url, host) = normalize_url(seed)?;
@@ -2730,7 +2748,7 @@ async fn main() -> Result<()> {
             let archive_path = data_dir.join("crawl.warc.gz");
             match crawler::crawl_one(&mut frontier, &mut job, &archive_path).await? {
                 crawler::CrawlOutcome::Archived { url, status_code, body_bytes, redirects, discovered_links } => {
-                    let indexed = ingest_warc_and_checkpoint(&index, &fields, &archive_path, &data_dir)?;
+                    let indexed = ingest_warc_and_checkpoint(&archive_path, &data_dir)?;
                     info!(%url, status_code, body_bytes, redirects, discovered_links, indexed, "crawl response archived and replayed into search index");
                 }
                 crawler::CrawlOutcome::NotModified { url } => {
@@ -2752,7 +2770,6 @@ async fn main() -> Result<()> {
                 return Err(anyhow!("max-pages must be between 1 and 1000"));
             }
             let data_dir = PathBuf::from(args.get(3).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
-            let (index, fields) = open_or_create_index(&data_dir)?;
             let mut frontier = frontier::Frontier::open(&data_dir.join("frontier.sqlite"))?;
             let (normalized_url, host) = normalize_url(seed)?;
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
@@ -2797,7 +2814,7 @@ async fn main() -> Result<()> {
                 }
             }
             let indexed = if archive_path.exists() {
-                ingest_warc_and_checkpoint(&index, &fields, &archive_path, &data_dir)?
+                ingest_warc_and_checkpoint(&archive_path, &data_dir)?
             } else { 0 };
             info!(processed, archived, indexed, "bounded crawl run finished");
         }
@@ -3261,7 +3278,7 @@ mod tests {
             b"<title>First page</title><body>incrementalfirstmarker</body>",
         ).unwrap();
         let (index, fields) = open_or_create_index(&data_dir).unwrap();
-        assert_eq!(ingest_warc_incremental(&index, &fields, &archive_path, &data_dir).unwrap(), 1);
+        assert_eq!(ingest_warc_incremental(&archive_path, &data_dir).unwrap(), 1);
 
         archive::append_response(
             &archive_path, "https://example.org/second", "HTTP/1.1 200 OK",
@@ -3301,7 +3318,7 @@ mod tests {
 
         fs::remove_dir_all(data_dir.join("index")).unwrap();
         let (rebuilt_index, rebuilt_fields) = open_or_create_index(&data_dir).unwrap();
-        assert_eq!(ingest_warc_incremental(&rebuilt_index, &rebuilt_fields, &archive_path, &data_dir).unwrap(), 1);
+        assert_eq!(ingest_warc_incremental(&archive_path, &data_dir).unwrap(), 1);
 
         let reader = rebuilt_index.reader().unwrap();
         let searcher = reader.searcher();
