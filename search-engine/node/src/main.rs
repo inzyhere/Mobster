@@ -1893,7 +1893,7 @@ fn suppress_near_duplicate_hits(hits: Vec<(f32, SearchHit)>) -> Vec<(f32, Search
             }
         );
         if duplicate { continue; }
-        if hit.content_type == "web" && (hit.content_simhash.is_some() || enough_preview) {
+        if hit.content_type == "web" && (hit.content_fingerprint.is_some() || hit.content_simhash.is_some() || enough_preview) {
             kept_previews.push((title_key, preview_shingles, hit.content_simhash, hit.content_fingerprint.clone()));
         }
         kept.push((score, hit));
