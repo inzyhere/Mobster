@@ -108,7 +108,6 @@ pub async fn import_records_csv(manifest:&Path,data_dir:&Path,max_records:usize)
     loop{
       line.clear(); let bytes=reader.read_line(&mut line)?; if bytes==0{break;} n+=1;
       if n<=checkpoint{continue;}
-      let mut advance=true;
       if line.len()>MAX_ROW_BYTES { skipped+=1; }
       else {
         let raw=line.trim_end_matches(['\r','\n']).trim();
@@ -118,7 +117,7 @@ pub async fn import_records_csv(manifest:&Path,data_dir:&Path,max_records:usize)
             Err(e)=>{skipped+=1;tracing::warn!(line=n,error=%e,"skipping invalid Common Crawl row");}
             Ok(record)=>{
               let compressed=match crate::fetch::fetch_common_crawl_warc_range(&record.filename,record.offset,record.length).await{
-                Ok(v)=>v,Err(e)=>{failed+=1;advance=false;tracing::warn!(line=n,error=%e,"Common Crawl fetch failed; row remains pending");break;}
+                Ok(v)=>v,Err(e)=>{failed+=1;tracing::warn!(line=n,error=%e,"Common Crawl fetch failed; row remains pending");break;}
               };
               let import_key=format!("{hash}:{n}");
               match crate::archive::append_common_crawl_warc_gzip_member_idempotent(
@@ -132,10 +131,8 @@ pub async fn import_records_csv(manifest:&Path,data_dir:&Path,max_records:usize)
           }
         }
       }
-      if advance {
-        db.execute("INSERT INTO import_checkpoint(manifest_sha256,last_line,completed) VALUES(?1,?2,0)
-          ON CONFLICT(manifest_sha256) DO UPDATE SET last_line=excluded.last_line",params![hash,n])?;
-      }
+      db.execute("INSERT INTO import_checkpoint(manifest_sha256,last_line,completed) VALUES(?1,?2,0)
+        ON CONFLICT(manifest_sha256) DO UPDATE SET last_line=excluded.last_line",params![hash,n])?;
       processed+=1;
       if processed>=max_records{break;}
     }
