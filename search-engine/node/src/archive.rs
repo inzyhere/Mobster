@@ -499,6 +499,55 @@ mod tests {
     use std::io::Read;
 
     #[test]
+    fn imports_valid_common_crawl_warc_gzip_member_into_native_archive() {
+        let temp = tempfile::tempdir().unwrap();
+        let archive = temp.path().join("mobster.warc.gz");
+        let http = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<title>Imported</title>";
+        let warc = format!(
+            "WARC/1.0\r\nWARC-Type: response\r\nWARC-Target-URI: https://example.org/imported\r\nContent-Length: {}\r\n\r\n",
+            http.len()
+        );
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(warc.as_bytes()).unwrap();
+        encoder.write_all(http).unwrap();
+        encoder.write_all(b"\r\n\r\n").unwrap();
+        let compressed = encoder.finish().unwrap();
+
+        append_common_crawl_warc_gzip_member(&archive, &compressed).unwrap();
+        let mut imported = Vec::new();
+        assert_eq!(for_each_response(&archive, |record| {
+            imported.push(record);
+            Ok(())
+        }).unwrap(), 1);
+        assert_eq!(imported[0].target_url, "https://example.org/imported");
+        assert_eq!(imported[0].body, b"<title>Imported</title>");
+    }
+
+    #[test]
+    fn rejects_non_response_and_unsafe_common_crawl_warc_records() {
+        let temp = tempfile::tempdir().unwrap();
+        for (record_type, target) in [
+            ("request", "https://example.org/"),
+            ("response", "http://127.0.0.1/private"),
+        ] {
+            let http = b"HTTP/1.1 200 OK\r\n\r\nbody";
+            let warc = format!(
+                "WARC/1.0\r\nWARC-Type: {record_type}\r\nWARC-Target-URI: {target}\r\nContent-Length: {}\r\n\r\n",
+                http.len()
+            );
+            let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+            encoder.write_all(warc.as_bytes()).unwrap();
+            encoder.write_all(http).unwrap();
+            encoder.write_all(b"\r\n\r\n").unwrap();
+            let compressed = encoder.finish().unwrap();
+            assert!(append_common_crawl_warc_gzip_member(
+                &temp.path().join("reject.warc.gz"),
+                &compressed,
+            ).is_err());
+        }
+    }
+
+    #[test]
     fn appends_independent_warc_gzip_members() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("crawl.warc.gz");
