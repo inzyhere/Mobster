@@ -13,8 +13,16 @@ const MAX_TITLE_CHARS: usize = 512;
 const MAX_URL_CHARS: usize = 2048;
 const MAX_DOMAIN_CHARS: usize = 253;
 const MAX_SNIPPET_CHARS: usize = 1000;
+const MAX_ALTERNATE_SOURCES: usize = 10;
 const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 pub fn max_message_bytes() -> usize { MAX_MESSAGE_BYTES }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AlternateSource {
+    pub title: String,
+    pub url: String,
+    pub domain: String,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SearchHit {
@@ -22,6 +30,8 @@ pub struct SearchHit {
     pub url: String,
     pub domain: String,
     pub snippet: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alternate_sources: Vec<AlternateSource>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -177,6 +187,18 @@ fn validate_hits(hits: &[SearchHit]) -> Result<()> {
         if !matches!(url::Url::parse(&hit.url), Ok(ref url) if matches!(url.scheme(), "http" | "https") && url.host_str().is_some() && url.username().is_empty() && url.password().is_none()) {
             bail!("peer search result contains an invalid public URL");
         }
+        if hit.alternate_sources.len() > MAX_ALTERNATE_SOURCES {
+            bail!("peer search result contains more than {MAX_ALTERNATE_SOURCES} alternate sources");
+        }
+        for source in &hit.alternate_sources {
+            if source.title.chars().count() > MAX_TITLE_CHARS
+                || source.url.chars().count() > MAX_URL_CHARS
+                || source.domain.chars().count() > MAX_DOMAIN_CHARS
+                || !matches!(url::Url::parse(&source.url), Ok(ref url) if matches!(url.scheme(), "http" | "https") && url.host_str().is_some() && url.username().is_empty() && url.password().is_none())
+            {
+                bail!("peer search alternate source is invalid or exceeds its size limit");
+            }
+        }
     }
     Ok(())
 }
@@ -240,7 +262,7 @@ mod tests {
         let responder = identity();
         let request = SignedSearchRequest::create(&requester, &responder.node_id(), "mobster search", 10, 10_000).unwrap();
         request.verify(&responder.node_id(), 10_001).unwrap();
-        let hit = SearchHit { title: "Mobster".into(), url: "https://example.org/mobster".into(), domain: "example.org".into(), snippet: "search result".into() };
+        let hit = SearchHit { title: "Mobster".into(), url: "https://example.org/mobster".into(), domain: "example.org".into(), snippet: "search result".into(), alternate_sources: vec![AlternateSource { title: "Mirror".into(), url: "https://mirror.example/mobster".into(), domain: "mirror.example".into() }] };
         let response = SignedSearchResponse::create(&responder, &request, vec![hit], 10_001).unwrap();
         response.verify(&request, &responder.node_id(), &responder.public_key_hex(), 10_002).unwrap();
     }
@@ -270,7 +292,7 @@ mod tests {
         assert!(SignedSearchRequest::create(&requester, &responder.node_id(), "query", 21, 10_000).is_err());
         let request = SignedSearchRequest::create(&requester, &responder.node_id(), "query", 5, 10_000).unwrap();
         assert!(request.verify(&responder.node_id(), 10_121).is_err());
-        let too_many = vec![SearchHit { title: "t".into(), url: "https://example.org".into(), domain: "example.org".into(), snippet: "s".into() }; 21];
+        let too_many = vec![SearchHit { title: "t".into(), url: "https://example.org".into(), domain: "example.org".into(), snippet: "s".into(), alternate_sources: Vec::new() }; 21];
         assert!(SignedSearchResponse::create(&responder, &request, too_many, 10_001).is_err());
     }
 }
