@@ -3044,9 +3044,52 @@ async fn main() -> Result<()> {
                     info!("automatic peer directory sync enabled (15-minute interval)");
                 }
             }
+            // On ephemeral hosts, restore the explicitly configured node snapshot
+            // before opening the index or any SQLite state. Never guess an identity.
+            let identity_path = data_dir.join("node-ed25519.key");
+            if let Ok(configured_node_id) = env::var("MOBSTER_SNAPSHOT_RESTORE_NODE_ID") {
+                let configured_node_id = configured_node_id.trim();
+                if !configured_node_id.is_empty() {
+                    if identity_path.is_file() {
+                        let existing = identity::NodeIdentity::load(&identity_path)?;
+                        if existing.node_id() != configured_node_id {
+                            return Err(anyhow!("MOBSTER_SNAPSHOT_RESTORE_NODE_ID does not match the local node identity"));
+                        }
+                    } else {
+                        info!(node_id = %configured_node_id, "local node identity missing; restoring configured durable snapshot");
+                        snapshot::restore_latest(&data_dir, configured_node_id).await
+                            .context("restore configured search-node snapshot before startup")?;
+                    }
+                }
+            }
             let (index, fields) = open_or_create_index(&data_dir)?;
             let identity = identity::NodeIdentity::load_or_create(&data_dir)?;
             info!(node_id = %identity.node_id(), public_key = %identity.public_key_hex(), "search node identity ready");
+
+            // Periodically publish immutable snapshots when private object storage
+            // is fully configured. The first interval tick is immediate.
+            if snapshot_storage::SnapshotStorage::from_env().is_ok() {
+                let snapshot_dir = data_dir.clone();
+                let interval_seconds = env::var("MOBSTER_SNAPSHOT_INTERVAL_SECS")
+                    .ok()
+                    .and_then(|value| value.parse::<u64>().ok())
+                    .unwrap_or(6 * 60 * 60)
+                    .clamp(5 * 60, 7 * 24 * 60 * 60);
+                tokio::spawn(async move {
+                    let mut interval = tokio::time::interval(std::time::Duration::from_secs(interval_seconds));
+                    loop {
+                        interval.tick().await;
+                        match snapshot::upload(&snapshot_dir).await {
+                            Ok(()) => info!("durable search-node snapshot uploaded"),
+                            Err(error) => warn!(%error, "durable search-node snapshot failed; will retry at next interval"),
+                        }
+                    }
+                });
+                info!(interval_seconds, "automatic durable search-node snapshots enabled");
+            } else {
+                info!("automatic snapshots disabled; configure MOBSTER_STORAGE_* or AWS_* storage variables");
+            }
+
             if let (Ok(directory_url), Ok(public_base_url)) = (
                 env::var("MOBSTER_DIRECTORY_URL"),
                 env::var("MOBSTER_PUBLIC_BASE_URL"),
