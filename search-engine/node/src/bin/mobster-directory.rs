@@ -84,7 +84,13 @@ fn open_database(path: &FsPath) -> Result<Connection> {
            updated_at INTEGER NOT NULL
          );
          CREATE INDEX IF NOT EXISTS directory_expiry_idx
-           ON directory_peers(expires_at, node_id);"
+           ON directory_peers(expires_at, node_id);
+         CREATE TABLE IF NOT EXISTS directory_withdrawal_nonces (
+           node_id TEXT NOT NULL,
+           nonce TEXT NOT NULL,
+           expires_at INTEGER NOT NULL,
+           PRIMARY KEY(node_id, nonce)
+         );"
     ).context("initialize directory database")?;
     Ok(connection)
 }
@@ -266,9 +272,11 @@ async fn withdraw(
     if !allow_rate(&state, format!("withdraw:{node_id}"), now, WITHDRAWALS_PER_MINUTE).await {
         return Err((StatusCode::TOO_MANY_REQUESTS, "withdrawal rate limit exceeded".into()));
     }
-    let connection = open_database(&state.database)
+    let mut connection = open_database(&state.database)
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
-    let owner_key: Option<String> = connection.query_row(
+    let transaction = connection.transaction()
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    let owner_key: Option<String> = transaction.query_row(
         "SELECT public_key FROM directory_peers WHERE node_id=?1",
         params![node_id],
         |row| row.get(0)
@@ -276,11 +284,18 @@ async fn withdraw(
     if owner_key.as_deref() != Some(request.public_key.as_str()) {
         return Err((StatusCode::FORBIDDEN, "withdrawal key does not own this listing".into()));
     }
-    let removed = connection.execute("DELETE FROM directory_peers WHERE node_id=?1", params![node_id])
+    transaction.execute("DELETE FROM directory_withdrawal_nonces WHERE expires_at <= ?1", params![now])
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    transaction.execute(
+        "INSERT INTO directory_withdrawal_nonces(node_id, nonce, expires_at) VALUES(?1, ?2, ?3)",
+        params![node_id, request.nonce, now.saturating_add(120)]
+    ).map_err(|_| (StatusCode::CONFLICT, "withdrawal request nonce was already used".into()))?;
+    let removed = transaction.execute("DELETE FROM directory_peers WHERE node_id=?1", params![node_id])
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     if removed != 1 {
         return Err((StatusCode::NOT_FOUND, "listing not found".into()));
     }
+    transaction.commit().map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     Ok((StatusCode::OK, "listing withdrawn"))
 }
 
