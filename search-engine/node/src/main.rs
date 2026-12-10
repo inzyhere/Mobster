@@ -125,6 +125,18 @@ pub fn unique_content_type(headers: &[(String, String)]) -> Option<String> {
     Some(value.to_owned())
 }
 
+/// Archived bodies are decoded as-is, so every Content-Encoding token must
+/// explicitly be identity. Missing encoding means identity per HTTP semantics.
+pub fn content_encoding_is_identity(headers: &[(String, String)]) -> bool {
+    headers.iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case("content-encoding"))
+        .all(|(_, value)| {
+            let value = value.trim();
+            !value.is_empty()
+                && value.split(',').all(|coding| coding.trim().eq_ignore_ascii_case("identity"))
+        })
+}
+
 const MAX_QUERY_CHARS: usize = 512;
 const MAX_URL_BYTES: usize = 2_048;
 const MAX_TITLE_BYTES: usize = 512;
@@ -1603,11 +1615,7 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
             return Ok(());
         }
 
-        let content_encoding = response.headers.iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case("content-encoding"))
-            .map(|(_, value)| value.trim().to_ascii_lowercase())
-            .unwrap_or_else(|| "identity".into());
-        if content_encoding != "identity" || header_has_noindex(&response.headers) {
+        if !content_encoding_is_identity(&response.headers) || header_has_noindex(&response.headers) {
             return Ok(());
         }
 
@@ -3280,6 +3288,19 @@ mod tests {
         assert!(is_html_content_type("application/xhtml+xml; charset=UTF-8"));
         assert!(!is_html_content_type("application/xml"));
         assert!(!is_html_content_type("text/plain"));
+    }
+
+    #[test]
+    fn content_encoding_requires_all_codings_to_be_identity() {
+        assert!(content_encoding_is_identity(&[]));
+        assert!(content_encoding_is_identity(&[(String::from("Content-Encoding"), String::from("identity"))]));
+        assert!(content_encoding_is_identity(&[(String::from("content-encoding"), String::from(" identity, IDENTITY "))]));
+        assert!(!content_encoding_is_identity(&[(String::from("Content-Encoding"), String::from("gzip"))]));
+        assert!(!content_encoding_is_identity(&[
+            (String::from("Content-Encoding"), String::from("identity")),
+            (String::from("content-encoding"), String::from("gzip")),
+        ]));
+        assert!(!content_encoding_is_identity(&[(String::from("Content-Encoding"), String::from("identity,"))]));
     }
 
     #[test]
