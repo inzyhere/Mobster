@@ -113,6 +113,18 @@ fn is_plain_text_content_type(value: &str) -> bool {
     value.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("text/plain")
 }
 
+/// Content-Type is a singleton field. Reject missing or duplicate instances
+/// rather than silently trusting whichever value happens to appear first.
+pub fn unique_content_type(headers: &[(String, String)]) -> Option<String> {
+    let mut values = headers.iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case("content-type"));
+    let value = values.next()?.1.trim();
+    if values.next().is_some() || value.is_empty() {
+        return None;
+    }
+    Some(value.to_owned())
+}
+
 const MAX_QUERY_CHARS: usize = 512;
 const MAX_URL_BYTES: usize = 2_048;
 const MAX_TITLE_BYTES: usize = 512;
@@ -1582,10 +1594,10 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
             return Ok(());
         }
 
-        let content_type = response.headers.iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
-            .map(|(_, value)| value.to_ascii_lowercase())
-            .unwrap_or_default();
+        let Some(content_type) = unique_content_type(&response.headers) else {
+            return Ok(());
+        };
+        let content_type = content_type.to_ascii_lowercase();
         let is_xml = is_xml_content_type(&content_type);
         if !(is_html_content_type(&content_type) || is_plain_text_content_type(&content_type) || is_xml) {
             return Ok(());
@@ -3268,6 +3280,20 @@ mod tests {
         assert!(is_html_content_type("application/xhtml+xml; charset=UTF-8"));
         assert!(!is_html_content_type("application/xml"));
         assert!(!is_html_content_type("text/plain"));
+    }
+
+    #[test]
+    fn content_type_requires_exactly_one_nonempty_header() {
+        let single = vec![(String::from("Content-Type"), String::from("text/html"))];
+        assert_eq!(unique_content_type(&single).as_deref(), Some("text/html"));
+        assert_eq!(unique_content_type(&[]), None);
+        let duplicate = vec![
+            (String::from("Content-Type"), String::from("text/html")),
+            (String::from("content-type"), String::from("text/plain")),
+        ];
+        assert_eq!(unique_content_type(&duplicate), None);
+        let empty = vec![(String::from("Content-Type"), String::from("  "))];
+        assert_eq!(unique_content_type(&empty), None);
     }
 
     #[test]
