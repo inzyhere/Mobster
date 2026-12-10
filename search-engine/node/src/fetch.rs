@@ -358,6 +358,25 @@ pub async fn fetch_common_crawl_warc_range(
         .build()
         .context("build pinned Common Crawl HTTP client")?;
 
+    fetch_common_crawl_range_with_client(&client, url, offset, length).await
+}
+
+/// Execute and validate a single WARC range request. The production caller
+/// supplies a DNS-pinned client and an origin-validated Common Crawl URL;
+/// tests use a loopback client to exercise the real HTTP response path.
+async fn fetch_common_crawl_range_with_client(
+    client: &Client,
+    url: Url,
+    offset: u64,
+    length: u64,
+) -> Result<Vec<u8>> {
+    use reqwest::header::{ACCEPT_ENCODING, RANGE};
+
+    if length == 0 || length > COMMON_CRAWL_MAX_RANGE_BYTES {
+        bail!("Common Crawl WARC range length must be between 1 byte and {COMMON_CRAWL_MAX_RANGE_BYTES} bytes");
+    }
+    let end = offset.checked_add(length - 1)
+        .ok_or_else(|| anyhow!("Common Crawl WARC byte range overflows"))?;
     let response = client.get(url)
         .header(ACCEPT_ENCODING, "identity")
         .header(RANGE, format!("bytes={offset}-{end}"))
@@ -376,4 +395,70 @@ pub async fn fetch_common_crawl_warc_range(
         bail!("Common Crawl returned a truncated byte range");
     }
     Ok(body)
+}
+
+
+#[cfg(test)]
+mod common_crawl_http_tests {
+    use super::*;
+    use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::TcpListener};
+
+    async fn serve_once(response: &'static str) -> (Url, tokio::task::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = vec![0u8; 4096];
+            let count = stream.read(&mut request).await.unwrap();
+            let request = String::from_utf8_lossy(&request[..count]).to_string();
+            stream.write_all(response.as_bytes()).await.unwrap();
+            request
+        });
+        (Url::parse(&format!("http://{address}/fixture.warc.gz")).unwrap(), task)
+    }
+
+    fn test_client() -> Client {
+        Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(3))
+            .build()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn actual_http_client_sends_range_and_accepts_exact_206_body() {
+        let (url, server) = serve_once(
+            "HTTP/1.1 206 Partial Content\\r\\nContent-Range: bytes 10-14/100\\r\\nContent-Length: 5\\r\\nConnection: close\\r\\n\\r\\nabcde"
+        ).await;
+        let body = fetch_common_crawl_range_with_client(&test_client(), url, 10, 5).await.unwrap();
+        let request = server.await.unwrap().to_ascii_lowercase();
+        assert!(request.contains("range: bytes=10-14"));
+        assert!(request.contains("accept-encoding: identity"));
+        assert_eq!(body, b"abcde");
+    }
+
+    #[tokio::test]
+    async fn actual_http_client_rejects_200_and_mismatched_content_range() {
+        let (url, server) = serve_once(
+            "HTTP/1.1 200 OK\\r\\nContent-Length: 5\\r\\nConnection: close\\r\\n\\r\\nabcde"
+        ).await;
+        assert!(fetch_common_crawl_range_with_client(&test_client(), url, 10, 5).await.is_err());
+        server.await.unwrap();
+
+        let (url, server) = serve_once(
+            "HTTP/1.1 206 Partial Content\\r\\nContent-Range: bytes 11-15/100\\r\\nContent-Length: 5\\r\\nConnection: close\\r\\n\\r\\nabcde"
+        ).await;
+        assert!(fetch_common_crawl_range_with_client(&test_client(), url, 10, 5).await.is_err());
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn actual_http_client_rejects_truncated_range_body() {
+        let (url, server) = serve_once(
+            "HTTP/1.1 206 Partial Content\\r\\nContent-Range: bytes 10-14/100\\r\\nContent-Length: 5\\r\\nConnection: close\\r\\n\\r\\nab"
+        ).await;
+        assert!(fetch_common_crawl_range_with_client(&test_client(), url, 10, 5).await.is_err());
+        server.await.unwrap();
+    }
 }
