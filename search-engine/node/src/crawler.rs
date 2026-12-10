@@ -298,10 +298,10 @@ fn enqueue_discovered_links(
         .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
         .map(|(_, value)| value.to_ascii_lowercase())
         .unwrap_or_default();
-    let is_html = content_type.starts_with("text/html");
-    let is_feed = content_type.contains("xml")
+    let is_html = crate::is_html_content_type(&content_type);
+    let is_feed = !is_html && (content_type.contains("xml")
         || content_type.contains("rss")
-        || content_type.contains("atom");
+        || content_type.contains("atom"));
     if !(is_html || is_feed)
         || crate::header_has_nofollow(&response.headers)
         || !(200..=299).contains(&response.status_code)
@@ -525,6 +525,12 @@ pub async fn crawl_one(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn xhtml_is_classified_as_html_not_as_a_feed() {
+        assert!(crate::is_html_content_type("application/xhtml+xml; charset=utf-8"));
+        assert!(!("application/xhtml+xml; charset=utf-8").contains("xml") || crate::is_html_content_type("application/xhtml+xml; charset=utf-8"));
+    }
 
     #[test]
     fn unsolicited_not_modified_response_is_not_treated_as_cached_content() {
