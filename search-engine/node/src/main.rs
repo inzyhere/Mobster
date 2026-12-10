@@ -92,6 +92,11 @@ fn is_xml_content_type(value: &str) -> bool {
         || media_type.to_ascii_lowercase().ends_with("+xml")
 }
 
+/// True only for the text/plain media type, optionally followed by parameters.
+fn is_plain_text_content_type(value: &str) -> bool {
+    value.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("text/plain")
+}
+
 const MAX_QUERY_CHARS: usize = 512;
 const MAX_URL_BYTES: usize = 2_048;
 const MAX_TITLE_BYTES: usize = 512;
@@ -1566,7 +1571,7 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
             .map(|(_, value)| value.to_ascii_lowercase())
             .unwrap_or_default();
         let is_xml = is_xml_content_type(&content_type);
-        if !(is_html_content_type(&content_type) || content_type.starts_with("text/plain") || is_xml) {
+        if !(is_html_content_type(&content_type) || is_plain_text_content_type(&content_type) || is_xml) {
             return Ok(());
         }
 
@@ -3247,6 +3252,16 @@ mod tests {
         assert!(is_html_content_type("application/xhtml+xml; charset=UTF-8"));
         assert!(!is_html_content_type("application/xml"));
         assert!(!is_html_content_type("text/plain"));
+    }
+
+    #[test]
+    fn plain_text_content_type_requires_an_exact_media_type() {
+        assert!(is_plain_text_content_type("text/plain"));
+        assert!(is_plain_text_content_type("text/plain; charset=utf-8"));
+        assert!(is_plain_text_content_type(" TEXT/PLAIN ; charset=UTF-8"));
+        for value in ["text/plainx", "text/plain-extra", "application/text/plain", "text/html"] {
+            assert!(!is_plain_text_content_type(value), "{value}");
+        }
     }
 
     #[test]
