@@ -90,6 +90,12 @@ impl Frontier {
                  robots_status INTEGER,
                  robots_fetched_at INTEGER
              );
+             CREATE TABLE IF NOT EXISTS robots_cache (
+                 origin TEXT PRIMARY KEY NOT NULL,
+                 robots_body TEXT NOT NULL,
+                 robots_status INTEGER NOT NULL CHECK(robots_status BETWEEN 100 AND 599),
+                 robots_fetched_at INTEGER NOT NULL
+             );
              CREATE TABLE IF NOT EXISTS page_validators (
                  url TEXT PRIMARY KEY NOT NULL,
                  etag TEXT,
@@ -478,9 +484,9 @@ impl Frontier {
     /// Persist a bounded robots.txt response so restarts do not silently
     /// forget a site's crawl policy. Parsing and fail-closed decisions belong
     /// to the crawler worker.
-    pub fn cache_robots(&mut self, host: &str, status_code: u16, body: &str, fetched_at: i64) -> Result<()> {
-        if host.is_empty() || host.len() > MAX_HOST_BYTES
-            || host.bytes().any(|byte| byte.is_ascii_control() || byte.is_ascii_whitespace())
+    pub fn cache_robots(&mut self, origin: &str, status_code: u16, body: &str, fetched_at: i64) -> Result<()> {
+        if origin.is_empty() || origin.len() > 512
+            || origin.bytes().any(|byte| byte.is_ascii_control() || byte.is_ascii_whitespace())
             || !(100..=599).contains(&status_code)
             || body.len() > 512 * 1024
             || body.bytes().any(|byte| byte == 0)
@@ -488,28 +494,26 @@ impl Frontier {
             bail!("invalid or oversized robots.txt cache entry");
         }
         self.connection.execute(
-            "INSERT INTO origin_schedule(host, next_allowed_at, crawl_delay_ms, robots_body, robots_status, robots_fetched_at)
-             VALUES (?1, 0, 1000, ?2, ?3, ?4)
-             ON CONFLICT(host) DO UPDATE SET
+            "INSERT INTO robots_cache(origin, robots_body, robots_status, robots_fetched_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(origin) DO UPDATE SET
                  robots_body = excluded.robots_body,
                  robots_status = excluded.robots_status,
                  robots_fetched_at = excluded.robots_fetched_at",
-            params![host, body, i64::from(status_code), fetched_at],
+            params![origin, body, i64::from(status_code), fetched_at],
         )?;
         Ok(())
     }
 
-    /// Return a cached robots.txt body only while it is within the caller's
-    /// freshness window. A missing or stale entry must be fetched before crawl.
-    pub fn cached_robots(&self, host: &str, now: i64, max_age_seconds: i64) -> Result<Option<CachedRobots>> {
+    /// Return a cached robots.txt body for one exact scheme/host/port origin.
+    pub fn cached_robots(&self, origin: &str, now: i64, max_age_seconds: i64) -> Result<Option<CachedRobots>> {
         if max_age_seconds < 0 {
             bail!("robots cache age must not be negative");
         }
         let cached: Option<(String, u16, i64)> = self.connection.query_row(
-            "SELECT robots_body, COALESCE(robots_status, 200), robots_fetched_at
-             FROM origin_schedule
-             WHERE host = ?1 AND robots_body IS NOT NULL AND robots_fetched_at IS NOT NULL",
-            params![host],
+            "SELECT robots_body, robots_status, robots_fetched_at
+             FROM robots_cache WHERE origin = ?1",
+            params![origin],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         ).optional()?;
         Ok(cached.and_then(|(body, status_code, fetched_at)| {
@@ -905,6 +909,20 @@ mod tests {
         }
         let reopened = Frontier::open(&path).unwrap();
         assert_eq!(reopened.cached_robots("example.org", 150, 100).unwrap(), Some(CachedRobots { status_code: 200, body: "User-agent: *\\nDisallow: /private".into() }));
+    }
+
+    #[test]
+    fn robots_cache_isolated_by_exact_origin() {
+        let dir = tempdir().unwrap();
+        let mut frontier = Frontier::open(&dir.path().join("frontier.sqlite")).unwrap();
+        frontier.cache_robots("http://example.org", 200, "Disallow: /http", 100).unwrap();
+        frontier.cache_robots("https://example.org", 200, "Disallow: /https", 100).unwrap();
+        frontier.cache_robots("https://example.org:8443", 200, "Disallow: /custom", 100).unwrap();
+
+        assert_eq!(frontier.cached_robots("http://example.org", 110, 100).unwrap().unwrap().body, "Disallow: /http");
+        assert_eq!(frontier.cached_robots("https://example.org", 110, 100).unwrap().unwrap().body, "Disallow: /https");
+        assert_eq!(frontier.cached_robots("https://example.org:8443", 110, 100).unwrap().unwrap().body, "Disallow: /custom");
+        assert!(frontier.cached_robots("https://example.org:9443", 110, 100).unwrap().is_none());
     }
 
     #[test]
