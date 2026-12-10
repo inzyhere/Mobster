@@ -1862,7 +1862,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
             if not done:
                 continue
             for future in done:
-Remove playlist collection from video aggregation                label, domain, prefix, is_live_lane = futures[future]
+                label, domain, prefix, is_live_lane = futures[future]
                 try:
                     entries = future.result()
                     _record_provider_result(label, domain, True)
@@ -1930,7 +1930,7 @@ Remove playlist collection from video aggregation                label, domain, 
         # Do not block this request while slow providers finish in the background.
         for future in pending:
             future.cancel()
-Remove playlist pending cleanup    if pending:
+    if pending:
         # A timed-out provider is not evidence that another page exists.
         # Keep the timeout visible, but only a full result page or a rotating
         # generic discovery lane should advertise more results.

@@ -3,7 +3,12 @@ import types
 import unittest
 
 sys.path.insert(0, "app/src/main/python")
-sys.modules.setdefault("yt_dlp", types.SimpleNamespace(YoutubeDL=object))
+try:
+    import yt_dlp
+except ModuleNotFoundError as error:
+    if error.name != "yt_dlp":
+        raise
+    sys.modules["yt_dlp"] = types.SimpleNamespace(YoutubeDL=object)
 sys.modules.setdefault("requests", types.SimpleNamespace())
 
 import feed_bridge

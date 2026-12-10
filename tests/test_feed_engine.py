@@ -9,9 +9,14 @@ import zipfile
 
 sys.path.insert(0, "app/src/main/python")
 sys.path.insert(0, "tools")
-# feed_bridge only needs yt_dlp when a live search is executed; these unit tests
-# exercise its deterministic filtering and ranking helpers without network access.
-sys.modules.setdefault("yt_dlp", types.SimpleNamespace(YoutubeDL=object))
+# Keep offline tests runnable without yt-dlp while using its actual extractor
+# registry for the URL fixtures when it is installed.
+try:
+    import yt_dlp
+except ModuleNotFoundError as error:
+    if error.name != "yt_dlp":
+        raise
+    sys.modules["yt_dlp"] = types.SimpleNamespace(YoutubeDL=object)
 # The access-error classifier is pure; keep the lightweight CI unit suite
 # independent of the optional requests dependency used by live downloads.
 sys.modules.setdefault("requests", types.SimpleNamespace())
@@ -951,7 +956,7 @@ class ExtractorRegistryMatchingTests(unittest.TestCase):
             "https://www.reddit.com/r/videos/comments/abc/test/": ("Reddit", "Reddit"),
             "https://x.com/i/status/20": ("Twitter", "Twitter"),
             "https://rumble.com/v1abc-test.html": ("Rumble", "Rumble"),
-            "https://www.twitch.tv/videos/123": ("Twitch", "Twitch"),
+            "https://www.twitch.tv/videos/123": ("TwitchVod", "Twitch"),
         }
         from extractor_locator import locate_extractor
         for url, (expected_key, _label) in fixtures.items():
