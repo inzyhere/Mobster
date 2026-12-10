@@ -53,7 +53,7 @@ cargo run --release --manifest-path search-engine/node/Cargo.toml -- \
 
 # Start the existing frontier worker with a valid HTTPS anchor URL:
 cargo run --release --manifest-path search-engine/node/Cargo.toml -- \
-  crawl-daemon https://example.org/ ./mobster-search-data
+  crawl-daemon https://<one-host-from-the-generated-CSV>/ ./mobster-search-data
 ```
 
 The crawler's URL safety checks still validate every imported host before it enters the frontier. The seed import command does not download WARC files. For selected Common Crawl page records, use the separate resumable `common-crawl-import` command and its bounded records manifest.
