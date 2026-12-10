@@ -100,11 +100,10 @@ pub async fn fetch_public_conditional(
             bail!("response body exceeds {MAX_BODY_BYTES} bytes");
         }
     }
-    if let Some(encoding) = response.headers().get("content-encoding") {
-        let encoding = encoding.to_str()?.trim();
-        if !encoding.eq_ignore_ascii_case("identity") {
-            bail!("compressed HTTP response bodies are not accepted by the crawler yet");
-        }
+    if response.headers().get_all("content-encoding").iter().any(|encoding| {
+        encoding.to_str().map_or(true, |value| !value.trim().eq_ignore_ascii_case("identity"))
+    }) {
+        bail!("compressed or ambiguous HTTP response content encodings are not accepted by the crawler yet");
     }
 
     let version = match response.version() {
@@ -299,10 +298,10 @@ fn validate_common_crawl_range_headers(
     if status != reqwest::StatusCode::PARTIAL_CONTENT {
         bail!("Common Crawl range request returned HTTP {status}; expected 206 Partial Content");
     }
-    if headers.get("content-encoding")
-        .is_some_and(|value| value.to_str().map_or(true, |value| !value.eq_ignore_ascii_case("identity")))
-    {
-        bail!("encoded Common Crawl range responses are not accepted");
+    if headers.get_all("content-encoding").iter().any(|value| {
+        value.to_str().map_or(true, |value| !value.trim().eq_ignore_ascii_case("identity"))
+    }) {
+        bail!("encoded or ambiguous Common Crawl range responses are not accepted");
     }
     let end = offset.checked_add(length - 1)
         .ok_or_else(|| anyhow!("Common Crawl WARC byte range overflows"))?;
