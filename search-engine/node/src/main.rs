@@ -3227,6 +3227,44 @@ mod tests {
 
 
 
+    #[tokio::test]
+    async fn archived_web_page_is_indexed_and_returned_by_search() {
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path();
+        let archive_path = data_dir.join("crawl.warc.gz");
+
+        // Use the same archive writer as Common Crawl ingestion, but keep the
+        // fixture deterministic and offline: no network calls or live CDX data.
+        archive::append_response(
+            &archive_path,
+            "https://example.org/mobster-search-e2e",
+            "HTTP/1.1 200 OK",
+            &[
+                ("Content-Type".into(), "text/html; charset=utf-8".into()),
+            ],
+            b"<!doctype html><html><head><title>Mobster Search Pipeline Fixture</title></head><body><h1>quartz-orchid discovery marker</h1><p>A deterministic archived page used to verify WARC replay into Tantivy.</p></body></html>",
+        ).unwrap();
+
+        let indexed = ingest_warc_and_checkpoint(&archive_path, data_dir).unwrap();
+        assert_eq!(indexed, 1, "the archived HTML response should produce one indexed document");
+
+        let state = test_app_state(data_dir);
+        let permit = state.query_slots.clone().try_acquire_owned().unwrap();
+        let response = search_sync(
+            state,
+            "quartz-orchid".to_owned(),
+            0,
+            10,
+            Some("web".to_owned()),
+            permit,
+        ).unwrap();
+
+        assert_eq!(response.results.len(), 1);
+        assert_eq!(response.results[0].url, "https://example.org/mobster-search-e2e");
+        assert!(response.results[0].title.contains("Mobster Search Pipeline Fixture"));
+        assert!(response.results[0].snippet.contains("quartz-orchid"));
+    }
+
     #[test]
     fn persistent_identity_policy_refuses_silent_replacement() {
         let error = snapshot_restore_node_id(false, None, true)
