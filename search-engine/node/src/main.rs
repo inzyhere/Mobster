@@ -3335,6 +3335,7 @@ mod tests {
             "application/rss+xml",
             "application/atom+xml",
             "application/vnd.example.document+xml",
+            "application/xhtml+xml",
         ] {
             assert!(is_xml_content_type(value), "{value}");
         }
@@ -3343,7 +3344,6 @@ mod tests {
             "application/xml-dtd",
             "text/plain",
             "text/html",
-            "application/xhtml+xml",
             "rss+xml",
             "/rss+xml",
             "application/+xml",
