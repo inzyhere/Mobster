@@ -9,6 +9,7 @@ import android.net.Uri
 import java.net.HttpURLConnection
 import java.net.URL
 import android.webkit.CookieManager
+import org.json.JSONArray
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.animation.AnimatedVisibility
@@ -1677,7 +1678,7 @@ private fun FeedVideoCard(
                             recommendationSurface = if (video.isMusic) "music" else "home",
                             showPlayerMenu = false,
                             isFullscreen = isFullscreen,
-                            onToggleFullscreen = { revealPlayerOverlay(); onFullscreenChange(!isFullscreen) },
+                            onToggleFullscreen = { revealPlayerOverlay(); onFullscreenChange(!isFullscreen, currentPositionMs) },
                             onDoubleTapLike = { if (!video.isLive) setLiked(true) },
                             onDownload = downloadAction,
                             onPlaybackStarted = playbackStarted,
