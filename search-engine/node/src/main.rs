@@ -2223,7 +2223,7 @@ fn search_sync(
     // Collect a bounded candidate window so host diversity is applied before
     // pagination. Every page therefore uses the same deterministic ordering.
     const MAX_CANDIDATES: usize = (MAX_PAGE + 1) * MAX_PAGE_SIZE + 1;
-    let docs = searcher.search(final_query.as_ref(), &TopDocs::with_limit(MAX_CANDIDATES).order_by_score())
+    let docs = searcher.search(final_query.as_ref(), TopDocs::with_limit(MAX_CANDIDATES).order_by_score())
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     let candidate_pool_full = docs.len() == MAX_CANDIDATES;
 
@@ -3623,8 +3623,8 @@ mod tests {
         let reader = new_index.reader().unwrap();
         let searcher = reader.searcher();
         let parser = QueryParser::for_index(&new_index, vec![new_fields.title, new_fields.body]);
-        assert_eq!(searcher.search(&parser.parse_query("rebuiltindexmarker").unwrap(), &TopDocs::with_limit(10).order_by_score()).unwrap().len(), 1);
-        assert!(searcher.search(&parser.parse_query("oldindexmarker").unwrap(), &TopDocs::with_limit(10).order_by_score()).unwrap().is_empty());
+        assert_eq!(searcher.search(&parser.parse_query("rebuiltindexmarker").unwrap(), TopDocs::with_limit(10).order_by_score()).unwrap().len(), 1);
+        assert!(searcher.search(&parser.parse_query("oldindexmarker").unwrap(), TopDocs::with_limit(10).order_by_score()).unwrap().is_empty());
     }
 
     #[test]
@@ -3665,8 +3665,8 @@ mod tests {
         let reader = index.reader().unwrap();
         let searcher = reader.searcher();
         let parser = QueryParser::for_index(&index, vec![fields.title, fields.body]);
-        assert_eq!(searcher.search(&parser.parse_query("incrementalfirstmarker").unwrap(), &TopDocs::with_limit(10).order_by_score()).unwrap().len(), 1);
-        assert_eq!(searcher.search(&parser.parse_query("incrementalsecondmarker").unwrap(), &TopDocs::with_limit(10).order_by_score()).unwrap().len(), 1);
+        assert_eq!(searcher.search(&parser.parse_query("incrementalfirstmarker").unwrap(), TopDocs::with_limit(10).order_by_score()).unwrap().len(), 1);
+        assert_eq!(searcher.search(&parser.parse_query("incrementalsecondmarker").unwrap(), TopDocs::with_limit(10).order_by_score()).unwrap().len(), 1);
         assert_eq!(
             read_warc_checkpoint(&data_dir).unwrap().unwrap().offset,
             fs::metadata(&archive_path).unwrap().len()
@@ -3698,7 +3698,7 @@ mod tests {
         let searcher = reader.searcher();
         let parser = QueryParser::for_index(&rebuilt_index, vec![rebuilt_fields.title, rebuilt_fields.body]);
         assert_eq!(
-            searcher.search(&parser.parse_query("indexgenerationrecoverymarker").unwrap(), &TopDocs::with_limit(10).order_by_score()).unwrap().len(),
+            searcher.search(&parser.parse_query("indexgenerationrecoverymarker").unwrap(), TopDocs::with_limit(10).order_by_score()).unwrap().len(),
             1
         );
     }
@@ -3724,7 +3724,7 @@ mod tests {
         let searcher = reader.searcher();
         let parser = QueryParser::for_index(&index, vec![fields.title, fields.body]);
         let query = parser.parse_query("quartzneedle").unwrap();
-        let hits = searcher.search(&query, &TopDocs::with_limit(10).order_by_score()).unwrap();
+        let hits = searcher.search(&query, TopDocs::with_limit(10).order_by_score()).unwrap();
         assert_eq!(hits.len(), 1);
         let doc: TantivyDocument = searcher.doc(hits[0].1).unwrap();
         assert_eq!(doc.get_first(fields.title).and_then(|v| v.as_str()), Some("WARC Replay Example"));
@@ -3752,8 +3752,8 @@ mod tests {
         let reader = index.reader().unwrap();
         let searcher = reader.searcher();
         let parser = QueryParser::for_index(&index, vec![fields.title, fields.body]);
-        assert!(searcher.search(&parser.parse_query("oldcanonicalneedle").unwrap(), &TopDocs::with_limit(10).order_by_score()).unwrap().is_empty());
-        let hits = searcher.search(&parser.parse_query("newcanonicalneedle").unwrap(), &TopDocs::with_limit(10).order_by_score()).unwrap();
+        assert!(searcher.search(&parser.parse_query("oldcanonicalneedle").unwrap(), TopDocs::with_limit(10).order_by_score()).unwrap().is_empty());
+        let hits = searcher.search(&parser.parse_query("newcanonicalneedle").unwrap(), TopDocs::with_limit(10).order_by_score()).unwrap();
         assert_eq!(hits.len(), 1);
         let doc: TantivyDocument = searcher.doc(hits[0].1).unwrap();
         assert_eq!(doc.get_first(fields.url).and_then(|v| v.as_str()), Some("https://example.org/new"));
@@ -3785,7 +3785,7 @@ mod tests {
         let reader = index.reader().unwrap();
         let query = QueryParser::for_index(&index, vec![fields.title, fields.body])
             .parse_query("canonicalstaletoken").unwrap();
-        assert!(reader.searcher().search(&query, &TopDocs::with_limit(10).order_by_score()).unwrap().is_empty());
+        assert!(reader.searcher().search(&query, TopDocs::with_limit(10).order_by_score()).unwrap().is_empty());
     }
 
     #[test]
@@ -3815,13 +3815,13 @@ mod tests {
         let parser = QueryParser::for_index(&index, vec![fields.title, fields.body]);
         let first = parser.parse_query("firstclipdescription").unwrap();
         let second = parser.parse_query("secondclipdescription").unwrap();
-        let first_hits = searcher.search(&first, &TopDocs::with_limit(10).order_by_score()).unwrap();
-        let second_hits = searcher.search(&second, &TopDocs::with_limit(10).order_by_score()).unwrap();
+        let first_hits = searcher.search(&first, TopDocs::with_limit(10).order_by_score()).unwrap();
+        let second_hits = searcher.search(&second, TopDocs::with_limit(10).order_by_score()).unwrap();
         assert_eq!(first_hits.len(), 1);
         assert_eq!(second_hits.len(), 1);
 
         let all_videos = parser.parse_query("film").unwrap();
-        let hits = searcher.search(&all_videos, &TopDocs::with_limit(10).order_by_score()).unwrap();
+        let hits = searcher.search(&all_videos, TopDocs::with_limit(10).order_by_score()).unwrap();
         assert_eq!(hits.len(), 2);
         for (_, address) in hits {
             let document: TantivyDocument = searcher.doc(address).unwrap();
@@ -3862,7 +3862,7 @@ mod tests {
         let reader = index.reader().unwrap();
         let query = QueryParser::for_index(&index, vec![fields.title, fields.body])
             .parse_query("stalequartztoken").unwrap();
-        assert!(reader.searcher().search(&query, &TopDocs::with_limit(10).order_by_score()).unwrap().is_empty());
+        assert!(reader.searcher().search(&query, TopDocs::with_limit(10).order_by_score()).unwrap().is_empty());
 
         archive::append_response(
             &archive_path, url, "HTTP/1.1 200 OK",
@@ -3876,7 +3876,7 @@ mod tests {
         ).unwrap();
         ingest_warc(&index, &fields, &archive_path).unwrap();
         reader.reload().unwrap();
-        assert!(reader.searcher().search(&query, &TopDocs::with_limit(10).order_by_score()).unwrap().is_empty());
+        assert!(reader.searcher().search(&query, TopDocs::with_limit(10).order_by_score()).unwrap().is_empty());
     }
 
     #[test]
@@ -4200,7 +4200,7 @@ mod tests {
         let searcher = reader.searcher();
         let parser = QueryParser::for_index(&index, vec![fields.title, fields.body]);
         let query = parser.parse_query("robots").unwrap();
-        let hits = searcher.search(&query, &TopDocs::with_limit(10).order_by_score()).unwrap();
+        let hits = searcher.search(&query, TopDocs::with_limit(10).order_by_score()).unwrap();
         assert!(!hits.is_empty());
     }
 
@@ -4286,7 +4286,7 @@ mod tests {
         let searcher = reader.searcher();
         let parser = QueryParser::for_index(&index, vec![fields.title, fields.body]);
         let query = parser.parse_query("quartzneedle").unwrap();
-        let hits = searcher.search(&query, &TopDocs::with_limit(10).order_by_score()).unwrap();
+        let hits = searcher.search(&query, TopDocs::with_limit(10).order_by_score()).unwrap();
         assert_eq!(hits.len(), 1);
 
         let doc: TantivyDocument = searcher.doc(hits[0].1).unwrap();
@@ -4310,7 +4310,7 @@ mod tests {
         let searcher = reader.searcher();
         let parser = QueryParser::for_index(&index, vec![fields.title, fields.body]);
         let query = parser.parse_query("distinctive").unwrap();
-        assert_eq!(searcher.search(&query, &TopDocs::with_limit(10).order_by_score()).unwrap().len(), 1);
+        assert_eq!(searcher.search(&query, TopDocs::with_limit(10).order_by_score()).unwrap().len(), 1);
     }
 
     #[test]
@@ -4395,7 +4395,7 @@ mod tests {
         let searcher = reader.searcher();
         let parser = QueryParser::for_index(&index, vec![fields.title, fields.body]);
         let query = parser.parse_query("identical").unwrap();
-        let hits = searcher.search(&query, &TopDocs::with_limit(10).order_by_score()).unwrap();
+        let hits = searcher.search(&query, TopDocs::with_limit(10).order_by_score()).unwrap();
         assert_eq!(hits.len(), 1);
         let doc: TantivyDocument = searcher.doc(hits[0].1).unwrap();
         assert_eq!(doc.get_first(fields.url).and_then(|value| value.as_str()), Some("https://mirror.example/second"));
@@ -4422,8 +4422,8 @@ mod tests {
         let parser = QueryParser::for_index(&index, vec![fields.title, fields.body]);
         let first = parser.parse_query("first").unwrap();
         let second = parser.parse_query("second").unwrap();
-        assert!(searcher.search(&first, &TopDocs::with_limit(10).order_by_score()).unwrap().is_empty());
-        assert_eq!(searcher.search(&second, &TopDocs::with_limit(10).order_by_score()).unwrap().len(), 1);
+        assert!(searcher.search(&first, TopDocs::with_limit(10).order_by_score()).unwrap().is_empty());
+        assert_eq!(searcher.search(&second, TopDocs::with_limit(10).order_by_score()).unwrap().len(), 1);
     }
 
     #[test]
@@ -4449,8 +4449,8 @@ mod tests {
         let parser = QueryParser::for_index(&index, vec![fields.title, fields.body]);
         let old_query = parser.parse_query("obsolete").unwrap();
         let new_query = parser.parse_query("current").unwrap();
-        let old_hits = searcher.search(&old_query, &TopDocs::with_limit(10).order_by_score()).unwrap();
-        let new_hits = searcher.search(&new_query, &TopDocs::with_limit(10).order_by_score()).unwrap();
+        let old_hits = searcher.search(&old_query, TopDocs::with_limit(10).order_by_score()).unwrap();
+        let new_hits = searcher.search(&new_query, TopDocs::with_limit(10).order_by_score()).unwrap();
         assert!(old_hits.is_empty());
         assert_eq!(new_hits.len(), 1);
     }
