@@ -132,14 +132,14 @@ def main() -> int:
     parser.add_argument("--paths-file", type=Path, default=Path("cc-host-index-v2.paths.gz"))
     parser.add_argument("--output", type=Path, default=Path("common-crawl-hosts.csv"))
     parser.add_argument("--crawl", help="CC-MAIN-YYYY-WW partition; default: newest in manifest")
-    parser.add_argument("--limit", type=int, default=50_000, help="maximum host seeds (1..200000)")
+    parser.add_argument("--limit", type=int, default=10_000, help="maximum host seeds (1..10000)")
     parser.add_argument("--min-pages", type=int, default=1, help="minimum successful page captures per host")
     parser.add_argument("--memory-limit", default="2GB", help="DuckDB memory cap")
     parser.add_argument("--download-manifest", action="store_true", help="download the public host-index paths manifest")
     args = parser.parse_args()
 
-    if not 1 <= args.limit <= 200_000 or args.min_pages < 1:
-        parser.error("--limit must be 1..200000 and --min-pages must be positive")
+    if not 1 <= args.limit <= 10_000 or args.min_pages < 1:
+        parser.error("--limit must be 1..10000 and --min-pages must be positive")
     if args.download_manifest or not args.paths_file.exists():
         print(f"Downloading Common Crawl host-index manifest to {args.paths_file}", file=sys.stderr)
         download_paths(args.paths_file)
