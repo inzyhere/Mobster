@@ -73,11 +73,19 @@ fn parse_record(line:&str)->Result<Record>{
     Ok(Record{url,filename,offset,length})
 }
 
-fn manifest_hash(path:&Path)->Result<String>{
-    let meta=fs::metadata(path)?;
-    if meta.len()>MAX_MANIFEST_BYTES { bail!("records.csv exceeds 64 MiB"); }
-    let bytes=fs::read(path).context("read bounded manifest")?;
-    Ok(format!("{:x}",Sha256::digest(bytes)))
+fn read_manifest_snapshot(path:&Path)->Result<(String,Vec<u8>)>{
+    use std::io::Read;
+
+    let file=fs::File::open(path).context("open Common Crawl manifest")?;
+    let mut bytes=Vec::new();
+    file.take(MAX_MANIFEST_BYTES+1)
+        .read_to_end(&mut bytes)
+        .context("read bounded Common Crawl manifest")?;
+    if bytes.len() as u64>MAX_MANIFEST_BYTES {
+        bail!("records.csv exceeds 64 MiB");
+    }
+    let hash=format!("{:x}",Sha256::digest(&bytes));
+    Ok((hash,bytes))
 }
 
 pub struct ImportReport { pub imported:usize,pub skipped:usize,pub failed:usize,pub resumed_after_line:u64,pub complete:bool }
@@ -116,7 +124,9 @@ where
     H: FnMut()->Result<()>,
 {
     if !(1..=MAX_BATCH).contains(&max_records){bail!("max-records must be 1..={MAX_BATCH}");}
-    let hash=manifest_hash(manifest)?;
+    // Hash and parse the same immutable in-memory snapshot. Reopening the
+    // path after hashing could otherwise import different bytes under this key.
+    let (hash,manifest_bytes)=read_manifest_snapshot(manifest)?;
     fs::create_dir_all(data_dir)?;
     // Serialize importers for the same manifest across processes. The archive
     // itself has its own lock; this lock protects checkpoint read/append/update.
@@ -136,7 +146,7 @@ where
       params![hash],|r|Ok((r.get(0)?,r.get::<_,i64>(1)?!=0))).optional()?.unwrap_or((0,false));
     if done{return Ok(ImportReport{imported:0,skipped:0,failed:0,resumed_after_line:checkpoint,complete:true});}
 
-    let file=fs::File::open(manifest)?; let mut reader=std::io::BufReader::new(file);
+    let mut reader=std::io::BufReader::new(std::io::Cursor::new(manifest_bytes));
     let mut line=String::new(); let mut n=0u64; let mut processed=0usize;
     let(mut imported,mut skipped,mut failed)=(0,0,0);
     let archive=data_dir.join("crawl.warc.gz");
@@ -212,6 +222,20 @@ mod tests{
 
    let max_allowed = "https://example.org/page,crawl-data/segment.warc.gz,0,12582912";
    assert!(parse_record(max_allowed).is_ok());
+ }
+ #[test]
+ fn manifest_snapshot_is_bounded_and_hashes_exact_bytes() {
+   let temp=tempfile::tempdir().unwrap();
+   let path=temp.path().join("records.csv");
+   let bytes=b"https://example.org/,crawl-data/x.warc.gz,0,10\\n";
+   std::fs::write(&path,bytes).unwrap();
+
+   let (hash,snapshot)=read_manifest_snapshot(&path).unwrap();
+   assert_eq!(snapshot,bytes);
+   assert_eq!(hash,format!("{:x}",Sha256::digest(bytes)));
+
+   std::fs::write(&path,vec![b'x';MAX_MANIFEST_BYTES as usize+1]).unwrap();
+   assert!(read_manifest_snapshot(&path).is_err());
  }
  #[test] fn quoted_csv_fields(){assert_eq!(parse_csv_record(r#""https://example.org/a,b","crawl-data/x.warc.gz",12,34"#).unwrap(),
  vec!["https://example.org/a,b","crawl-data/x.warc.gz","12","34"]);}
