@@ -486,6 +486,37 @@ mod tests{
    assert_eq!(repeated.imported,0);
  }
 
+ #[tokio::test]
+ async fn changed_manifest_content_gets_an_independent_checkpoint(){
+   let temp=tempfile::tempdir().unwrap();
+   let manifest=temp.path().join("mutable-records.csv");
+   let data=temp.path().join("data");
+
+   std::fs::write(&manifest,
+     "not-a-url,crawl-data/old-a.warc.gz,0,10\\nnot-a-url,crawl-data/old-b.warc.gz,0,10\\n"
+   ).unwrap();
+   let first=import_records_csv(&manifest,&data,1).await.unwrap();
+   assert_eq!(first.skipped,1);
+   assert_eq!(first.resumed_after_line,0);
+   assert!(!first.complete);
+
+   // Same path, different bytes: the content hash must prevent reuse of the old cursor.
+   std::fs::write(&manifest,
+     "not-a-url,crawl-data/new-only.warc.gz,0,10\\n"
+   ).unwrap();
+   let changed=import_records_csv(&manifest,&data,10).await.unwrap();
+   assert_eq!(changed.skipped,1);
+   assert_eq!(changed.failed,0);
+   assert_eq!(changed.resumed_after_line,0);
+   assert!(changed.complete);
+
+   let db=Connection::open(data.join("common-crawl-import.sqlite")).unwrap();
+   let checkpoints:i64=db.query_row(
+     "SELECT COUNT(*) FROM import_checkpoint",[],|row|row.get(0)
+   ).unwrap();
+   assert_eq!(checkpoints,2,"each distinct manifest hash needs its own checkpoint");
+ }
+
  #[test] fn record_limits_and_url_policy(){assert!(parse_record("https://example.org/,crawl-data/x.warc.gz,0,10").is_ok());
  let normalized=parse_record("HTTPS://EXAMPLE.ORG/page#section,crawl-data/x.warc.gz,0,10").unwrap();
  assert_eq!(normalized.url,"https://example.org/page");
