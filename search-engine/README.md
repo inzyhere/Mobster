@@ -33,6 +33,36 @@ The source includes a local crawler, WARC archive, Tantivy index and loopback AP
 
 The peer-advertise command does not make a node publicly reachable. The service still binds to loopback only; a public HTTPS endpoint and independent operational/security review are prerequisites.
 
+## Common Crawl seed bootstrap (experimental)
+
+Mobster can turn Common Crawl's public host-index data into a bounded list of crawl candidates. The exporter uses DuckDB to query the published Parquet host index over HTTPS and emits the CSV format already accepted by `common-crawl-hosts`.
+
+This is **seed discovery, not search-result ingestion**. It does not import Common Crawl page contents, create a global index, or make Mobster globally searchable. Mobster still has to fetch each candidate itself, obey robots.txt, archive pages and index them.
+
+The upstream host-index project currently documents its v2 dataset as testing/experimental and estimates roughly 7 GB per crawl. Expect substantial bandwidth, CPU and temporary storage use; this is not a lightweight Android task. Use one crawl partition and a bounded host limit. The host-index schema and paths may change.
+
+Requirements: Python 3 and DuckDB 1.4+.
+
+```sh
+python -m pip install "duckdb>=1.4"
+python search-engine/tools/common_crawl_host_seeds.py --download-manifest --limit 50000 --output common-crawl-hosts.csv
+
+# Import the resulting host list into the local crawler frontier:
+cargo run --release --manifest-path search-engine/node/Cargo.toml -- \
+  common-crawl-hosts common-crawl-hosts.csv ./mobster-search-data
+
+# Start the existing frontier worker with a valid HTTPS anchor URL:
+cargo run --release --manifest-path search-engine/node/Cargo.toml -- \
+  crawl-daemon https://example.org/ ./mobster-search-data
+```
+
+The crawler's URL safety checks still validate every imported host before it enters the frontier. The seed import command does not download WARC files. For selected Common Crawl page records, use the separate resumable `common-crawl-import` command and its bounded records manifest.
+
+Upstream data and implementation references:
+- [Common Crawl host-index project](https://github.com/commoncrawl/cc-host-index)
+- [Common Crawl URL Index documentation](https://commoncrawl.org/url-index)
+- [Common Crawl CDXJ Index documentation](https://commoncrawl.org/cdxj-index)
+
 ## Contributor onboarding
 
 - [Local node operator quick start and safety limits](CONTRIBUTOR_GUIDE.md)
