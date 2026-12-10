@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import ipaddress
 import json
 import re
 import sys
@@ -33,6 +34,14 @@ def normalize_host(raw: str) -> str:
         raise ValueError(f"invalid IDN host: {raw!r}") from exc
     if not HOST_RE.fullmatch(host) or ".." in host:
         raise ValueError(f"invalid host seed: {raw!r}")
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        raise ValueError(f"IP address is not a valid host seed: {raw!r}")
+    if host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
+        raise ValueError(f"local hostname is not a valid host seed: {raw!r}")
     return host
 
 
