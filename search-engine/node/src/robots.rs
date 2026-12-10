@@ -233,7 +233,7 @@ mod tests {
     #[test]
     fn directives_before_first_user_agent_are_ignored() {
         let policy = RobotsPolicy::parse(
-            "Disallow: /orphan\\nCrawl-delay: 99\\nUser-agent: MobsterBot\\nAllow: /public"
+            "Disallow: /orphan\nCrawl-delay: 99\nUser-agent: MobsterBot\nAllow: /public"
         ).unwrap();
         assert_eq!(policy.decision(&url("/orphan")), RobotsDecision::Allow);
         assert_eq!(policy.decision(&url("/public")), RobotsDecision::Allow);
