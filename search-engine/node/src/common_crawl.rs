@@ -134,7 +134,7 @@ where
           match parse_record(raw){
             Err(e)=>{skipped+=1;tracing::warn!(line=n,error=%e,"skipping invalid Common Crawl row");}
             Ok(record)=>{
-              let compressed=match fetch(record).await{
+              let compressed=match fetch(record.clone()).await{
                 Ok(v)=>v,Err(e)=>{failed+=1;tracing::warn!(line=n,error=%e,"Common Crawl fetch failed; row remains pending");break;}
               };
               let import_key=format!("{hash}:{n}");
