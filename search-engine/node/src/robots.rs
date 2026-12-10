@@ -96,24 +96,24 @@ impl RobotsPolicy {
             groups.push(current);
         }
 
-        let mut best_specificity = None::<usize>;
-        for group in &groups {
-            for agent in &group.agents {
-                if agent == "*" {
-                    best_specificity = Some(best_specificity.unwrap_or(0));
-                } else if agent.contains(PRODUCT_TOKEN) {
-                    let specificity = agent.len();
-                    best_specificity = Some(best_specificity.map_or(specificity, |best| best.max(specificity)));
-                }
-            }
+        let has_product_group = groups.iter().any(|group| {
+            group.agents.iter().any(|agent| agent.contains(PRODUCT_TOKEN))
+        });
+        let has_wildcard_group = groups.iter().any(|group| {
+            group.agents.iter().any(|agent| agent == "*")
+        });
+        if !has_product_group && !has_wildcard_group {
+            return Ok(Self::default());
         }
 
-        let Some(best) = best_specificity else { return Ok(Self::default()) };
         let mut policy = Self::default();
         for group in groups {
             let matches = group.agents.iter().any(|agent| {
-                if best == 0 { agent == "*" }
-                else { agent != "*" && (agent.contains(PRODUCT_TOKEN)) && agent.len() == best }
+                if has_product_group {
+                    agent != "*" && agent.contains(PRODUCT_TOKEN)
+                } else {
+                    agent == "*"
+                }
             });
             if matches {
                 policy.rules.extend(group.rules);
@@ -226,6 +226,16 @@ mod tests {
         assert_eq!(policy.decision(&url("/private/secret")), RobotsDecision::Disallow);
         assert_eq!(policy.decision(&url("/private/public")), RobotsDecision::Allow);
         assert_eq!(policy.decision(&url("/open")), RobotsDecision::Allow);
+    }
+
+    #[test]
+    fn all_matching_product_token_groups_are_combined() {
+        let policy = RobotsPolicy::parse(
+            "User-agent: MobsterBot/1.0\nDisallow: /versioned\n\nUser-agent: MobsterBot\nDisallow: /base"
+        ).unwrap();
+        assert_eq!(policy.decision(&url("/versioned/page")), RobotsDecision::Disallow);
+        assert_eq!(policy.decision(&url("/base/page")), RobotsDecision::Disallow);
+        assert_eq!(policy.decision(&url("/public")), RobotsDecision::Allow);
     }
 
     #[test]
