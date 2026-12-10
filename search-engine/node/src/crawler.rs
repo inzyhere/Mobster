@@ -289,6 +289,13 @@ fn extract_xml_feed_urls(input: &str, base_url: &str) -> Vec<String> {
     found
 }
 
+fn is_feed_content_type(content_type: &str) -> bool {
+    !crate::is_html_content_type(content_type)
+        && (content_type.contains("xml")
+            || content_type.contains("rss")
+            || content_type.contains("atom"))
+}
+
 fn enqueue_discovered_links(
     frontier: &mut Frontier,
     response: &FetchedResponse,
@@ -299,9 +306,7 @@ fn enqueue_discovered_links(
         .map(|(_, value)| value.to_ascii_lowercase())
         .unwrap_or_default();
     let is_html = crate::is_html_content_type(&content_type);
-    let is_feed = !is_html && (content_type.contains("xml")
-        || content_type.contains("rss")
-        || content_type.contains("atom"));
+    let is_feed = is_feed_content_type(&content_type);
     if !(is_html || is_feed)
         || crate::header_has_nofollow(&response.headers)
         || !(200..=299).contains(&response.status_code)
@@ -529,7 +534,8 @@ mod tests {
     #[test]
     fn xhtml_is_classified_as_html_not_as_a_feed() {
         assert!(crate::is_html_content_type("application/xhtml+xml; charset=utf-8"));
-        assert!(!("application/xhtml+xml; charset=utf-8").contains("xml") || crate::is_html_content_type("application/xhtml+xml; charset=utf-8"));
+        assert!(!is_feed_content_type("application/xhtml+xml; charset=utf-8"));
+        assert!(is_feed_content_type("application/xml; charset=utf-8"));
     }
 
     #[test]
