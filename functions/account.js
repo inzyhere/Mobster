@@ -105,6 +105,30 @@ async function deleteMobsterAccount({ db, bucket, auth, uid }) {
   await db.runTransaction(async transaction => {
     const snapshot = await transaction.get(deletionJobRef);
     const previous = snapshot.exists ? snapshot.data() : {};
+    if (snapshot.exists) {
+      if (previous.status !== "in_progress" && previous.status !== "retryable") {
+        throw accountDeletionError(
+          "failed-precondition",
+          "Account deletion state is invalid. Contact support before retrying."
+        );
+      }
+      if (previous.status === "in_progress") {
+        const leaseUntil = timestampMillis(previous.leaseUntil);
+        if (!Number.isFinite(leaseUntil) || leaseUntil <= 0) {
+          throw accountDeletionError(
+            "failed-precondition",
+            "Account deletion state is invalid. Contact support before retrying."
+          );
+        }
+      }
+      if (previous.attempt !== undefined &&
+          (!Number.isSafeInteger(previous.attempt) || previous.attempt < 1)) {
+        throw accountDeletionError(
+          "failed-precondition",
+          "Account deletion state is invalid. Contact support before retrying."
+        );
+      }
+    }
     if (previous.status === "in_progress" && timestampMillis(previous.leaseUntil) > now) {
       throw accountDeletionError(
         "account_deletion_in_progress",
