@@ -11,7 +11,6 @@ from __future__ import annotations
 import argparse
 import csv
 import gzip
-import os
 import re
 import sys
 import urllib.request
@@ -22,7 +21,7 @@ PATHS_URL = "https://data.commoncrawl.org/projects/host-index-testing/v2.paths.g
 DATA_BASE = "https://data.commoncrawl.org/"
 MAX_PATHS_BYTES = 32 * 1024 * 1024
 MAX_PATHS = 100_000
-CRAWL_RE = re.compile(r"^CC-MAIN-\\d{4}-\\d{2}$")
+CRAWL_RE = re.compile(r"^CC-MAIN-\d{4}-\d{2}$")
 
 
 def load_paths(path: Path) -> list[str]:
@@ -35,7 +34,7 @@ def load_paths(path: Path) -> list[str]:
             item = raw.strip()
             if not item or item.startswith("#"):
                 continue
-            if item.startswith("/") or "\\\\" in item or "%" in item:
+            if item.startswith("/") or "\\" in item or "%" in item:
                 raise ValueError(f"unsafe parquet path in manifest: {item[:160]}")
             parts = item.split("/")
             if any(part in ("", ".", "..") for part in parts):
@@ -77,37 +76,43 @@ def export_hosts(paths: Iterable[str], output: Path, crawl: str | None,
     except ImportError as exc:
         raise RuntimeError("Install DuckDB first: python -m pip install 'duckdb>=1.4'") from exc
 
-    path_sql = "[" + ",".join(sql_string(item) for item in paths) + "]"
+    path_list = list(paths)
+    if not path_list:
+        raise ValueError("no Common Crawl parquet paths supplied")
     con = duckdb.connect()
     con.execute("SET http_retries = 10")
     con.execute("SET http_retry_wait_ms = 2000")
     con.execute("SET enable_object_cache = true")
     con.execute("SET threads = 2")
+    if not re.fullmatch(r"[1-9][0-9]*(?:MB|GB|TB)", memory_limit, re.IGNORECASE):
+        raise ValueError("memory limit must look like 512MB, 2GB or 1TB")
     con.execute("SET memory_limit = " + sql_string(memory_limit))
     con.execute("SET preserve_insertion_order = false")
-    relation = f"read_parquet({path_sql}, hive_partitioning=true, union_by_name=true)"
 
     if crawl is None:
-        row = con.execute(f"SELECT max(crawl) FROM {relation}").fetchone()
+        row = con.execute(
+            "SELECT max(crawl) FROM read_parquet(?, hive_partitioning=true, union_by_name=true)",
+            [path_list],
+        ).fetchone()
         crawl = row[0] if row else None
     if not crawl or not CRAWL_RE.fullmatch(crawl):
         raise ValueError(f"no valid CC-MAIN crawl partition found: {crawl!r}")
 
-    query = f"""
+    query = """
         SELECT
             lower(url_host_registered_domain) AS host,
             max(coalesce(hcrank10, 0)) AS authority,
             sum(coalesce(fetch_200, 0)) AS successful_pages
-        FROM {relation}
-        WHERE crawl = {sql_string(crawl)}
+        FROM read_parquet(?, hive_partitioning=true, union_by_name=true)
+        WHERE crawl = ?
           AND url_host_registered_domain IS NOT NULL
           AND length(url_host_registered_domain) BETWEEN 1 AND 253
-          AND fetch_200 >= {int(min_pages)}
+          AND fetch_200 >= ?
         GROUP BY 1
         ORDER BY authority DESC, successful_pages DESC, host ASC
-        LIMIT {int(limit)}
+        LIMIT ?
     """
-    rows = con.execute(query).fetchall()
+    rows = con.execute(query, [path_list, crawl, int(min_pages), int(limit)]).fetchall()
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream)
