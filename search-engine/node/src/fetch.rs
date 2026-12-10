@@ -213,7 +213,7 @@ mod tests {
             reqwest::StatusCode::OK, &headers, 100, 100
         ).is_err());
 
-        for value in ["bytes 101-199/1000", "bytes 100-199/200", "bytes 100-199/*"] {
+        for value in ["bytes 101-199/1000", "bytes 100-199/199", "bytes 100-199/*"] {
             headers.insert(CONTENT_RANGE, HeaderValue::from_str(value).unwrap());
             assert!(validate_common_crawl_range_headers(
                 reqwest::StatusCode::PARTIAL_CONTENT, &headers, 100, 100
