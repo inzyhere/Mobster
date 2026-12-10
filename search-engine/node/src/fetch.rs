@@ -429,7 +429,7 @@ mod common_crawl_http_tests {
     #[tokio::test]
     async fn actual_http_client_sends_range_and_accepts_exact_206_body() {
         let (url, server) = serve_once(
-            "HTTP/1.1 206 Partial Content\\r\\nContent-Range: bytes 10-14/100\\r\\nContent-Length: 5\\r\\nConnection: close\\r\\n\\r\\nabcde"
+            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 10-14/100\r\nContent-Length: 5\r\nConnection: close\r\n\r\nabcde"
         ).await;
         let body = fetch_common_crawl_range_with_client(&test_client(), url, 10, 5).await.unwrap();
         let request = server.await.unwrap().to_ascii_lowercase();
@@ -441,13 +441,13 @@ mod common_crawl_http_tests {
     #[tokio::test]
     async fn actual_http_client_rejects_200_and_mismatched_content_range() {
         let (url, server) = serve_once(
-            "HTTP/1.1 200 OK\\r\\nContent-Length: 5\\r\\nConnection: close\\r\\n\\r\\nabcde"
+            "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nabcde"
         ).await;
         assert!(fetch_common_crawl_range_with_client(&test_client(), url, 10, 5).await.is_err());
         server.await.unwrap();
 
         let (url, server) = serve_once(
-            "HTTP/1.1 206 Partial Content\\r\\nContent-Range: bytes 11-15/100\\r\\nContent-Length: 5\\r\\nConnection: close\\r\\n\\r\\nabcde"
+            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 11-15/100\r\nContent-Length: 5\r\nConnection: close\r\n\r\nabcde"
         ).await;
         assert!(fetch_common_crawl_range_with_client(&test_client(), url, 10, 5).await.is_err());
         server.await.unwrap();
@@ -456,7 +456,7 @@ mod common_crawl_http_tests {
     #[tokio::test]
     async fn actual_http_client_rejects_truncated_range_body() {
         let (url, server) = serve_once(
-            "HTTP/1.1 206 Partial Content\\r\\nContent-Range: bytes 10-14/100\\r\\nContent-Length: 5\\r\\nConnection: close\\r\\n\\r\\nab"
+            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 10-14/100\r\nContent-Length: 5\r\nConnection: close\r\n\r\nab"
         ).await;
         assert!(fetch_common_crawl_range_with_client(&test_client(), url, 10, 5).await.is_err());
         server.await.unwrap();
