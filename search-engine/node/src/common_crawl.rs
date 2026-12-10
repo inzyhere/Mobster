@@ -371,18 +371,18 @@ mod tests{
    let manifest=temp.path().join("crash-window-records.csv");
    let data=temp.path().join("data");
    let target="https://example.org/crash-window";
-   let http=b"HTTP/1.1 200 OK\\r\\nContent-Type: text/html\\r\\n\\r\\ncrash window fixture";
+   let http=b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\ncrash window fixture";
    let warc=format!(
-     "WARC/1.0\\r\\nWARC-Type: response\\r\\nWARC-Target-URI: {target}\\r\\nContent-Length: {}\\r\\n\\r\\n",
+     "WARC/1.0\r\nWARC-Type: response\r\nWARC-Target-URI: {target}\r\nContent-Length: {}\r\n\r\n",
      http.len()
    );
    let mut encoder=GzEncoder::new(Vec::new(),Compression::default());
    encoder.write_all(warc.as_bytes()).unwrap();
    encoder.write_all(http).unwrap();
-   encoder.write_all(b"\\r\\n\\r\\n").unwrap();
+   encoder.write_all(b"\r\n\r\n").unwrap();
    let compressed=encoder.finish().unwrap();
    std::fs::write(&manifest,format!(
-     "{target},crawl-data/crash-window.warc.gz,0,{}\\n",compressed.len()
+     "{target},crawl-data/crash-window.warc.gz,0,{}\n",compressed.len()
    )).unwrap();
 
    let fetch_count=std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
