@@ -183,6 +183,36 @@ where
 #[cfg(test)]
 mod tests{
  use super::*;
+ #[test]
+ fn manifest_records_reject_unsafe_warc_paths_and_invalid_ranges() {
+   let valid = "https://example.org/page,crawl-data/CC-MAIN-2026-47/segment.warc.gz,0,10";
+   assert!(parse_record(valid).is_ok());
+
+   for filename in [
+     "../escape.warc.gz",
+     "crawl-data/../escape.warc.gz",
+     "crawl-data/%2e%2e/escape.warc.gz",
+     "crawl-data//segment.warc.gz",
+     "crawl-data/segment.warc.gz?query",
+     "crawl-data/segment.warc.gz#fragment",
+     "/crawl-data/segment.warc.gz",
+   ] {
+     let row = format!("https://example.org/page,{filename},0,10");
+     assert!(parse_record(&row).is_err(), "accepted unsafe filename: {filename}");
+   }
+
+   for (offset, length) in [
+     ("0", "0"),
+     ("0", "12582913"),
+     ("18446744073709551615", "2"),
+   ] {
+     let row = format!("https://example.org/page,crawl-data/segment.warc.gz,{offset},{length}");
+     assert!(parse_record(&row).is_err(), "accepted invalid range: {offset}+{length}");
+   }
+
+   let max_allowed = "https://example.org/page,crawl-data/segment.warc.gz,0,12582912";
+   assert!(parse_record(max_allowed).is_ok());
+ }
  #[test] fn quoted_csv_fields(){assert_eq!(parse_csv_record(r#""https://example.org/a,b","crawl-data/x.warc.gz",12,34"#).unwrap(),
  vec!["https://example.org/a,b","crawl-data/x.warc.gz","12","34"]);}
  #[test] fn malformed_csv_is_rejected(){assert!(parse_csv_record(r#""broken,x"#).is_err());assert!(parse_csv_record(r#"bad"quote,x"#).is_err());}
