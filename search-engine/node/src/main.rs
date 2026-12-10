@@ -981,7 +981,7 @@ fn is_jsonld_video_object(object: &serde_json::Map<String, serde_json::Value>) -
 }
 
 fn jsonld_has_video_source(object: &serde_json::Map<String, serde_json::Value>) -> bool {
-    ["contentUrl", "embedUrl"].iter().any(|key| object.get(*key).is_some_and(|value| match value {
+    ["contentUrl", "embedUrl", "thumbnailUrl"].iter().any(|key| object.get(*key).is_some_and(|value| match value {
         serde_json::Value::String(text) => !text.trim().is_empty(),
         serde_json::Value::Array(items) => items.iter().any(|item| item.as_str().is_some_and(|text| !text.trim().is_empty())),
         _ => false,
@@ -1498,6 +1498,7 @@ fn ingest_warc(index: &Index, fields: &Fields, input: &Path) -> Result<usize> {
 fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: u64) -> Result<(usize, u64)> {
     let mut writer: IndexWriter = index.writer(50_000_000).context("open index writer")?;
     let mut accepted = 0usize;
+    let mut seen_source_urls = std::collections::HashSet::new();
 
     let replay = archive::for_each_response_from(input, start_offset, |response| {
         let (normalized_url, host) = match normalize_url(&response.target_url) {
@@ -1508,6 +1509,12 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
             }
         };
 
+        // Tantivy term deletes only affect committed segments, not documents
+        // staged earlier in this writer. Commit before replaying a duplicate
+        // source URL so the newer response can reliably replace the old one.
+        if !seen_source_urls.insert(normalized_url.clone()) {
+            writer.commit().context("commit WARC replay before replacing a source URL")?;
+        }
         // Archive order is chronological. Delete the prior indexed version
         // before deciding whether this newer response is eligible for search.
         // This also removes stale results after redirects, errors or noindex.
@@ -2441,6 +2448,9 @@ fn suppress_near_duplicate_hits(hits: Vec<(f32, SearchHit)>) -> Vec<(f32, Search
 /// fall back to their normalized host instead of being merged together.
 fn publisher_group_key(host: &str) -> String {
     let normalized = host.trim_end_matches('.').to_ascii_lowercase();
+    if normalized.parse::<std::net::IpAddr>().is_ok() {
+        return normalized;
+    }
     psl::domain(normalized.as_bytes())
         .and_then(|domain| std::str::from_utf8(domain.as_bytes()).ok())
         .map(str::to_owned)
