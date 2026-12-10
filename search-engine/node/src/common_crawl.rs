@@ -151,6 +151,41 @@ mod tests{
  #[test] fn quoted_csv_fields(){assert_eq!(parse_csv_record(r#""https://example.org/a,b","crawl-data/x.warc.gz",12,34"#).unwrap(),
  vec!["https://example.org/a,b","crawl-data/x.warc.gz","12","34"]);}
  #[test] fn malformed_csv_is_rejected(){assert!(parse_csv_record(r#""broken,x"#).is_err());assert!(parse_csv_record(r#"bad"quote,x"#).is_err());}
+ #[tokio::test]
+ async fn importer_checkpoints_and_resumes_without_reprocessing_prior_rows(){
+   let temp=tempfile::tempdir().unwrap();
+   let manifest=temp.path().join("records.csv");
+   std::fs::write(&manifest,
+     "not-a-url,crawl-data/a.warc.gz,0,10\nnot-a-url,crawl-data/b.warc.gz,0,10\nnot-a-url,crawl-data/c.warc.gz,0,10\n"
+   ).unwrap();
+   let data=temp.path().join("data");
+
+   let first=import_records_csv(&manifest,&data,1).await.unwrap();
+   assert_eq!(first.skipped,1);
+   assert_eq!(first.failed,0);
+   assert_eq!(first.resumed_after_line,0);
+   assert!(!first.complete);
+
+   let second=import_records_csv(&manifest,&data,1).await.unwrap();
+   assert_eq!(second.skipped,1);
+   assert_eq!(second.resumed_after_line,1);
+   assert!(!second.complete);
+
+   let third=import_records_csv(&manifest,&data,1).await.unwrap();
+   assert_eq!(third.skipped,1);
+   assert_eq!(third.resumed_after_line,2);
+   assert!(!third.complete);
+
+   let finished=import_records_csv(&manifest,&data,1).await.unwrap();
+   assert_eq!(finished.skipped,0);
+   assert_eq!(finished.resumed_after_line,3);
+   assert!(finished.complete);
+
+   let repeated=import_records_csv(&manifest,&data,1).await.unwrap();
+   assert_eq!(repeated.skipped,0);
+   assert!(repeated.complete);
+ }
+
  #[test] fn record_limits_and_url_policy(){assert!(parse_record("https://example.org/,crawl-data/x.warc.gz,0,10").is_ok());
  let normalized=parse_record("HTTPS://EXAMPLE.ORG/page#section,crawl-data/x.warc.gz,0,10").unwrap();
  assert_eq!(normalized.url,"https://example.org/page");
