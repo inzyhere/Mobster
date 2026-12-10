@@ -170,11 +170,11 @@ private fun LocalPersistentMediaSurface(
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                     setShutterBackgroundColor(android.graphics.Color.BLACK)
                     setKeepContentOnPlayerReset(true)
-                    player = persistentPlayer
+                    setPlayer(persistentPlayer)
                 }
             },
             update = { view ->
-                view.player = player
+                view.setPlayer(player)
                 view.useController = false
             }
         )
