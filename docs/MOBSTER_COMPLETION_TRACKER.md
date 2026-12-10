@@ -1,12 +1,36 @@
 # Mobster completion tracker
 
-Updated: 2026-11-30  
-Primary implementation branch: `feature/mobster-discovery-feed`  
-Source/documentation head immediately before this tracker update: `3665ef348d41015b2dee69b6a38123d4fed7cd63`
+Updated: 2026-12-10
+
+Primary implementation branch: `feature/mobster-discovery-feed`
 
 This tracker separates source implementation from verified behavior. A commit, a passing static inspection, or a successful API write is not proof of a successful Android build, backend deployment, emulator test or device test.
 
+## Cloud validation checkpoint (2026-12-10)
+
+The local `mobster-completion` branch starts from canonical head `703b61076b0d6d500ebe4892b25f0562863b458e`. It includes `main` at `50d3014b2d96cb70f8e0d1d70079e5660296e215`, with the canonical branch's guarded Firebase workflow selected to resolve the sole conflict in draft PR #4. [Draft PR #4](https://github.com/inzyhere/UniversalVideoExtractor/pull/4)
+
+On the canonical head, the Android job compiled Kotlin and reported 10 failures out of 32 tests. The Rust and Functions jobs passed. [GitHub Actions run 48614915504](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/48614915504)
+
+The validated code revision is `c3bcdc2dfd916be3261e5bf8ff2ed21632ae8bfc`. The discovery bridge imports and runs again, regular CI runs its Python tests, and the Android tests that use framework APIs now run with Robolectric on API 34.
+
+| Check | Result |
+| --- | --- |
+| `gradle --no-daemon --max-workers=3 :app:testDebugUnitTest` with Gradle 9.7.1, Java 17, Android SDK 37.0 and Python 3.11 | Kotlin and Java compiled. All 32 Android unit tests passed. Chaquopy installed the pinned Android Python dependencies. |
+| `gradle --no-daemon --max-workers=3 :app:assembleDebug` with the pinned ARM64 QuickJS binary, followed by `apksigner verify --verbose --print-certs` and `aapt2 dump badging` | Cloud debug APK built and verified. Package `com.inzyhere.universalvideoextractor`, version `0.6.0` (7), min SDK 29, target SDK 36, ARM64-v8a only. The APK includes QuickJS, Python 3.11 and the discovery bridge. The merged manifest contains the launcher and network-state permission. |
+| `PYTHONPATH=app/src/main/python python -m unittest discover -s tests -v` with Python 3.11 and yt-dlp 2026.10.26 | 239 passed. The actual extractor registry matched the platform URL fixtures. |
+| `npm run lint && npm test` with Node 22 in `functions` | Lint passed. 303 tests passed and the opt-in emulator test was skipped in this run. |
+| `firebase emulators:exec --only auth,firestore --project demo-mobster-ci 'MOBSTER_FIRESTORE_RULES_EMULATOR=1 node --test functions/firestore-rules.integration.test.js'` | All six reported tests passed, covering private reads, public profile visibility, server-owned writes and account deletion state. |
+| `PYTHONPATH=backend python -m unittest discover -s backend/tests -v` with Python 3.12 | 131 passed. |
+| `npm audit --omit=dev` in `functions` | Zero reported vulnerabilities. |
+| `python -m json.tool` on the Firefox manifest and `node --check` on all three extension scripts | Passed. |
+| Python `ytdlp_bridge.analyze` and `download` on a generated H.264/AAC MP4 served from loopback | Analysis returned one format. The downloaded file's SHA-256 matched the source, and `ffprobe` found both tracks. |
+
+The locally debug-signed `Mobster-cloud-validation-arm64.apk` has SHA-256 `7750ed8fbfaf6a217b781eb7f5f82f4d97bdf243ac3a0b7ffe60bcef87fc8229`. The OpenCode Android GUI review APK and physical-device acceptance remain pending, including the 5G downloads regression in PR #4. This Cloud workspace has no attached Android device.
+
 ## Current checkpoint — 2026-11-30
+
+Source/documentation head immediately before the 2026-11-30 tracker update: `3665ef348d41015b2dee69b6a38123d4fed7cd63`
 
 - The active Mobster implementation remains on `feature/mobster-discovery-feed`. The original branch and all historical branches were read-only during this reconciliation; no branch was reset, deleted, force-updated or merged wholesale.
 - Ten live repository branches were audited: the original six-branch baseline plus `feature/mobster-account-auth-cloud-data`, `feature/playlist-single-video-download`, `integration/mobster-nov27` and `recovery/mobster-ui-mockup`. The audit was refreshed against active head `d12806ef63c022c1c0a4f7fe14362b3acc264fce`; exact heads, merge bases, branch-only/active-only commit counts and changed paths are recorded in `docs/REPOSITORY_RECONCILIATION_AUDIT.md`.
