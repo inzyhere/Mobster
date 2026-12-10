@@ -130,7 +130,8 @@ private data class DiscoverySearchResult(
 private data class MobsterAlternateSource(val title: String, val url: String, val domain: String)
 private data class MobsterDirectoryResult(
     val title: String, val url: String, val domain: String, val snippet: String,
-    val alternateSources: List<MobsterAlternateSource> = emptyList()
+    val alternateSources: List<MobsterAlternateSource> = emptyList(),
+    val sourceLabel: String = "Mobster Index"
 )
 private data class MobsterDirectoryPage(val results: List<MobsterDirectoryResult>, val hasMore: Boolean, val sourceLabel: String = "Mobster Search")
 
@@ -168,7 +169,8 @@ private suspend fun searchMobsterDirectory(query: String, page: Int): MobsterDir
                 output.toString(Charsets.UTF_8.name())
             }
             val payload = JSONObject(body)
-            val array = payload.optJSONArray("results") ?: JSONArray()
+            val array = payload.optJSONArray("results")
+                ?: throw IllegalStateException("Mobster Search returned an invalid response.")
             val parsed = buildList {
                 for (index in 0 until minOf(array.length(), 100)) {
                     val item = array.optJSONObject(index) ?: continue
@@ -189,7 +191,14 @@ private suspend fun searchMobsterDirectory(query: String, page: Int): MobsterDir
                             add(MobsterAlternateSource(source.optString("title").ifBlank { sourceDomain }.take(512), sourceUrl, sourceDomain))
                         }
                     }.distinctBy { it.url }.take(10)
-                    add(MobsterDirectoryResult(item.optString("title").ifBlank { domain }.take(512), rawUrl, domain, item.optString("snippet").take(1_000), alternates))
+                    add(MobsterDirectoryResult(
+                        title = item.optString("title").ifBlank { domain }.take(512),
+                        url = rawUrl,
+                        domain = domain,
+                        snippet = item.optString("snippet").take(1_000),
+                        alternateSources = alternates,
+                        sourceLabel = "Mobster Index"
+                    ))
                 }
             }
             MobsterDirectoryPage(parsed.distinctBy { it.url }, payload.optBoolean("has_more"))
@@ -257,7 +266,8 @@ private suspend fun searchMwmbl(query: String, page: Int): MobsterDirectoryPage 
                 output.toString(Charsets.UTF_8.name())
             }
             val payload = JSONObject(body)
-            val array = payload.optJSONArray("results") ?: JSONArray()
+            val array = payload.optJSONArray("results")
+                ?: throw IllegalStateException("Mwmbl returned an invalid response.")
             val parsed = buildList {
                 for (index in 0 until minOf(array.length(), 20)) {
                     val item = array.optJSONObject(index) ?: continue
@@ -271,7 +281,8 @@ private suspend fun searchMwmbl(query: String, page: Int): MobsterDirectoryPage 
                         title = item.optString("title").ifBlank { domain }.take(512),
                         url = rawUrl,
                         domain = domain,
-                        snippet = item.optString("content").take(1_000)
+                        snippet = item.optString("content").take(1_000),
+                        sourceLabel = "Mwmbl Index"
                     ))
                 }
             }.distinctBy { it.url }
@@ -1078,8 +1089,16 @@ private fun DiscoverySearchScreen(
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                             Column(Modifier.fillMaxWidth().padding(MobsterSpacing.md),
                                 verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
-                                Text(item.domain, style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary, maxLines = 1)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(item.domain, style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary, maxLines = 1)
+                                    Text(item.sourceLabel, style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                }
                                 Text(item.title, style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 if (item.snippet.isNotBlank()) Text(item.snippet, style = MaterialTheme.typography.bodySmall,
