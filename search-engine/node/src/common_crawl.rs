@@ -233,11 +233,13 @@ mod tests{
 
    let first_bytes=first.clone();
    let failed=import_records_csv_with(&manifest,&data,10,move |record|{
-     if record.url==first_url {
-       let bytes=first_bytes.clone();
-       async move { Ok(bytes) }
-     } else {
-       async move { Err(anyhow!("simulated temporary range-fetch failure")) }
+     let bytes=first_bytes.clone();
+     async move {
+       if record.url==first_url {
+         Ok(bytes)
+       } else {
+         Err(anyhow!("simulated temporary range-fetch failure"))
+       }
      }
    }).await.unwrap();
    assert_eq!(failed.imported,1);
