@@ -69,7 +69,8 @@ impl RobotsPolicy {
                     current.agents.push(value.to_ascii_lowercase());
                 }
             } else if name == "allow" || name == "disallow" {
-                if value.is_empty() { continue; }
+                // Rules before the first User-agent belong to no group.
+                if current.agents.is_empty() || value.is_empty() { continue; }
                 let wildcards = value.bytes().filter(|byte| *byte == b'*').count();
                 if value.len() > MAX_RULE_PATTERN_BYTES
                     || total_rules >= MAX_ROBOTS_RULES
@@ -85,6 +86,7 @@ impl RobotsPolicy {
                     specificity,
                 });
             } else if name == "crawl-delay" {
+                if current.agents.is_empty() { continue; }
                 if let Ok(seconds) = value.parse::<f64>() {
                     if seconds.is_finite() && seconds >= 0.0 && seconds <= 86_400.0 {
                         current.crawl_delay_ms = Some((seconds * 1_000.0).round() as u64);
@@ -226,6 +228,16 @@ mod tests {
         assert_eq!(policy.decision(&url("/private/secret")), RobotsDecision::Disallow);
         assert_eq!(policy.decision(&url("/private/public")), RobotsDecision::Allow);
         assert_eq!(policy.decision(&url("/open")), RobotsDecision::Allow);
+    }
+
+    #[test]
+    fn directives_before_first_user_agent_are_ignored() {
+        let policy = RobotsPolicy::parse(
+            "Disallow: /orphan\\nCrawl-delay: 99\\nUser-agent: MobsterBot\\nAllow: /public"
+        ).unwrap();
+        assert_eq!(policy.decision(&url("/orphan")), RobotsDecision::Allow);
+        assert_eq!(policy.decision(&url("/public")), RobotsDecision::Allow);
+        assert_eq!(policy.crawl_delay_ms(), None);
     }
 
     #[test]
