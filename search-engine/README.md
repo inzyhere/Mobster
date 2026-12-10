@@ -45,15 +45,16 @@ Requirements: Python 3 and DuckDB 1.4+.
 
 ```sh
 python -m pip install "duckdb>=1.4"
-python search-engine/tools/common_crawl_host_seeds.py --download-manifest --limit 50000 --output common-crawl-hosts.csv
+python search-engine/tools/common_crawl_host_seeds.py --download-manifest --limit 10000 --output common-crawl-hosts.csv
 
 # Import the resulting host list into the local crawler frontier:
 cargo run --release --manifest-path search-engine/node/Cargo.toml -- \
   common-crawl-hosts common-crawl-hosts.csv ./mobster-search-data
 
-# Start the existing frontier worker with a valid HTTPS anchor URL:
+# Start the frontier worker using the first exported host as its recurring anchor:
+HOST="$(sed -n '2s/,.*//p' common-crawl-hosts.csv)"
 cargo run --release --manifest-path search-engine/node/Cargo.toml -- \
-  crawl-daemon https://<one-host-from-the-generated-CSV>/ ./mobster-search-data
+  crawl-daemon "https://${HOST}/" ./mobster-search-data
 ```
 
 The crawler's URL safety checks still validate every imported host before it enters the frontier. The seed import command does not download WARC files. For selected Common Crawl page records, use the separate resumable `common-crawl-import` command and its bounded records manifest.
