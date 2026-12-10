@@ -58,6 +58,13 @@ fn fail_job(frontier: &mut Frontier, job: &CrawlJob, error: &str) -> Result<()> 
     Ok(())
 }
 
+fn has_conditional_validators(validators: Option<&crate::frontier::PageValidators>) -> bool {
+    validators.is_some_and(|saved| {
+        saved.etag.as_deref().is_some_and(|value| !value.is_empty())
+            || saved.last_modified.as_deref().is_some_and(|value| !value.is_empty())
+    })
+}
+
 fn polite_delay_ms(policy: &RobotsPolicy) -> u64 {
     policy.crawl_delay_ms().unwrap_or(1_000).max(1_000)
 }
@@ -429,6 +436,16 @@ pub async fn crawl_one(
         };
 
         if response.status_code == 304 {
+            if !has_conditional_validators(validators.as_ref()) {
+                let retry_at = unix_now().saturating_add(retry_backoff(job.attempts));
+                retry_job(
+                    frontier,
+                    job,
+                    retry_at,
+                    "origin returned HTTP 304 without cached conditional validators",
+                )?;
+                return Ok(CrawlOutcome::Deferred { url: job.url.clone(), retry_at });
+            }
             frontier.refresh_page_validators(
                 current.as_str(),
                 header_value(&response, "etag"),
@@ -508,6 +525,23 @@ pub async fn crawl_one(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unsolicited_not_modified_response_is_not_treated_as_cached_content() {
+        assert!(!has_conditional_validators(None));
+        assert!(!has_conditional_validators(Some(&crate::frontier::PageValidators {
+            etag: None,
+            last_modified: None,
+        })));
+        assert!(has_conditional_validators(Some(&crate::frontier::PageValidators {
+            etag: Some("\"v1\"".to_owned()),
+            last_modified: None,
+        })));
+        assert!(has_conditional_validators(Some(&crate::frontier::PageValidators {
+            etag: None,
+            last_modified: Some("Wed, 21 Oct 2015 07:28:00 GMT".to_owned()),
+        })));
+    }
 
     #[test]
     fn robots_sitemap_directives_are_extracted_without_accepting_unsafe_targets() {
