@@ -493,7 +493,7 @@ mod tests{
    let data=temp.path().join("data");
 
    std::fs::write(&manifest,
-     "not-a-url,crawl-data/old-a.warc.gz,0,10\\nnot-a-url,crawl-data/old-b.warc.gz,0,10\\n"
+     "not-a-url,crawl-data/old-a.warc.gz,0,10\nnot-a-url,crawl-data/old-b.warc.gz,0,10\n"
    ).unwrap();
    let first=import_records_csv(&manifest,&data,1).await.unwrap();
    assert_eq!(first.skipped,1);
@@ -502,7 +502,7 @@ mod tests{
 
    // Same path, different bytes: the content hash must prevent reuse of the old cursor.
    std::fs::write(&manifest,
-     "not-a-url,crawl-data/new-only.warc.gz,0,10\\n"
+     "not-a-url,crawl-data/new-only.warc.gz,0,10\n"
    ).unwrap();
    let changed=import_records_csv(&manifest,&data,10).await.unwrap();
    assert_eq!(changed.skipped,1);
