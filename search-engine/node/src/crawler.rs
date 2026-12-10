@@ -165,7 +165,7 @@ async fn ensure_robots(
         let response = match fetch::fetch_public(robots_url.as_str()).await {
             Ok(response) => response,
             Err(error) => {
-                let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
+                let retry_at = unix_now().saturating_add(ROBOTS_RETRY_SECONDS);
                 retry_job(frontier, job, retry_at, &format!("robots fetch failed: {error}"))?;
                 return Ok(RobotsLoad::Deferred(retry_at));
             }
@@ -191,12 +191,12 @@ async fn ensure_robots(
     };
 
     if response.status_code == 429 || (500..=599).contains(&response.status_code) {
-        let retry_at = now.saturating_add(retry_after_seconds(&response, 1));
+        let retry_at = unix_now().saturating_add(retry_after_seconds(&response, 1));
         retry_job(frontier, job, retry_at, "robots endpoint temporarily unavailable")?;
         return Ok(RobotsLoad::Deferred(retry_at));
     }
     if (200..=299).contains(&response.status_code) && response.body.len() > 512 * 1024 {
-        let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
+        let retry_at = unix_now().saturating_add(ROBOTS_RETRY_SECONDS);
         retry_job(frontier, job, retry_at, "robots response exceeds 512 KiB")?;
         return Ok(RobotsLoad::Deferred(retry_at));
     }
@@ -205,7 +205,7 @@ async fn ensure_robots(
         match String::from_utf8(response.body.clone()) {
             Ok(body) => body,
             Err(error) => {
-                let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
+                let retry_at = unix_now().saturating_add(ROBOTS_RETRY_SECONDS);
                 retry_job(frontier, job, retry_at, &format!("robots.txt is not valid UTF-8: {error}"))?;
                 return Ok(RobotsLoad::Deferred(retry_at));
             }
@@ -217,13 +217,13 @@ async fn ensure_robots(
     let policy = match RobotsPolicy::from_http(response.status_code, &body) {
         Ok(policy) => policy,
         Err(error) => {
-            let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
+            let retry_at = unix_now().saturating_add(ROBOTS_RETRY_SECONDS);
             retry_job(frontier, job, retry_at, &format!("robots parse failed: {error}"))?;
             return Ok(RobotsLoad::Deferred(retry_at));
         }
     };
 
-    frontier.cache_robots(&robots_origin, response.status_code, &body, now)?;
+    frontier.cache_robots(&robots_origin, response.status_code, &body, unix_now())?;
     enqueue_robots_sitemaps(frontier, &body, job.depth)?;
     Ok(RobotsLoad::Ready(policy))
 }
@@ -422,7 +422,7 @@ pub async fn crawl_one(
             Ok(response) => response,
             Err(error) => {
                 let now = unix_now();
-                let retry_at = now.saturating_add(retry_backoff(job.attempts));
+                let retry_at = unix_now().saturating_add(retry_backoff(job.attempts));
                 retry_job(frontier, job, retry_at, &format!("HTTP fetch failed: {error}"))?;
                 return Ok(CrawlOutcome::Deferred { url: job.url.clone(), retry_at });
             }
@@ -441,7 +441,7 @@ pub async fn crawl_one(
 
         if response.status_code == 429 || (500..=599).contains(&response.status_code) {
             let now = unix_now();
-            let retry_at = now.saturating_add(retry_after_seconds(&response, job.attempts));
+            let retry_at = unix_now().saturating_add(retry_after_seconds(&response, job.attempts));
             retry_job(frontier, job, retry_at, &format!("origin returned HTTP {}", response.status_code))?;
             return Ok(CrawlOutcome::Deferred { url: job.url.clone(), retry_at });
         }
