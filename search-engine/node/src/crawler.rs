@@ -132,7 +132,6 @@ async fn ensure_robots(
     job: &mut CrawlJob,
     target: &Url,
 ) -> Result<RobotsLoad> {
-    let host = target.host_str().ok_or_else(|| anyhow!("target URL has no host"))?.to_ascii_lowercase();
     let robots_origin = target.origin().ascii_serialization();
     let now = unix_now();
 
