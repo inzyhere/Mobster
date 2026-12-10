@@ -98,6 +98,23 @@ where
     F: Fn(Record)->Fut,
     Fut: std::future::Future<Output=Result<Vec<u8>>>,
 {
+    import_records_csv_with_hook(manifest,data_dir,max_records,fetch,||Ok(())).await
+}
+
+// The hook models a process interruption after the archive is durable but before
+// the SQLite checkpoint advances. Production callers use the no-op wrapper above.
+async fn import_records_csv_with_hook<F,Fut,H>(
+    manifest:&Path,
+    data_dir:&Path,
+    max_records:usize,
+    fetch:F,
+    mut after_append:H,
+)->Result<ImportReport>
+where
+    F: Fn(Record)->Fut,
+    Fut: std::future::Future<Output=Result<Vec<u8>>>,
+    H: FnMut()->Result<()>,
+{
     if !(1..=MAX_BATCH).contains(&max_records){bail!("max-records must be 1..={MAX_BATCH}");}
     let hash=manifest_hash(manifest)?;
     fs::create_dir_all(data_dir)?;
@@ -145,6 +162,9 @@ where
                 Ok(false)=>skipped+=1,
                 Err(e)=>{failed+=1;tracing::warn!(line=n,error=%e,"WARC rejected; row remains pending");break;}
               }
+              // A real process crash here leaves the archive member durable but
+              // the manifest line pending. Its stable import key makes retry safe.
+              after_append().context("simulated interruption after archive append")?;
             }
           }
         }
@@ -340,6 +360,74 @@ mod tests{
    assert!(repeated.complete);
    assert_eq!(repeated.imported,0);
    assert_eq!(fetch_count.load(std::sync::atomic::Ordering::SeqCst),2);
+ }
+
+ #[tokio::test]
+ async fn crash_after_archive_append_before_checkpoint_is_idempotent_on_retry(){
+   use flate2::{write::GzEncoder,Compression};
+   use std::io::Write;
+
+   let temp=tempfile::tempdir().unwrap();
+   let manifest=temp.path().join("crash-window-records.csv");
+   let data=temp.path().join("data");
+   let target="https://example.org/crash-window";
+   let http=b"HTTP/1.1 200 OK\\r\\nContent-Type: text/html\\r\\n\\r\\ncrash window fixture";
+   let warc=format!(
+     "WARC/1.0\\r\\nWARC-Type: response\\r\\nWARC-Target-URI: {target}\\r\\nContent-Length: {}\\r\\n\\r\\n",
+     http.len()
+   );
+   let mut encoder=GzEncoder::new(Vec::new(),Compression::default());
+   encoder.write_all(warc.as_bytes()).unwrap();
+   encoder.write_all(http).unwrap();
+   encoder.write_all(b"\\r\\n\\r\\n").unwrap();
+   let compressed=encoder.finish().unwrap();
+   std::fs::write(&manifest,format!(
+     "{target},crawl-data/crash-window.warc.gz,0,{}\\n",compressed.len()
+   )).unwrap();
+
+   let fetch_count=std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+   let count=fetch_count.clone();
+   let fixture=compressed.clone();
+   let interrupted=import_records_csv_with_hook(
+     &manifest,&data,10,
+     move |_|{
+       count.fetch_add(1,std::sync::atomic::Ordering::SeqCst);
+       let bytes=fixture.clone();
+       async move {Ok(bytes)}
+     },
+     ||Err(anyhow!("simulated process crash before checkpoint commit")),
+   ).await;
+   assert!(interrupted.is_err());
+   assert_eq!(fetch_count.load(std::sync::atomic::Ordering::SeqCst),1);
+
+   // The first archive append survived, while no manifest checkpoint did.
+   let db=Connection::open(data.join("common-crawl-import.sqlite")).unwrap();
+   let checkpoint:Option<u64>=db.query_row(
+     "SELECT last_line FROM import_checkpoint LIMIT 1",[],|row|row.get(0)
+   ).optional().unwrap();
+   assert_eq!(checkpoint,None);
+   assert_eq!(crate::archive::for_each_response(&data.join("crawl.warc.gz"),|_|Ok(())).unwrap(),1);
+
+   let count=fetch_count.clone();
+   let fixture=compressed.clone();
+   let retried=import_records_csv_with(&manifest,&data,10,move |_|{
+     count.fetch_add(1,std::sync::atomic::Ordering::SeqCst);
+     let bytes=fixture.clone();
+     async move {Ok(bytes)}
+   }).await.unwrap();
+   assert_eq!(retried.imported,0);
+   assert_eq!(retried.skipped,1,"retry must detect the already archived import key");
+   assert_eq!(retried.failed,0);
+   assert!(retried.complete);
+   assert_eq!(retried.resumed_after_line,0);
+   assert_eq!(fetch_count.load(std::sync::atomic::Ordering::SeqCst),2);
+
+   let mut targets=Vec::new();
+   assert_eq!(crate::archive::for_each_response(&data.join("crawl.warc.gz"),|response|{
+     targets.push(response.target_url);
+     Ok(())
+   }).unwrap(),1);
+   assert_eq!(targets,vec![target.to_owned()]);
  }
 
  #[tokio::test]
