@@ -281,6 +281,40 @@ private suspend fun searchMwmbl(query: String, page: Int): MobsterDirectoryPage 
         }
     }
 
+private suspend fun searchWebDirectory(query: String, page: Int): MobsterDirectoryPage {
+    val configuredBaseUrl = BuildConfig.MOBSTER_SEARCH_API_BASE_URL.trim()
+    var local: MobsterDirectoryPage? = null
+    var localFailure: Exception? = null
+    if (configuredBaseUrl.startsWith("https://")) {
+        try {
+            local = searchMobsterDirectory(query, page)
+        } catch (error: Exception) {
+            localFailure = error
+        }
+    }
+
+    var global: MobsterDirectoryPage? = null
+    var globalFailure: Exception? = null
+    if (page == 0) {
+        try {
+            global = searchMwmbl(query, page)
+        } catch (error: Exception) {
+            globalFailure = error
+        }
+    }
+
+    if (local == null && global == null) {
+        throw globalFailure ?: localFailure ?: IllegalStateException("Web search is unavailable.")
+    }
+    val merged = (local?.results.orEmpty() + global?.results.orEmpty()).distinctBy { it.url }
+    val source = when {
+        local != null && global != null -> "Mobster + Mwmbl"
+        local != null -> local.sourceLabel
+        else -> global!!.sourceLabel
+    }
+    return MobsterDirectoryPage(merged, local?.hasMore ?: false, source)
+}
+
 private fun isShortSearchResult(item: DiscoverySearchResult): Boolean {
     val url = item.url.lowercase()
     if (url.contains("/shorts/") || url.contains("/reel/")) return true
@@ -526,15 +560,10 @@ private fun DiscoverySearchScreen(
             val requestId = searchGeneration
             val requestedPage = if (append) directoryPage + 1 else 0
             loading = true
-            status = if (append) "Loading more directory listings…" else "Searching Mobster Directory…"
+            status = if (append) "Loading more web listings…" else "Searching the web…"
             scope.launch {
                 try {
-                    val configuredBaseUrl = BuildConfig.MOBSTER_SEARCH_API_BASE_URL.trim()
-                    val response = if (configuredBaseUrl.startsWith("https://")) {
-                        searchMobsterDirectory(clean, requestedPage)
-                    } else {
-                        searchMwmbl(clean, requestedPage)
-                    }
+                    val response = searchWebDirectory(clean, requestedPage)
                     if (requestId != searchGeneration || query.trim() != clean || selectedTab != "Web") return@launch
                     directoryResults = (if (append) directoryResults + response.results else response.results).distinctBy { it.url }
                     directoryPage = requestedPage
@@ -1036,9 +1065,7 @@ private fun DiscoverySearchScreen(
                                 Text("Web search unavailable", style = MaterialTheme.typography.titleSmall)
                                 Text(directoryError, style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                if (directoryError.isNotBlank()) {
-                                    TextButton(onClick = { runSearch(query, "Web") }) { Text("Retry") }
-                                }
+                                TextButton(onClick = { runSearch(query, "Web") }) { Text("Retry") }
                             }
                         }
                     }
