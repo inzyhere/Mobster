@@ -1059,6 +1059,14 @@ private fun DiscoverySearchScreen(
             Text(status, Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xxs),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (selectedTab == "Web" && directoryResults.any { it.sourceLabel == "Mwmbl Index" }) {
+                Text(
+                    "Mwmbl-sourced listings: CC BY-NC-SA 4.0 (non-commercial use).",
+                    Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             if (selectedTab == "Web") {
                 LazyColumn(
                     Modifier.weight(1f).fillMaxWidth(),
