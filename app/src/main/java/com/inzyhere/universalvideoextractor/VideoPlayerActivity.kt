@@ -468,16 +468,13 @@ private fun PlayerScreen(
 
     fun currentMusicQueueItem() = PlayerQueueItem(
         url = url,
-        title = mediaTitle,
-        thumbnail = thumbnailUrl,
+        title = title,
         uploader = uploader,
         platform = platform,
         channelId = channelId,
         channelUrl = channelUrl,
         contentContext = contentContext,
-        artist = artist,
-        album = album,
-        genre = genre
+        artist = uploader
     )
 
     fun playNextMusicTrack() {
