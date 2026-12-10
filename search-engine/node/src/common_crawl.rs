@@ -202,6 +202,69 @@ mod tests{
  }
 
  #[tokio::test]
+ async fn failed_fetch_does_not_advance_checkpoint_and_can_resume(){
+   use flate2::{write::GzEncoder,Compression};
+   use std::io::Write;
+
+   fn warc_fixture(target:&str)->Vec<u8>{
+     let http=b"HTTP/1.1 200 OK\\r\\nContent-Type: text/html\\r\\n\\r\\nretry fixture";
+     let header=format!(
+       "WARC/1.0\\r\\nWARC-Type: response\\r\\nWARC-Target-URI: {target}\\r\\nContent-Length: {}\\r\\n\\r\\n",
+       http.len()
+     );
+     let mut encoder=GzEncoder::new(Vec::new(),Compression::default());
+     encoder.write_all(header.as_bytes()).unwrap();
+     encoder.write_all(http).unwrap();
+     encoder.write_all(b"\\r\\n\\r\\n").unwrap();
+     encoder.finish().unwrap()
+   }
+
+   let temp=tempfile::tempdir().unwrap();
+   let manifest=temp.path().join("retry-records.csv");
+   let data=temp.path().join("data");
+   let first_url="https://example.org/first";
+   let second_url="https://example.org/second";
+   let first=warc_fixture(first_url);
+   let second=warc_fixture(second_url);
+   std::fs::write(&manifest,format!(
+     "{first_url},crawl-data/first.warc.gz,0,{}\\n{second_url},crawl-data/second.warc.gz,0,{}\\n",
+     first.len(),second.len()
+   )).unwrap();
+
+   let first_bytes=first.clone();
+   let failed=import_records_csv_with(&manifest,&data,10,move |record|{
+     if record.url==first_url {
+       let bytes=first_bytes.clone();
+       async move { Ok(bytes) }
+     } else {
+       async move { Err(anyhow!("simulated temporary range-fetch failure")) }
+     }
+   }).await.unwrap();
+   assert_eq!(failed.imported,1);
+   assert_eq!(failed.failed,1);
+   assert!(!failed.complete);
+   assert_eq!(failed.resumed_after_line,0);
+
+   let second_bytes=second.clone();
+   let retried=import_records_csv_with(&manifest,&data,10,move |record|{
+     assert_eq!(record.url,second_url,"successful first row must not be fetched again");
+     let bytes=second_bytes.clone();
+     async move { Ok(bytes) }
+   }).await.unwrap();
+   assert_eq!(retried.imported,1);
+   assert_eq!(retried.failed,0);
+   assert!(retried.complete);
+   assert_eq!(retried.resumed_after_line,1);
+
+   let mut targets=Vec::new();
+   assert_eq!(crate::archive::for_each_response(&data.join("crawl.warc.gz"),|response|{
+     targets.push(response.target_url);
+     Ok(())
+   }).unwrap(),2);
+   assert_eq!(targets,vec![first_url.to_owned(),second_url.to_owned()]);
+ }
+
+ #[tokio::test]
  async fn importer_fetches_and_appends_a_valid_manifest_capture(){
    use flate2::{write::GzEncoder,Compression};
    use std::io::Write;
