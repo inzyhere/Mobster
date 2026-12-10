@@ -769,6 +769,21 @@ private fun PlayerScreen(
                         uploader = uploader,
                         platform = platform,
                         recommendationSurface = recommendationSurface,
+                        musicHistory = musicHistory,
+                        recommendationItems = recommendationItems,
+                        musicShuffleEnabled = musicShuffleEnabled,
+                        musicRepeatMode = musicRepeatMode,
+                        onPlayPreviousMusicTrack = { playPreviousMusicTrack() },
+                        onPlayNextMusicTrack = { playNextMusicTrack() },
+                        onMusicShuffleToggle = { musicShuffleEnabled = !musicShuffleEnabled },
+                        onMusicRepeatCycle = { musicRepeatMode = (musicRepeatMode + 1) % 3 },
+                        onMusicQueueItemClick = { index ->
+                            val selected = recommendationItems.getOrNull(index)
+                            if (selected != null) {
+                                musicHistory = (musicHistory + currentMusicQueueItem()).takeLast(20)
+                                launchQueuedVideo(selected, recommendationItems.drop(index + 1))
+                            }
+                        },
                         onPlaybackStarted = onPlaybackStarted,
                         isFullscreen = fullscreen,
                         onToggleFullscreen = { fullscreen = !fullscreen },
@@ -1535,6 +1550,15 @@ internal fun ResolvedMediaPlayer(
     platform: String = "",
     contentContext: CatalogContentContext? = null,
     recommendationSurface: String = "home",
+    musicHistory: List<PlayerQueueItem> = emptyList(),
+    recommendationItems: List<PlayerQueueItem> = emptyList(),
+    musicShuffleEnabled: Boolean = false,
+    musicRepeatMode: Int = 0,
+    onPlayPreviousMusicTrack: () -> Unit = {},
+    onPlayNextMusicTrack: () -> Unit = {},
+    onMusicShuffleToggle: () -> Unit = {},
+    onMusicRepeatCycle: () -> Unit = {},
+    onMusicQueueItemClick: (Int) -> Unit = {},
     showPlayerMenu: Boolean = true,
     onPlaybackStarted: () -> Unit,
     isFullscreen: Boolean = false,
@@ -2166,20 +2190,14 @@ internal fun ResolvedMediaPlayer(
                             player.play()
                         }
                     },
-                    onPrevious = { playPreviousMusicTrack() },
-                    onNext = { playNextMusicTrack() },
+                    onPrevious = onPlayPreviousMusicTrack,
+                    onNext = onPlayNextMusicTrack,
                     shuffleEnabled = musicShuffleEnabled,
                     repeatMode = musicRepeatMode,
-                    onShuffleToggle = { musicShuffleEnabled = !musicShuffleEnabled },
-                    onRepeatCycle = { musicRepeatMode = (musicRepeatMode + 1) % 3 },
+                    onShuffleToggle = onMusicShuffleToggle,
+                    onRepeatCycle = onMusicRepeatCycle,
                     queueItems = recommendationItems,
-                    onQueueItemClick = { index ->
-                        val selected = recommendationItems.getOrNull(index)
-                        if (selected != null) {
-                            musicHistory = (musicHistory + currentMusicQueueItem()).takeLast(20)
-                            launchQueuedVideo(selected, recommendationItems.drop(index + 1))
-                        }
-                    },
+                    onQueueItemClick = onMusicQueueItemClick,
                     onSeek = { target ->
                         player.seekTo(target)
                         currentPosition = target
