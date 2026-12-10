@@ -290,13 +290,8 @@ fn extract_xml_feed_urls(input: &str, base_url: &str) -> Vec<String> {
 }
 
 fn is_feed_content_type(content_type: &str) -> bool {
-    if crate::is_html_content_type(content_type) {
-        return false;
-    }
-    let media_type = content_type.split(';').next().unwrap_or("").trim();
-    media_type.eq_ignore_ascii_case("application/xml")
-        || media_type.eq_ignore_ascii_case("text/xml")
-        || media_type.to_ascii_lowercase().ends_with("+xml")
+    !crate::is_html_content_type(content_type)
+        && crate::is_xml_content_type(content_type)
 }
 
 fn enqueue_discovered_links(
