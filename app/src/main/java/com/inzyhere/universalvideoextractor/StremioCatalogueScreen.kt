@@ -555,21 +555,23 @@ internal fun StremioCatalogueScreen(
                         if (details.type == "series") {
                             val seasons = details.videos.mapNotNull { it.season }.distinct().sorted()
                             if (seasons.size > 1) {
-                                Row(
-                                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
-                                ) {
-                                    FilterChip(
-                                        selected = selectedSeason == null,
-                                        onClick = { selectedSeason = null },
-                                        label = { Text("All seasons") }
-                                    )
-                                    seasons.forEach { season ->
+                                item {
+                                    Row(
+                                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
+                                    ) {
                                         FilterChip(
-                                            selected = selectedSeason == season,
-                                            onClick = { selectedSeason = season },
-                                            label = { Text("Season $season") }
+                                            selected = selectedSeason == null,
+                                            onClick = { selectedSeason = null },
+                                            label = { Text("All seasons") }
                                         )
+                                        seasons.forEach { season ->
+                                            FilterChip(
+                                                selected = selectedSeason == season,
+                                                onClick = { selectedSeason = season },
+                                                label = { Text("Season $season") }
+                                            )
+                                        }
                                     }
                                 }
                             }
