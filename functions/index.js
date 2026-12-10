@@ -194,7 +194,7 @@ exports.verifyMobsterCreatorMediaUpload = onObjectFinalized(
 );
 
 exports.mobsterApiV1 = onRequest(
-  { cors: false, timeoutSeconds: 120, memory: "512MiB", secrets: [youtubeDataApiKey, contactEmailHmacKey] },
+  { cors: false, timeoutSeconds: 150, memory: "512MiB", secrets: [youtubeDataApiKey, contactEmailHmacKey] },
   createApiHandler({
     verifyIdToken: (token, checkRevoked) => getAuth().verifyIdToken(token, checkRevoked),
     getContactEmail: args => verifiedEmailAuth.getContactEmail(args),
