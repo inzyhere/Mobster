@@ -204,6 +204,18 @@ mod tests {
     }
 
     #[test]
+    fn common_crawl_range_headers_reject_zero_and_oversized_lengths() {
+        use reqwest::header::HeaderMap;
+        let headers = HeaderMap::new();
+        assert!(validate_common_crawl_range_headers(
+            reqwest::StatusCode::PARTIAL_CONTENT, &headers, 0, 0
+        ).is_err());
+        assert!(validate_common_crawl_range_headers(
+            reqwest::StatusCode::PARTIAL_CONTENT, &headers, 0, COMMON_CRAWL_MAX_RANGE_BYTES + 1
+        ).is_err());
+    }
+
+    #[test]
     fn common_crawl_range_headers_reject_invalid_status_and_ranges() {
         use reqwest::header::{HeaderMap, HeaderValue, CONTENT_LENGTH, CONTENT_RANGE};
         let mut headers = HeaderMap::new();
@@ -281,6 +293,9 @@ fn validate_common_crawl_range_headers(
 ) -> Result<()> {
     use reqwest::header::{CONTENT_LENGTH, CONTENT_RANGE};
 
+    if length == 0 || length > COMMON_CRAWL_MAX_RANGE_BYTES {
+        bail!("Common Crawl WARC range length must be between 1 byte and {COMMON_CRAWL_MAX_RANGE_BYTES} bytes");
+    }
     if status != reqwest::StatusCode::PARTIAL_CONTENT {
         bail!("Common Crawl range request returned HTTP {status}; expected 206 Partial Content");
     }
