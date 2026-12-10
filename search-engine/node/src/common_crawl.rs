@@ -53,9 +53,12 @@ fn parse_csv_record(line: &str) -> Result<Vec<String>> {
 fn parse_record(line:&str)->Result<Record>{
     let f=parse_csv_record(line)?;
     if f.len()<4 { bail!("expected URL, WARC filename, offset and length"); }
-    let url=f[0].trim().to_owned();
-    let parsed=crate::url_safety::validate_crawl_url(&url).context("manifest URL failed URL safety validation")?;
-    if parsed.as_str()!=url { bail!("manifest URL must be canonicalized"); }
+    let raw_url=f[0].trim();
+    let parsed=crate::url_safety::validate_crawl_url(raw_url).context("manifest URL failed URL safety validation")?;
+    // Normalize CDX URLs with the same URL parser used by the archive validator.
+    // This avoids discarding otherwise valid captures solely because the index
+    // retained host casing, a fragment, or another harmless URL spelling.
+    let url=parsed.to_string();
     let filename=f[1].trim().to_owned();
     if filename.len()>2048 || !filename.starts_with("crawl-data/") || !filename.ends_with(".warc.gz")
         || filename.contains("..") || filename.contains('\\') || filename.contains('%')
@@ -149,6 +152,8 @@ mod tests{
  vec!["https://example.org/a,b","crawl-data/x.warc.gz","12","34"]);}
  #[test] fn malformed_csv_is_rejected(){assert!(parse_csv_record(r#""broken,x"#).is_err());assert!(parse_csv_record(r#"bad"quote,x"#).is_err());}
  #[test] fn record_limits_and_url_policy(){assert!(parse_record("https://example.org/,crawl-data/x.warc.gz,0,10").is_ok());
+ let normalized=parse_record("HTTPS://EXAMPLE.ORG/page#section,crawl-data/x.warc.gz,0,10").unwrap();
+ assert_eq!(normalized.url,"https://example.org/page");
  assert!(parse_record("http://127.0.0.1/,crawl-data/x.warc.gz,0,10").is_err());
  assert!(parse_record("https://example.org/,../x.warc.gz,0,10").is_err());
  assert!(parse_record("https://example.org/,crawl-data/x.warc.gz,0,0").is_err());}
