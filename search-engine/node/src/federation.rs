@@ -170,7 +170,7 @@ pub fn merge_ranked_results_with_local(registry: &PeerRegistry, batches: &[PeerR
             let entry = merged.entry(canonical_url.clone()).or_insert_with(|| MergedHit {
                 title: hit.title.chars().take(512).collect(),
                 url: canonical_url.clone(),
-                domain: if hit.domain.is_empty() { host.clone() } else { hit.domain.chars().take(253).collect() },
+                domain: host.clone(),
                 snippet: hit.snippet.chars().take(1_000).collect(),
                 fused_score: 0.0,
                 source_nodes: Vec::new(),
@@ -188,7 +188,7 @@ pub fn merge_ranked_results_with_local(registry: &PeerRegistry, batches: &[PeerR
                 entry.alternate_sources.push(AlternateSource {
                     title: source.title.chars().take(512).collect(),
                     url: source_url,
-                    domain: if source.domain.is_empty() { source_host } else { source.domain.chars().take(253).collect() },
+                    domain: source_host,
                 });
             }
             // Keep the best-ranked peer's display fields, not whichever peer
