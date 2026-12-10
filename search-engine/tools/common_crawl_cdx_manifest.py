@@ -119,9 +119,6 @@ def fetch_host_records(collection: str, host: str, limit: int,
                 if exc.code not in (429, 503) or attempt == 4:
                     raise
                 time.sleep(min(60.0, delay * (2 ** (attempt + 1))))
-            finally:
-                # Never parallelize or hammer the public CDX endpoint.
-                pass
         for line in body.splitlines():
             parsed = parse_cdx_line(line)
             if parsed is None or parsed[0] in seen:
