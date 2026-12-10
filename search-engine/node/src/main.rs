@@ -77,6 +77,13 @@ fn persistent_identity_required() -> Result<bool> {
     }
 }
 
+/// True for HTML media types, including XHTML served as XML.
+pub fn is_html_content_type(value: &str) -> bool {
+    let media_type = value.split(';').next().unwrap_or("").trim();
+    media_type.eq_ignore_ascii_case("text/html")
+        || media_type.eq_ignore_ascii_case("application/xhtml+xml")
+}
+
 const MAX_QUERY_CHARS: usize = 512;
 const MAX_URL_BYTES: usize = 2_048;
 const MAX_TITLE_BYTES: usize = 512;
@@ -1552,7 +1559,7 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
             .unwrap_or_default();
         let is_xml = content_type.starts_with("application/xml")
             || content_type.starts_with("text/xml");
-        if !(content_type.starts_with("text/html") || content_type.starts_with("text/plain") || is_xml) {
+        if !(is_html_content_type(&content_type) || content_type.starts_with("text/plain") || is_xml) {
             return Ok(());
         }
 
@@ -3226,6 +3233,14 @@ mod tests {
     use super::*;
 
 
+
+    #[test]
+    fn html_content_type_recognizes_html_and_xhtml_with_parameters() {
+        assert!(is_html_content_type("text/html; charset=utf-8"));
+        assert!(is_html_content_type("application/xhtml+xml; charset=UTF-8"));
+        assert!(!is_html_content_type("application/xml"));
+        assert!(!is_html_content_type("text/plain"));
+    }
 
     #[tokio::test]
     async fn archived_web_page_is_indexed_and_returned_by_search() {
