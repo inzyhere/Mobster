@@ -47,11 +47,15 @@ def parse_cdx_line(line: str) -> tuple[str, str, int, int] | None:
         return None
     if not isinstance(url, str) or not url.startswith(("http://", "https://")):
         return None
-    if not isinstance(filename, str) or not filename.startswith("crawl-data/") or not filename.endswith(".warc.gz"):
+    if (not isinstance(filename, str) or len(filename) > 2048
+            or not filename.startswith("crawl-data/") or not filename.endswith(".warc.gz")):
         return None
-    if ".." in filename or "\\" in filename or "%" in filename:
+    if (".." in filename or "\\" in filename or "%" in filename
+            or "?" in filename or "#" in filename
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in filename)
+            or any(not part for part in filename.split("/"))):
         return None
-    if offset < 0 or length < 1 or length > 12 * 1024 * 1024 or offset + length > 2**64 - 1:
+    if offset < 0 or length < 1 or length > 12 * 1024 * 1024 or offset > (2**64 - 1) - (length - 1):
         return None
     return url, filename, offset, length
 
