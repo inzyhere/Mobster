@@ -84,12 +84,28 @@ pub fn is_html_content_type(value: &str) -> bool {
         || media_type.eq_ignore_ascii_case("application/xhtml+xml")
 }
 
-/// True for XML media types without misclassifying unrelated types containing "xml".
-fn is_xml_content_type(value: &str) -> bool {
+/// True for syntactically valid XML media types, including structured syntax suffixes.
+pub fn is_xml_content_type(value: &str) -> bool {
     let media_type = value.split(';').next().unwrap_or("").trim();
-    media_type.eq_ignore_ascii_case("application/xml")
+    if media_type.eq_ignore_ascii_case("application/xml")
         || media_type.eq_ignore_ascii_case("text/xml")
-        || media_type.to_ascii_lowercase().ends_with("+xml")
+    {
+        return true;
+    }
+    let Some((type_name, subtype)) = media_type.split_once('/') else {
+        return false;
+    };
+    let is_token = |part: &str| {
+        !part.is_empty()
+            && part.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric()
+                    || b"!#$%&'*+-.^_|~".contains(&byte)
+                    || byte == 0x60
+            })
+    };
+    is_token(type_name)
+        && is_token(subtype)
+        && subtype.to_ascii_lowercase().ends_with("+xml")
 }
 
 /// True only for the text/plain media type, optionally followed by parameters.
@@ -3281,6 +3297,10 @@ mod tests {
             "text/plain",
             "text/html",
             "application/xhtml+xml",
+            "rss+xml",
+            "/rss+xml",
+            "application/+xml",
+            "application/rss+xml extra",
         ] {
             assert!(!is_xml_content_type(value), "{value}");
         }
