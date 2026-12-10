@@ -267,6 +267,82 @@ mod tests{
  }
 
  #[tokio::test]
+ async fn failed_archive_append_does_not_advance_checkpoint_and_can_resume(){
+   use flate2::{write::GzEncoder,Compression};
+   use std::io::Write;
+
+   let temp=tempfile::tempdir().unwrap();
+   let manifest=temp.path().join("append-failure-records.csv");
+   let data=temp.path().join("data");
+   let target="https://example.org/archive-retry";
+   let http=b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\narchive retry fixture";
+   let warc=format!(
+     "WARC/1.0\r\nWARC-Type: response\r\nWARC-Target-URI: {target}\r\nContent-Length: {}\r\n\r\n",
+     http.len()
+   );
+   let mut encoder=GzEncoder::new(Vec::new(),Compression::default());
+   encoder.write_all(warc.as_bytes()).unwrap();
+   encoder.write_all(http).unwrap();
+   encoder.write_all(b"\r\n\r\n").unwrap();
+   let compressed=encoder.finish().unwrap();
+   std::fs::write(&manifest,format!(
+     "{target},crawl-data/retry.warc.gz,0,{}\n",compressed.len()
+   )).unwrap();
+
+   std::fs::create_dir_all(&data).unwrap();
+   // Occupy the archive filename with a directory so archive creation fails
+   // after the fetch succeeds but before the manifest checkpoint can advance.
+   let archive=data.join("crawl.warc.gz");
+   std::fs::create_dir(&archive).unwrap();
+
+   let fetch_count=std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+   let count=fetch_count.clone();
+   let fixture=compressed.clone();
+   let failed=import_records_csv_with(&manifest,&data,10,move |_|{
+     count.fetch_add(1,std::sync::atomic::Ordering::SeqCst);
+     let bytes=fixture.clone();
+     async move { Ok(bytes) }
+   }).await.unwrap();
+
+   assert_eq!(failed.imported,0);
+   assert_eq!(failed.failed,1);
+   assert!(!failed.complete);
+   assert_eq!(failed.resumed_after_line,0);
+   assert_eq!(fetch_count.load(std::sync::atomic::Ordering::SeqCst),1);
+
+   std::fs::remove_dir(&archive).unwrap();
+   let count=fetch_count.clone();
+   let fixture=compressed.clone();
+   let retried=import_records_csv_with(&manifest,&data,10,move |_|{
+     count.fetch_add(1,std::sync::atomic::Ordering::SeqCst);
+     let bytes=fixture.clone();
+     async move { Ok(bytes) }
+   }).await.unwrap();
+
+   assert_eq!(retried.imported,1);
+   assert_eq!(retried.failed,0);
+   assert!(retried.complete);
+   assert_eq!(retried.resumed_after_line,0);
+   assert_eq!(fetch_count.load(std::sync::atomic::Ordering::SeqCst),2);
+
+   let mut targets=Vec::new();
+   assert_eq!(crate::archive::for_each_response(&archive,|response|{
+     targets.push(response.target_url);
+     Ok(())
+   }).unwrap(),1);
+   assert_eq!(targets,vec![target.to_owned()]);
+
+   let repeated=import_records_csv_with(&manifest,&data,10,|_| async {
+     panic!("completed manifest must not fetch again");
+     #[allow(unreachable_code)]
+     Ok(Vec::new())
+   }).await.unwrap();
+   assert!(repeated.complete);
+   assert_eq!(repeated.imported,0);
+   assert_eq!(fetch_count.load(std::sync::atomic::Ordering::SeqCst),2);
+ }
+
+ #[tokio::test]
  async fn importer_fetches_and_appends_a_valid_manifest_capture(){
    use flate2::{write::GzEncoder,Compression};
    use std::io::Write;
