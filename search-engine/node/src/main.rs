@@ -1499,6 +1499,9 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
     let mut writer: IndexWriter = index.writer(50_000_000).context("open index writer")?;
     let mut accepted = 0usize;
     let mut seen_source_urls = std::collections::HashSet::new();
+    // Track the canonical URL currently owned by each fetched source during
+    // this replay. A publisher may change its canonical declaration over time.
+    let mut previous_canonical_urls = std::collections::HashMap::<String, String>::new();
 
     let replay = archive::for_each_response_from(input, start_offset, |response| {
         let (normalized_url, host) = match normalize_url(&response.target_url) {
@@ -1521,7 +1524,11 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
         // This also removes stale results after redirects, errors or noindex.
         writer.delete_term(Term::from_field_text(fields.source_url, &normalized_url));
         if duplicate_source_url {
-            // Persist the source-wide deletion before adding the newest response.
+            if let Some(previous_canonical_url) = previous_canonical_urls.remove(&normalized_url) {
+                writer.delete_term(Term::from_field_text(fields.url, &previous_canonical_url));
+            }
+            // Persist both source and prior-canonical deletions before adding
+            // the newest response, including when that response is noindex.
             writer.commit().context("commit WARC source replacement deletion")?;
         }
         // Also remove a prior canonical document that may have been created
@@ -1565,6 +1572,7 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
         } else {
             normalized_url.clone()
         };
+        previous_canonical_urls.insert(normalized_url.clone(), indexed_url.clone());
         let indexed_host = url::Url::parse(&indexed_url).ok()
             .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
             .unwrap_or_else(|| host.clone());
