@@ -57,7 +57,22 @@ cargo run --release --manifest-path search-engine/node/Cargo.toml -- \
   crawl-daemon "https://${HOST}/" ./mobster-search-data
 ```
 
-The crawler's URL safety checks still validate every imported host before it enters the frontier. The seed import command does not download WARC files. For selected Common Crawl page records, use the separate resumable `common-crawl-import` command and its bounded records manifest.
+The crawler's URL safety checks still validate every imported host before it enters the frontier. The seed import command does not download WARC files.
+
+To turn a small, bounded subset of those hosts into actual Common Crawl page records, query the official CDXJ index and then feed the generated manifest into Mobster's resumable WARC importer:
+
+```sh
+# Queries are serial and rate-limited; defaults are 50 hosts and 1.2 seconds between requests.
+python search-engine/tools/common_crawl_cdx_manifest.py \
+  --seeds common-crawl-hosts.csv --max-hosts 50 --records-per-host 50 \
+  --output common-crawl-records.csv
+
+# Import at most 1,000 WARC records per run; repeat the same command until complete=true is reported.
+cargo run --release --manifest-path search-engine/node/Cargo.toml -- \
+  common-crawl-import common-crawl-records.csv ./mobster-search-data 1000
+```
+
+The CDX API is heavily rate-limited: do not parallelize requests or lower the delay. The generated CSV contains archive references, not page contents. The importer downloads bounded WARC byte ranges, validates the record and archive path, resumes from its checkpoint, and reconciles the WARC archive into Tantivy.
 
 Upstream data and implementation references:
 - [Common Crawl host-index project](https://github.com/commoncrawl/cc-host-index)
