@@ -52,7 +52,7 @@ fn parse_csv_record(line: &str) -> Result<Vec<String>> {
 
 fn parse_record(line:&str)->Result<Record>{
     let f=parse_csv_record(line)?;
-    if f.len()<4 { bail!("expected URL, WARC filename, offset and length"); }
+    if f.len()!=4 { bail!("expected exactly URL, WARC filename, offset and length"); }
     let raw_url=f[0].trim();
     let parsed=crate::url_safety::validate_crawl_url(raw_url).context("manifest URL failed URL safety validation")?;
     // Normalize CDX URLs with the same URL parser used by the archive validator.
@@ -215,7 +215,12 @@ mod tests{
  }
  #[test] fn quoted_csv_fields(){assert_eq!(parse_csv_record(r#""https://example.org/a,b","crawl-data/x.warc.gz",12,34"#).unwrap(),
  vec!["https://example.org/a,b","crawl-data/x.warc.gz","12","34"]);}
- #[test] fn malformed_csv_is_rejected(){assert!(parse_csv_record(r#""broken,x"#).is_err());assert!(parse_csv_record(r#"bad"quote,x"#).is_err());}
+ #[test] fn malformed_csv_is_rejected(){
+   assert!(parse_csv_record(r#""broken,x"#).is_err());
+   assert!(parse_csv_record(r#"bad"quote,x"#).is_err());
+   assert!(parse_record("https://example.org/,crawl-data/x.warc.gz,0,10,unexpected").is_err());
+   assert!(parse_record("https://example.org/,crawl-data/x.warc.gz,0").is_err());
+ }
  #[tokio::test]
  async fn importer_checkpoints_and_resumes_without_reprocessing_prior_rows(){
    let temp=tempfile::tempdir().unwrap();
