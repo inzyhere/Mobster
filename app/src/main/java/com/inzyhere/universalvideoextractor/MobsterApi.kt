@@ -352,7 +352,7 @@ object MobsterApi {
         "DELETE",
         "/v1/me/account",
         forceRefreshToken = true,
-        readTimeoutMs = 130_000,
+        readTimeoutMs = 160_000,
         expectedUid = expectedUid
     )
 
