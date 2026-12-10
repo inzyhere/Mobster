@@ -101,7 +101,7 @@ impl RobotsPolicy {
             for agent in &group.agents {
                 if agent == "*" {
                     best_specificity = Some(best_specificity.unwrap_or(0));
-                } else if PRODUCT_TOKEN.starts_with(agent.as_str()) || agent.contains(PRODUCT_TOKEN) {
+                } else if agent.contains(PRODUCT_TOKEN) {
                     let specificity = agent.len();
                     best_specificity = Some(best_specificity.map_or(specificity, |best| best.max(specificity)));
                 }
@@ -113,7 +113,7 @@ impl RobotsPolicy {
         for group in groups {
             let matches = group.agents.iter().any(|agent| {
                 if best == 0 { agent == "*" }
-                else { agent != "*" && (PRODUCT_TOKEN.starts_with(agent.as_str()) || agent.contains(PRODUCT_TOKEN)) && agent.len() == best }
+                else { agent != "*" && (agent.contains(PRODUCT_TOKEN)) && agent.len() == best }
             });
             if matches {
                 policy.rules.extend(group.rules);
@@ -226,6 +226,23 @@ mod tests {
         assert_eq!(policy.decision(&url("/private/secret")), RobotsDecision::Disallow);
         assert_eq!(policy.decision(&url("/private/public")), RobotsDecision::Allow);
         assert_eq!(policy.decision(&url("/open")), RobotsDecision::Allow);
+    }
+
+    #[test]
+    fn partial_user_agent_prefix_does_not_override_wildcard_group() {
+        let policy = RobotsPolicy::parse(
+            "User-agent: *\nDisallow: /private\n\nUser-agent: Mob\nDisallow: /secret"
+        ).unwrap();
+        assert_eq!(policy.decision(&url("/private/page")), RobotsDecision::Disallow);
+        assert_eq!(policy.decision(&url("/secret/page")), RobotsDecision::Allow);
+    }
+
+    #[test]
+    fn versioned_mobsterbot_user_agent_matches_product_token() {
+        let policy = RobotsPolicy::parse(
+            "User-agent: MobsterBot/1.0\nDisallow: /private"
+        ).unwrap();
+        assert_eq!(policy.decision(&url("/private/page")), RobotsDecision::Disallow);
     }
 
     #[test]
