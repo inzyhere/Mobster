@@ -584,6 +584,36 @@ impl Frontier {
         Ok(())
     }
 
+    /// Atomically reserve the next request slot for a host. Concurrent workers
+    /// receive distinct slots, including requests reached through redirects.
+    pub fn reserve_origin_slot(&mut self, host: &str, now: i64, crawl_delay_ms: u64) -> Result<i64> {
+        if host.is_empty() || host.len() > MAX_HOST_BYTES
+            || host.bytes().any(|byte| byte.is_ascii_control() || byte.is_ascii_whitespace())
+            || crawl_delay_ms > 86_400_000
+        {
+            bail!("invalid origin reservation");
+        }
+        let delay_seconds = crawl_delay_ms.saturating_add(999) / 1_000;
+        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let scheduled: Option<i64> = tx.query_row(
+            "SELECT next_allowed_at FROM origin_schedule WHERE host = ?1",
+            params![host],
+            |row| row.get(0),
+        ).optional()?;
+        let slot_at = now.max(scheduled.unwrap_or(now));
+        let next_allowed_at = slot_at.saturating_add(delay_seconds.min(i64::MAX as u64) as i64);
+        tx.execute(
+            "INSERT INTO origin_schedule(host, next_allowed_at, crawl_delay_ms)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(host) DO UPDATE SET
+                 next_allowed_at = excluded.next_allowed_at,
+                 crawl_delay_ms = excluded.crawl_delay_ms",
+            params![host, next_allowed_at, crawl_delay_ms as i64],
+        )?;
+        tx.commit()?;
+        Ok(slot_at)
+    }
+
     pub fn origin_schedule(&self, host: &str) -> Result<Option<OriginSchedule>> {
         self.connection.query_row(
             "SELECT host, next_allowed_at, crawl_delay_ms
@@ -894,6 +924,19 @@ mod tests {
         let mut reopened = Frontier::open(&path).unwrap();
         assert!(reopened.claim_due(99, 30, 10).unwrap().is_empty());
         assert_eq!(reopened.claim_due(100, 30, 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn origin_reservations_serialize_concurrent_request_slots() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("frontier.sqlite");
+        let mut first = Frontier::open(&path).unwrap();
+        let mut second = Frontier::open(&path).unwrap();
+
+        assert_eq!(first.reserve_origin_slot("example.org", 100, 1_000).unwrap(), 100);
+        assert_eq!(second.reserve_origin_slot("example.org", 100, 1_000).unwrap(), 101);
+        assert_eq!(first.reserve_origin_slot("other.example", 100, 1_000).unwrap(), 100);
+        assert_eq!(first.origin_schedule("example.org").unwrap().unwrap().next_allowed_at, 102);
     }
 
     #[test]
