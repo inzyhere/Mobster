@@ -1502,6 +1502,7 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
     // Track the canonical URL currently owned by each fetched source during
     // this replay. A publisher may change its canonical declaration over time.
     let mut previous_canonical_urls = std::collections::HashMap::<String, String>::new();
+    let mut previous_document_counts = std::collections::HashMap::<String, usize>::new();
 
     let replay = archive::for_each_response_from(input, start_offset, |response| {
         let (normalized_url, host) = match normalize_url(&response.target_url) {
@@ -1527,6 +1528,11 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
             if let Some(previous_canonical_url) = previous_canonical_urls.remove(&normalized_url) {
                 writer.delete_term(Term::from_field_text(fields.url, &previous_canonical_url));
             }
+            // The return value counts the documents still represented by the
+            // replayed archive, not every historical version ever accepted.
+            accepted = accepted.saturating_sub(
+                previous_document_counts.remove(&normalized_url).unwrap_or(0),
+            );
             // Persist both source and prior-canonical deletions before adding
             // the newest response, including when that response is noindex.
             writer.commit().context("commit WARC source replacement deletion")?;
@@ -1617,6 +1623,7 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
         // Repeating this inside the write loop would delete earlier videos when
         // a sitemap or page declares multiple clips for the same page URL.
         let mut replaced_urls = std::collections::HashSet::new();
+        let mut source_accepted = 0usize;
         for (entry_url, _) in &video_entries {
             if replaced_urls.insert(entry_url.clone()) {
                 writer.delete_term(Term::from_field_text(fields.url, entry_url));
@@ -1661,7 +1668,9 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
             record.add_u64(fields.fetched_at, response.fetched_at);
             writer.add_document(record).context("add replayed WARC video document to index")?;
             accepted += 1;
+            source_accepted += 1;
         }
+        previous_document_counts.insert(normalized_url.clone(), source_accepted);
         Ok(())
     })?;
 
