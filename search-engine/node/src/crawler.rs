@@ -130,9 +130,10 @@ async fn ensure_robots(
     target: &Url,
 ) -> Result<RobotsLoad> {
     let host = target.host_str().ok_or_else(|| anyhow!("target URL has no host"))?.to_ascii_lowercase();
+    let robots_origin = target.origin().ascii_serialization();
     let now = unix_now();
 
-    if let Some(cached) = frontier.cached_robots(&host, now, ROBOTS_CACHE_MAX_AGE_SECONDS)? {
+    if let Some(cached) = frontier.cached_robots(&robots_origin, now, ROBOTS_CACHE_MAX_AGE_SECONDS)? {
         if cached.status_code == 429 || (500..=599).contains(&cached.status_code) {
             let retry_at = now.saturating_add(ROBOTS_RETRY_SECONDS);
             retry_job(frontier, job, retry_at, "robots endpoint temporarily unavailable")?;
@@ -216,7 +217,7 @@ async fn ensure_robots(
         }
     };
 
-    frontier.cache_robots(&host, response.status_code, &body, now)?;
+    frontier.cache_robots(&robots_origin, response.status_code, &body, now)?;
     enqueue_robots_sitemaps(frontier, &body, job.depth)?;
     let delay_ms = polite_delay_ms(&policy);
     schedule_origin(frontier, &host, now, delay_ms)?;
