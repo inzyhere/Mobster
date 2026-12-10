@@ -299,10 +299,10 @@ fn enqueue_discovered_links(
     response: &FetchedResponse,
     depth: u32,
 ) -> Result<usize> {
-    let content_type = response.headers.iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
-        .map(|(_, value)| value.to_ascii_lowercase())
-        .unwrap_or_default();
+    let Some(content_type) = crate::unique_content_type(&response.headers) else {
+        return Ok(0);
+    };
+    let content_type = content_type.to_ascii_lowercase();
     let is_html = crate::is_html_content_type(&content_type);
     let is_feed = is_feed_content_type(&content_type);
     if !(is_html || is_feed)
