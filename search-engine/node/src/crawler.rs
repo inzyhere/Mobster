@@ -60,8 +60,8 @@ fn fail_job(frontier: &mut Frontier, job: &CrawlJob, error: &str) -> Result<()> 
 
 fn has_conditional_validators(validators: Option<&crate::frontier::PageValidators>) -> bool {
     validators.is_some_and(|saved| {
-        saved.etag.as_deref().is_some_and(|value| !value.is_empty())
-            || saved.last_modified.as_deref().is_some_and(|value| !value.is_empty())
+        saved.etag.as_deref().is_some_and(|value| !value.is_empty() && value.len() <= 4_096)
+            || saved.last_modified.as_deref().is_some_and(|value| !value.is_empty() && value.len() <= 256)
     })
 }
 
@@ -539,6 +539,14 @@ mod tests {
         })));
         assert!(has_conditional_validators(Some(&crate::frontier::PageValidators {
             etag: None,
+            last_modified: Some("Wed, 21 Oct 2015 07:28:00 GMT".to_owned()),
+        })));
+        assert!(!has_conditional_validators(Some(&crate::frontier::PageValidators {
+            etag: Some("x".repeat(4_097)),
+            last_modified: Some("x".repeat(257)),
+        })));
+        assert!(has_conditional_validators(Some(&crate::frontier::PageValidators {
+            etag: Some("x".repeat(4_097)),
             last_modified: Some("Wed, 21 Oct 2015 07:28:00 GMT".to_owned()),
         })));
     }
