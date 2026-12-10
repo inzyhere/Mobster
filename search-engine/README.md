@@ -22,6 +22,19 @@ Each node owns its crawler, durable document archive, local full-text index, ran
 
 The source includes a local crawler, WARC archive, Tantivy index and loopback API. It also includes a continuous single-worker crawler command and safe index rebuild from WARC. Peer federation is implemented in source for signed challenge-response, signed search requests/responses, DNS-pinned HTTPS transport, explicitly trusted peers, bounded fan-out and reciprocal-rank fusion. It is not publicly reachable: the node rejects non-loopback binding, no live peer or production seed directory is configured, and shard replication is not implemented. A standalone directory server binary now exists in source but has not been deployed or independently verified. The Android Web tab has a native client scaffold, but no public HTTPS endpoint is configured. Source implementation is not proof of compilation, test execution, production readiness or global coverage.
 
+## Android Web search provider (MVP)
+
+The Android Web tab now queries the Mwmbl public search API when no Mobster HTTPS search endpoint is configured. When a Mobster HTTPS endpoint is configured, its local-index results are merged with Mwmbl results and deduplicated by URL. Mwmbl is an external, independently operated web index; its results are not Mobster-crawled or Mobster-indexed pages.
+
+- API: `GET https://api.mwmbl.org/api/v2/search/?q={query}`
+- Anonymous access requires no key; the published anonymous allowance is 1,000 requests/month at 1 request/second per IP. Limits and availability are controlled by Mwmbl.
+- The documented v2 search endpoint currently exposes no page parameter, so the anonymous integration returns its first result set only. "Load more" is available only when the configured Mobster node reports additional local pages.
+- Search queries are sent directly from the Android device to Mwmbl when this provider is used. Do not treat this as a private, Mobster-hosted search service.
+- Mwmbl's API documentation describes the API and its data licensing separately. Review the current API terms and dataset licence before commercial distribution or reuse beyond displaying search links/snippets.
+- This is a metasearch/provider integration, not proof of complete Internet coverage. Mwmbl's crawl/index coverage is independent and incomplete; Mobster's own crawler and index remain separate.
+
+References: [Mwmbl API](https://developer.mwmbl.org/), [Mwmbl API v2 schema](https://api.mwmbl.org/api/v2/docs), [Mwmbl terms](https://mwmbl.org/terms).
+
 ## Local node CLI
 
 - `init [data-dir]` creates the local index and persistent node identity.
