@@ -210,17 +210,17 @@ mod tests{
    let manifest=temp.path().join("valid-records.csv");
    let data=temp.path().join("data");
    let target="https://example.org/from-common-crawl";
-   let http=b"HTTP/1.1 200 OK\\r\\nContent-Type: text/html\\r\\n\\r\\n<title>Common Crawl Fixture</title>";
+   let http=b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<title>Common Crawl Fixture</title>";
    let warc=format!(
-     "WARC/1.0\\r\\nWARC-Type: response\\r\\nWARC-Target-URI: {target}\\r\\nContent-Length: {}\\r\\n\\r\\n",
+     "WARC/1.0\r\nWARC-Type: response\r\nWARC-Target-URI: {target}\r\nContent-Length: {}\r\n\r\n",
      http.len()
    );
    let mut encoder=GzEncoder::new(Vec::new(),Compression::default());
    encoder.write_all(warc.as_bytes()).unwrap();
    encoder.write_all(http).unwrap();
-   encoder.write_all(b"\\r\\n\\r\\n").unwrap();
+   encoder.write_all(b"\r\n\r\n").unwrap();
    let compressed=encoder.finish().unwrap();
-   std::fs::write(&manifest,format!("{target},crawl-data/test.warc.gz,0,{}\\n",compressed.len())).unwrap();
+   std::fs::write(&manifest,format!("{target},crawl-data/test.warc.gz,0,{}\n",compressed.len())).unwrap();
 
    let fetched=std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
    let fetched_in_call=fetched.clone();
