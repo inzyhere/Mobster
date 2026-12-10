@@ -290,10 +290,13 @@ fn extract_xml_feed_urls(input: &str, base_url: &str) -> Vec<String> {
 }
 
 fn is_feed_content_type(content_type: &str) -> bool {
-    !crate::is_html_content_type(content_type)
-        && (content_type.contains("xml")
-            || content_type.contains("rss")
-            || content_type.contains("atom"))
+    if crate::is_html_content_type(content_type) {
+        return false;
+    }
+    let media_type = content_type.split(';').next().unwrap_or("").trim();
+    media_type.eq_ignore_ascii_case("application/xml")
+        || media_type.eq_ignore_ascii_case("text/xml")
+        || media_type.to_ascii_lowercase().ends_with("+xml")
 }
 
 fn enqueue_discovered_links(
@@ -530,6 +533,28 @@ pub async fn crawl_one(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn feed_content_type_requires_a_real_xml_media_type() {
+        for value in [
+            "application/xml",
+            "text/xml; charset=utf-8",
+            "application/rss+xml",
+            "application/atom+xml; charset=utf-8",
+            "application/vnd.example.feed+xml",
+        ] {
+            assert!(is_feed_content_type(value), "{value}");
+        }
+        for value in [
+            "application/notxml",
+            "application/xml-dtd",
+            "text/plain",
+            "text/html",
+            "application/xhtml+xml",
+        ] {
+            assert!(!is_feed_content_type(value), "{value}");
+        }
+    }
 
     #[test]
     fn xhtml_is_classified_as_html_not_as_a_feed() {
