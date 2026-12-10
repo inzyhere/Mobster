@@ -132,7 +132,7 @@ private data class MobsterDirectoryResult(
     val title: String, val url: String, val domain: String, val snippet: String,
     val alternateSources: List<MobsterAlternateSource> = emptyList()
 )
-private data class MobsterDirectoryPage(val results: List<MobsterDirectoryResult>, val hasMore: Boolean)
+private data class MobsterDirectoryPage(val results: List<MobsterDirectoryResult>, val hasMore: Boolean, val sourceLabel: String = "Mobster Search")
 
 private suspend fun searchMobsterDirectory(query: String, page: Int): MobsterDirectoryPage =
     withContext(Dispatchers.IO) {
@@ -193,6 +193,89 @@ private suspend fun searchMobsterDirectory(query: String, page: Int): MobsterDir
                 }
             }
             MobsterDirectoryPage(parsed.distinctBy { it.url }, payload.optBoolean("has_more"))
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+private object MwmblAnonymousRateLimiter {
+    @Volatile private var nextAllowedAtMs = 0L
+
+    fun awaitSlot() {
+        val waitMs = synchronized(this) {
+            val now = System.currentTimeMillis()
+            val wait = (nextAllowedAtMs - now).coerceAtLeast(0L)
+            nextAllowedAtMs = now + wait + 1_100L
+            wait
+        }
+        if (waitMs > 0L) Thread.sleep(waitMs)
+    }
+}
+
+private suspend fun searchMwmbl(query: String, page: Int): MobsterDirectoryPage =
+    withContext(Dispatchers.IO) {
+        require(page == 0) { "More pages are not available from the anonymous Mwmbl endpoint yet." }
+        MwmblAnonymousRateLimiter.awaitSlot()
+        val requestUrl = URL("https://api.mwmbl.org/api/v2/search/?q=${Uri.encode(query)}")
+        val connection = (requestUrl.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            instanceFollowRedirects = false
+            connectTimeout = 8_000
+            readTimeout = 12_000
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Accept-Language", "en-IN,en;q=0.9")
+            setRequestProperty("User-Agent", "Mobster-Android/0.6")
+        }
+        try {
+            val responseCode = connection.responseCode
+            if (responseCode !in 200..299) {
+                val detail = when (responseCode) {
+                    429 -> "Mwmbl's anonymous search limit was reached. Try again later."
+                    503 -> "Mwmbl search is temporarily unavailable."
+                    else -> "Mwmbl search returned HTTP $responseCode."
+                }
+                throw IllegalStateException(detail)
+            }
+            if (!connection.contentType.orEmpty().lowercase().contains("application/json")) {
+                throw IllegalStateException("Mwmbl returned an unexpected response format.")
+            }
+            val maxResponseBytes = 1 * 1024 * 1024
+            if (connection.contentLengthLong > maxResponseBytes.toLong()) {
+                throw IllegalStateException("Mwmbl response exceeded the size limit.")
+            }
+            val body = connection.inputStream.use { stream ->
+                val output = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(8 * 1024)
+                while (true) {
+                    val count = stream.read(buffer)
+                    if (count < 0) break
+                    if (output.size() + count > maxResponseBytes) {
+                        throw IllegalStateException("Mwmbl response exceeded the size limit.")
+                    }
+                    output.write(buffer, 0, count)
+                }
+                output.toString(Charsets.UTF_8.name())
+            }
+            val payload = JSONObject(body)
+            val array = payload.optJSONArray("results") ?: JSONArray()
+            val parsed = buildList {
+                for (index in 0 until minOf(array.length(), 20)) {
+                    val item = array.optJSONObject(index) ?: continue
+                    val rawUrl = item.optString("url").trim()
+                    if (rawUrl.length !in 1..2_048) continue
+                    val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: continue
+                    if ((!uri.scheme.equals("https", true) && !uri.scheme.equals("http", true)) ||
+                        uri.host.isNullOrBlank() || !uri.userInfo.isNullOrBlank()) continue
+                    val domain = uri.host.orEmpty().removePrefix("www.")
+                    add(MobsterDirectoryResult(
+                        title = item.optString("title").ifBlank { domain }.take(512),
+                        url = rawUrl,
+                        domain = domain,
+                        snippet = item.optString("content").take(1_000)
+                    ))
+                }
+            }.distinctBy { it.url }
+            MobsterDirectoryPage(parsed, hasMore = false, sourceLabel = "Mwmbl Web Index")
         } finally {
             connection.disconnect()
         }
@@ -442,27 +525,26 @@ private fun DiscoverySearchScreen(
             }
             val requestId = searchGeneration
             val requestedPage = if (append) directoryPage + 1 else 0
-            if (!BuildConfig.MOBSTER_SEARCH_API_BASE_URL.trim().startsWith("https://")) {
-                loading = false
-                status = "Mobster Search is not connected yet"
-                directoryError = "The Mobster Search node needs a secure, reachable API endpoint before web listings can load."
-                return
-            }
             loading = true
             status = if (append) "Loading more directory listings…" else "Searching Mobster Directory…"
             scope.launch {
                 try {
-                    val response = searchMobsterDirectory(clean, requestedPage)
+                    val configuredBaseUrl = BuildConfig.MOBSTER_SEARCH_API_BASE_URL.trim()
+                    val response = if (configuredBaseUrl.startsWith("https://")) {
+                        searchMobsterDirectory(clean, requestedPage)
+                    } else {
+                        searchMwmbl(clean, requestedPage)
+                    }
                     if (requestId != searchGeneration || query.trim() != clean || selectedTab != "Web") return@launch
                     directoryResults = (if (append) directoryResults + response.results else response.results).distinctBy { it.url }
                     directoryPage = requestedPage
                     directoryHasMore = response.hasMore
-                    status = if (directoryResults.isEmpty()) "No indexed pages found" else "${directoryResults.size} web listings"
+                    status = if (directoryResults.isEmpty()) "No web listings found" else "${directoryResults.size} web listings · ${response.sourceLabel}"
                     directoryError = ""
                 } catch (error: Exception) {
                     if (requestId == searchGeneration && query.trim() == clean && selectedTab == "Web") {
                         directoryError = error.message ?: "Search is temporarily unavailable."
-                        status = "Mobster Directory unavailable"
+                        status = "Web search unavailable"
                     }
                 } finally {
                     if (requestId == searchGeneration) loading = false
@@ -951,10 +1033,10 @@ private fun DiscoverySearchScreen(
                         Surface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(MobsterCorners.card),
                             color = MaterialTheme.colorScheme.surfaceVariant) {
                             Column(Modifier.padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
-                                Text("Mobster Search unavailable", style = MaterialTheme.typography.titleSmall)
+                                Text("Web search unavailable", style = MaterialTheme.typography.titleSmall)
                                 Text(directoryError, style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                if (BuildConfig.MOBSTER_SEARCH_API_BASE_URL.isNotBlank()) {
+                                if (directoryError.isNotBlank()) {
                                     TextButton(onClick = { runSearch(query, "Web") }) { Text("Retry") }
                                 }
                             }
