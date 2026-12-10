@@ -4,6 +4,10 @@ use std::{net::SocketAddr, time::Duration};
 use url::Url;
 
 pub fn validate_peer_endpoint(base_url: &str) -> Result<Url> {
+    let original = Url::parse(base_url).context("invalid peer endpoint URL")?;
+    if original.fragment().is_some() {
+        bail!("peer endpoint must not contain a URL fragment");
+    }
     let parsed = crate::url_safety::validate_crawl_url(base_url)
         .context("peer endpoint failed URL safety validation")?;
     if parsed.scheme() != "https" || parsed.query().is_some() || parsed.fragment().is_some()
