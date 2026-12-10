@@ -527,8 +527,35 @@ impl Frontier {
         ).optional().map_err(Into::into)
     }
 
-    /// Store bounded HTTP validators; missing values preserve prior validators.
+    /// Replace validators from a fresh successful response. Missing headers
+    /// clear old values because the origin may have stopped issuing them.
     pub fn set_page_validators(
+        &mut self,
+        url: &str,
+        etag: Option<&str>,
+        last_modified: Option<&str>,
+        updated_at: i64,
+    ) -> Result<()> {
+        if url.is_empty() || url.len() > 2_048
+            || etag.is_some_and(|value| value.len() > 4_096)
+            || last_modified.is_some_and(|value| value.len() > 256)
+        {
+            bail!("invalid page validator values");
+        }
+        self.connection.execute(
+            "INSERT INTO page_validators(url, etag, last_modified, updated_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(url) DO UPDATE SET
+                 etag = excluded.etag,
+                 last_modified = excluded.last_modified,
+                 updated_at = excluded.updated_at",
+            params![url, etag.filter(|v| !v.is_empty()), last_modified.filter(|v| !v.is_empty()), updated_at],
+        )?;
+        Ok(())
+    }
+
+    /// A 304 may omit validators; retain the values used for the conditional request.
+    pub fn refresh_page_validators(
         &mut self,
         url: &str,
         etag: Option<&str>,
@@ -743,7 +770,7 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
-    fn page_validators_survive_frontier_restart_and_update_independently() {
+    fn page_validators_survive_restart_and_fresh_responses_replace_missing_values() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("frontier.sqlite");
         {
@@ -754,8 +781,24 @@ mod tests {
         let saved = frontier.page_validators("https://example.org/a").unwrap().unwrap();
         assert_eq!(saved.etag.as_deref(), Some("\"v1\""));
         assert_eq!(saved.last_modified.as_deref(), Some("Wed, 21 Oct 2015 07:28:00 GMT"));
+
+        // A fresh 200 without Last-Modified must clear the old validator.
         frontier.set_page_validators("https://example.org/a", Some("\"v2\""), None, 20).unwrap();
-        assert_eq!(frontier.page_validators("https://example.org/a").unwrap().unwrap().last_modified.as_deref(), Some("Wed, 21 Oct 2015 07:28:00 GMT"));
+        let saved = frontier.page_validators("https://example.org/a").unwrap().unwrap();
+        assert_eq!(saved.etag.as_deref(), Some("\"v2\""));
+        assert_eq!(saved.last_modified, None);
+
+        // A 304 that omits ETag must retain the validator sent on the request.
+        frontier.refresh_page_validators("https://example.org/a", None, Some("Fri, 23 Oct 2015 07:28:00 GMT"), 30).unwrap();
+        let saved = frontier.page_validators("https://example.org/a").unwrap().unwrap();
+        assert_eq!(saved.etag.as_deref(), Some("\"v2\""));
+        assert_eq!(saved.last_modified.as_deref(), Some("Fri, 23 Oct 2015 07:28:00 GMT"));
+
+        // A later fresh 200 with neither header clears both validators.
+        frontier.set_page_validators("https://example.org/a", None, None, 40).unwrap();
+        let saved = frontier.page_validators("https://example.org/a").unwrap().unwrap();
+        assert_eq!(saved.etag, None);
+        assert_eq!(saved.last_modified, None);
     }
 
     #[test]
