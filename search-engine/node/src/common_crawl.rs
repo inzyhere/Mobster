@@ -83,6 +83,21 @@ fn manifest_hash(path:&Path)->Result<String>{
 pub struct ImportReport { pub imported:usize,pub skipped:usize,pub failed:usize,pub resumed_after_line:u64,pub complete:bool }
 
 pub async fn import_records_csv(manifest:&Path,data_dir:&Path,max_records:usize)->Result<ImportReport>{
+    import_records_csv_with(manifest,data_dir,max_records,|record| async move {
+        crate::fetch::fetch_common_crawl_warc_range(&record.filename,record.offset,record.length).await
+    }).await
+}
+
+async fn import_records_csv_with<F,Fut>(
+    manifest:&Path,
+    data_dir:&Path,
+    max_records:usize,
+    fetch:F,
+)->Result<ImportReport>
+where
+    F: Fn(Record)->Fut,
+    Fut: std::future::Future<Output=Result<Vec<u8>>>,
+{
     if !(1..=MAX_BATCH).contains(&max_records){bail!("max-records must be 1..={MAX_BATCH}");}
     let hash=manifest_hash(manifest)?;
     fs::create_dir_all(data_dir)?;
@@ -119,7 +134,7 @@ pub async fn import_records_csv(manifest:&Path,data_dir:&Path,max_records:usize)
           match parse_record(raw){
             Err(e)=>{skipped+=1;tracing::warn!(line=n,error=%e,"skipping invalid Common Crawl row");}
             Ok(record)=>{
-              let compressed=match crate::fetch::fetch_common_crawl_warc_range(&record.filename,record.offset,record.length).await{
+              let compressed=match fetch(record).await{
                 Ok(v)=>v,Err(e)=>{failed+=1;tracing::warn!(line=n,error=%e,"Common Crawl fetch failed; row remains pending");break;}
               };
               let import_key=format!("{hash}:{n}");
@@ -184,6 +199,62 @@ mod tests{
    let repeated=import_records_csv(&manifest,&data,1).await.unwrap();
    assert_eq!(repeated.skipped,0);
    assert!(repeated.complete);
+ }
+
+ #[tokio::test]
+ async fn importer_fetches_and_appends_a_valid_manifest_capture(){
+   use flate2::{write::GzEncoder,Compression};
+   use std::io::Write;
+
+   let temp=tempfile::tempdir().unwrap();
+   let manifest=temp.path().join("valid-records.csv");
+   let data=temp.path().join("data");
+   let target="https://example.org/from-common-crawl";
+   let http=b"HTTP/1.1 200 OK\\r\\nContent-Type: text/html\\r\\n\\r\\n<title>Common Crawl Fixture</title>";
+   let warc=format!(
+     "WARC/1.0\\r\\nWARC-Type: response\\r\\nWARC-Target-URI: {target}\\r\\nContent-Length: {}\\r\\n\\r\\n",
+     http.len()
+   );
+   let mut encoder=GzEncoder::new(Vec::new(),Compression::default());
+   encoder.write_all(warc.as_bytes()).unwrap();
+   encoder.write_all(http).unwrap();
+   encoder.write_all(b"\\r\\n\\r\\n").unwrap();
+   let compressed=encoder.finish().unwrap();
+   std::fs::write(&manifest,format!("{target},crawl-data/test.warc.gz,0,{}\\n",compressed.len())).unwrap();
+
+   let fetched=std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+   let fetched_in_call=fetched.clone();
+   let fixture=compressed.clone();
+   let report=import_records_csv_with(&manifest,&data,10,move |record| {
+     assert_eq!(record.filename,"crawl-data/test.warc.gz");
+     assert_eq!(record.offset,0);
+     assert_eq!(record.length,fixture.len() as u64);
+     fetched_in_call.fetch_add(1,std::sync::atomic::Ordering::SeqCst);
+     let bytes=fixture.clone();
+     async move { Ok(bytes) }
+   }).await.unwrap();
+
+   assert_eq!(report.imported,1);
+   assert_eq!(report.skipped,0);
+   assert_eq!(report.failed,0);
+   assert!(report.complete);
+   assert_eq!(fetched.load(std::sync::atomic::Ordering::SeqCst),1);
+
+   let mut imported=Vec::new();
+   assert_eq!(crate::archive::for_each_response(&data.join("crawl.warc.gz"),|response|{
+     imported.push(response);
+     Ok(())
+   }).unwrap(),1);
+   assert_eq!(imported[0].target_url,target);
+   assert_eq!(imported[0].body,b"<title>Common Crawl Fixture</title>");
+
+   let repeated=import_records_csv_with(&manifest,&data,10,|_| async {
+     panic!("completed manifest must not fetch again");
+     #[allow(unreachable_code)]
+     Ok(Vec::new())
+   }).await.unwrap();
+   assert!(repeated.complete);
+   assert_eq!(repeated.imported,0);
  }
 
  #[test] fn record_limits_and_url_policy(){assert!(parse_record("https://example.org/,crawl-data/x.warc.gz,0,10").is_ok());
