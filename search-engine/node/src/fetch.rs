@@ -100,9 +100,7 @@ pub async fn fetch_public_conditional(
             bail!("response body exceeds {MAX_BODY_BYTES} bytes");
         }
     }
-    if response.headers().get_all("content-encoding").iter().any(|encoding| {
-        encoding.to_str().map_or(true, |value| !value.trim().eq_ignore_ascii_case("identity"))
-    }) {
+    if has_non_identity_content_encoding(response.headers()) {
         bail!("compressed or ambiguous HTTP response content encodings are not accepted by the crawler yet");
     }
 
@@ -127,6 +125,12 @@ pub async fn fetch_public_conditional(
         status_line,
         headers,
         body,
+    })
+}
+
+fn has_non_identity_content_encoding(headers: &reqwest::header::HeaderMap) -> bool {
+    headers.get_all("content-encoding").iter().any(|value| {
+        value.to_str().map_or(true, |value| !value.trim().eq_ignore_ascii_case("identity"))
     })
 }
 
@@ -298,9 +302,7 @@ fn validate_common_crawl_range_headers(
     if status != reqwest::StatusCode::PARTIAL_CONTENT {
         bail!("Common Crawl range request returned HTTP {status}; expected 206 Partial Content");
     }
-    if headers.get_all("content-encoding").iter().any(|value| {
-        value.to_str().map_or(true, |value| !value.trim().eq_ignore_ascii_case("identity"))
-    }) {
+    if has_non_identity_content_encoding(headers) {
         bail!("encoded or ambiguous Common Crawl range responses are not accepted");
     }
     let end = offset.checked_add(length - 1)
@@ -429,6 +431,23 @@ mod common_crawl_http_tests {
             request
         });
         (Url::parse(&format!("http://{address}/fixture.warc.gz")).unwrap(), task)
+    }
+
+    #[test]
+    fn every_content_encoding_header_must_be_identity() {
+        use reqwest::header::{HeaderMap, HeaderValue};
+        let mut headers = HeaderMap::new();
+        assert!(!has_non_identity_content_encoding(&headers));
+        headers.append("content-encoding", HeaderValue::from_static("identity"));
+        assert!(!has_non_identity_content_encoding(&headers));
+        headers.append("content-encoding", HeaderValue::from_static("gzip"));
+        assert!(has_non_identity_content_encoding(&headers));
+        headers.clear();
+        headers.append("content-encoding", HeaderValue::from_static("identity, gzip"));
+        assert!(has_non_identity_content_encoding(&headers));
+        headers.clear();
+        headers.append("content-encoding", HeaderValue::from_static(" "));
+        assert!(has_non_identity_content_encoding(&headers));
     }
 
     fn test_client() -> Client {
