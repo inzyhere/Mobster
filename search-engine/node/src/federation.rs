@@ -195,7 +195,7 @@ pub fn merge_ranked_results_with_local(registry: &PeerRegistry, batches: &[PeerR
             // happened to finish its request first.
             if rank == 1 {
                 entry.title = hit.title.chars().take(512).collect();
-                entry.domain = if hit.domain.is_empty() { host } else { hit.domain.chars().take(253).collect() };
+                entry.domain = host;
                 entry.snippet = hit.snippet.chars().take(1_000).collect();
             }
         }
