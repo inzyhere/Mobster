@@ -425,7 +425,7 @@ pub async fn crawl_one(
         schedule_origin(frontier, &host, unix_now(), delay_ms)?;
 
         if response.status_code == 304 {
-            frontier.set_page_validators(
+            frontier.refresh_page_validators(
                 current.as_str(),
                 header_value(&response, "etag"),
                 header_value(&response, "last-modified"),
