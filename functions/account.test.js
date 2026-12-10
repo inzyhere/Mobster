@@ -295,3 +295,43 @@ test("account deletion retry succeeds when Firebase Auth identity was already de
   assert.deepEqual(result, { deleted: true });
   assert.equal(db.docs.has("accountDeletionJobs/" + uid), false);
 });
+
+test("account deletion fails closed on an unknown persisted job state", async () => {
+  const uid = "malformed-job";
+  const marker = { status: "completed-but-not-finalized", attempt: 1 };
+  const db = fakeDb({ ["accountDeletionJobs/" + uid]: { ...marker } });
+  let authTouched = false;
+  await assert.rejects(
+    deleteMobsterAccount({
+      db,
+      bucket: { async deleteFiles() {} },
+      auth: {
+        async deleteUser() { authTouched = true; }
+      },
+      uid
+    }),
+    error => error.code === "failed-precondition"
+  );
+  assert.deepEqual(db.docs.get("accountDeletionJobs/" + uid), marker);
+  assert.equal(authTouched, false);
+});
+
+test("account deletion fails closed when an in-progress job has no valid lease", async () => {
+  const uid = "malformed-lease";
+  const marker = { status: "in_progress", attempt: 1, leaseUntil: "not-a-timestamp" };
+  const db = fakeDb({ ["accountDeletionJobs/" + uid]: { ...marker } });
+  let authTouched = false;
+  await assert.rejects(
+    deleteMobsterAccount({
+      db,
+      bucket: { async deleteFiles() {} },
+      auth: {
+        async deleteUser() { authTouched = true; }
+      },
+      uid
+    }),
+    error => error.code === "failed-precondition"
+  );
+  assert.deepEqual(db.docs.get("accountDeletionJobs/" + uid), marker);
+  assert.equal(authTouched, false);
+});
