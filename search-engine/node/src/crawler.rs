@@ -89,12 +89,15 @@ async fn wait_with_lease(frontier: &mut Frontier, job: &mut CrawlJob, delay_ms: 
     Ok(())
 }
 
-fn schedule_origin(frontier: &mut Frontier, host: &str, now: i64, delay_ms: u64) -> Result<()> {
-    frontier.set_origin_schedule(
-        host,
-        now.saturating_add(delay_seconds(delay_ms)),
-        delay_ms,
-    )
+async fn reserve_origin_request(
+    frontier: &mut Frontier,
+    job: &mut CrawlJob,
+    host: &str,
+    delay_ms: u64,
+) -> Result<()> {
+    let slot_at = frontier.reserve_origin_slot(host, unix_now(), delay_ms)?;
+    let wait_seconds = slot_at.saturating_sub(unix_now()).max(0) as u64;
+    wait_with_lease(frontier, job, wait_seconds.saturating_mul(1_000)).await
 }
 
 fn enqueue_robots_sitemaps(frontier: &mut Frontier, body: &str, depth: u32) -> Result<usize> {
@@ -156,6 +159,10 @@ async fn ensure_robots(
         if !visited_robots.insert(robots_url.as_str().to_owned()) {
             break;
         }
+        let robots_host = robots_url.host_str()
+            .ok_or_else(|| anyhow!("robots URL has no host"))?
+            .to_ascii_lowercase();
+        reserve_origin_request(frontier, job, &robots_host, 1_000).await?;
         let response = match fetch::fetch_public(robots_url.as_str()).await {
             Ok(response) => response,
             Err(error) => {
@@ -219,9 +226,6 @@ async fn ensure_robots(
 
     frontier.cache_robots(&robots_origin, response.status_code, &body, now)?;
     enqueue_robots_sitemaps(frontier, &body, job.depth)?;
-    let delay_ms = polite_delay_ms(&policy);
-    schedule_origin(frontier, &host, now, delay_ms)?;
-    wait_with_lease(frontier, job, delay_ms).await?;
     Ok(RobotsLoad::Ready(policy))
 }
 
@@ -406,6 +410,10 @@ pub async fn crawl_one(
             return Ok(CrawlOutcome::Disallowed { url: current.to_string() });
         }
 
+        let host = current.host_str().unwrap_or_default().to_ascii_lowercase();
+        let delay_ms = polite_delay_ms(&policy);
+        reserve_origin_request(frontier, job, &host, delay_ms).await?;
+
         let validators = frontier.page_validators(current.as_str())?;
         let response = match fetch::fetch_public_conditional(
             current.as_str(),
@@ -420,10 +428,6 @@ pub async fn crawl_one(
                 return Ok(CrawlOutcome::Deferred { url: job.url.clone(), retry_at });
             }
         };
-
-        let host = current.host_str().unwrap_or_default().to_ascii_lowercase();
-        let delay_ms = polite_delay_ms(&policy);
-        schedule_origin(frontier, &host, unix_now(), delay_ms)?;
 
         if response.status_code == 304 {
             frontier.refresh_page_validators(
@@ -474,7 +478,6 @@ pub async fn crawl_one(
                 }
             };
             redirects += 1;
-            wait_with_lease(frontier, job, delay_ms).await?;
             current = next;
             continue;
         }
