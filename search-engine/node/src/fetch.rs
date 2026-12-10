@@ -193,6 +193,56 @@ mod tests {
     }
 
     #[test]
+    fn common_crawl_range_headers_accept_an_exact_partial_response() {
+        use reqwest::header::{HeaderMap, HeaderValue, CONTENT_LENGTH, CONTENT_RANGE};
+        let mut headers = HeaderMap::new();
+        headers.insert(CONTENT_RANGE, HeaderValue::from_static("bytes 100-199/1000"));
+        headers.insert(CONTENT_LENGTH, HeaderValue::from_static("100"));
+        assert!(validate_common_crawl_range_headers(
+            reqwest::StatusCode::PARTIAL_CONTENT, &headers, 100, 100
+        ).is_ok());
+    }
+
+    #[test]
+    fn common_crawl_range_headers_reject_invalid_status_and_ranges() {
+        use reqwest::header::{HeaderMap, HeaderValue, CONTENT_LENGTH, CONTENT_RANGE};
+        let mut headers = HeaderMap::new();
+        headers.insert(CONTENT_RANGE, HeaderValue::from_static("bytes 100-199/1000"));
+        headers.insert(CONTENT_LENGTH, HeaderValue::from_static("100"));
+        assert!(validate_common_crawl_range_headers(
+            reqwest::StatusCode::OK, &headers, 100, 100
+        ).is_err());
+
+        for value in ["bytes 101-199/1000", "bytes 100-199/200", "bytes 100-199/*"] {
+            headers.insert(CONTENT_RANGE, HeaderValue::from_str(value).unwrap());
+            assert!(validate_common_crawl_range_headers(
+                reqwest::StatusCode::PARTIAL_CONTENT, &headers, 100, 100
+            ).is_err(), "{value}");
+        }
+        headers.remove(CONTENT_RANGE);
+        assert!(validate_common_crawl_range_headers(
+            reqwest::StatusCode::PARTIAL_CONTENT, &headers, 100, 100
+        ).is_err());
+    }
+
+    #[test]
+    fn common_crawl_range_headers_reject_encoded_or_wrong_length_bodies() {
+        use reqwest::header::{HeaderMap, HeaderValue, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_RANGE};
+        let mut headers = HeaderMap::new();
+        headers.insert(CONTENT_RANGE, HeaderValue::from_static("bytes 0-9/100"));
+        headers.insert(CONTENT_LENGTH, HeaderValue::from_static("10"));
+        headers.insert(CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+        assert!(validate_common_crawl_range_headers(
+            reqwest::StatusCode::PARTIAL_CONTENT, &headers, 0, 10
+        ).is_err());
+        headers.remove(CONTENT_ENCODING);
+        headers.insert(CONTENT_LENGTH, HeaderValue::from_static("9"));
+        assert!(validate_common_crawl_range_headers(
+            reqwest::StatusCode::PARTIAL_CONTENT, &headers, 0, 10
+        ).is_err());
+    }
+
+    #[test]
     fn redirect_targets_cannot_reach_private_addresses() {
         let current = Url::parse("https://example.org/").unwrap();
         for target in [
@@ -222,6 +272,44 @@ fn valid_common_crawl_warc_filename(filename: &str) -> bool {
 }
 
 const COMMON_CRAWL_MAX_RANGE_BYTES: u64 = 12 * 1024 * 1024;
+
+fn validate_common_crawl_range_headers(
+    status: reqwest::StatusCode,
+    headers: &reqwest::header::HeaderMap,
+    offset: u64,
+    length: u64,
+) -> Result<()> {
+    use reqwest::header::{CONTENT_LENGTH, CONTENT_RANGE};
+
+    if status != reqwest::StatusCode::PARTIAL_CONTENT {
+        bail!("Common Crawl range request returned HTTP {status}; expected 206 Partial Content");
+    }
+    if headers.get("content-encoding")
+        .is_some_and(|value| value.to_str().map_or(true, |value| !value.eq_ignore_ascii_case("identity")))
+    {
+        bail!("encoded Common Crawl range responses are not accepted");
+    }
+    let end = offset.checked_add(length - 1)
+        .ok_or_else(|| anyhow!("Common Crawl WARC byte range overflows"))?;
+    let expected_range = format!("bytes {offset}-{end}/");
+    let content_range = headers.get(CONTENT_RANGE)
+        .ok_or_else(|| anyhow!("Common Crawl response omitted Content-Range"))?
+        .to_str().context("invalid Common Crawl Content-Range")?;
+    let total = content_range.strip_prefix(&expected_range)
+        .filter(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
+        .and_then(|value| value.parse::<u64>().ok())
+        .ok_or_else(|| anyhow!("Common Crawl Content-Range does not match the requested byte interval"))?;
+    if total <= end {
+        bail!("Common Crawl Content-Range total is smaller than the requested interval");
+    }
+    if let Some(value) = headers.get(CONTENT_LENGTH) {
+        let actual = value.to_str()?.parse::<u64>().context("invalid Common Crawl Content-Length")?;
+        if actual != length {
+            bail!("Common Crawl Content-Length does not match the requested range");
+        }
+    }
+    Ok(())
+}
 
 /// Fetch one Common Crawl WARC byte range through the same DNS-pinned,
 /// redirect-disabled transport boundary as ordinary Mobster crawling.
@@ -274,31 +362,7 @@ pub async fn fetch_common_crawl_warc_range(
         .header(ACCEPT_ENCODING, "identity")
         .header(RANGE, format!("bytes={offset}-{end}"))
         .send().await.context("request Common Crawl WARC byte range")?;
-    if response.status() != reqwest::StatusCode::PARTIAL_CONTENT {
-        bail!("Common Crawl range request returned HTTP {}; expected 206 Partial Content", response.status());
-    }
-    if response.headers().get("content-encoding")
-        .is_some_and(|value| value.to_str().map_or(true, |value| !value.eq_ignore_ascii_case("identity")))
-    {
-        bail!("encoded Common Crawl range responses are not accepted");
-    }
-    let expected_range = format!("bytes {offset}-{end}/");
-    let content_range = response.headers().get(CONTENT_RANGE)
-        .ok_or_else(|| anyhow!("Common Crawl response omitted Content-Range"))?
-        .to_str().context("invalid Common Crawl Content-Range")?;
-    let total = content_range.strip_prefix(&expected_range)
-        .filter(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
-        .and_then(|value| value.parse::<u64>().ok())
-        .ok_or_else(|| anyhow!("Common Crawl Content-Range does not match the requested byte interval"))?;
-    if total <= end {
-        bail!("Common Crawl Content-Range total is smaller than the requested interval");
-    }
-    if let Some(value) = response.headers().get(CONTENT_LENGTH) {
-        let actual = value.to_str()?.parse::<u64>().context("invalid Common Crawl Content-Length")?;
-        if actual != length {
-            bail!("Common Crawl Content-Length does not match the requested range");
-        }
-    }
+    validate_common_crawl_range_headers(response.status(), response.headers(), offset, length)?;
 
     let mut body = Vec::with_capacity(length as usize);
     let mut response = response;
