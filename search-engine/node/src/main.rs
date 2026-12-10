@@ -84,6 +84,14 @@ pub fn is_html_content_type(value: &str) -> bool {
         || media_type.eq_ignore_ascii_case("application/xhtml+xml")
 }
 
+/// True for XML media types without misclassifying unrelated types containing "xml".
+fn is_xml_content_type(value: &str) -> bool {
+    let media_type = value.split(';').next().unwrap_or("").trim();
+    media_type.eq_ignore_ascii_case("application/xml")
+        || media_type.eq_ignore_ascii_case("text/xml")
+        || media_type.to_ascii_lowercase().ends_with("+xml")
+}
+
 const MAX_QUERY_CHARS: usize = 512;
 const MAX_URL_BYTES: usize = 2_048;
 const MAX_TITLE_BYTES: usize = 512;
@@ -1557,8 +1565,7 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
             .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
             .map(|(_, value)| value.to_ascii_lowercase())
             .unwrap_or_default();
-        let is_xml = content_type.starts_with("application/xml")
-            || content_type.starts_with("text/xml");
+        let is_xml = is_xml_content_type(&content_type);
         if !(is_html_content_type(&content_type) || content_type.starts_with("text/plain") || is_xml) {
             return Ok(());
         }
@@ -1575,7 +1582,7 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
             warn!(url = %response.target_url, "skipping response with unsupported charset or invalid text encoding");
             return Ok(());
         };
-        let is_html = content_type.starts_with("text/html");
+        let is_html = is_html_content_type(&content_type);
         if is_html && html_has_noindex(&raw) {
             return Ok(());
         }
@@ -3240,6 +3247,28 @@ mod tests {
         assert!(is_html_content_type("application/xhtml+xml; charset=UTF-8"));
         assert!(!is_html_content_type("application/xml"));
         assert!(!is_html_content_type("text/plain"));
+    }
+
+    #[test]
+    fn xml_content_type_requires_a_real_xml_media_type() {
+        for value in [
+            "application/xml",
+            "text/xml; charset=utf-8",
+            "application/rss+xml",
+            "application/atom+xml",
+            "application/vnd.example.document+xml",
+        ] {
+            assert!(is_xml_content_type(value), "{value}");
+        }
+        for value in [
+            "application/notxml",
+            "application/xml-dtd",
+            "text/plain",
+            "text/html",
+            "application/xhtml+xml",
+        ] {
+            assert!(!is_xml_content_type(value), "{value}");
+        }
     }
 
     #[tokio::test]
