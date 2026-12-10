@@ -911,7 +911,7 @@ fn jsonld_has_video_object(value: &serde_json::Value) -> bool {
                 }),
                 _ => false,
             });
-            let has_source = ["contentUrl", "embedUrl"]
+            let has_source = ["contentUrl", "embedUrl", "thumbnailUrl"]
                 .iter()
                 .any(|key| object.get(*key).is_some_and(|value| match value {
                     serde_json::Value::String(text) => !text.trim().is_empty(),
@@ -1512,13 +1512,18 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
         // Tantivy term deletes only affect committed segments, not documents
         // staged earlier in this writer. Commit before replaying a duplicate
         // source URL so the newer response can reliably replace the old one.
-        if !seen_source_urls.insert(normalized_url.clone()) {
+        let duplicate_source_url = !seen_source_urls.insert(normalized_url.clone());
+        if duplicate_source_url {
             writer.commit().context("commit WARC replay before replacing a source URL")?;
         }
         // Archive order is chronological. Delete the prior indexed version
         // before deciding whether this newer response is eligible for search.
         // This also removes stale results after redirects, errors or noindex.
         writer.delete_term(Term::from_field_text(fields.source_url, &normalized_url));
+        if duplicate_source_url {
+            // Persist the source-wide deletion before adding the newest response.
+            writer.commit().context("commit WARC source replacement deletion")?;
+        }
         // Also remove a prior canonical document that may have been created
         // by older ingestion paths or by another fetched URL declaring it.
 
