@@ -105,6 +105,7 @@ pub fn is_xml_content_type(value: &str) -> bool {
     };
     is_token(type_name)
         && is_token(subtype)
+        && subtype.len() > "+xml".len()
         && subtype.to_ascii_lowercase().ends_with("+xml")
 }
 
