@@ -207,15 +207,15 @@ mod tests{
    use std::io::Write;
 
    fn warc_fixture(target:&str)->Vec<u8>{
-     let http=b"HTTP/1.1 200 OK\\r\\nContent-Type: text/html\\r\\n\\r\\nretry fixture";
+     let http=b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\nretry fixture";
      let header=format!(
-       "WARC/1.0\\r\\nWARC-Type: response\\r\\nWARC-Target-URI: {target}\\r\\nContent-Length: {}\\r\\n\\r\\n",
+       "WARC/1.0\r\nWARC-Type: response\r\nWARC-Target-URI: {target}\r\nContent-Length: {}\r\n\r\n",
        http.len()
      );
      let mut encoder=GzEncoder::new(Vec::new(),Compression::default());
      encoder.write_all(header.as_bytes()).unwrap();
      encoder.write_all(http).unwrap();
-     encoder.write_all(b"\\r\\n\\r\\n").unwrap();
+     encoder.write_all(b"\r\n\r\n").unwrap();
      encoder.finish().unwrap()
    }
 
@@ -227,7 +227,7 @@ mod tests{
    let first=warc_fixture(first_url);
    let second=warc_fixture(second_url);
    std::fs::write(&manifest,format!(
-     "{first_url},crawl-data/first.warc.gz,0,{}\\n{second_url},crawl-data/second.warc.gz,0,{}\\n",
+     "{first_url},crawl-data/first.warc.gz,0,{}\n{second_url},crawl-data/second.warc.gz,0,{}\n",
      first.len(),second.len()
    )).unwrap();
 
