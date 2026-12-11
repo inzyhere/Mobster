@@ -105,6 +105,13 @@ class MobsterAudioPlayerActivity : ComponentActivity() {
         }
         val current = session
         val track = current?.track ?: initial
+        val localMetadata by produceState<LocalMusicMetadata?>(null, current?.localUri) {
+            value = null
+            val uri = current?.localUri ?: return@produceState
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                readLocalMusicMetadata(this@MobsterAudioPlayerActivity, uri)
+            }
+        }
         val error = current?.error.orEmpty().ifBlank { playbackError }
         if (error.isNotBlank()) {
             Column(Modifier.fillMaxSize().systemBarsPadding().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -128,8 +135,9 @@ class MobsterAudioPlayerActivity : ComponentActivity() {
                 TextButton(onClick = { finish() }) { Text("Back") }
             }
         } else MusicNowPlayingScreen(
-            modifier = Modifier.systemBarsPadding(), title = track.title,
-            artist = track.artist.ifBlank { track.uploader.ifBlank { "Mobster Music" } }, artworkUrl = track.thumbnail,
+            modifier = Modifier.systemBarsPadding(), title = localMetadata?.title?.takeIf { it.isNotBlank() } ?: track.title,
+            artist = localMetadata?.artist?.takeIf { it.isNotBlank() } ?: track.artist.ifBlank { track.uploader.ifBlank { "Mobster Music" } }, artworkUrl = track.thumbnail,
+            localArtwork = localMetadata?.artwork,
             positionMs = position, durationMs = duration, isPlaying = playing, isBuffering = buffering,
             canGoPrevious = current.history.isNotEmpty(), canGoNext = current.queue.isNotEmpty(),
             onPlayPause = { if (player.playWhenReady && player.playbackState != Player.STATE_ENDED) player.pause()
@@ -139,7 +147,7 @@ class MobsterAudioPlayerActivity : ComponentActivity() {
             onShuffleToggle = { service.toggleAudioShuffle() }, onRepeatCycle = { service.cycleAudioRepeat() },
             queueItems = current.queue, onQueueItemClick = { service.selectAudio(it) }, onSeek = { player.seekTo(it) },
             volume = volume, onVolumeChange = { volume = it; player.volume = it },
-            album = track.album,
+            album = localMetadata?.album?.takeIf { it.isNotBlank() } ?: track.album,
             onDownload = if (current.localUri == null &&
                 (track.url.startsWith("https://") || track.url.startsWith("http://"))) {
                 { downloadTrack = track }

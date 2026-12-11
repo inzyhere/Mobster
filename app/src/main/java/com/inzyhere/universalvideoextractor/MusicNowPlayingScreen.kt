@@ -50,7 +50,8 @@ internal fun MusicNowPlayingScreen(
     onVolumeChange: ((Float) -> Unit)? = null,
     onDownload: (() -> Unit)? = null,
     onOpenDownloads: (() -> Unit)? = null,
-    album: String = ""
+    album: String = "",
+    localArtwork: android.graphics.Bitmap? = null
 ) {
     val activity = LocalContext.current as? Activity
     val foreground = MaterialTheme.colorScheme.onSurface
@@ -67,7 +68,7 @@ internal fun MusicNowPlayingScreen(
     }
 
     BoxWithConstraints(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
-        .mobsterAmbientThumbnail(artworkUrl)) {
+        .mobsterAmbientThumbnail(artworkUrl, localArtwork)) {
         val artworkSize = minOf(maxWidth - 48.dp, maxHeight * .45f, 420.dp).coerceAtLeast(100.dp)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
@@ -93,7 +94,9 @@ internal fun MusicNowPlayingScreen(
             Spacer(Modifier.height(8.dp))
             Surface(Modifier.size(artworkSize), shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant, shadowElevation = 8.dp) {
-                if (artworkUrl.isNotBlank()) AsyncImage(artworkUrl, "Artwork for $title",
+                if (localArtwork != null) AsyncImage(localArtwork, "Artwork for $title",
+                    Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                else if (artworkUrl.isNotBlank()) AsyncImage(artworkUrl, "Artwork for $title",
                     Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 else Box(contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.MusicNote, null, Modifier.size(68.dp), tint = secondary)

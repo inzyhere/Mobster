@@ -53,6 +53,24 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
     val owner by MobsterSession.accountId.collectAsState()
     var collection by remember(owner) { mutableStateOf("feed") }
     val scope = rememberCoroutineScope()
+    var creatorQuery by remember(owner) { mutableStateOf("") }
+    var submittedCreatorQuery by remember(owner) { mutableStateOf("") }
+    var creatorRows by remember(owner) { mutableStateOf<List<MobsterMusicFeedApi.Creator>>(emptyList()) }
+    var creatorCursor by remember(owner) { mutableStateOf<String?>(null) }
+    var creatorBusy by remember(owner) { mutableStateOf(false) }
+    var creatorError by remember(owner) { mutableStateOf(false) }
+    var creatorRefresh by remember(owner) { mutableIntStateOf(0) }
+    var creatorTitle by remember(owner) { mutableStateOf("") }
+    LaunchedEffect(owner, collection, submittedCreatorQuery, creatorRefresh) {
+        if (collection != "creators") return@LaunchedEffect
+        creatorBusy = true; creatorError = false; creatorCursor = null; creatorRows = emptyList()
+        try {
+            val page = MobsterMusicFeedApi.creators(owner, submittedCreatorQuery)
+            creatorRows = page.creators; creatorCursor = page.cursor
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { creatorError = true }
+        finally { creatorBusy = false }
+    }
     var playlists by remember(owner) { mutableStateOf<List<MobsterMusicFeedApi.Playlist>>(emptyList()) }
     var playlistBusy by remember(owner) { mutableStateOf(false) }
     var playlistError by remember(owner) { mutableStateOf(false) }
@@ -99,7 +117,8 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
     }
     LaunchedEffect(owner, collection, feedRefresh) {
         feedBusy = true; feedError = false
-        if (collection in setOf("downloads", "playlists") || (collection != "feed" && owner == null)) {
+        if (collection in setOf("downloads", "playlists", "creators") ||
+            (collection != "feed" && !collection.startsWith("creator:") && owner == null)) {
             feedBusy = false
             return@LaunchedEffect
         }
@@ -116,6 +135,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
             .putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, track.url)
             .putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, track.title)
             .putExtra(MobsterAudioPlayerActivity.EXTRA_ARTIST, track.artist)
+            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, track.thumbnail)
             .putExtra(MobsterAudioPlayerActivity.EXTRA_FEED_QUEUE, MobsterMusicFeedApi.encodeQueue(recommendations.drop(index + 1))))
     }
     LaunchedEffect(context) {
@@ -199,9 +219,50 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
         }
         item {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf("feed" to "For you", "recent" to "Recent", "saved" to "Saved", "liked" to "Liked", "playlists" to "Playlists", "downloads" to "Offline").forEach { (key, label) ->
+                listOf("feed" to "For you", "creators" to "Creators", "recent" to "Recent", "saved" to "Saved", "liked" to "Liked", "playlists" to "Playlists", "downloads" to "Offline").forEach { (key, label) ->
                     MobsterUnderlineTab(label, collection == key) { collection = key }
                 }
+            }
+        }
+        if (collection == "creators") {
+            item {
+                Text("Music creators", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(creatorQuery, { creatorQuery = it.take(100) }, Modifier.weight(1f),
+                        singleLine = true, label = { Text("Search creators") })
+                    TextButton(enabled = !creatorBusy, onClick = {
+                        submittedCreatorQuery = creatorQuery.trim(); creatorRefresh++
+                    }) { Text("Search") }
+                }
+                if (creatorBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (creatorError) TextButton(onClick = { creatorRefresh++ }) { Text("Retry") }
+                else if (!creatorBusy && creatorRows.isEmpty()) Text("No published music creators found")
+            }
+            itemsIndexed(creatorRows, key = { _, creator -> creator.id }) { _, creator ->
+                Row(Modifier.fillMaxWidth().clickable {
+                    creatorTitle = creator.name; collection = "creator:" + creator.id
+                }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Outlined.MusicNote, null)
+                    Text(creator.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    Text("Tracks", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            if (creatorCursor != null) item {
+                TextButton(enabled = !creatorBusy, onClick = { scope.launch {
+                    val cursor = creatorCursor ?: return@launch
+                    val account = owner
+                    val query = submittedCreatorQuery
+                    creatorBusy = true
+                    try {
+                        val page = MobsterMusicFeedApi.creators(account, query, cursor)
+                        if (MobsterSession.accountId.value == account && collection == "creators" && submittedCreatorQuery == query) {
+                            creatorRows = (creatorRows + page.creators).distinctBy { it.id }; creatorCursor = page.cursor
+                        }
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { creatorError = true }
+                    finally { creatorBusy = false }
+                } }) { Text("Load more") }
             }
         }
         if (collection == "playlists") {
@@ -227,16 +288,17 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                 }
             }
         }
-        if (collection != "downloads" && collection != "playlists") {
+        if (collection !in setOf("downloads", "playlists", "creators")) {
         item {
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(when (collection) { "recent" -> "Recently played"; "saved" -> "Saved tracks"; "liked" -> "Liked tracks"; else -> if (collection.startsWith("playlist:")) activePlaylist?.name ?: "Playlist" else "For you" }, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(when (collection) { "recent" -> "Recently played"; "saved" -> "Saved tracks"; "liked" -> "Liked tracks"; else -> if (collection.startsWith("playlist:")) activePlaylist?.name ?: "Playlist" else if (collection.startsWith("creator:")) creatorTitle.ifBlank { "Creator tracks" } else "For you" }, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 if (collection.startsWith("playlist:")) TextButton(onClick = { collection = "playlists" }) { Text("Back") }
+                if (collection.startsWith("creator:")) TextButton(onClick = { collection = "creators" }) { Text("Back") }
                 TextButton(onClick = { feedRefresh++ }, enabled = !feedBusy) { Text("Refresh") }
             }
             if (feedBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (feedError) Text("Music feed unavailable", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            else if (owner == null && collection != "feed") {
+            else if (owner == null && collection != "feed" && !collection.startsWith("creator:")) {
                 TextButton(onClick = { context.startActivity(Intent(context, MobsterAuthenticationActivity::class.java)) }) { Text("Sign in to your music library") }
             } else if (!feedBusy && recommendations.isEmpty()) Text(if (collection == "feed") "No published tracks yet" else "No tracks yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -258,6 +320,9 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                 Box {
                     TextButton(enabled = track.url !in pendingFeedback && !feedBusy, onClick = { menu = true }) { Text("⋯") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        if (track.channelId.isNotBlank()) DropdownMenuItem(text = { Text("View creator") }, onClick = {
+                            menu = false; creatorTitle = track.artist; collection = "creator:" + track.channelId
+                        })
                         if (owner != null) DropdownMenuItem(text = { Text("Add to playlist") }, onClick = {
                             menu = false; addTrack = track
                         })

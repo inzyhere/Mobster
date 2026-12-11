@@ -22,18 +22,20 @@ import kotlinx.coroutines.withContext
 
 /** Soft ambient light sampled from a small artwork decode, not a full-size GPU blur. */
 @Composable
-internal fun Modifier.mobsterAmbientThumbnail(thumbnail: String): Modifier {
+internal fun Modifier.mobsterAmbientThumbnail(thumbnail: String, localArtwork: android.graphics.Bitmap? = null): Modifier {
     val context = LocalContext.current
     val surface = MaterialTheme.colorScheme.surface
     val dark = surface.luminance() < 0.4f
-    val colors by produceState<List<Color>>(emptyList(), thumbnail, context, surface) {
+    val colors by produceState<List<Color>>(emptyList(), thumbnail, context, surface, localArtwork) {
         value = emptyList()
-        if (!thumbnail.startsWith("https://") && !thumbnail.startsWith("http://")) return@produceState
+        if (localArtwork == null && !thumbnail.startsWith("https://") && !thumbnail.startsWith("http://")) return@produceState
         try {
-            val request = ImageRequest.Builder(context)
-                .data(thumbnail).size(32, 24).allowHardware(false).build()
-            val drawable = (context.imageLoader.execute(request) as? SuccessResult)?.drawable
-            val bitmap = (drawable as? BitmapDrawable)?.bitmap ?: return@produceState
+            val bitmap = localArtwork ?: run {
+                val request = ImageRequest.Builder(context)
+                    .data(thumbnail).size(32, 24).allowHardware(false).build()
+                val drawable = (context.imageLoader.execute(request) as? SuccessResult)?.drawable
+                (drawable as? BitmapDrawable)?.bitmap ?: return@produceState
+            }
             value = withContext(Dispatchers.Default) {
                 if (bitmap.isRecycled || bitmap.width < 2 || bitmap.height < 1) emptyList()
                 else (0..1).map { half ->

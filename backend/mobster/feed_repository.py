@@ -1126,6 +1126,36 @@ class PostgresFeedRepository:
             ]
         }
 
+    def music_creators(self, account_id, *, limit=30, cursor=None, query=""):
+        if not 1 <= limit <= 50 or len(query) > 100:
+            raise ValueError("invalid creator query")
+        query = query.strip().lower()
+        decoded = self._decode_cursor(cursor, "music_creators", query, account_id)
+        after = decoded["i"] if decoded else None
+        with self.connection.cursor() as cur:
+            cur.execute("""SELECT a.account_id, a.username
+                FROM fluxhub_account a
+                WHERE a.account_status = 'active'
+                  AND (%s::uuid IS NULL OR a.account_id > %s::uuid)
+                  AND (%s = '' OR strpos(lower(a.username), %s) > 0)
+                  AND EXISTS (SELECT 1 FROM content_item c
+                    WHERE c.creator_account_id = a.account_id
+                      AND c.media_type = 'audio' AND c.source_type = 'catalogue_asset'
+                      AND c.visibility = 'public' AND c.publication_state = 'published'
+                      AND c.rights_state = 'cleared' AND c.moderation_state = 'approved'
+                      AND c.safety_state = 'clean' AND c.availability_state = 'available'
+                      AND c.deleted_at IS NULL)
+                  AND (%s::uuid IS NULL OR NOT EXISTS (SELECT 1 FROM account_block b
+                    WHERE (b.blocker_account_id = %s AND b.blocked_account_id = a.account_id)
+                       OR (b.blocked_account_id = %s AND b.blocker_account_id = a.account_id)))
+                ORDER BY a.account_id LIMIT %s""",
+                (after, after, query, query, account_id, account_id, account_id, limit + 1))
+            rows = cur.fetchall()
+        page = rows[:limit]
+        return {"items": [{"creatorId": str(row[0]), "creatorName": row[1]} for row in page],
+                "nextCursor": self._encode_cursor("music_creators", "", page[-1][0], query, account_id)
+                              if len(rows) > limit else None}
+
     def music_playlists(self, account_id):
         if not account_id:
             raise PermissionError("sign-in required")
@@ -1325,8 +1355,8 @@ class PostgresFeedRepository:
             raise ValueError("topic_id is only valid for topic feed")
         if surface == "creator" and not creator_id:
             raise ValueError("creator_id is required for creator feed")
-        if surface != "creator" and creator_id:
-            raise ValueError("creator_id is only valid for creator feed")
+        if surface not in {"creator", "music"} and creator_id:
+            raise ValueError("creator_id is only valid for creator or music feed")
 
         query = """SELECT c.content_id, c.creator_account_id, a.username,
                           c.source_type, c.media_type, c.mime_type, c.title,
@@ -1375,7 +1405,7 @@ class PostgresFeedRepository:
                           OR (c.published_at = %s AND c.content_id < %s::uuid))
                      AND (%s <> 'shorts' OR (c.media_type = 'video' AND c.is_short))
                      AND (%s <> 'music' OR (c.media_type = 'audio' AND c.source_type = 'catalogue_asset' AND c.visibility = 'public' AND c.rights_state = 'cleared'))
-                     AND (%s <> 'creator' OR c.creator_account_id = %s::uuid)
+                     AND (%s::uuid IS NULL OR c.creator_account_id = %s::uuid)
                      AND (%s <> 'topic' OR EXISTS (
                          SELECT 1 FROM content_item_topic filter_topic
                          WHERE filter_topic.content_id = c.content_id
@@ -1396,7 +1426,7 @@ class PostgresFeedRepository:
         params = (
             account_id, account_id,
             cursor_time, cursor_time, cursor_time, cursor_id,
-            surface, surface, surface, creator_id,
+            surface, surface, creator_id, creator_id,
             surface, topic_id,
             account_id, account_id, account_id,
             account_id, account_id, limit + 1,

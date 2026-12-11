@@ -24,6 +24,19 @@ internal object MobsterMusicFeedApi {
         check(MobsterSession.accountId.value == owner) { "Account changed" }
         return result
     }
+    data class Creator(val id: String, val name: String)
+    data class CreatorPage(val creators: List<Creator>, val cursor: String?)
+    suspend fun creators(owner: String?, query: String, cursor: String? = null): CreatorPage {
+        val path = "/music/creators?limit=30&q=" + Uri.encode(query.take(100)) +
+            if (cursor == null) "" else "&cursor=" + Uri.encode(cursor)
+        val result = request(owner, "GET", path)
+        val items = result.optJSONArray("items") ?: JSONArray()
+        return CreatorPage((0 until minOf(items.length(), 50)).mapNotNull { i ->
+            val row = items.optJSONObject(i) ?: return@mapNotNull null
+            val id = runCatching { UUID.fromString(row.getString("creatorId")).toString() }.getOrNull() ?: return@mapNotNull null
+            Creator(id, row.optString("creatorName").take(160))
+        }, result.optString("nextCursor").takeUnless { it.isBlank() || it == "null" })
+    }
     data class Playlist(val id: String, val name: String)
     suspend fun playlists(owner: String): List<Playlist> {
         val items = request(owner, "GET", "/music/playlists").optJSONArray("items") ?: JSONArray()
@@ -43,10 +56,13 @@ internal object MobsterMusicFeedApi {
     suspend fun page(owner: String?, cursor: String?, collection: String = "feed"): Page = pageMutex.withLock {
         val playlistId = collection.takeIf { it.startsWith("playlist:") }?.removePrefix("playlist:")
             ?.let { UUID.fromString(it).toString() }
-        require(playlistId != null || collection in setOf("feed", "recent", "saved", "liked"))
-        if (collection != "feed") require(owner != null) { "Sign in to your music library" }
+        val creatorId = collection.takeIf { it.startsWith("creator:") }?.removePrefix("creator:")
+            ?.let { UUID.fromString(it).toString() }
+        require(playlistId != null || creatorId != null || collection in setOf("feed", "recent", "saved", "liked"))
+        if (collection != "feed" && creatorId == null) require(owner != null) { "Sign in to your music library" }
         val existing = current?.takeIf { it.owner == owner }?.token
         val endpoint = if (playlistId != null) "/music/playlists/$playlistId/tracks?limit=30"
+            else if (creatorId != null) "/feed?surface=music&limit=30&creatorId=" + creatorId
             else if (collection == "feed") "/feed?surface=music&limit=30" else "/music/library/$collection?limit=30"
         val path = endpoint + if (cursor == null) "" else "&cursor=" + Uri.encode(cursor)
         val result = try { request(owner, "GET", path, token = existing) }
@@ -64,6 +80,7 @@ internal object MobsterMusicFeedApi {
             val id = runCatching { UUID.fromString(row.getString("contentId")).toString() }.getOrNull() ?: return@mapNotNull null
             PlayerQueueItem(url = "mobster-audio:" + id, title = row.optString("title").take(300),
                 artist = row.optString("creatorName").take(160), platform = "Mobster",
+                channelId = row.optString("creatorId"),
                 thumbnail = row.optString("thumbnailUrl").takeIf { it.startsWith("https://") }.orEmpty())
         }
         Page(tracks, result.optString("nextCursor").takeUnless { it.isBlank() || it == "null" },
@@ -104,7 +121,7 @@ internal object MobsterMusicFeedApi {
     }
     fun encodeQueue(tracks: List<PlayerQueueItem>): String = JSONArray().apply {
         tracks.filter { contentId(it.url) != null }.take(30).forEach {
-            put(JSONObject().put("url", it.url).put("title", it.title).put("artist", it.artist))
+            put(JSONObject().put("url", it.url).put("title", it.title).put("artist", it.artist).put("thumbnail", it.thumbnail))
         }
     }.toString()
     fun parseQueue(raw: String): List<PlayerQueueItem> = runCatching {
@@ -113,7 +130,8 @@ internal object MobsterMusicFeedApi {
             val row = items.optJSONObject(i) ?: return@mapNotNull null
             val key = row.optString("url")
             if (contentId(key) == null) null else PlayerQueueItem(url = key, title = row.optString("title").take(300),
-                artist = row.optString("artist").take(160), platform = "Mobster")
+                artist = row.optString("artist").take(160), platform = "Mobster",
+                thumbnail = row.optString("thumbnail").takeIf { it.startsWith("https://") }.orEmpty())
         }
     }.getOrDefault(emptyList())
 }
