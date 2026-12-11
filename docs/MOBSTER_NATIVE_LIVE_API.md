@@ -52,3 +52,6 @@ Added TLS-only guarded local RTMPS configuration and distinct RTMPS revocation k
 
 ## Phase 14c — experimental camera publishing adapter
 Optional debug-only Android RootEncoder adapter with native_camera grant opt-in, explicit camera/mic consent and start/stop, H264/AAC, verified-host TLS requested, lifecycle/expiry shutdown. Default build uses stub, release blocked. Requires independently reviewed locally published hardened library and authorized configured RTMPS test host. No build or real broadcast verified.
+
+## Phase 15 — rehearsal readiness
+Exact credential revoke body {grant} prevents delayed Stop requests revoking a replacement grant; existing empty-body revoke preserved. Owner and trusted ingest limits separated. Read-only configuration/schema preflight added; not an end-to-end result. See MOBSTER_LIVE_REHEARSAL.md.

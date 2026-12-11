@@ -360,6 +360,10 @@ class FeedHttpApi:
                     room, role, operation = live_grant_match.groups()
                     if payload == {"mode": "native_camera"} and role == "publish" and operation == "issue":
                         result = grants.issue(account_id, room, role, native_camera=True)
+                    elif set(payload) == {"grant"} and operation == "revoke":
+                        result = grants.revoke(account_id, room, role, grant=payload["grant"]) if isinstance(payload["grant"], str) else None
+                        if result is None:
+                            raise ValueError("invalid grant credential")
                     elif payload:
                         raise ValueError("invalid grant request")
                     else:

@@ -82,4 +82,10 @@ internal object MobsterLiveStudioApi {
     suspend fun revoke(owner: String,room: String) {
         require(request(owner,"POST","/live/rooms/${id(room)}/grants/publish/revoke",JSONObject()).getBoolean("revoked"))
     }
+    suspend fun revokeSession(owner: String, grant: PublishGrant): Boolean {
+        val result=request(owner,"POST","/live/rooms/${id(grant.roomId)}/grants/publish/revoke",
+            JSONObject().put("grant",grant.token))
+        require(result.getBoolean("revoked"))
+        return result.getBoolean("matched")
+    }
 }

@@ -119,3 +119,6 @@ Guarded MediaMTX RTMPS-only local configuration and TLS-source kick handling add
 
 ## Experimental native publisher checkpoint
 Source-only optional debug Android encoder adapter and room-specific backend native_camera grant gate. Default APK unchanged with stub; local custom-version encoder artifacts required, release blocked. Start/stop and foreground permission/lease controls; local stop is not immediate remote revocation. No artifact built, tests run, actual stream or deployment. Next: resolve integration blockers with authorized nonproduction rehearsal, not public rollout.
+
+## Live integration checkpoint
+Fixed owner-control/ingest rate bucket collision; added exact-credential grant revocation and explicit camera Stop integration. Added read-only, secret-redacted nonproduction rehearsal preflight (configuration and optional migration checksum inspection), no automatic database writes. See MOBSTER_LIVE_REHEARSAL.md. No production migration, test execution, media host, encoder build or APK build. Next: authorized nonproduction rehearsal prerequisites; public activation blocked.

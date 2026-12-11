@@ -205,6 +205,7 @@ paths:
               additionalProperties: false
               properties:
                 mode: {const: native_camera, description: Only publish issue in an explicitly enabled test room}
+                grant: {type: string, minLength: 43, maxLength: 43, description: Optional exact credential on revoke; never revokes a newer rotated credential}
       responses:
         "200":
           description: New opaque credential and expiry, or idempotent revocation
@@ -220,6 +221,7 @@ paths:
                   playbackPolicy: {type: string, enum: [unavailable, protected_hls]}
                   publisherPolicy: {type: string, enum: [unavailable, native_rtmps_pilot]}
                   revoked: {type: boolean}
+                  matched: {type: boolean, description: On exact-credential revoke, whether a matching active row was changed}
         "401": {description: Authentication required}
         "404": {description: Eligible room not found}
         "429": {description: Rate limit}

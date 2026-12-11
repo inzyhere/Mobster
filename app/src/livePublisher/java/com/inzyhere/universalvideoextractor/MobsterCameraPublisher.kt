@@ -66,6 +66,7 @@ internal fun MobsterCameraPublisher(owner:String,room:MobsterLiveStudioApi.Room,
     var generation by remember { mutableIntStateOf(0) }
     var deadline by remember { mutableLongStateOf(0L) }
     var expiry by remember { mutableStateOf<Instant?>(null) }
+    var activeGrant by remember { mutableStateOf<MobsterLiveStudioApi.PublishGrant?>(null) }
     val view=remember(context) { OpenGlView(context) }
     fun stop(message:String) {
         generation++
@@ -78,6 +79,7 @@ internal fun MobsterCameraPublisher(owner:String,room:MobsterLiveStudioApi.Room,
         runCatching { old?.stopPreview() }
         deadline=0
         expiry=null
+        activeGrant=null
         busy=false
         confirm=false
         status=message
@@ -133,7 +135,24 @@ internal fun MobsterCameraPublisher(owner:String,room:MobsterLiveStudioApi.Room,
         if(!permission) Button(enabled=resumed && account==owner,onClick={launcher.launch(permissions)}) {Text("Allow camera and microphone")}
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             Button(enabled=canStart,onClick={confirm=true}) {Text("Start broadcast")}
-            OutlinedButton(enabled=busy || encoder!=null,onClick={stop("Stopped locally. Server state updates separately.")}) {Text("Stop")}
+            OutlinedButton(enabled=busy || encoder!=null,onClick={
+                val grant=activeGrant
+                stop("Capture stopped locally.")
+                val stoppedGeneration=generation
+                if(grant!=null && MobsterSession.accountId.value==owner) {
+                    status="Capture stopped. Revoking this session…"
+                    scope.launch {
+                        try {
+                            val matched=MobsterLiveStudioApi.revokeSession(owner,grant)
+                            if(generation==stoppedGeneration) status=if(matched)
+                                "Capture stopped; session revoked." else "Capture stopped; session already replaced or revoked."
+                        } catch(e:CancellationException) {throw e}
+                        catch(_:Exception) {
+                            if(generation==stoppedGeneration) status="Capture stopped; remote revocation unconfirmed. Lease expires automatically."
+                        }
+                    }
+                }
+            }) {Text("Stop")}
         }
     }
     if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text("Start test broadcast?")},
@@ -152,6 +171,7 @@ internal fun MobsterCameraPublisher(owner:String,room:MobsterLiveStudioApi.Room,
                         lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && view.holder.surface.isValid)
                     deadline=requestedAt+600_000L
                     expiry=grant.expiry
+                    activeGrant=grant
                     check(Instant.now().isBefore(grant.expiry) && SystemClock.elapsedRealtime()<deadline)
                     val camera=RtmpCamera2(view,object:ConnectChecker {
                         private fun failed() {

@@ -39,7 +39,9 @@ class DatabaseRateLimitMiddleware:
                 return ("native-live-edge", 240, 60)
             if "/grants/" in path:
                 return ("native-live-grants", 30, 60)
-            return ("native-live-control", 120 if path.startswith("/live/control/") else 20, 60)
+            if path.startswith("/live/control/"):
+                return ("native-live-ingest", 120, 60)
+            return ("native-live-owner-control", 20, 60)
         if path == "/search" and method == "GET":
             return ("search", 30, 60)
         if path == "/feed/providers/peertube" and method == "GET":

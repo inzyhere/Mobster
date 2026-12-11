@@ -93,12 +93,19 @@ class LiveGrantService:
                 "expiresAt": row[0].isoformat(), "playbackPolicy": playback,
                 "publisherPolicy": "native_rtmps_pilot" if native_camera else "unavailable"}
 
-    def revoke(self, owner, room_id, role):
+    def revoke(self, owner, room_id, role, *, grant=None):
         owner, room_id, role = identifier(owner), identifier(room_id), purpose(role)
         with self.connection.cursor() as cur:
-            cur.execute("""UPDATE native_live_grant SET revoked_at=now()
-                WHERE room_id=%s AND account_id=%s AND purpose=%s AND revoked_at IS NULL""",
-                (room_id, owner, role))
+            if grant is None:
+                cur.execute("""UPDATE native_live_grant SET revoked_at=now()
+                    WHERE room_id=%s AND account_id=%s AND purpose=%s AND revoked_at IS NULL""",
+                    (room_id, owner, role))
+            else:
+                # Stop only the caller's exact session, not a newer rotated grant.
+                cur.execute("""UPDATE native_live_grant SET revoked_at=now()
+                    WHERE room_id=%s AND account_id=%s AND purpose=%s AND revoked_at IS NULL
+                    AND token_sha256=%s""", (room_id, owner, role, digest(grant)))
+                return {"revoked": True, "matched": cur.rowcount == 1}
         return {"revoked": True}
 
     def check(self, room_id, role, token):
