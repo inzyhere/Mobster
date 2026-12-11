@@ -80,3 +80,6 @@ Live toolbar Rooms entry now consumes the opt-in native Live catalogue with type
 
 ## Native Live lifecycle checkpoint
 Added migration 036 and separately opt-in authenticated schedule/cancel/end control plus trusted server-only monotonic start/heartbeat/end reports. Owner cannot declare a live broadcast; replay cannot refresh heartbeat; terminal states cannot revive. Source-only, no real ingest service or streaming grant, no production migration/deployment. Next: implement actual verified ingest/delivery integration and creator UI only when supported. Tests added, not run.
+
+## Native Live media-plane checkpoint
+Opt-in single-room local MediaMTX 1.22.1 pilot with private RTMP/HLS/control ports, distinct credentials, observed publisher/codec/byte progression, trusted control-plane event reporting. No automatic launch, production migration, public stream grants or real media test. Next: room-scoped publisher authorization and revocable viewer manifest/segment access; actual live moderation and deployment are unresolved.

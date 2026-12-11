@@ -1,0 +1,18 @@
+# Explicit local pilot only. Not included in the default deployment compose.
+services:
+  live-media:
+    image: bluenviron/mediamtx:1.22.1
+    ports:
+      - "127.0.0.1:1935:1935"
+      - "127.0.0.1:8888:8888"
+      - "127.0.0.1:9997:9997"
+    volumes:
+      - ./live.generated.yml:/mediamtx.yml:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    cpus: 1.0
+    pids_limit: 128
+    restart: "no"

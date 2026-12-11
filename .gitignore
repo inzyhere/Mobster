@@ -36,3 +36,6 @@ mobster-errors.txt
 !.env.*.example
 service-account*.json
 *-service-account*.json
+
+# Generated private local live pilot credentials
+/deploy/selfhost/live.generated.yml
