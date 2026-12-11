@@ -198,7 +198,8 @@ class FeedHttpApi:
         is_owner_uploads_route = path == "/me/uploads"
         is_account_profile_route = path == "/me/account-profile"
         library_match = re.fullmatch(r"/me/library/(saved|liked|disliked|history)", path)
-        is_library_route = library_match is not None
+        is_library_state_route = path == "/me/library/state"
+        is_library_route = library_match is not None or is_library_state_route
         is_username_claim_route = path == "/me/username"
         is_my_profile_route = path == "/me/profile"
         is_credentials_route = path == "/me/credentials"
@@ -238,7 +239,16 @@ class FeedHttpApi:
             if is_library_route:
                 if account_id is None:
                     raise PermissionError("sign-in is required")
-                from .library_service import list_entries, change_entry, LibraryLimitReached
+                from .library_service import list_entries, change_entry, reaction_state, LibraryLimitReached
+                if is_library_state_route:
+                    if method != "POST":
+                        return self._response(start_response, "405 Method Not Allowed",
+                                              self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
+                    payload = self._read_json(environ)
+                    if set(payload) != {"url"}:
+                        raise ValueError("video URL is required")
+                    result = reaction_state(connection, account_id, payload["url"])
+                    return self._response(start_response, "200 OK", result)
                 kind = library_match.group(1)
                 if method == "GET":
                     query = parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True)

@@ -612,7 +612,9 @@ private fun ShortVideoPage(
             else mobsterCreatorFollows.contains(creatorKey)
         )
     }
-    var liked by remember(video.url) {
+    val nativeLibraryOwner by MobsterSession.accountId.collectAsState()
+    val nativeLibraryRevision by MobsterNativeLibrary.changes.collectAsState()
+    var liked by remember(video.url, nativeLibraryOwner) {
         mutableStateOf(FeedEngagement.isLiked(context, video.url))
     }
     LaunchedEffect(mobsterCreatorFollows, creatorKey, video.platform) {
@@ -620,26 +622,40 @@ private fun ShortVideoPage(
             creatorFollowed = mobsterCreatorFollows.contains(creatorKey)
         }
     }
-    LaunchedEffect(accountToken, accountProfileRevision, creatorKey, video.url) {
+    LaunchedEffect(accountToken, accountProfileRevision, creatorKey, video.url, nativeLibraryOwner) {
         if (video.platform.contains("youtube", true)) {
             if (accountToken != null) {
                 if (video.channelId.isNotBlank()) {
                     creatorFollowed = YouTubeAccountClient.isSubscribed(context, video.channelId)
                 }
-                liked = FeedEngagement.isLiked(context, video.url) ||
+                if (nativeLibraryOwner == null) liked = FeedEngagement.isLiked(context, video.url) ||
                     YouTubeAccountClient.isVideoLiked(context, video.url)
             } else if (!YouTubeAccountClient.isAccountConnected(context)) {
                 creatorFollowed = false
-                liked = FeedEngagement.isLiked(context, video.url)
+                if (nativeLibraryOwner == null) liked = FeedEngagement.isLiked(context, video.url)
             }
         }
     }
-    var disliked by remember(video.url) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
-    var saved by remember(video.url) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
+    var disliked by remember(video.url, nativeLibraryOwner) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
+    var saved by remember(video.url, nativeLibraryOwner) { mutableStateOf(FeedEngagement.isSaved(context, video.url)) }
+    LaunchedEffect(video.url, nativeLibraryOwner, nativeLibraryRevision, isActive) {
+        val id = nativeLibraryOwner ?: return@LaunchedEffect
+        if (!isActive) return@LaunchedEffect
+        try {
+            val state = MobsterNativeLibrary.reactionState(id, video.url)
+            if (MobsterSession.accountId.value == id) {
+                liked = state.liked
+                disliked = state.disliked
+                saved = state.saved
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (_: Exception) { /* Keep the last confirmed state. */ }
+    }
     val cloudLiked by MobsterCloudInteractions.likedFlow.collectAsState()
     val cloudDisliked by MobsterCloudInteractions.dislikedFlow.collectAsState()
     val cloudSaved by MobsterCloudInteractions.savedFlow.collectAsState()
-    LaunchedEffect(cloudLiked, cloudDisliked, cloudSaved, accountToken, video.url) {
+    LaunchedEffect(cloudLiked, cloudDisliked, cloudSaved, accountToken, video.url, nativeLibraryOwner) {
+        if (nativeLibraryOwner != null) return@LaunchedEffect
         val cloudLikeSelected = cloudLiked.any { it.url == video.url }
         liked = if (video.platform.contains("youtube", true) && accountToken != null) {
             cloudLikeSelected || YouTubeAccountClient.isVideoLiked(context, video.url)
@@ -686,6 +702,9 @@ private fun ShortVideoPage(
     val tapScope = rememberCoroutineScope()
     var pendingSingleTap by remember(video.url) { mutableStateOf<Job?>(null) }
     fun syncYouTubeRating(rating: String) {
+        // Mobster account reactions are private to Mobster; a provider rating
+        // remains a separate legacy integration.
+        if (MobsterSession.accountId.value != null) return
         if (!video.platform.contains("youtube", true)) return
         val token = accountToken
         if (token.isNullOrBlank()) {
@@ -753,7 +772,10 @@ private fun ShortVideoPage(
                             if (lastTapTime > 0L && now - lastTapTime in 1L..300L && closeToPrevious) {
                                 pendingSingleTap?.cancel()
                                 pendingSingleTap = null
-                                if (!liked) {
+                                if (nativeLibraryOwner != null) {
+                                    MobsterNativeLibrary.requestReaction(context, nativeLibraryOwner!!, "liked",
+                                        WatchHistoryEntry(video.url, video.title, video.thumbnail, video.uploader, video.platform), true)
+                                } else if (!liked) {
                                     liked = true
                                     disliked = false
                                     onLike()
@@ -793,7 +815,10 @@ private fun ShortVideoPage(
                 muted = muted,
                 onEnded = onEnded,
                 onDoubleTapLike = {
-                    if (!liked) {
+                    if (nativeLibraryOwner != null) {
+                        MobsterNativeLibrary.requestReaction(context, nativeLibraryOwner!!, "liked",
+                            WatchHistoryEntry(video.url, video.title, video.thumbnail, video.uploader, video.platform), true)
+                    } else if (!liked) {
                         liked = true
                         disliked = false
                         onLike()
@@ -961,10 +986,13 @@ private fun ShortVideoPage(
                 if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                 "Like", liked, MobsterPalette.BrandRed
             ) {
-                liked = !liked
-                if (liked) disliked = false
-                onLike()
-                syncYouTubeRating(if (liked) "like" else "none")
+                if (nativeLibraryOwner != null) onLike()
+                else {
+                    liked = !liked
+                    if (liked) disliked = false
+                    onLike()
+                    syncYouTubeRating(if (liked) "like" else "none")
+                }
             }
             if (video.likeCount > 0L) {
                 Text(formatShortCount(video.likeCount), color = Color.White,
@@ -1017,16 +1045,23 @@ private fun ShortVideoPage(
                         leadingIcon = { Icon(Icons.Outlined.ThumbDown, null) },
                         onClick = {
                             moreExpanded = false
-                            disliked = !disliked
-                            if (disliked) liked = false
-                            onDislike()
-                            syncYouTubeRating(if (disliked) "dislike" else "none")
+                            if (nativeLibraryOwner != null) onDislike()
+                            else {
+                                disliked = !disliked
+                                if (disliked) liked = false
+                                onDislike()
+                                syncYouTubeRating(if (disliked) "dislike" else "none")
+                            }
                         }
                     )
                     DropdownMenuItem(
                         text = { Text(if (saved) "Remove from saved" else "Save") },
                         leadingIcon = { Icon(Icons.Outlined.BookmarkBorder, null) },
-                        onClick = { moreExpanded = false; saved = !saved; onSave() }
+                        onClick = {
+                            moreExpanded = false
+                            if (nativeLibraryOwner == null) saved = !saved
+                            onSave()
+                        }
                     )
                     DropdownMenuItem(
                         text = { Text(if (satisfaction.isBlank()) "Feedback" else "Feedback saved") },

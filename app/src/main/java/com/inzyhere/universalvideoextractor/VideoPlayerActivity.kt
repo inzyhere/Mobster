@@ -395,9 +395,23 @@ private fun PlayerScreen(
     val recommendationScrollState = rememberScrollState()
     var description by remember(url) { mutableStateOf("") }
     var descriptionExpanded by remember(url) { mutableStateOf(false) }
-    var liked by remember(url) { mutableStateOf(FeedEngagement.isLiked(context, url)) }
-    var disliked by remember(url) { mutableStateOf(FeedEngagement.isDisliked(context, url)) }
-    var saved by remember(url) { mutableStateOf(FeedEngagement.isSaved(context, url)) }
+    val nativeLibraryOwner by MobsterSession.accountId.collectAsState()
+    val nativeLibraryRevision by MobsterNativeLibrary.changes.collectAsState()
+    var liked by remember(url, nativeLibraryOwner) { mutableStateOf(FeedEngagement.isLiked(context, url)) }
+    var disliked by remember(url, nativeLibraryOwner) { mutableStateOf(FeedEngagement.isDisliked(context, url)) }
+    var saved by remember(url, nativeLibraryOwner) { mutableStateOf(FeedEngagement.isSaved(context, url)) }
+    LaunchedEffect(url, nativeLibraryOwner, nativeLibraryRevision) {
+        val id = nativeLibraryOwner ?: return@LaunchedEffect
+        try {
+            val state = MobsterNativeLibrary.reactionState(id, url)
+            if (MobsterSession.accountId.value == id) {
+                liked = state.liked
+                disliked = state.disliked
+                saved = state.saved
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (_: Exception) { /* Leave the last confirmed state unchanged. */ }
+    }
     val playerPreferences = remember(context) {
         context.getSharedPreferences("mobster_player", Context.MODE_PRIVATE)
     }
@@ -886,8 +900,10 @@ private fun PlayerScreen(
                                     context, "like", url, title, uploader, platform,
                                     surface = recommendationSurface
                                 )
-                                liked = FeedEngagement.isLiked(context, url)
-                                disliked = FeedEngagement.isDisliked(context, url)
+                                if (nativeLibraryOwner == null) {
+                                    liked = FeedEngagement.isLiked(context, url)
+                                    disliked = FeedEngagement.isDisliked(context, url)
+                                }
                             }) {
                                 Icon(Icons.Outlined.FavoriteBorder, contentDescription = null,
                                     tint = if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
@@ -898,8 +914,10 @@ private fun PlayerScreen(
                                     context, "dislike", url, title, uploader, platform,
                                     surface = recommendationSurface
                                 )
-                                liked = FeedEngagement.isLiked(context, url)
-                                disliked = FeedEngagement.isDisliked(context, url)
+                                if (nativeLibraryOwner == null) {
+                                    liked = FeedEngagement.isLiked(context, url)
+                                    disliked = FeedEngagement.isDisliked(context, url)
+                                }
                             }) {
                                 Icon(Icons.Outlined.ThumbDown, contentDescription = null,
                                     tint = if (disliked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
@@ -907,10 +925,11 @@ private fun PlayerScreen(
                             }
                         }
                         TextButton(onClick = {
-                            saved = FeedEngagement.toggleSaved(
+                            val selected = FeedEngagement.toggleSaved(
                                 context, url, title, uploader, platform,
                                 surface = recommendationSurface
                             )
+                            if (nativeLibraryOwner == null) saved = selected
                         }) {
                             Icon(Icons.Outlined.BookmarkBorder, contentDescription = null,
                                 tint = if (saved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)

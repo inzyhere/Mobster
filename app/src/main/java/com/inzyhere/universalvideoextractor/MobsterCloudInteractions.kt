@@ -606,9 +606,12 @@ object MobsterCloudInteractions {
         }
     }
 
-    fun isSaved(url: String): Boolean = saved.containsKey(url)
-    fun isLiked(url: String): Boolean = liked.containsKey(url)
-    fun isDisliked(url: String): Boolean = disliked.containsKey(url)
+    fun isSaved(url: String): Boolean =
+        MobsterSession.accountId.value == null && saved.containsKey(url)
+    fun isLiked(url: String): Boolean =
+        MobsterSession.accountId.value == null && liked.containsKey(url)
+    fun isDisliked(url: String): Boolean =
+        MobsterSession.accountId.value == null && disliked.containsKey(url)
     fun satisfaction(url: String, surface: String): String =
         feedback[url]?.get(surface).orEmpty()
 
@@ -636,15 +639,25 @@ object MobsterCloudInteractions {
         }
         return next
     }
-    fun savedEntries(): List<WatchHistoryEntry> = saved.values.sortedByDescending { it.watchedAt }
-    fun likedEntries(): List<WatchHistoryEntry> = liked.values.sortedByDescending { it.watchedAt }
-    fun dislikedEntries(): List<WatchHistoryEntry> = disliked.values.sortedByDescending { it.watchedAt }
+    fun savedEntries(): List<WatchHistoryEntry> =
+        if (MobsterSession.accountId.value != null) emptyList()
+        else saved.values.sortedByDescending { it.watchedAt }
+    fun likedEntries(): List<WatchHistoryEntry> =
+        if (MobsterSession.accountId.value != null) emptyList()
+        else liked.values.sortedByDescending { it.watchedAt }
+    fun dislikedEntries(): List<WatchHistoryEntry> =
+        if (MobsterSession.accountId.value != null) emptyList()
+        else disliked.values.sortedByDescending { it.watchedAt }
     fun historyEntries(): List<WatchHistoryEntry> =
         if (MobsterSession.accountId.value != null) emptyList()
         else history.values.sortedByDescending { it.watchedAt }
 
     fun setSaved(context: Context, entry: WatchHistoryEntry, selected: Boolean): Boolean {
         if (!validVideoUrl(entry.url)) return false
+        MobsterSession.accountId.value?.let { owner ->
+            MobsterNativeLibrary.requestReaction(context, owner, "saved", entry, selected)
+            return false // queued, not yet confirmed
+        }
         val (uid, account) = accountFor(context) ?: return false
         val ref = account.collection("savedVideos").document(key(entry.url))
         val previous = saved[entry.url]
@@ -673,6 +686,10 @@ object MobsterCloudInteractions {
 
     fun setLiked(context: Context, entry: WatchHistoryEntry, selected: Boolean): Boolean {
         if (!validVideoUrl(entry.url)) return false
+        MobsterSession.accountId.value?.let { owner ->
+            MobsterNativeLibrary.requestReaction(context, owner, "liked", entry, selected)
+            return false // queued, not yet confirmed
+        }
         val (uid, account) = accountFor(context) ?: return false
         val likedRef = account.collection("likedVideos").document(key(entry.url))
         val dislikedRef = account.collection("dislikedVideos").document(key(entry.url))
@@ -710,6 +727,10 @@ object MobsterCloudInteractions {
 
     fun setDisliked(context: Context, entry: WatchHistoryEntry, selected: Boolean): Boolean {
         if (!validVideoUrl(entry.url)) return false
+        MobsterSession.accountId.value?.let { owner ->
+            MobsterNativeLibrary.requestReaction(context, owner, "disliked", entry, selected)
+            return false // queued, not yet confirmed
+        }
         val (uid, account) = accountFor(context) ?: return false
         val likedRef = account.collection("likedVideos").document(key(entry.url))
         val dislikedRef = account.collection("dislikedVideos").document(key(entry.url))

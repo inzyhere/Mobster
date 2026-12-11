@@ -102,6 +102,18 @@ def list_entries(connection, account_id, kind, *, limit=50, cursor=None):
     }
 
 
+def reaction_state(connection, account_id, url):
+    account_id = _scope(account_id, "saved")
+    digest = _hash(_url(url))
+    with connection.cursor() as cur:
+        cur.execute("""SELECT kind FROM mobster_library_entry
+                       WHERE account_id = %s AND url_hash = %s
+                         AND kind IN ('saved', 'liked', 'disliked')""",
+                    (account_id, digest))
+        selected = {row[0] for row in cur.fetchall()}
+    return {kind: kind in selected for kind in ("saved", "liked", "disliked")}
+
+
 def change_entry(connection, account_id, kind, payload):
     account_id = _scope(account_id, kind)
     if not isinstance(payload, dict):

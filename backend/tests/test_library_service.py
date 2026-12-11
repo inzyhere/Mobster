@@ -63,3 +63,16 @@ class LibraryServiceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             library.list_entries(self.connection, ACCOUNT, "history", cursor="not-a-cursor")
         self.connection.cursor.assert_not_called()
+
+    def test_reaction_state_is_private_and_returns_all_three_flags(self):
+        self.cursor.fetchall.return_value = [("liked",), ("saved",)]
+        self.assertEqual(library.reaction_state(self.connection, ACCOUNT, URL),
+                         {"saved": True, "liked": True, "disliked": False})
+        sql, params = self.cursor.execute.call_args.args
+        self.assertIn("WHERE account_id = %s AND url_hash = %s", sql)
+        self.assertEqual(params, (ACCOUNT, library._hash(URL)))
+
+    def test_reaction_state_rejects_invalid_url_before_database(self):
+        with self.assertRaises(ValueError):
+            library.reaction_state(self.connection, ACCOUNT, "file:///private")
+        self.connection.cursor.assert_not_called()

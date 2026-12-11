@@ -578,6 +578,12 @@ object FeedEngagement {
                        surface: String = "home", duration: Long = 0L, position: Int = -1,
                        thumbnail: String = ""): Boolean {
         require(type == "like" || type == "dislike")
+        MobsterSession.accountId.value?.let { owner ->
+            MobsterNativeLibrary.requestReaction(context, owner,
+                if (type == "like") "liked" else "disliked",
+                WatchHistoryEntry(url, title, thumbnail, creator, platform))
+            return false // asynchronous: the native UI observes server-confirmed state
+        }
         if (!MobsterCloudInteractions.ensureSignedIn(context, type, url, title, creator, platform, thumbnail = thumbnail)) return false
         val wasSelected = if (type == "like") MobsterCloudInteractions.isLiked(url)
             else MobsterCloudInteractions.isDisliked(url)
@@ -596,6 +602,11 @@ object FeedEngagement {
                     creator: String = "", platform: String = "", topic: String = "",
                     surface: String = "home", duration: Long = 0L, position: Int = -1,
                     thumbnail: String = ""): Boolean {
+        MobsterSession.accountId.value?.let { owner ->
+            MobsterNativeLibrary.requestReaction(context, owner, "saved",
+                WatchHistoryEntry(url, title, thumbnail, creator, platform))
+            return false // asynchronous: do not advertise an unconfirmed write
+        }
         if (!MobsterCloudInteractions.ensureSignedIn(context, "save", url, title, creator, platform, thumbnail = thumbnail)) return false
         val saved = !MobsterCloudInteractions.isSaved(url)
         MobsterCloudInteractions.setSaved(context, WatchHistoryEntry(

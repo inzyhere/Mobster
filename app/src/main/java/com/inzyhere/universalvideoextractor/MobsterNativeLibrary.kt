@@ -22,20 +22,39 @@ internal object MobsterNativeLibrary {
     private val writes = Mutex()
     private val revision = MutableStateFlow(0L)
     val changes = revision.asStateFlow()
-    private data class HistoryWrite(val context: Context, val owner: String, val body: JSONObject)
-    private val queue = Channel<HistoryWrite>(32)
+    data class ReactionState(val saved: Boolean, val liked: Boolean, val disliked: Boolean) {
+        fun selected(kind: String): Boolean = when (kind) {
+            "saved" -> saved
+            "liked" -> liked
+            "disliked" -> disliked
+            else -> error("Unsupported reaction")
+        }
+    }
+    private data class LibraryWrite(
+        val context: Context, val owner: String, val kind: String,
+        val body: JSONObject, val toggle: Boolean = false
+    )
+    private val queue = Channel<LibraryWrite>(32)
 
     init {
         scope.launch {
             for (write in queue) {
                 if (MobsterSession.accountId.value != write.owner) continue
                 try {
-                    change(write.owner, "history", write.body)
+                    if (write.toggle) {
+                        writes.withLock {
+                            val current = reactionState(write.owner, write.body.getString("url"))
+                            val body = if (current.selected(write.kind))
+                                JSONObject().put("action", "remove").put("url", write.body.getString("url"))
+                            else write.body
+                            performChange(write.owner, write.kind, body)
+                        }
+                    } else change(write.owner, write.kind, write.body)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
                     if (MobsterSession.accountId.value == write.owner)
-                        Toast.makeText(write.context, "Watch history could not sync.", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(write.context, "Library change could not sync. Try again.", Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -57,10 +76,32 @@ internal object MobsterNativeLibrary {
 
     suspend fun change(owner: String, kind: String, body: JSONObject) {
         require(kind in kinds)
-        writes.withLock {
-            MobsterSession.authenticated("POST", "/me/library/" + kind, body, expectedId = owner)
-            if (MobsterSession.accountId.value == owner) revision.value++
-        }
+        writes.withLock { performChange(owner, kind, body) }
+    }
+
+    private suspend fun performChange(owner: String, kind: String, body: JSONObject) {
+        MobsterSession.authenticated("POST", "/me/library/" + kind, body, expectedId = owner)
+        if (MobsterSession.accountId.value == owner) revision.value++
+    }
+
+    suspend fun reactionState(owner: String, url: String): ReactionState {
+        val result = MobsterSession.authenticated("POST", "/me/library/state",
+            JSONObject().put("url", url), expectedId = owner)
+        return ReactionState(result.getBoolean("saved"), result.getBoolean("liked"),
+            result.getBoolean("disliked"))
+    }
+
+    // Explicit set is used for double-tap like and direct remove actions.
+    // A toggle is resolved against the server, not an uninitialized UI flag.
+    fun requestReaction(context: Context, owner: String, kind: String,
+                        entry: WatchHistoryEntry, selected: Boolean? = null) {
+        require(kind in setOf("saved", "liked", "disliked"))
+        val body = if (selected == false) JSONObject().put("action", "remove").put("url", entry.url)
+        else JSONObject().put("action", "put").put("url", entry.url)
+            .put("title", entry.title.take(300)).put("thumbnail", entry.thumbnail.take(2048)
+                .takeIf { it.startsWith("https://") || it.startsWith("http://") }.orEmpty())
+            .put("uploader", entry.uploader.take(200)).put("platform", entry.platform.take(80))
+        enqueue(context, owner, kind, body, selected == null)
     }
 
     fun recordHistory(context: Context, owner: String, entry: WatchHistoryEntry) {
@@ -71,10 +112,15 @@ internal object MobsterNativeLibrary {
     }
 
     fun changeHistory(context: Context, owner: String, body: JSONObject) {
+        enqueue(context, owner, "history", body)
+    }
+
+    private fun enqueue(context: Context, owner: String, kind: String, body: JSONObject,
+                        toggle: Boolean = false) {
         if (MobsterSession.accountId.value != owner) return
         val app = context.applicationContext
-        if (queue.trySend(HistoryWrite(app, owner, body)).isFailure) {
-            scope.launch { Toast.makeText(app, "Watch history sync is busy.", Toast.LENGTH_SHORT).show() }
+        if (queue.trySend(LibraryWrite(app, owner, kind, body, toggle)).isFailure) {
+            scope.launch { Toast.makeText(app, "Library sync is busy.", Toast.LENGTH_SHORT).show() }
         }
     }
 }
