@@ -83,11 +83,20 @@ class UploadOutboxWorker:
             )
             return cur.fetchone()
 
+    def _assert_active_claim(self, cur, job):
+        cur.execute("""SELECT 1 FROM fluxhub_upload_outbox WHERE outbox_id = %s
+                       AND state = 'processing' AND lease_owner = %s
+                       AND attempts = %s AND lease_until > now() FOR UPDATE""",
+                    (job[0],self.worker_id,job[4]))
+        if not cur.fetchone():
+            raise InvalidScanEvidence("worker_lease_lost")
+
     @staticmethod
     def _retry_delay(attempts, cap):
         return min(cap, 30 * (2 ** min(max(0, attempts - 1), 10)))
 
     def _defer(self, connection, job, error_code):
+        connection.rollback()
         attempts = int(job[4])
         terminal = attempts >= self.max_attempts
         delay = self._retry_delay(attempts, self.max_backoff_seconds)
@@ -98,10 +107,14 @@ class UploadOutboxWorker:
                        available_at = CASE WHEN %s THEN 'infinity'::timestamptz
                                             ELSE now() + (%s * interval '1 second') END,
                        lease_owner = NULL, lease_until = NULL, last_error_code = %s
-                   WHERE outbox_id = %s AND state = 'processing' AND lease_owner = %s""",
-                (terminal, delay, error_code[:100], job[0], self.worker_id),
+                   WHERE outbox_id = %s AND state = 'processing' AND lease_owner = %s
+                     AND attempts = %s AND lease_until > now()""",
+                (terminal, delay, error_code[:100], job[0], self.worker_id, job[4]),
             )
+            updated = cur.rowcount
         connection.commit()
+        if updated != 1:
+            return {"processed": False, "state": "lease_lost"}
         result = {"processed": True, "state": "terminal" if terminal else "deferred",
                   "reason": error_code}
         if not terminal:
@@ -212,6 +225,7 @@ class UploadOutboxWorker:
                 # inspected the correct object; require its independently observed hash.
                 duration_ms = self._validate_metadata_result(result, expected_hash)
                 with connection.cursor() as cur:
+                    self._assert_active_claim(cur, job)
                     cur.execute(
                         """UPDATE content_item
                            SET duration_ms = %s, updated_at = now()
@@ -309,6 +323,7 @@ class UploadOutboxWorker:
                 if verdict == "error":
                     delay = self._retry_delay(int(job[4]), self.max_backoff_seconds)
                     with connection.cursor() as cur:
+                        self._assert_active_claim(cur, job)
                         cur.execute(
                             """INSERT INTO content_safety_assessment
                                (assessment_id, content_id, sha256, scanner_name,
@@ -337,6 +352,7 @@ class UploadOutboxWorker:
                     return result
                 safety_state = "clean" if verdict == "clean" else "quarantined"
                 with connection.cursor() as cur:
+                    self._assert_active_claim(cur, job)
                     cur.execute(
                         """UPDATE fluxhub_upload_session
                            SET storage_object_key = %s, object_version = %s,

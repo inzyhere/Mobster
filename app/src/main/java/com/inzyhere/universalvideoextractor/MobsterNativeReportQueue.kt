@@ -84,6 +84,7 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
     var reviewed by remember(owner) { mutableStateOf(false) }
     var menu by remember(owner) { mutableStateOf(false) }
     var revision by remember(owner) { mutableIntStateOf(0) }
+    var preview by remember(owner) { mutableStateOf<String?>(null) }
 
     suspend fun load(selected: ReviewQueue) {
         val result = MobsterSession.authenticated("GET", "/moderation/" + selected.path + "?limit=25", expectedId = owner)
@@ -138,7 +139,7 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
             }
         }
         if (queue?.readOnly == true) Text("Read-only scanner status. Safety clearance is controlled by the scanning worker, not this dashboard.")
-        if (queue?.path == "catalogue-assets") Text("Media preview is not available here. Inspect the actual asset through an authorized review process before approving.")
+        if (queue?.path == "catalogue-assets") Text("Preview is available only for verified, safety-clean media. Independently inspect the asset before approving.")
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (error.isNotBlank()) Text(error,color = MaterialTheme.colorScheme.error)
         if (!busy && error.isBlank() && rows.isEmpty()) Text("No reviewable items.")
@@ -153,11 +154,19 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
                                 "reason" to "Reason", "rightsBasis" to "Rights basis", "rightsDetail" to "Rights details",
                                 "rightsState" to "Rights", "safetyState" to "Safety", "availabilityState" to "Availability",
                                 "contentState" to "Content state", "postId" to "Post ID", "contentId" to "Asset ID",
-                                "attachmentContentId" to "Attachment ID", "mimeType" to "MIME").forEach { (field,label) ->
+                                "attachmentContentId" to "Attachment ID", "mimeType" to "MIME",
+                                "scanJobState" to "Scan job", "scanAttempts" to "Attempts", "scanError" to "Last scan error").forEach { (field,label) ->
                                 row.optString(field).takeIf { it.isNotBlank() && it != "null" }?.let { Text("$label: $it") }
                             }
                             row.optString("body").takeIf { it.isNotBlank() && it != "null" }?.let { Text(it) }
                             Text(id, style = MaterialTheme.typography.labelSmall)
+                            val previewId = when (selected.path) {
+                                "catalogue-assets" -> row.optString("contentId")
+                                "social-posts" -> row.optString("attachmentContentId")
+                                else -> ""
+                            }.takeIf { it.isNotBlank() && it != "null" }
+                            if (previewId != null) TextButton(enabled = !busy,
+                                onClick = { preview = previewId }) { Text("Inspect media") }
                             if (!selected.readOnly) {
                                 val options = when {
                                     selected.rights -> listOf("accepted" to "Accept", "rejected" to "Reject")
@@ -177,6 +186,7 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
             }
         }
     }
+    preview?.let { id -> MobsterModeratorPreview(owner,id,onDismiss = { preview = null }) }
     decision?.let { selected ->
         AlertDialog(onDismissRequest = { decision = null },title = { Text("Confirm review decision") },
             text = {
