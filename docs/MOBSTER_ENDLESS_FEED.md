@@ -77,3 +77,5 @@ Native Live phase 3 adds authenticated owner schedule/cancel/end and trusted ing
 Native Live phase 4 adds an optional local MediaMTX RTMP/HLS pilot and transport activity observer. No public live delivery or production deployment; see MOBSTER_LIVE_MEDIA_PILOT.md.
 
 Native Live phase 6 adds opt-in local protected HLS resource delivery using room-scoped viewer grants. No public streaming rollout or Android playback yet.
+
+Native Live phase 10: page-local interest ranking using existing native video interactions and follows, stable raw chronological continuation boundary; no persistent live engagement or new schema.

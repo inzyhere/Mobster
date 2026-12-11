@@ -20,8 +20,8 @@ TOKEN = "x" * 43
 class Connection:
     def __init__(self):
         self.calls = []
-        self.rows = [(ROOM, CONTENT, OWNER, "creator", "Room", TIME, TIME, "live", TIME),
-                     ("44444444-4444-4444-8444-444444444444", CONTENT, OWNER, "creator", "Later", TIME, TIME, "upcoming", TIME)]
+        self.rows = [(ROOM, CONTENT, OWNER, "creator", "Room", TIME, TIME, "live", TIME, "en", 0.0, ["music"]),
+                     ("44444444-4444-4444-8444-444444444444", "55555555-5555-4555-8555-555555555555", OWNER, "creator", "Later", TIME, TIME, "upcoming", TIME, "en", 0.0, [])]
     def cursor(self):
         return self
     def __enter__(self):
@@ -45,6 +45,7 @@ class LiveFeedTests(unittest.TestCase):
         self.connection = Connection()
         self.repo = PostgresFeedRepository(self.connection, b"s" * 32)
         self.repo._resolve_session = lambda token: ("session-one", OWNER)
+        self.repo._ranking_profile = lambda candidates, owner, session, surface: ({}, {x["contentId"]:x for x in candidates})
 
     def test_metadata_only_and_keyset(self):
         result = self.repo.get_live_feed(TOKEN, account_id=OWNER, limit=1)

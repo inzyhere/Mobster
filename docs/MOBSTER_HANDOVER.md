@@ -98,3 +98,6 @@ Added opt-in fixed HTTPS media origin, dedicated foreground Media3 HLS viewer, s
 
 ## Live studio checkpoint
 Added owner-scoped dashboard API and Android Live studio schedule/manage/cancel/end, explicit publish grant rotation/revocation and secure credential display. Stable schedule UUID on retry; no fake start or camera encoder. Existing control flags, migrations and media host remain prerequisites. Next: interest-based native Live ranking/feedback contract, then live chat and rehearsal. No APK build, test execution, migration or manual deployment.
+
+## Native Live ranking checkpoint
+Live room discovery now shares existing bounded native ranking profile hydration and recommendation engine. Genuine video interests/follows transfer in memory only; SQL eligibility and raw creation-key pagination are retained, ranked pages preserve candidate coverage. No fabricated Live engagement or global snapshot claim. Tests added not run. Next: Live chat and actual end-to-end rehearsal; production activation remains pending.

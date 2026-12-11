@@ -201,7 +201,7 @@ def rank_feed_candidates(candidates, profile=None, surface="home", *, eligibilit
     """
     if eligibility_filtered is not True:
         raise ValueError("candidate eligibility must be enforced before ranking")
-    if surface not in {"home", "shorts", "topic", "search", "creator", "music"}:
+    if surface not in {"home", "shorts", "topic", "search", "creator", "music", "live"}:
         raise ValueError("unsupported feed surface")
     prepared = []
     originals = {}
@@ -216,3 +216,30 @@ def rank_feed_candidates(candidates, profile=None, surface="home", *, eligibilit
         originals[identity] = record
     ranked = engine.rank_candidates(prepared, adapt_profile(profile, interaction_catalogue), surface=surface)
     return [originals[item["url"]] for item in ranked if item.get("url") in originals]
+
+
+def rank_live_candidates(candidates, profile=None, *, interaction_catalogue=None):
+    """Transfer genuine prior video interests into the Live baseline.
+
+    These are ranking-only copies, never stored or counted as Live engagement.
+    Reuse only verified video events, preserving explicit negative reactions.
+    """
+    source = dict(profile or {})
+    trusted = interaction_catalogue or {}
+    events = []
+    for event in (source.get("events") or [])[-500:]:
+        record = trusted.get(str(event.get("contentId") or ""))
+        if not record or record.get("mediaType") != "video":
+            continue
+        if event.get("surface") not in {"home", "shorts", "creator", "topic", "search", "live"}:
+            continue
+        events.append(dict(event, surface="live"))
+    source["events"] = events
+    source.pop("feedback_events", None)
+    ranked = rank_feed_candidates(candidates, source, surface="live",
+        eligibility_filtered=True, interaction_catalogue=trusted)
+    # The shared engine suppresses recently exposed or blocked identities.
+    # SQL already enforces current blocks/feedback. Restore omitted eligible
+    # candidates at the tail rather than consume them invisibly on a page.
+    seen = {item["contentId"] for item in ranked}
+    return ranked + [item for item in candidates if item["contentId"] not in seen]

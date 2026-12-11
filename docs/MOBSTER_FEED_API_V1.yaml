@@ -139,7 +139,7 @@ paths:
           schema: {type: string, format: uuid}
       responses:
         "200":
-          description: Ranked catalogue page or creation-key-ordered Live room metadata; items may be empty even when another cursor exists. Live is opt-in and does not issue playback grants.
+          description: Ranked catalogue page or creation-key-paged, interest-ranked Live room metadata; items may be empty even when another cursor exists. Live is opt-in and does not issue playback grants.
           content:
             application/json:
               schema:

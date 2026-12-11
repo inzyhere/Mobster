@@ -1331,6 +1331,67 @@ class PostgresFeedRepository:
             feed_item={'contentId': content_id, 'sourceType': 'catalogue_asset', 'mediaType': 'audio'})
         return {'contentId': content_id, 'mediaUrl': url, 'expiresInSeconds': 300} if url else None
 
+    def _ranking_profile(self, candidates, account_id, session_id, surface):
+        content_ids = [item["contentId"] for item in candidates]
+        with self.connection.cursor() as cur:
+            cur.execute(
+                """SELECT event_id, content_id, event_type, occurred_at,
+                          watched_duration_ms, active_duration_ms, position, surface
+                   FROM (
+                     SELECT event_id, content_id, event_type, occurred_at,
+                            watched_duration_ms, active_duration_ms, position, surface,
+                            event_row_id
+                     FROM feed_event
+                     WHERE (account_id = %s OR (account_id IS NULL AND feed_session_id = %s))
+                       AND (%s <> 'music' OR surface = 'music')
+                     ORDER BY occurred_at DESC, event_row_id DESC LIMIT 500
+                   ) recent
+                   ORDER BY occurred_at ASC, event_row_id ASC""",
+                (account_id, session_id, surface),
+            )
+            event_rows = cur.fetchall()
+        event_payloads = []
+        for row in event_rows:
+            event_payloads.append({
+                "eventId": row[0], "contentId": str(row[1]), "eventType": row[2],
+                "occurredAt": row[3], "watchedDurationMs": row[4],
+                "activeDurationMs": row[5], "position": row[6], "surface": row[7],
+            })
+        catalogue = {item["contentId"]: item for item in candidates}
+        # Hydrate older interaction IDs from the canonical catalogue, not event payloads.
+        old_ids = {str(e["contentId"]) for e in event_payloads} - set(content_ids)
+        if old_ids:
+            with self.connection.cursor() as cur:
+                cur.execute(
+                    """SELECT c.content_id, c.creator_account_id, a.username, c.title,
+                              c.media_type, c.duration_ms,
+                              COALESCE(array_agg(DISTINCT t.canonical_keyword)
+                                       FILTER (WHERE t.topic_id IS NOT NULL), ARRAY[]::text[])
+                       FROM content_item c
+                       JOIN fluxhub_account a ON a.account_id = c.creator_account_id
+                       LEFT JOIN content_item_topic cit ON cit.content_id = c.content_id
+                       LEFT JOIN content_topic t ON t.topic_id = cit.topic_id
+                       WHERE c.content_id = ANY(%s::uuid[])
+                       GROUP BY c.content_id, a.username""",
+                    (list(old_ids),),
+                )
+                for row in cur.fetchall():
+                    catalogue[str(row[0])] = {
+                        "contentId": str(row[0]), "creatorId": str(row[1]),
+                        "creatorName": row[2], "title": row[3], "mediaType": row[4],
+                        "durationMs": row[5], "topicNames": row[6] or [],
+                    }
+        followed_ids = []
+        if account_id:
+            with self.connection.cursor() as cur:
+                cur.execute(
+                    "SELECT followed_account_id FROM account_follow WHERE follower_account_id = %s",
+                    (account_id,),
+                )
+                followed_ids = [str(row[0]) for row in cur.fetchall()]
+        profile = {"events": event_payloads, "followed_creator_ids": followed_ids}
+        return profile, catalogue
+
     def get_live_feed(self, feed_session_token=None, *, account_id=None, limit=20, cursor=None):
         """Native room metadata; never infer a live stream from an uploaded video."""
         if type(limit) is not int or not 1 <= limit <= 50:
@@ -1354,7 +1415,10 @@ class PostgresFeedRepository:
             cur.execute("""SELECT r.room_id, c.content_id, c.creator_account_id, a.username,
                             c.title, r.scheduled_start, r.scheduled_end,
                             CASE WHEN r.room_state = 'broadcasting' THEN 'live' ELSE 'upcoming' END,
-                            r.created_at
+                            r.created_at, c.language, c.content_quality_score,
+                            ARRAY(SELECT DISTINCT t.canonical_keyword
+                                  FROM content_item_topic cit JOIN content_topic t ON t.topic_id=cit.topic_id
+                                  WHERE cit.content_id=c.content_id ORDER BY t.canonical_keyword LIMIT 24)
                        FROM native_live_room r
                        JOIN content_item c ON c.content_id = r.content_id
                        JOIN fluxhub_account a ON a.account_id = c.creator_account_id
@@ -1392,7 +1456,21 @@ class PostgresFeedRepository:
             "statusSource": "trusted_room_state", "playbackPolicy": "unavailable",
             "mediaUrl": None, "thumbnailUrl": None,
         } for row in rows]
+        # Freeze the continuation boundary BEFORE ranking. A changing interest
+        # profile cannot move the keyset boundary or cause ranked-page repeats.
         next_cursor = self._encode_cursor(scope, rows[-1][8], rows[-1][0], None, None) if has_more else None
+        if items:
+            candidates = [{
+                "contentId": item["contentId"], "creatorId": item["creatorId"],
+                "creatorName": item["creatorName"], "title": item["title"] or "Untitled room",
+                "mediaType": "video", "publishedAt": row[8], "language": row[9],
+                "contentQualityScore": row[10], "topicNames": list(row[11] or []),
+                # Never use VOD view count, duration or playability as live evidence.
+            } for item, row in zip(items, rows)]
+            profile, catalogue = self._ranking_profile(candidates, owner, session_id, "live")
+            ordered = ranking_service.rank_live_candidates(candidates, profile, interaction_catalogue=catalogue)
+            by_id = {item["contentId"]: item for item in items}
+            items = [by_id[record["contentId"]] for record in ordered]
         return {"surface": "live", "items": items, "hasMore": has_more,
                 "nextCursor": next_cursor, "feedSessionToken": feed_session_token}
 
@@ -1533,63 +1611,7 @@ class PostgresFeedRepository:
                 "topicIds": [str(topic_id) for topic_id in (row[17] or [])],
                 "attachmentContentId": str(row[18]) if row[18] else None,
             })
-        with self.connection.cursor() as cur:
-            cur.execute(
-                """SELECT event_id, content_id, event_type, occurred_at,
-                          watched_duration_ms, active_duration_ms, position, surface
-                   FROM (
-                     SELECT event_id, content_id, event_type, occurred_at,
-                            watched_duration_ms, active_duration_ms, position, surface,
-                            event_row_id
-                     FROM feed_event
-                     WHERE (account_id = %s OR (account_id IS NULL AND feed_session_id = %s))
-                       AND (%s <> 'music' OR surface = 'music')
-                     ORDER BY occurred_at DESC, event_row_id DESC LIMIT 500
-                   ) recent
-                   ORDER BY occurred_at ASC, event_row_id ASC""",
-                (account_id, session_id, surface),
-            )
-            event_rows = cur.fetchall()
-        event_payloads = []
-        for row in event_rows:
-            event_payloads.append({
-                "eventId": row[0], "contentId": str(row[1]), "eventType": row[2],
-                "occurredAt": row[3], "watchedDurationMs": row[4],
-                "activeDurationMs": row[5], "position": row[6], "surface": row[7],
-            })
-        catalogue = {item["contentId"]: item for item in candidates}
-        # Hydrate older interaction IDs from the canonical catalogue, not event payloads.
-        old_ids = {str(e["contentId"]) for e in event_payloads} - set(content_ids)
-        if old_ids:
-            with self.connection.cursor() as cur:
-                cur.execute(
-                    """SELECT c.content_id, c.creator_account_id, a.username, c.title,
-                              c.media_type, c.duration_ms,
-                              COALESCE(array_agg(DISTINCT t.canonical_keyword)
-                                       FILTER (WHERE t.topic_id IS NOT NULL), ARRAY[]::text[])
-                       FROM content_item c
-                       JOIN fluxhub_account a ON a.account_id = c.creator_account_id
-                       LEFT JOIN content_item_topic cit ON cit.content_id = c.content_id
-                       LEFT JOIN content_topic t ON t.topic_id = cit.topic_id
-                       WHERE c.content_id = ANY(%s::uuid[])
-                       GROUP BY c.content_id, a.username""",
-                    (list(old_ids),),
-                )
-                for row in cur.fetchall():
-                    catalogue[str(row[0])] = {
-                        "contentId": str(row[0]), "creatorId": str(row[1]),
-                        "creatorName": row[2], "title": row[3], "mediaType": row[4],
-                        "durationMs": row[5], "topicNames": row[6] or [],
-                    }
-        followed_ids = []
-        if account_id:
-            with self.connection.cursor() as cur:
-                cur.execute(
-                    "SELECT followed_account_id FROM account_follow WHERE follower_account_id = %s",
-                    (account_id,),
-                )
-                followed_ids = [str(row[0]) for row in cur.fetchall()]
-        profile = {"events": event_payloads, "followed_creator_ids": followed_ids}
+        profile, catalogue = self._ranking_profile(candidates, account_id, session_id, surface)
         ranked = ranking_service.rank_feed_candidates(
             candidates, profile, surface=surface, eligibility_filtered=True,
             interaction_catalogue=catalogue,
