@@ -52,6 +52,8 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
     var loading by remember { mutableStateOf(true) }
     val owner by MobsterSession.accountId.collectAsState()
     var collection by remember(owner) { mutableStateOf("feed") }
+    var musicQuery by remember(owner) { mutableStateOf("") }
+    var showSearch by remember(owner) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var creatorQuery by remember(owner) { mutableStateOf("") }
     var submittedCreatorQuery by remember(owner) { mutableStateOf("") }
@@ -118,7 +120,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
     LaunchedEffect(owner, collection, feedRefresh) {
         feedBusy = true; feedError = false
         if (collection in setOf("downloads", "playlists", "creators") ||
-            (collection != "feed" && !collection.startsWith("creator:") && owner == null)) {
+            (collection != "feed" && !collection.startsWith("creator:") && !collection.startsWith("search:") && owner == null)) {
             feedBusy = false
             return@LaunchedEffect
         }
@@ -205,10 +207,24 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
         item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Mobster Music", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                IconButton(onClick = ::search) { Icon(Icons.Outlined.Search, "Search music") }
+                IconButton(onClick = { showSearch = !showSearch }) { Icon(Icons.Outlined.Search, "Search music") }
                 IconButton(onClick = onDownloads) { Icon(Icons.Outlined.Download, "Downloads") }
             }
-            Surface(onClick = ::search, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
+            if (showSearch || collection.startsWith("search:")) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(musicQuery, { musicQuery = it.take(100) }, Modifier.weight(1f),
+                        singleLine = true, label = { Text("Search Mobster tracks") },
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = {
+                            val term = musicQuery.trim()
+                            if (term.length >= 2) { collection = "search:" + term; feedRefresh++ }
+                        }))
+                    TextButton(enabled = musicQuery.trim().length >= 2, onClick = {
+                        collection = "search:" + musicQuery.trim(); feedRefresh++
+                    }) { Text("Search") }
+                }
+                TextButton(onClick = ::search) { Text("Search other music sources") }
+            } else Surface(onClick = { showSearch = true }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant) {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -291,16 +307,20 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
         if (collection !in setOf("downloads", "playlists", "creators")) {
         item {
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(when (collection) { "recent" -> "Recently played"; "saved" -> "Saved tracks"; "liked" -> "Liked tracks"; else -> if (collection.startsWith("playlist:")) activePlaylist?.name ?: "Playlist" else if (collection.startsWith("creator:")) creatorTitle.ifBlank { "Creator tracks" } else "For you" }, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(when (collection) { "recent" -> "Recently played"; "saved" -> "Saved tracks"; "liked" -> "Liked tracks"; else -> if (collection.startsWith("playlist:")) activePlaylist?.name ?: "Playlist" else if (collection.startsWith("creator:")) creatorTitle.ifBlank { "Creator tracks" } else if (collection.startsWith("search:")) "Search results" else "For you" }, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 if (collection.startsWith("playlist:")) TextButton(onClick = { collection = "playlists" }) { Text("Back") }
                 if (collection.startsWith("creator:")) TextButton(onClick = { collection = "creators" }) { Text("Back") }
+                if (collection.startsWith("search:")) TextButton(onClick = { collection = "feed"; showSearch = false }) { Text("Clear") }
                 TextButton(onClick = { feedRefresh++ }, enabled = !feedBusy) { Text("Refresh") }
             }
             if (feedBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (feedError) Text("Music feed unavailable", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            else if (owner == null && collection != "feed" && !collection.startsWith("creator:")) {
+            else if (owner == null && collection != "feed" && !collection.startsWith("creator:") && !collection.startsWith("search:")) {
                 TextButton(onClick = { context.startActivity(Intent(context, MobsterAuthenticationActivity::class.java)) }) { Text("Sign in to your music library") }
-            } else if (!feedBusy && recommendations.isEmpty()) Text(if (collection == "feed") "No published tracks yet" else "No tracks yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else if (!feedBusy && recommendations.isEmpty()) {
+                Text(if (collection == "feed") "No published tracks yet" else if (collection.startsWith("search:")) "No matching Mobster tracks" else "No tracks yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (collection.startsWith("search:") || collection == "feed") TextButton(onClick = ::search) { Text("Search other music sources") }
+            }
         }
         itemsIndexed(recommendations, key = { _, track -> track.url }) { index, track ->
             Row(Modifier.fillMaxWidth().clickable { playRecommended(index) }.padding(vertical = 8.dp),

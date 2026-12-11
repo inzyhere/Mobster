@@ -58,10 +58,13 @@ internal object MobsterMusicFeedApi {
             ?.let { UUID.fromString(it).toString() }
         val creatorId = collection.takeIf { it.startsWith("creator:") }?.removePrefix("creator:")
             ?.let { UUID.fromString(it).toString() }
-        require(playlistId != null || creatorId != null || collection in setOf("feed", "recent", "saved", "liked"))
-        if (collection != "feed" && creatorId == null) require(owner != null) { "Sign in to your music library" }
+        val searchQuery = collection.takeIf { it.startsWith("search:") }?.removePrefix("search:")
+            ?.trim()?.also { require(it.length in 2..100) }
+        require(playlistId != null || creatorId != null || searchQuery != null || collection in setOf("feed", "recent", "saved", "liked"))
+        if (collection != "feed" && creatorId == null && searchQuery == null) require(owner != null) { "Sign in to your music library" }
         val existing = current?.takeIf { it.owner == owner }?.token
         val endpoint = if (playlistId != null) "/music/playlists/$playlistId/tracks?limit=30"
+            else if (searchQuery != null) "/feed?surface=music&limit=30&q=" + Uri.encode(searchQuery)
             else if (creatorId != null) "/feed?surface=music&limit=30&creatorId=" + creatorId
             else if (collection == "feed") "/feed?surface=music&limit=30" else "/music/library/$collection?limit=30"
         val path = endpoint + if (cursor == null) "" else "&cursor=" + Uri.encode(cursor)

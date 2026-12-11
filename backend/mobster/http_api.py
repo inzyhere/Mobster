@@ -819,7 +819,7 @@ class FeedHttpApi:
                 result = repository.list_public_topics()
             elif path == "/feed":
                 query = parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True)
-                if set(query) - {"cursor", "topicId", "creatorId", "surface", "limit"}:
+                if set(query) - {"cursor", "topicId", "creatorId", "surface", "limit", "q"}:
                     raise ValueError("unsupported query parameter")
                 def one(name, default=None):
                     values = query.get(name)
@@ -847,6 +847,10 @@ class FeedHttpApi:
                 if cursor and len(cursor) > 4096:
                     raise ValueError("cursor is too long")
                 token = self._header(environ, "X-Feed-Session") or None
+                music_query = one("q")
+                if music_query is not None and surface != "music":
+                    raise ValueError("q requires music surface")
+                search_args = {"music_query": music_query} if music_query is not None else {}
                 result = repository.get_ranked_feed(
                     feed_session_token=token,
                     account_id=account_id,
@@ -855,6 +859,7 @@ class FeedHttpApi:
                     cursor=cursor,
                     topic_id=topic_id,
                     creator_id=creator_id,
+                    **search_args,
                 )
                 # Media bytes stay private at rest. A configured adapter may issue
                 # short-lived HTTPS delivery URLs only for published eligible assets.

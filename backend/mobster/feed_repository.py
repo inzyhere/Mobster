@@ -1332,7 +1332,13 @@ class PostgresFeedRepository:
 
     def get_ranked_feed(self, feed_session_token=None, *, account_id=_UNSET,
                         surface="home", limit=20, cursor=None,
-                        topic_id=None, creator_id=None):
+                        topic_id=None, creator_id=None, music_query=None):
+        if music_query is not None:
+            if surface != "music" or not isinstance(music_query, str):
+                raise ValueError("search is only available for music")
+            music_query = " ".join(music_query.split()).lower()
+            if not 2 <= len(music_query) <= 100:
+                raise ValueError("music query must be 2 to 100 characters")
         if surface not in {"home", "shorts", "topic", "creator", "music"}:
             raise ValueError("unsupported feed surface")
         limit = min(50, max(1, int(limit)))
@@ -1346,7 +1352,9 @@ class PostgresFeedRepository:
         if expected_account_id is not _UNSET and session_account_id != expected_account_id:
             raise InvalidFeedSession("feed session account mismatch")
         account_id = session_account_id
-        decoded = self._decode_cursor(cursor, surface, topic_id, creator_id)
+        cursor_scope = surface if music_query is None else "music_search:" + hashlib.sha256(
+            (str(account_id or "") + "\n" + music_query).encode("utf-8")).hexdigest()
+        decoded = self._decode_cursor(cursor, cursor_scope, topic_id, creator_id)
         cursor_time = decoded["p"] if decoded else None
         cursor_id = decoded["i"] if decoded else None
         if surface == "topic" and not topic_id:
@@ -1405,6 +1413,9 @@ class PostgresFeedRepository:
                           OR (c.published_at = %s AND c.content_id < %s::uuid))
                      AND (%s <> 'shorts' OR (c.media_type = 'video' AND c.is_short))
                      AND (%s <> 'music' OR (c.media_type = 'audio' AND c.source_type = 'catalogue_asset' AND c.visibility = 'public' AND c.rights_state = 'cleared'))
+                     AND (%s::text IS NULL OR
+                          to_tsvector('simple', c.title) @@ plainto_tsquery('simple', %s)
+                          OR strpos(lower(a.username), %s) > 0)
                      AND (%s::uuid IS NULL OR c.creator_account_id = %s::uuid)
                      AND (%s <> 'topic' OR EXISTS (
                          SELECT 1 FROM content_item_topic filter_topic
@@ -1426,7 +1437,7 @@ class PostgresFeedRepository:
         params = (
             account_id, account_id,
             cursor_time, cursor_time, cursor_time, cursor_id,
-            surface, surface, creator_id, creator_id,
+            surface, surface, music_query, music_query, music_query, creator_id, creator_id,
             surface, topic_id,
             account_id, account_id, account_id,
             account_id, account_id, limit + 1,
@@ -1533,7 +1544,7 @@ class PostgresFeedRepository:
         next_cursor = None
         if has_more:
             last = rows[-1]
-            next_cursor = self._encode_cursor(surface, last[15], last[0], topic_id, creator_id)
+            next_cursor = self._encode_cursor(cursor_scope, last[15], last[0], topic_id, creator_id)
         feed_items = []
         for item in ranked:
             content_id = item["contentId"]
