@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MobsterFeedNavigationCacheTest {
+    @Test fun largeFeedWindowKeepsVisibleAnchor() {
+        val rows = (0..999).map { it.toString() }
+        val restored = MobsterFeedRestore.window(rows, "10") { it }
+        assertEquals(200, restored.size)
+        assertTrue("10" in restored)
+        assertTrue("999" in MobsterFeedRestore.window(rows, "999") { it })
+    }
+
     @Test fun expiresAndIsolatesInstances() {
         var now = 10L
         val cache = MobsterFeedNavigationCache { now }

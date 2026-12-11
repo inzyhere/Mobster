@@ -325,9 +325,9 @@ fun VideoDiscoverySection(
                 val anchor = listState.layoutInfo.visibleItemsInfo.firstOrNull { visible ->
                     videos.any { it.url == visible.key }
                 }?.key as? String
-                val safeRows = videos.filter { MobsterFeedRestore.publicPage(it.url) }
-                    .takeLast(MobsterFeedRestore.MAX_ROWS)
-                    .map { it.copy(thumbnail = MobsterFeedRestore.publicArtwork(it.thumbnail),
+                val safeRows = MobsterFeedRestore.window(videos.filter {
+                    MobsterFeedRestore.publicPage(it.url)
+                }, anchor) { it.url }.map { it.copy(thumbnail = MobsterFeedRestore.publicArtwork(it.thumbnail),
                         creatorAvatar = "", sourceUrl = "", channelUrl = "", licenseUrl = "") }
                 if (safeRows.isNotEmpty()) navigationCache?.write(navigationKey,
                     HomeNavigationSnapshot(safeRows, feedQuery, page, hasMore,
@@ -672,7 +672,7 @@ fun VideoDiscoverySection(
                 } else enrichedFound.distinctBy { it.url }
                 // Creator uploads are added only to the live in-memory feed. Signed URLs
                 // are deliberately excluded from persistent discovery caches.
-                val renderedFeed = (merged + creatorVideos).distinctBy { it.id }
+                val renderedFeed = (merged + creatorVideos).distinctBy { it.url }.distinctBy { it.id }
                 val addedCount = if (append) merged.size - videos.size else renderedFeed.size
                 MobsterFeedMetrics.page(metricSurface, append, metricStart, addedCount.coerceAtLeast(0))
                 MobsterFeedMetrics.heap(metricSurface)

@@ -263,6 +263,8 @@ internal class ShortsPlaybackCoordinator(context: Context) {
                 player.pause()
                 player.stop()
                 player.clearMediaItems()
+                player = primary
+                discardStandby()
                 activeMediaId = null
             }
             preloadManager.remove(previous.mediaSource)
@@ -338,8 +340,12 @@ internal class ShortsPlaybackCoordinator(context: Context) {
 
     fun hasSource(mediaId: String): Boolean = registered.containsKey(mediaId)
 
-    fun deactivate(mediaId: String) {
-        if (activeMediaId == mediaId) pause()
+    fun deactivate(mediaId: String, retainStandby: Boolean = false) {
+        if (released || activeMediaId != mediaId) return
+        playbackRequested = false
+        player.playWhenReady = false
+        player.pause()
+        if (!retainStandby) discardStandby()
     }
 
     fun pause() {

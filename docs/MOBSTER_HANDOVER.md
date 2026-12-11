@@ -68,3 +68,6 @@ Added bounded private account-scoped persistent metadata snapshots and stable vi
 
 ## Staged recommendations checkpoint
 Added foreground-only bounded staged discovery and explicit new-recommendation banners for default Home, Live, Shorts and Music For You. Accept appends and jumps to the new block; dismiss discards. Existing pagination cursor and active list order retained. Music probe reuses existing session (no token rotation). New means unseen candidates, not newly published content. Next: stabilize source integrations and run user-device build/benchmark verification. No APK build or runtime validation.
+
+## Stabilization checkpoint
+Fixed Shorts standby handoff/deactivation ordering, cancelled resolver registration, active standby cleanup, music preload handoff invalidation/rank collision, anchor-centered navigation windows and duplicate Home row keys. Build/device checks remain pending. Next: native Live catalogue contract and integration, plus remaining runtime validation.

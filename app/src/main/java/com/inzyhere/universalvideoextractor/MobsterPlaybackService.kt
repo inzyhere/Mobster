@@ -54,11 +54,11 @@ import androidx.media3.session.MediaSessionService
 class MobsterPlaybackService : MediaSessionService() {
     private class HomePreloadPolicy(@Volatile var tuning: MobsterInstantPlaybackEngine.Tuning) : TargetPreloadStatusControl<Int> {
         @Volatile var currentIndex: Int = C.INDEX_UNSET
-        @Volatile var audioWarmup = false
+        @Volatile var audioWarmRank = C.INDEX_UNSET
         override fun getTargetPreloadStatus(
             rankingData: Int
         ): TargetPreloadStatusControl.PreloadStatus? {
-            if (audioWarmup) return if (rankingData == AUDIO_WARM_RANK)
+            if (audioWarmRank != C.INDEX_UNSET) return if (rankingData == audioWarmRank)
                 DefaultPreloadManager.Status(DefaultPreloadManager.Status.STAGE_LOADED_FOR_DURATION_MS,
                     MobsterAudioWarmupPolicy.PRELOAD_MS) else null
             if (currentIndex == C.INDEX_UNSET) return null
@@ -168,22 +168,25 @@ class MobsterPlaybackService : MediaSessionService() {
     private var metricPlayedKey: String? = null
     private var metricBufferStarted = 0L
     private data class WarmAudio(val key: String, val owner: String?, val generation: Long,
-        val issuedAt: Long, val payload: JSONObject, val item: MediaItem, val source: MediaSource)
+        val issuedAt: Long, val payload: JSONObject, val item: MediaItem, val source: MediaSource,
+        val rank: Int)
     private var warmAudio: WarmAudio? = null
     private var activeWarmAudio: WarmAudio? = null
     private var audioWarmJob: Job? = null
     private var attemptedAudioGeneration = -1L
     private var warmHandoff: WarmAudio? = null
 
-    private fun clearAudioWarmup() {
+    private fun clearAudioWarmup(preserveHandoff: Boolean = false) {
         audioWarmJob?.cancel()
         audioWarmJob = null
         val pending = warmAudio
         warmAudio = null
         if (::preloadManager.isInitialized) {
             pending?.let { preloadManager.remove(it.source) }
-            homePreloadPolicy.audioWarmup = false
-            preloadManager.invalidate()
+            if (!preserveHandoff && homePreloadPolicy.audioWarmRank != C.INDEX_UNSET) {
+                homePreloadPolicy.audioWarmRank = C.INDEX_UNSET
+                preloadManager.invalidate()
+            }
         }
     }
 
@@ -236,11 +239,12 @@ class MobsterPlaybackService : MediaSessionService() {
                         .setConnectTimeoutMs(5_000).setReadTimeoutMs(5_000)
                         .setAllowCrossProtocolRedirects(false)
                 ).createMediaSource(item)
-                val entry = WarmAudio(next.url, owner, generation, SystemClock.elapsedRealtime(), payload, item, source)
+                val rank = if (activeWarmAudio?.rank == AUDIO_WARM_RANK) AUDIO_WARM_RANK + 1 else AUDIO_WARM_RANK
+                val entry = WarmAudio(next.url, owner, generation, SystemClock.elapsedRealtime(), payload, item, source, rank)
                 warmAudio = entry
-                homePreloadPolicy.audioWarmup = true
-                preloadManager.add(source, AUDIO_WARM_RANK)
-                preloadManager.setCurrentPlayingIndex(AUDIO_WARM_RANK - 1)
+                homePreloadPolicy.audioWarmRank = rank
+                preloadManager.add(source, rank)
+                preloadManager.setCurrentPlayingIndex(rank - 1)
                 preloadManager.invalidate()
                 android.util.Log.d("MobsterPlaybackMetrics", "surface=music next_audio_registered")
             } catch (e: CancellationException) { throw e }
@@ -276,7 +280,7 @@ class MobsterPlaybackService : MediaSessionService() {
     private fun loadAudio(session: AudioUiSession, retry: Boolean = false) {
         recordMusicListening(force = true)
         val warmed = takeAudioWarmup(session, retry)
-        clearAudioWarmup()
+        clearAudioWarmup(preserveHandoff = warmed != null)
         warmHandoff?.let { preloadManager.remove(it.source) }
         warmHandoff = warmed
         audioGeneration++
@@ -332,6 +336,12 @@ class MobsterPlaybackService : MediaSessionService() {
             catch (_: Exception) {
                 if (generation == audioGeneration)
                     audioUiSession.value = audioUiSession.value?.copy(loading = false, error = "Could not start audio playback.")
+            } finally {
+                if (generation == audioGeneration && warmHandoff != null) {
+                    warmHandoff?.let { preloadManager.remove(it.source) }
+                    warmHandoff = null
+                    clearAudioWarmup()
+                }
             }
         }
     }
@@ -551,7 +561,7 @@ class MobsterPlaybackService : MediaSessionService() {
             preloadedHomeSources.values.forEach { preloadManager.remove(it.source) }
             preloadedHomeSources.clear()
             homePreloadPolicy.currentIndex = C.INDEX_UNSET
-            preloadManager.invalidate()
+            if (pending == null) preloadManager.invalidate()
             activePlaybackKey = playbackKey
             preferences.edit()
                 .putString(KEY_ACTIVE_PLAYBACK_KEY, playbackKey)
@@ -571,6 +581,8 @@ class MobsterPlaybackService : MediaSessionService() {
             player.setMediaSource(source)
             releaseActiveWarmAudio()
             activeWarmAudio = pending?.takeIf { managed != null }
+            homePreloadPolicy.audioWarmRank = C.INDEX_UNSET
+            preloadManager.invalidate()
             if (pending != null) android.util.Log.d("MobsterPlaybackMetrics", "surface=music next_audio_handoff=${managed != null}")
             val saved = preferences.getLong(positionKey(playbackKey), 0L)
             if (saved > 0L) player.seekTo(saved)

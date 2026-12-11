@@ -279,8 +279,9 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                 val anchor = feedListState.layoutInfo.visibleItemsInfo.firstOrNull { visible ->
                     recommendations.any { it.url == visible.key }
                 }?.key as? String
-                val safeRows = recommendations.filter { MobsterMusicFeedApi.contentId(it.url) != null }
-                    .takeLast(MobsterFeedRestore.MAX_ROWS).map { it.copy(thumbnail = "") }
+                val safeRows = MobsterFeedRestore.window(recommendations.filter {
+                    MobsterMusicFeedApi.contentId(it.url) != null
+                }, anchor) { it.url }.map { it.copy(thumbnail = "") }
                 if (safeRows.isNotEmpty()) navigationCache?.write("music", MusicNavigationSnapshot(
                     safeRows, anchor?.takeIf { value -> safeRows.any { it.url == value } },
                     if (anchor == feedListState.layoutInfo.visibleItemsInfo.firstOrNull()?.key)

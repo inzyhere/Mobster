@@ -79,6 +79,15 @@ internal object MobsterFeedRestore {
         }.orEmpty()
     }
 
+    /** Keep the visible item in a bounded window rather than dropping it for the newest tail. */
+    fun <T> window(rows: List<T>, anchor: String?, limit: Int = MAX_ROWS, identity: (T) -> String): List<T> {
+        require(limit > 0)
+        val at = if (anchor == null) -1 else rows.indexOfFirst { identity(it) == anchor }
+        val start = if (at < 0) (rows.size - limit).coerceAtLeast(0)
+            else (at - limit / 4).coerceIn(0, (rows.size - limit).coerceAtLeast(0))
+        return rows.drop(start).take(limit)
+    }
+
     fun <T> index(rows: List<T>, anchor: String?, identity: (T) -> String): Int =
         if (anchor == null) 0 else rows.indexOfFirst { identity(it) == anchor }.coerceAtLeast(0)
 }

@@ -69,6 +69,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import com.chaquo.python.Python
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
@@ -224,9 +225,9 @@ internal fun ShortsFeedScreen(
         onDispose {
             if (!loading && videos.isNotEmpty()) {
                 val anchor = videos.getOrNull(pager.settledPage)?.let(::shortsDedupKey)
-                val safeRows = videos.filter { MobsterFeedRestore.publicPage(it.url) }
-                    .takeLast(MobsterFeedRestore.MAX_ROWS)
-                    .map { it.copy(thumbnail = MobsterFeedRestore.publicArtwork(it.thumbnail),
+                val safeRows = MobsterFeedRestore.window(videos.filter {
+                    MobsterFeedRestore.publicPage(it.url)
+                }, anchor, identity = ::shortsDedupKey).map { it.copy(thumbnail = MobsterFeedRestore.publicArtwork(it.thumbnail),
                         creatorAvatar = "", sourceUrl = "", channelUrl = "", licenseUrl = "") }
                 if (safeRows.isNotEmpty()) navigationCache?.write("shorts",
                     ShortsNavigationSnapshot(safeRows, page, hasMore, anchor))
@@ -248,7 +249,10 @@ internal fun ShortsFeedScreen(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> screenResumed = true
-                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> screenResumed = false
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    screenResumed = false
+                    playbackCoordinator.pause()
+                }
                 else -> Unit
             }
         }
@@ -1527,6 +1531,7 @@ private fun ShortInlinePlayer(
                 "stage=source_registered surface=shorts resolve_to_register_ms=" +
                     (SystemClock.elapsedRealtime() - resolverStartedAtMs)
             )
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
             coordinator.register(mediaItem, mediaSource, index, standbyFactory)
             prepared = true
             buffering = true
@@ -1564,7 +1569,7 @@ private fun ShortInlinePlayer(
                     prepareStartedAt = SystemClock.elapsedRealtime()
                 }
             } else {
-                coordinator.deactivate(pageUrl)
+                coordinator.deactivate(pageUrl, retainStandby = !isActive)
             }
         }
     }
