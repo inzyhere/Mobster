@@ -102,9 +102,9 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
         catch (_: Exception) { if (MobsterSession.accountId.value == id) methodsError = true }
     }
 
-    fun runAction(action: suspend () -> Unit) {
+    fun runAction(requireBackend: Boolean = true, action: suspend () -> Unit) {
         if (busy) return
-        if (!accountConfigured) { message = "Account service is not connected in this build."; return }
+        if (requireBackend && !accountConfigured) { message = "Account service is not connected in this build."; return }
         busy = true
         message = ""
         scope.launch {
@@ -359,7 +359,7 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
                             JSONObject().put("password", JSONObject.NULL), id) }
                     } }) { Text("Remove password") }
                 }
-                TextButton(enabled = !busy, onClick = { runAction { MobsterSession.signOut() } }) { Text("Sign out") }
+                TextButton(enabled = !busy, onClick = { runAction(requireBackend = false) { MobsterSession.signOut() } }) { Text("Sign out") }
             }
             if (signedOut && !accountConfigured) {
                 Text("Account service is not connected in this build. You can continue as a guest.",
