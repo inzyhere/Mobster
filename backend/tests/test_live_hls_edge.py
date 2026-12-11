@@ -18,7 +18,7 @@ class LiveHlsEdgeTests(unittest.TestCase):
         def media(room,name,password):
             self.calls.append(("media",name))
             return 200,b"#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:2,\nseg-1.mp4\n" if name.endswith(".m3u8") else b"segment"
-        self.edge = LiveHlsEdge(ROOM,"https://example.org","b"*43,"c"*43",auth,media,lambda:NOW)
+        self.edge = LiveHlsEdge(ROOM,"https://example.org","b"*43,"c"*43,auth,media,lambda:NOW)
 
     def request(self,name="index.m3u8",token=TOKEN,**extras):
         response = []
