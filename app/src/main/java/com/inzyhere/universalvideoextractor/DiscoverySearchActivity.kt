@@ -169,6 +169,10 @@ private suspend fun searchMobsterDirectory(query: String, page: Int): MobsterDir
                 output.toString(Charsets.UTF_8.name())
             }
             val payload = JSONObject(body)
+            if (payload.optString("query") != query || payload.optInt("page", -1) != page ||
+                payload.opt("has_more") !is Boolean) {
+                throw IllegalStateException("Configured Mobster Search endpoint returned an incompatible response.")
+            }
             val array = payload.optJSONArray("results")
                 ?: throw IllegalStateException("Mobster Search returned an invalid response.")
             val parsed = buildList {
@@ -299,6 +303,8 @@ private suspend fun searchWebDirectory(query: String, page: Int): MobsterDirecto
     if (configuredBaseUrl.startsWith("https://")) {
         try {
             local = searchMobsterDirectory(query, page)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             localFailure = error
         }
@@ -309,6 +315,8 @@ private suspend fun searchWebDirectory(query: String, page: Int): MobsterDirecto
     if (page == 0) {
         try {
             global = searchMwmbl(query, page)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             globalFailure = error
         }

@@ -117,3 +117,32 @@ def apply_migrations(connection, migration_dir=None):
                 connection.commit()
             except Exception:
                 connection.rollback()
+
+
+def migration_status(connection, migration_dir=None):
+    """Read-only comparison against the exact checked-in migration files."""
+    if migration_dir is None:
+        migration_dir = Path(__file__).resolve().parents[1] / "migrations"
+    expected = {}
+    for version, path in _migration_files(migration_dir):
+        sql = _without_transaction_wrapper(path.read_text(encoding="utf-8"))
+        if not sql:
+            raise MigrationError("empty migration: " + path.name)
+        expected[version] = hashlib.sha256(sql.encode("utf-8")).hexdigest()
+    with connection.cursor() as cur:
+        cur.execute("SELECT to_regclass('fluxhub_schema_migration')")
+        if cur.fetchone()[0] is None:
+            applied = {}
+        else:
+            cur.execute("SELECT version, checksum FROM fluxhub_schema_migration ORDER BY version")
+            applied = {int(v): str(c).strip() if c else None for v,c in cur.fetchall()}
+    missing = sorted(expected.keys() - applied.keys())
+    unknown = sorted(applied.keys() - expected.keys())
+    unchecked = sorted(v for v in expected.keys() & applied.keys() if not applied[v])
+    mismatches = sorted(v for v in expected.keys() & applied.keys()
+                        if applied[v] and applied[v] != expected[v])
+    return {"ready": not (missing or unknown or unchecked or mismatches),
+            "expectedVersion": max(expected, default=0),
+            "appliedVersion": max(applied, default=0),
+            "pending": missing, "unknown": unknown,
+            "unchecked": unchecked, "checksumMismatch": mismatches}

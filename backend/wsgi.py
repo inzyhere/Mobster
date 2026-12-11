@@ -11,7 +11,7 @@ from mobster.auth_service import PasswordAuthService
 from mobster.firebase_identity import FirebaseIdentityVerifier, resolve_mobster_account_id
 from mobster.http_api import create_feed_app
 from mobster.passkey_config import assetlinks_payload, configured_passkey_service
-from mobster.migrations import apply_migrations
+from mobster.migrations import apply_migrations, migration_status
 from mobster.optional_storage import optional_upload_storage
 from mobster.media_delivery import NeonMediaDeliveryAdapter
 from mobster.security_headers import wrap_start_response
@@ -148,12 +148,15 @@ class PrefixAndHealthMiddleware:
             ])
             return [body]
         if path == "/ready":
+            schema_ready = False
             database_ready = False
             try:
                 with connect_database() as connection:
                     with connection.cursor() as cursor:
+                        cursor.execute("SET TRANSACTION READ ONLY")
                         cursor.execute("SELECT 1")
                         database_ready = cursor.fetchone() == (1,)
+                    schema_ready = migration_status(connection)["ready"]
             except Exception:
                 database_ready = False
             storage_ready = False
@@ -163,11 +166,14 @@ class PrefixAndHealthMiddleware:
                     storage_ready = True
                 except Exception:
                     storage_ready = False
-            ready = database_ready and storage_ready
+            passkeys_ready = passkey_auth is not None
+            ready = database_ready and schema_ready and storage_ready and passkeys_ready
             body = json.dumps({
                 "status": "ready" if ready else "not_ready",
                 "dependencies": {
                     "database": database_ready,
+                    "schema": schema_ready,
+                    "passkeyConfiguration": passkeys_ready,
                     "objectStorage": storage_ready,
                 },
             }, separators=(",", ":")).encode("utf-8")

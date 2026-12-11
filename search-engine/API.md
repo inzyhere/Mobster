@@ -93,3 +93,5 @@ These are not forgotten features. They are excluded until the underlying engine 
 
 
 The video metadata field additions make older Tantivy indexes incompatible with this node version. Rebuild/re-ingest an older prototype index rather than deleting it automatically; the node deliberately refuses incompatible indexes.
+
+Release connectivity: the peer directory (`/v1/directory/peers`) is not the search API. Do not configure it as MOBSTER_SEARCH_API_BASE_URL. Use `python -m backend.mobster.release_check --search-origin <HTTPS search API origin>` to probe the response contract. A valid response does not establish global coverage. Do not disable loopback restrictions to satisfy the check.
