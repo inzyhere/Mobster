@@ -46,6 +46,31 @@ class FirebaseIdentityTests(unittest.TestCase):
             with self.assertRaises(FirebaseTokenError):
                 verifier.verify("x" * 30)
 
+    def test_refresh_time_is_not_recent_authentication(self):
+        verifier = FirebaseIdentityVerifier("mobster-cac5b", request=object())
+        claims = {
+            "iss": "https://securetoken.google.com/mobster-cac5b",
+            "aud": "mobster-cac5b", "sub": "firebase-user-1",
+            "iat": 1000, "auth_time": 600,
+            "firebase": {"sign_in_provider": "password"},
+        }
+        with patch("mobster.firebase_identity.time.time", return_value=1000), \
+                patch("mobster.firebase_identity.id_token.verify_token", return_value=claims):
+            with self.assertRaises(FirebaseTokenError):
+                verifier.verify("x" * 30, require_recent=True)
+
+    def test_fresh_authentication_allows_transfer(self):
+        verifier = FirebaseIdentityVerifier("mobster-cac5b", request=object())
+        claims = {
+            "iss": "https://securetoken.google.com/mobster-cac5b",
+            "aud": "mobster-cac5b", "sub": "firebase-user-1", "auth_time": 950,
+            "firebase": {"sign_in_provider": "password"},
+        }
+        with patch("mobster.firebase_identity.time.time", return_value=1000), \
+                patch("mobster.firebase_identity.id_token.verify_token", return_value=claims):
+            self.assertEqual(verifier.verify("x" * 30, require_recent=True),
+                             ("firebase-user-1", None))
+
     def test_rejects_bad_token_before_verification(self):
         verifier = FirebaseIdentityVerifier("mobster-cac5b", request=object())
         with self.assertRaises(FirebaseTokenError):

@@ -51,6 +51,11 @@ def connect_database():
 password_auth = PasswordAuthService()
 legacy_project = os.environ.get("FIREBASE_PROJECT_ID", "").strip()
 firebase_identity = FirebaseIdentityVerifier(legacy_project) if legacy_project else None
+# Independent compatibility switches. Preserve existing deployments by default;
+# after migration, ordinary Firebase bearer access can be disabled while
+# existing-account transfer remains explicitly available.
+legacy_bearer_enabled = os.environ.get("MOBSTER_LEGACY_BEARER_ENABLED", "true").strip().lower() == "true"
+legacy_migration_enabled = os.environ.get("MOBSTER_LEGACY_MIGRATION_ENABLED", "true").strip().lower() == "true"
 
 
 def authenticate_bearer(token: str):
@@ -67,7 +72,7 @@ def authenticate_bearer(token: str):
     finally:
         connection.close()
 
-    if not firebase_identity:
+    if not firebase_identity or not legacy_bearer_enabled:
         return None
     firebase_uid, display_name = firebase_identity.verify(token)
     connection = connect_database()
@@ -87,7 +92,7 @@ def authenticate_bearer(token: str):
 
 
 def verify_migration(connection, token):
-    if not firebase_identity:
+    if not firebase_identity or not legacy_migration_enabled:
         raise PermissionError("legacy account verification unavailable")
     try:
         uid, display_name = firebase_identity.verify(token, require_recent=True)

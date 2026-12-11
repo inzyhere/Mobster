@@ -28,6 +28,15 @@ internal class MobsterAccountClient(private val activity: Activity) {
         return MobsterSession.call("POST", path, register(options), legacyToken)
     }
 
+    // Fetch current legacy proof again after the credential UI returns.
+    // The server independently checks recency and binds the challenge to the
+    // same existing UUID; this flow cannot create a second Mobster account.
+    suspend fun migrate(tokenProvider: suspend () -> String): JSONObject {
+        val options = MobsterSession.call("POST", "/auth/passkeys/migration/options", JSONObject(), tokenProvider())
+        val credential = register(options)
+        return MobsterSession.call("POST", "/auth/passkeys/migration/verify", credential, tokenProvider())
+    }
+
     suspend fun passkeySignIn(): JSONObject {
         val options = MobsterSession.call("POST", "/auth/passkeys/authentication/options", JSONObject())
         val option = GetPublicKeyCredentialOption(options.getJSONObject("publicKey").toString())

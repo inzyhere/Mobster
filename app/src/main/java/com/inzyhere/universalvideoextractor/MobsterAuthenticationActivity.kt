@@ -17,6 +17,8 @@ import androidx.credentials.exceptions.CreateCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.NoCredentialException
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.EmailAuthProvider
+import com.google.firebase.auth.FirebaseAuthMultiFactorException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
@@ -34,7 +36,19 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
     val client = remember(activity) { MobsterAccountClient(activity) }
     val owner by MobsterSession.accountId.collectAsState()
     val scope = rememberCoroutineScope()
-    val legacy = remember(owner) { FirebaseAuth.getInstance().currentUser?.takeUnless { it.isAnonymous } }
+    val legacyAuth = remember { FirebaseAuth.getInstance() }
+    var legacy by remember { mutableStateOf(legacyAuth.currentUser?.takeUnless { it.isAnonymous }) }
+    DisposableEffect(legacyAuth) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            legacy = auth.currentUser?.takeUnless { it.isAnonymous }
+        }
+        legacyAuth.addAuthStateListener(listener)
+        onDispose { legacyAuth.removeAuthStateListener(listener) }
+    }
+    val legacyUid = legacy?.uid
+    var legacyPassword by remember(legacyUid, owner) { mutableStateOf("") }
+    var legacyNeedsProof by remember(legacyUid, owner) { mutableStateOf(false) }
+    var useLegacyPassword by remember(legacyUid, owner) { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var passwordLogin by remember(owner) { mutableStateOf(false) }
@@ -80,11 +94,39 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: GetCredentialCancellationException) { }
             catch (_: CreateCredentialCancellationException) { }
-            catch (_: NoCredentialException) { message = "No Mobster passkey was found on this device." }
+            catch (_: NoCredentialException) { message = "No matching credential was found on this device." }
+            catch (_: FirebaseAuthMultiFactorException) {
+                message = "Your existing account requires additional verification. Complete it using your existing account sign-in before transferring."
+            }
             catch (error: AccountError) { message = error.message.orEmpty() }
             catch (_: Exception) { message = "Couldn’t connect or finish sign-in. Please try again." }
             finally { busy = false }
         }
+    }
+
+    suspend fun legacyToken(expectedUid: String): String {
+        val current = legacyAuth.currentUser?.takeIf { !it.isAnonymous && it.uid == expectedUid }
+            ?: throw AccountError(401, "Your existing account changed. Start again.")
+        val token = current.getIdToken(true).await()
+        if (legacyAuth.currentUser?.uid != expectedUid)
+            throw AccountError(401, "Your existing account changed. Start again.")
+        // Firebase authTimestamp is the original authentication time, not
+        // the time a refreshed ID token was issued.
+        val age = System.currentTimeMillis() / 1000L - token.authTimestamp
+        if (age !in 0L..240L) {
+            legacyNeedsProof = true
+            throw AccountError(401, "Verify your existing account before transferring it.")
+        }
+        return token.token ?: throw AccountError(401, "Verify your existing account.")
+    }
+
+    suspend fun migrateExisting(expectedUid: String) {
+        val session = client.migrate { legacyToken(expectedUid) }
+        if (legacyAuth.currentUser?.uid != expectedUid || MobsterSession.accountId.value != null)
+            throw AccountError(409, "Account changed. Sign in using the Mobster passkey you just created.")
+        MobsterSession.accept(session)
+        legacyAuth.signOut()
+        legacyPassword = ""
     }
 
     suspend fun credentialChange(action: suspend (String) -> Unit) {
@@ -107,23 +149,59 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
             Text(if (owner == null) "Sign in to Mobster" else "Your Mobster account",
                 style = MaterialTheme.typography.headlineMedium)
             if (owner == null) {
-                if (legacy != null) {
-                    Text("Add a passkey to keep using your existing Mobster account.")
-                    Button(enabled = !busy, onClick = { runAction {
-                        val token = legacy.getIdToken(true).await().token ?: throw AccountError(401, "Verify your existing account.")
-                        val session = client.signUp(token)
-                        MobsterSession.accept(session)
-                        FirebaseAuth.getInstance().signOut()
-                    } }) { Text("Add a passkey to my account") }
+                if (legacyUid != null && !passwordLogin) {
+                    Text("Transfer your existing account to a Mobster passkey. Your previous identity is used only to verify ownership.")
+                    val hasGoogle = legacy?.providerData?.any { it.providerId == "google.com" } == true
+                    val hasPassword = legacy?.providerData?.any { it.providerId == "password" } == true
+                    if (!legacyNeedsProof) {
+                        Button(enabled = !busy, onClick = { runAction { migrateExisting(legacyUid) } }) {
+                            Text("Add a passkey to my account")
+                        }
+                    } else {
+                        Text("Recent verification is required for this transfer.")
+                        if (hasPassword) {
+                            TextButton(enabled = !busy, onClick = { useLegacyPassword = !useLegacyPassword }) {
+                                Text("Verify existing password")
+                            }
+                            if (useLegacyPassword) {
+                                SecretField("Existing account password", legacyPassword) { legacyPassword = it }
+                                Button(enabled = !busy && legacyPassword.isNotEmpty(), onClick = { runAction {
+                                    val current = legacyAuth.currentUser?.takeIf { it.uid == legacyUid }
+                                        ?: throw AccountError(401, "Existing account changed.")
+                                    val email = current.email ?: throw AccountError(401, "Existing password sign-in is unavailable.")
+                                    val secret = legacyPassword
+                                    legacyPassword = ""
+                                    current.reauthenticate(EmailAuthProvider.getCredential(email, secret)).await()
+                                    migrateExisting(legacyUid)
+                                } }) { Text("Verify and transfer") }
+                            }
+                        }
+                        if (hasGoogle) {
+                            OutlinedButton(enabled = !busy, onClick = { runAction {
+                                val current = MobsterBackend.reauthenticate(activity)
+                                if (current.uid != legacyUid || legacyAuth.currentUser?.uid != legacyUid)
+                                    throw AccountError(401, "Choose the Google account linked to your existing account.")
+                                migrateExisting(legacyUid)
+                            } }) { Text("Verify linked Google account for transfer") }
+                        }
+                        if (!hasPassword && !hasGoogle) Text("Complete verification using your existing account sign-in, then return here. We will not create a replacement account.")
+                        TextButton(enabled = !busy, onClick = { runAction { migrateExisting(legacyUid) } }) {
+                            Text("Retry transfer")
+                        }
+                    }
                     TextButton(enabled = !busy, onClick = { runAction {
-                        MobsterSession.accept(client.passkeySignIn())
-                        FirebaseAuth.getInstance().signOut()
+                        val session = client.passkeySignIn()
+                        MobsterSession.accept(session)
+                        legacyAuth.signOut()
                     } }) { Text("I already have a Mobster passkey") }
+                    TextButton(enabled = !busy, onClick = { passwordLogin = true }) { Text("Use my Mobster password") }
                 } else if (passwordLogin) {
                     OutlinedTextField(username, { username = it }, label = { Text("Username") }, singleLine = true)
                     SecretField("Password", password) { password = it }
                     Button(enabled = !busy && username.isNotBlank() && password.isNotEmpty(), onClick = { runAction {
-                        MobsterSession.accept(client.passwordSignIn(username, password))
+                        val session = client.passwordSignIn(username, password)
+                        MobsterSession.accept(session)
+                        legacyAuth.signOut()
                         password = ""
                     } }) { Text("Sign in") }
                     TextButton(onClick = { passwordLogin = false; password = "" }, enabled = !busy) { Text("Use a passkey") }
