@@ -110,3 +110,6 @@ Added content-moderator-only cross-room Live chat queue and audited review API, 
 
 ## Live chat reports/retention checkpoint
 Added migration 039, private deduplicated reports, independent moderation with audited removal/dismissal, Android report UI and Me > Moderation > Live chat reports. Optional existing-worker bounded 30-day chat retention cleanup; disabled by default, includes report/review cascades and requires policy approval. No DB migration, deletion, worker deployment, APK build or tests run. Next: integration rehearsal/readiness and native camera broadcasting feasibility.
+
+## Native camera checkpoint
+Live Studio local CameraX 1.4.2 preview, permission/start controls, front/rear camera, owner/lifecycle-bound release; no microphone or data upload. RootEncoder 2.6.7 TLS hostname verification not established; secure actual publisher transport remains blocked pending audited implementation and nonproduction RTMPS media edge. See MOBSTER_NATIVE_CAMERA.md. Next: secure transport selection/implementation, then actual end-to-end rehearsal. No APK build, migration or deployment.
