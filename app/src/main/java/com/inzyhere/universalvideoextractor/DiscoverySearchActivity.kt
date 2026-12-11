@@ -436,6 +436,8 @@ private fun DiscoverySearchScreen(
     var globalResults by remember { mutableStateOf(emptyList<DiscoverySearchResult>()) }
     var playlists by remember { mutableStateOf(emptyList<DiscoveryPlaylistResult>()) }
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
+    // Bounded, screen-local cache of actual returned titles, isolated by tab.
+    var suggestionTitles by remember { mutableStateOf(emptyMap<String, List<String>>()) }
     val auth = remember { FirebaseAuth.getInstance() }
     var signedInUid by remember { mutableStateOf(auth.currentUser?.takeUnless { it.isAnonymous }?.uid) }
     DisposableEffect(auth) {
@@ -945,23 +947,35 @@ private fun DiscoverySearchScreen(
     // Use already displayed public results and recent queries immediately,
     // even when the independent Web search service is not connected.
     // Do not persist a second copy of history or fetch full media per keystroke.
-    LaunchedEffect(query, hasSearched, history, selectedTab) {
+    LaunchedEffect(hasSearched, selectedTab, results, playlists, directoryResults) {
+        if (hasSearched) {
+            val titles = when (selectedTab) {
+                "Web" -> directoryResults.map { it.title }
+                "Playlists" -> playlists.map { it.title }
+                "All" -> results.map { it.title } + playlists.map { it.title }
+                else -> results.map { it.title }
+            }.map { it.trim().take(120) }.filter { it.length >= 2 }
+            if (titles.isNotEmpty()) {
+                suggestionTitles = suggestionTitles + (selectedTab to
+                    (titles + suggestionTitles[selectedTab].orEmpty())
+                        .distinctBy { it.lowercase(java.util.Locale.ROOT) }.take(64))
+            }
+        }
+    }
+    LaunchedEffect(query, hasSearched, history, selectedTab, suggestionTitles) {
         val prefix = query.trim()
         suggestions = emptyList()
         if (hasSearched || prefix.isEmpty()) return@LaunchedEffect
         fun matching(values: List<String>): List<String> = values.asSequence()
             .map { it.trim().replace(Regex("\\s+"), " ") }
             .filter { it.length in 2..120 && !it.equals(prefix, ignoreCase = true) &&
-                it.startsWith(prefix, ignoreCase = true) }
+                (it.startsWith(prefix, ignoreCase = true) ||
+                    it.split(Regex("\\s+")).any { word -> word.startsWith(prefix, ignoreCase = true) }) }
             .distinctBy { it.lowercase(java.util.Locale.ROOT) }.take(7).toList()
         val local = matching(history)
         suggestions = local
         if (prefix.length < 2 || prefix.length > 100) return@LaunchedEffect
-        val cached = matching(when (selectedTab) {
-            "Web" -> directoryResults.map { it.title }
-            "Playlists" -> playlists.map { it.title }
-            else -> results.map { it.title }
-        })
+        val cached = matching(suggestionTitles[selectedTab].orEmpty())
         suggestions = (local + cached).distinctBy { it.lowercase(java.util.Locale.ROOT) }.take(7)
         // Only Web suggestions use the web index. Never send video/music
         // prefixes to an unrelated external web provider.
@@ -1104,7 +1118,8 @@ private fun DiscoverySearchScreen(
             }
         }
 
-        if (hasSearched) {
+        // Choose a search surface before submitting a query as well as after.
+        run {
             AnimatedVisibility(
                 visible = searchChromeVisible,
                 enter = slideInVertically { -it },
@@ -1127,8 +1142,13 @@ private fun DiscoverySearchScreen(
                                             query = query.trim()
                                         )
                                     )
-                                } else {
+                                } else if (hasSearched && query.isNotBlank()) {
                                     runSearch(query, tab)
+                                } else {
+                                    searchGeneration++
+                                    selectedTab = tab
+                                    loading = false
+                                    suggestions = emptyList()
                                 }
                             }
                         }
@@ -1143,7 +1163,7 @@ private fun DiscoverySearchScreen(
                     when (selectedTab) {
                         "Videos" -> !item.isLive && !isShortSearchResult(item)
                         "Live" -> item.isLive
-                        "Shorts" -> !item.isLive
+                        "Shorts" -> !item.isLive && isShortSearchResult(item)
                         "Playlists" -> false
                         else -> true
                     }
@@ -1243,7 +1263,7 @@ private fun DiscoverySearchScreen(
                             }
                         }
                     }
-                    if (directoryHasMore) item {
+                    if (directoryHasMore && directoryPage < 100) item {
                         TextButton(onClick = { runSearch(query, "Web", append = true) }, enabled = !loading) {
                             Text(if (loading) "Loading…" else "Load more")
                         }
