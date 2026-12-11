@@ -203,7 +203,10 @@ class FeedHttpApi:
         is_comment_route = path == "/community/comments"
         is_comment_review_route = path == "/moderation/comments"
         is_post_like_route = path == "/community/likes"
-        profile_match = re.fullmatch(r"/community/profiles/([0-9a-fA-F-]{36})(?:/(followers|following|posts))?", path)
+        asset_grant_match = re.fullmatch(r"/community/assets/([0-9a-fA-F-]{36})", path)
+        is_asset_grant = asset_grant_match is not None
+        is_avatar_route = path == "/me/avatar"
+        profile_match = re.fullmatch(r"/community/profiles/([0-9a-fA-F-]{36})(?:/(followers|following|posts|assets))?", path)
         is_relationship_read = profile_match is not None or path == "/me/blocked"
         is_account_search = path == "/community/accounts/search"
         is_block_route = path == "/me/block"
@@ -233,12 +236,12 @@ class FeedHttpApi:
                                             "/auth/passkeys/migration/verify"}
         )
         is_account_security_route = is_credentials_route or is_passkey_revoke_route
-        if path not in {"/feed", "/feed/events", "/feed/feedback", "/social/posts", "/topics"} and not is_rights_route and not is_review_route and not is_review_queue_route and not is_content_review_route and not is_content_review_queue_route and not asset_rights_submit_route and not asset_rights_review_route and not asset_rights_queue_route and not asset_moderation_route and not asset_moderation_queue_route and not asset_status_route and not asset_download_route and not asset_publish_route and not is_upload_create_route and not is_upload_finalize_route and not is_auth_route and not is_account_security_route and not is_owner_uploads_route and not is_my_profile_route and not is_account_profile_route and not is_username_claim_route and not is_library_route and not is_engagement_sync_route and not is_community_route and not is_notification_route and not is_follow_route and not is_post_like_route and not is_comment_route and not is_comment_review_route and not is_community_media_route and not is_relationship_read and not is_block_route and not is_account_search:
+        if path not in {"/feed", "/feed/events", "/feed/feedback", "/social/posts", "/topics"} and not is_rights_route and not is_review_route and not is_review_queue_route and not is_content_review_route and not is_content_review_queue_route and not asset_rights_submit_route and not asset_rights_review_route and not asset_rights_queue_route and not asset_moderation_route and not asset_moderation_queue_route and not asset_status_route and not asset_download_route and not asset_publish_route and not is_upload_create_route and not is_upload_finalize_route and not is_auth_route and not is_account_security_route and not is_owner_uploads_route and not is_my_profile_route and not is_account_profile_route and not is_username_claim_route and not is_library_route and not is_engagement_sync_route and not is_community_route and not is_notification_route and not is_follow_route and not is_post_like_route and not is_comment_route and not is_comment_review_route and not is_community_media_route and not is_relationship_read and not is_block_route and not is_account_search and not is_asset_grant and not is_avatar_route:
             return self._response(start_response, "404 Not Found",
                                   self._problem(request_id, 404, "not_found", "Not Found"))
         if (path in {"/feed", "/feed/feedback", "/topics", "/moderation/rights-declarations", "/moderation/social-posts", "/moderation/asset-rights-declarations", "/moderation/catalogue-assets"} and method != "GET") or ((asset_status_route or asset_download_route) and method != "GET") or (
             (path in {"/feed/events", "/social/posts", "/uploads"} or is_rights_route or is_upload_finalize_route or asset_rights_submit_route or asset_publish_route) and method != "POST"
-        ) or ((is_review_route or is_content_review_route or asset_rights_review_route or asset_moderation_route) and method != "PATCH") or (is_auth_route and method != "POST") or (is_credentials_route or is_owner_uploads_route or (is_my_profile_route and method == "GET")) and method != "GET" or (is_my_profile_route and method not in {"GET", "PATCH"}) or (is_account_profile_route and method != "POST") or (is_username_claim_route and method != "POST") or (is_passkey_revoke_route and method != "DELETE") or ((is_library_route or is_engagement_sync_route) and method not in {"GET", "POST"}) or (is_community_route and method != "GET") or (is_notification_route and method not in {"GET", "POST"}) or ((is_follow_route or is_post_like_route) and method != "POST") or ((is_comment_route or is_comment_review_route) and method not in {"GET", "POST"}) or (is_community_media_route and method != "POST") or (is_block_route and method != "POST") or (is_relationship_read and method != "GET") or (is_account_search and method != "POST"):
+        ) or ((is_review_route or is_content_review_route or asset_rights_review_route or asset_moderation_route) and method != "PATCH") or (is_auth_route and method != "POST") or (is_credentials_route or is_owner_uploads_route or (is_my_profile_route and method == "GET")) and method != "GET" or (is_my_profile_route and method not in {"GET", "PATCH"}) or (is_account_profile_route and method != "POST") or (is_username_claim_route and method != "POST") or (is_passkey_revoke_route and method != "DELETE") or ((is_library_route or is_engagement_sync_route) and method not in {"GET", "POST"}) or (is_community_route and method != "GET") or (is_notification_route and method not in {"GET", "POST"}) or ((is_follow_route or is_post_like_route) and method != "POST") or ((is_comment_route or is_comment_review_route) and method not in {"GET", "POST"}) or (is_community_media_route and method != "POST") or (is_block_route and method != "POST") or (is_relationship_read and method != "GET") or ((is_account_search or is_asset_grant or is_avatar_route) and method != "POST"):
             return self._response(start_response, "405 Method Not Allowed",
                                   self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
 
@@ -248,6 +251,20 @@ class FeedHttpApi:
             account_id = None if migration else self._account_id(environ)
             connection = self.connection_factory()
             repository = self.repository_factory(connection, self.cursor_secret)
+
+            if is_asset_grant or is_avatar_route:
+                if not account_id:
+                    raise PermissionError("sign-in is required")
+                from .creator_assets import set_avatar, resolve_asset
+                if is_avatar_route:
+                    result = set_avatar(connection, account_id, self._read_json(environ))
+                else:
+                    result = resolve_asset(connection, account_id, asset_grant_match.group(1), self.media_delivery)
+                    if result is None:
+                        return self._response(start_response, "503 Service Unavailable",
+                            self._problem(request_id, 503, "media_unavailable", "Media unavailable"))
+                connection.commit()
+                return self._response(start_response, "200 OK", result)
 
             if is_account_search:
                 if not account_id:
@@ -271,7 +288,11 @@ class FeedHttpApi:
                         raise ValueError("invalid relationship query")
                     target = profile_match.group(1) if profile_match else account_id
                     kind = profile_match.group(2) if profile_match else "blocked"
-                    if kind == "posts":
+                    if kind == "assets":
+                        from .creator_assets import list_assets
+                        result = list_assets(connection, account_id, target,
+                            limit=int(query.get("limit", ["20"])[0]), cursor=query.get("cursor", [None])[0])
+                    elif kind == "posts":
                         from .community_service import list_text_posts
                         result = list_text_posts(connection, account_id, creator_id=target,
                             limit=int(query.get("limit", ["20"])[0]), cursor=query.get("cursor", [None])[0])

@@ -25,9 +25,9 @@ class NativeProfileTests(unittest.TestCase):
         self.assertEqual(args,(OWNER,TARGET))
 
     def test_profile_hides_temporary_username(self):
-        self.cur.fetchone.return_value = (TARGET,"m_temp","","Bio",False)
+        self.cur.fetchone.side_effect = [(TARGET,"m_temp","","Bio",False), None]
         self.assertEqual(public_profile(self.conn,OWNER,TARGET)["username"],"")
-        self.assertIn("account_block",self.cur.execute.call_args.args[0])
+        self.assertIn("account_block",self.cur.execute.call_args_list[0].args[0])
 
     def test_blocked_profiles_unavailable(self):
         self.cur.fetchone.return_value = None

@@ -47,6 +47,7 @@ internal fun MobsterNativeMeScreen(
                 "notifications" -> MobsterNativeNotificationScreen(accountId, onBack = { collection = null })
                 "uploads" -> MobsterNativeUploadsScreen(accountId, onBack = { collection = null })
                 "account-search" -> MobsterNativeAccountSearch(accountId, onBack = { collection = null })
+                "public-profile" -> MobsterNativePublicProfile(accountId, accountId, onBack = { collection = null })
                 "followers", "following", "blocked" -> MobsterNativeRelationshipsScreen(
                     accountId, accountId, kind, onBack = { collection = null })
                 else -> MobsterNativeLibraryScreen(accountId, kind, onBack = { collection = null })
@@ -58,6 +59,23 @@ internal fun MobsterNativeMeScreen(
     var loading by remember(accountId) { mutableStateOf(true) }
     var failed by remember(accountId) { mutableStateOf(false) }
     var revision by remember(accountId) { mutableIntStateOf(0) }
+    var chooseAvatar by remember(accountId) { mutableStateOf(false) }
+    var avatarBusy by remember(accountId) { mutableStateOf(false) }
+    var avatarMessage by remember(accountId) { mutableStateOf("") }
+    fun updateAvatar(id: String?) {
+        if (avatarBusy || MobsterSession.accountId.value != accountId) return
+        avatarBusy = true
+        avatarMessage = ""
+        scope.launch {
+            try {
+                MobsterSession.authenticated("POST", "/me/avatar",
+                    JSONObject().put("assetId", id ?: JSONObject.NULL), expectedId = accountId)
+                if (MobsterSession.accountId.value == accountId) revision++
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { avatarMessage = "Could not confirm profile photo update." }
+            finally { avatarBusy = false }
+        }
+    }
     val manageAccount = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { revision++ }
@@ -86,12 +104,7 @@ internal fun MobsterNativeMeScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.size(54.dp)) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Outlined.Person, contentDescription = null, modifier = Modifier.size(28.dp))
-                        }
-                    }
+                    MobsterProfileAvatar(accountId, profile?.optString("avatarAssetId")?.takeIf { it != "null" && it.isNotBlank() })
                     Column(Modifier.weight(1f)) {
                         Text(profile?.optString("displayName") ?: "Your Mobster account",
                             style = MaterialTheme.typography.titleMedium)
@@ -103,7 +116,15 @@ internal fun MobsterNativeMeScreen(
                         manageAccount.launch(Intent(context, MobsterAuthenticationActivity::class.java))
                     }) { Text("Manage") }
                 }
-                if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(enabled = !avatarBusy && !loading, onClick = { chooseAvatar = true }) { Text("Change photo") }
+                    if (profile?.optString("avatarAssetId")?.let { it != "null" && it.isNotBlank() } == true)
+                        TextButton(enabled = !avatarBusy, onClick = { updateAvatar(null) }) { Text("Remove photo") }
+                }
+                if (avatarMessage.isNotBlank()) Text(avatarMessage, color = MaterialTheme.colorScheme.error)
+                if (chooseAvatar) MobsterNativeAssetPicker(accountId, onDismiss = { chooseAvatar = false },
+                    onSelect = { chooseAvatar = false; updateAvatar(it.getString("contentId")) }, avatarOnly = true)
+                if (loading || avatarBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (failed) {
                     Text("Couldn’t load your profile.", color = MaterialTheme.colorScheme.error)
                     TextButton(onClick = { revision++ }) { Text("Retry") }
@@ -126,6 +147,9 @@ internal fun MobsterNativeMeScreen(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { collection = "followers" }, modifier = Modifier.weight(1f)) { Text("Followers") }
             OutlinedButton(onClick = { collection = "following" }, modifier = Modifier.weight(1f)) { Text("Following") }
+        }
+        OutlinedButton(onClick = { collection = "public-profile" }, modifier = Modifier.fillMaxWidth()) {
+            Text("View public profile")
         }
         OutlinedButton(onClick = { collection = "account-search" }, modifier = Modifier.fillMaxWidth()) {
             Text("Find people")

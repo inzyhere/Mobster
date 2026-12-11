@@ -1,0 +1,107 @@
+"""Approved creator media and owner-selected avatars; no external avatar URLs."""
+from __future__ import annotations
+from datetime import datetime
+from urllib.parse import urlsplit
+from .relationship_service import _id, _visible
+
+ASSET_GATE = """c.source_type = 'catalogue_asset'
+    AND c.media_type IN ('image','video','audio')
+    AND c.visibility = 'public' AND c.publication_state = 'published'
+    AND c.rights_state = 'cleared' AND c.moderation_state = 'approved'
+    AND c.safety_state = 'clean' AND c.availability_state = 'available'
+    AND c.deleted_at IS NULL"""
+AVATAR_GATE = """c.media_type = 'image'
+    AND c.mime_type IN ('image/jpeg','image/png','image/webp')
+    AND EXISTS (SELECT 1 FROM fluxhub_upload_session u WHERE u.content_id = c.content_id
+        AND u.state = 'verified' AND u.actual_size_bytes BETWEEN 1 AND 524288)"""
+
+
+def avatar_id(connection, account_id):
+    with connection.cursor() as cur:
+        cur.execute("""SELECT c.content_id FROM mobster_profile_avatar av
+            JOIN content_item c ON c.content_id = av.asset_id AND c.creator_account_id = av.account_id
+            WHERE av.account_id = %s AND """ + ASSET_GATE + " AND " + AVATAR_GATE, (_id(account_id),))
+        row = cur.fetchone()
+    return str(row[0]) if row else None
+
+
+def set_avatar(connection, account_id, payload):
+    owner = _id(account_id)
+    if not isinstance(payload, dict) or set(payload) != {"assetId"}:
+        raise ValueError("assetId required")
+    raw = payload["assetId"]
+    with connection.cursor() as cur:
+        if raw is None:
+            cur.execute("DELETE FROM mobster_profile_avatar WHERE account_id = %s", (owner,))
+            return {"avatarAssetId": None}
+        asset = _id(raw)
+        cur.execute("""SELECT c.content_id FROM content_item c
+            WHERE c.content_id = %s AND c.creator_account_id = %s AND """
+            + ASSET_GATE + " AND " + AVATAR_GATE + " FOR SHARE OF c", (asset, owner))
+        if not cur.fetchone():
+            raise ValueError("choose your approved public JPEG, PNG or WebP up to 512 KiB")
+        cur.execute("""INSERT INTO mobster_profile_avatar (account_id, asset_id)
+            VALUES (%s, %s) ON CONFLICT (account_id)
+            DO UPDATE SET asset_id = EXCLUDED.asset_id, updated_at = now()""", (owner, asset))
+    return {"avatarAssetId": asset}
+
+
+def list_assets(connection, account_id, creator_id, *, limit=20, cursor=None):
+    owner, creator = _id(account_id), _id(creator_id)
+    if type(limit) is not int or not 1 <= limit <= 50:
+        raise ValueError("limit must be between 1 and 50")
+    params = [creator, owner, owner]
+    boundary = ""
+    if cursor is not None:
+        try:
+            stamp, identifier = cursor.split("|", 1)
+            stamp = datetime.fromisoformat(stamp)
+            if stamp.tzinfo is None:
+                raise ValueError("invalid timestamp")
+            params.extend([stamp, _id(identifier)])
+            boundary = " AND (c.published_at, c.content_id) < (%s, %s)"
+        except (ValueError, TypeError, AttributeError, OverflowError):
+            raise ValueError("invalid asset cursor") from None
+    with connection.cursor() as cur:
+        _visible(cur, owner, creator)
+        cur.execute("""SELECT c.content_id, c.title, c.media_type, c.published_at
+            FROM content_item c JOIN fluxhub_account a ON a.account_id = c.creator_account_id
+            WHERE c.creator_account_id = %s AND a.account_status = 'active'
+              AND NOT EXISTS (SELECT 1 FROM account_block b
+                WHERE (b.blocker_account_id = %s AND b.blocked_account_id = a.account_id)
+                   OR (b.blocked_account_id = %s AND b.blocker_account_id = a.account_id))
+              AND """ + ASSET_GATE + boundary +
+            " ORDER BY c.published_at DESC, c.content_id DESC LIMIT %s", params + [limit + 1])
+        rows = cur.fetchall()
+    return {"items": [{"assetId": str(r[0]), "title": r[1], "mediaType": r[2],
+                      "publishedAt": r[3].isoformat()} for r in rows[:limit]],
+            "nextCursor": rows[limit-1][3].isoformat() + "|" + str(rows[limit-1][0])
+            if len(rows) > limit else None}
+
+
+def resolve_asset(connection, account_id, asset_id, delivery):
+    owner, asset = _id(account_id), _id(asset_id)
+    with connection.cursor() as cur:
+        cur.execute("""SELECT c.media_type, c.mime_type FROM content_item c
+            JOIN fluxhub_account a ON a.account_id = c.creator_account_id
+            WHERE c.content_id = %s AND a.account_status = 'active'
+              AND NOT EXISTS (SELECT 1 FROM account_block b
+                WHERE (b.blocker_account_id = %s AND b.blocked_account_id = a.account_id)
+                   OR (b.blocked_account_id = %s AND b.blocker_account_id = a.account_id))
+              AND """ + ASSET_GATE, (asset, owner, owner))
+        row = cur.fetchone()
+    if not row or delivery is None:
+        return None
+    kind, mime = row
+    url = delivery.resolve_published_asset(connection, asset, purpose="media", expires_in_seconds=300,
+        feed_item={"sourceType": "catalogue_asset", "contentId": asset, "mediaType": kind},
+        account_id=owner)
+    if not isinstance(url, str) or len(url) > 4096:
+        return None
+    try:
+        parsed = urlsplit(url)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None or parsed.password is not None or parsed.fragment:
+            return None
+    except ValueError:
+        return None
+    return {"assetId": asset, "mediaType": kind, "mimeType": mime, "url": url, "expiresInSeconds": 300}

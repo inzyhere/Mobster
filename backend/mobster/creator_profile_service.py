@@ -56,8 +56,10 @@ def get_account_profile(connection, account_id):
             (account_id,),
         )
         posts = cur.fetchall()
+    from .creator_assets import avatar_id
     return {
         "accountId": str(row[0]),
+        "avatarAssetId": avatar_id(connection, account_id),
         "username": "" if row[1].startswith("m_") else row[1],
         "displayName": row[2] or ("" if row[1].startswith("m_") else row[1]) or "Mobster member",
         "bio": row[3] or "",

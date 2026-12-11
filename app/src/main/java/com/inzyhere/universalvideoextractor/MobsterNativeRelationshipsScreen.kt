@@ -20,6 +20,7 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
         BackHandler { list = null }
         key(kind) {
             if (kind == "posts") MobsterNativeCommunityScreen(owner, onBack = { list = null }, creatorId = target)
+            else if (kind == "assets") MobsterNativeCreatorAssets(owner, target, onBack = { list = null })
             else MobsterNativeRelationshipsScreen(owner, target, kind, onBack = { list = null })
         }
         return
@@ -59,10 +60,12 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
         profile?.let { value ->
+            MobsterProfileAvatar(owner, value.optString("avatarAssetId").takeIf { it != "null" && it.isNotBlank() })
             Text(value.optString("displayName"), style = MaterialTheme.typography.headlineSmall)
             value.optString("username").takeIf { it.isNotBlank() }?.let { Text("@" + it) }
             Text(value.optString("bio"))
             OutlinedButton(enabled = !busy, onClick = { list = "posts" }) { Text("Published posts") }
+            OutlinedButton(enabled = !busy, onClick = { list = "assets" }) { Text("Creator media") }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(enabled = !busy, onClick = { list = "followers" }) { Text("Followers") }
                 OutlinedButton(enabled = !busy, onClick = { list = "following" }) { Text("Following") }

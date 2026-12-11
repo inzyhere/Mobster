@@ -13,7 +13,8 @@ import org.json.JSONObject
 /** Select already verified and published media belonging to this account. */
 @Composable
 internal fun MobsterNativeAssetPicker(
-    owner: String, onDismiss: () -> Unit, onSelect: (JSONObject) -> Unit
+    owner: String, onDismiss: () -> Unit, onSelect: (JSONObject) -> Unit,
+    avatarOnly: Boolean = false
 ) {
     var assets by remember(owner) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var loading by remember(owner) { mutableStateOf(true) }
@@ -36,6 +37,9 @@ internal fun MobsterNativeAssetPicker(
                         it.optString("safetyState") == "clean" &&
                         it.optString("availabilityState") == "available" &&
                         it.optString("mediaType") in setOf("image", "video", "audio") &&
+                        (!avatarOnly || (it.optString("mediaType") == "image" &&
+                            it.optString("mimeType").lowercase() in setOf("image/jpeg","image/png","image/webp") &&
+                            it.optLong("sizeBytes") in 1L..524288L)) &&
                         (it.optString("mediaType") != "audio" ||
                             it.optString("mimeType").lowercase() in setOf("audio/mpeg", "audio/mp3"))
                 }
@@ -44,10 +48,11 @@ internal fun MobsterNativeAssetPicker(
         catch (_: Exception) { error = true }
         finally { loading = false }
     }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("Attach your media") },
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(if (avatarOnly) "Choose profile photo" else "Attach your media") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Choose from your latest 100 uploads. Only public, approved images, videos and MP3 audio can be attached.")
+                Text(if (avatarOnly) "Choose an approved public JPEG, PNG or WebP up to 512 KiB from your uploads."
+                    else "Choose from your latest 100 uploads. Only public, approved images, videos and MP3 audio can be attached.")
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (error) {
                     Text("Could not load your uploads.", color = MaterialTheme.colorScheme.error)

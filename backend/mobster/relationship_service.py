@@ -99,8 +99,10 @@ def public_profile(connection, account_id, target_id):
     owner, target = _id(account_id), _id(target_id)
     with connection.cursor() as cur:
         row = _visible(cur, owner, target)
+    from .creator_assets import avatar_id
     username = "" if row[1].startswith("m_") else row[1]
     return {"accountId": str(row[0]), "username": username,
+            "avatarAssetId": avatar_id(connection, target),
             "displayName": row[2] or username or "Mobster member",
             "bio": row[3] or "", "following": bool(row[4])}
 

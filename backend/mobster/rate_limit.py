@@ -33,7 +33,9 @@ class DatabaseRateLimitMiddleware:
             return ("auth", 20, 60)
         if path.startswith("/auth/passkeys/"):
             return ("passkey", 20, 60)
-        if path.startswith("/community/media/"):
+        if path == "/me/avatar":
+            return ("profile-avatar", 10, 60)
+        if path.startswith(("/community/media/", "/community/assets/")):
             return ("community-media", 60, 60)
         if path in {"/community/comments", "/moderation/comments"}:
             return ("comment-write", 30, 60)

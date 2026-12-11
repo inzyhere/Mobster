@@ -13,7 +13,7 @@ import coil.request.ImageRequest
 import kotlinx.coroutines.CancellationException
 
 @Composable
-internal fun MobsterCommunityImageDialog(owner: String, post: String, onDismiss: () -> Unit) {
+internal fun MobsterCommunityImageDialog(owner: String, post: String, onDismiss: () -> Unit, asset: Boolean = false) {
     val context = LocalContext.current
     val activeOwner by MobsterSession.accountId.collectAsState()
     var url by remember(owner, post) { mutableStateOf<String?>(null) }
@@ -26,7 +26,7 @@ internal fun MobsterCommunityImageDialog(owner: String, post: String, onDismiss:
         failed = false
         url = null
         try {
-            val grant = MobsterCommunityMedia.grant(owner, post)
+            val grant = MobsterCommunityMedia.grant(owner, post, asset)
             check(grant.getString("mediaType") == "image")
             if (MobsterSession.accountId.value == owner) url = grant.getString("url")
         } catch (cancelled: CancellationException) { throw cancelled }
