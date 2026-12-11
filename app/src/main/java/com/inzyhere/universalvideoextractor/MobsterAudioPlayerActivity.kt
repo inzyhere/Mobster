@@ -106,7 +106,7 @@ class MobsterAudioPlayerActivity : ComponentActivity() {
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { error = "Could not start audio playback." }
         }
-        LaunchedEffect(player, ready, track) {
+        LaunchedEffect(player, ready, track, repeatMode, shuffle, queue) {
             if (!ready) return@LaunchedEffect
             while (true) {
                 val expected = if (local != null) "local-media:" + local.toString().hashCode() else track.url

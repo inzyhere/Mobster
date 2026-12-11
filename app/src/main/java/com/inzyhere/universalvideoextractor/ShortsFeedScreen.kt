@@ -296,7 +296,7 @@ internal fun ShortsFeedScreen(
                 // A populated feed should keep searching past sparse/duplicate
                 // provider pages. Only stop initial discovery after repeated
                 // failures when there is nothing to show the user.
-                if (videos.isNotEmpty() || consecutiveEmptyPages < 3) {
+                if (consecutiveEmptyPages < 3) {
                     consecutiveEmptyPages += 1
                     retryPage = nextPage + 1
                     hasMore = true
@@ -399,12 +399,12 @@ internal fun ShortsFeedScreen(
                     error = "Discovery failed (${t.javaClass.simpleName}): ${t.message ?: "No additional details"}"
                 }
                 if (isTransientDiscoveryFailure(t) &&
-                    (videos.isNotEmpty() || consecutiveEmptyPages < 3)
+                    consecutiveEmptyPages < 3
                 ) {
                     consecutiveEmptyPages += 1
                     retryPage = nextPage + 1
                     hasMore = true
-                } else if (videos.isEmpty()) {
+                } else {
                     hasMore = false
                 }
             }

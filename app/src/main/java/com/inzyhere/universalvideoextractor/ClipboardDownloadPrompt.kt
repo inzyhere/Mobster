@@ -93,9 +93,22 @@ internal fun ClipboardDownloadPrompt(
                 title = "This link couldn't be prepared"
                 source = Uri.parse(candidate).host.orEmpty().removePrefix("www.")
             }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             title = "Couldn't load video details"
-            source = error.message.orEmpty().take(100)
+            // Expose a bounded module name for packaging diagnostics, not
+            // arbitrary extractor exceptions containing source URLs or cookies.
+            val detail = error.message.orEmpty()
+            val missing = Regex("No module named ['\"]([A-Za-z0-9_.]{1,100})['\"]")
+                .find(detail)?.groupValues?.get(1)
+            if (missing != null) {
+                android.util.Log.e("MobsterRuntime", "Missing Python module: " + missing)
+                source = "Missing runtime module: " + missing
+            } else {
+                android.util.Log.w("MobsterRuntime", "Metadata failed: " + error.javaClass.simpleName)
+                source = "Source unavailable. Try again."
+            }
         } finally {
             loading = false
         }

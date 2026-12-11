@@ -1114,6 +1114,14 @@ internal fun YouTubeCustomPlayer(
     var playing by remember(videoId) { mutableStateOf(false) }
     var ended by remember(videoId) { mutableStateOf(false) }
     var playerReady by remember(videoId) { mutableStateOf(false) }
+    var embedFailure by remember(videoId) { mutableStateOf("") }
+    var embedAttempt by remember(videoId) { mutableIntStateOf(0) }
+    LaunchedEffect(videoId, embedAttempt, playerReady, embedFailure) {
+        if (!playerReady && embedFailure.isBlank()) {
+            delay(15000L)
+            if (!playerReady && embedFailure.isBlank()) embedFailure = "Video player did not respond."
+        }
+    }
     var currentPositionMs by remember(videoId) { mutableStateOf(0L) }
     var totalDurationMs by remember(videoId) { mutableStateOf(0L) }
     var initialSeekApplied by remember(videoId, initialPositionMs) { mutableStateOf(false) }
@@ -1215,6 +1223,7 @@ internal fun YouTubeCustomPlayer(
             } else Modifier
         )
     ) {
+        androidx.compose.runtime.key(videoId, embedAttempt) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { viewContext ->
@@ -1241,11 +1250,31 @@ internal fun YouTubeCustomPlayer(
                     settings.domStorageEnabled = true
                     settings.mediaPlaybackRequiresUserGesture = false
                     webChromeClient = WebChromeClient()
-                    webViewClient = WebViewClient()
+                    webViewClient = object : WebViewClient() {
+                        override fun onReceivedError(view: WebView, request: android.webkit.WebResourceRequest,
+                            error: android.webkit.WebResourceError) {
+                            if (request.isForMainFrame && webView === view)
+                                embedFailure = "Video player could not connect."
+                        }
+                    }
+                    val embedView = this
                     addJavascriptInterface(object {
                         @android.webkit.JavascriptInterface
                         fun onPlayerReady() {
-                            context.mainExecutor.execute { playerReady = true }
+                            context.mainExecutor.execute {
+                                if (webView === embedView) { playerReady = true; embedFailure = "" }
+                            }
+                        }
+
+                        @android.webkit.JavascriptInterface
+                        fun onEmbedError(code: Int) {
+                            context.mainExecutor.execute {
+                                if (webView === embedView) {
+                                    embedFailure = "YouTube playback unavailable (error " + code + ")."
+                                    playing = false
+                                    onPlayingChanged(false)
+                                }
+                            }
                         }
 
                         @android.webkit.JavascriptInterface
@@ -1300,6 +1329,7 @@ internal fun YouTubeCustomPlayer(
                                 },
                                 onStateChange:function(event){MobsterBridge.onPlayerStateChanged(event.data);},
                                 onError:function(event){
+                                  MobsterBridge.onEmbedError(event.data);
                                   var box=document.getElementById('player-error');
                                   if(box){box.textContent='YouTube cannot play this video here (error '+event.data+'). Try opening the original video in YouTube.';box.style.display='block';}
                                 }
@@ -1382,16 +1412,24 @@ internal fun YouTubeCustomPlayer(
                             return 'unavailable';
                           }
                           var tag=document.createElement('script');tag.src='https://www.youtube.com/iframe_api';
+                          tag.onerror=function(){MobsterBridge.onEmbedError(-1);};
                           document.head.appendChild(tag);
                         </script></body></html>
                     """.trimIndent()
                     loadDataWithBaseURL("https://www.youtube-nocookie.com", html, "text/html", "UTF-8", null)
                 }
             },
-            update = { webView = it }
+            update = { webView = it },
+            onRelease = { view ->
+                if (webView === view) webView = null
+                view.removeJavascriptInterface("MobsterBridge")
+                view.stopLoading()
+                view.destroy()
+            }
         )
+        }
 
-        if (!playerReady) {
+        if (!playerReady && embedFailure.isBlank()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 androidx.compose.material3.CircularProgressIndicator(
                     modifier = Modifier.size(34.dp),
@@ -1544,12 +1582,25 @@ internal fun YouTubeCustomPlayer(
             },
             modifier = Modifier.fillMaxSize()
         )
-    }
 
-    DisposableEffect(videoId) {
-        onDispose {
-            webView?.apply { stopLoading(); loadUrl("about:blank"); destroy() }
-            webView = null
+        if (embedFailure.isNotBlank()) {
+            Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+                Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(embedFailure, color = Color.White)
+                    TextButton(onClick = {
+                        playerReady = false
+                        playing = false
+                        ended = false
+                        embedFailure = ""
+                        embedAttempt++
+                    }) { Text("Retry") }
+                    TextButton(onClick = {
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW,
+                            Uri.parse("https://www.youtube.com/watch?v=" + videoId))) }
+                    }) { Text("Open original") }
+                }
+            }
         }
     }
 }

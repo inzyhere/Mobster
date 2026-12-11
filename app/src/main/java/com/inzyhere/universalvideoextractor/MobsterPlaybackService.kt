@@ -119,12 +119,13 @@ class MobsterPlaybackService : MediaSessionService() {
             restoreDescriptor: String = "",
             mediaItem: MediaItem? = null
         ) {
+            val wasAudioOnly = activeAudioOnly
             activeAudioOnly = false
             restoreJob?.cancel()
             restoreJob = null
             val requestedMediaUri = mediaItem?.localConfiguration?.uri
             val currentMediaUri = player.currentMediaItem?.localConfiguration?.uri
-            if (activePlaybackKey == playbackKey &&
+            if (!wasAudioOnly && activePlaybackKey == playbackKey &&
                 player.playerError == null &&
                 player.playbackState != Player.STATE_IDLE &&
                 player.playbackState != Player.STATE_ENDED &&
