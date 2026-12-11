@@ -127,15 +127,15 @@ paths:
           schema: {type: string, minLength: 2, maxLength: 100}
         - name: cursor
           in: query
-          description: Opaque continuation bound to account, query, surface and session; expires in 30 minutes.
-          schema: {type: string, maxLength: 1024}
+          description: Signed deduplicating continuation bound to account, query, surface and session; expires in 30 minutes. Refresh on old or invalid cursor.
+          schema: {type: string, maxLength: 6600}
         - name: session
           in: query
           description: Required alongside cursor; use returned feedSessionId.
           schema: {type: string, format: uuid}
       responses:
         "200":
-          description: Up to 20 records; filtered pages can be empty even when hasMore is true.
+          description: Up to 20 records; duplicate or filtered pages can be empty even when hasMore is true. Deduplication follows one cursor chain.
           content:
             application/json:
               schema:
@@ -170,7 +170,7 @@ paths:
   /v1/feed/providers/openverse:
     get:
       summary: Discover attributed external music through the shared provider registry
-      description: Source-page-only metadata. Session-bound cursors are distinct from legacy Openverse cursors. Both routes share rate-limit buckets.
+      description: Source-page-only metadata. Session-bound deduplicating cursors are distinct from legacy Openverse cursors. Both routes share rate-limit buckets. Refresh on old or invalid cursor.
       security:
         - {}
         - bearer: []
@@ -184,7 +184,7 @@ paths:
           schema: {type: string, minLength: 2, maxLength: 100}
         - name: cursor
           in: query
-          schema: {type: string, maxLength: 1024}
+          schema: {type: string, maxLength: 6600}
         - name: session
           in: query
           description: Required alongside cursor; use returned feedSessionId.

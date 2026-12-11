@@ -51,6 +51,7 @@ class ProviderDiscoveryTests(unittest.TestCase):
                     cursor=one["nextCursor"], fetch=fetch)
         two = discover_video(SECRET, "a", **args)
         self.assertFalse(two["hasMore"])
+        self.assertEqual(two["items"], [])
         for change in ({"surface": "live"}, {"term": "other"},
                        {"session": "00000000-0000-4000-8000-000000000002"}):
             with self.assertRaises(InvalidContinuation):
@@ -71,3 +72,17 @@ class ProviderDiscoveryTests(unittest.TestCase):
                                fetch=lambda *_: self.fail("unexpected upstream call"))
         self.assertEqual(DatabaseRateLimitMiddleware._policy("/feed/providers/peertube", "GET"),
                          ("video-provider", 6, 60))
+
+    def test_cross_page_dedup_does_not_refetch(self):
+        different = dict(ROW, uuid="00000000-0000-4000-8000-000000000002",
+                         url="https://video.example.org/w/def")
+        same_url = dict(ROW, uuid="00000000-0000-4000-8000-000000000003")
+        calls = []
+        def fetch(q, page):
+            calls.append(page)
+            return {"data": [ROW] if page == 1 else [ROW, same_url, different], "total": 40}
+        one = discover_video(SECRET, None, surface="home", term="news", fetch=fetch)
+        two = discover_video(SECRET, None, surface="home", term="news", fetch=fetch,
+                             cursor=one["nextCursor"], session=one["feedSessionId"])
+        self.assertEqual([x["id"] for x in two["items"]], ["peertube:" + different["uuid"]])
+        self.assertEqual(calls, [1, 2])

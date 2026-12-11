@@ -272,7 +272,7 @@ class FeedHttpApi:
             if video_provider_route:
                 from .feed_continuation import InvalidContinuation
                 raw = environ.get("QUERY_STRING", "")
-                if len(raw) > 4096:
+                if len(raw) > 8192:
                     raise ValueError("query too long")
                 query = parse_qs(raw, keep_blank_values=True, max_num_fields=4, errors="strict")
                 if set(query) - {"q", "surface", "cursor", "session"} or any(len(v) != 1 for v in query.values()):

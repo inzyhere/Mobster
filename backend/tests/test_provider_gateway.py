@@ -28,7 +28,9 @@ class ProviderGatewayTests(unittest.TestCase):
         self.assertEqual(first["items"][0]["playbackPolicy"], "source_page_only")
         self.assertNotIn("mediaUrl", first["items"][0])
         args = dict(surface="music", term="test", session=first["feedSessionId"], cursor=first["nextCursor"])
-        self.assertFalse(discover_provider("openverse", SECRET, "a", **args)["hasMore"])
+        second = discover_provider("openverse", SECRET, "a", **args)
+        self.assertFalse(second["hasMore"])
+        self.assertEqual(second["items"], [])
         for owner, changes in (("b", {}), ("a", {"term": "different"}),
                                ("a", {"session": "00000000-0000-4000-8000-000000000003"})):
             with self.assertRaises(InvalidContinuation):
@@ -73,3 +75,23 @@ class ProviderGatewayTests(unittest.TestCase):
         self.assertTrue(call({"q": "test"}, "POST")[0].startswith("405"))
         self.assertTrue(call({"q": "test", "cursor": "bad"})[0].startswith("400"))
         self.assertEqual(search.call_count, 1)
+
+    @patch("backend.mobster.provider_gateway.search_open_music")
+    def test_cross_page_source_and_identity_dedup_and_distinct_query(self, search):
+        one = dict(TRACK, sourcePage="https://audio.example.org/track?id=1")
+        same_url = dict(one, id="00000000-0000-4000-8000-000000000002")
+        same_id = dict(one, sourcePage="https://audio.example.org/other")
+        different = dict(one, id="00000000-0000-4000-8000-000000000003",
+                         sourcePage="https://audio.example.org/track?id=2")
+        search.side_effect = [{"items": [one], "nextPage": 2},
+                              {"items": [same_url, same_id], "nextPage": 3},
+                              {"items": [one, different], "nextPage": None}]
+        first = discover_provider("openverse", SECRET, None, surface="music", term="test")
+        args = dict(surface="music", term="test", session=first["feedSessionId"])
+        second = discover_provider("openverse", SECRET, None, cursor=first["nextCursor"], **args)
+        self.assertEqual(second["items"], [])
+        self.assertTrue(second["hasMore"])
+        third = discover_provider("openverse", SECRET, None, cursor=second["nextCursor"], **args)
+        self.assertEqual([x["sourcePage"] for x in third["items"]], [different["sourcePage"]])
+        self.assertFalse(third["hasMore"])
+        self.assertEqual(search.call_count, 3)

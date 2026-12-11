@@ -2,7 +2,9 @@
 from types import MappingProxyType
 import uuid
 
-from .feed_continuation import ProviderContinuation
+from urllib.parse import urlsplit, urlunsplit
+
+from .provider_deduplication import DeduplicatingContinuation
 from .open_music_discovery import search_open_music, OpenMusicUnavailable
 from .video_provider_discovery import discover_video, VideoProviderUnavailable, source_url
 
@@ -29,27 +31,31 @@ def _openverse(secret, account, *, surface, term, cursor=None, session=None):
                 raise ValueError()
         except (ValueError, TypeError, AttributeError) as exc:
             raise ValueError("invalid provider session") from exc
-    codec = ProviderContinuation(secret)
-    scope = codec.scope("openverse-gateway-v1", surface, term, [account, session])
-    page = codec.resolve(cursor, scope) if cursor is not None else 1
+    codec = DeduplicatingContinuation(secret)
+    scope = codec.scope("openverse-gateway-v2", surface, term, [account, session])
+    page, seen = codec.resolve_page(cursor, scope) if cursor is not None else (1, set())
     if not 1 <= page <= 5:
         raise ValueError("provider continuation outside bounds")
     result = search_open_music(term, page)
-    items = {}
-    seen_pages = set()
-    for track in result["items"]:
+    items = []
+    for track in result["items"][:20]:
         canonical = source_url(track["sourcePage"])
-        if canonical is None or canonical in seen_pages:
+        if canonical is None:
             continue
+        # Music sources may identify tracks by query string (e.g. ?id=...).
+        # Preserve the query for identity, omit only the fragment.
+        parts = urlsplit(canonical)
+        canonical = urlunsplit(parts._replace(query=urlsplit(track["sourcePage"]).query))
         identity = "openverse:" + track["id"]
-        items.setdefault(identity, dict(track, id=identity, provider="openverse",
+        if not codec.accept(seen, identity, canonical):
+            continue
+        items.append(dict(track, id=identity, provider="openverse",
             mediaType="audio", liveState="none", availabilityState="unknown",
             playbackPolicy="source_page_only", licenseVerified=False))
-        seen_pages.add(canonical)
     following = result.get("nextPage")
-    next_cursor = codec.issue(scope, following) if type(following) is int and page < following <= 5 else None
+    next_cursor = codec.issue_page(scope, following, seen) if type(following) is int and page < following <= 5 else None
     return {"provider": "openverse", "surface": surface, "feedSessionId": session,
-            "items": list(items.values()), "hasMore": next_cursor is not None,
+            "items": items, "hasMore": next_cursor is not None,
             "nextCursor": next_cursor}
 
 

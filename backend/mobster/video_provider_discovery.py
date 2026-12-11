@@ -11,7 +11,7 @@ import uuid
 from urllib.parse import urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-from .feed_continuation import ProviderContinuation
+from .provider_deduplication import DeduplicatingContinuation
 
 ENDPOINT = "https://sepiasearch.org/api/v1/search/videos"
 PAGE_SIZE = 20
@@ -148,23 +148,21 @@ def discover_video(secret, account, *, surface, term, cursor=None, session=None,
                 raise ValueError()
         except (ValueError, TypeError, AttributeError) as exc:
             raise ValueError("invalid provider session") from exc
-    codec = ProviderContinuation(secret, clock) if clock is not None else ProviderContinuation(secret)
-    scope = codec.scope("peertube-v1", surface, term, [account, session])
-    page = codec.resolve(cursor, scope) if cursor is not None else 1
+    codec = DeduplicatingContinuation(secret, clock) if clock is not None else DeduplicatingContinuation(secret)
+    scope = codec.scope("peertube-v2", surface, term, [account, session])
+    page, seen = codec.resolve_page(cursor, scope) if cursor is not None else (1, set())
     if not 1 <= page <= MAX_PAGES:
         raise ValueError("provider continuation outside bounds")
     if os.environ.get("MOBSTER_VIDEO_PROVIDER_ENABLED", "false").strip().lower() != "true":
         raise VideoProviderUnavailable()
     payload = fetch(term, page)
-    items = {}
-    pages_seen = set()
-    for row in payload["data"]:
+    items = []
+    for row in payload["data"][:PAGE_SIZE]:
         item = normalize_video(row, surface)
-        if item and item["sourcePage"] not in pages_seen:
-            items.setdefault(item["id"], item)
-            pages_seen.add(item["sourcePage"])
+        if item and codec.accept(seen, item["id"], item["sourcePage"]):
+            items.append(item)
     # Filtered pages may be empty. Advance on upstream rows, not eligible count.
     more = bool(payload["data"]) and page < MAX_PAGES and page * PAGE_SIZE < payload["total"]
     return {"provider": "peertube", "surface": surface, "feedSessionId": session,
-            "items": list(items.values()), "hasMore": more,
-            "nextCursor": codec.issue(scope, page + 1) if more else None}
+            "items": items, "hasMore": more,
+            "nextCursor": codec.issue_page(scope, page + 1, seen) if more else None}
