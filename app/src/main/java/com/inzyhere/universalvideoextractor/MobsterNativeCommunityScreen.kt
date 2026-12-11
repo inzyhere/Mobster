@@ -1,0 +1,128 @@
+package com.inzyhere.universalvideoextractor
+
+import android.net.Uri
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.util.UUID
+
+@Composable
+internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var own by remember(owner) { mutableStateOf(false) }
+    var posts by remember(owner, own) { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var cursor by remember(owner, own) { mutableStateOf<String?>(null) }
+    var loading by remember(owner, own) { mutableStateOf(true) }
+    var error by remember(owner, own) { mutableStateOf("") }
+    var revision by remember(owner) { mutableIntStateOf(0) }
+    var draft by remember(owner) { mutableStateOf("") }
+    var submission by remember(owner) { mutableStateOf<Pair<String, String>?>(null) }
+    var posting by remember(owner) { mutableStateOf(false) }
+    var message by remember(owner) { mutableStateOf("") }
+
+    suspend fun load(mine: Boolean, next: String? = null): Pair<List<JSONObject>, String?> {
+        val path = (if (mine) "/me/posts" else "/community/posts") + "?limit=20" +
+            (next?.let { "&cursor=" + Uri.encode(it) } ?: "")
+        val result = MobsterSession.authenticated("GET", path, expectedId = owner)
+        val items = result.getJSONArray("items")
+        return List(items.length()) { items.getJSONObject(it) } to
+            (if (result.isNull("nextCursor")) null else result.getString("nextCursor"))
+    }
+
+    LaunchedEffect(owner, own, revision) {
+        loading = true
+        error = ""
+        try {
+            val (rows, next) = load(own)
+            if (MobsterSession.accountId.value == owner) {
+                posts = rows
+                cursor = next
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { error = "Could not load posts." }
+        finally { loading = false }
+    }
+
+    fun publish() {
+        if (posting || draft.isBlank() || MobsterSession.accountId.value != owner) return
+        val body = draft.trim()
+        val pending = submission?.takeIf { it.first == body } ?: (body to UUID.randomUUID().toString())
+        submission = pending
+        posting = true
+        message = ""
+        scope.launch {
+            try {
+                val response = MobsterSession.authenticated("POST", "/social/posts",
+                    JSONObject().put("postType", "text").put("body", pending.first)
+                        .put("visibility", "public"), expectedId = owner, idempotencyKey = pending.second)
+                if (MobsterSession.accountId.value == owner) {
+                    draft = ""
+                    submission = null
+                    own = true
+                    revision++
+                    message = if (response.optString("moderationState") == "approved")
+                        "Post submitted." else "Post submitted for review."
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { message = "Submission could not be confirmed. Retry the same text." }
+            finally { posting = false }
+        }
+    }
+
+    Column(Modifier.fillMaxSize().padding(MobsterSpacing.md),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(onClick = onBack, enabled = !posting) { Text("Back") }
+        Text("Community", style = MaterialTheme.typography.headlineSmall)
+        OutlinedTextField(draft, { draft = it.take(10000) }, modifier = Modifier.fillMaxWidth(),
+            label = { Text("Write a public text post") }, minLines = 2, maxLines = 4, enabled = !posting)
+        Button(onClick = { publish() }, enabled = !posting && draft.isNotBlank()) { Text("Submit for review") }
+        if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = !own, onClick = { own = false }, label = { Text("Community") }, enabled = !loading)
+            FilterChip(selected = own, onClick = { own = true }, label = { Text("My posts") }, enabled = !loading)
+            TextButton(onClick = { revision++ }, enabled = !loading) { Text("Refresh") }
+        }
+        if (loading || posting) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+        if (!loading && error.isBlank() && posts.isEmpty()) Text("No posts yet.")
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(posts, key = { it.getString("postId") }) { post ->
+                MobsterGlassSurface(modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(post.optString("displayName"), style = MaterialTheme.typography.titleSmall)
+                        Text("@" + post.optString("username"), style = MaterialTheme.typography.bodySmall)
+                        Text(post.optString("body"))
+                        if (own) Text("Review: " + post.optString("moderationState") +
+                            " · " + post.optString("publicationState"), style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+            if (cursor != null) item {
+                TextButton(enabled = !loading, onClick = {
+                    val next = cursor ?: return@TextButton
+                    val mine = own
+                    val version = revision
+                    loading = true
+                    scope.launch {
+                        try {
+                            val (rows, following) = load(mine, next)
+                            if (MobsterSession.accountId.value == owner && own == mine && revision == version) {
+                                posts = (posts + rows).distinctBy { it.getString("postId") }
+                                cursor = following
+                            }
+                        } catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { error = "Could not load more posts." }
+                        finally { loading = false }
+                    }
+                }) { Text("Load more") }
+            }
+        }
+    }
+}

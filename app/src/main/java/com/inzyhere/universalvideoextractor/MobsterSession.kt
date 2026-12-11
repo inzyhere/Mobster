@@ -103,7 +103,8 @@ internal object MobsterSession {
 
     suspend fun accept(value: JSONObject) = withContext(Dispatchers.IO) { lock.withLock { save(value) } }
 
-    suspend fun call(method: String, path: String, body: JSONObject? = null, token: String? = null): JSONObject =
+    suspend fun call(method: String, path: String, body: JSONObject? = null, token: String? = null,
+                     idempotencyKey: String? = null): JSONObject =
         withContext(Dispatchers.IO) {
             val origin = BuildConfig.MOBSTER_ACCOUNT_API_URL
             if (origin.isBlank()) throw AccountError(503, "Account service is unavailable.")
@@ -115,6 +116,7 @@ internal object MobsterSession {
                 http.readTimeout = 20000
                 http.setRequestProperty("Accept", "application/json")
                 token?.let { http.setRequestProperty("Authorization", "Bearer " + it) }
+                idempotencyKey?.let { http.setRequestProperty("Idempotency-Key", it) }
                 body?.let {
                     http.doOutput = true
                     http.setRequestProperty("Content-Type", "application/json")
@@ -139,7 +141,8 @@ internal object MobsterSession {
         }
 
     suspend fun authenticated(method: String, path: String, body: JSONObject? = null,
-                              expectedId: String? = accountId.value): JSONObject = withContext(Dispatchers.IO) {
+                              expectedId: String? = accountId.value,
+                              idempotencyKey: String? = null): JSONObject = withContext(Dispatchers.IO) {
         lock.withLock {
             val requestedOwner = expectedId ?: throw AccountError(401, "Sign in to your Mobster account.")
             var saved = session?.takeIf { it.getString("accountId") == requestedOwner }
@@ -151,7 +154,7 @@ internal object MobsterSession {
                 saved = rotateAndSave(saved, requestedOwner)
             }
             try {
-                call(method, path, body, saved.getString("accessToken"))
+                call(method, path, body, saved.getString("accessToken"), idempotencyKey)
             } catch (failure: AccountError) {
                 if (failure.status == 401 && failure.code == "unauthorized") forget()
                 throw failure

@@ -42,7 +42,8 @@ internal fun MobsterNativeMeScreen(
     collection?.let { kind ->
         BackHandler { collection = null }
         key(kind) {
-            MobsterNativeLibraryScreen(accountId, kind, onBack = { collection = null })
+            if (kind == "community") MobsterNativeCommunityScreen(accountId, onBack = { collection = null })
+            else MobsterNativeLibraryScreen(accountId, kind, onBack = { collection = null })
         }
         return
     }
@@ -114,6 +115,9 @@ internal fun MobsterNativeMeScreen(
                     }
                 }
             }
+        }
+        OutlinedButton(onClick = { collection = "community" }, modifier = Modifier.fillMaxWidth()) {
+            Text("Community & posts")
         }
         OutlinedButton(onClick = { collection = "saved" }, modifier = Modifier.fillMaxWidth()) {
             Text("Watch later")
