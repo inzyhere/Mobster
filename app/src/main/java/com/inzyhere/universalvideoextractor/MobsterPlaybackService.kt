@@ -163,6 +163,10 @@ class MobsterPlaybackService : MediaSessionService() {
     private val audioUiSession = MutableStateFlow<AudioUiSession?>(null)
     private var audioLoadJob: Job? = null
     private var audioGeneration = 0L
+    private var audioStartupStarted = 0L
+    private var audioStartupKey: String? = null
+    private var metricPlayedKey: String? = null
+    private var metricBufferStarted = 0L
     private data class WarmAudio(val key: String, val owner: String?, val generation: Long,
         val issuedAt: Long, val payload: JSONObject, val item: MediaItem, val source: MediaSource)
     private var warmAudio: WarmAudio? = null
@@ -258,6 +262,8 @@ class MobsterPlaybackService : MediaSessionService() {
     }
 
     private fun cancelAudioQueue() {
+        audioStartupStarted = 0L
+        audioStartupKey = null
         clearAudioWarmup()
         warmHandoff?.let { preloadManager.remove(it.source) }
         warmHandoff = null
@@ -290,6 +296,8 @@ class MobsterPlaybackService : MediaSessionService() {
             clearSavedPlayback()
         }
         audioUiSession.value = session.copy(loading = true, error = "")
+        audioStartupStarted = MobsterFeedMetrics.now()
+        audioStartupKey = session.playbackKey
         audioLoadJob = restoreScope.launch {
             try {
                 val track = session.track
@@ -784,11 +792,31 @@ class MobsterPlaybackService : MediaSessionService() {
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlayingNow: Boolean) {
                 recordMusicListening(force = !isPlayingNow)
+                if (isPlayingNow) {
+                    metricPlayedKey = activePlaybackKey
+                    if (activeAudioOnly && audioStartupKey == activePlaybackKey && audioStartupStarted > 0L) {
+                        MobsterFeedMetrics.elapsed(MobsterFeedMetrics.Surface.MUSIC, MobsterFeedMetrics.Metric.AUDIO_START_MS, audioStartupStarted)
+                        audioStartupStarted = 0L
+                        audioStartupKey = null
+                    }
+                }
                 if (isPlayingNow && activeAudioOnly) activePlaybackKey?.let { sendMusicEvent(it, "watch_start", owner = audioUiSession.value?.feedOwner) }
                 isPlaying = isPlayingNow
                 persistPlaybackPosition()
             }
             override fun onPlaybackStateChanged(playbackState: Int) {
+                val surface = if (activeAudioOnly) MobsterFeedMetrics.Surface.MUSIC else MobsterFeedMetrics.Surface.HOME
+                if (playbackState == Player.STATE_BUFFERING && metricPlayedKey != null &&
+                    metricPlayedKey == activePlaybackKey && player.playWhenReady && metricBufferStarted == 0L) {
+                    metricBufferStarted = MobsterFeedMetrics.now()
+                } else if (playbackState == Player.STATE_READY && metricBufferStarted > 0L) {
+                    if (metricPlayedKey == activePlaybackKey)
+                        MobsterFeedMetrics.elapsed(surface, MobsterFeedMetrics.Metric.REBUFFER_MS, metricBufferStarted)
+                    metricBufferStarted = 0L
+                } else if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) {
+                    metricBufferStarted = 0L
+                    metricPlayedKey = null
+                }
                 if (playbackState == Player.STATE_BUFFERING && bufferingStartedAtMs == 0L) {
                     bufferingStartedAtMs = SystemClock.elapsedRealtime()
                 } else if (playbackState == Player.STATE_READY && bufferingStartedAtMs > 0L) {
@@ -821,6 +849,8 @@ class MobsterPlaybackService : MediaSessionService() {
             override fun onRenderedFirstFrame() {
                 val startedAt = prepareStartedAtMs
                 if (startedAt > 0L) {
+                    if (!activeAudioOnly) MobsterFeedMetrics.elapsed(MobsterFeedMetrics.Surface.HOME,
+                        MobsterFeedMetrics.Metric.VIDEO_FIRST_FRAME_MS, startedAt)
                     android.util.Log.i(
                         "MobsterPlaybackMetrics",
                         "surface=home prepare_to_first_frame_ms=${SystemClock.elapsedRealtime() - startedAt}"
@@ -829,6 +859,10 @@ class MobsterPlaybackService : MediaSessionService() {
                 }
             }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                MobsterFeedMetrics.record(if (activeAudioOnly) MobsterFeedMetrics.Surface.MUSIC else MobsterFeedMetrics.Surface.HOME,
+                    MobsterFeedMetrics.Metric.PLAYBACK_ERROR, 1)
+                audioStartupStarted = 0L
+                audioStartupKey = null
                 android.util.Log.w(
                     "MobsterPlaybackMetrics",
                     "surface=full player_error=${error.errorCodeName}"

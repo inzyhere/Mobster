@@ -95,6 +95,7 @@ private class MeasuringDataSourceFactory(
 private class MeasuringDataSource(
     private val upstream: DataSource
 ) : DataSource {
+    private var bytesRead = 0L
     override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) {
         upstream.addTransferListener(transferListener)
     }
@@ -122,14 +123,20 @@ private class MeasuringDataSource(
 
     @Throws(IOException::class)
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
-        upstream.read(buffer, offset, length)
+        upstream.read(buffer, offset, length).also { if (it > 0) bytesRead += it.toLong() }
 
     override fun getUri(): Uri? = upstream.uri
 
     override fun getResponseHeaders(): Map<String, List<String>> = upstream.responseHeaders
 
     @Throws(IOException::class)
-    override fun close() = upstream.close()
+    override fun close() {
+        try { upstream.close() } finally {
+            if (bytesRead > 0L) MobsterFeedMetrics.record(MobsterFeedMetrics.Surface.SHARED,
+                MobsterFeedMetrics.Metric.UPSTREAM_BYTES, bytesRead)
+            bytesRead = 0L
+        }
+    }
 }
 
 /**
@@ -321,6 +328,7 @@ object MediaPlaybackCache {
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
             .setEventListener(object : CacheDataSource.EventListener {
                 override fun onCachedBytesRead(cacheSizeBytes: Long, cachedBytesRead: Long) {
+                    MobsterFeedMetrics.record(MobsterFeedMetrics.Surface.SHARED, MobsterFeedMetrics.Metric.MEDIA_CACHE_BYTES, cachedBytesRead)
                     Log.d(
                         "MobsterPlaybackMetrics",
                         "media_cache_hit bytes=$cachedBytesRead cache_bytes=$cacheSizeBytes"

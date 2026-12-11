@@ -500,6 +500,8 @@ fun VideoDiscoverySection(
         }
         if (requestId != requestGeneration) return
         message = if (videos.isEmpty()) "Finding videos across platforms…" else "Updating your feed…"
+        val metricSurface = MobsterFeedMetrics.surface(navigationKey)
+        val metricStart = MobsterFeedMetrics.now()
         try {
             val raw = withContext(Dispatchers.IO) {
                 ensureVidzapPython(context)
@@ -542,6 +544,7 @@ fun VideoDiscoverySection(
             }
             if (requestId != requestGeneration) return
             val json = JSONObject(raw)
+            if (!json.optBoolean("ok")) MobsterFeedMetrics.record(metricSurface, MobsterFeedMetrics.Metric.PAGE_ERROR, 1)
             val creatorVideos = if (!append && search.isBlank()) {
                 withContext(Dispatchers.IO) {
                     runCatching {
@@ -648,6 +651,8 @@ fun VideoDiscoverySection(
                 // are deliberately excluded from persistent discovery caches.
                 val renderedFeed = (merged + creatorVideos).distinctBy { it.id }
                 val addedCount = if (append) merged.size - videos.size else renderedFeed.size
+                MobsterFeedMetrics.page(metricSurface, append, metricStart, addedCount.coerceAtLeast(0))
+                MobsterFeedMetrics.heap(metricSurface)
                 val canRotateDiscovery = isGenericHomeDiscoveryQuery(search)
                 if (addedCount <= 0 && canRotateDiscovery) {
                     // Generic Home discovery keeps rotating regional/topic lanes when
@@ -726,8 +731,10 @@ fun VideoDiscoverySection(
                 }
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            MobsterFeedMetrics.record(metricSurface, MobsterFeedMetrics.Metric.PAGE_CANCELLED, 1)
             throw cancelled
         } catch (error: Exception) {
+            MobsterFeedMetrics.record(metricSurface, MobsterFeedMetrics.Metric.PAGE_ERROR, 1)
             if (requestId == requestGeneration) {
                 if (isGenericHomeDiscoveryQuery(search) && isTransientHomeDiscoveryFailure(error)) {
                     consecutiveEmptyPages = (consecutiveEmptyPages + 1).coerceAtMost(10)

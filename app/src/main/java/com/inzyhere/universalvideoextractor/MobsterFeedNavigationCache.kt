@@ -5,18 +5,30 @@ import java.net.URI
 import java.util.Locale
 
 /** Activity-owned, account-scoped metadata only. Never persist playback grants or headers. */
-internal class MobsterFeedNavigationCache(private val now: () -> Long = { android.os.SystemClock.elapsedRealtime() }) {
+internal class MobsterFeedNavigationCache(
+    private val now: () -> Long = { android.os.SystemClock.elapsedRealtime() }
+) {
+    private fun report(surface: MobsterFeedMetrics.Surface, metric: MobsterFeedMetrics.Metric) {
+        // Diagnostics must never prevent a cache read (including local JVM tests).
+        runCatching { MobsterFeedMetrics.record(surface, metric, 1) }
+    }
     private data class Entry(val value: Any, val writtenAt: Long)
     private val entries = mutableMapOf<String, Entry>()
     private val allowed = setOf("home", "live", "shorts", "music")
 
     fun <T : Any> read(key: String, type: Class<T>, maxAge: Long = 300_000L): T? {
-        val entry = entries[key] ?: return null
+        val surface = MobsterFeedMetrics.surface(key)
+        val entry = entries[key] ?: run {
+            report(surface, MobsterFeedMetrics.Metric.NAV_CACHE_MISS)
+            return null
+        }
         val age = now() - entry.writtenAt
         if (age !in 0..maxAge || !type.isInstance(entry.value)) {
             entries.remove(key)
+            report(surface, MobsterFeedMetrics.Metric.NAV_CACHE_MISS)
             return null
         }
+        report(surface, MobsterFeedMetrics.Metric.NAV_CACHE_HIT)
         return type.cast(entry.value)
     }
 

@@ -159,12 +159,20 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
             feedBusy = false
             return@LaunchedEffect
         }
+        val metricStart = MobsterFeedMetrics.now()
         try {
             val page = MobsterMusicFeedApi.page(owner, null, collection)
             recommendations = page.tracks; nextCursor = page.cursor; feedback = page.feedback
             cachedPreview = false
-        } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { feedError = true }
+            MobsterFeedMetrics.page(MobsterFeedMetrics.Surface.MUSIC, false, metricStart, page.tracks.size)
+            MobsterFeedMetrics.heap(MobsterFeedMetrics.Surface.MUSIC)
+        } catch (e: CancellationException) {
+            MobsterFeedMetrics.record(MobsterFeedMetrics.Surface.MUSIC, MobsterFeedMetrics.Metric.PAGE_CANCELLED, 1)
+            throw e
+        } catch (_: Exception) {
+            MobsterFeedMetrics.record(MobsterFeedMetrics.Surface.MUSIC, MobsterFeedMetrics.Metric.PAGE_ERROR, 1)
+            feedError = true
+        }
         finally { feedBusy = false }
     }
     fun playRecommended(index: Int) {
@@ -297,15 +305,24 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
         val account = owner
         val selected = collection
         feedBusy = true
+        val metricStart = MobsterFeedMetrics.now()
         try {
             val page = MobsterMusicFeedApi.page(account, cursor, selected)
             if (MobsterSession.accountId.value == account && collection == selected) {
+                val before = recommendations.size
                 recommendations = (recommendations + page.tracks).distinctBy { it.url }
                 nextCursor = page.cursor.takeUnless { it == cursor }
                 feedback = feedback + page.feedback
+                MobsterFeedMetrics.page(MobsterFeedMetrics.Surface.MUSIC, true, metricStart, (recommendations.size - before).coerceAtLeast(0))
+                MobsterFeedMetrics.heap(MobsterFeedMetrics.Surface.MUSIC)
             }
-        } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { feedError = true }
+        } catch (e: CancellationException) {
+            MobsterFeedMetrics.record(MobsterFeedMetrics.Surface.MUSIC, MobsterFeedMetrics.Metric.PAGE_CANCELLED, 1)
+            throw e
+        } catch (_: Exception) {
+            MobsterFeedMetrics.record(MobsterFeedMetrics.Surface.MUSIC, MobsterFeedMetrics.Metric.PAGE_ERROR, 1)
+            feedError = true
+        }
         finally { feedBusy = false }
     }
     MobsterAutomaticTail(feedListState, Triple(owner, submittedCreatorQuery, creatorRefresh), 6,

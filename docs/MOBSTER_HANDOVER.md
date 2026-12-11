@@ -59,3 +59,6 @@ Standby MP4 eligibility and anti-churn guard corrected in follow-up; runtime ver
 
 ## Music next-track warm-up checkpoint
 Native catalogue queue has one near-end audio warm-up per generation, in-memory Media3 source, matching account/track/time-bound grant handoff and normal resolution fallback. External/local/shuffle/repeat-one excluded. Tests and real-device performance verification pending; next: benchmark instrumentation and stabilization.
+
+## Local performance instrumentation checkpoint
+Bounded rolling p50/p95 and counters via MobsterFeedMetrics, across main feed loads, activity cache, native playback, decoder drops, shared source bytes and heap estimates. Device measurement protocol: MOBSTER_PERFORMANCE_BENCHMARKS.md. Next: process-death-safe restoration and stabilization; actual benchmarks/build pending.

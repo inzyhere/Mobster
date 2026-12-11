@@ -53,3 +53,6 @@ Standby MP4 eligibility uses explicit MIME or HTTPS .mp4 path (not the manifest-
 
 ## Native Music next-track warm-up
 One predictable catalogue next track may register with the existing Media3 preload manager during the last 4–18 seconds of active playback, with sufficient buffered audio and validated unmetered network. Two-second target, bounded short-lived grant reuse, no extra player or speculative persistent media cache. Cancels on queue mode/account/ownership changes and retains normal resolver fallback. No external-source speculative playback; actual startup and memory impact unmeasured.
+
+## Local performance instrumentation
+Added bounded local aggregate metrics for main Home/Live/Shorts/Music page merges, navigation cache lookup, native startup, completed rebuffer intervals, decoder drops, shared media bytes and Java heap samples. See MOBSTER_PERFORMANCE_BENCHMARKS.md for exact definitions, sampling and device protocol. No benchmark results or FPS claims. No remote telemetry or extra infrastructure.

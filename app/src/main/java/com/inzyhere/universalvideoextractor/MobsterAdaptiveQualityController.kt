@@ -124,6 +124,7 @@ internal class MobsterAdaptiveQualityController(
         elapsedMs: Long
     ) {
         if (released || droppedFrames <= 0) return
+        MobsterFeedMetrics.record(MobsterFeedMetrics.surface(surface), MobsterFeedMetrics.Metric.DROPPED_FRAMES, droppedFrames.toLong())
         val now = SystemClock.elapsedRealtime()
         if (droppedFrameWindowStartedAtMs == 0L || now - droppedFrameWindowStartedAtMs > FRAME_WINDOW_MS) {
             droppedFrameWindowStartedAtMs = now

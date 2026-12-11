@@ -235,6 +235,8 @@ internal fun ShortsFeedScreen(
         // cache, then launch duplicate network searches for the same page.
         loading = true
         error = ""
+        val metricStart = MobsterFeedMetrics.now()
+        val metricSurface = MobsterFeedMetrics.Surface.SHORTS
         try {
             val prefs = mobsterAccountPreferences(context, "mobster_shorts")
             val cacheKey = "shorts_page_$nextPage"
@@ -310,6 +312,7 @@ internal fun ShortsFeedScreen(
             }
             if (requestId != requestGeneration) return
             val json = JSONObject(raw)
+            if (!json.optBoolean("ok")) MobsterFeedMetrics.record(metricSurface, MobsterFeedMetrics.Metric.PAGE_ERROR, 1)
             json.optJSONObject("adaptive_ranker")?.let { model ->
                 FeedEngagement.saveAdaptiveRankerModel(context, model)
                 if (FeedEngagement.cloudLearningSyncEnabled(context)) {
@@ -378,6 +381,8 @@ internal fun ShortsFeedScreen(
                 val merged = (if (append) videos + enrichedIncoming else enrichedIncoming)
                     .distinctBy(::shortsDedupKey)
                 val addedCount = if (append) (merged.size - videos.size).coerceAtLeast(0) else merged.size
+                MobsterFeedMetrics.page(metricSurface, append, metricStart, addedCount)
+                MobsterFeedMetrics.heap(metricSurface)
                 val canRotateDiscovery = json.optBoolean("has_more", false)
                 if (addedCount <= 0 && canRotateDiscovery &&
                     consecutiveEmptyPages < 3) {
@@ -419,8 +424,10 @@ internal fun ShortsFeedScreen(
                 }
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            MobsterFeedMetrics.record(metricSurface, MobsterFeedMetrics.Metric.PAGE_CANCELLED, 1)
             throw cancelled
         } catch (t: Throwable) {
+            MobsterFeedMetrics.record(metricSurface, MobsterFeedMetrics.Metric.PAGE_ERROR, 1)
             if (requestId == requestGeneration) {
                 if (videos.isEmpty()) {
                     error = "Shorts unavailable. Try again."
@@ -1533,6 +1540,7 @@ private fun ShortInlinePlayer(
                         val elapsed = SystemClock.elapsedRealtime() - bufferingStartedAt
                         totalBufferingMs += elapsed
                         bufferingEvents += 1
+                        if (firstFrameRendered) MobsterFeedMetrics.record(MobsterFeedMetrics.Surface.SHORTS, MobsterFeedMetrics.Metric.REBUFFER_MS, elapsed)
                         android.util.Log.d("MobsterPlaybackMetrics",
                             "surface=shorts rebuffer_ms=$elapsed events=$bufferingEvents total_ms=$totalBufferingMs")
                         bufferingStartedAt = 0L
@@ -1554,6 +1562,7 @@ private fun ShortInlinePlayer(
                     firstFrameRendered = true
                     buffering = false
                     if (prepareStartedAt > 0L) {
+                        MobsterFeedMetrics.elapsed(MobsterFeedMetrics.Surface.SHORTS, MobsterFeedMetrics.Metric.VIDEO_FIRST_FRAME_MS, prepareStartedAt)
                         android.util.Log.i("MobsterPlaybackMetrics",
                             "stage=first_frame surface=shorts activation_to_frame_ms=${SystemClock.elapsedRealtime() - prepareStartedAt}")
                         prepareStartedAt = 0L
@@ -1562,6 +1571,7 @@ private fun ShortInlinePlayer(
 
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                     if (player.currentMediaItem?.mediaId != pageUrl) return
+                    MobsterFeedMetrics.record(MobsterFeedMetrics.Surface.SHORTS, MobsterFeedMetrics.Metric.PLAYBACK_ERROR, 1)
                     android.util.Log.e("MobsterShorts", "Shorts playback failed host=${runCatching { Uri.parse(pageUrl).host }.getOrNull() ?: "unknown"} error=${error.javaClass.simpleName}")
                     buffering = false
                     if (resolverRefreshToken < 2 && shouldRefreshShortStream(error)) {
