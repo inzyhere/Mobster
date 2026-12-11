@@ -240,6 +240,13 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
+    MobsterArtworkLookahead(resumed && collection !in setOf("downloads", "playlists", "creators", "open"),
+        Triple(owner, collection, feedRefresh), 192, 192) {
+        val keys = feedListState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.toSet()
+        val last = recommendations.indexOfLast { it.url in keys }
+        if (last < 0) emptyList() else MobsterArtworkBudget.upcoming(last, recommendations.size, 6)
+            .mapNotNull { recommendations.getOrNull(it)?.thumbnail }
+    }
     MobsterAutomaticTail(feedListState, Triple(owner, collection, feedRefresh), MobsterFeedLookahead.MUSIC,
         candidate = {
             if (resumed && collection !in setOf("downloads", "playlists", "creators", "open") &&

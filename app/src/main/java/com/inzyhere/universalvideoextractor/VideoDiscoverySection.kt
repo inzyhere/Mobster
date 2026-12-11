@@ -910,16 +910,29 @@ fun VideoDiscoverySection(
         load(savedQuery, nextDiscoveryPage, append = restored.isNotEmpty())
     }
 
-    // Resolve the visible item and upcoming items concurrently. The shared
-    // resolver cache lets the eventual player reuse the exact fresh result.
+    // Warm only nearby static posters; live manifests remain on-demand.
+    MobsterArtworkLookahead(homeScreenResumed, requestGeneration, 640, 360) {
+        val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+        if (last < 0) emptyList() else MobsterArtworkBudget.upcoming(
+            last - videoItemsStartIndex, videos.size,
+            if (playbackTuning.fastNetwork) 4 else 2
+        ).mapNotNull { videos.getOrNull(it)?.thumbnail }
+    }
+
+    // Resolve the active player's immediate successor only. Scrolling without
+    // selecting playback never initiates speculative stream resolution.
     LaunchedEffect(videos, activePlayer, playbackTuning.preloadDepth, homeScreenResumed, initialFeedQuery) {
         // A live room has no future segments to warm. Let visible posters load
         // normally and resolve its stream only after the user opens it.
-        if (!homeScreenResumed || initialFeedQuery.equals("Live videos", true)) return@LaunchedEffect
+        if (!homeScreenResumed || initialFeedQuery.equals("Live videos", true) ||
+            !MobsterArtworkBudget.allowsPrefetch(context)) return@LaunchedEffect
         val activeIndex = activePlayer?.let { active -> videos.indexOfFirst { it.url == active.url } } ?: -1
-        val firstIndex = if (activeIndex >= 0) activeIndex + 1 else 0
-        val candidates = (firstIndex until minOf(videos.size, firstIndex + playbackTuning.preloadDepth))
-            .mapNotNull { index -> videos.getOrNull(index)?.takeUnless { it.isLive }?.let { index to it } }
+        if (activeIndex < 0) return@LaunchedEffect
+        val firstIndex = activeIndex + 1
+        val candidates = (firstIndex until minOf(videos.size, firstIndex + 1))
+            .mapNotNull { index -> videos.getOrNull(index)?.takeUnless {
+                it.isLive || MobsterPlaybackRouter.route(it.url) is MobsterPlaybackRouter.Route.OfficialPlayer
+            }?.let { index to it } }
         kotlinx.coroutines.coroutineScope {
             candidates.map { (candidateIndex, candidate) ->
                 async {

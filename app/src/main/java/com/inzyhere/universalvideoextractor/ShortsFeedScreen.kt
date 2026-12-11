@@ -453,6 +453,10 @@ internal fun ShortsFeedScreen(
         scope.launch { runCatching { pager.scrollToPage(0) } }
         load(freshPage, false)
     }
+    MobsterArtworkLookahead(screenResumed, requestGeneration, 360, 640) {
+        MobsterArtworkBudget.upcoming(pager.currentPage, videos.size, 2)
+            .mapNotNull { videos.getOrNull(it)?.thumbnail }
+    }
     LaunchedEffect(pager, initialVideos) {
         if (initialVideos.isNotEmpty()) return@LaunchedEffect
         snapshotFlow {
