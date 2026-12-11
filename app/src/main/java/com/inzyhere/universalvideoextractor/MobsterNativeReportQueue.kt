@@ -55,70 +55,122 @@ internal fun MobsterReportDialog(owner: String, post: String, comment: String?, 
         dismissButton = { if (!accepted) TextButton(enabled = !busy,onClick = onDismiss) { Text("Cancel") } })
 }
 
+private data class ReviewQueue(val path: String, val label: String, val idKey: String,
+                               val rights: Boolean = false, val patch: Boolean = false,
+                               val readOnly: Boolean = false)
+private data class ReviewDecision(val queue: ReviewQueue, val id: String, val value: String)
+private val contentQueues = listOf(
+    ReviewQueue("reports", "Reports", "reportId"),
+    ReviewQueue("comments", "Pending comments", "commentId"),
+    ReviewQueue("social-posts", "Pending posts", "postId", patch = true),
+    ReviewQueue("catalogue-assets", "Media review", "contentId", patch = true),
+    ReviewQueue("safety", "Safety scan status", "contentId", readOnly = true)
+)
+private val rightsQueues = listOf(
+    ReviewQueue("rights-declarations", "Post rights", "declarationId", rights = true, patch = true),
+    ReviewQueue("asset-rights-declarations", "Media rights", "declarationId", rights = true, patch = true)
+)
+
 @Composable
 internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
+    var available by remember(owner) { mutableStateOf<List<ReviewQueue>>(emptyList()) }
+    var queue by remember(owner) { mutableStateOf<ReviewQueue?>(null) }
     var rows by remember(owner) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var busy by remember(owner) { mutableStateOf(true) }
     var error by remember(owner) { mutableStateOf("") }
-    var decision by remember(owner) { mutableStateOf<Pair<String,String>?>(null) }
-    var queue by remember(owner) { mutableStateOf("reports") }
-    suspend fun load() {
-        val result = MobsterSession.authenticated("GET","/moderation/$queue?limit=25",expectedId = owner)
+    var decision by remember(owner) { mutableStateOf<ReviewDecision?>(null) }
+    var note by remember(owner) { mutableStateOf("") }
+    var reviewed by remember(owner) { mutableStateOf(false) }
+    var menu by remember(owner) { mutableStateOf(false) }
+    var revision by remember(owner) { mutableIntStateOf(0) }
+
+    suspend fun load(selected: ReviewQueue) {
+        val result = MobsterSession.authenticated("GET", "/moderation/" + selected.path + "?limit=25", expectedId = owner)
         if (MobsterSession.accountId.value != owner) return
         val array = result.getJSONArray("items")
-        rows = List(array.length()) { array.getJSONObject(it) }
-    }
-    fun run(action: suspend () -> Unit) {
-        if (busy || MobsterSession.accountId.value != owner) return
-        busy = true
-        error = ""
-        scope.launch {
-            try { action() }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { error = "Moderation access or operation unavailable. Refresh to verify." }
-            finally { busy = false }
+        rows = List(array.length()) { array.getJSONObject(it) }.filter {
+            it.optString("creatorId") != owner
         }
     }
-    LaunchedEffect(owner,queue) {
+    LaunchedEffect(owner, revision) {
         busy = true
-        rows = emptyList()
         error = ""
-        try { load() }
-        catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { error = "Moderation access unavailable." }
+        rows = emptyList()
+        try {
+            val access = MobsterSession.authenticated("GET", "/moderation/access", expectedId = owner)
+            if (MobsterSession.accountId.value == owner) {
+                available = (if (access.optBoolean("content")) contentQueues else emptyList()) +
+                    (if (access.optBoolean("rights")) rightsQueues else emptyList())
+                val selected = queue?.takeIf { it in available } ?: available.firstOrNull()
+                queue = selected
+                if (selected == null) error = "No moderation permissions."
+                else load(selected)
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { error = "Moderation access or queue unavailable." }
         finally { busy = false }
     }
+
+    fun choose(selected: ReviewQueue, id: String, value: String) {
+        note = ""
+        reviewed = false
+        decision = ReviewDecision(selected, id, value)
+    }
+
     Column(Modifier.fillMaxSize().padding(MobsterSpacing.md),verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(onClick = onBack) { Text("Back") }
-            TextButton(enabled = !busy,onClick = { run { load() } }) { Text("Refresh") }
+            TextButton(enabled = !busy,onClick = { busy = true; revision++ }) { Text("Refresh") }
         }
         Text("Content moderation",style = MaterialTheme.typography.headlineSmall)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = queue == "reports",onClick = { queue = "reports" },enabled = !busy,label = { Text("Reports") })
-            FilterChip(selected = queue == "comments",onClick = { queue = "comments" },enabled = !busy,label = { Text("Pending comments") })
+        Box {
+            OutlinedButton(enabled = !busy && available.isNotEmpty(), onClick = { menu = true }) {
+                Text(queue?.label ?: "Select queue")
+            }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                available.forEach { selected ->
+                    DropdownMenuItem(text = { Text(selected.label) }, onClick = {
+                        menu = false
+                        if (queue != selected) { queue = selected; busy = true; rows = emptyList(); revision++ }
+                    })
+                }
+            }
         }
+        if (queue?.readOnly == true) Text("Read-only scanner status. Safety clearance is controlled by the scanning worker, not this dashboard.")
+        if (queue?.path == "catalogue-assets") Text("Media preview is not available here. Inspect the actual asset through an authorized review process before approving.")
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (error.isNotBlank()) Text(error,color = MaterialTheme.colorScheme.error)
-        if (!busy && error.isBlank() && rows.isEmpty()) Text("No pending items.")
-        LazyColumn(Modifier.weight(1f),verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(rows,key = { it.getString(if (queue == "reports") "reportId" else "commentId") }) { row ->
-                MobsterGlassSurface(modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp),verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        val isReport = queue == "reports"
-                        val id = row.getString(if (isReport) "reportId" else "commentId")
-                        if (isReport) {
-                            Text(row.optString("reason").replace('_',' '),style = MaterialTheme.typography.titleSmall)
-                            Text("Content state: " + row.optString("contentState"))
-                            Text("Post: " + row.optString("postType") + " · " + row.optString("postId"))
-                        }
-                        Text(row.optString("body"))
-                        Row {
-                            TextButton(enabled = !busy,onClick = { decision = id to if (isReport) "dismissed" else "approved" }) {
-                                Text(if (isReport) "Dismiss report" else "Approve")
+        if (!busy && error.isBlank() && rows.isEmpty()) Text("No reviewable items.")
+        queue?.let { selected ->
+            LazyColumn(Modifier.weight(1f),verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(rows,key = { it.getString(selected.idKey) }) { row ->
+                    val id = row.getString(selected.idKey)
+                    MobsterGlassSurface(modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(12.dp),verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(row.optString("title").ifBlank { selected.label }, style = MaterialTheme.typography.titleSmall)
+                            listOf("creatorUsername" to "Creator", "postType" to "Post type", "mediaType" to "Media",
+                                "reason" to "Reason", "rightsBasis" to "Rights basis", "rightsDetail" to "Rights details",
+                                "rightsState" to "Rights", "safetyState" to "Safety", "availabilityState" to "Availability",
+                                "contentState" to "Content state", "postId" to "Post ID", "contentId" to "Asset ID",
+                                "attachmentContentId" to "Attachment ID", "mimeType" to "MIME").forEach { (field,label) ->
+                                row.optString(field).takeIf { it.isNotBlank() && it != "null" }?.let { Text("$label: $it") }
                             }
-                            TextButton(enabled = !busy,onClick = { decision = id to "removed" }) { Text("Remove") }
+                            row.optString("body").takeIf { it.isNotBlank() && it != "null" }?.let { Text(it) }
+                            Text(id, style = MaterialTheme.typography.labelSmall)
+                            if (!selected.readOnly) {
+                                val options = when {
+                                    selected.rights -> listOf("accepted" to "Accept", "rejected" to "Reject")
+                                    selected.path == "reports" -> listOf("dismissed" to "Dismiss", "removed" to "Remove")
+                                    selected.patch -> listOf("approved" to "Approve", "limited" to "Limit", "removed" to "Remove")
+                                    else -> listOf("approved" to "Approve", "removed" to "Remove")
+                                }
+                                Row {
+                                    options.forEach { (value,label) ->
+                                        TextButton(enabled = !busy,onClick = { choose(selected,id,value) }) { Text(label) }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -126,16 +178,37 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
         }
     }
     decision?.let { selected ->
-        AlertDialog(onDismissRequest = { decision = null },title = { Text("Confirm decision?") },
-            text = { Text("Record " + selected.second + " for this item. Remove withdraws the reported content.") },
-            confirmButton = { TextButton(onClick = {
+        AlertDialog(onDismissRequest = { decision = null },title = { Text("Confirm review decision") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Record " + selected.value + " for this item.")
+                    if (selected.queue.patch) {
+                        OutlinedTextField(note, { note = it.take(2000) }, label = { Text("Review note") },
+                            maxLines = 4)
+                        Row {
+                            Checkbox(checked = reviewed, onCheckedChange = { reviewed = it })
+                            Text("I have independently reviewed the relevant content and evidence.")
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(enabled = !busy && (!selected.queue.patch || reviewed),onClick = {
+                val body = JSONObject().put("decision",selected.value)
+                val path = "/moderation/" + selected.queue.path
+                val method = if (selected.queue.patch) "PATCH" else "POST"
+                if (selected.queue.patch) body.put("reviewNote",note.trim())
+                else body.put(selected.queue.idKey,selected.id)
                 decision = null
-                val route = queue
-                run {
-                    MobsterSession.authenticated("POST","/moderation/$route",
-                        JSONObject().put(if (route == "reports") "reportId" else "commentId",selected.first)
-                            .put("decision",selected.second),expectedId = owner)
-                    load()
+                busy = true
+                error = ""
+                scope.launch {
+                    try {
+                        MobsterSession.authenticated(method, if (selected.queue.patch) path + "/" + selected.id else path,
+                            body,expectedId = owner)
+                        if (MobsterSession.accountId.value == owner) load(selected.queue)
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { error = "Decision not confirmed. Refresh to verify." }
+                    finally { busy = false }
                 }
             }) { Text("Confirm") } },
             dismissButton = { TextButton(onClick = { decision = null }) { Text("Cancel") } })

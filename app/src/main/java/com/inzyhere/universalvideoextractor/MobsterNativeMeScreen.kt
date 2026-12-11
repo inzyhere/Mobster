@@ -57,6 +57,15 @@ internal fun MobsterNativeMeScreen(
         return
     }
     var profile by remember(accountId) { mutableStateOf<JSONObject?>(null) }
+    var canModerate by remember(accountId) { mutableStateOf(false) }
+    LaunchedEffect(accountId) {
+        try {
+            val access = MobsterSession.authenticated("GET", "/moderation/access", expectedId = accountId)
+            if (MobsterSession.accountId.value == accountId)
+                canModerate = access.optBoolean("content") || access.optBoolean("rights")
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { canModerate = false }
+    }
     var loading by remember(accountId) { mutableStateOf(true) }
     var failed by remember(accountId) { mutableStateOf(false) }
     var revision by remember(accountId) { mutableIntStateOf(0) }
@@ -164,8 +173,8 @@ internal fun MobsterNativeMeScreen(
         OutlinedButton(onClick = { collection = "uploads" }, modifier = Modifier.fillMaxWidth()) {
             Text("My uploads")
         }
-        TextButton(onClick = { collection = "moderation" }, modifier = Modifier.fillMaxWidth()) {
-            Text("Moderation (authorized accounts)")
+        if (canModerate) TextButton(onClick = { collection = "moderation" }, modifier = Modifier.fillMaxWidth()) {
+            Text("Moderation")
         }
         OutlinedButton(onClick = { collection = "community" }, modifier = Modifier.fillMaxWidth()) {
             Text("Community & posts")

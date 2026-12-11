@@ -25,6 +25,8 @@ class DatabaseRateLimitMiddleware:
 
     @staticmethod
     def _policy(path, method):
+        if method == "PATCH" and path.startswith("/moderation/"):
+            return ("moderation-review", 30, 60)
         if method != "POST":
             return None
         if path in {"/auth/accounts", "/auth/username-sessions",
