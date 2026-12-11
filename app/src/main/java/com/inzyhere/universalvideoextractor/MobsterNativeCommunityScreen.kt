@@ -1,6 +1,8 @@
 package com.inzyhere.universalvideoextractor
 
 import android.net.Uri
+import android.content.Intent
+import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -23,6 +25,8 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit) {
         return
     }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var imagePost by remember(owner) { mutableStateOf<String?>(null) }
     var own by remember(owner) { mutableStateOf(false) }
     var posts by remember(owner, own) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var cursor by remember(owner, own) { mutableStateOf<String?>(null) }
@@ -157,6 +161,9 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit) {
         }
         if (showAttachments) MobsterNativeAssetPicker(owner, onDismiss = { showAttachments = false },
             onSelect = { attachment = it; showAttachments = false })
+        imagePost?.let { id ->
+            MobsterCommunityImageDialog(owner, id, onDismiss = { imagePost = null })
+        }
         if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = !own, onClick = { own = false }, label = { Text("Community") }, enabled = !loading && followingBusy == null && likeBusy == null)
@@ -188,9 +195,24 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit) {
                                 style = MaterialTheme.typography.labelLarge)
                         }
                         Text(post.optString("body"))
-                        if (postType == "text" && post.optString("moderationState") == "approved" &&
+                        if (post.optString("moderationState") == "approved" &&
                             post.optString("publicationState") == "published" &&
                             post.optString("visibility") == "public") {
+                            if (postType in setOf("image", "video", "audio")) {
+                                TextButton(enabled = !loading && !posting, onClick = {
+                                    if (MobsterSession.accountId.value == owner) {
+                                        val id = post.getString("postId")
+                                        if (postType == "image") imagePost = id
+                                        else context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
+                                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, MobsterCommunityMedia.reference(id))
+                                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE,
+                                                post.optString("body").take(120).ifBlank { "Community media" })
+                                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, post.optString("displayName"))
+                                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, "Mobster")
+                                        })
+                                    }
+                                }) { Text(if (postType == "image") "View image" else "Play " + postType) }
+                            }
                             val liked = post.optBoolean("liked")
                             TextButton(enabled = !loading && likeBusy == null && followingBusy == null && !posting,
                                 onClick = { setLike(post.getString("postId"), !liked) }) {

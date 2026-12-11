@@ -1,4 +1,4 @@
-"""Native public text posts and owner text/media submissions.
+"""Native public community and owner submissions.
 
 Public listings use the same moderation, rights and safety gates as discovery.
 The owner listing includes the owner's pending submissions and their real status.
@@ -16,7 +16,17 @@ def list_text_posts(connection, account_id, *, own=False, limit=20, cursor=None)
         where = "sp.creator_account_id = %s"
         params = [account_id]
     else:
-        where = """sp.post_type = 'text' AND sp.visibility = 'public' AND ci.visibility = 'public'
+        where = """sp.visibility = 'public' AND ci.visibility = 'public'
+            AND (sp.post_type = 'text' OR (ci.rights_state = 'cleared' AND EXISTS (
+                SELECT 1 FROM content_item asset
+                WHERE asset.content_id = sp.attachment_content_id
+                  AND asset.creator_account_id = sp.creator_account_id
+                  AND asset.source_type = 'catalogue_asset'
+                  AND asset.media_type = sp.post_type
+                  AND asset.visibility = 'public' AND asset.publication_state = 'published'
+                  AND asset.rights_state = 'cleared' AND asset.moderation_state = 'approved'
+                  AND asset.safety_state = 'clean' AND asset.availability_state = 'available'
+                  AND asset.deleted_at IS NULL)))
             AND ci.publication_state = 'published'
             AND ci.moderation_state = 'approved'
             AND ci.rights_state IN ('pending', 'cleared')
@@ -66,3 +76,41 @@ def list_text_posts(connection, account_id, *, own=False, limit=20, cursor=None)
     return {"items": items, "nextCursor":
             rows[limit-1][5].isoformat() + "|" + str(rows[limit-1][0])
             if len(rows) > limit else None}
+
+
+def resolve_post_media(connection, account_id, post_id, delivery):
+    """Resolve a stable public post ID to a short-lived grant, only on demand."""
+    from urllib.parse import urlsplit
+    owner, post = str(uuid.UUID(str(account_id))), str(uuid.UUID(str(post_id)))
+    with connection.cursor() as cur:
+        cur.execute("""SELECT sp.attachment_content_id, sp.post_type, asset.mime_type
+            FROM social_post sp JOIN content_item p ON p.content_id = sp.post_id
+            JOIN content_item asset ON asset.content_id = sp.attachment_content_id
+            JOIN fluxhub_account a ON a.account_id = sp.creator_account_id
+            WHERE sp.post_id = %s AND sp.post_type IN ('image','video','audio')
+              AND sp.visibility = 'public' AND sp.publication_state = 'published'
+              AND p.visibility = 'public' AND p.publication_state = 'published'
+              AND p.rights_state = 'cleared' AND p.moderation_state = 'approved'
+              AND p.safety_state = 'clean' AND p.availability_state = 'available'
+              AND p.deleted_at IS NULL AND a.account_status = 'active'
+              AND asset.creator_account_id = sp.creator_account_id
+              AND asset.media_type = sp.post_type
+              AND NOT EXISTS (SELECT 1 FROM account_block b
+                WHERE (b.blocker_account_id = %s AND b.blocked_account_id = a.account_id)
+                   OR (b.blocked_account_id = %s AND b.blocker_account_id = a.account_id))""",
+            (post, owner, owner))
+        row = cur.fetchone()
+    if not row or delivery is None:
+        return None
+    asset, kind, mime = row
+    url = delivery.resolve_published_asset(
+        connection, str(asset), purpose="media", expires_in_seconds=300,
+        feed_item={"sourceType": "social_post", "contentId": post, "mediaType": kind},
+        account_id=owner)
+    if not isinstance(url, str) or len(url) > 4096:
+        return None
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None or parsed.password is not None or parsed.fragment:
+        return None
+    return {"postId": post, "mediaType": kind, "mimeType": mime, "url": url,
+            "expiresInSeconds": 300}

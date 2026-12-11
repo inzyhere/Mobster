@@ -9,7 +9,16 @@ def _eligible(cur, owner, post):
     cur.execute("""SELECT sp.creator_account_id FROM social_post sp
         JOIN content_item ci ON ci.content_id = sp.post_id
         JOIN fluxhub_account a ON a.account_id = sp.creator_account_id
-        WHERE sp.post_id = %s AND sp.post_type = 'text'
+        WHERE sp.post_id = %s AND sp.post_type IN ('text','image','video','audio')
+                         AND (sp.post_type = 'text' OR (ci.rights_state = 'cleared' AND EXISTS (
+                             SELECT 1 FROM content_item asset WHERE asset.content_id = sp.attachment_content_id
+                               AND asset.creator_account_id = sp.creator_account_id
+                               AND asset.media_type = sp.post_type
+                               AND asset.source_type = 'catalogue_asset'
+                               AND asset.visibility = 'public' AND asset.publication_state = 'published'
+                               AND asset.rights_state = 'cleared' AND asset.moderation_state = 'approved'
+                               AND asset.safety_state = 'clean' AND asset.availability_state = 'available'
+                               AND asset.deleted_at IS NULL)))
           AND sp.publication_state = 'published' AND sp.visibility = 'public'
           AND ci.publication_state = 'published' AND ci.visibility = 'public'
           AND ci.moderation_state = 'approved' AND ci.rights_state IN ('pending','cleared')
