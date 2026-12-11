@@ -111,6 +111,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.debounce
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.launch
@@ -413,7 +414,7 @@ fun VideoDiscoverySection(
         // Render the last successful page immediately, then revalidate it from the network.
         // A short TTL avoids treating cached discovery results as permanently fresh.
         run {
-            val cached = if (force) null else withContext(Dispatchers.IO) {
+            val cached = if (force || append) null else withContext(Dispatchers.IO) {
                 prefs.getString(cacheKey, null)
             }
             if (requestId != requestGeneration) return
@@ -546,10 +547,11 @@ fun VideoDiscoverySection(
                 if (canRotateDiscovery) {
                     consecutiveEmptyPages = (consecutiveEmptyPages + 1).coerceAtMost(10)
                     hasMore = true
-                    if (refreshMode && consecutiveEmptyPages >= 3) {
+                    if (consecutiveEmptyPages >= 3) {
                         refreshing = false
                         refreshMode = false
-                        message = "No new videos yet. Keep scrolling or pull to try again."
+                        hasMore = false
+                        message = "No new videos yet. Pull to try again."
                     } else {
                         retryPage = requestedPage + 1
                         message = if (videos.isEmpty()) "Finding recommendations…" else "Finding more recommendations…"
@@ -620,10 +622,11 @@ fun VideoDiscoverySection(
                     // a provider repeats results. Do not falsely end the feed after 3 pages.
                     consecutiveEmptyPages = (consecutiveEmptyPages + 1).coerceAtMost(10)
                     hasMore = true
-                    if (refreshMode && consecutiveEmptyPages >= 3) {
+                    if (consecutiveEmptyPages >= 3) {
                         refreshing = false
                         refreshMode = false
-                        message = "No new videos yet. Keep scrolling or pull to try again."
+                        hasMore = false
+                        message = "No new videos yet. Pull to try again."
                     } else {
                         retryPage = requestedPage + 1
                         message = if (videos.isEmpty()) "Searching more video sources…" else "Finding more videos…"
@@ -696,7 +699,7 @@ fun VideoDiscoverySection(
             if (requestId == requestGeneration) {
                 if (isGenericHomeDiscoveryQuery(search) && isTransientHomeDiscoveryFailure(error)) {
                     consecutiveEmptyPages = (consecutiveEmptyPages + 1).coerceAtMost(10)
-                    if (videos.isNotEmpty() || consecutiveEmptyPages < 3) {
+                    if (consecutiveEmptyPages < 3) {
                         retryPage = requestedPage
                         hasMore = true
                         message = if (videos.isEmpty()) "Connection interrupted · retrying discovery…" else "Connection interrupted · finding more videos…"
@@ -904,16 +907,19 @@ fun VideoDiscoverySection(
         // Keep the last feed visible while requesting a genuinely new discovery
         // lane on every fresh Home entry, rather than replaying the same cached page.
         page = nextDiscoveryPage
-        load(savedQuery, nextDiscoveryPage, false)
+        load(savedQuery, nextDiscoveryPage, append = restored.isNotEmpty())
     }
 
     // Resolve the visible item and upcoming items concurrently. The shared
     // resolver cache lets the eventual player reuse the exact fresh result.
-    LaunchedEffect(videos, activePlayer, playbackTuning.preloadDepth) {
+    LaunchedEffect(videos, activePlayer, playbackTuning.preloadDepth, homeScreenResumed, initialFeedQuery) {
+        // A live room has no future segments to warm. Let visible posters load
+        // normally and resolve its stream only after the user opens it.
+        if (!homeScreenResumed || initialFeedQuery.equals("Live videos", true)) return@LaunchedEffect
         val activeIndex = activePlayer?.let { active -> videos.indexOfFirst { it.url == active.url } } ?: -1
         val firstIndex = if (activeIndex >= 0) activeIndex + 1 else 0
         val candidates = (firstIndex until minOf(videos.size, firstIndex + playbackTuning.preloadDepth))
-            .mapNotNull { index -> videos.getOrNull(index)?.let { index to it } }
+            .mapNotNull { index -> videos.getOrNull(index)?.takeUnless { it.isLive }?.let { index to it } }
         kotlinx.coroutines.coroutineScope {
             candidates.map { (candidateIndex, candidate) ->
                 async {
@@ -1068,36 +1074,24 @@ fun VideoDiscoverySection(
         }
     }
 
-    // Keep a full page buffered ahead of the viewport. The first extra page is
-    // prefetched immediately after initial discovery; subsequent pages are
-    // fetched while there is still a comfortable scroll buffer remaining.
-    LaunchedEffect(videos.size, page, loading, hasMore, retryScheduled, feedQuery) {
-        if (loading || retryScheduled || !hasMore || videos.isEmpty()) return@LaunchedEffect
-        if (!initialPagePrefetchStarted) {
-            initialPagePrefetchStarted = true
-            load(feedQuery, page + 1, append = true)
-            return@LaunchedEffect
-        }
-    }
-    LaunchedEffect(listState, videos.size, page, hasMore, feedQuery, loading, retryScheduled) {
-        if (retryScheduled) return@LaunchedEffect
-        // Observe both the viewport and the current item count. Watching only the
-        // last visible index can miss a newly appended page when the viewport's
-        // final visible index stays unchanged across a layout update.
+    // Use one stable collector. Changing loading or page cannot cancel the
+    // request that is currently populating the buffer.
+    val liveSurface = initialFeedQuery.equals("Live videos", true)
+    LaunchedEffect(listState) {
         snapshotFlow {
             val layout = listState.layoutInfo
-            val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
-            lastVisible to layout.totalItemsCount
-        }
-            .distinctUntilChanged()
-            .collect { (lastVisible, total) ->
-                // Keep at least ten rows buffered. If the first batch is shorter
-                // than the viewport, this also fills the screen automatically.
-                val prefetchBoundary = (total - 10).coerceAtLeast(0)
-                if (!loading && hasMore && total > 0 && lastVisible >= prefetchBoundary) {
-                    load(feedQuery, page + 1, append = true)
-                }
+            val last = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+            val nearTail = MobsterFeedLookahead.needsPage(layout.totalItemsCount, last,
+                if (liveSurface) MobsterFeedLookahead.LIVE else MobsterFeedLookahead.HOME)
+            if (homeScreenResumed && !loading && !retryScheduled && hasMore &&
+                videos.isNotEmpty() && (!initialPagePrefetchStarted || nearTail))
+                Triple(requestGeneration, feedQuery, page + 1) else null
+        }.filterNotNull().distinctUntilChanged().collect { (generation, search, next) ->
+            if (generation == requestGeneration && !loading && !retryScheduled) {
+                initialPagePrefetchStarted = true
+                load(search, next, append = true)
             }
+        }
     }
 
     val pullRefreshState = rememberPullRefreshState(
@@ -1346,16 +1340,11 @@ fun VideoDiscoverySection(
                 retryScheduled -> Text("Finding more videos…", Modifier.fillMaxWidth().padding(8.dp),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                hasMore && videos.isNotEmpty() -> Surface(
-                    onClick = { scope.launch { load(feedQuery, page + 1, true) } },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant
-                ) {
-                    Text("Load more videos", Modifier.padding(15.dp),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                hasMore && videos.isNotEmpty() -> {
+                    // Normal pagination has no button. Only an actual failure offers retry.
+                    if (message.startsWith("Couldn't load")) TextButton(onClick = {
+                        scope.launch { load(feedQuery, page + 1, append = true) }
+                    }) { Text("Retry") }
                 }
                 videos.isNotEmpty() || playlists.isNotEmpty() -> Text("You're all caught up.", Modifier.fillMaxWidth().padding(8.dp),
                     style = MaterialTheme.typography.labelSmall,

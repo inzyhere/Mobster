@@ -63,6 +63,10 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import com.chaquo.python.Python
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -355,7 +359,7 @@ internal fun ShortsFeedScreen(
                 val addedCount = if (append) (merged.size - videos.size).coerceAtLeast(0) else merged.size
                 val canRotateDiscovery = json.optBoolean("has_more", false)
                 if (addedCount <= 0 && canRotateDiscovery &&
-                    (videos.isNotEmpty() || consecutiveEmptyPages < 3)) {
+                    consecutiveEmptyPages < 3) {
                     // An exhausted/duplicate Shorts lane is not the end of the feed.
                     // Advance through the next topic/offset lanes automatically.
                     consecutiveEmptyPages += 1
@@ -367,7 +371,7 @@ internal fun ShortsFeedScreen(
                     videos = merged
                     page = nextPage
                     hasMore = canRotateDiscovery && (
-                        addedCount > 0 || videos.isNotEmpty() || consecutiveEmptyPages < 3
+                        addedCount > 0 || consecutiveEmptyPages < 3
                     )
                     val durableItems = JSONArray().apply {
                         merged.takeLast(400).forEach { item ->
@@ -387,7 +391,7 @@ internal fun ShortsFeedScreen(
                         .putLong(cacheKey + "_at", System.currentTimeMillis()).apply()
                     if (videos.isEmpty()) error = "No short videos are available right now. Pull to refresh."
                     if (addedCount <= 0 && canRotateDiscovery &&
-                        videos.isEmpty() && consecutiveEmptyPages >= 3) {
+                        consecutiveEmptyPages >= 3) {
                         hasMore = false
                         error = "Shorts sources are temporarily returning no new videos. Pull to retry."
                     }
@@ -449,13 +453,18 @@ internal fun ShortsFeedScreen(
         scope.launch { runCatching { pager.scrollToPage(0) } }
         load(freshPage, false)
     }
-    LaunchedEffect(videos.size, page, loading, hasMore, retryScheduled, initialVideos) {
-        if (initialVideos.isNotEmpty() || loading || retryScheduled || !hasMore || videos.isEmpty()) {
-            return@LaunchedEffect
-        }
-        if (!initialPagePrefetchStarted) {
-            initialPagePrefetchStarted = true
-            load(page + 1, true)
+    LaunchedEffect(pager, initialVideos) {
+        if (initialVideos.isNotEmpty()) return@LaunchedEffect
+        snapshotFlow {
+            if (screenResumed && !loading && !retryScheduled && hasMore && videos.isNotEmpty() &&
+                (!initialPagePrefetchStarted || MobsterFeedLookahead.needsPage(
+                    videos.size, pager.currentPage, maxOf(MobsterFeedLookahead.SHORTS, playbackTuning.preloadDepth + 1))))
+                requestGeneration to (page + 1) else null
+        }.filterNotNull().distinctUntilChanged().collect { (generation, next) ->
+            if (generation == requestGeneration && !loading && !retryScheduled) {
+                initialPagePrefetchStarted = true
+                load(next, true)
+            }
         }
     }
     LaunchedEffect(pager.currentPage, videos.size, hasMore, loading, retryScheduled) {
@@ -471,12 +480,7 @@ internal fun ShortsFeedScreen(
                 surface = "shorts", position = pager.currentPage, thumbnail = current.thumbnail)
             lastPage = pager.currentPage
         }
-        val prefetchBuffer = maxOf(8, playbackTuning.preloadDepth + 4)
-        if (videos.isNotEmpty() && pager.currentPage >= videos.size - prefetchBuffer &&
-            hasMore && !loading && !retryScheduled) {
-            load(page + 1, true)
-        }
-    }
+     }
 
     Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         if (videos.isEmpty() && loading) {

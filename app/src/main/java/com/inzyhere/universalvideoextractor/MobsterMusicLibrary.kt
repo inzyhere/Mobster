@@ -7,6 +7,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -229,7 +230,68 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                 }
             } }, confirmButton = { TextButton(enabled = !playlistBusy, onClick = { addTrack = null }) { Text("Close") } })
     }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 100.dp),
+    val feedListState = key(owner, collection) { rememberLazyListState() }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    var resumed by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) }
+    DisposableEffect(lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, _ ->
+            resumed = lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    MobsterAutomaticTail(feedListState, Triple(owner, collection, feedRefresh), MobsterFeedLookahead.MUSIC,
+        candidate = {
+            if (resumed && collection !in setOf("downloads", "playlists", "creators", "open") &&
+                !feedBusy && !feedError) nextCursor else null
+        }) { cursor ->
+        val account = owner
+        val selected = collection
+        feedBusy = true
+        try {
+            val page = MobsterMusicFeedApi.page(account, cursor, selected)
+            if (MobsterSession.accountId.value == account && collection == selected) {
+                recommendations = (recommendations + page.tracks).distinctBy { it.url }
+                nextCursor = page.cursor.takeUnless { it == cursor }
+                feedback = feedback + page.feedback
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { feedError = true }
+        finally { feedBusy = false }
+    }
+    MobsterAutomaticTail(feedListState, Triple(owner, submittedCreatorQuery, creatorRefresh), 6,
+        candidate = { if (resumed && collection == "creators" && !creatorBusy && !creatorError) creatorCursor else null }) { cursor ->
+        val account = owner
+        val query = submittedCreatorQuery
+        creatorBusy = true
+        try {
+            val page = MobsterMusicFeedApi.creators(account, query, cursor)
+            if (MobsterSession.accountId.value == account && collection == "creators" && submittedCreatorQuery == query) {
+                creatorRows = (creatorRows + page.creators).distinctBy { it.id }
+                creatorCursor = page.cursor.takeUnless { it == cursor }
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { creatorError = true }
+        finally { creatorBusy = false }
+    }
+    // The external provider has a much smaller shared quota. Do not warm pages
+    // speculatively: request only once the user actually reaches its last row.
+    MobsterAutomaticTail(feedListState, Triple(owner, openSubmitted, openRefresh), 1,
+        candidate = { if (resumed && collection == "open" && !openBusy && !openError) openNext else null }) { number ->
+        val account = owner
+        val query = openSubmitted
+        openBusy = true
+        try {
+            val page = MobsterMusicFeedApi.openMusic(account, query, number)
+            if (MobsterSession.accountId.value == account && collection == "open" && openSubmitted == query) {
+                openRows = (openRows + page.tracks).distinctBy { it.id }
+                openNext = page.nextPage?.takeIf { it > number }
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { openError = true }
+        finally { openBusy = false }
+    }
+    LazyColumn(Modifier.fillMaxSize(), state = feedListState, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 100.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -295,22 +357,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                     TextButton(onClick = { openSource(track.sourcePage) }) { Text("Open source") }
                 }
             }
-            if (openNext != null) item {
-                TextButton(enabled = !openBusy, onClick = { scope.launch {
-                    val pageNumber = openNext ?: return@launch
-                    val query = openSubmitted
-                    val account = owner
-                    openBusy = true
-                    try {
-                        val page = MobsterMusicFeedApi.openMusic(account, query, pageNumber)
-                        if (MobsterSession.accountId.value == account && openSubmitted == query && collection == "open") {
-                            openRows = (openRows + page.tracks).distinctBy { it.id }; openNext = page.nextPage
-                        }
-                    } catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { openError = true }
-                    finally { openBusy = false }
-                } }) { Text("Load more") }
-            }
+            if (openBusy && openRows.isNotEmpty()) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         }
         if (collection == "creators") {
             item {
@@ -336,22 +383,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                     Text("Tracks", style = MaterialTheme.typography.labelMedium)
                 }
             }
-            if (creatorCursor != null) item {
-                TextButton(enabled = !creatorBusy, onClick = { scope.launch {
-                    val cursor = creatorCursor ?: return@launch
-                    val account = owner
-                    val query = submittedCreatorQuery
-                    creatorBusy = true
-                    try {
-                        val page = MobsterMusicFeedApi.creators(account, query, cursor)
-                        if (MobsterSession.accountId.value == account && collection == "creators" && submittedCreatorQuery == query) {
-                            creatorRows = (creatorRows + page.creators).distinctBy { it.id }; creatorCursor = page.cursor
-                        }
-                    } catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { creatorError = true }
-                    finally { creatorBusy = false }
-                } }) { Text("Load more") }
-            }
+            if (creatorBusy && creatorRows.isNotEmpty()) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         }
         if (collection == "playlists") {
             item {
@@ -455,21 +487,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                 IconButton(onClick = { playRecommended(index) }) { Icon(Icons.Filled.PlayArrow, "Play track") }
             }
         }
-        if (nextCursor != null) item {
-            TextButton(enabled = !feedBusy, onClick = { scope.launch {
-                val cursor = nextCursor ?: return@launch
-                val account = owner
-                val selected = collection
-                feedBusy = true
-                try {
-                    val page = MobsterMusicFeedApi.page(account, cursor, selected)
-                    if (MobsterSession.accountId.value != account || collection != selected) return@launch
-                    recommendations = (recommendations + page.tracks).distinctBy { it.url }; nextCursor = page.cursor
-                    feedback = feedback + page.feedback
-                } catch (e: CancellationException) { throw e } catch (_: Exception) { feedError = true }
-                finally { feedBusy = false }
-            } }) { Text("Load more") }
-        }
+        if (feedBusy && recommendations.isNotEmpty()) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         }
         if (collection == "downloads") {
         item {

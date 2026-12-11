@@ -1449,7 +1449,7 @@ class PostgresFeedRepository:
         has_more = len(rows) > limit
         rows = rows[:limit]
         if not rows:
-            return {"items": [], "nextCursor": None,
+            return {"items": [], "nextCursor": None, "hasMore": False,
                     "feedSessionToken": feed_session_token}
 
         candidates = []
@@ -1573,5 +1573,5 @@ class PostgresFeedRepository:
                 "publishedAt": _iso(item["publishedAt"]) if item.get("publishedAt") is not None else None,
                 "rankingContext": {},
             })
-        return {"items": feed_items, "nextCursor": next_cursor,
+        return {"items": feed_items, "nextCursor": next_cursor, "hasMore": next_cursor is not None,
                 "feedSessionToken": feed_session_token}
