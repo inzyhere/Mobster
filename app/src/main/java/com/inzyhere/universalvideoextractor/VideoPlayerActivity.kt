@@ -178,6 +178,7 @@ class VideoPlayerActivity : ComponentActivity() {
                 PlayerScreen(
                     url = url,
                     title = title,
+                    thumbnail = historyEntry.thumbnail,
                     youtubeId = youtubeVideoId(url),
                     requestHeadersJson = requestHeadersJson,
                     contentContext = contentContext,
@@ -369,6 +370,7 @@ internal fun parsePlayerQueue(raw: String): List<PlayerQueueItem> {
 private fun PlayerScreen(
     url: String,
     title: String,
+    thumbnail: String,
     youtubeId: String?,
     requestHeadersJson: String,
     contentContext: CatalogContentContext?,
@@ -782,6 +784,7 @@ private fun PlayerScreen(
                     ResolvedMediaPlayer(
                         pageUrl = url,
                         mediaTitle = title,
+                        thumbnailUrl = thumbnail,
                         requestHeadersJson = requestHeadersJson,
                         contentContext = contentContext,
                         modifier = Modifier.fillMaxSize(),
@@ -830,6 +833,7 @@ private fun PlayerScreen(
             if (!fullscreen) {
                 Column(
                     Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()
+                        .mobsterAmbientThumbnail(thumbnail)
                         .verticalScroll(recommendationScrollState).padding(MobsterSpacing.md),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {

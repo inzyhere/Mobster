@@ -6,6 +6,7 @@ Source: user's five YouTube screenshots supplied in the conversation, plus the e
 - Both dark and light themes; compact branded app bar with notifications and search.
 - Flat, horizontally scrollable category tabs with an underline for selection. Keep Mobster's supported categories and routes; no invented provider features.
 - Edge-to-edge 16:9 video thumbnails, bottom-right duration, title (two lines), creator avatar/name and actual metadata. Compact reaction/comment/save/overflow actions; only expose functional actions. Bottom-rounded metadata surfaces and clear inter-item spacing.
+- Soft blurred ambient light flowing from thumbnail colors into the metadata surface in both dark and light themes. Keep text readable and use a small artwork sample rather than an expensive full-screen blur.
 - Compact bottom navigation, consistent icons and typography. Remove nonessential descriptions, repeated labels and fake counts.
 - Preserve immersive Shorts, separate audio-focused player, compact Me/library and dismissible Instagram-inspired first-launch authentication (only at first launch).
 
@@ -22,3 +23,6 @@ Native service mini player: real PlayerView, compact/expanded preview size anima
 ## Second implementation checkpoint
 - Home and Search now host the continuing player in a bottom-end overlay, outside feed/list sizing. Shorts hides the mini surface to avoid overlapping players.
 - Native preview follows vertical drag size, animates to compact/expanded width, preserves video orientation, and dismisses on a deliberate horizontal swipe. Android compile and gesture/surface tests remain pending. Full-player service attach and official provider embed continuation remain separate tasks.
+
+## Third implementation checkpoint
+- Thumbnail-derived soft color gradients added to Home and search metadata and full-player details. This approximates the supplied blurred ambient-light effect using a small image sample, not live-frame blur. Full-player thumbnail metadata is passed through. Device visual verification and native/official-player handoff remain pending.

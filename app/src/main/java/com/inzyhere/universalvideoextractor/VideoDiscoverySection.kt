@@ -1826,7 +1826,8 @@ private fun FeedVideoCard(
                     }
                 }
             }
-            Column(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
+            Column(Modifier.fillMaxWidth().mobsterAmbientThumbnail(video.thumbnail)
+                .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
                 verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
                 Text(video.title, style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
