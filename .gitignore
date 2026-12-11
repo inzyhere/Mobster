@@ -39,3 +39,5 @@ service-account*.json
 
 # Generated private local live pilot credentials
 /deploy/selfhost/live.generated.yml
+
+/deploy/selfhost/live.guarded.generated.yml

@@ -30,3 +30,6 @@ The backend now has opt-in grant issue/revoke and trusted edge authorization rou
 
 ## Protected viewer path
 An optional separate local HLS edge now consumes viewer grants for every HLS resource; see MOBSTER_PROTECTED_HLS.md. Do not expose the private MediaMTX preview. Publisher grants still require media-edge enforcement and connection lease handling.
+
+## Grant-enforced publisher alternative
+Use the separate guarded pilot described in MOBSTER_LIVE_PUBLISHER_GUARD.md for backend grant admission and watchdog enforcement. Static pilot remains operator-only and must not run simultaneously.

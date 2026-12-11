@@ -22,3 +22,6 @@ Migration 037 adds hashed, expiring grants scoped to room/account/purpose. Authe
 
 ## Phase 6 — protected HLS edge
 Separate opt-in local WSGI edge enforces existing signed-in viewer grant authorization on every HLS manifest/init/segment request. Fixed room and upstream, bounded same-directory manifest references, no redirects, private/no-store, no URL credentials, expiry checked before and after fetch. No public rollout, publisher enforcement, Android playback or actual stream test. See MOBSTER_PROTECTED_HLS.md.
+
+## Phase 7 — publisher grant enforcement
+Separate opt-in local MediaMTX HTTP authentication configuration binds verified publish grants to RTMP connection UUID and native expireAt. A shared watchdog rechecks the current publisher and kicks denied/unknown sources, withholding heartbeat; native connection expiry is the fallback when the watchdog or kick API fails. Local private preview/admin credentials remain separate. No static publisher credential in guarded mode. See MOBSTER_LIVE_PUBLISHER_GUARD.md. Not deployed or rehearsed.

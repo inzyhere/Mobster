@@ -89,3 +89,6 @@ Migration 037 and opt-in room/account/purpose-scoped publisher and signed-in vie
 
 ## Protected HLS edge checkpoint
 Opt-in local room-scoped HLS edge using existing trusted authorization API on every media resource; no positive decision cache, bounded playlists/segments, fixed private MediaMTX upstream, strict path/manifest rules. Tests added not run. Existing pilot and free API unchanged. Next: publisher grant enforcement/connection leases, then Android playback and actual rehearsal. No migration/deployment/build.
+
+## Publisher guard checkpoint
+Added single-room loopback MediaMTX HTTP auth, room-scoped grant admission, native RTMP expiry and periodic source UUID authorization/kick checks before heartbeat. Separate guarded Compose/config, no default rollout. Revocation not instant; failed disconnect/guard failure relies on expiry and stale heartbeat. Next: Android protected Live playback integration, then creator UI and actual nonproduction rehearsal. Tests added not run; production migration/deployment still blocked.
