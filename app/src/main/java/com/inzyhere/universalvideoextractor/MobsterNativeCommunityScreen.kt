@@ -122,7 +122,7 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, cre
     }
 
     fun publish() {
-        if (posting || (draft.isBlank() && attachment == null) || MobsterSession.accountId.value != owner) return
+        if (creatorId != null || posting || (draft.isBlank() && attachment == null) || MobsterSession.accountId.value != owner) return
         val payload = JSONObject().put("postType", attachment?.getString("mediaType") ?: "text")
             .put("body", draft.trim()).put("visibility", "public")
         attachment?.let { payload.put("attachmentContentId", it.getString("contentId")) }

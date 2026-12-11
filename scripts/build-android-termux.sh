@@ -5,6 +5,13 @@ set -Eeuo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
+MODE="${1:-build}"
+case "$MODE" in
+  build|--check|--compile-only) ;;
+  *) printf 'Usage: %s [--check|--compile-only|build]\n' "$0" >&2; exit 2 ;;
+esac
+[[ $# -le 1 ]] || { printf 'Unexpected arguments\n' >&2; exit 2; }
+
 # Keep the full build transcript outside the repository so it can be uploaded
 # without adding large logs to Git history.
 command -v tee >/dev/null 2>&1 || {
@@ -82,6 +89,33 @@ printf '\n== Mobster Termux review build ==\n'
 printf 'Project: %s\nJava: %s\nPython: %s\nSDK: %s\nPlatform: %s\nAAPT2: %s\nLog: %s\n' "$ROOT" "$JAVA_VERSION" "$PYTHON_VERSION" "$SDK_ROOT" "$PLATFORM_DIR" "$AAPT2_BIN" "$LOG_FILE"
 gradle --version
 
+# Check signing tooling before spending time on a complete APK build.
+APKSIGNER=""
+for candidate in "$SDK_ROOT"/build-tools/*/apksigner; do
+  if [[ -x "$candidate" ]]; then APKSIGNER="$candidate"; fi
+done
+if [[ "$MODE" == "build" ]]; then
+  [[ -n "$APKSIGNER" ]] || fail "Android SDK build-tools apksigner is missing."
+fi
+
+# Forward explicitly provided public API origins; never guess them from DNS
+# or the peer directory. Otherwise preserve existing Gradle properties.
+GRADLE_ARGS=(--no-daemon --stacktrace --warning-mode all "-Pandroid.aapt2FromMavenOverride=$AAPT2_BIN")
+for key in MOBSTER_ACCOUNT_API_URL MOBSTER_SEARCH_API_BASE_URL; do
+  value="${!key:-}"
+  if [[ -n "$value" ]]; then
+    [[ "$value" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/?$ ]] || fail "$key must be an HTTPS origin."
+    GRADLE_ARGS+=("-P$key=$value")
+    printf '%s: explicitly configured\n' "$key"
+  else
+    printf '%s: not set in environment (existing Gradle property may apply)\n' "$key"
+  fi
+done
+if [[ "$MODE" == "--check" ]]; then
+  printf 'Local toolchain preflight finished. No project build, dependency download, or APK produced.\n'
+  exit 0
+fi
+
 # Chaquopy's yt-dlp Android runtime expects the pinned ARM64 QuickJS shared library.
 QUICKJS_DIR="$ROOT/app/src/main/jniLibs/arm64-v8a"
 QUICKJS_LIB="$QUICKJS_DIR/libqjs.so"
@@ -104,17 +138,18 @@ if endian is None or struct.unpack(endian + "H", b[18:20])[0] != 183:
 print("QuickJS ELF architecture: AArch64")
 PY
 
+if [[ "$MODE" == "--compile-only" ]]; then
+  printf '\nCompiling debug Kotlin sources (no APK assembly or tests)...\n'
+  gradle "${GRADLE_ARGS[@]}" :app:compileDebugKotlin
+  exit 0
+fi
+
 printf '\nBuilding debug APK (no test suites are run)...\n'
-gradle --no-daemon --stacktrace --warning-mode all -Pandroid.aapt2FromMavenOverride="$AAPT2_BIN" :app:assembleDebug
+gradle "${GRADLE_ARGS[@]}" :app:assembleDebug
 
 APK="$ROOT/app/build/outputs/apk/debug/app-debug.apk"
 [[ -s "$APK" ]] || fail "Gradle finished without producing $APK"
 
-APKSIGNER=""
-for candidate in "$SDK_ROOT"/build-tools/*/apksigner; do
-  if [[ -x "$candidate" ]]; then APKSIGNER="$candidate"; fi
-done
-[[ -n "$APKSIGNER" ]] || fail "Android SDK build-tools apksigner is missing."
 printf '\nVerifying APK signature...\n'
 "$APKSIGNER" verify --verbose --print-certs "$APK"
 

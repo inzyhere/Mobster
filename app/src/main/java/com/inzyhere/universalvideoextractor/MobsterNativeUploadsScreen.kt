@@ -44,7 +44,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
             loaded = true
         }
     }
-    fun run(action: suspend () -> Unit) {
+    fun runOperation(action: suspend () -> Unit) {
         if (busy || MobsterSession.accountId.value != owner) return
         busy = true
         message = ""
@@ -69,7 +69,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) run {
+        if (uri != null) runOperation {
             selected = MobsterNativeUpload.inspect(context, uri)
         }
     }
@@ -79,7 +79,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(onClick = onBack, enabled = !busy) { Text("Back") }
-            TextButton(onClick = { run { load() } }, enabled = !busy) { Text("Refresh") }
+            TextButton(onClick = { runOperation { load() } }, enabled = !busy) { Text("Refresh") }
         }
         Text("My uploads", style = MaterialTheme.typography.headlineSmall)
         Text("Choose media up to 100 MiB. Files remain unpublished until safety, rights and moderation checks pass.",
@@ -90,7 +90,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
         selected?.let { file ->
             Text(file.name + " · " + ((file.bytes + 1048575) / 1048576) + " MiB")
             Button(enabled = !busy, onClick = {
-                run {
+                runOperation {
                     uploading = true
                     progress = 0f
                     MobsterNativeUpload.upload(context, owner, file) { progress = it }
@@ -157,7 +157,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
                         .put("statementVersion","2026-12-03").put("attested", true)
                     val key = keys.getOrPut("rights:" + id + ":" + body.toString()) { UUID.randomUUID().toString() }
                     declaration = null
-                    run {
+                    runOperation {
                         MobsterSession.authenticated("POST", "/catalogue/assets/$id/rights-declarations",
                             body, expectedId = owner, idempotencyKey = key)
                         message = "Rights declaration submitted for review."
@@ -171,7 +171,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
             text = { Text("This approved asset will become publicly available and can be attached to a community post.") },
             confirmButton = { TextButton(onClick = {
                 publish = null
-                run {
+                runOperation {
                     MobsterSession.authenticated("POST", "/catalogue/assets/$id/publish",
                         expectedId = owner, idempotencyKey = keys.getOrPut("publish:$id") { UUID.randomUUID().toString() })
                     message = "Asset published."

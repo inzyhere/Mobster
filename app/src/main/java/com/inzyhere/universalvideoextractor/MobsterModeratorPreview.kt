@@ -11,6 +11,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.PlaybackException
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
@@ -20,6 +22,7 @@ import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 
 /** Isolated reviewer preview: no public playback history, recommendations or download actions. */
+@OptIn(UnstableApi::class)
 @Composable
 internal fun MobsterModeratorPreview(owner: String, asset: String, onDismiss: () -> Unit) {
     val context = LocalContext.current
