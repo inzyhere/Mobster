@@ -33,6 +33,8 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, cre
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var imagePost by remember(owner) { mutableStateOf<String?>(null) }
+    var reportPost by remember(owner) { mutableStateOf<String?>(null) }
+    var withdrawPost by remember(owner) { mutableStateOf<String?>(null) }
     var own by remember(owner, creatorId) { mutableStateOf(false) }
     var posts by remember(owner, own) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var cursor by remember(owner, own) { mutableStateOf<String?>(null) }
@@ -174,6 +176,25 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, cre
         imagePost?.let { id ->
             MobsterCommunityImageDialog(owner, id, onDismiss = { imagePost = null })
         }
+        reportPost?.let { id -> MobsterReportDialog(owner,id,null,onDismiss = { reportPost = null }) }
+        withdrawPost?.let { id ->
+            AlertDialog(onDismissRequest = { withdrawPost = null }, title = { Text("Withdraw post?") },
+                text = { Text("This removes the post from public listings. The original media asset is retained.") },
+                confirmButton = { TextButton(onClick = {
+                    withdrawPost = null
+                    posting = true
+                    scope.launch {
+                        try {
+                            MobsterSession.authenticated("POST","/me/posts/withdraw",
+                                JSONObject().put("postId",id),expectedId = owner)
+                            if (MobsterSession.accountId.value == owner) revision++
+                        } catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { message = "Could not confirm withdrawal. Refresh and retry." }
+                        finally { posting = false }
+                    }
+                }) { Text("Withdraw") } },
+                dismissButton = { TextButton(onClick = { withdrawPost = null }) { Text("Cancel") } })
+        }
         if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (creatorId == null) {
@@ -237,7 +258,11 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, cre
                             }
                             TextButton(enabled = !loading && likeBusy == null && followingBusy == null && !posting,
                                 onClick = { commentPost = post.getString("postId") }) { Text("Comments") }
+                            if (author != owner) TextButton(enabled = !loading && !posting,
+                                onClick = { reportPost = post.getString("postId") }) { Text("Report") }
                         }
+                        if (own && author == owner) TextButton(enabled = !loading && !posting,
+                            onClick = { withdrawPost = post.getString("postId") }) { Text("Withdraw post") }
                         if (own) Text("Review: " + post.optString("moderationState") +
                             " · " + post.optString("publicationState"), style = MaterialTheme.typography.labelSmall)
                     }

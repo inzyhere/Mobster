@@ -16,6 +16,7 @@ import java.util.UUID
 @Composable
 internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
+    var reportComment by remember(owner,post) { mutableStateOf<String?>(null) }
     var rows by remember(owner, post) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var cursor by remember(owner, post) { mutableStateOf<String?>(null) }
     var busy by remember(owner, post) { mutableStateOf(true) }
@@ -94,6 +95,8 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                             TextButton(enabled = !busy, onClick = { remove = row.getString("commentId") }) {
                                 Text("Delete")
                             }
+                        else if (row.optString("state") == "approved")
+                            TextButton(enabled = !busy, onClick = { reportComment = row.getString("commentId") }) { Text("Report") }
                     }
                 }
             }
@@ -105,6 +108,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
             }
         }
     }
+    reportComment?.let { id -> MobsterReportDialog(owner,post,id,onDismiss = { reportComment = null }) }
     remove?.let { id ->
         AlertDialog(onDismissRequest = { remove = null }, title = { Text("Delete comment?") },
             text = { Text("Your comment will be removed from this post.") },

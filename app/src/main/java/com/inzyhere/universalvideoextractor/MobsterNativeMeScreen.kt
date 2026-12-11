@@ -46,6 +46,7 @@ internal fun MobsterNativeMeScreen(
                 "community" -> MobsterNativeCommunityScreen(accountId, onBack = { collection = null })
                 "notifications" -> MobsterNativeNotificationScreen(accountId, onBack = { collection = null })
                 "uploads" -> MobsterNativeUploadsScreen(accountId, onBack = { collection = null })
+                "moderation" -> MobsterNativeReportQueue(accountId, onBack = { collection = null })
                 "account-search" -> MobsterNativeAccountSearch(accountId, onBack = { collection = null })
                 "public-profile" -> MobsterNativePublicProfile(accountId, accountId, onBack = { collection = null })
                 "followers", "following", "blocked" -> MobsterNativeRelationshipsScreen(
@@ -162,6 +163,9 @@ internal fun MobsterNativeMeScreen(
         }
         OutlinedButton(onClick = { collection = "uploads" }, modifier = Modifier.fillMaxWidth()) {
             Text("My uploads")
+        }
+        TextButton(onClick = { collection = "moderation" }, modifier = Modifier.fillMaxWidth()) {
+            Text("Moderation (authorized accounts)")
         }
         OutlinedButton(onClick = { collection = "community" }, modifier = Modifier.fillMaxWidth()) {
             Text("Community & posts")
