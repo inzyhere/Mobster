@@ -124,7 +124,16 @@ internal fun MobsterPlaybackMiniPlayer(
 
     fun open() {
         if (audioOnly) {
+            val local = binder ?: return
+            if (local.currentPlaybackKey != mediaUrl) return
+            val uri = local.player.currentMediaItem?.localConfiguration?.uri
             context.startActivity(Intent(context, MobsterAudioPlayerActivity::class.java)
+                .apply {
+                    if (uri?.scheme in setOf("content", "file")) {
+                        data = uri
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                }
                 .putExtra(MobsterAudioPlayerActivity.EXTRA_ATTACH_ACTIVE, true)
                 .putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, mediaUrl)
                 .putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, title.ifBlank { "Now playing" })
@@ -139,7 +148,16 @@ internal fun MobsterPlaybackMiniPlayer(
                     .putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, artwork)
                     .putExtra(VideoPlayerActivity.EXTRA_PLAYER_CONTENT_CONTEXT, local.currentCatalogContext()?.toJsonString().orEmpty())
                     .putExtra(VideoPlayerActivity.EXTRA_ATTACH_ACTIVE_VIDEO, true))
-            } else onOpen(mediaUrl, title.ifBlank { "Now playing" }, artwork, false)
+            } else {
+                val uri = local.player.currentMediaItem?.localConfiguration?.uri
+                if (uri?.scheme in setOf("content", "file")) {
+                    context.startActivity(Intent(context, LocalVideoPlayerActivity::class.java)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        .putExtra(LocalVideoPlayerActivity.EXTRA_MEDIA_URI, uri.toString())
+                        .putExtra(LocalVideoPlayerActivity.EXTRA_MEDIA_TITLE, title)
+                        .putExtra(LocalVideoPlayerActivity.EXTRA_ATTACH_ACTIVE, true))
+                } else onOpen(mediaUrl, title.ifBlank { "Now playing" }, artwork, false)
+            }
         }
     }
 

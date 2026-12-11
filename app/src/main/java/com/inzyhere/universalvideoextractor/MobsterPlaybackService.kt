@@ -104,6 +104,15 @@ class MobsterPlaybackService : MediaSessionService() {
     }
 
     @Volatile private var activeAudioOnly: Boolean = false
+    internal data class AudioUiSession(
+        val playbackKey: String,
+        val track: PlayerQueueItem,
+        val queue: List<PlayerQueueItem>,
+        val history: List<PlayerQueueItem>,
+        val shuffle: Boolean,
+        val repeatMode: Int
+    )
+    private var audioUiSession: AudioUiSession? = null
 
     inner class LocalBinder : Binder() {
         val player: ExoPlayer
@@ -112,6 +121,11 @@ class MobsterPlaybackService : MediaSessionService() {
             get() = activePlaybackKey.orEmpty()
         val isAudioOnlyPlayback: Boolean
             get() = activeAudioOnly
+        internal fun audioSession(): AudioUiSession? =
+            audioUiSession?.takeIf { activeAudioOnly && it.playbackKey == activePlaybackKey }
+        internal fun rememberAudioSession(session: AudioUiSession) {
+            if (activeAudioOnly && session.playbackKey == activePlaybackKey) audioUiSession = session
+        }
 
         // Only expose the validated catalogue identity, not signed URLs or headers.
         internal fun currentCatalogContext(): CatalogContentContext? {
@@ -135,6 +149,7 @@ class MobsterPlaybackService : MediaSessionService() {
         ) {
             val wasAudioOnly = activeAudioOnly
             activeAudioOnly = false
+            audioUiSession = null
             restoreJob?.cancel()
             restoreJob = null
             val requestedMediaUri = mediaItem?.localConfiguration?.uri
@@ -223,6 +238,7 @@ class MobsterPlaybackService : MediaSessionService() {
             restoreJob = null
             persistPlaybackPosition()
             val resolved = JSONObject(payload)
+            audioUiSession = null
             // Use a separately resolved audio rendition instead of merging and
             // downloading a video track which the user never watches.
             val audioUrl = resolved.optString("audio_url")
@@ -233,7 +249,11 @@ class MobsterPlaybackService : MediaSessionService() {
                     while (keys.hasNext()) { val key = keys.next(); put(key, headers.optString(key)) }
                 }
                 val audioItem = MediaItem.Builder().setMediaId(playbackKey).setUri(audioUrl)
-                    .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setTitle(resolved.optString("title")).build()).build()
+                    .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder()
+                        .setTitle(resolved.optString("title"))
+                        .setArtist(resolved.optString("artist"))
+                        .setArtworkUri(resolved.optString("thumbnail").takeIf { it.startsWith("https://") || it.startsWith("http://") }?.let(android.net.Uri::parse))
+                        .build()).build()
                 MediaPlaybackCache.mediaSourceFactory(this@MobsterPlaybackService, map).createMediaSource(audioItem)
             } else createResolvedMediaSource(resolved)
             preloadedHomeSources.values.forEach { preloadManager.remove(it.source) }
@@ -257,6 +277,8 @@ class MobsterPlaybackService : MediaSessionService() {
                 .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
                 .build()
             player.setMediaSource(source)
+            val saved = preferences.getLong(positionKey(playbackKey), 0L)
+            if (saved > 0L) player.seekTo(saved)
             player.prepare()
             player.playWhenReady = true
         }
@@ -292,14 +314,14 @@ class MobsterPlaybackService : MediaSessionService() {
             playbackKey: String,
             audioOnly: Boolean = false
         ) {
-            activeAudioOnly = audioOnly
+            val wasAudioOnly = activeAudioOnly
             require(uri.scheme.equals("content", true) || uri.scheme.equals("file", true)) {
                 "Local media URI must use content:// or file://"
             }
             restoreJob?.cancel()
             restoreJob = null
             val currentUri = player.currentMediaItem?.localConfiguration?.uri
-            if (activePlaybackKey == playbackKey && currentUri == uri &&
+            if (wasAudioOnly == audioOnly && activePlaybackKey == playbackKey && currentUri == uri &&
                 player.playerError == null && player.playbackState != Player.STATE_IDLE &&
                 player.playbackState != Player.STATE_ENDED
             ) {
@@ -309,6 +331,8 @@ class MobsterPlaybackService : MediaSessionService() {
             }
 
             persistPlaybackPosition()
+            activeAudioOnly = audioOnly
+            audioUiSession = null
             preloadedHomeSources.values.forEach { preloadManager.remove(it.source) }
             preloadedHomeSources.clear()
             homePreloadPolicy.currentIndex = C.INDEX_UNSET
@@ -339,6 +363,8 @@ class MobsterPlaybackService : MediaSessionService() {
                 )
                 .build()
             player.setMediaItem(item)
+            val saved = preferences.getLong(positionKey(playbackKey), 0L)
+            if (saved > 0L) player.seekTo(saved)
             player.prepare()
             player.playWhenReady = true
         }
@@ -355,6 +381,7 @@ class MobsterPlaybackService : MediaSessionService() {
             homePreloadPolicy.currentIndex = C.INDEX_UNSET
             preloadManager.invalidate()
             activePlaybackKey = null
+            audioUiSession = null
             preferences.edit().remove(KEY_ACTIVE_PLAYBACK_KEY)
                 .remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR).remove(KEY_PLAY_WHEN_READY).apply()
             stopSelf()
@@ -483,7 +510,8 @@ class MobsterPlaybackService : MediaSessionService() {
                 }
                 if (playbackState == Player.STATE_ENDED) {
                     activePlaybackKey?.let { preferences.edit().remove(positionKey(it)).apply() }
-                    activePlaybackKey = null
+                    // Retain the in-memory key until dismissal or next item.
+                    // The audio UI must observe ENDED and advance/repeat.
                     preferences.edit().remove(KEY_ACTIVE_PLAYBACK_KEY)
                         .remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR).remove(KEY_PLAY_WHEN_READY).apply()
                 } else {

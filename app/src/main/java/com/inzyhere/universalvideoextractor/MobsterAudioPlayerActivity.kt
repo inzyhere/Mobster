@@ -63,11 +63,15 @@ class MobsterAudioPlayerActivity : ComponentActivity() {
     private fun AudioScreen(service: MobsterPlaybackService.LocalBinder, initial: PlayerQueueItem,
                             initialQueue: List<PlayerQueueItem>, local: Uri?, attach: Boolean) {
         val player = service.player
-        var track by remember { mutableStateOf(initial) }
-        var queue by remember { mutableStateOf(if (local != null) emptyList() else initialQueue.filter { it.url != initial.url }.distinctBy { it.url }) }
-        var history by remember { mutableStateOf(emptyList<PlayerQueueItem>()) }
-        var shuffle by remember { mutableStateOf(false) }
-        var repeatMode by remember { mutableIntStateOf(0) }
+        val restored = remember(service, attach) { if (attach) service.audioSession() else null }
+        var track by remember { mutableStateOf(restored?.track ?: initial) }
+        var queue by remember { mutableStateOf(restored?.queue ?: if (local != null) emptyList() else initialQueue.filter { it.url != initial.url }.distinctBy { it.url }) }
+        var history by remember { mutableStateOf(restored?.history.orEmpty()) }
+        var shuffle by remember { mutableStateOf(restored?.shuffle ?: false) }
+        var repeatMode by remember { mutableIntStateOf(restored?.repeatMode ?: 0) }
+        val firstTrack = remember { track }
+        var attaching by remember { mutableStateOf(attach) }
+        fun expectedKey(): String = if (local != null) "local-media:" + local.toString().hashCode() else track.url
         var attempt by remember { mutableIntStateOf(0) }
         var ready by remember { mutableStateOf(false) }
         var error by remember { mutableStateOf("") }
@@ -90,8 +94,9 @@ class MobsterAudioPlayerActivity : ComponentActivity() {
             playing = false
             buffering = true
             try {
-                if (attach && track == initial && attempt == 0) {
-                    check(service.isAudioOnlyPlayback && service.currentPlaybackKey == initial.url) { "The active track changed." }
+                if (attaching && track == firstTrack && attempt == 0) {
+                    check(service.isAudioOnlyPlayback && service.currentPlaybackKey == expectedKey()) { "The active track changed." }
+                    attaching = false
                 } else if (local != null) {
                     service.playLocalMedia(local, track.title, "local-media:" + local.toString().hashCode(), true)
                 } else {
@@ -104,16 +109,23 @@ class MobsterAudioPlayerActivity : ComponentActivity() {
                         return@LaunchedEffect
                     }
                     result.put("title", track.title)
+                    result.put("artist", track.artist.ifBlank { track.uploader })
+                    result.put("thumbnail", track.thumbnail)
                     service.playAudioResolved(result.toString(), track.url)
                 }
                 ready = true
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { error = "Could not start audio playback." }
         }
+        LaunchedEffect(service, ready, track, queue, history, shuffle, repeatMode) {
+            if (ready) service.rememberAudioSession(MobsterPlaybackService.AudioUiSession(
+                expectedKey(), track, queue, history, shuffle, repeatMode
+            ))
+        }
         LaunchedEffect(player, ready, track, repeatMode, shuffle, queue) {
             if (!ready) return@LaunchedEffect
             while (true) {
-                val expected = if (local != null) "local-media:" + local.toString().hashCode() else track.url
+                val expected = expectedKey()
                 if (service.currentPlaybackKey != expected || !service.isAudioOnlyPlayback) {
                     error = "Playback switched to another item."
                     ready = false
@@ -149,7 +161,8 @@ class MobsterAudioPlayerActivity : ComponentActivity() {
                 TextButton(onClick = { finish() }) { Text("Back") }
                 Text(track.title, style = MaterialTheme.typography.titleLarge)
                 Text(error, color = MaterialTheme.colorScheme.error)
-                if (!attach || local != null) Button(onClick = { attempt++ }) { Text("Retry") }
+                if (local != null || track.url.startsWith("https://") || track.url.startsWith("http://"))
+                    Button(onClick = { attaching = false; attempt++ }) { Text("Retry") }
                 if (MobsterPlaybackRouter.route(track.url) is MobsterPlaybackRouter.Route.OfficialPlayer)
                     OutlinedButton(onClick = {
                         startActivity(Intent(this@MobsterAudioPlayerActivity, VideoPlayerActivity::class.java)

@@ -50,12 +50,16 @@ class LocalVideoPlayerActivity : ComponentActivity() {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             val binder = service as? MobsterPlaybackService.LocalBinder ?: return
             val uri = activeMediaUri ?: return
+            val key = "local-media:${uri.toString().hashCode()}"
+            if (!intent.getBooleanExtra(EXTRA_ATTACH_ACTIVE, false) || binder.currentPlaybackKey != key ||
+                binder.player.playerError != null || binder.player.playbackState == Player.STATE_IDLE) {
             binder.playLocalMedia(
                 uri = uri,
                 title = activeMediaTitle,
                 playbackKey = "local-media:${uri.toString().hashCode()}",
                 audioOnly = contentResolver.getType(uri)?.startsWith("audio/", true) == true
             )
+            }
             playbackBinder.value = binder
         }
 
@@ -134,6 +138,7 @@ class LocalVideoPlayerActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_MEDIA_URI = "com.inzyhere.mobster.LOCAL_MEDIA_URI"
+        const val EXTRA_ATTACH_ACTIVE = "mobster.local.ATTACH_ACTIVE"
         const val EXTRA_MEDIA_TITLE = "com.inzyhere.mobster.LOCAL_MEDIA_TITLE"
     }
 }

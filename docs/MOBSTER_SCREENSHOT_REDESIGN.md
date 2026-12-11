@@ -38,3 +38,6 @@ Native service mini player: real PlayerView, compact/expanded preview size anima
 
 ## Seventh implementation checkpoint
 - Search uses edge-to-edge video results, Home-style title/creator rows and rounded search input; Shorts uses a lower contrast scrim and tighter overlay; music gets artwork-derived ambient light, corrected dark-mode transport icon contrast and reduced redundant labels; native Me groups existing library and community destinations into compact rows. No backend behavior was changed. Visual and compilation checks remain pending.
+
+## Eighth checkpoint
+- Audio end-of-track identity is retained in memory so queue advance and repeat can observe completion. Music artwork, artist and saved seek position are preserved; reopening the mini audio player restores the current UI queue/history/shuffle/repeat while the service survives. Local audio/video mini-player reopen routes retain the local URI. Queue advancement while the audio activity is absent still needs a service-owned queue controller; process-death queue persistence and device verification remain pending.
