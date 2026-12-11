@@ -233,7 +233,7 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
                 } else if (passwordLogin) {
                     val creating = passwordSignup && legacyUid == null
                     val validUsername = username.trim().lowercase(java.util.Locale.ROOT).let {
-                        it.matches(Regex("[a-z0-9_]{3,30}")) && !it.startsWith("m_")
+                        it.matches(Regex("[a-z0-9_]{3,32}")) && !it.startsWith("m_")
                     }
                     val passwordBytes = password.toByteArray(Charsets.UTF_8).size
                     OutlinedTextField(username, { username = it }, label = { Text("Username") },
@@ -241,7 +241,7 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
                     SecretField("Password", password) { password = it }
                     if (creating) {
                         SecretField("Confirm password", confirmPassword) { confirmPassword = it }
-                        Text("Username: 3–30 letters, digits or underscores. Password: at least 12 bytes.",
+                        Text("Username: 3–32 letters, digits or underscores. Password: at least 12 bytes.",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (confirmPassword.isNotEmpty() && confirmPassword != password)
                             Text("Passwords do not match.", color = MaterialTheme.colorScheme.error,

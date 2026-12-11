@@ -50,3 +50,6 @@ Native service mini player: real PlayerView, compact/expanded preview size anima
 
 ## Eleventh checkpoint
 - Added password account creation using the existing native account endpoint, password confirmation and client-side validation. Existing Firebase users are not offered a second-account signup within the migration flow. Production schema remains at version 19 with four historical missing checksums; live authentication remains blocked until the authorized production migration can be completed through an approved administration path. Build-time account origin remains explicit; no backend or credential changes were made.
+
+## Twelfth checkpoint
+- Web tab now offers explicit browser navigation to DuckDuckGo when its native index is unavailable or empty, with retry for configured endpoints. No external listings are copied or falsely attributed. Web-index suggestions are scoped to Web and no longer call the experimental third-party index per keystroke. Corrected Android signup username length to match server validation. Actual Mobster global indexing infrastructure and production schema activation remain blocked; no APK build or runtime verification performed.

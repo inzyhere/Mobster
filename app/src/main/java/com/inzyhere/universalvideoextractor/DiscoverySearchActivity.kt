@@ -68,6 +68,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -574,6 +576,16 @@ private fun DiscoverySearchScreen(
     }
 
 
+    fun openExternalWebSearch() {
+        val term = query.trim()
+        if (term.isBlank()) return
+        // Explicit user action only. Do not scrape or relabel the provider's
+        // results as native Mobster listings, or send a query on each keystroke.
+        context.startActivity(Intent(context, BrowserActivity::class.java).apply {
+            putExtra(BrowserActivity.EXTRA_START_URL, "https://duckduckgo.com/?q=" + Uri.encode(term))
+        })
+    }
+
     fun runSearch(term: String, tab: String = selectedTab, append: Boolean = false, attempt: Int = 0) {
         val clean = term.trim()
         if (clean.isBlank() || (append && loading)) return
@@ -596,7 +608,7 @@ private fun DiscoverySearchScreen(
             if (!webSearchConfigured()) {
                 loading = false
                 directoryHasMore = false
-                directoryError = "Web search is not connected in this build."
+                directoryError = "Mobster's web index isn't connected."
                 status = ""
                 return
             }
@@ -617,7 +629,8 @@ private fun DiscoverySearchScreen(
                     throw cancelled
                 } catch (error: Exception) {
                     if (requestId == searchGeneration && query.trim() == clean && selectedTab == "Web") {
-                        directoryError = "Could not reach web search. Try again later."
+                        directoryError = if (directoryResults.isNotEmpty()) "Couldn't load more results."
+                            else "Couldn't reach Mobster's web index."
                         status = "Web search unavailable"
                     }
                 } finally {
@@ -933,10 +946,13 @@ private fun DiscoverySearchScreen(
             else -> results.map { it.title }
         })
         suggestions = (local + cached).distinctBy { it.lowercase(java.util.Locale.ROOT) }.take(7)
-        if (prefix.length < 3 || !webSearchConfigured()) return@LaunchedEffect
+        // Only Web suggestions use the web index. Never send video/music
+        // prefixes to an unrelated external web provider.
+        if (prefix.length < 3 || selectedTab != "Web" ||
+            BuildConfig.MOBSTER_SEARCH_API_BASE_URL.isBlank()) return@LaunchedEffect
         delay(450)
         val titles = try {
-            matching(searchWebDirectory(prefix, 0).results.map { it.title })
+            matching(searchMobsterDirectory(prefix, 0).results.map { it.title })
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (_: Exception) { emptyList() }
         if (!hasSearched && query.trim() == prefix)
@@ -1146,10 +1162,13 @@ private fun DiscoverySearchScreen(
                         Surface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(MobsterCorners.card),
                             color = MaterialTheme.colorScheme.surfaceVariant) {
                             Column(Modifier.padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
-                                Text("Web search unavailable", style = MaterialTheme.typography.titleSmall)
-                                Text(directoryError, style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                if (webSearchConfigured()) TextButton(onClick = { runSearch(query, "Web") }) { Text("Retry") }
+                                Text(directoryError, style = MaterialTheme.typography.bodyMedium)
+                                Button(onClick = ::openExternalWebSearch, modifier = Modifier.fillMaxWidth()) {
+                                    Text("Search with DuckDuckGo")
+                                }
+                                if (webSearchConfigured()) TextButton(onClick = {
+                                    runSearch(query, "Web", append = directoryResults.isNotEmpty() && directoryHasMore)
+                                }) { Text("Retry Mobster search") }
                             }
                         }
                     }
@@ -1213,8 +1232,14 @@ private fun DiscoverySearchScreen(
                         }
                     }
                     if (directoryResults.isEmpty() && directoryError.isBlank() && !loading) item {
-                        Text("No indexed pages found for this search.", Modifier.padding(MobsterSpacing.md),
-                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Column(Modifier.fillMaxWidth().padding(MobsterSpacing.md),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("No indexed pages found.", style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            OutlinedButton(onClick = ::openExternalWebSearch, modifier = Modifier.fillMaxWidth()) {
+                                Text("Search with DuckDuckGo")
+                            }
+                        }
                     }
                 }
             } else if (selectedTab == "Shorts") {

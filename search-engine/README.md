@@ -24,7 +24,7 @@ The source includes a local crawler, WARC archive, Tantivy index and loopback AP
 
 ## Android Web search provider (MVP)
 
-The Android Web tab queries the Mwmbl public search API when no Mobster HTTPS search endpoint is configured. When a Mobster HTTPS endpoint is configured, its local-index results are merged with Mwmbl results and deduplicated by URL. Each result card identifies whether it came from the Mobster index or the Mwmbl index. Mwmbl is an external, independently operated web index; its results are not Mobster-crawled or Mobster-indexed pages.
+The Android Web tab uses the configured Mobster HTTPS search endpoint for native indexed listings. Mwmbl is disabled by default and excluded from release builds. Explicitly enabling `MOBSTER_ALLOW_EXPERIMENTAL_MWMBL=true` in a debug build permits first-page Mwmbl results, separately attributed and deduplicated by URL. Web suggestions use only the configured Mobster endpoint. When the index is absent, unavailable, or returns no pages, the user can explicitly open a DuckDuckGo results page in Mobster Browser. This is external browser navigation, not an API integration, crawler, or native Mobster listing. No external browser search query is sent without the user's action.
 
 - API: `GET https://api.mwmbl.org/api/v2/search/?q={query}`
 - Anonymous access requires no key; the current published anonymous allowance is 1,000 requests/month at 1 request/second per IP. Limits and availability are controlled by Mwmbl.
