@@ -39,6 +39,8 @@ class DatabaseRateLimitMiddleware:
             return ("comment-write", 30, 60)
         if path == "/community/likes":
             return ("community-like", 60, 60)
+        if path == "/community/accounts/search":
+            return ("account-search", 30, 60)
         if path in {"/me/follow", "/me/block"}:
             return ("relationship-write", 30, 60)
         if path == "/me/notifications":

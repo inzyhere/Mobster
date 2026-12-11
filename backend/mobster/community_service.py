@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime
 
 
-def list_text_posts(connection, account_id, *, own=False, limit=20, cursor=None):
+def list_text_posts(connection, account_id, *, own=False, limit=20, cursor=None, creator_id=None):
     account_id = str(uuid.UUID(str(account_id)))
     if type(limit) is not int or not 1 <= limit <= 50:
         raise ValueError("limit must be between 1 and 50")
@@ -35,6 +35,12 @@ def list_text_posts(connection, account_id, *, own=False, limit=20, cursor=None)
                 WHERE (b.blocker_account_id = %s AND b.blocked_account_id = sp.creator_account_id)
                    OR (b.blocked_account_id = %s AND b.blocker_account_id = sp.creator_account_id))"""
         params = [account_id, account_id]
+    if creator_id is not None:
+        if own:
+            raise ValueError("creator filter requires public visibility")
+        creator_id = str(uuid.UUID(str(creator_id)))
+        where += " AND sp.creator_account_id = %s"
+        params.append(creator_id)
     if cursor is not None:
         try:
             stamp_text, post_id = cursor.split("|", 1)

@@ -18,7 +18,10 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
     var list by remember(owner, target) { mutableStateOf<String?>(null) }
     list?.let { kind ->
         BackHandler { list = null }
-        key(kind) { MobsterNativeRelationshipsScreen(owner, target, kind, onBack = { list = null }) }
+        key(kind) {
+            if (kind == "posts") MobsterNativeCommunityScreen(owner, onBack = { list = null }, creatorId = target)
+            else MobsterNativeRelationshipsScreen(owner, target, kind, onBack = { list = null })
+        }
         return
     }
     val scope = rememberCoroutineScope()
@@ -59,6 +62,7 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
             Text(value.optString("displayName"), style = MaterialTheme.typography.headlineSmall)
             value.optString("username").takeIf { it.isNotBlank() }?.let { Text("@" + it) }
             Text(value.optString("bio"))
+            OutlinedButton(enabled = !busy, onClick = { list = "posts" }) { Text("Published posts") }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(enabled = !busy, onClick = { list = "followers" }) { Text("Followers") }
                 OutlinedButton(enabled = !busy, onClick = { list = "following" }) { Text("Following") }

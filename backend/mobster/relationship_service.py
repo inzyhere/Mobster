@@ -1,6 +1,7 @@
 """Native account follows, reusing the platform's existing social graph."""
 from __future__ import annotations
 import uuid
+import re
 from .notification_service import emit_new_follower
 
 
@@ -146,3 +147,34 @@ def list_relationships(connection, account_id, target_id, kind, *, limit=30, cur
         items.append({"accountId": str(row[0]), "username": username,
                       "displayName": row[2] or username or "Mobster member"})
     return {"items": items, "nextCursor": items[-1]["accountId"] if len(rows) > limit else None}
+
+
+def search_accounts(connection, account_id, payload):
+    """Bounded claimed-username prefix search, never private contact discovery."""
+    owner = _id(account_id)
+    if not isinstance(payload, dict) or set(payload) != {"query"}:
+        raise ValueError("query required")
+    query = payload["query"]
+    if not isinstance(query, str):
+        raise ValueError("invalid username query")
+    query = query.strip().removeprefix("@").lower()
+    if not re.fullmatch(r"[a-z0-9_]{3,32}", query) or query.startswith("m_"):
+        raise ValueError("enter at least three username characters")
+    # A C-collation prefix range treats underscores literally and can use
+    # the matching ordered index without wildcard interpolation.
+    upper = query[:-1] + chr(ord(query[-1]) + 1)
+    with connection.cursor() as cur:
+        cur.execute("""SELECT a.account_id, a.username, a.display_name
+                       FROM fluxhub_account a
+                       WHERE a.username COLLATE "C" >= %s
+                         AND a.username COLLATE "C" < %s
+                         AND left(a.username, 2) <> 'm_'
+                         AND a.account_status = 'active'
+                         AND NOT EXISTS (SELECT 1 FROM account_block b
+                             WHERE (b.blocker_account_id = %s AND b.blocked_account_id = a.account_id)
+                                OR (b.blocked_account_id = %s AND b.blocker_account_id = a.account_id))
+                       ORDER BY a.username COLLATE "C" LIMIT 30""",
+                    (query, upper, owner, owner))
+        rows = cur.fetchall()
+    return {"items": [{"accountId": str(r[0]), "username": r[1],
+                       "displayName": r[2] or r[1]} for r in rows]}

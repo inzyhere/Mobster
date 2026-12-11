@@ -17,7 +17,7 @@ import org.json.JSONObject
 import java.util.UUID
 
 @Composable
-internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit) {
+internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, creatorId: String? = null) {
     var profileTarget by remember(owner) { mutableStateOf<String?>(null) }
     profileTarget?.let { target ->
         BackHandler { profileTarget = null }
@@ -33,7 +33,7 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var imagePost by remember(owner) { mutableStateOf<String?>(null) }
-    var own by remember(owner) { mutableStateOf(false) }
+    var own by remember(owner, creatorId) { mutableStateOf(false) }
     var posts by remember(owner, own) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var cursor by remember(owner, own) { mutableStateOf<String?>(null) }
     var loading by remember(owner, own) { mutableStateOf(true) }
@@ -49,7 +49,9 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit) {
     var message by remember(owner) { mutableStateOf("") }
 
     suspend fun load(mine: Boolean, next: String? = null): Pair<List<JSONObject>, String?> {
-        val path = (if (mine) "/me/posts" else "/community/posts") + "?limit=20" +
+        val route = if (creatorId != null) "/community/profiles/" + Uri.encode(creatorId) + "/posts"
+            else if (mine) "/me/posts" else "/community/posts"
+        val path = route + "?limit=20" +
             (next?.let { "&cursor=" + Uri.encode(it) } ?: "")
         val result = MobsterSession.authenticated("GET", path, expectedId = owner)
         val items = result.getJSONArray("items")
@@ -149,7 +151,8 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(MobsterSpacing.md),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = onBack, enabled = !posting) { Text("Back") }
-        Text("Community", style = MaterialTheme.typography.headlineSmall)
+        Text(if (creatorId == null) "Community" else "Published posts", style = MaterialTheme.typography.headlineSmall)
+        if (creatorId == null) {
         OutlinedTextField(draft, { draft = it.take(10000) }, modifier = Modifier.fillMaxWidth(),
             label = { Text(if (attachment == null) "Write a public post" else "Add a caption (optional)") },
             minLines = 2, maxLines = 4, enabled = !posting)
@@ -167,13 +170,16 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit) {
         }
         if (showAttachments) MobsterNativeAssetPicker(owner, onDismiss = { showAttachments = false },
             onSelect = { attachment = it; showAttachments = false })
+        }
         imagePost?.let { id ->
             MobsterCommunityImageDialog(owner, id, onDismiss = { imagePost = null })
         }
         if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (creatorId == null) {
             FilterChip(selected = !own, onClick = { own = false }, label = { Text("Community") }, enabled = !loading && followingBusy == null && likeBusy == null)
             FilterChip(selected = own, onClick = { own = true }, label = { Text("My posts") }, enabled = !loading && followingBusy == null && likeBusy == null)
+            }
             TextButton(onClick = { revision++ }, enabled = !loading && followingBusy == null && likeBusy == null) { Text("Refresh") }
         }
         if (loading || posting || followingBusy != null || likeBusy != null) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -183,10 +189,12 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit) {
             items(posts, key = { it.getString("postId") }) { post ->
                 MobsterGlassSurface(modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        TextButton(enabled = !loading && !posting && followingBusy == null && likeBusy == null,
-                            onClick = { profileTarget = post.getString("authorId") }) {
-                            Text(post.optString("displayName"), style = MaterialTheme.typography.titleSmall)
-                        }
+                        if (creatorId == null) {
+                            TextButton(enabled = !loading && !posting && followingBusy == null && likeBusy == null,
+                                onClick = { profileTarget = post.getString("authorId") }) {
+                                Text(post.optString("displayName"), style = MaterialTheme.typography.titleSmall)
+                            }
+                        } else Text(post.optString("displayName"), style = MaterialTheme.typography.titleSmall)
                         post.optString("username").takeIf { it.isNotBlank() }?.let {
                             Text("@" + it, style = MaterialTheme.typography.bodySmall)
                         }

@@ -46,6 +46,7 @@ internal fun MobsterNativeMeScreen(
                 "community" -> MobsterNativeCommunityScreen(accountId, onBack = { collection = null })
                 "notifications" -> MobsterNativeNotificationScreen(accountId, onBack = { collection = null })
                 "uploads" -> MobsterNativeUploadsScreen(accountId, onBack = { collection = null })
+                "account-search" -> MobsterNativeAccountSearch(accountId, onBack = { collection = null })
                 "followers", "following", "blocked" -> MobsterNativeRelationshipsScreen(
                     accountId, accountId, kind, onBack = { collection = null })
                 else -> MobsterNativeLibraryScreen(accountId, kind, onBack = { collection = null })
@@ -125,6 +126,9 @@ internal fun MobsterNativeMeScreen(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { collection = "followers" }, modifier = Modifier.weight(1f)) { Text("Followers") }
             OutlinedButton(onClick = { collection = "following" }, modifier = Modifier.weight(1f)) { Text("Following") }
+        }
+        OutlinedButton(onClick = { collection = "account-search" }, modifier = Modifier.fillMaxWidth()) {
+            Text("Find people")
         }
         OutlinedButton(onClick = { collection = "blocked" }, modifier = Modifier.fillMaxWidth()) {
             Text("Blocked accounts")
