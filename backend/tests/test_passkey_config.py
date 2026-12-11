@@ -1,0 +1,57 @@
+import base64
+import unittest
+
+from mobster.passkey_config import (
+    android_fingerprints, android_origin, assetlinks_payload, configured_passkey_service,
+)
+
+
+class PasskeyConfigTests(unittest.TestCase):
+    def setUp(self):
+        self.fingerprint = ":".join(f"{value:02X}" for value in range(32))
+        self.env = {
+            "MOBSTER_WEBAUTHN_RP_ID": "accounts.example.org",
+            "MOBSTER_WEBAUTHN_RP_NAME": "Mobster",
+            "MOBSTER_ANDROID_CERT_SHA256": self.fingerprint,
+        }
+
+    def test_cert_and_assetlinks_use_same_android_origin(self):
+        service = configured_passkey_service(self.env)
+        fingerprint = assetlinks_payload(self.env)[0]["target"]["sha256_cert_fingerprints"][0]
+        expected = "android:apk-key-hash:" + base64.urlsafe_b64encode(bytes(range(32))).decode().rstrip("=")
+        self.assertEqual(service.expected_origins, (expected,))
+        self.assertEqual(android_origin(fingerprint), expected)
+
+    def test_normalizes_and_deduplicates_fingerprints(self):
+        self.assertEqual(android_fingerprints(self.fingerprint.lower() + ", " + self.fingerprint), (self.fingerprint,))
+
+    def test_invalid_certificate_fails_closed(self):
+        self.env["MOBSTER_ANDROID_CERT_SHA256"] += ",invalid"
+        with self.assertRaises(ValueError):
+            configured_passkey_service(self.env)
+        with self.assertRaises(ValueError):
+            assetlinks_payload(self.env)
+
+    def test_explicit_web_origin_can_be_combined_with_android(self):
+        self.env["MOBSTER_WEBAUTHN_ORIGINS"] = '["https://accounts.example.org"]'
+        self.assertEqual(set(configured_passkey_service(self.env).expected_origins),
+                         {"https://accounts.example.org", android_origin(self.fingerprint)})
+
+    def test_no_configuration_disables_passkeys(self):
+        self.assertIsNone(configured_passkey_service({}))
+        self.assertIsNone(assetlinks_payload({}))
+
+    def test_incomplete_rp_configuration_is_rejected(self):
+        self.env.pop("MOBSTER_WEBAUTHN_RP_ID")
+        with self.assertRaises(ValueError):
+            configured_passkey_service(self.env)
+
+    def test_web_only_configuration_remains_supported(self):
+        self.env.pop("MOBSTER_ANDROID_CERT_SHA256")
+        self.env["MOBSTER_WEBAUTHN_ORIGINS"] = '["https://accounts.example.org"]'
+        self.assertEqual(configured_passkey_service(self.env).expected_origins, ("https://accounts.example.org",))
+
+    def test_untrusted_web_origin_is_rejected(self):
+        self.env["MOBSTER_WEBAUTHN_ORIGINS"] = '["https://other.example.net"]'
+        with self.assertRaises(ValueError):
+            configured_passkey_service(self.env)

@@ -221,7 +221,11 @@ data class MobsterPulseMoment(
 object MobsterApi {
     // Firebase Functions default region. The function must be deployed before requests can succeed.
     private const val BASE_URL = "https://us-central1-mobster-cac5b.cloudfunctions.net/mobsterApiV1"
-    private const val BACKEND_BASE_URL = "https://mobster-platform-api.onrender.com"
+    // Keep the legacy endpoint only for existing builds; a configured shared
+    // origin is used by both native and legacy platform requests.
+    private val BACKEND_BASE_URL = BuildConfig.MOBSTER_ACCOUNT_API_URL.ifBlank {
+        "https://mobster-platform-api.onrender.com"
+    }
 
     private suspend fun request(
         method: String,
@@ -232,9 +236,15 @@ object MobsterApi {
         expectedUid: String? = null,
         baseUrl: String = BASE_URL
     ): JSONObject = withContext(Dispatchers.IO) {
-        if (baseUrl == BACKEND_BASE_URL && MobsterSession.accountId.value != null) {
+        val nativeOwner = MobsterSession.accountId.value
+        if (nativeOwner != null) {
+            if (baseUrl != BACKEND_BASE_URL) {
+                throw IllegalStateException("This feature is not yet available with Mobster accounts.")
+            }
+            // Never send a native session to the legacy Firebase API or act as
+            // a different owner when a pending legacy request outlives sign-in.
             return@withContext MobsterSession.authenticated(method, path.removePrefix("/v1"), body,
-                expectedUid ?: MobsterSession.accountId.value)
+                expectedUid ?: nativeOwner)
         }
         val user = FirebaseAuth.getInstance().currentUser
             ?: throw IllegalStateException("Sign in to your Mobster account first.")
@@ -243,11 +253,13 @@ object MobsterApi {
         }
         val token = user.getIdToken(forceRefreshToken).await().token
             ?: throw IllegalStateException("Could not obtain a Mobster access token.")
-        if (expectedUid != null && FirebaseAuth.getInstance().currentUser?.uid != expectedUid) {
+        if (MobsterSession.accountId.value != null ||
+            (expectedUid != null && FirebaseAuth.getInstance().currentUser?.uid != expectedUid)) {
             throw IllegalStateException("The signed-in account changed. Retry this action from the active account.")
         }
         val connection = (URL(baseUrl + path).openConnection() as HttpURLConnection).apply {
             requestMethod = method
+            instanceFollowRedirects = false
             connectTimeout = 10_000
             readTimeout = readTimeoutMs
             setRequestProperty("Authorization", "Bearer $token")
@@ -363,9 +375,16 @@ object MobsterApi {
     suspend fun claimUsername(username: String, expectedUid: String? = null): JSONObject =
         request("POST", "/v1/me/username", JSONObject().put("username", username), expectedUid = expectedUid, baseUrl = BACKEND_BASE_URL)
 
-    suspend fun myProfile(expectedUid: String? = null): JSONObject =
-        runCatching { request("GET", "/v1/me/profile", expectedUid = expectedUid, baseUrl = BACKEND_BASE_URL) }
+    suspend fun myProfile(expectedUid: String? = null): JSONObject {
+        val nativeOwner = MobsterSession.accountId.value
+        if (nativeOwner != null) {
+            // A native error must not fall back to another identity, even if
+            // the failed request cleared the local native session.
+            return MobsterSession.authenticated("GET", "/me/profile", expectedId = expectedUid ?: nativeOwner)
+        }
+        return runCatching { request("GET", "/v1/me/profile", expectedUid = expectedUid, baseUrl = BACKEND_BASE_URL) }
             .getOrElse { request("GET", "/v1/me/profile", expectedUid = expectedUid) }
+    }
 
     /** Confirms a post that may have been committed even if its publish response was lost. */
     suspend fun myPost(postId: String, expectedUid: String? = null): MobsterPost {

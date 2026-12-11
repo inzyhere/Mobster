@@ -4,14 +4,13 @@ from __future__ import annotations
 import json
 import logging
 import os
-import re
 
 import psycopg
 
 from mobster.auth_service import PasswordAuthService
 from mobster.firebase_identity import FirebaseIdentityVerifier, resolve_mobster_account_id
 from mobster.http_api import create_feed_app
-from mobster.passkey_service import PasskeyAuthService
+from mobster.passkey_config import assetlinks_payload, configured_passkey_service
 from mobster.migrations import apply_migrations
 from mobster.optional_storage import optional_upload_storage
 from mobster.media_delivery import NeonMediaDeliveryAdapter
@@ -97,29 +96,8 @@ def verify_migration(connection, token):
         raise PermissionError("verify your existing account again") from exc
 
 
-def _optional_passkey_service():
-    rp_id = os.environ.get("MOBSTER_WEBAUTHN_RP_ID", "").strip()
-    rp_name = os.environ.get("MOBSTER_WEBAUTHN_RP_NAME", "").strip()
-    origins_raw = os.environ.get("MOBSTER_WEBAUTHN_ORIGINS", "").strip()
-    configured = (rp_id, rp_name, origins_raw)
-    if not any(configured):
-        return None
-    if not all(configured):
-        raise RuntimeError(
-            "Configure MOBSTER_WEBAUTHN_RP_ID, MOBSTER_WEBAUTHN_RP_NAME "
-            "and MOBSTER_WEBAUTHN_ORIGINS together"
-        )
-    try:
-        origins = json.loads(origins_raw)
-    except json.JSONDecodeError as exc:
-        raise RuntimeError("MOBSTER_WEBAUTHN_ORIGINS must be a JSON array") from exc
-    if not isinstance(origins, list) or not origins:
-        raise RuntimeError("MOBSTER_WEBAUTHN_ORIGINS must be a non-empty JSON array")
-    return PasskeyAuthService(rp_id=rp_id, rp_name=rp_name, expected_origins=origins)
-
-
 try:
-    passkey_auth = _optional_passkey_service()
+    passkey_auth = configured_passkey_service(os.environ)
 except (ValueError, RuntimeError) as exc:
     logging.getLogger(__name__).error("Passkey configuration is invalid: %s", exc)
     passkey_auth = None
@@ -146,14 +124,14 @@ class PrefixAndHealthMiddleware:
         start_response = wrap_start_response(start_response)
         path = environ.get("PATH_INFO", "")
         if path == "/.well-known/assetlinks.json":
-            fingerprints = [item.strip().upper() for item in os.environ.get("MOBSTER_ANDROID_CERT_SHA256", "").split(",")]
-            if not fingerprints or not all(re.fullmatch(r"(?:[0-9A-F]{2}:){31}[0-9A-F]{2}", item) for item in fingerprints):
+            try:
+                payload = assetlinks_payload(os.environ) if passkey_auth is not None else None
+            except ValueError:
+                payload = None
+            if payload is None:
                 start_response("404 Not Found", [("Content-Length", "0")])
                 return [b""]
-            body = json.dumps([{"relation": ["delegate_permission/common.get_login_creds"],
-                                "target": {"namespace": "android_app",
-                                           "package_name": "com.inzyhere.universalvideoextractor",
-                                           "sha256_cert_fingerprints": fingerprints}}]).encode()
+            body = json.dumps(payload).encode()
             start_response("200 OK", [("Content-Type", "application/json"), ("Content-Length", str(len(body)))])
             return [body]
         if path == "/health":

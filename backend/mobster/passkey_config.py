@@ -1,0 +1,56 @@
+"""Explicit deployment trust settings shared by WebAuthn and asset links."""
+import base64
+import json
+import re
+
+from .passkey_service import PasskeyAuthService
+
+_FINGERPRINT = re.compile(r"(?:[0-9A-F]{2}:){31}[0-9A-F]{2}")
+_PACKAGE_NAME = "com.inzyhere.universalvideoextractor"
+
+
+def android_fingerprints(raw):
+    """Return canonical, unique fingerprints; reject partially invalid lists."""
+    if not raw.strip():
+        return ()
+    values = tuple(dict.fromkeys(item.strip().upper() for item in raw.split(",")))
+    if not all(_FINGERPRINT.fullmatch(value) for value in values):
+        raise ValueError("MOBSTER_ANDROID_CERT_SHA256 must contain SHA-256 certificate fingerprints")
+    return values
+
+
+def android_origin(fingerprint):
+    digest = bytes.fromhex(fingerprint.replace(":", ""))
+    return "android:apk-key-hash:" + base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
+
+
+def configured_passkey_service(environ):
+    rp_id = environ.get("MOBSTER_WEBAUTHN_RP_ID", "").strip()
+    rp_name = environ.get("MOBSTER_WEBAUTHN_RP_NAME", "").strip()
+    raw = environ.get("MOBSTER_WEBAUTHN_ORIGINS", "").strip()
+    fingerprints = android_fingerprints(environ.get("MOBSTER_ANDROID_CERT_SHA256", ""))
+    if not any((rp_id, rp_name, raw, fingerprints)):
+        return None
+    if not rp_id or not rp_name:
+        raise ValueError("Configure the WebAuthn RP ID and name together")
+    origins = []
+    if raw:
+        try:
+            origins = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ValueError("MOBSTER_WEBAUTHN_ORIGINS must be a JSON array") from exc
+        if not isinstance(origins, list) or not all(isinstance(item, str) for item in origins):
+            raise ValueError("MOBSTER_WEBAUTHN_ORIGINS must be an array of strings")
+    # The same explicitly configured signing certificates authorize the Android
+    # WebAuthn origins and the public Digital Asset Links association.
+    origins.extend(android_origin(value) for value in fingerprints)
+    return PasskeyAuthService(rp_id=rp_id, rp_name=rp_name, expected_origins=origins)
+
+
+def assetlinks_payload(environ):
+    fingerprints = android_fingerprints(environ.get("MOBSTER_ANDROID_CERT_SHA256", ""))
+    if not fingerprints:
+        return None
+    return [{"relation": ["delegate_permission/common.get_login_creds"],
+             "target": {"namespace": "android_app", "package_name": _PACKAGE_NAME,
+                        "sha256_cert_fingerprints": list(fingerprints)}}]
