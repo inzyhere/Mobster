@@ -396,7 +396,6 @@ private fun PlayerScreen(
 ) {
     val context = LocalContext.current
     var showDownloadOptions by remember(url) { mutableStateOf(false) }
-    var lastYouTubeProgressSecond by remember(url) { mutableStateOf(0L) }
     var fullscreen by remember(url) { mutableStateOf(startFullscreen) }
     var recommendationItems by remember(url) { mutableStateOf(upNext) }
     var recommendationCursor by remember(url) { mutableStateOf<String?>(null) }
@@ -771,14 +770,7 @@ private fun PlayerScreen(
                         onPlaybackStarted = onPlaybackStarted,
                         isFullscreen = fullscreen,
                         initialPositionMs = startPositionMs,
-                        onProgress = { position, duration ->
-                            val second = position / 1000L
-                            if (second >= lastYouTubeProgressSecond + 5L) {
-                                val key = LocalPlaybackProgressStore.key(url, contentContext)
-                                LocalPlaybackProgressStore.save(context, key, position, duration)
-                                lastYouTubeProgressSecond = second
-                            }
-                        },
+                        resumeProgress = true,
                         onToggleFullscreen = { fullscreen = !fullscreen },
                         onDownload = { showDownloadOptions = true },
                         onEnded = { advanceQueue() }
@@ -1101,10 +1093,20 @@ internal fun YouTubeCustomPlayer(
     showFullscreenButton: Boolean = true,
     externalPlaybackControl: Boolean = false,
     onPlayingChanged: (Boolean) -> Unit = {},
-    onUserInteraction: () -> Unit = {}
+    onUserInteraction: () -> Unit = {},
+    resumeProgress: Boolean = false
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val resumeKey = remember(videoId) {
+        LocalPlaybackProgressStore.key("https://www.youtube.com/watch?v=" + videoId, null)
+    }
+    val resumePosition = remember(videoId, initialPositionMs, resumeProgress) {
+        if (initialPositionMs > 0L) initialPositionMs
+        else if (resumeProgress) LocalPlaybackProgressStore.get(context, resumeKey)
+            ?.takeUnless { it.completed }?.positionMs ?: 0L
+        else 0L
+    }
     var webView by remember(videoId) { mutableStateOf<WebView?>(null) }
     DisposableEffect(lifecycleOwner, webView, shouldPlay) {
         val observer = LifecycleEventObserver { _, event ->
@@ -1132,7 +1134,16 @@ internal fun YouTubeCustomPlayer(
     }
     var currentPositionMs by remember(videoId) { mutableStateOf(0L) }
     var totalDurationMs by remember(videoId) { mutableStateOf(0L) }
-    var initialSeekApplied by remember(videoId, initialPositionMs) { mutableStateOf(false) }
+    var initialSeekApplied by remember(videoId, resumePosition, embedAttempt) { mutableStateOf(false) }
+    var playbackObserved by remember(videoId) { mutableStateOf(false) }
+    var lastCheckpointAt by remember(videoId) { mutableStateOf(0L) }
+    fun checkpoint(force: Boolean = false) {
+        if (!resumeProgress || !playbackObserved || totalDurationMs <= 0L) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!force && now - lastCheckpointAt < 3_000L) return
+        LocalPlaybackProgressStore.save(context, resumeKey, currentPositionMs, totalDurationMs, completed = ended)
+        lastCheckpointAt = now
+    }
     var muted by remember(videoId) { mutableStateOf(autoplayMuted) }
     var captionsEnabled by remember(videoId) { mutableStateOf(false) }
     val controlsVisibility = rememberMobsterPlayerControlsVisibility(videoId, playing, isFullscreen)
@@ -1153,11 +1164,22 @@ internal fun YouTubeCustomPlayer(
         controlsVisibility.reveal()
     }
 
-    LaunchedEffect(webView, playerReady, initialPositionMs) {
+    LaunchedEffect(webView, playerReady, resumePosition, embedAttempt) {
         val activeWebView = webView
-        if (activeWebView != null && playerReady && initialPositionMs > 0L && !initialSeekApplied) {
-            activeWebView.evaluateJavascript("mobsterSeek(" + (initialPositionMs / 1000f) + ")", null)
+        if (activeWebView != null && playerReady && !initialSeekApplied) {
+            val target = if (embedAttempt > 0 && playbackObserved) currentPositionMs else resumePosition
+            if (target > 0L) activeWebView.evaluateJavascript("mobsterSeek(" + (target / 1000f) + ")", null)
             initialSeekApplied = true
+        }
+    }
+    DisposableEffect(lifecycleOwner, resumeKey) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) checkpoint(force = true)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            checkpoint(force = true)
+            lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
 
@@ -1178,14 +1200,16 @@ internal fun YouTubeCustomPlayer(
         if (webView != null) {
             lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 while (true) {
-                    webView?.evaluateJavascript("mobsterGetProgress()") { raw ->
+                    val pollingView = webView
+                    pollingView?.evaluateJavascript("mobsterGetProgress()") { raw ->
+                        if (webView !== pollingView) return@evaluateJavascript
                         val payload = runCatching {
                             org.json.JSONTokener(raw).nextValue() as? String
                         }.getOrNull()
                         val values = payload?.let {
                             runCatching { org.json.JSONArray(it) }.getOrNull()
                         }
-                        if (values != null && values.length() >= 2) {
+                        if (values != null && values.length() >= 2 && playerReady && initialSeekApplied) {
                             val position = (values.optDouble(0, 0.0) * 1000.0)
                                 .toLong().coerceAtLeast(0L)
                             val duration = (values.optDouble(1, 0.0) * 1000.0)
@@ -1193,6 +1217,7 @@ internal fun YouTubeCustomPlayer(
                             currentPositionMs = position
                             totalDurationMs = duration
                             onProgress?.invoke(position, duration)
+                            checkpoint()
                         }
                         // Keep the JavaScript callback's return type explicitly Unit.
                         Unit
@@ -1293,12 +1318,15 @@ internal fun YouTubeCustomPlayer(
                                 playing = state == 1
                                 onPlayingChanged(state == 1)
                                 if (state == 1) {
+                                    playbackObserved = true
                                     ended = false
                                     onPlaybackStarted()
                                 }
+                                if (state == 2) checkpoint(force = true)
                                 if (state == 0) {
                                     ended = true
                                     if (totalDurationMs > 0L) currentPositionMs = totalDurationMs
+                                    checkpoint(force = true)
                                     if (wasPlaying) onEnded?.invoke()
                                 }
                             }
@@ -1432,7 +1460,10 @@ internal fun YouTubeCustomPlayer(
             },
             update = { webView = it },
             onRelease = { view ->
-                if (webView === view) webView = null
+                if (webView === view) {
+                    checkpoint(force = true)
+                    webView = null
+                }
                 view.removeJavascriptInterface("MobsterBridge")
                 view.stopLoading()
                 view.destroy()

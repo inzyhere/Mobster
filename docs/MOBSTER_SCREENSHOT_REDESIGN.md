@@ -29,3 +29,6 @@ Native service mini player: real PlayerView, compact/expanded preview size anima
 
 ## Fourth implementation checkpoint
 - Native mini-player full-screen entry requests attachment to the existing service session, matches media URL and validated catalogue identity, and avoids resolving or resubmitting a healthy current stream. Position, pause and mute state are retained on this route. If the active session is unavailable, normal resolution is used. Official YouTube WebView playback is not yet covered; device transition/compile verification pending.
+
+## Fifth implementation checkpoint
+- Official YouTube embeds now use a canonical video-ID progress key across Home and full-player views. Resume on reopening, checkpoint by elapsed time (including backward seeks), and save on pause, dismissal and completion. Home releases its inline surface when opening full playback; native video attaches to the current service session. Official embedded playback still reloads the provider player on a view change; this checkpoint does not claim a continuous live YouTube mini-video surface. Device testing remains pending.

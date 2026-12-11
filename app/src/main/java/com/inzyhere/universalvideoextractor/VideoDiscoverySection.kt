@@ -1208,11 +1208,12 @@ fun VideoDiscoverySection(
                 isFullscreen = false,
                 onFullscreenChange = { enterFullscreen, positionMs ->
                     if (enterFullscreen) {
-                        // Do not stop the shared service player during handoff.
-                        // VideoPlayerActivity binds to the same player and can
-                        // retain its current media item/playhead.
+                        // Release the card surface while preserving its native service
+                        // session. Official embeds save their playhead before reopening.
+                        activePlayer = null
                         context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
                             putExtra(VideoPlayerActivity.EXTRA_START_POSITION_MS, positionMs)
+                            putExtra(VideoPlayerActivity.EXTRA_ATTACH_ACTIVE_VIDEO, youtubeVideoId(video.url) == null)
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, video.url)
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, video.title)
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, video.thumbnail)
@@ -1499,7 +1500,6 @@ private fun FeedVideoCard(
     var moreExpanded by remember(video.url) { mutableStateOf(false) }
     var playerIsActuallyPlaying by remember(video.url) { mutableStateOf(false) }
     var currentPositionMs by remember(video.url) { mutableStateOf(0L) }
-    var lastSavedProgressSecond by remember(video.url) { mutableStateOf(0L) }
     var playerOverlayVisible by remember(video.url) { mutableStateOf(true) }
     var playerOverlayInteractionRevision by remember(video.url) { mutableIntStateOf(0) }
 
@@ -1656,17 +1656,8 @@ private fun FeedVideoCard(
                             onDoubleTapLike = { if (!video.isLive) setLiked(true) },
                             autoplayMuted = false,
                             shouldPlay = isPlaying,
-                            onProgress = { position, duration ->
-                                currentPositionMs = position
-                                val second = position / 1000L
-                                if (second >= lastSavedProgressSecond + 5L) {
-                                    LocalPlaybackProgressStore.save(
-                                        context, LocalPlaybackProgressStore.key(video.url, null),
-                                        position, duration
-                                    )
-                                    lastSavedProgressSecond = second
-                                }
-                            },
+                            resumeProgress = true,
+                            onProgress = { position, _ -> currentPositionMs = position },
                             onPlayingChanged = { playerIsActuallyPlaying = it },
                             onUserInteraction = ::revealPlayerOverlay
                         )
