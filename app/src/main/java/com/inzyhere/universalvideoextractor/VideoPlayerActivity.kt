@@ -195,6 +195,7 @@ class VideoPlayerActivity : ComponentActivity() {
                     initialMusicShuffleEnabled = musicShuffleEnabled,
                     initialMusicRepeatMode = musicRepeatMode,
                     startPositionMs = startPositionMs,
+                    attachActiveVideo = intent.getBooleanExtra(EXTRA_ATTACH_ACTIVE_VIDEO, false),
                     startFullscreen = intent.getBooleanExtra(EXTRA_START_FULLSCREEN, false) ||
                         recommendationSurface == "music",
                     onBack = { finish() },
@@ -229,6 +230,7 @@ class VideoPlayerActivity : ComponentActivity() {
         const val EXTRA_PLAYER_CONTENT_CONTEXT = "com.inzyhere.mobster.PLAYER_CONTENT_CONTEXT"
         const val EXTRA_START_FULLSCREEN = "com.inzyhere.mobster.START_FULLSCREEN"
         const val EXTRA_START_POSITION_MS = "com.inzyhere.mobster.START_POSITION_MS"
+        const val EXTRA_ATTACH_ACTIVE_VIDEO = "com.inzyhere.mobster.ATTACH_ACTIVE_VIDEO"
         const val EXTRA_MOBSTER_LIVE_STREAM_ID = "com.inzyhere.mobster.LIVE_STREAM_ID"
         const val EXTRA_MOBSTER_LIVE_PROVIDER = "com.inzyhere.mobster.LIVE_PROVIDER"
         const val EXTRA_MOBSTER_LIVE_PROVIDER_STREAM_ID = "com.inzyhere.mobster.LIVE_PROVIDER_STREAM_ID"
@@ -387,6 +389,7 @@ private fun PlayerScreen(
     initialMusicShuffleEnabled: Boolean,
     initialMusicRepeatMode: Int,
     startPositionMs: Long,
+    attachActiveVideo: Boolean,
     startFullscreen: Boolean,
     onBack: () -> Unit,
     onPlaybackStarted: () -> Unit
@@ -785,6 +788,7 @@ private fun PlayerScreen(
                         pageUrl = url,
                         mediaTitle = title,
                         thumbnailUrl = thumbnail,
+                        attachActiveVideo = attachActiveVideo,
                         requestHeadersJson = requestHeadersJson,
                         contentContext = contentContext,
                         modifier = Modifier.fillMaxSize(),
@@ -1651,7 +1655,8 @@ internal fun ResolvedMediaPlayer(
     onEnded: (() -> Unit)? = null,
     onProgress: ((positionMs: Long, durationMs: Long) -> Unit)? = null,
     onPlayingChanged: (Boolean) -> Unit = {},
-    onUserInteraction: () -> Unit = {}
+    onUserInteraction: () -> Unit = {},
+    attachActiveVideo: Boolean = false
 ) {
     val context = LocalContext.current
     val localProgressKey = remember(pageUrl, contentContext) {
@@ -1681,6 +1686,7 @@ internal fun ResolvedMediaPlayer(
         }
     }
     var resolveAttempt by remember(pageUrl, requestHeadersJson) { mutableStateOf(0) }
+    var attachedExistingSource by remember(pageUrl, contentContext) { mutableStateOf(false) }
     var automaticNetworkRecoveryAttempts by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
     var automaticDecoderRecoveryAttempts by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
     var preferAvcOnNextResolve by remember(pageUrl, requestHeadersJson) { mutableStateOf(false) }
@@ -1725,7 +1731,23 @@ internal fun ResolvedMediaPlayer(
         }
     }
     var gestureMessage by remember(pageUrl) { mutableStateOf("") }
-    LaunchedEffect(pageUrl, requestHeadersJson, contentContext, resolveAttempt) {
+    LaunchedEffect(pageUrl, requestHeadersJson, contentContext, resolveAttempt,
+        if (attachActiveVideo && resolveAttempt == 0) playbackBinder else null) {
+        attachedExistingSource = false
+        if (attachActiveVideo && resolveAttempt == 0) {
+            val binder = playbackBinder ?: return@LaunchedEffect
+            if (binder.canAttachVideo(pageUrl, contentContext)) {
+                // Do not resubmit a source, seek to a stale checkpoint, or
+                // change paused/playing state during a surface-only handoff.
+                pendingQualitySeekPositionMs = null
+                resolvedIsLive = binder.player.isCurrentMediaItemLive
+                playbackBuffering = binder.player.playbackState == Player.STATE_BUFFERING
+                firstFrameRendered = binder.player.playbackState == Player.STATE_READY ||
+                    binder.player.playbackState == Player.STATE_ENDED
+                attachedExistingSource = true
+                return@LaunchedEffect
+            }
+        }
         if (retryDelayMs > 0L) {
             error = "Reconnecting to live stream…"
             delay(retryDelayMs)
@@ -1868,7 +1890,8 @@ internal fun ResolvedMediaPlayer(
         }
     }
 
-    val resolved = streamUrl.isNotBlank() || (videoTrackUrl.isNotBlank() && audioTrackUrl.isNotBlank())
+    val resolved = attachedExistingSource || streamUrl.isNotBlank() ||
+        (videoTrackUrl.isNotBlank() && audioTrackUrl.isNotBlank())
     if (!resolved) {
         Box(
             modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black),
@@ -1933,9 +1956,12 @@ internal fun ResolvedMediaPlayer(
         LaunchedEffect(player) {            val audioOnlyPreference = recommendationSurface == "music" ||
                 context.getSharedPreferences("mobster_playback_state", 0)
                     .getBoolean("audio_only", false)
-            audioOnlyPlayback = audioOnlyPreference
-            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, audioOnlyPreference).build()
-            playbackBinder?.setAudioOnly(audioOnlyPreference)
+            audioOnlyPlayback = if (attachedExistingSource) false else audioOnlyPreference
+            if (!attachedExistingSource) {
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, audioOnlyPreference).build()
+                playbackBinder?.setAudioOnly(audioOnlyPreference)
+            }
             var lastRecordedSecond = 0L
             while (true) {
                 if (player.isPlaying) {
@@ -1957,7 +1983,7 @@ internal fun ResolvedMediaPlayer(
             }
         }
         var playerFailure by remember(pageUrl) { mutableStateOf("") }
-        DisposableEffect(player, streamUrl, videoTrackUrl, audioTrackUrl, subtitleConfigurations, resolveAttempt) {
+        DisposableEffect(player, streamUrl, videoTrackUrl, audioTrackUrl, subtitleConfigurations, resolveAttempt, attachedExistingSource) {
             val listener = object : Player.Listener {
                 override fun onRenderedFirstFrame() {
                     firstFrameRendered = true
@@ -2101,7 +2127,12 @@ internal fun ResolvedMediaPlayer(
             fun mediaSourceFactory(headers: Map<String, String>): DefaultMediaSourceFactory =
                 MediaPlaybackCache.mediaSourceFactory(context, headers)
             try {
-                if (recommendationSurface == "music") {
+                if (attachedExistingSource) {
+                    if (playbackBinder?.canAttachVideo(pageUrl, contentContext) != true) {
+                        attachedExistingSource = false
+                        resolveAttempt += 1
+                    } else if (player.isPlaying) onPlaybackStarted()
+                } else if (recommendationSurface == "music") {
                     require(resolvedPayload.isNotBlank()) { "Music stream metadata is unavailable." }
                     playbackBinder?.playAudioResolved(resolvedPayload, pageUrl)
                 } else {
@@ -2177,7 +2208,7 @@ internal fun ResolvedMediaPlayer(
                 playerFailure = playbackError.message ?: "This video could not be prepared."
             }
             onDispose {
-                if (!resolvedIsLive) {
+                if (!resolvedIsLive && playbackBinder?.currentPlaybackKey == pageUrl) {
                     LocalPlaybackProgressStore.save(
                         context,
                         localProgressKey,
@@ -2204,8 +2235,11 @@ internal fun ResolvedMediaPlayer(
             onDispose { player.removeListener(trackListener) }
         }
         LaunchedEffect(player, pageUrl, autoplayMuted) {
-            muted = autoplayMuted
-            player.volume = if (autoplayMuted) 0f else 1f
+            if (attachedExistingSource) muted = player.volume == 0f
+            else {
+                muted = autoplayMuted
+                player.volume = if (autoplayMuted) 0f else 1f
+            }
         }
         val playerContent: @Composable (Modifier) -> Unit = { surfaceModifier ->
         if (playerFailure.isNotBlank()) {
@@ -2365,7 +2399,8 @@ internal fun ResolvedMediaPlayer(
                     update = {
                         it.player = player
                         it.useController = false
-                    }
+                    },
+                    onRelease = { it.player = null }
                 )
 
                 // Keep the poster visible until the first decoded frame arrives.

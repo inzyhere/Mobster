@@ -26,3 +26,6 @@ Native service mini player: real PlayerView, compact/expanded preview size anima
 
 ## Third implementation checkpoint
 - Thumbnail-derived soft color gradients added to Home and search metadata and full-player details. This approximates the supplied blurred ambient-light effect using a small image sample, not live-frame blur. Full-player thumbnail metadata is passed through. Device visual verification and native/official-player handoff remain pending.
+
+## Fourth implementation checkpoint
+- Native mini-player full-screen entry requests attachment to the existing service session, matches media URL and validated catalogue identity, and avoids resolving or resubmitting a healthy current stream. Position, pause and mute state are retained on this route. If the active session is unavailable, normal resolution is used. Official YouTube WebView playback is not yet covered; device transition/compile verification pending.

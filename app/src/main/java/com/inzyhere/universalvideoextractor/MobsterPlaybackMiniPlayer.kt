@@ -129,7 +129,18 @@ internal fun MobsterPlaybackMiniPlayer(
                 .putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, mediaUrl)
                 .putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, title.ifBlank { "Now playing" })
                 .putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, artwork))
-        } else onOpen(mediaUrl, title.ifBlank { "Now playing" }, artwork, false)
+        } else {
+            val local = binder ?: return
+            if (local.currentPlaybackKey != mediaUrl) return
+            if (mediaUrl.startsWith("https://") || mediaUrl.startsWith("http://")) {
+                context.startActivity(Intent(context, VideoPlayerActivity::class.java)
+                    .putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, mediaUrl)
+                    .putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, title.ifBlank { "Now playing" })
+                    .putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, artwork)
+                    .putExtra(VideoPlayerActivity.EXTRA_PLAYER_CONTENT_CONTEXT, local.currentCatalogContext()?.toJsonString().orEmpty())
+                    .putExtra(VideoPlayerActivity.EXTRA_ATTACH_ACTIVE_VIDEO, true))
+            } else onOpen(mediaUrl, title.ifBlank { "Now playing" }, artwork, false)
+        }
     }
 
     fun toggle() {

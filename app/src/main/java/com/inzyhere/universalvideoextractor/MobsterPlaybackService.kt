@@ -113,6 +113,20 @@ class MobsterPlaybackService : MediaSessionService() {
         val isAudioOnlyPlayback: Boolean
             get() = activeAudioOnly
 
+        // Only expose the validated catalogue identity, not signed URLs or headers.
+        internal fun currentCatalogContext(): CatalogContentContext? {
+            val encrypted = preferences.getString(KEY_ACTIVE_PLAYBACK_DESCRIPTOR, null) ?: return null
+            return runCatching {
+                CatalogContentContext.fromJson(JSONObject(decryptPlaybackDescriptor(encrypted)).optJSONObject("content_context"))
+            }.getOrNull()
+        }
+
+        internal fun canAttachVideo(pageUrl: String, contentContext: CatalogContentContext?): Boolean =
+            !activeAudioOnly && activePlaybackKey == pageUrl &&
+                player.currentMediaItem != null && player.playerError == null &&
+                player.playbackState != Player.STATE_IDLE &&
+                currentCatalogContext() == contentContext
+
         fun play(
             source: MediaSource,
             playbackKey: String,
