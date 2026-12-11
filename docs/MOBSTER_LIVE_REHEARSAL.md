@@ -9,3 +9,6 @@ The source implementation is not a production service. Use a separately authoriz
 5. Verify staffed moderation, report handling, and an approved retention policy. Actual live media moderation is not provided by a pre-approved catalogue asset. Do not expose the service publicly until all security, capacity, legal and operational gates are verified.
 
 No command above has been executed against a real database or media host in this checkpoint. Source tests are added but unexecuted. Configuration/schema checks never establish media or Android readiness.
+
+## Independent media authorization budgets
+Backend now accepts POST /v1/live/control/rooms/{roomId}/authorize/publish (60/min per client address) and /authorize/view (240/min per client address). Body purpose must match the path; the existing unsuffixed endpoint remains separately limited for compatibility. Update backend before running the updated guard and HLS edge. Publisher checks no longer consume the viewer budget; this does not establish distributed capacity or protect against all sources of traffic. Verify that exhausting the viewer bucket leaves publisher verification available and that cross-purpose requests fail before querying grants. Added mock WSGI contract tests, not executed. No media host or database changes.

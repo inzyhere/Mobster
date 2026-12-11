@@ -168,7 +168,7 @@ class FeedHttpApi:
         live_owner_match = re.fullmatch(r"/live/rooms/([0-9a-f-]{36})/(cancel|end)", path)
         live_ingest_match = re.fullmatch(r"/live/control/rooms/([0-9a-f-]{36})/events", path)
         live_grant_match = re.fullmatch(r"/live/rooms/([0-9a-f-]{36})/grants/(publish|view)/(issue|revoke)", path)
-        live_edge_match = re.fullmatch(r"/live/control/rooms/([0-9a-f-]{36})/authorize", path)
+        live_edge_match = re.fullmatch(r"/live/control/rooms/([0-9a-f-]{36})/authorize(?:/(publish|view))?", path)
         live_grant_route = bool(live_grant_match or live_edge_match)
         live_chat_match = re.fullmatch(r"/live/rooms/([0-9a-f-]{36})/chat(?:/(remove|moderation|report))?", path)
         live_chat_dashboard = path in {"/moderation/live-chat", "/moderation/live-chat-reports"}
@@ -355,6 +355,9 @@ class FeedHttpApi:
                 if live_edge_match:
                     if set(payload) != {"purpose", "grant"}:
                         raise ValueError("invalid authorization request")
+                    route_purpose = live_edge_match.group(2)
+                    if route_purpose is not None and payload["purpose"] != route_purpose:
+                        raise ValueError("authorization purpose does not match route")
                     result = grants.check(live_edge_match.group(1), payload["purpose"], payload["grant"])
                 else:
                     room, role, operation = live_grant_match.groups()

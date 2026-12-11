@@ -29,6 +29,13 @@ class LiveIntegrationTests(unittest.TestCase):
         policy=DatabaseRateLimitMiddleware._policy
         self.assertNotEqual(policy("/live/rooms","POST")[0],
             policy("/live/control/rooms/"+ROOM+"/events","POST")[0])
+    def test_publisher_viewer_and_legacy_edge_budgets_are_separate(self):
+        policy=DatabaseRateLimitMiddleware._policy
+        root="/live/control/rooms/"+ROOM+"/authorize"
+        budgets=[policy(root+suffix,"POST") for suffix in ("/publish","/view","")]
+        self.assertEqual(len({item[0] for item in budgets}),3)
+        self.assertEqual([item[1] for item in budgets],[60,240,240])
+
     def test_preflight_requires_consistent_flags_and_secrets(self):
         env={name:"true" for name in FLAGS}
         env.update({name:chr(97+i)*43 for i,name in enumerate(SECRET_NAMES)})

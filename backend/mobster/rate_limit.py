@@ -35,8 +35,14 @@ class DatabaseRateLimitMiddleware:
         if path == "/live/rooms" and method == "GET":
             return ("native-live-dashboard", 30, 60)
         if path.startswith("/live/") and method == "POST":
-            if path.startswith("/live/control/") and path.endswith("/authorize"):
-                return ("native-live-edge", 240, 60)
+            if path.startswith("/live/control/"):
+                if path.endswith("/authorize/publish"):
+                    return ("native-live-edge-publish", 60, 60)
+                if path.endswith("/authorize/view"):
+                    return ("native-live-edge-view", 240, 60)
+                if path.endswith("/authorize"):
+                    # Legacy clients keep their own budget during rollout.
+                    return ("native-live-edge", 240, 60)
             if "/grants/" in path:
                 return ("native-live-grants", 30, 60)
             if path.startswith("/live/control/"):

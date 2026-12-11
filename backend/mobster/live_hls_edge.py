@@ -131,7 +131,7 @@ class LiveHlsEdge:
             return reply(401)
         try:
             status, result = self.authorize(
-                self.origin + "/v1/live/control/rooms/" + self.room + "/authorize",
+                self.origin + "/v1/live/control/rooms/" + self.room + "/authorize/view",
                 {"X-Mobster-Live-Edge-Token":self.edge_token},
                 {"purpose":"view","grant":token})
             if status in (401,403,404):

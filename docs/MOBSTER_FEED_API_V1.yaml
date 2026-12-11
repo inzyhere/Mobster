@@ -6,6 +6,44 @@ info:
 servers:
   - url: https://mobster-platform-api-3kk4.onrender.com
 paths:
+  /v1/live/control/rooms/{roomId}/authorize/{purpose}:
+    post:
+      summary: Trusted media-edge grant validation with separate publisher and viewer budgets
+      description: Server-to-server only. Requires the configured edge secret, not an account bearer. The body purpose must match the path. Existing unsuffixed authorization route is retained for compatibility.
+      security:
+        - liveEdgeToken: []
+      parameters:
+        - {name: roomId, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: purpose, in: path, required: true, schema: {type: string, enum: [publish, view]}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [purpose, grant]
+              properties:
+                purpose: {type: string, enum: [publish, view]}
+                grant: {type: string, minLength: 43, maxLength: 43}
+      responses:
+        "200":
+          description: Grant currently authorized
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [allowed, roomId, purpose, accountId, expiresAt]
+                properties:
+                  allowed: {const: true}
+                  roomId: {type: string, format: uuid}
+                  purpose: {type: string, enum: [publish, view]}
+                  accountId: {type: string, format: uuid}
+                  expiresAt: {type: string, format: date-time}
+        "400": {description: Invalid request or mismatched purpose}
+        "401": {description: Unauthorized edge or invalid grant}
+        "429": {description: Independent authorization rate budget exhausted}
+        "503": {description: Control or grant service unavailable}
   /v1/live/rooms/{roomId}/chat/report:
     post:
       summary: Privately report another visible approved chat message
@@ -522,6 +560,7 @@ paths:
         "503": {description: Provider or rate limiter unavailable}
 components:
   securitySchemes:
+    liveEdgeToken: {type: apiKey, in: header, name: X-Mobster-Live-Edge-Token}
     bearer:
       type: http
       scheme: bearer

@@ -12,6 +12,7 @@ class LiveHlsEdgeTests(unittest.TestCase):
         self.status = 200
         self.expiry = NOW+timedelta(seconds=30)
         def auth(url,headers,body):
+            self.assertTrue(url.endswith("/authorize/view"))
             self.calls.append(("auth",body))
             return self.status, {"allowed":True,"roomId":ROOM,"purpose":"view","expiresAt":self.expiry.isoformat()}
         def media(room,name,password):

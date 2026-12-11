@@ -51,7 +51,7 @@ class PublisherGuard:
     def verify(self, token):
         try:
             digest(token)
-            status, data = self.request(self.origin + "/v1/live/control/rooms/" + self.room + "/authorize",
+            status, data = self.request(self.origin + "/v1/live/control/rooms/" + self.room + "/authorize/publish",
                 {"X-Mobster-Live-Edge-Token": self.edge_token}, {"purpose":"publish","grant":token})
             if status != 200 or data.get("allowed") is not True or data.get("purpose") != "publish" or data.get("roomId") != self.room:
                 return None

@@ -122,3 +122,6 @@ Source-only optional debug Android encoder adapter and room-specific backend nat
 
 ## Live integration checkpoint
 Fixed owner-control/ingest rate bucket collision; added exact-credential grant revocation and explicit camera Stop integration. Added read-only, secret-redacted nonproduction rehearsal preflight (configuration and optional migration checksum inspection), no automatic database writes. See MOBSTER_LIVE_REHEARSAL.md. No production migration, test execution, media host, encoder build or APK build. Next: authorized nonproduction rehearsal prerequisites; public activation blocked.
+
+## Native Live authorization isolation checkpoint
+Publisher and viewer edge authorization now use separate purpose-bound endpoints and rate scopes, with legacy compatibility. HLS edge and guard switched to their typed routes; backend must update first. WSGI regression tests added, not run. No migration, APK build or explicit deployment. Actual media/encoder rehearsal and production prerequisites remain unresolved.

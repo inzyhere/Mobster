@@ -14,7 +14,7 @@ class GuardTests(unittest.TestCase):
         self.expiry = NOW+timedelta(seconds=60)
         def req(url,headers,payload=None):
             self.calls.append((url,payload))
-            if url.endswith("/authorize"):
+            if url.endswith("/authorize/publish"):
                 return (200 if self.allow else 401), {"allowed":self.allow,"roomId":ROOM,"purpose":"publish","expiresAt":self.expiry.isoformat()}
             if "/paths/get/" in url:
                 return 200,{"name":ROOM,"source":{"type":"rtmpConn","id":CONN},"online":True,"available":True}
@@ -27,6 +27,7 @@ class GuardTests(unittest.TestCase):
     def test_admission_deadline_and_revoke(self):
         self.assertEqual(self.guard.admit(self.payload),{"expireAt":self.expiry.isoformat()})
         self.assertTrue(self.guard.allowed(CONN))
+        self.assertTrue(all(url.endswith("/authorize/publish") for url,_ in self.calls))
         self.allow=False
         self.assertFalse(self.guard.allowed(CONN))
         self.assertNotIn(CONN,self.guard.leases)
