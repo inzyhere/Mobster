@@ -19,6 +19,7 @@ from .recovery_service import RecoveryDeliveryUnavailable
 from .provider_gateway import PROVIDER_PATHS, discover_provider, UnsupportedProviderSurface, ProviderUnavailable
 from .native_live_control import LiveRoomControl, LiveConflict, LiveNotFound, enabled as live_control_enabled, authorized_ingest
 from .native_live_grants import LiveGrantService, enabled as live_grants_enabled, authorized_edge
+from .native_live_chat import LiveChat, enabled as live_chat_enabled
 from .feed_repository import (
     IdempotencyConflict,
     InvalidFeedCursor,
@@ -168,9 +169,11 @@ class FeedHttpApi:
         live_grant_match = re.fullmatch(r"/live/rooms/([0-9a-f-]{36})/grants/(publish|view)/(issue|revoke)", path)
         live_edge_match = re.fullmatch(r"/live/control/rooms/([0-9a-f-]{36})/authorize", path)
         live_grant_route = bool(live_grant_match or live_edge_match)
-        live_control_route = bool(live_schedule_route or live_owner_match or live_ingest_match or live_grant_route)
+        live_chat_match = re.fullmatch(r"/live/rooms/([0-9a-f-]{36})/chat(?:/(remove|moderation))?", path)
+        live_control_route = bool(live_schedule_route or live_owner_match or live_ingest_match or live_grant_route or live_chat_match)
         live_dashboard_route = live_schedule_route and method == "GET"
-        if live_control_route and method != "POST" and not live_dashboard_route:
+        live_chat_read = live_chat_match and method == "GET" and live_chat_match.group(2) != "remove"
+        if live_control_route and method != "POST" and not live_dashboard_route and not live_chat_read:
             return self._response(start_response, "405 Method Not Allowed",
                 self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
         rights_match = re.fullmatch(r"/social/posts/([0-9a-fA-F-]{36})/rights-declarations", path)
@@ -283,6 +286,29 @@ class FeedHttpApi:
         try:
             migration = path in {"/auth/passkeys/migration/options", "/auth/passkeys/migration/verify"}
             account_id = None if migration or live_ingest_match or live_edge_match else self._account_id(environ)
+            if live_chat_match:
+                if not live_control_enabled() or not live_chat_enabled():
+                    return self._response(start_response, "503 Service Unavailable",
+                        self._problem(request_id, 503, "native_live_unavailable", "Native Live chat unavailable"))
+                if not account_id:
+                    raise PermissionError("sign-in required")
+                if environ.get("QUERY_STRING", ""):
+                    raise ValueError("chat does not accept query parameters")
+                room, operation = live_chat_match.groups()
+                connection = self.connection_factory()
+                chat = LiveChat(connection)
+                if method == "GET":
+                    result = chat.queue(account_id, room) if operation == "moderation" else chat.snapshot(account_id, room)
+                else:
+                    payload = self._read_json(environ)
+                    if operation == "moderation":
+                        result = chat.review(account_id, room, payload)
+                    elif operation == "remove":
+                        result = chat.remove(account_id, room, payload)
+                    else:
+                        result = chat.send(account_id, room, payload)
+                connection.commit()
+                return self._response(start_response, "200 OK", result)
             if live_grant_route:
                 if not live_control_enabled() or not live_grants_enabled():
                     return self._response(start_response, "503 Service Unavailable",

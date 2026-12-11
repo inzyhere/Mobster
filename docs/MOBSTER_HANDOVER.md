@@ -101,3 +101,6 @@ Added owner-scoped dashboard API and Android Live studio schedule/manage/cancel/
 
 ## Native Live ranking checkpoint
 Live room discovery now shares existing bounded native ranking profile hydration and recommendation engine. Genuine video interests/follows transfer in memory only; SQL eligibility and raw creation-key pagination are retained, ranked pages preserve candidate coverage. No fabricated Live engagement or global snapshot claim. Tests added not run. Next: Live chat and actual end-to-end rehearsal; production activation remains pending.
+
+## Native Live chat checkpoint
+Added migration 038, owner/room/account-isolated moderated chat, bounded snapshot polling, spam budgets, pending-only submission, audited approval/removal, Android foreground chat UI. No auto-approval, WebSocket service, moderator UI or retention cleanup. Next: moderation workflow UI and integration verification before adding camera encoder. No production migration, build or deployment; tests added not run.

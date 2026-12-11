@@ -38,6 +38,7 @@ internal fun MobsterProtectedLivePlayer(owner: String, room: MobsterNativeLiveAp
     val account by MobsterSession.accountId.collectAsState()
     var resumed by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
     var attempt by remember(owner,room.roomId) { mutableIntStateOf(0) }
+    var chatOpen by remember(owner,room.roomId) { mutableStateOf(false) }
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, _ ->
             resumed = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
@@ -51,6 +52,10 @@ internal fun MobsterProtectedLivePlayer(owner: String, room: MobsterNativeLiveAp
         if (resumed && account == owner && MobsterLivePlayback.configured && Instant.now().isBefore(room.end)) {
             key(owner,room.roomId,attempt) {
                 ActiveLivePlayer(owner,room,Modifier.weight(1f),onRetry = { attempt++ })
+            }
+            TextButton(onClick = { chatOpen = !chatOpen }) { Text(if (chatOpen) "Hide chat" else "Live chat") }
+            if (chatOpen) key(owner,room.roomId) {
+                MobsterLiveChat(owner,room.roomId,Modifier.weight(1f))
             }
         } else Text("Live playback paused or unavailable.")
     }

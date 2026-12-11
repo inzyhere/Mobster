@@ -1,0 +1,140 @@
+package com.inzyhere.universalvideoextractor
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import org.json.JSONObject
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private object LiveChatApi {
+    data class Message(val id:String,val authorId:String,val name:String,val body:String,val pending:Boolean)
+    private fun id(value:String):String = value.also { require(UUID.fromString(it).toString()==it) }
+    private suspend fun request(owner:String,room:String,method:String,tail:String="",body:JSONObject?=null):JSONObject {
+        check(MobsterSession.accountId.value==owner)
+        val result=MobsterSession.authenticated(method,"/live/rooms/${id(room)}/chat$tail",body,expectedId=owner)
+        currentCoroutineContext().ensureActive()
+        check(MobsterSession.accountId.value==owner)
+        return result
+    }
+    suspend fun read(owner:String,room:String):List<Message> {
+        val response=request(owner,room,"GET")
+        require(response.getString("roomId")==room)
+        val items=response.getJSONArray("items")
+        require(items.length()<=50)
+        return (0 until items.length()).mapNotNull {
+            val row=items.getJSONObject(it)
+            val author=id(row.getString("authorId"))
+            val state=row.getString("state")
+            if(state!="approved" && !(state=="pending" && author==owner)) null
+            else Message(id(row.getString("messageId")),author,row.optString("authorName").take(100),
+                row.getString("body").take(300),state=="pending")
+        }.distinctBy { it.id }
+    }
+    suspend fun send(owner:String,room:String,messageId:String,body:String) {
+        val result=request(owner,room,"POST",body=JSONObject().put("messageId",id(messageId)).put("body",body))
+        require(result.getString("messageId")==messageId && result.getString("state") in setOf("pending","approved"))
+    }
+    suspend fun remove(owner:String,room:String,messageId:String) {
+        val result=request(owner,room,"POST","/remove",JSONObject().put("messageId",id(messageId)))
+        require(result.getString("messageId")==messageId && result.getString("state")=="removed")
+    }
+}
+
+@Composable
+internal fun MobsterLiveChat(owner:String,room:String,modifier:Modifier=Modifier) {
+    val scope=rememberCoroutineScope()
+    var messages by remember { mutableStateOf<List<LiveChatApi.Message>>(emptyList()) }
+    var text by remember { mutableStateOf("") }
+    var draft by remember { mutableStateOf<Pair<String,String>?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var readError by remember { mutableStateOf("") }
+    var writeError by remember { mutableStateOf("") }
+    var polling by remember { mutableStateOf(true) }
+    var refresh by remember { mutableIntStateOf(0) }
+    val list=rememberLazyListState()
+    LaunchedEffect(refresh,polling) {
+        if (!polling) return@LaunchedEffect
+        var backoff=5_000L
+        while(true) {
+            try {
+                val atTail=messages.isEmpty() || (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1)>=messages.lastIndex-1
+                val next=LiveChatApi.read(owner,room)
+                messages=next
+                readError=""
+                backoff=5_000L
+                if(atTail && next.isNotEmpty()) list.scrollToItem(next.lastIndex)
+            } catch(e:CancellationException) { throw e }
+            catch(e:AccountError) {
+                messages=emptyList()
+                readError="Chat unavailable. Retry."
+                if(e.status in setOf(401,403,404,503)) { polling=false; break }
+                backoff=(backoff*2).coerceAtMost(60_000L)
+            } catch(_:Exception) {
+                messages=emptyList()
+                readError="Chat disconnected."
+                backoff=(backoff*2).coerceAtMost(60_000L)
+            }
+            delay(backoff)
+        }
+    }
+    Column(modifier.fillMaxWidth()) {
+        Text("Live chat · Messages reviewed before public display",style=MaterialTheme.typography.labelMedium)
+        if(readError.isNotBlank()) {
+            Text(readError,style=MaterialTheme.typography.bodySmall)
+            TextButton(onClick={polling=true;refresh++}) {Text("Retry chat")}
+        }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=list) {
+            items(messages,key={it.id}) { msg ->
+                Column(Modifier.fillMaxWidth().padding(vertical=4.dp)) {
+                    Text(msg.name.ifBlank {"Mobster member"} + if(msg.pending) " · Pending review" else "",
+                        style=MaterialTheme.typography.labelMedium)
+                    Text(msg.body)
+                    if(msg.authorId==owner) TextButton(enabled=!busy,onClick={
+                        busy=true
+                        scope.launch {
+                            try {
+                                LiveChatApi.remove(owner,room,msg.id)
+                                messages=messages.filterNot { it.id==msg.id }
+                                refresh++
+                            } catch(e:CancellationException) {throw e}
+                            catch(_:Exception) {writeError="Removal not confirmed. Retry."}
+                            finally {busy=false}
+                        }
+                    }) {Text("Remove")}
+                }
+            }
+        }
+        if(writeError.isNotBlank()) Text(writeError,style=MaterialTheme.typography.bodySmall)
+        Row(Modifier.fillMaxWidth()) {
+            OutlinedTextField(text,{text=it.take(300)},enabled=!busy && draft==null,
+                modifier=Modifier.weight(1f),singleLine=true,label={Text("Message")})
+            TextButton(enabled=!busy && polling && (draft!=null || text.isNotBlank()),onClick={
+                val pending=draft ?: (UUID.randomUUID().toString() to text.trim())
+                draft=pending
+                busy=true
+                writeError=""
+                scope.launch {
+                    try {
+                        LiveChatApi.send(owner,room,pending.first,pending.second)
+                        draft=null
+                        text=""
+                        refresh++
+                    } catch(e:CancellationException) {throw e}
+                    catch(_:Exception) {writeError="Send not confirmed. Retry the same message."}
+                    finally {busy=false}
+                }
+            }) {Text(if(draft==null) "Send" else "Retry")}
+        }
+        if(draft!=null) TextButton(enabled=!busy,onClick={draft=null;text="";refresh++}) {Text("Clear pending request")}
+    }
+}

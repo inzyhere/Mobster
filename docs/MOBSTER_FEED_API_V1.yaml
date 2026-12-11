@@ -6,6 +6,82 @@ info:
 servers:
   - url: https://mobster-platform-api-3kk4.onrender.com
 paths:
+  /v1/live/rooms/{roomId}/chat:
+    parameters:
+      - {name: roomId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      summary: Latest 50 visible live chat messages, chronological order
+      security: [{bearer: []}]
+      responses:
+        "200": {description: Snapshot including own pending messages; pollAfterSeconds=5}
+        "404": {description: Active room unavailable}
+        "429": {description: Rate limit}
+        "503": {description: Chat unavailable}
+    post:
+      summary: Submit a pending message with caller-generated idempotency UUID
+      security: [{bearer: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [messageId, body]
+              additionalProperties: false
+              properties:
+                messageId: {type: string, format: uuid}
+                body: {type: string, minLength: 1, maxLength: 300}
+      responses:
+        "200": {description: Message state, initially pending}
+        "409": {description: Duplicate identifier conflict or sending budget}
+        "429": {description: Rate limit}
+        "503": {description: Chat unavailable}
+  /v1/live/rooms/{roomId}/chat/remove:
+    post:
+      summary: Author or room creator removes a message
+      security: [{bearer: []}]
+      parameters:
+        - {name: roomId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [messageId]
+              additionalProperties: false
+              properties:
+                messageId: {type: string, format: uuid}
+      responses:
+        "200": {description: Removed}
+        "404": {description: Message unavailable}
+  /v1/live/rooms/{roomId}/chat/moderation:
+    parameters:
+      - {name: roomId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      summary: Authorized content moderator reviews up to 50 pending messages
+      security: [{bearer: []}]
+      responses:
+        "200": {description: Pending moderation queue}
+        "403": {description: Moderator permission required}
+    post:
+      summary: Audited approval or removal, never self-approval
+      security: [{bearer: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [messageId, decision]
+              additionalProperties: false
+              properties:
+                messageId: {type: string, format: uuid}
+                decision: {type: string, enum: [approved, removed]}
+      responses:
+        "200": {description: Recorded decision}
+        "403": {description: Moderator permission required}
+        "409": {description: State conflict}
   /v1/live/rooms/{roomId}/grants/{purpose}/{operation}:
     post:
       summary: Issue or revoke a room-specific credential (authenticated, opt-in)
