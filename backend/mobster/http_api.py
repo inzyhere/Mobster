@@ -277,7 +277,11 @@ class FeedHttpApi:
                                           cursor=query.get("cursor", [None])[0])
                 else:
                     try:
-                        result = change_entry(connection, account_id, kind, self._read_json(environ))
+                        payload = self._read_json(environ)
+                        result = change_entry(connection, account_id, kind, payload)
+                        if kind == "history" and payload.get("action") in {"clear", "remove"}:
+                            from .engagement_sync_service import prune_watch_history
+                            prune_watch_history(connection, account_id, payload.get("url"))
                     except LibraryLimitReached:
                         self._rollback(connection)
                         return self._response(start_response, "409 Conflict",

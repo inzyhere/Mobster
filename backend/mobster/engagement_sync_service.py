@@ -136,6 +136,10 @@ def change_state(connection, account_id, payload):
         if set(payload) != {"action", "expectedRevision"}:
             raise ValueError("sync revision is required")
         expected = _revision(payload["expectedRevision"])
+    elif action == "clear_search":
+        if set(payload) - {"action", "term"}:
+            raise ValueError("unexpected search cleanup fields")
+        term = _string(payload["term"], 300) if "term" in payload else None
     elif action in ("disable", "clear"):
         if set(payload) != {"action"}:
             raise ValueError("unexpected sync fields")
@@ -161,6 +165,11 @@ def change_state(connection, account_id, payload):
             enabled, snapshot = False, "[]"
         elif action == "clear":
             enabled, snapshot = current["enabled"], "[]"
+        elif action == "clear_search":
+            enabled = current["enabled"]
+            snapshot = encode_snapshot([event for event in current["events"]
+                if not (event.get("type") == "search" and
+                        (term is None or event.get("title") == term))])
         else:
             enabled, snapshot = True, encoded
         # A clear/disable increments the revision even when already empty.
@@ -172,3 +181,27 @@ def change_state(connection, account_id, payload):
                        RETURNING enabled, revision, events""",
                     (enabled, snapshot, account_id))
         return _state(cur.fetchone())
+
+
+def prune_watch_history(connection, account_id, url=None):
+    """Called in the same transaction as a confirmed library history deletion."""
+    account_id = _account(account_id)
+    if url is not None:
+        url = _url(url)
+    with connection.cursor() as cur:
+        # 022 can be deployed independently while 023 awaits administration.
+        cur.execute("SELECT to_regclass('mobster_engagement_sync')")
+        if cur.fetchone()[0] is None:
+            return
+        cur.execute("""SELECT enabled, revision, events FROM mobster_engagement_sync
+                       WHERE account_id = %s FOR UPDATE""", (account_id,))
+        row = cur.fetchone()
+        if not row:
+            return
+        current = _state(row)
+        events = [event for event in current["events"]
+                  if not (event.get("type") in {"watch_start", "watch_duration", "watch_complete", "replay"}
+                          and (url is None or event.get("url") == url))]
+        cur.execute("""UPDATE mobster_engagement_sync
+                       SET events = %s::jsonb, revision = revision + 1, updated_at = now()
+                       WHERE account_id = %s""", (encode_snapshot(events), account_id))

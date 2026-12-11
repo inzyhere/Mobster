@@ -172,6 +172,7 @@ internal fun MobsterNativeMeScreen(
                 if (privacyMessage.isNotBlank()) Text(privacyMessage, style = MaterialTheme.typography.bodySmall)
             }
         }
+        key(accountId) { MobsterEngagementSyncControls(accountId) }
         OutlinedButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Outlined.Settings, contentDescription = null)
             Spacer(Modifier.width(8.dp))

@@ -131,6 +131,7 @@ object FeedEngagement {
         val nativeOwner = MobsterSession.accountId.value
         if (nativeOwner != null) {
             MobsterNativeEngagement.clearSearch(nativeOwner, term)
+            MobsterEngagementSync.removeSearch(context, nativeOwner, term)
         } else if (FirebaseAuth.getInstance().currentUser != null) {
             MobsterCloudInteractions.removeSearchHistory(context, term)
         } else synchronized(anonymousEvents) {
@@ -143,6 +144,7 @@ object FeedEngagement {
         val nativeOwner = MobsterSession.accountId.value
         if (nativeOwner != null) {
             MobsterNativeEngagement.clearSearch(nativeOwner)
+            MobsterEngagementSync.removeSearch(context, nativeOwner, null)
         } else if (FirebaseAuth.getInstance().currentUser != null) {
             MobsterCloudInteractions.clearSearchHistory(context)
         } else synchronized(anonymousEvents) {

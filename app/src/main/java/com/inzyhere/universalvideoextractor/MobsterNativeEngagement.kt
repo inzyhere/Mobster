@@ -20,6 +20,23 @@ internal object MobsterNativeEngagement {
     private const val MAX_EVENTS = 1000
     private var owner: String? = null
     private val events = ArrayList<JSONObject>()
+    private var mutation = 0L
+    private var privacyEpoch = 0L
+
+    @Synchronized
+    fun versions(id: String): Pair<Long, Long>? =
+        if (valid(id)) mutation to privacyEpoch else null
+
+    @Synchronized
+    fun restoreCloud(id: String, expectedMutation: Long, rows: List<JSONObject>): Boolean {
+        if (!valid(id) || mutation != expectedMutation) return false
+        events.clear()
+        events.addAll(rows.takeLast(MAX_EVENTS).map { JSONObject(it.toString()) })
+        mutation++
+        privacyEpoch++
+        scheduleFlush()
+        return true
+    }
     private var storage: MobsterEngagementStorage? = null
     private val persisted = MutableStateFlow(false)
     val persistenceEnabled = persisted.asStateFlow()
@@ -78,6 +95,8 @@ internal object MobsterNativeEngagement {
     fun clearLocalSignals(id: String): Boolean {
         if (!valid(id)) return false
         events.clear()
+        mutation++
+        privacyEpoch++
         if (!persisted.value) return true
         flush()
         return !failed.value
@@ -95,6 +114,8 @@ internal object MobsterNativeEngagement {
         val previous = owner
         owner = id
         events.clear()
+        mutation++
+        privacyEpoch++
         persisted.value = false
         failed.value = false
         try {
@@ -147,6 +168,7 @@ internal object MobsterNativeEngagement {
             .put("value", event.optLong("value").coerceAtLeast(0L))
             .put("position", event.optInt("position", -1).coerceAtLeast(-1))
         events.add(row)
+        mutation++
         if (events.size > MAX_EVENTS) events.subList(0, events.size - MAX_EVENTS).clear()
         scheduleFlush()
     }
@@ -186,6 +208,8 @@ internal object MobsterNativeEngagement {
         if (!valid(id)) return
         events.removeAll { it.optString("type") == "search" &&
             (term == null || it.optString("title") == term) }
+        mutation++
+        privacyEpoch++
         scheduleFlush()
     }
 
@@ -194,6 +218,8 @@ internal object MobsterNativeEngagement {
         if (!valid(id)) return
         events.removeAll { it.optString("type") in setOf("watch_start", "watch_duration", "watch_complete", "replay") &&
             (url == null || it.optString("url") == url) }
+        mutation++
+        privacyEpoch++
         scheduleFlush()
     }
 
