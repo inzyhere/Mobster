@@ -75,3 +75,5 @@ Separate Live toolbar room browser, typed metadata-only records, account-bound i
 Native Live phase 3 adds authenticated owner schedule/cancel/end and trusted ingest event control, migration 036, freshness and replay protection. No streaming data plane or deployed control service. See MOBSTER_NATIVE_LIVE_API.md.
 
 Native Live phase 4 adds an optional local MediaMTX RTMP/HLS pilot and transport activity observer. No public live delivery or production deployment; see MOBSTER_LIVE_MEDIA_PILOT.md.
+
+Native Live phase 6 adds opt-in local protected HLS resource delivery using room-scoped viewer grants. No public streaming rollout or Android playback yet.

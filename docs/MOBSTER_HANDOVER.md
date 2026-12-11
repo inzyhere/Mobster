@@ -86,3 +86,6 @@ Opt-in single-room local MediaMTX 1.22.1 pilot with private RTMP/HLS/control por
 
 ## Native Live grants checkpoint
 Migration 037 and opt-in room/account/purpose-scoped publisher and signed-in viewer grants, hash-only storage, bounded expiry, rotation/revocation and trusted edge revalidation API. No media URL or public access enabled. Existing local MediaMTX pilot is unchanged; next: protected HLS edge enforcement and publisher connection lease integration. No migration/deployment/build; tests added not run.
+
+## Protected HLS edge checkpoint
+Opt-in local room-scoped HLS edge using existing trusted authorization API on every media resource; no positive decision cache, bounded playlists/segments, fixed private MediaMTX upstream, strict path/manifest rules. Tests added not run. Existing pilot and free API unchanged. Next: publisher grant enforcement/connection leases, then Android playback and actual rehearsal. No migration/deployment/build.
