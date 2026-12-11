@@ -59,6 +59,11 @@ class NeonTransferExpiryTests(unittest.TestCase):
         self.assertEqual(self.storage.client.calls[0][1]["Params"]["Key"], "private/object")
         self.assertEqual(self.storage.client.calls[0][1]["ExpiresIn"], 3600)
 
+    def test_signed_upload_size_is_returned_to_client(self):
+        transfer = self.storage._transfer("private/object", expected_size_bytes=1024)
+        self.assertEqual(transfer["headers"], {"Content-Length": "1024"})
+        self.assertEqual(self.storage.client.calls[0][1]["Params"]["ContentLength"],1024)
+
     def test_requested_upload_url_lifetime_is_capped(self):
         transfer = self.storage._transfer("private/object", expires_in=7200)
         self.assertEqual(transfer["expiresInSeconds"], 3600)

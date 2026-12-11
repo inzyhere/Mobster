@@ -58,10 +58,17 @@ class NeonObjectStorage:
             raise RuntimeError("Incomplete Mobster storage configuration; missing: " + ", ".join(missing))
         return cls(endpoint=values[0], region=values[1], access_key_id=values[2], secret_access_key=values[3], bucket=values[4])
 
-    def _transfer(self, object_key, expires_in=3600):
+    def _transfer(self, object_key, expires_in=3600, *, expected_size_bytes=None):
+        params = {"Bucket": self.bucket, "Key": object_key}
+        headers = {}
+        if expected_size_bytes is not None:
+            if type(expected_size_bytes) is not int or not 1 <= expected_size_bytes <= 5 * 1024**3:
+                raise ValueError("invalid signed upload length")
+            params["ContentLength"] = expected_size_bytes
+            headers["Content-Length"] = str(expected_size_bytes)
         url = self.client.generate_presigned_url(
             "put_object",
-            Params={"Bucket": self.bucket, "Key": object_key},
+            Params=params,
             ExpiresIn=max(60, min(int(expires_in), 3600)),
             HttpMethod="PUT",
         )
@@ -69,7 +76,7 @@ class NeonObjectStorage:
             "provider": self.PROVIDER,
             "method": "PUT",
             "url": url,
-            "headers": {},
+            "headers": headers,
             "expiresInSeconds": max(60, min(int(expires_in), 3600)),
         }
 
@@ -85,13 +92,18 @@ class NeonObjectStorage:
             "provider": self.PROVIDER,
             "storage_upload_id": str(upload_id),
             "object_key": object_key,
-            "transfer": self._transfer(object_key),
+            "transfer": self._transfer(object_key, expected_size_bytes=expected_size_bytes),
         }
 
     def get_upload_instructions(self, upload_id, storage_upload_id, object_key):
         if str(upload_id) != str(storage_upload_id):
             raise ValueError("storage upload identifier mismatch")
         return self._transfer(object_key)
+
+    def get_bounded_upload_instructions(self, upload_id, storage_upload_id, object_key, size_bytes):
+        if str(upload_id) != str(storage_upload_id):
+            raise ValueError("storage upload identifier mismatch")
+        return self._transfer(object_key, expected_size_bytes=int(size_bytes))
 
     @staticmethod
     def _detect_mime(prefix):
@@ -200,7 +212,7 @@ class NeonObjectStorage:
         """
         import uuid
         content_id = str(uuid.UUID(str(content_id)))
-        if (not isinstance(source_key, str) or not source_key.startswith("private/fluxhub/")
+        if (not isinstance(source_key, str) or not source_key.startswith(("private/fluxhub/", "private/mobster/"))
                 or source_key.startswith("private/fluxhub/immutable/")):
             raise ValueError("upload staging object key is invalid")
         if not isinstance(sha256, str) or len(sha256) != 64:
@@ -278,7 +290,9 @@ class NeonObjectStorage:
 
     def delete_object(self, object_key):
         """Delete a private staging object after its promoted copy is committed."""
-        if not isinstance(object_key, str) or not object_key.startswith("private/fluxhub/"):
+        if (not isinstance(object_key, str)
+                or not object_key.startswith(("private/fluxhub/", "private/mobster/"))
+                or object_key.startswith("private/fluxhub/immutable/")):
             raise ValueError("private upload object key is required")
         self.client.delete_object(Bucket=self.bucket, Key=object_key)
 

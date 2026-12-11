@@ -11,6 +11,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from .storage_provider import UploadStorageProvider
+from .storage_lifecycle import quota_limits, reserve_capacity
 
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -104,6 +105,7 @@ class PostgresUploadCoordinator:
         if not isinstance(session_ttl, timedelta) or session_ttl <= timedelta(0):
             raise ValueError("session_ttl must be a positive timedelta")
         self.session_ttl = session_ttl
+        self.owner_quota, self.total_quota = quota_limits()
 
     def create_session(self, creator_account_id, *, idempotency_key, display_name,
                        declared_mime_type, size_bytes, visibility="private"):
@@ -141,7 +143,7 @@ class PostgresUploadCoordinator:
             )
             cur.execute(
                 """SELECT upload_id, request_digest, storage_provider, storage_upload_id,
-                          storage_object_key, state, expires_at, content_id
+                          storage_object_key, state, expires_at, content_id, expected_size_bytes
                    FROM fluxhub_upload_session
                    WHERE creator_account_id = %s AND idempotency_key = %s
                    FOR UPDATE""",
@@ -163,7 +165,11 @@ class PostgresUploadCoordinator:
                 transfer = None
                 if prior[5] in {"created", "uploading"}:
                     try:
-                        transfer = self.storage.get_upload_instructions(prior[0], prior[3], prior[4])
+                        bounded = getattr(self.storage, "get_bounded_upload_instructions", None)
+                        if callable(bounded):
+                            transfer = bounded(prior[0], prior[3], prior[4], prior[8])
+                        else:
+                            transfer = self.storage.get_upload_instructions(prior[0], prior[3], prior[4])
                     except Exception as exc:
                         raise UploadStorageUnavailable("storage provider could not resume the upload") from exc
                     transfer = _validate_transfer_expiry(transfer)
@@ -171,6 +177,9 @@ class PostgresUploadCoordinator:
                     prior[0], prior[5], prior[6], prior[7], transfer, replayed=True,
                 )
 
+            if not reserve_capacity(cur, creator_id, size_bytes,
+                                    owner_limit=self.owner_quota,total_limit=self.total_quota):
+                raise UploadTooLarge("Upload storage quota reached")
             upload_id = str(uuid.uuid4())
             expires_at = datetime.now(timezone.utc) + self.session_ttl
             object_key = "private/mobster/" + creator_id + "/" + upload_id

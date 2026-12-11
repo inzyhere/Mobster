@@ -65,6 +65,11 @@ internal object MobsterNativeUpload {
             val names = headers.keys()
             while (names.hasNext()) {
                 val name = names.next()
+                if (name.equals("Content-Length", true)) {
+                    check(headers.getString(name).toLongOrNull() == selection.bytes)
+                    // Fixed-length streaming emits the signed Content-Length.
+                    continue
+                }
                 check(name.equals("Content-Type", true) || name.equals("Content-MD5", true) ||
                     name.equals("x-amz-checksum-sha256", true))
                 val value = headers.getString(name)

@@ -27,6 +27,8 @@ class FakeCursor:
         self.connection.calls.append((query, params))
         if "SELECT upload_id, request_digest" in query:
             self.one = self.connection.prior_session
+        elif "COALESCE(sum(expected_size_bytes)" in query:
+            self.one = self.connection.quota_usage
         elif "SELECT display_name, declared_mime_type" in query:
             self.one = self.connection.finalize_session
         elif "INSERT INTO content_item" in query:
@@ -42,6 +44,7 @@ class FakeConnection:
     def __init__(self):
         self.calls = []
         self.prior_session = None
+        self.quota_usage = (0, 0)
         self.finalize_session = None
         self.content_inserted = False
         self.outbox_events = []
@@ -119,6 +122,15 @@ class UploadCoordinatorTests(unittest.TestCase):
                 display_name="large.bin", declared_mime_type="application/octet-stream",
                 size_bytes=101,
             )
+        self.assertEqual(self.storage.created, [])
+
+    def test_quota_rejects_before_storage_grant(self):
+        self.service.owner_quota = 100
+        self.service.total_quota = 1000
+        self.connection.quota_usage = (90, 90)
+        with self.assertRaises(UploadTooLarge):
+            self.service.create_session(ACCOUNT,idempotency_key="create-upload-key-0003",
+                display_name="photo.png",declared_mime_type="image/png",size_bytes=11)
         self.assertEqual(self.storage.created, [])
 
     def test_same_create_key_and_request_replays(self):

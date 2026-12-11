@@ -386,7 +386,7 @@ class UploadOutboxWorker:
                 if not isinstance(expected_hash, str) or not _SHA256.fullmatch(expected_hash):
                     raise InvalidScanEvidence("job_hash_invalid")
                 if (not isinstance(object_key, str)
-                        or not object_key.startswith("private/fluxhub/")
+                        or not object_key.startswith(("private/fluxhub/", "private/mobster/"))
                         or object_key.startswith("private/fluxhub/immutable/")):
                     raise InvalidScanEvidence("job_object_key_invalid")
                 source_version = payload.get("objectVersion")

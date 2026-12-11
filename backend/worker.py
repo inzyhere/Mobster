@@ -26,10 +26,12 @@ import psycopg
 try:
     from mobster.neon_object_storage import NeonObjectStorage
     from mobster.upload_outbox_worker import UploadOutboxWorker
+    from mobster.storage_lifecycle import cleanup_abandoned
     from mobster.upload_safety_adapters import create_clamav_scanner, create_ffprobe_extractor
 except ModuleNotFoundError:
     from backend.mobster.neon_object_storage import NeonObjectStorage
     from backend.mobster.upload_outbox_worker import UploadOutboxWorker
+    from backend.mobster.storage_lifecycle import cleanup_abandoned
     from backend.mobster.upload_safety_adapters import create_clamav_scanner, create_ffprobe_extractor
 
 
@@ -131,7 +133,18 @@ def main() -> None:
         "configured" if extractor else "missing",
     )
 
+    # Explicit operator opt-in: existing media is never swept by this job.
+    cleanup_enabled = os.environ.get("MOBSTER_ENABLE_STAGING_CLEANUP", "false").lower() == "true"
+    next_cleanup = 0.0
     while not shutdown.is_set():
+        if cleanup_enabled and time.monotonic() >= next_cleanup:
+            next_cleanup = time.monotonic() + 3600
+            try:
+                with psycopg.connect(database_url, connect_timeout=10) as cleanup_connection:
+                    result = cleanup_abandoned(cleanup_connection, storage)
+                    logger.info("Abandoned staging cleanup: %s", result)
+            except Exception:
+                logger.exception("Staging cleanup failed; reservations retained")
         try:
             result = worker.run_once()
             did_work = any(
