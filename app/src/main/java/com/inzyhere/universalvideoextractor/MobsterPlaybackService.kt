@@ -208,7 +208,18 @@ class MobsterPlaybackService : MediaSessionService() {
             restoreJob = null
             persistPlaybackPosition()
             val resolved = JSONObject(payload)
-            val source = createResolvedMediaSource(resolved)
+            // Use a separately resolved audio rendition instead of merging and
+            // downloading a video track which the user never watches.
+            val audioUrl = resolved.optString("audio_url")
+            val source = if (audioUrl.startsWith("https://") || audioUrl.startsWith("http://")) {
+                val headers = resolved.optJSONObject("audio_headers") ?: JSONObject()
+                val map = buildMap<String, String> {
+                    val keys = headers.keys()
+                    while (keys.hasNext()) { val key = keys.next(); put(key, headers.optString(key)) }
+                }
+                val audioItem = MediaItem.Builder().setMediaId(playbackKey).setUri(audioUrl).build()
+                MediaPlaybackCache.mediaSourceFactory(this@MobsterPlaybackService, map).createMediaSource(audioItem)
+            } else createResolvedMediaSource(resolved)
             preloadedHomeSources.values.forEach { preloadManager.remove(it.source) }
             preloadedHomeSources.clear()
             homePreloadPolicy.currentIndex = C.INDEX_UNSET

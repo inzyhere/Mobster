@@ -69,8 +69,8 @@ _MUSIC_EXCLUDED_TERMS = (
     "lecture", "speech", "talk show", "commentary",
 )
 _MUSIC_TITLE_MARKERS = (
-    "official music video", "official video", "official audio",
-    "lyrics", "lyric video", "music video", "full song", "audio",
+    "official music video", "official audio",
+    "lyrics", "lyric video", "music video", "full song",
     "soundtrack", "ost", "single",
 )
 
@@ -83,7 +83,10 @@ def _is_music_candidate(item):
     # Live and scheduled broadcasts have their own dedicated surface. Do not
     # let them enter the Music track queue just because their title/tags match.
     live_status = str(item.get("live_status") or "").strip().lower()
-    if _explicit_true(item.get("is_live")) or live_status in ("is_live", "is_upcoming"):
+    if (item.get("_type") in ("playlist", "multi_video", "channel") or
+            item.get("entries") is not None or item.get("playlist_count") or
+            "/playlist" in urlparse(str(item.get("url") or "")).path.lower() or
+            _explicit_true(item.get("is_live")) or live_status in ("is_live", "is_upcoming")):
         return False
     tags = item.get("tags") or []
     if isinstance(tags, str):
@@ -1948,7 +1951,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
 
     if surface == "music":
         # Do not allow the general video ranker to refill Music with unrelated videos.
-        videos = [item for item in videos if _is_music_candidate(item)]
+        videos = [dict(item, music_track=True) for item in videos if _is_music_candidate(item)]
     if surface == "live":
         # Only provider-confirmed live broadcasts belong in this tab. Upcoming
         # and ended streams are deliberately excluded rather than mislabeled.

@@ -89,6 +89,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import coil.compose.AsyncImage
 import com.google.firebase.auth.FirebaseAuth
 import com.chaquo.python.Python
@@ -409,6 +412,8 @@ private fun DiscoverySearchScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
+    val searchFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
     val defaultQuery = initialQuery.trim()
     var query by remember { mutableStateOf(defaultQuery) }
     var selectedTab by remember {
@@ -648,7 +653,7 @@ private fun DiscoverySearchScreen(
 
         // Playlist discovery has an independent deadline. The video-search
         // first-paint window used to cancel slower YouTube playlist parsing.
-        if (tab in setOf("All", "Playlists", "Music")) {
+        if (tab in setOf("All", "Playlists")) {
             val playlistPage = if (append) page + 1 else 0
             scope.launch {
                 val playlistPayload = withContext(Dispatchers.IO) {
@@ -791,6 +796,7 @@ private fun DiscoverySearchScreen(
                 } else {
                     val playlistArray = json.optJSONArray("playlists") ?: JSONArray()
                     val foundPlaylists = buildList {
+                        if (tab !in setOf("All", "Playlists")) return@buildList
                         for (index in 0 until playlistArray.length()) {
                             val item = playlistArray.optJSONObject(index) ?: continue
                             val url = item.optString("url")
@@ -813,6 +819,7 @@ private fun DiscoverySearchScreen(
                             val item = array.optJSONObject(index) ?: continue
                             val url = item.optString("url")
                             if (!url.startsWith("https://") && !url.startsWith("http://")) continue
+                            if (tab == "Music" && !item.optBoolean("music_track")) continue
                             add(DiscoverySearchResult(
                                 item.optString("id", url),
                                 item.optString("title", "Video"),
@@ -881,13 +888,29 @@ private fun DiscoverySearchScreen(
         }
     }
 
-    LaunchedEffect(query) {
-        // Suggestions stay local until Mobster Directory exposes its own suggestion endpoint.
+    LaunchedEffect(query, hasSearched, history) {
+        val prefix = query.trim()
         suggestions = emptyList()
+        if (hasSearched || prefix.isEmpty()) return@LaunchedEffect
+        val local = history.filter { it.startsWith(prefix, ignoreCase = true) &&
+            !it.equals(prefix, ignoreCase = true) }.distinctBy { it.lowercase() }.take(7)
+        suggestions = local
+        if (prefix.length < 3 || prefix.length > 100 ||
+            BuildConfig.MOBSTER_SEARCH_API_BASE_URL.isBlank()) return@LaunchedEffect
+        delay(450)
+        val titles = try {
+            searchMobsterDirectory(prefix, 0).results.map { it.title.trim() }
+                .filter { it.length in 3..120 && it.startsWith(prefix, ignoreCase = true) &&
+                    !it.equals(prefix, ignoreCase = true) }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (_: Exception) { emptyList() }
+        if (!hasSearched && query.trim() == prefix)
+            suggestions = (local + titles).distinctBy { it.lowercase() }.take(7)
     }
 
     LaunchedEffect(defaultQuery) {
         if (defaultQuery.isNotBlank()) runSearch(defaultQuery)
+        else { searchFocus.requestFocus(); keyboard?.show() }
     }
 
     BackHandler(onBack = onBack)
@@ -910,8 +933,16 @@ private fun DiscoverySearchScreen(
             }
             TextField(
                 value = query,
-                onValueChange = { query = it; hasSearched = false },
-                modifier = Modifier.weight(1f),
+                onValueChange = {
+                    if (it != query) {
+                        searchGeneration++
+                        loading = false
+                        suggestions = emptyList()
+                        query = it
+                        hasSearched = false
+                    }
+                },
+                modifier = Modifier.weight(1f).focusRequester(searchFocus),
                 singleLine = true,
                 shape = RoundedCornerShape(MobsterCorners.control),
                 colors = TextFieldDefaults.colors(
@@ -921,17 +952,20 @@ private fun DiscoverySearchScreen(
                     focusedIndicatorColor = Color.Transparent,
                     unfocusedIndicatorColor = Color.Transparent
                 ),
-                placeholder = { Text("Search videos, creators, music...") },
+                placeholder = { Text("Search Mobster", maxLines = 1) },
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                 trailingIcon = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
+                        if (hasSearched) IconButton(
                             onClick = { showProviderFilters = true },
-                            enabled = hasSearched
+                            enabled = true
                         ) {
                             Icon(Icons.Outlined.Tune, contentDescription = "Filter results")
                         }
                         if (query.isNotBlank()) IconButton(onClick = {
+                            searchGeneration++
+                            loading = false
+                            suggestions = emptyList()
                             query = ""
                             results = emptyList()
                             globalResults = emptyList()
@@ -973,27 +1007,6 @@ private fun DiscoverySearchScreen(
         }
 
         if (!hasSearched && suggestions.isEmpty() && query.isBlank()) {
-            Text("Popular Topics", Modifier.padding(start = MobsterSpacing.md, top = MobsterSpacing.lg, bottom = MobsterSpacing.sm),
-                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Column(
-                Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md),
-                verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
-            ) {
-                listOf(
-                    listOf("Trending", "Music"),
-                    listOf("Gaming", "Comedy")
-                ).forEach { rowTerms ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
-                        rowTerms.forEach { term ->
-                            FilterChip(
-                                selected = false,
-                                onClick = { runSearch(term) },
-                                label = { Text(term) }
-                            )
-                        }
-                    }
-                }
-            }
             if (history.isNotEmpty()) {
                 Row(
                     Modifier.fillMaxWidth().padding(start = MobsterSpacing.md, end = MobsterSpacing.sm, top = MobsterSpacing.lg),
@@ -1006,7 +1019,7 @@ private fun DiscoverySearchScreen(
                         history = FeedEngagement.clearSearchHistory(context)
                     }) { Text("Clear all") }
                 }
-                history.take(8).forEach { term ->
+                history.distinctBy { it.lowercase() }.take(5).forEach { term ->
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum).clickable { runSearch(term) }
                             .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
@@ -1219,7 +1232,7 @@ private fun DiscoverySearchScreen(
                         }
                     }
                     items(
-                        if (selectedTab == "Playlists" || selectedTab == "All" || selectedTab == "Music") playlists.filter {
+                        if (selectedTab == "Playlists" || selectedTab == "All") playlists.filter {
                             selectedProvider == "All providers" || it.platform.equals(selectedProvider, ignoreCase = true)
                         } else emptyList(),
                         key = { "playlist:${it.url}" }
@@ -1263,7 +1276,8 @@ private fun DiscoverySearchScreen(
                         },
                         key = { it.url }
                     ) { item ->
-                        SearchResultCard(
+                        if (selectedTab == "Music") MusicSearchTrackRow(item, onPlay = { openMedia(item) }, onDownload = { downloadMedia(item) })
+                        else SearchResultCard(
                             item = item,
                             onPlay = { openMedia(item) },
                             onDownload = { downloadMedia(item) }
@@ -1289,7 +1303,7 @@ private fun DiscoverySearchScreen(
                 }
             }
         }
-        MobsterPlaybackMiniPlayer(
+        if (hasSearched) MobsterPlaybackMiniPlayer(
             onOpen = { mediaUrl, title, artwork, audioOnly ->
                 context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
                     putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, mediaUrl)
@@ -1300,7 +1314,7 @@ private fun DiscoverySearchScreen(
                 })
             }
         )
-        MobsterBottomBar(selectedTab = 6, onSelect = { destination ->
+        if (hasSearched) MobsterBottomBar(selectedTab = 6, onSelect = { destination ->
             if (destination != 6) onNavigate(destination)
         })
     }
@@ -1530,4 +1544,24 @@ private fun SearchInlinePreview(
 private fun formatSearchDuration(seconds: Int): String {
     val safe = seconds.coerceAtLeast(0)
     return "${safe / 60}:${(safe % 60).toString().padStart(2, '0')}"
+}
+
+@Composable
+private fun MusicSearchTrackRow(item: DiscoverySearchResult, onPlay: () -> Unit, onDownload: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onPlay).padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Surface(Modifier.size(64.dp), shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+            if (item.thumbnail.isNotBlank()) AsyncImage(model = item.thumbnail, contentDescription = null,
+                modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            else Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.MusicNote, contentDescription = null) }
+        }
+        Column(Modifier.weight(1f)) {
+            Text(item.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(item.artist.ifBlank { item.uploader.ifBlank { item.platform } } +
+                (if (item.duration > 0) " · " + formatSearchDuration(item.duration) else ""),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        IconButton(onClick = onDownload) { Icon(Icons.Outlined.Download, contentDescription = "Download track") }
+    }
 }
