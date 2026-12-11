@@ -1,6 +1,7 @@
 package com.inzyhere.universalvideoextractor
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -15,6 +16,12 @@ import java.util.UUID
 
 @Composable
 internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit) {
+    var commentPost by remember(owner) { mutableStateOf<String?>(null) }
+    commentPost?.let { post ->
+        BackHandler { commentPost = null }
+        key(post) { MobsterNativeCommentScreen(owner, post, onBack = { commentPost = null }) }
+        return
+    }
     val scope = rememberCoroutineScope()
     var own by remember(owner) { mutableStateOf(false) }
     var posts by remember(owner, own) { mutableStateOf<List<JSONObject>>(emptyList()) }
@@ -165,6 +172,8 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit) {
                                 onClick = { setLike(post.getString("postId"), !liked) }) {
                                 Text((if (liked) "Liked" else "Like") + " · " + post.optLong("likeCount"))
                             }
+                            TextButton(enabled = !loading && likeBusy == null && followingBusy == null && !posting,
+                                onClick = { commentPost = post.getString("postId") }) { Text("Comments") }
                         }
                         if (own) Text("Review: " + post.optString("moderationState") +
                             " · " + post.optString("publicationState"), style = MaterialTheme.typography.labelSmall)

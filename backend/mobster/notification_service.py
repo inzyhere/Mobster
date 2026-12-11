@@ -37,6 +37,17 @@ def emit_post_like(connection, recipient, actor, post):
             (str(uuid.uuid4()), recipient, actor, post))
 
 
+def emit_post_comment(connection, recipient, actor, post):
+    recipient, actor, post = _id(recipient), _id(actor), _id(post)
+    if recipient == actor:
+        return
+    with connection.cursor() as cur:
+        cur.execute("""INSERT INTO mobster_notification
+            (notification_id, recipient_id, actor_id, kind, post_id)
+            VALUES (%s, %s, %s, 'post_comment', %s) ON CONFLICT DO NOTHING""",
+            (str(uuid.uuid4()), recipient, actor, post))
+
+
 def inbox(connection, account_id, *, limit=20, cursor=None):
     owner = _id(account_id)
     if type(limit) is not int or not 1 <= limit <= 50:
@@ -63,14 +74,18 @@ def inbox(connection, account_id, *, limit=20, cursor=None):
                     AND (n.kind = 'new_follower' OR EXISTS (
                         SELECT 1 FROM social_post sp
                         JOIN content_item ci ON ci.content_id = sp.post_id
-                        JOIN feed_item_feedback f ON f.content_id = sp.post_id
-                        WHERE sp.post_id = n.post_id AND sp.creator_account_id = n.recipient_id
+                         WHERE sp.post_id = n.post_id AND sp.creator_account_id = n.recipient_id
                           AND sp.visibility = 'public' AND sp.publication_state = 'published'
                           AND ci.visibility = 'public' AND ci.publication_state = 'published'
                           AND ci.moderation_state = 'approved' AND ci.deleted_at IS NULL
                           AND ci.rights_state IN ('pending','cleared')
                           AND ci.safety_state = 'clean' AND ci.availability_state = 'available'
-                          AND f.account_id = n.actor_id AND f.feedback_type = 'like' AND f.is_active))
+                          AND ((n.kind = 'post_like' AND EXISTS (
+                              SELECT 1 FROM feed_item_feedback f WHERE f.content_id = sp.post_id
+                                AND f.account_id = n.actor_id AND f.feedback_type = 'like' AND f.is_active))
+                            OR (n.kind = 'post_comment' AND EXISTS (
+                              SELECT 1 FROM mobster_post_comment c WHERE c.post_id = sp.post_id
+                                AND c.author_id = n.actor_id AND c.state = 'approved')))))
                     AND NOT EXISTS (SELECT 1 FROM account_block b
                        WHERE (b.blocker_account_id = n.recipient_id AND b.blocked_account_id = n.actor_id)
                           OR (b.blocked_account_id = n.recipient_id AND b.blocker_account_id = n.actor_id))"""

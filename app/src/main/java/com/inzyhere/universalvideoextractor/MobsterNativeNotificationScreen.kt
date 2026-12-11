@@ -76,6 +76,7 @@ internal fun MobsterNativeNotificationScreen(owner: String, onBack: () -> Unit) 
                         Text(when (entry.optString("kind")) {
                             "new_follower" -> actorName + " followed you."
                             "post_like" -> actorName + " liked your post."
+                            "post_comment" -> actorName + " commented on your post."
                             else -> "New account activity."
                         },
                             style = if (read) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleSmall)
