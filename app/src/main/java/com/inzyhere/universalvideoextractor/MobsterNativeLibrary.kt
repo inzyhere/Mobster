@@ -47,7 +47,7 @@ internal object MobsterNativeLibrary {
                             val body = if (current.selected(write.kind))
                                 JSONObject().put("action", "remove").put("url", write.body.getString("url"))
                             else write.body
-                            performChange(write.owner, write.kind, body)
+                            performChange(write.owner, write.kind, body, write.body)
                         }
                     } else change(write.owner, write.kind, write.body)
                 } catch (cancelled: CancellationException) {
@@ -79,9 +79,12 @@ internal object MobsterNativeLibrary {
         writes.withLock { performChange(owner, kind, body) }
     }
 
-    private suspend fun performChange(owner: String, kind: String, body: JSONObject) {
+    private suspend fun performChange(owner: String, kind: String, body: JSONObject, metadata: JSONObject = body) {
         MobsterSession.authenticated("POST", "/me/library/" + kind, body, expectedId = owner)
-        if (MobsterSession.accountId.value == owner) revision.value++
+        if (MobsterSession.accountId.value == owner) {
+            MobsterNativeEngagement.confirmedLibraryChange(owner, kind, body, metadata)
+            revision.value++
+        }
     }
 
     suspend fun reactionState(owner: String, url: String): ReactionState {

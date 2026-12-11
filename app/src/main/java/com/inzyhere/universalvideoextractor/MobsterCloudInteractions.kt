@@ -80,11 +80,13 @@ object MobsterCloudInteractions {
     private fun publishHistory() { historyState.value = history.values.sortedByDescending { it.watchedAt } }
     private fun publishCreatorFollows() { creatorFollowsState.value = creatorFollows.keys.toSet() }
     private fun publishEngagementEvents() { engagementEventsRevisionState.value += 1 }
-    fun engagementEventRows(): List<JSONObject> = engagementEvents.values.sortedBy { it.optLong("at") }.map { JSONObject(it.toString()) }
+    fun engagementEventRows(): List<JSONObject> =
+        MobsterSession.accountId.value?.let { MobsterNativeEngagement.rows(it) }
+            ?: engagementEvents.values.sortedBy { it.optLong("at") }.map { JSONObject(it.toString()) }
     fun creatorFollowKeys(): List<String> = creatorFollows.keys.toList()
     fun creatorFollowNames(): List<String> = creatorFollows.values.mapNotNull { it["creatorName"] as? String }.filter(String::isNotBlank).distinct()
     suspend fun awaitEngagementEvents(timeoutMs: Long = 4_000L) {
-        if (auth.currentUser == null) return
+        if (MobsterSession.accountId.value != null || auth.currentUser == null) return
         withTimeoutOrNull(timeoutMs) {
             engagementEventsReadyState.first { it }
             creatorFollowsReadyState.first { it }

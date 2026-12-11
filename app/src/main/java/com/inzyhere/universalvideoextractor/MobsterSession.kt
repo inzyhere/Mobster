@@ -44,6 +44,7 @@ internal object MobsterSession {
                 saved.getString("origin") == BuildConfig.MOBSTER_ACCOUNT_API_URL) {
                 val id = validate(saved)
                 session = saved
+                MobsterNativeEngagement.bind(id)
                 owner.value = id
             } else forget()
         } catch (_: Exception) {
@@ -85,12 +86,14 @@ internal object MobsterSession {
             throw failure
         }
         session = value
+        MobsterNativeEngagement.bind(id)
         owner.value = id
     }
 
     private fun forget() {
         file.delete()
         session = null
+        MobsterNativeEngagement.bind(null)
         owner.value = null
     }
 

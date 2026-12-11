@@ -22,6 +22,7 @@ object FeedEngagement {
     private const val FOLLOWED_CREATORS_CACHE_UID = "followed_creators_cache_uid"
     private const val FOLLOWED_CREATORS_REFRESH_INTERVAL_MS = 21600000L
     fun shouldRefreshFollowedCreators(context: Context): Boolean {
+        if (MobsterSession.accountId.value != null) return false
         val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return false
         val prefs = engagementPrefs(context)
         if (prefs.getString(FOLLOWED_CREATORS_REFRESH_UID, null) != uid) return true
@@ -50,7 +51,10 @@ object FeedEngagement {
 
     private fun currentEventRows(): JSONArray {
         val rows = JSONArray()
-        if (FirebaseAuth.getInstance().currentUser != null) {
+        val nativeOwner = MobsterSession.accountId.value
+        if (nativeOwner != null) {
+            MobsterNativeEngagement.rows(nativeOwner).forEach(rows::put)
+        } else if (FirebaseAuth.getInstance().currentUser != null) {
             MobsterCloudInteractions.engagementEventRows().forEach(rows::put)
         } else synchronized(anonymousEvents) {
             anonymousEvents.forEach { rows.put(JSONObject(it.toString())) }
@@ -59,7 +63,9 @@ object FeedEngagement {
     }
 
     // Only ranker weights, aggregate training metadata and explicit sync consent remain local.
-    private fun engagementPrefs(context: Context) = mobsterAccountPreferences(context, PREFS)
+    private fun engagementPrefs(context: Context) = MobsterSession.accountId.value?.let {
+        mobsterAccountPreferences(context, PREFS, "native_" + it)
+    } ?: mobsterAccountPreferences(context, PREFS)
 
     fun record(
         context: Context,
@@ -89,7 +95,11 @@ object FeedEngagement {
             .put("creator", creator).put("platform", platform).put("topic", topic)
             .put("query", topic).put("value", value).put("duration", duration)
             .put("surface", surface).put("position", position).put("thumbnail", thumbnail).put("at", eventAt)
-        if (FirebaseAuth.getInstance().currentUser != null) {
+        val nativeOwner = MobsterSession.accountId.value
+        if (nativeOwner != null) {
+            MobsterNativeEngagement.record(nativeOwner, event)
+            return // Never trigger legacy cloud workers for native personalization.
+        } else if (FirebaseAuth.getInstance().currentUser != null) {
             MobsterCloudInteractions.recordEngagementEvent(context, event)
         } else {
             synchronized(anonymousEvents) {
@@ -118,7 +128,10 @@ object FeedEngagement {
     }
 
     fun removeSearchHistory(context: Context, term: String): List<String> {
-        if (FirebaseAuth.getInstance().currentUser != null) {
+        val nativeOwner = MobsterSession.accountId.value
+        if (nativeOwner != null) {
+            MobsterNativeEngagement.clearSearch(nativeOwner, term)
+        } else if (FirebaseAuth.getInstance().currentUser != null) {
             MobsterCloudInteractions.removeSearchHistory(context, term)
         } else synchronized(anonymousEvents) {
             anonymousEvents.removeAll { it.optString("type") == "search" && it.optString("title") == term }
@@ -127,7 +140,10 @@ object FeedEngagement {
     }
 
     fun clearSearchHistory(context: Context): List<String> {
-        if (FirebaseAuth.getInstance().currentUser != null) {
+        val nativeOwner = MobsterSession.accountId.value
+        if (nativeOwner != null) {
+            MobsterNativeEngagement.clearSearch(nativeOwner)
+        } else if (FirebaseAuth.getInstance().currentUser != null) {
             MobsterCloudInteractions.clearSearchHistory(context)
         } else synchronized(anonymousEvents) {
             anonymousEvents.removeAll { it.optString("type") == "search" }
@@ -225,14 +241,18 @@ object FeedEngagement {
             }
         }
         skippedByUrl.values.flatten().forEach { (_, skippedTitle) -> skipped.put(skippedTitle) }
+        val nativeOwner = MobsterSession.accountId.value
         val currentLiked = JSONArray().apply {
-            MobsterCloudInteractions.likedEntries().forEach { if (it.title.isNotBlank()) put(it.title) }
+            if (nativeOwner != null) MobsterNativeEngagement.selectedTitles(nativeOwner, "liked").forEach(::put)
+            else MobsterCloudInteractions.likedEntries().forEach { if (it.title.isNotBlank()) put(it.title) }
         }
         val currentDisliked = JSONArray().apply {
-            MobsterCloudInteractions.dislikedEntries().forEach { if (it.title.isNotBlank()) put(it.title) }
+            if (nativeOwner != null) MobsterNativeEngagement.selectedTitles(nativeOwner, "disliked").forEach(::put)
+            else MobsterCloudInteractions.dislikedEntries().forEach { if (it.title.isNotBlank()) put(it.title) }
         }
         val currentSaved = JSONArray().apply {
-            MobsterCloudInteractions.savedEntries().forEach { if (it.title.isNotBlank()) put(it.title) }
+            if (nativeOwner != null) MobsterNativeEngagement.selectedTitles(nativeOwner, "saved").forEach(::put)
+            else MobsterCloudInteractions.savedEntries().forEach { if (it.title.isNotBlank()) put(it.title) }
         }
         val feedbackEvents = JSONArray()
         val firstFeedback = (rows.length() - 500).coerceAtLeast(0)
@@ -248,9 +268,10 @@ object FeedEngagement {
         val personalizationStrength = engagementPrefs(context)
             .getInt("personalization_strength", 65).coerceIn(0, 100) / 100.0
         val followedCreators = JSONArray().apply {
-            (MobsterCloudInteractions.creatorFollowNames() + cachedFollowedCreators(context)).distinct().forEach(::put)
+            if (nativeOwner == null)
+                (MobsterCloudInteractions.creatorFollowNames() + cachedFollowedCreators(context)).distinct().forEach(::put)
         }
-        val followedCreatorKeys = MobsterCloudInteractions.creatorFollowKeys()
+        val followedCreatorKeys = if (nativeOwner == null) MobsterCloudInteractions.creatorFollowKeys() else emptyList()
         val profile = JSONObject()
             .put("followed_creators", followedCreators)
             .put("followed_creator_keys", JSONArray(followedCreatorKeys.toList()))
@@ -265,11 +286,13 @@ object FeedEngagement {
         adaptiveModel(context)?.let { profile.put("adaptive_ranker", it) }
         // YouTube-derived interests influence both Home and Shorts, including
         // candidates from non-YouTube platforms. No OAuth token leaves the UI.
-        val youtubeProfile = YouTubeAccountClient.recommendationProfile(context)
-        val youtubeKeys = youtubeProfile.keys()
-        while (youtubeKeys.hasNext()) {
-            val key = youtubeKeys.next()
-            profile.put(key, youtubeProfile.get(key))
+        if (nativeOwner == null) {
+            val youtubeProfile = YouTubeAccountClient.recommendationProfile(context)
+            val youtubeKeys = youtubeProfile.keys()
+            while (youtubeKeys.hasNext()) {
+                val key = youtubeKeys.next()
+                profile.put(key, youtubeProfile.get(key))
+            }
         }
         return profile
     }
@@ -283,6 +306,7 @@ object FeedEngagement {
     }.getOrNull()
 
     fun cloudLearningSyncEnabled(context: Context): Boolean {
+        if (MobsterSession.accountId.value != null) return false
         val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return false
         val prefs = engagementPrefs(context)
         return prefs.getBoolean("cloud_learning_sync_enabled", false) &&
@@ -333,6 +357,7 @@ object FeedEngagement {
     }
 
     fun hasPendingCloudRevocation(context: Context): Boolean {
+        if (MobsterSession.accountId.value != null) return false
         val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return false
         val prefs = engagementPrefs(context)
         return prefs.getBoolean("cloud_revocation_pending_$uid", false) ||
@@ -340,6 +365,7 @@ object FeedEngagement {
     }
 
     fun cloudLearningSyncLocallyBlocked(context: Context): Boolean {
+        if (MobsterSession.accountId.value != null) return false
         val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return false
         val prefs = engagementPrefs(context)
         return prefs.getBoolean("cloud_learning_sync_blocked_$uid", false) ||
@@ -347,6 +373,7 @@ object FeedEngagement {
     }
 
     fun shouldRefreshCloudSyncConsent(context: Context): Boolean {
+        if (MobsterSession.accountId.value != null) return false
         val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return false
         if (cloudLearningSyncLocallyBlocked(context)) return false
         val prefs = engagementPrefs(context)
@@ -552,7 +579,8 @@ object FeedEngagement {
     fun isSaved(context: Context, url: String): Boolean = MobsterCloudInteractions.isSaved(url)
 
     fun satisfaction(context: Context, url: String, surface: String = "home"): String =
-        MobsterCloudInteractions.satisfaction(url, surface)
+        MobsterSession.accountId.value?.let { MobsterNativeEngagement.satisfaction(it, url, surface) }
+            ?: MobsterCloudInteractions.satisfaction(url, surface)
 
     /** Explicit, reversible satisfaction feedback; never inferred from watch time. */
     fun setSatisfaction(
@@ -560,6 +588,12 @@ object FeedEngagement {
         platform: String = "", surface: String = "home", duration: Long = 0L,
         position: Int = -1, thumbnail: String = "", positive: Boolean
     ): String {
+        MobsterSession.accountId.value?.let { id ->
+            return MobsterNativeEngagement.setSatisfaction(id, JSONObject()
+                .put("url", url).put("title", title).put("creator", creator)
+                .put("platform", platform).put("surface", surface).put("duration", duration)
+                .put("position", position).put("thumbnail", thumbnail), positive)
+        }
         if (url.isBlank() || !MobsterCloudInteractions.ensureSignedIn(
                 context, if (positive) "satisfaction_positive" else "satisfaction_negative",
                 url, title, creator, platform, thumbnail, surface
