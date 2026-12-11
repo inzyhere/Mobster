@@ -860,9 +860,13 @@ private fun ShortVideoPage(
                 backgroundAlpha = .38f
             )
         }
-        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = MobsterSpacing.md, end = 82.dp, bottom = MobsterSpacing.xxl)) {
+        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(192.dp)
+            .background(androidx.compose.ui.graphics.Brush.verticalGradient(
+                listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)))))
+        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = MobsterSpacing.md, end = 82.dp, bottom = MobsterSpacing.xxl),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(video.title, color = Color.White, style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             // Keep required license attribution, but never expose the provider/source
             // name in the user-facing Shorts overlay.
             if (video.license.isNotBlank()) {

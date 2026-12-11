@@ -44,7 +44,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -88,7 +87,8 @@ internal fun MusicNowPlayingScreen(
 
     Column(
         modifier = modifier.fillMaxSize()
-            .background(Brush.verticalGradient(listOf(MaterialTheme.colorScheme.background, MaterialTheme.colorScheme.background, MaterialTheme.colorScheme.background)))
+            .background(MaterialTheme.colorScheme.background)
+            .mobsterAmbientThumbnail(artworkUrl)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 26.dp)
             .padding(top = 34.dp, bottom = 20.dp),
@@ -102,19 +102,19 @@ internal fun MusicNowPlayingScreen(
                 Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = "Close music player", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(30.dp))
             }
             Text(
-                "NOW PLAYING",
+                "Now playing",
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = .62f),
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.align(Alignment.Center)
             )
         }
-        Spacer(Modifier.height(28.dp))
+        Spacer(Modifier.height(18.dp))
         Surface(
-            modifier = Modifier.fillMaxWidth().aspectRatio(1f).heightIn(max = 340.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(max = 340.dp).aspectRatio(1f),
             shape = RoundedCornerShape(18.dp),
             color = MaterialTheme.colorScheme.surfaceVariant,
-            shadowElevation = 18.dp
+            shadowElevation = 6.dp
         ) {
             if (artworkUrl.isNotBlank()) {
                 AsyncImage(
@@ -177,12 +177,12 @@ internal fun MusicNowPlayingScreen(
             Surface(shape = CircleShape, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(76.dp)) {
                 IconButton(onClick = onPlayPause, modifier = Modifier.fillMaxSize()) {
                     if (isBuffering) {
-                        CircularProgressIndicator(modifier = Modifier.size(28.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
+                        CircularProgressIndicator(modifier = Modifier.size(28.dp), color = MaterialTheme.colorScheme.surface, strokeWidth = 2.dp)
                     } else {
                         Icon(
                             if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                             contentDescription = if (isPlaying) "Pause" else "Play",
-                            tint = MaterialTheme.colorScheme.onPrimary,
+                            tint = MaterialTheme.colorScheme.surface,
                             modifier = Modifier.size(42.dp)
                         )
                     }
@@ -222,11 +222,6 @@ internal fun MusicNowPlayingScreen(
                     }
                 }
             }
-            Text(
-                when (repeatMode) { 1 -> "Repeat one"; 2 -> "Repeat all"; else -> "Repeat off" },
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = .58f),
-                style = MaterialTheme.typography.labelSmall
-            )
         }
         Spacer(Modifier.height(12.dp))
         if (queueItems.isNotEmpty()) {

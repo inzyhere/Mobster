@@ -83,6 +83,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -978,7 +979,7 @@ private fun DiscoverySearchScreen(
                 },
                 modifier = Modifier.weight(1f).focusRequester(searchFocus),
                 singleLine = true,
-                shape = RoundedCornerShape(MobsterCorners.control),
+                shape = RoundedCornerShape(28.dp),
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
                     unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -1253,7 +1254,7 @@ private fun DiscoverySearchScreen(
                 LazyColumn(
                     Modifier.weight(1f).fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = MobsterSpacing.sm, vertical = MobsterSpacing.xs)
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = if (selectedTab == "Music" || selectedTab == "Playlists") 8.dp else 0.dp, vertical = 8.dp)
                 ) {
                     if (results.isEmpty() && loading) {
                         items(5) {
@@ -1500,8 +1501,9 @@ private fun SearchResultCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onPlay),
-        shape = RoundedCornerShape(MobsterCorners.card),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        shape = RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = MobsterCorners.card, bottomEnd = MobsterCorners.card),
+        colors = CardDefaults.cardColors(containerColor = if (MaterialTheme.colorScheme.surface.luminance() < 0.4f)
+            MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface)
     ) {
         Column(Modifier.fillMaxWidth()) {
             Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(MaterialTheme.colorScheme.surfaceVariant)) {
@@ -1517,15 +1519,27 @@ private fun SearchResultCard(
                     Text("LIVE", Modifier.padding(horizontal = 7.dp, vertical = 3.dp), color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                 }
             }
-            Row(Modifier.fillMaxWidth().mobsterAmbientThumbnail(item.thumbnail)
-                .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
-                if (item.creatorAvatar.isNotBlank()) AsyncImage(model = item.creatorAvatar, contentDescription = "Creator", modifier = Modifier.size(40.dp).clip(CircleShape), contentScale = ContentScale.Crop)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(item.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(buildList { add(item.uploader.ifBlank { item.platform }); if (item.viewCount > 0) add("${formatSearchCount(item.viewCount)} views"); if (item.uploader.isNotBlank() && !item.uploader.equals(item.platform, true)) add(item.platform) }.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.fillMaxWidth().mobsterAmbientThumbnail(item.thumbnail)
+                .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(item.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (item.creatorAvatar.isNotBlank()) AsyncImage(model = item.creatorAvatar, contentDescription = null,
+                        modifier = Modifier.size(36.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+                    else Surface(Modifier.size(36.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant) {
+                        Box(contentAlignment = Alignment.Center) { Text(item.uploader.ifBlank { item.platform }.firstOrNull()?.uppercase() ?: "•") }
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(item.uploader.ifBlank { item.platform }, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val metadata = buildList {
+                            if (item.viewCount > 0) add("${formatSearchCount(item.viewCount)} views")
+                            if (item.uploader.isNotBlank() && !item.uploader.equals(item.platform, true) && item.platform.isNotBlank()) add(item.platform)
+                        }.joinToString(" · ")
+                        if (metadata.isNotBlank()) Text(metadata, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    IconButton(onClick = onDownload) { Icon(Icons.Outlined.Download, contentDescription = "Download") }
                 }
-                IconButton(onClick = onDownload) { Icon(Icons.Outlined.Download, contentDescription = "Download") }
             }
         }
     }

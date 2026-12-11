@@ -35,3 +35,6 @@ Native service mini player: real PlayerView, compact/expanded preview size anima
 
 ## Sixth implementation checkpoint
 - Home now uses a compact branded toolbar with independently persistent underlined category tabs, edge-to-edge media, dark neutral metadata panels, ambient artwork gradients, tighter title/creator spacing and horizontal overflow. Navigation uses filled selected icons with neutral foregrounds and retains actual Mobster destinations. No fake subscriptions, podcast tabs, comment controls, upload times or counts were introduced. Further provider-backed actions, other screen styling and device verification remain pending.
+
+## Seventh implementation checkpoint
+- Search uses edge-to-edge video results, Home-style title/creator rows and rounded search input; Shorts uses a lower contrast scrim and tighter overlay; music gets artwork-derived ambient light, corrected dark-mode transport icon contrast and reduced redundant labels; native Me groups existing library and community destinations into compact rows. No backend behavior was changed. Visual and compilation checks remain pending.
