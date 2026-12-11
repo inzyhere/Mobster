@@ -1,6 +1,8 @@
 package com.inzyhere.universalvideoextractor
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
@@ -224,4 +226,22 @@ internal fun MobsterGlassSurface(
         tonalElevation = 0.dp,
         content = content
     )
+}
+
+@Composable
+internal fun MobsterUnderlineTab(label: String, selected: Boolean, onClick: () -> Unit) {
+    Column(
+        Modifier.heightIn(min = MobsterTouchTarget.minimum)
+            .selectable(selected, role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(label, style = MaterialTheme.typography.titleSmall,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+        Box(Modifier.padding(top = 6.dp).size(width = 28.dp, height = 3.dp)
+            .clip(RoundedCornerShape(2.dp))
+            .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent))
+    }
 }

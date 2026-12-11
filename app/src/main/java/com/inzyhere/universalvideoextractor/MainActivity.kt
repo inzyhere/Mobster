@@ -627,7 +627,7 @@ private fun ExtractorScreen(
             5 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 MeScreen(
                     onOpenHistory = {
-                        if (MobsterBackend.currentUser == null) context.startActivity(android.content.Intent(context, MobsterAuthenticationActivity::class.java))
+                        if (MobsterSession.accountId.value == null && MobsterBackend.currentUser == null) context.startActivity(android.content.Intent(context, MobsterAuthenticationActivity::class.java))
                         else { historyReturnTab = 5; activeTab = 1 }
                     },
                     onOpenDownloads = { downloadsReturnTab = 5; activeTab = 3 },
@@ -644,7 +644,7 @@ private fun ExtractorScreen(
             9 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 MeScreen(
                     onOpenHistory = {
-                        if (MobsterBackend.currentUser == null) context.startActivity(android.content.Intent(context, MobsterAuthenticationActivity::class.java))
+                        if (MobsterSession.accountId.value == null && MobsterBackend.currentUser == null) context.startActivity(android.content.Intent(context, MobsterAuthenticationActivity::class.java))
                         else { historyReturnTab = 0; activeTab = 1 }
                     },
                     onOpenDownloads = { downloadsReturnTab = 0; activeTab = 3 },

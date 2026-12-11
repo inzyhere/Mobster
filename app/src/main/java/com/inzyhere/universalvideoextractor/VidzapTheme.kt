@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.sp
  * Mobster brand palette — the only approved UI colour source.
  * Light: white canvas/surfaces, black content, Mobster red accent.
  * Dark: black canvas/surfaces, white content, the same red accent.
- * Do not introduce grey, blue, green, or one-off colour values in UI.
+ * Neutral contrast colors are centralized here; keep brand red as the only accent.
  */
 internal object MobsterPalette {
     val BrandRed = Color(0xFFE5092A)
@@ -44,9 +44,9 @@ private val MobsterLightColors = lightColorScheme(
     tertiary = MobsterPalette.BrandRed, onTertiary = MobsterPalette.White,
     background = MobsterPalette.LightBackground, onBackground = MobsterPalette.LightForeground,
     surface = MobsterPalette.White, onSurface = MobsterPalette.Black,
-    surfaceVariant = MobsterPalette.White, onSurfaceVariant = MobsterPalette.Black,
-    outline = MobsterPalette.Black.copy(alpha = 0f),
-    outlineVariant = MobsterPalette.Black.copy(alpha = 0f),
+    surfaceVariant = Color(0xFFF2F2F2), onSurfaceVariant = Color(0xFF555555),
+    outline = MobsterPalette.Black.copy(alpha = .36f),
+    outlineVariant = MobsterPalette.Black.copy(alpha = .16f),
     inverseSurface = MobsterPalette.Black, inverseOnSurface = MobsterPalette.White,
     inversePrimary = MobsterPalette.BrandRed,
     error = MobsterPalette.BrandRed, onError = MobsterPalette.White,
@@ -66,9 +66,9 @@ private val MobsterDarkColors = darkColorScheme(
     tertiary = MobsterPalette.BrandRed, onTertiary = MobsterPalette.White,
     background = MobsterPalette.DarkBackground, onBackground = MobsterPalette.DarkForeground,
     surface = MobsterPalette.Black, onSurface = MobsterPalette.White,
-    surfaceVariant = MobsterPalette.Black, onSurfaceVariant = MobsterPalette.White,
-    outline = MobsterPalette.White.copy(alpha = 0f),
-    outlineVariant = MobsterPalette.White.copy(alpha = 0f),
+    surfaceVariant = Color(0xFF202020), onSurfaceVariant = Color(0xFFBDBDBD),
+    outline = MobsterPalette.White.copy(alpha = .40f),
+    outlineVariant = MobsterPalette.White.copy(alpha = .20f),
     inverseSurface = MobsterPalette.White, inverseOnSurface = MobsterPalette.Black,
     inversePrimary = MobsterPalette.BrandRed,
     error = MobsterPalette.BrandRed, onError = MobsterPalette.White,

@@ -326,7 +326,7 @@ private suspend fun searchWebDirectory(query: String, page: Int): MobsterDirecto
     }
 
     if (local == null && global == null) {
-        throw localFailure ?: globalFailure ?: IllegalStateException("Mobster Search is temporarily unavailable.")
+        throw localFailure ?: globalFailure ?: IllegalStateException("Web search is not connected yet.")
     }
     val merged = (local?.results.orEmpty() + global?.results.orEmpty()).distinctBy { it.url }
     val source = when {
@@ -1048,9 +1048,7 @@ private fun DiscoverySearchScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 listOf("All", "Movies", "Series", "Web", "Videos", "Playlists", "Music", "Shorts", "Live").forEach { tab ->
-                    FilterChip(
-                        selected = selectedTab == tab,
-                        onClick = {
+                    MobsterUnderlineTab(tab, selectedTab == tab) {
                             if (selectedTab != tab) {
                                 if (tab == "Movies" || tab == "Series") {
                                     focusManager.clearFocus()
@@ -1065,12 +1063,7 @@ private fun DiscoverySearchScreen(
                                     runSearch(query, tab)
                                 }
                             }
-                        },
-                        label = { Text(tab) },
-                        leadingIcon = if (selectedTab == tab) {
-                            { Icon(if (tab == "Music") Icons.Outlined.MusicNote else Icons.Outlined.SmartDisplay, null, Modifier.size(16.dp)) }
-                        } else null
-                    )
+                        }
                 }
             }
             }
@@ -1314,9 +1307,6 @@ private fun DiscoverySearchScreen(
                 })
             }
         )
-        if (hasSearched) MobsterBottomBar(selectedTab = 6, onSelect = { destination ->
-            if (destination != 6) onNavigate(destination)
-        })
     }
     if (showProviderFilters) {
         val providers = (results.map { it.platform } + playlists.map { it.platform })

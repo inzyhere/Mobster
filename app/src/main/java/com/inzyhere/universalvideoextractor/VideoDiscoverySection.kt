@@ -16,6 +16,10 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -1112,11 +1116,8 @@ fun VideoDiscoverySection(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(34.dp)) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Outlined.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary)
-                        }
-                    }
+                    Image(painterResource(R.drawable.ic_mobster), contentDescription = null,
+                        modifier = Modifier.size(32.dp))
                     Text(
                         "Mobster",
                         modifier = Modifier.padding(start = MobsterSpacing.sm).weight(1f),
@@ -1138,12 +1139,12 @@ fun VideoDiscoverySection(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         feedCategories.forEach { category ->
-                            Surface(
-                                onClick = {
-                                    if (category == "Movies & Series") {
-                                        onOpenMovies()
-                                        return@Surface
-                                    }
+                            val selected = (category == "For You" && feedQuery.isBlank()) ||
+                                (category != "For You" && feedQuery == "$category videos")
+                            MobsterUnderlineTab(category, selected) {
+                                if (category == "Movies & Series") {
+                                    onOpenMovies()
+                                } else {
                                     val term = if (category == "For You") "" else "$category videos"
                                     query = term
                                     feedQuery = term
@@ -1151,23 +1152,7 @@ fun VideoDiscoverySection(
                                     page = 0
                                     hasMore = true
                                     scope.launch { load(term, 0, false) }
-                                },
-                                shape = RoundedCornerShape(MobsterCorners.control),
-                                color = if ((category == "For You" && feedQuery.isBlank()) ||
-                                    (category != "For You" && feedQuery == "$category videos")) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else MaterialTheme.colorScheme.surfaceVariant
-                            ) {
-                                Text(
-                                    category,
-                                    Modifier.heightIn(min = MobsterTouchTarget.minimum)
-                                        .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if ((category == "For You" && feedQuery.isBlank()) ||
-                                        (category != "For You" && feedQuery == "$category videos")) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    } else MaterialTheme.colorScheme.onSurface
-                                )
+                                }
                             }
                         }
                     }
@@ -1747,11 +1732,11 @@ private fun FeedVideoCard(
                     }
                 }
             } else {
-                Box(Modifier.fillMaxWidth()) {
+                Box(Modifier.fillMaxWidth().aspectRatio(video.aspectRatio.takeIf { it.isFinite() && it in 0.45f..2.4f } ?: (16f / 9f))) {
                     AsyncImage(
                         model = video.thumbnail.ifBlank { null },
                         contentDescription = video.title,
-                        modifier = Modifier.fillMaxWidth().aspectRatio(video.aspectRatio)
+                        modifier = Modifier.fillMaxSize()
                             .background(MaterialTheme.colorScheme.surfaceVariant)
                             .pointerInput(video.url, liked) {
                                 detectTapGestures(
@@ -1763,7 +1748,7 @@ private fun FeedVideoCard(
                     )
                     if (video.thumbnail.isBlank()) {
                         Box(
-                            Modifier.fillMaxWidth().aspectRatio(video.aspectRatio)
+                            Modifier.fillMaxSize()
                                 .background(MaterialTheme.colorScheme.surfaceVariant)
                                 .pointerInput(video.url, liked) {
                                     detectTapGestures(onTap = { onPlay() })
@@ -1814,50 +1799,60 @@ private fun FeedVideoCard(
                             )
                         }
                     }
-                    IconButton(
-                        onClick = onPlay,
-                        modifier = Modifier.align(Alignment.Center).size(52.dp)
-                            .background(Color.Black.copy(alpha = 0.48f), RoundedCornerShape(50))
-                    ) {
-                        Icon(Icons.Outlined.PlayArrow, contentDescription = "Play",
-                            tint = Color.White, modifier = Modifier.size(32.dp))
+                    if (video.thumbnail.isBlank()) {
+                        IconButton(onClick = onPlay, modifier = Modifier.align(Alignment.Center).size(52.dp)) {
+                            Icon(Icons.Outlined.PlayArrow, "Play", modifier = Modifier.size(32.dp))
+                        }
                     }
-                    if (isLandscape) {
-                        FeedVideoOverflowMenu(
-                            expanded = moreExpanded,
-                            onExpandedChange = { moreExpanded = it },
-                            video = video,
-                            liked = liked,
-                            disliked = disliked,
-                            saved = saved,
-                            creatorFollowed = creatorFollowed,
-                            creatorActionBusy = creatorActionBusy,
-                            onToggleCreatorFollow = ::toggleCreatorSubscription,
-                            onToggleLike = { setLiked(!liked) },
-                            onToggleDislike = ::toggleDislike,
-                            onToggleSave = ::toggleSaved,
-                            onDownload = onDownload,
-                            onShare = { shareFeedVideo(context, video) },
-                            onOpen = onOpen,
-                            onCopy = onCopy,
-                            modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)
-                        )
+                }
+            }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(video.title, style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clickable(onClick = onPlay))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (video.creatorAvatar.isNotBlank()) {
+                        AsyncImage(model = video.creatorAvatar, contentDescription = null,
+                            modifier = Modifier.size(36.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+                    } else {
+                        Surface(modifier = Modifier.size(36.dp), shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceVariant) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(video.uploader.firstOrNull()?.uppercase() ?: "•")
+                            }
+                        }
                     }
-                    Column(
-                        Modifier.align(Alignment.BottomStart)
-                            .fillMaxWidth()
-                            .background(Color.Black.copy(alpha = 0.58f))
-                            .padding(start = MobsterSpacing.md, end = 72.dp, top = MobsterSpacing.sm, bottom = MobsterSpacing.sm)
-                    ) {
-                        Text(
-                            video.title,
-                            color = Color.White,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    Column(Modifier.weight(1f)) {
+                        Text(video.uploader.ifBlank { video.platform }, style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(buildList {
+                            if (video.viewCount > 0) add(formatFeedCount(video.viewCount) + " views")
+                            if (video.platform.isNotBlank()) add(video.platform)
+                        }.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
                     }
+                    if (!video.isLive) {
+                        IconButton(onClick = { setLiked(!liked) }) {
+                            Icon(if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                if (liked) "Unlike" else "Like",
+                                tint = if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                        }
+                    }
+                    IconButton(onClick = ::toggleSaved) {
+                        Icon(Icons.Outlined.BookmarkBorder, if (saved) "Remove from saved" else "Save",
+                            tint = if (saved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                    }
+                    FeedVideoOverflowMenu(
+                        expanded = moreExpanded, onExpandedChange = { moreExpanded = it }, video = video,
+                        liked = liked, disliked = disliked, saved = saved, creatorFollowed = creatorFollowed,
+                        creatorActionBusy = creatorActionBusy, onToggleCreatorFollow = ::toggleCreatorSubscription,
+                        onToggleLike = { setLiked(!liked) }, onToggleDislike = ::toggleDislike,
+                        onToggleSave = ::toggleSaved, onDownload = onDownload, onShare = { shareFeedVideo(context, video) },
+                        onOpen = onOpen, onCopy = onCopy, iconTint = MaterialTheme.colorScheme.onSurface
+                    )
                 }
             }
         }
@@ -1882,7 +1877,8 @@ private fun FeedVideoOverflowMenu(
     onShare: () -> Unit,
     onOpen: () -> Unit,
     onCopy: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    iconTint: Color = Color.White
 ) {
     val context = LocalContext.current
     fun openMetadataUrl(url: String) {
@@ -1895,7 +1891,7 @@ private fun FeedVideoOverflowMenu(
             onClick = { onExpandedChange(true) },
             modifier = Modifier.size(MobsterTouchTarget.minimum)
         ) {
-            Icon(Icons.Outlined.MoreVert, contentDescription = "More video actions", tint = Color.White)
+            Icon(Icons.Outlined.MoreVert, contentDescription = "More video actions", tint = iconTint)
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { onExpandedChange(false) }) {
             DropdownMenuItem(
@@ -1907,6 +1903,16 @@ private fun FeedVideoOverflowMenu(
                 text = { Text("Share") },
                 leadingIcon = { Icon(Icons.Outlined.Share, contentDescription = null) },
                 onClick = { onExpandedChange(false); onShare() }
+            )
+            DropdownMenuItem(
+                text = { Text("Download") },
+                leadingIcon = { Icon(Icons.Outlined.Download, null) },
+                onClick = { onExpandedChange(false); onDownload() }
+            )
+            DropdownMenuItem(
+                text = { Text("Open original") },
+                leadingIcon = { Icon(Icons.Outlined.OpenInNew, null) },
+                onClick = { onExpandedChange(false); onOpen() }
             )
             DropdownMenuItem(
                 text = { Text("Video details") },
