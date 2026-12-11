@@ -1,0 +1,52 @@
+# Requires a dedicated operator-controlled Linux host. No cloud resources are created.
+services:
+  api:
+    build:
+      context: ../..
+      dockerfile: deploy/selfhost/Dockerfile.api
+    env_file:
+      - ${MOBSTER_API_ENV_FILE:?Set an absolute path to the private API environment file}
+    environment:
+      MOBSTER_APPLY_MIGRATIONS: "false"
+      MOBSTER_SEARCH_GATEWAY_ENABLED: ${MOBSTER_SEARCH_GATEWAY_ENABLED:-false}
+    ports:
+      - "127.0.0.1:8080:8080"
+    restart: unless-stopped
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health',timeout=3).close()"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+  search:
+    build:
+      context: ../..
+      dockerfile: deploy/selfhost/Dockerfile.search
+    # Shares only the API network namespace, not its environment or filesystem.
+    network_mode: "service:api"
+    depends_on:
+      api:
+        condition: service_started
+        restart: true
+    volumes:
+      - type: bind
+        source: ${MOBSTER_SEARCH_DATA_DIR:?Set an existing persistent data directory}
+        target: /data
+        bind:
+          create_host_path: false
+    restart: unless-stopped
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD","curl","--fail","--silent","--max-time","3","http://127.0.0.1:8787/healthz"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+    # No crawler, auto-publication or snapshot upload runs by default.
