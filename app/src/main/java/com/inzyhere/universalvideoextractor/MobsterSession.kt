@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -39,12 +40,14 @@ internal object MobsterSession {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, encrypted.copyOfRange(0, 12)))
             val saved = JSONObject(cipher.doFinal(encrypted, 12, encrypted.size - 12).toString(Charsets.UTF_8))
-            if (saved.getString("origin") == BuildConfig.MOBSTER_ACCOUNT_API_URL) {
+            if (BuildConfig.MOBSTER_ACCOUNT_API_URL.isNotBlank() &&
+                saved.getString("origin") == BuildConfig.MOBSTER_ACCOUNT_API_URL) {
+                val id = validate(saved)
                 session = saved
-                owner.value = saved.getString("accountId")
-            } else file.delete()
+                owner.value = id
+            } else forget()
         } catch (_: Exception) {
-            file.delete()
+            forget()
         }
     }
 
@@ -57,11 +60,19 @@ internal object MobsterSession {
         return generator.generateKey()
     }
 
-    private fun save(value: JSONObject) {
-        value.getString("accessToken")
-        value.getString("refreshToken")
-        val id = java.util.UUID.fromString(value.getString("accountId")).toString()
+    private fun validate(value: JSONObject): String {
+        require(value.getString("accessToken").isNotBlank())
+        require(value.getString("refreshToken").isNotBlank())
+        val rawId = value.getString("accountId")
+        val id = java.util.UUID.fromString(rawId).toString()
+        require(rawId == id)
         Instant.parse(value.getString("expiresAt"))
+        Instant.parse(value.getString("refreshExpiresAt"))
+        return id
+    }
+
+    private fun save(value: JSONObject) {
+        val id = validate(value)
         value.put("origin", BuildConfig.MOBSTER_ACCOUNT_API_URL)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
         val bytes = cipher.iv + cipher.doFinal(value.toString().toByteArray(Charsets.UTF_8))
@@ -123,18 +134,14 @@ internal object MobsterSession {
     suspend fun authenticated(method: String, path: String, body: JSONObject? = null,
                               expectedId: String? = accountId.value): JSONObject = withContext(Dispatchers.IO) {
         lock.withLock {
-            var saved = session?.takeIf { expectedId != null && it.getString("accountId") == expectedId }
+            val requestedOwner = expectedId ?: throw AccountError(401, "Sign in to your Mobster account.")
+            var saved = session?.takeIf { it.getString("accountId") == requestedOwner }
                 ?: throw AccountError(401, "Sign in to your Mobster account.")
             if (Instant.parse(saved.getString("expiresAt")).isBefore(Instant.now().plusSeconds(30))) {
-                val next = try {
-                    call("POST", "/auth/refresh", JSONObject().put("refreshToken", saved.getString("refreshToken")))
-                } catch (failure: AccountError) {
-                    if (failure.status == 401) forget()
-                    throw failure
-                }
-                check(next.getString("accountId") == expectedId)
-                save(next)
-                saved = next
+                // Refresh tokens are single-use. Once rotation begins, persist
+                // the replacement before honoring UI cancellation, otherwise
+                // navigating away can leave a consumed token on disk.
+                saved = rotateAndSave(saved, requestedOwner)
             }
             try {
                 call(method, path, body, saved.getString("accessToken"))
@@ -145,13 +152,33 @@ internal object MobsterSession {
         }
     }
 
+    private suspend fun rotateAndSave(previous: JSONObject, expectedId: String): JSONObject =
+        withContext(NonCancellable) {
+            val next = try {
+                call("POST", "/auth/refresh", JSONObject().put("refreshToken", previous.getString("refreshToken")))
+            } catch (failure: AccountError) {
+                if (failure.status == 401) forget()
+                throw failure
+            }
+            try {
+                check(validate(next) == expectedId)
+                save(next)
+                next
+            } catch (failure: Exception) {
+                // The server may already have consumed the previous token.
+                // Never retain it after a successful but unusable rotation.
+                forget()
+                throw failure
+            }
+        }
+
     suspend fun signOut() = withContext(Dispatchers.IO) {
         lock.withLock {
             try {
                 session?.let { saved ->
                     var token = saved.getString("accessToken")
                     if (Instant.parse(saved.getString("expiresAt")).isBefore(Instant.now().plusSeconds(30))) {
-                        token = call("POST", "/auth/refresh", JSONObject().put("refreshToken", saved.getString("refreshToken"))).getString("accessToken")
+                        token = rotateAndSave(saved, saved.getString("accountId")).getString("accessToken")
                     }
                     call("POST", "/auth/logout", JSONObject(), token)
                 }

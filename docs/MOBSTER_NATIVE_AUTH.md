@@ -35,3 +35,5 @@ The legacy Android library, notifications and social features still have Firebas
 [Android Credential Manager](https://developer.android.com/identity/credential-manager/prerequisites) · [Firebase Hosting domains](https://firebase.google.com/docs/hosting/default-site)
 
 Native sessions do not fall back to legacy Firebase routes. Features still using those routes must be migrated individually; they are unavailable to native sessions rather than operating under a different identity. A configured `MOBSTER_ACCOUNT_API_URL` also supplies the shared platform origin for legacy-compatible platform requests.
+
+Android refresh-token rotation persists the replacement session before honoring UI cancellation. If a rotated response cannot be validated or saved, the client clears the consumed local session and requires sign-in again. Username claims remain bound to the original signed-in account.

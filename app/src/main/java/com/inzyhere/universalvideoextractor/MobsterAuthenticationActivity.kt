@@ -128,10 +128,11 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
                 if (profile != null && handle.isBlank()) {
                     OutlinedTextField(username, { username = it }, label = { Text("Choose a username") }, singleLine = true)
                     Button(enabled = !busy && username.isNotBlank(), onClick = { runAction {
+                        val requestedOwner = owner ?: return@runAction
                         val body = JSONObject().put("username", username)
                         val check = MobsterSession.call("POST", "/auth/usernames/availability", body)
                         if (check.getBoolean("available")) {
-                            MobsterSession.authenticated("POST", "/me/username", body)
+                            MobsterSession.authenticated("POST", "/me/username", body, expectedId = requestedOwner)
                             changes++
                         } else {
                             val options = check.getJSONArray("suggestions")
