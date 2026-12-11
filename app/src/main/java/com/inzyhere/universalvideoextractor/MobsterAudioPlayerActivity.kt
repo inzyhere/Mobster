@@ -64,7 +64,7 @@ class MobsterAudioPlayerActivity : ComponentActivity() {
                             initialQueue: List<PlayerQueueItem>, local: Uri?, attach: Boolean) {
         val player = service.player
         var track by remember { mutableStateOf(initial) }
-        var queue by remember { mutableStateOf(initialQueue.filter { it.url != initial.url }) }
+        var queue by remember { mutableStateOf(if (local != null) emptyList() else initialQueue.filter { it.url != initial.url }.distinctBy { it.url }) }
         var history by remember { mutableStateOf(emptyList<PlayerQueueItem>()) }
         var shuffle by remember { mutableStateOf(false) }
         var repeatMode by remember { mutableIntStateOf(0) }
@@ -85,6 +85,10 @@ class MobsterAudioPlayerActivity : ComponentActivity() {
         LaunchedEffect(service, track, attempt) {
             ready = false
             error = ""
+            position = 0L
+            duration = 0L
+            playing = false
+            buffering = true
             try {
                 if (attach && track == initial && attempt == 0) {
                     check(service.isAudioOnlyPlayback && service.currentPlaybackKey == initial.url) { "The active track changed." }
@@ -125,7 +129,10 @@ class MobsterAudioPlayerActivity : ComponentActivity() {
                     break
                 }
                 if (player.playbackState == Player.STATE_ENDED) {
-                    if (repeatMode == 1) { player.seekTo(0); player.play() }
+                    if (repeatMode == 1 || (repeatMode == 2 && queue.isEmpty() && history.isEmpty())) {
+                        player.seekTo(0)
+                        player.play()
+                    }
                     else if (queue.isNotEmpty()) { next(); break }
                     else if (repeatMode == 2 && history.isNotEmpty()) {
                         queue = history.drop(1) + track

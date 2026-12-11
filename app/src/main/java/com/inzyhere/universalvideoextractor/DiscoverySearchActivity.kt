@@ -512,7 +512,11 @@ private fun DiscoverySearchScreen(
             val currentIndex = results.indexOfFirst { it.url == item.url }
             val queue = if (item.isLive || currentIndex < 0) emptyList() else {
                 results.drop(currentIndex + 1)
-                    .filterNot { it.isLive || (selectedTab != "Music" && isShortSearchResult(it)) }
+                    .filter { candidate ->
+                        !candidate.isLive && !isShortSearchResult(candidate) &&
+                            (selectedProvider == "All providers" ||
+                                candidate.platform.equals(selectedProvider, ignoreCase = true))
+                    }
                     .take(20)
                     .map {
                         PlayerQueueItem(
@@ -577,8 +581,11 @@ private fun DiscoverySearchScreen(
             hasSearched = true
             focusManager.clearFocus()
             activePreviewUrl = null
+            suggestions = emptyList()
             if (!append) {
                 searchGeneration += 1
+                FeedEngagement.record(context, "search", "", clean, topic = "web")
+                history = FeedEngagement.searchHistory(context)
                 directoryResults = emptyList()
                 directoryPage = 0
                 directoryHasMore = false
@@ -831,7 +838,8 @@ private fun DiscoverySearchScreen(
                             val item = array.optJSONObject(index) ?: continue
                             val url = item.optString("url")
                             if (!url.startsWith("https://") && !url.startsWith("http://")) continue
-                            if (tab == "Music" && !item.optBoolean("music_track")) continue
+                            if (tab == "Music" && (!item.optBoolean("music_track") ||
+                                    item.optBoolean("is_live"))) continue
                             add(DiscoverySearchResult(
                                 item.optString("id", url),
                                 item.optString("title", "Video"),
@@ -880,6 +888,8 @@ private fun DiscoverySearchScreen(
                         consecutiveEmptyPages = 0
                     }
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 if (requestId == searchGeneration) {
                     status = if (results.isNotEmpty()) "${results.size} results · refreshing sources…" else "Search failed · retrying…"
