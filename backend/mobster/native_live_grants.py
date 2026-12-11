@@ -33,6 +33,13 @@ def enabled():
     return os.environ.get("MOBSTER_NATIVE_LIVE_GRANTS_ENABLED", "").lower() == "true"
 
 
+def viewer_access_enabled(room_id):
+    """One-room rollout gate shared by discovery, issuance, renewal and delivery."""
+    return (enabled() and os.environ.get("MOBSTER_NATIVE_LIVE_CONTROL_ENABLED", "").lower() == "true"
+            and os.environ.get("MOBSTER_NATIVE_LIVE_PLAYBACK_ENABLED") == "true"
+            and os.environ.get("MOBSTER_NATIVE_LIVE_HLS_ROOM_ID") == room_id)
+
+
 def authorized_edge(value):
     secret = os.environ.get("MOBSTER_NATIVE_LIVE_EDGE_TOKEN", "")
     ingest = os.environ.get("MOBSTER_NATIVE_LIVE_INGEST_TOKEN", "")
@@ -61,6 +68,8 @@ class LiveGrantService:
         if native_camera and (role != "publish" or os.environ.get("MOBSTER_NATIVE_CAMERA_PUBLISHER_ENABLED") != "true"
                 or os.environ.get("MOBSTER_NATIVE_CAMERA_ROOM_ID") != room_id):
             raise LiveNotFound("native camera publisher unavailable")
+        if role == "view" and not viewer_access_enabled(room_id):
+            raise LiveNotFound("live playback unavailable")
         token = secrets.token_urlsafe(32)
         # Locks serialize rotation against cancellation/end. Expiry is bounded
         # by the room end and uses database time rather than a client clock.
@@ -85,10 +94,7 @@ class LiveGrantService:
                 raise LiveConflict("room expired")
         # Explicit one-room rollout only; never advertise playback simply
         # because a credential exists. The media host is client-configured.
-        playback = ("protected_hls" if role == "view"
-                    and os.environ.get("MOBSTER_NATIVE_LIVE_PLAYBACK_ENABLED") == "true"
-                    and os.environ.get("MOBSTER_NATIVE_LIVE_HLS_ROOM_ID") == room_id
-                    else "unavailable")
+        playback = "protected_hls" if role == "view" else "unavailable"
         return {"roomId": room_id, "purpose": role, "grant": token,
                 "expiresAt": row[0].isoformat(), "playbackPolicy": playback,
                 "publisherPolicy": "native_rtmps_pilot" if native_camera else "unavailable"}
@@ -97,8 +103,7 @@ class LiveGrantService:
         """Extend the exact current viewer lease without invalidating in-flight HLS requests."""
         owner, room_id = identifier(owner), identifier(room_id)
         hashed = digest(token)
-        if (os.environ.get("MOBSTER_NATIVE_LIVE_PLAYBACK_ENABLED") != "true"
-                or os.environ.get("MOBSTER_NATIVE_LIVE_HLS_ROOM_ID") != room_id):
+        if not viewer_access_enabled(room_id):
             raise LiveNotFound("live playback unavailable")
         with self.connection.cursor() as cur:
             # Same room-first lock order as issuance. Never revive a revoked,
@@ -145,6 +150,8 @@ class LiveGrantService:
     def check(self, room_id, role, token):
         room_id, role = identifier(room_id), purpose(role)
         hashed = digest(token)
+        if role == "view" and not viewer_access_enabled(room_id):
+            raise PermissionError("live playback unavailable")
         # Never authorize using a cached result or only a cryptographic token:
         # recheck account, room lifecycle, rights, moderation and blocks.
         with self.connection.cursor() as cur:

@@ -20,6 +20,22 @@ class Connection:
     def fetchone(self): return next(self.rows)
 
 class LiveGrantTests(unittest.TestCase):
+    def setUp(self):
+        flags=patch.dict("os.environ",{"MOBSTER_NATIVE_LIVE_CONTROL_ENABLED":"true",
+            "MOBSTER_NATIVE_LIVE_GRANTS_ENABLED":"true","MOBSTER_NATIVE_LIVE_PLAYBACK_ENABLED":"true",
+            "MOBSTER_NATIVE_LIVE_HLS_ROOM_ID":ROOM})
+        flags.start()
+        self.addCleanup(flags.stop)
+
+    def test_disabled_playback_denies_issue_and_existing_grant(self):
+        with patch.dict("os.environ",{"MOBSTER_NATIVE_LIVE_PLAYBACK_ENABLED":"false"}):
+            conn=Connection([])
+            with self.assertRaises(LiveNotFound):
+                LiveGrantService(conn).issue(OWNER,ROOM,"view")
+            with self.assertRaises(PermissionError):
+                LiveGrantService(conn).check(ROOM,"view",TOKEN)
+            self.assertFalse(conn.calls)
+
     def test_issue_rotates_and_stores_only_digest(self):
         conn = Connection([(ROOM,), (NOW,)])
         with patch("backend.mobster.native_live_grants.secrets.token_urlsafe", return_value=TOKEN):

@@ -149,7 +149,7 @@ private fun NativeLiveRoomList(owner: String?, modifier: Modifier, onRefresh: ()
                 if (room.creator.isNotBlank()) Text(room.creator, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(formatter.format(room.start), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (MobsterLivePlayback.configured && room.state == "live" && wall.isBefore(room.end)) {
+                if (MobsterLivePlayback.configured && room.viewerAccess && room.state == "live" && wall.isBefore(room.end)) {
                     TextButton(enabled = owner != null && resumed && room.status(now, wall) == "Live at last check",
                         onClick = { onWatch(room) }) { Text(if (owner == null) "Sign in to watch" else "Watch") }
                 }

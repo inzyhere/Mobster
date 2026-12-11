@@ -49,7 +49,7 @@ internal fun MobsterProtectedLivePlayer(owner: String, room: MobsterNativeLiveAp
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(room.title, style = MaterialTheme.typography.titleLarge)
         if (room.creator.isNotBlank()) Text(room.creator, style = MaterialTheme.typography.bodyMedium)
-        if (resumed && account == owner && MobsterLivePlayback.configured && Instant.now().isBefore(room.end)) {
+        if (resumed && account == owner && room.viewerAccess && MobsterLivePlayback.configured && Instant.now().isBefore(room.end)) {
             key(owner,room.roomId,attempt) {
                 ActiveLivePlayer(owner,room,Modifier.weight(1f),onRetry = { attempt++ })
             }

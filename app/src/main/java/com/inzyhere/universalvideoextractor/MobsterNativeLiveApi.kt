@@ -28,7 +28,8 @@ internal object MobsterNativeLiveApi {
 
     data class Room(val roomId: String, val contentId: String, val creatorId: String,
                     val title: String, val creator: String, val state: String,
-                    val start: Instant, val end: Instant, val observedAt: Long) {
+                    val start: Instant, val end: Instant, val observedAt: Long,
+                    val viewerAccess: Boolean = false) {
         fun status(now: Long, wallTime: Instant): String =
             when {
                 !wallTime.isBefore(end) -> "Schedule ended"
@@ -59,7 +60,7 @@ internal object MobsterNativeLiveApi {
         val end = runCatching { Instant.parse(row.optString("scheduledEnd")) }.getOrNull() ?: return null
         if (!end.isAfter(start) || java.time.Duration.between(start, end).seconds > 86400) return null
         return Room(id, contentId, creatorId, title, row.optString("creatorName").trim().take(160),
-            state, start, end, observedAt)
+            state, start, end, observedAt, state == "live" && row.opt("viewerAccess") == true)
     }
 
     suspend fun page(owner: String?, continuation: Continuation? = null): Page {

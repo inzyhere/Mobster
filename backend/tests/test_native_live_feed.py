@@ -46,6 +46,9 @@ class LiveFeedTests(unittest.TestCase):
         self.repo = PostgresFeedRepository(self.connection, b"s" * 32)
         self.repo._resolve_session = lambda token: ("session-one", OWNER)
         self.repo._ranking_profile = lambda candidates, owner, session, surface: ({}, {x["contentId"]:x for x in candidates})
+        flags=patch.dict(os.environ, {"MOBSTER_NATIVE_LIVE_PLAYBACK_ENABLED":"false"})
+        flags.start()
+        self.addCleanup(flags.stop)
 
     def test_metadata_only_and_keyset(self):
         result = self.repo.get_live_feed(TOKEN, account_id=OWNER, limit=1)
@@ -62,6 +65,17 @@ class LiveFeedTests(unittest.TestCase):
         self.assertNotIn("INSERT INTO feed_session_item", query)
         self.repo.get_live_feed(TOKEN, account_id=OWNER, cursor=result["nextCursor"], limit=1)
         self.assertEqual(self.connection.calls[-1][1][2], ROOM)
+
+    def test_viewer_capability_only_for_configured_live_room(self):
+        with patch.dict(os.environ, {"MOBSTER_NATIVE_LIVE_CONTROL_ENABLED":"true",
+            "MOBSTER_NATIVE_LIVE_GRANTS_ENABLED":"true","MOBSTER_NATIVE_LIVE_PLAYBACK_ENABLED":"true",
+            "MOBSTER_NATIVE_LIVE_HLS_ROOM_ID":ROOM}):
+            result=self.repo.get_live_feed(TOKEN,account_id=OWNER,limit=2)
+            by_id={row["roomId"]:row for row in result["items"]}
+            self.assertTrue(by_id[ROOM]["viewerAccess"])
+            self.assertFalse(by_id["44444444-4444-4444-8444-444444444444"]["viewerAccess"])
+            self.assertIsNone(by_id[ROOM]["mediaUrl"])
+        self.assertFalse(self.repo.get_live_feed(TOKEN,account_id=OWNER,limit=1)["items"][0]["viewerAccess"])
 
     def test_cursor_requires_original_session_and_owner(self):
         result = self.repo.get_live_feed(TOKEN, account_id=OWNER, limit=1)

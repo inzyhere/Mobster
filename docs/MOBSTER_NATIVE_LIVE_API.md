@@ -55,3 +55,6 @@ Optional debug-only Android RootEncoder adapter with native_camera grant opt-in,
 
 ## Phase 15 — rehearsal readiness
 Exact credential revoke body {grant} prevents delayed Stop requests revoking a replacement grant; existing empty-body revoke preserved. Owner and trusted ingest limits separated. Read-only configuration/schema preflight added; not an end-to-end result. See MOBSTER_LIVE_REHEARSAL.md.
+
+## Phase 18 — consistent viewer availability and emergency disable
+Discovery exposes additive viewerAccess=true only for a currently live room with matching configured HLS room and enabled control/grants/playback flags. Existing metadata-only playbackPolicy and null URLs stay compatible. Android only offers Watch for an explicitly capable room; a missing field is false. Issuance, renewal and every trusted view authorization enforce the same rollout gate. Disabling playback or changing configured room prevents further viewer media authorization even for existing unexpired credentials; already buffered bytes cannot be recalled. No media-host health assertion, additional migration or deployment. Backend update before client; tests updated, not executed.

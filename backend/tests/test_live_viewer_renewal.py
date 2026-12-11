@@ -19,7 +19,8 @@ class Conn:
     def fetchone(self): return next(self.rows)
 class ViewerRenewalTests(unittest.TestCase):
     def setUp(self):
-        self.flags=patch.dict("os.environ",{"MOBSTER_NATIVE_LIVE_PLAYBACK_ENABLED":"true",
+        self.flags=patch.dict("os.environ",{"MOBSTER_NATIVE_LIVE_CONTROL_ENABLED":"true",
+            "MOBSTER_NATIVE_LIVE_GRANTS_ENABLED":"true","MOBSTER_NATIVE_LIVE_PLAYBACK_ENABLED":"true",
             "MOBSTER_NATIVE_LIVE_HLS_ROOM_ID":ROOM})
         self.flags.start()
         self.addCleanup(self.flags.stop)

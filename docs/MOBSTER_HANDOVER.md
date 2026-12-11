@@ -128,3 +128,6 @@ Publisher and viewer edge authorization now use separate purpose-bound endpoints
 
 ## Viewer playback continuity checkpoint
 Added exact viewer lease renewal (no token rotation during active HLS requests), room/account/eligibility rechecks, 120-second renewable lease with 30-minute absolute credential cap. Android renews the same token, stops at cap or failure, and requires explicit reconnect. Source-only; no runtime tests, migration, APK build or deployment. Actual Live media/encoder rehearsal remains blocked on authorized infrastructure and migration readiness.
+
+## Viewer capability consistency checkpoint
+One shared rollout gate for Live discovery viewerAccess, issue, renew and edge checks; Watch hidden unless explicitly supported by backend and configured client. Disabling playback denies further protected media requests even on unexpired grants. Metadata contract unchanged otherwise. No schema changes, no build/tests/explicit deployment. Stop adding speculative Live features until authorized end-to-end rehearsal: database readiness, TLS media host and hardened encoder remain hard blockers.

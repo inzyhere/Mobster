@@ -41,6 +41,7 @@ class EdgeAuthorizationContractTests(unittest.TestCase):
         statuses=[]
         with patch.dict("os.environ",{"MOBSTER_NATIVE_LIVE_CONTROL_ENABLED":"true",
             "MOBSTER_NATIVE_LIVE_GRANTS_ENABLED":"true",
+            "MOBSTER_NATIVE_LIVE_PLAYBACK_ENABLED":"true","MOBSTER_NATIVE_LIVE_HLS_ROOM_ID":ROOM,
             "MOBSTER_NATIVE_LIVE_EDGE_TOKEN":EDGE,"MOBSTER_NATIVE_LIVE_INGEST_TOKEN":"i"*43}):
             body=b"".join(app(env,lambda status,headers:statuses.append(status)))
         return statuses[0],json.loads(body),conn

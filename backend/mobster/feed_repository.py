@@ -1448,12 +1448,15 @@ class PostgresFeedRepository:
             rows = cur.fetchall()
         has_more = len(rows) > limit
         rows = rows[:limit]
+        from .native_live_grants import viewer_access_enabled
         items = [{
             "feedItemId": str(row[0]), "roomId": str(row[0]), "contentId": str(row[1]),
             "creatorId": str(row[2]), "creatorName": row[3], "title": row[4],
             "sourceType": "native_live_room", "mediaType": "video",
             "scheduledStart": _iso(row[5]), "scheduledEnd": _iso(row[6]), "liveState": row[7],
             "statusSource": "trusted_room_state", "playbackPolicy": "unavailable",
+            # Capability hint only: no URL or grant, no claim of media-host health.
+            "viewerAccess": row[7] == "live" and viewer_access_enabled(str(row[0])),
             "mediaUrl": None, "thumbnailUrl": None,
         } for row in rows]
         # Freeze the continuation boundary BEFORE ranking. A changing interest

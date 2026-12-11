@@ -392,6 +392,7 @@ paths:
                             scheduledEnd: {type: string, format: date-time}
                             statusSource: {const: trusted_room_state}
                             playbackPolicy: {const: unavailable}
+                            viewerAccess: {type: boolean, description: Configured active-room viewer grant capability; not a media URL or health check}
         "400": {description: Invalid parameters or continuation}
         "401": {description: Invalid account or feed session}
         "429": {description: Native Live request budget reached}
