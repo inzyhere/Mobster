@@ -32,3 +32,6 @@ Native service mini player: real PlayerView, compact/expanded preview size anima
 
 ## Fifth implementation checkpoint
 - Official YouTube embeds now use a canonical video-ID progress key across Home and full-player views. Resume on reopening, checkpoint by elapsed time (including backward seeks), and save on pause, dismissal and completion. Home releases its inline surface when opening full playback; native video attaches to the current service session. Official embedded playback still reloads the provider player on a view change; this checkpoint does not claim a continuous live YouTube mini-video surface. Device testing remains pending.
+
+## Sixth implementation checkpoint
+- Home now uses a compact branded toolbar with independently persistent underlined category tabs, edge-to-edge media, dark neutral metadata panels, ambient artwork gradients, tighter title/creator spacing and horizontal overflow. Navigation uses filled selected icons with neutral foregrounds and retains actual Mobster destinations. No fake subscriptions, podcast tabs, comment controls, upload times or counts were introduced. Further provider-backed actions, other screen styling and device verification remain pending.

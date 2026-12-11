@@ -18,6 +18,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.PersonOutline
@@ -144,13 +148,13 @@ internal fun MobsterBottomBar(
     selectedTab: Int,
     onSelect: (Int) -> Unit
 ) {
-    data class Destination(val tab: Int, val label: String, val icon: ImageVector)
+    data class Destination(val tab: Int, val label: String, val icon: ImageVector, val selectedIcon: ImageVector)
 
     val destinations = listOf(
-        Destination(0, "Home", Icons.Outlined.Home),
-        Destination(2, "Shorts", Icons.Outlined.SmartDisplay),
-        Destination(6, "Live", Icons.Outlined.LiveTv),
-        Destination(5, "Me", Icons.Outlined.PersonOutline)
+        Destination(0, "Home", Icons.Outlined.Home, Icons.Filled.Home),
+        Destination(2, "Shorts", Icons.Outlined.SmartDisplay, Icons.Filled.SmartDisplay),
+        Destination(6, "Live", Icons.Outlined.LiveTv, Icons.Filled.LiveTv),
+        Destination(5, "Me", Icons.Outlined.PersonOutline, Icons.Filled.Person)
     )
 
     Surface(
@@ -188,16 +192,15 @@ internal fun MobsterBottomBar(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Icon(
-                            imageVector = destination.icon,
+                            imageVector = if (selected) destination.selectedIcon else destination.icon,
                             contentDescription = null,
-                            modifier = Modifier.size(22.dp),
-                            tint = if (selected) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant
+                            modifier = Modifier.size(24.dp),
+                            tint = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             destination.label,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (selected) MaterialTheme.colorScheme.primary
+                            color = if (selected) MaterialTheme.colorScheme.onSurface
                                 else MaterialTheme.colorScheme.onSurfaceVariant,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 1
@@ -238,7 +241,7 @@ internal fun MobsterUnderlineTab(label: String, selected: Boolean, onClick: () -
         verticalArrangement = Arrangement.Center
     ) {
         Text(label, style = MaterialTheme.typography.titleSmall,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
         Box(Modifier.padding(top = 6.dp).size(width = 28.dp, height = 3.dp)
             .clip(RoundedCornerShape(2.dp))

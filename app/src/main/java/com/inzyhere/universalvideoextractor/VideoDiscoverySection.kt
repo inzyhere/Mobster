@@ -52,7 +52,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.OpenInNew
-import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Download
@@ -93,6 +93,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -1103,18 +1104,22 @@ fun VideoDiscoverySection(
     )
     Box(modifier.fillMaxSize().pullRefresh(pullRefreshState)) {
     Column(Modifier.fillMaxSize()) {
-        AnimatedVisibility(
-            visible = discoveryHeaderVisible,
-            enter = fadeIn(),
-            exit = fadeOut()
-        ) {
+        // Keep the category strip accessible while scrolling; only the
+        // branded toolbar collapses. This mirrors the supplied feed references.
+        Surface(color = MaterialTheme.colorScheme.background) {
             Column {
+                AnimatedVisibility(
+                    visible = discoveryHeaderVisible,
+                    enter = androidx.compose.animation.expandVertically() + fadeIn(),
+                    exit = androidx.compose.animation.shrinkVertically() + fadeOut()
+                ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                        .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Image(painterResource(R.drawable.ic_mobster), contentDescription = null,
-                        modifier = Modifier.size(32.dp))
+                        modifier = Modifier.size(28.dp))
                     Text(
                         "Mobster",
                         modifier = Modifier.padding(start = MobsterSpacing.sm).weight(1f),
@@ -1129,20 +1134,21 @@ fun VideoDiscoverySection(
                         Icon(Icons.Outlined.Search, contentDescription = "Search")
                     }
                 }
+                }
                 if (initialFeedQuery.isBlank()) {
                     Row(
-                        Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md)
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         feedCategories.forEach { category ->
-                            val selected = (category == "For You" && feedQuery.isBlank()) ||
-                                (category != "For You" && feedQuery == "$category videos")
+                            val selected = (category == "Home" && feedQuery.isBlank()) ||
+                                (category != "Home" && feedQuery == "$category videos")
                             MobsterUnderlineTab(category, selected) {
                                 if (category == "Movies & Series") {
                                     onOpenMovies()
                                 } else {
-                                    val term = if (category == "For You") "" else "$category videos"
+                                    val term = if (category == "Home") "" else "$category videos"
                                     query = term
                                     feedQuery = term
                                     if (term.isNotBlank()) FeedEngagement.record(context, "search", "", term)
@@ -1607,7 +1613,8 @@ private fun FeedVideoCard(
             .fillMaxWidth()
             .clipToBounds(),
         shape = RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = MobsterCorners.card, bottomEnd = MobsterCorners.card),
-        color = MaterialTheme.colorScheme.surface
+        color = if (MaterialTheme.colorScheme.surface.luminance() < 0.4f)
+            MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface
     ) {
         Column(Modifier.fillMaxWidth()) {
             if (isPlaying) {
@@ -1818,8 +1825,8 @@ private fun FeedVideoCard(
                 }
             }
             Column(Modifier.fillMaxWidth().mobsterAmbientThumbnail(video.thumbnail)
-                .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
-                verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
+                .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(video.title, style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -1840,10 +1847,11 @@ private fun FeedVideoCard(
                     Column(Modifier.weight(1f)) {
                         Text(video.uploader.ifBlank { video.platform }, style = MaterialTheme.typography.bodyMedium,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(buildList {
+                        val metadata = buildList {
                             if (video.viewCount > 0) add(formatFeedCount(video.viewCount) + " views")
-                            if (video.platform.isNotBlank()) add(video.platform)
-                        }.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
+                            if (video.platform.isNotBlank() && !video.platform.equals(video.uploader, true)) add(video.platform)
+                        }.joinToString(" · ")
+                        if (metadata.isNotBlank()) Text(metadata, style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
                             overflow = TextOverflow.Ellipsis)
                     }
@@ -1904,7 +1912,7 @@ private fun FeedVideoOverflowMenu(
             onClick = { onExpandedChange(true) },
             modifier = Modifier.size(MobsterTouchTarget.minimum)
         ) {
-            Icon(Icons.Outlined.MoreVert, contentDescription = "More video actions", tint = iconTint)
+            Icon(Icons.Outlined.MoreHoriz, contentDescription = "More video actions", tint = iconTint)
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { onExpandedChange(false) }) {
             if (!video.isLive) {
@@ -1968,7 +1976,7 @@ private fun FeedVideoOverflowMenu(
 }
 
 private fun homeFeedCategories(): List<String> = listOf(
-    "For You",
+    "Home",
     "Trending",
     "Music",
     "Movies & Series"
