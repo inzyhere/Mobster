@@ -1415,8 +1415,10 @@ private fun ShortInlinePlayer(
                         "media_source_build_ms=${SystemClock.elapsedRealtime() - mediaSourceBuildStartedAtMs}"
                 )
             } else if (stream.startsWith("https://") || stream.startsWith("http://")) {
+                val progressiveMp4 = ShortsPoolPolicy.progressiveMp4(stream, result.optString("mime_type"))
                 mediaItem = MediaItem.Builder().setMediaId(pageUrl).setUri(stream)
-                    .setMimeType(MobsterInstantPlaybackEngine.inferMimeType(stream, result.optString("mime_type")))
+                    .setMimeType(if (progressiveMp4) MimeTypes.VIDEO_MP4 else
+                        MobsterInstantPlaybackEngine.inferMimeType(stream, result.optString("mime_type")))
                     .setSubtitleConfigurations(subtitleConfigurations).build()
                 mediaSource = MediaPlaybackCache.mediaSourceFactory(context, streamHeaders)
                     .createMediaSource(mediaItem)
@@ -1424,7 +1426,7 @@ private fun ShortInlinePlayer(
                 // independent MediaSource. Official embeds and merged/live streams
                 // keep the existing single-player preload path.
                 if (video.duration in 1..180 && !result.optBoolean("is_live") &&
-                    stream.startsWith("https://") && mediaItem.localConfiguration?.mimeType == MimeTypes.VIDEO_MP4) {
+                    progressiveMp4) {
                     standbyFactory = { MediaPlaybackCache.mediaSourceFactory(context, streamHeaders).createMediaSource(mediaItem) }
                 }
                 android.util.Log.d(

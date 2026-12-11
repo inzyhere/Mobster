@@ -116,6 +116,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
     private var standby: ExoPlayer? = null
     private var standbyId: String? = null
     private var standbyFailed = false
+    private var lastStandbyAttempt: String? = null
     private var released = false
     private var playbackRequested = false
     private val decoderInstances by lazy { ShortsPoolPolicy.decoderInstances() }
@@ -149,8 +150,9 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         val next = registered.entries.firstOrNull {
             it.value.index == preloadPolicy.currentIndex + 1 && it.value.standbyFactory != null
         } ?: run { discardStandby(); return }
-        if (standbyId == next.key) return
+        if (standbyId == next.key || lastStandbyAttempt == next.key) return
         discardStandby()
+        lastStandbyAttempt = next.key
         try {
             val spare = ExoPlayer.Builder(appContext, DefaultRenderersFactory(appContext)
                 .setEnableDecoderFallback(true))
@@ -177,6 +179,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
                     // Release outside the Media3 listener dispatch. An active
                     // promoted player remains owned by the normal recovery path.
                     tuningScope.launch {
+                        delay(1)
                         if (!released && standby === spare && player !== spare) discardStandby()
                     }
                 }
@@ -362,6 +365,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         registered.values.forEach { preloadManager.remove(it.mediaSource) }
         registered.clear()
         activeMediaId = null
+        lastStandbyAttempt = null
         preloadPolicy.currentIndex = C.INDEX_UNSET
         preloadManager.invalidate()
     }

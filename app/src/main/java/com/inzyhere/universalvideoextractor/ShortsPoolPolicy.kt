@@ -8,6 +8,16 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 
 internal object ShortsPoolPolicy {
+    fun progressiveMp4(url: String, declared: String): Boolean {
+        val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return false
+        if (uri.scheme != "https" || uri.host.isNullOrBlank() || uri.rawUserInfo != null) return false
+        val mime = declared.substringBefore(';').trim().lowercase(java.util.Locale.ROOT)
+        val path = uri.path.orEmpty().lowercase(java.util.Locale.ROOT)
+        if (path.endsWith(".m3u8") || path.endsWith(".mpd") || mime.contains("mpegurl") ||
+            mime.contains("dash+xml") || mime.startsWith("audio/")) return false
+        return mime == "video/mp4" || (mime.isBlank() || mime == "application/octet-stream") && path.endsWith(".mp4")
+    }
+
     fun allow(memoryClassMb: Int, availableMb: Long, lowMemory: Boolean,
               unmetered: Boolean, fastNetwork: Boolean, decoderInstances: Int): Boolean =
         memoryClassMb >= 256 && availableMb >= 512 && !lowMemory &&
@@ -27,7 +37,7 @@ internal object ShortsPoolPolicy {
         val info = ActivityManager.MemoryInfo().also { memory.getMemoryInfo(it) }
         val network = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val caps = network.activeNetwork?.let(network::getNetworkCapabilities)
-        val unmetered = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true &&
+        val unmetered = caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
             network.restrictBackgroundStatus != ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
         allow(memory.memoryClass, info.availMem / (1024L * 1024L), info.lowMemory || memory.isLowRamDevice,
