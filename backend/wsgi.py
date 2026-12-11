@@ -13,7 +13,7 @@ from mobster.firebase_identity import FirebaseIdentityVerifier, resolve_mobster_
 from mobster.http_api import create_feed_app
 from mobster.passkey_service import PasskeyAuthService
 from mobster.migrations import apply_migrations
-from mobster.neon_object_storage import NeonObjectStorage
+from mobster.optional_storage import optional_upload_storage
 from mobster.media_delivery import NeonMediaDeliveryAdapter
 from mobster.security_headers import wrap_start_response
 from mobster.rate_limit import DatabaseRateLimitMiddleware
@@ -123,7 +123,7 @@ try:
 except (ValueError, RuntimeError) as exc:
     logging.getLogger(__name__).error("Passkey configuration is invalid: %s", exc)
     passkey_auth = None
-upload_storage = NeonObjectStorage.from_environment()
+upload_storage = optional_upload_storage()
 api = create_feed_app(
     connection_factory=connect_database,
     cursor_secret=CURSOR_SECRET,
