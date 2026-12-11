@@ -68,8 +68,11 @@ internal object MobsterLiveStudioApi {
         val result = room(request(owner,"POST","/live/rooms/${id(room)}/$action",JSONObject()))
         require(result.id == room && result.state == if (action == "cancel") "cancelled" else "ended")
     }
-    suspend fun issue(owner: String,room: String): PublishGrant {
-        val result = request(owner,"POST","/live/rooms/${id(room)}/grants/publish/issue",JSONObject())
+    suspend fun issue(owner: String,room: String,nativeCamera:Boolean=false): PublishGrant {
+        val body=JSONObject()
+        if(nativeCamera) body.put("mode","native_camera")
+        val result = request(owner,"POST","/live/rooms/${id(room)}/grants/publish/issue",body)
+        if(nativeCamera) require(result.optString("publisherPolicy")=="native_rtmps_pilot")
         require(result.getString("roomId") == room && result.getString("purpose") == "publish")
         val token = result.getString("grant")
         val expiry = Instant.parse(result.getString("expiresAt"))

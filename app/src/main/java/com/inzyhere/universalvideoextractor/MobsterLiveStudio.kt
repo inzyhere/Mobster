@@ -37,6 +37,7 @@ internal fun MobsterLiveStudio(owner: String, modifier: Modifier = Modifier) {
     var confirm by remember { mutableStateOf<Pair<String,String>?>(null) }
     var grant by remember { mutableStateOf<MobsterLiveStudioApi.PublishGrant?>(null) }
     var cameraRoom by remember(owner) { mutableStateOf<MobsterLiveStudioApi.Room?>(null) }
+    var publishRoom by remember(owner) { mutableStateOf<MobsterLiveStudioApi.Room?>(null) }
     var now by remember { mutableStateOf(Instant.now()) }
     val zone = remember { ZoneId.systemDefault() }
     val format = remember(zone) { DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm").withZone(zone) }
@@ -82,6 +83,13 @@ internal fun MobsterLiveStudio(owner: String, modifier: Modifier = Modifier) {
                 delay(1_000L)
             }
         }
+    }
+    val publishTarget = publishRoom
+    if (publishTarget != null) {
+        key(owner,publishTarget.id) {
+            MobsterCameraPublisher(owner,publishTarget,modifier,onBack={publishRoom=null;run { reload() }})
+        }
+        return
     }
     val cameraTarget = cameraRoom
     if (cameraTarget != null) {
@@ -131,6 +139,9 @@ internal fun MobsterLiveStudio(owner: String, modifier: Modifier = Modifier) {
                     }
                     if (!expired && room.state in setOf("scheduled","broadcasting")) {
                         TextButton(enabled=canAct,onClick={cameraRoom=room}) {Text("Camera preview")}
+                        if (MobsterCameraPublisherAvailable && !now.isBefore(room.start.minusSeconds(120))) {
+                            TextButton(enabled=canAct,onClick={publishRoom=room}) {Text("Camera broadcast (test)")}
+                        }
                     }
                     HorizontalDivider()
                 }

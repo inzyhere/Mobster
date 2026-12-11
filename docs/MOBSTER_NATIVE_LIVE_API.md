@@ -49,3 +49,6 @@ Added foreground CameraX preview inside Live Studio with explicit permission/sta
 
 ## Phase 14b — secure transport preparation
 Added TLS-only guarded local RTMPS configuration and distinct RTMPS revocation kick path. RootEncoder 2.8.2 supports explicit hostname checking; pinned source preparation tool hardens Java TLS and reviewed command logging. No encoder dependency installed or camera media uploaded; further integration and runtime checks required. See MOBSTER_NATIVE_CAMERA.md.
+
+## Phase 14c — experimental camera publishing adapter
+Optional debug-only Android RootEncoder adapter with native_camera grant opt-in, explicit camera/mic consent and start/stop, H264/AAC, verified-host TLS requested, lifecycle/expiry shutdown. Default build uses stub, release blocked. Requires independently reviewed locally published hardened library and authorized configured RTMPS test host. No build or real broadcast verified.

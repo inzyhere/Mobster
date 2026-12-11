@@ -357,10 +357,13 @@ class FeedHttpApi:
                         raise ValueError("invalid authorization request")
                     result = grants.check(live_edge_match.group(1), payload["purpose"], payload["grant"])
                 else:
-                    if payload:
-                        raise ValueError("grant request body must be empty")
                     room, role, operation = live_grant_match.groups()
-                    result = grants.issue(account_id, room, role) if operation == "issue" else grants.revoke(account_id, room, role)
+                    if payload == {"mode": "native_camera"} and role == "publish" and operation == "issue":
+                        result = grants.issue(account_id, room, role, native_camera=True)
+                    elif payload:
+                        raise ValueError("invalid grant request")
+                    else:
+                        result = grants.issue(account_id, room, role) if operation == "issue" else grants.revoke(account_id, room, role)
                 connection.commit()
                 return self._response(start_response, "200 OK", result)
             if live_control_route:

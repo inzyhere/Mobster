@@ -20,7 +20,14 @@ require(mobsterLiveHlsOrigin.isEmpty() || (mobsterLiveHlsOrigin.matches(Regex("h
     mobsterLiveHlsOrigin != mobsterAccountApi)) {
     "MOBSTER_LIVE_HLS_ORIGIN must be a separate HTTPS origin"
 }
+// Debug-only publisher adapter. Default build needs neither this repository nor encoder.
+val mobsterEncoderEnabled = providers.gradleProperty("MOBSTER_EXPERIMENTAL_CAMERA_PUBLISHER").orElse("false").get() == "true"
+val mobsterRtmpsOrigin = providers.gradleProperty("MOBSTER_LIVE_RTMPS_ORIGIN").orElse("").get().trim().trimEnd('/')
+require(!mobsterEncoderEnabled || mobsterRtmpsOrigin.matches(Regex("rtmps://[A-Za-z0-9.-]+:[0-9]{1,5}"))) {
+    "Experimental publisher requires explicit RTMPS host and port"
+}
 android {
+    sourceSets.getByName("main").java.srcDir(if (mobsterEncoderEnabled) "src/livePublisher/java" else "src/noLivePublisher/java")
     namespace = "com.inzyhere.universalvideoextractor"
     compileSdk = 37
 
@@ -37,6 +44,7 @@ android {
 
         buildConfigField("String", "MOBSTER_ACCOUNT_API_URL", "\"$mobsterAccountApi\"")
         buildConfigField("String", "MOBSTER_LIVE_HLS_ORIGIN", "\"$mobsterLiveHlsOrigin\"")
+        buildConfigField("String", "MOBSTER_LIVE_RTMPS_ORIGIN", "\"$mobsterRtmpsOrigin\"")
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -95,7 +103,9 @@ val validateMobsterReleaseConfiguration = tasks.register("validateMobsterRelease
     inputs.property("accountOriginConfigured", mobsterAccountApi.isNotBlank())
     inputs.property("searchOriginConfigured", mobsterSearchApiBaseUrl.isNotBlank())
     inputs.property("productionPythonRuntime", mobsterPythonVersion == "3.11")
+    inputs.property("experimentalPublisher", mobsterEncoderEnabled)
     doLast {
+        check(inputs.properties["experimentalPublisher"] == false) { "Experimental camera publisher is debug only." }
         check(inputs.properties["accountOriginConfigured"] == true) {
             "Release requires MOBSTER_ACCOUNT_API_URL."
         }
@@ -112,6 +122,7 @@ tasks.matching { it.name == "preReleaseBuild" }.configureEach {
 }
 
 dependencies {
+    if (mobsterEncoderEnabled) implementation("com.github.pedroSG94:library:2.8.2-mobster-1")
     implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
     implementation("com.google.firebase:firebase-auth")
     implementation("com.google.firebase:firebase-firestore")

@@ -70,6 +70,8 @@ def prepare(root):
     edits[path]=harden_socket(path.read_text(encoding="utf-8"))
     path=root/ROOT/"message/Command.kt"
     edits[path]=replace_once(path.read_text(encoding="utf-8"),", data=$data, bodySize=$bodySize",", bodySize=$bodySize")
+    path=root/"build.gradle.kts"
+    edits[path]=replace_once(path.read_text(encoding="utf-8"), 'version = "2.8.2"', 'version = "2.8.2-mobster-1"')
     # Validate every replacement before writing any file.
     for path,source in edits.items():
         path.write_text(source,encoding="utf-8")

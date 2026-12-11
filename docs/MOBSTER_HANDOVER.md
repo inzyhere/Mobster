@@ -116,3 +116,6 @@ Live Studio local CameraX 1.4.2 preview, permission/start controls, front/rear c
 
 ## Secure encoder checkpoint
 Guarded MediaMTX RTMPS-only local configuration and TLS-source kick handling added. RootEncoder 2.8.2 pinned source hardening recipe addresses default-disabled hostname verification and reviewed RTMP command logs; source not built/audited end to end, no Android encoder wired. Next: verified hardened artifact and actual H.264/AAC capture/transport integration in nonproduction. No migration/deployment/build/tests run.
+
+## Experimental native publisher checkpoint
+Source-only optional debug Android encoder adapter and room-specific backend native_camera grant gate. Default APK unchanged with stub; local custom-version encoder artifacts required, release blocked. Start/stop and foreground permission/lease controls; local stop is not immediate remote revocation. No artifact built, tests run, actual stream or deployment. Next: resolve integration blockers with authorized nonproduction rehearsal, not public rollout.

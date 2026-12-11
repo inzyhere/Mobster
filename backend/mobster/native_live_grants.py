@@ -56,8 +56,11 @@ class LiveGrantService:
     def __init__(self, connection):
         self.connection = connection
 
-    def issue(self, owner, room_id, role):
+    def issue(self, owner, room_id, role, *, native_camera=False):
         owner, room_id, role = identifier(owner), identifier(room_id), purpose(role)
+        if native_camera and (role != "publish" or os.environ.get("MOBSTER_NATIVE_CAMERA_PUBLISHER_ENABLED") != "true"
+                or os.environ.get("MOBSTER_NATIVE_CAMERA_ROOM_ID") != room_id):
+            raise LiveNotFound("native camera publisher unavailable")
         token = secrets.token_urlsafe(32)
         # Locks serialize rotation against cancellation/end. Expiry is bounded
         # by the room end and uses database time rather than a client clock.
@@ -87,7 +90,8 @@ class LiveGrantService:
                     and os.environ.get("MOBSTER_NATIVE_LIVE_HLS_ROOM_ID") == room_id
                     else "unavailable")
         return {"roomId": room_id, "purpose": role, "grant": token,
-                "expiresAt": row[0].isoformat(), "playbackPolicy": playback}
+                "expiresAt": row[0].isoformat(), "playbackPolicy": playback,
+                "publisherPolicy": "native_rtmps_pilot" if native_camera else "unavailable"}
 
     def revoke(self, owner, room_id, role):
         owner, room_id, role = identifier(owner), identifier(room_id), purpose(role)
