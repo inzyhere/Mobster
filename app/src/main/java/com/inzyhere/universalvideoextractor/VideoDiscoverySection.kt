@@ -246,10 +246,7 @@ fun VideoDiscoverySection(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            context.startService(
-                Intent(context, MobsterPlaybackService::class.java)
-                    .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK)
-            )
+            // The ownership-scoped disposal below stops only Home's inline player.
         }
     }
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -1282,7 +1279,30 @@ fun VideoDiscoverySection(
                     // Explicit user play overrides a previous "Open original" suppression.
                     suppressedAutoPlayUrl = ""
                     manuallyClosedVideo = ""
-                    activePlayer = video
+                    if (video.isMusic) {
+                        // Hand audio-only sources to the dedicated audio UI. It owns
+                        // the same playback service, so the Home card must release
+                        // its inline ownership before the Activity starts.
+                        if (activePlayer != null) {
+                            context.startService(Intent(context, MobsterPlaybackService::class.java)
+                                .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
+                            activePlayer = null
+                        }
+                        context.startActivity(Intent(context, MobsterAudioPlayerActivity::class.java).apply {
+                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, video.url)
+                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, video.title)
+                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, video.thumbnail)
+                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, video.uploader)
+                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, video.platform)
+                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_QUEUE_JSON,
+                                encodePlayerQueue(videos.dropWhile { it.url != video.url }.drop(1)
+                                    .filter { it.isMusic && !it.isLive && !it.isShort }.take(20)
+                                    .map { PlayerQueueItem(url = it.url, title = it.title,
+                                        thumbnail = it.thumbnail, uploader = it.uploader, platform = it.platform) }))
+                        })
+                    } else {
+                        activePlayer = video
+                    }
                 },
                 onDownload = { downloadTarget = video },
                 onOpen = {
