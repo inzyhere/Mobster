@@ -138,6 +138,10 @@ class DatabaseRateLimitMiddleware:
         if music_feed:
             policy = ("music-read", 90, 60)
         protected_music = music_feed or path in OPENVERSE_PATHS or path.startswith(("/music/", "/feed/music/"))
+        live_feed = path == "/feed" and method == "GET" and "live" in parse_qs(
+            environ.get("QUERY_STRING", "")).get("surface", [])
+        if live_feed:
+            policy = ("native-live-read", 30, 60)
         if policy is not None:
             scope, limit, window_seconds = policy
             identity = self._client_address(environ)
@@ -181,9 +185,10 @@ class DatabaseRateLimitMiddleware:
                         "API rate limiting unavailable; apply migration 013 and verify database connectivity"
                     )
                     self._warned_unavailable = True
-                if path.startswith("/auth/") or path == "/search" or protected_music or path == "/feed/providers/peertube":
+                if path.startswith("/auth/") or path == "/search" or protected_music or live_feed or path == "/feed/providers/peertube":
                     body = (b'{"code":"search_unavailable","status":503}' if path == "/search"
                             else b'{"code":"video_provider_unavailable","status":503}' if path == "/feed/providers/peertube"
+                            else b'{"code":"native_live_unavailable","status":503}' if live_feed
                             else b'{"code":"music_unavailable","status":503}' if protected_music
                             else b'{"code":"identity_unavailable","status":503}')
                     start_response("503 Service Unavailable", [("Content-Type", "application/problem+json"),

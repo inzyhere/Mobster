@@ -1331,6 +1331,71 @@ class PostgresFeedRepository:
             feed_item={'contentId': content_id, 'sourceType': 'catalogue_asset', 'mediaType': 'audio'})
         return {'contentId': content_id, 'mediaUrl': url, 'expiresInSeconds': 300} if url else None
 
+    def get_live_feed(self, feed_session_token=None, *, account_id=None, limit=20, cursor=None):
+        """Native room metadata; never infer a live stream from an uploaded video."""
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise ValueError("limit must be between 1 and 50")
+        if cursor and not feed_session_token:
+            raise InvalidFeedSession("live continuation requires the original feed session")
+        if feed_session_token is None:
+            feed_session_token = self.issue_feed_session(account_id=account_id)["feedSessionToken"]
+        session_id, owner = self._resolve_session(feed_session_token)
+        if owner != account_id:
+            raise InvalidFeedSession("feed session account mismatch")
+        from .feed_continuation import ranked_cursor_scope
+        scope = ranked_cursor_scope("native-live-room-v1", session_id, owner, None)
+        decoded = self._decode_cursor(cursor, scope, None, None)
+        cursor_time = decoded["p"] if decoded else None
+        cursor_id = decoded["i"] if decoded else None
+        # A stable creation key, not a mutable heartbeat or rank, controls paging.
+        # Recheck eligibility on every page. No exposure registration or playback
+        # grants: this surface currently advertises rooms, not media assets.
+        with self.connection.cursor() as cur:
+            cur.execute("""SELECT r.room_id, c.content_id, c.creator_account_id, a.username,
+                            c.title, r.scheduled_start, r.scheduled_end,
+                            CASE WHEN r.room_state = 'broadcasting' THEN 'live' ELSE 'upcoming' END,
+                            r.created_at
+                       FROM native_live_room r
+                       JOIN content_item c ON c.content_id = r.content_id
+                       JOIN fluxhub_account a ON a.account_id = c.creator_account_id
+                       WHERE c.source_type = 'catalogue_asset' AND c.media_type = 'video'
+                         AND c.visibility = 'public' AND c.publication_state = 'published'
+                         AND c.rights_state = 'cleared' AND c.moderation_state = 'approved'
+                         AND c.safety_state = 'clean' AND c.availability_state = 'available'
+                         AND c.deleted_at IS NULL AND a.account_status = 'active'
+                         AND r.scheduled_end > now()
+                         AND (
+                           (r.room_state = 'scheduled' AND r.scheduled_start > now()
+                               AND r.scheduled_start <= now() + interval '7 days')
+                           OR (r.room_state = 'broadcasting' AND r.started_at <= now()
+                               AND r.heartbeat_at BETWEEN now() - interval '90 seconds' AND now())
+                         )
+                         AND (%s::timestamptz IS NULL OR (r.created_at, r.room_id) < (%s::timestamptz, %s::uuid))
+                         AND (%s::uuid IS NULL OR NOT EXISTS (
+                           SELECT 1 FROM account_block b
+                           WHERE (b.blocker_account_id = %s::uuid AND b.blocked_account_id = c.creator_account_id)
+                              OR (b.blocker_account_id = c.creator_account_id AND b.blocked_account_id = %s::uuid)))
+                         AND (%s::uuid IS NULL OR NOT EXISTS (
+                           SELECT 1 FROM feed_item_feedback f
+                           WHERE f.account_id = %s::uuid AND f.content_id = c.content_id
+                             AND f.is_active = TRUE AND f.feedback_type IN ('dislike','not_interested')))
+                       ORDER BY r.created_at DESC, r.room_id DESC LIMIT %s""",
+                        (cursor_time, cursor_time, cursor_id, owner, owner, owner, owner, owner, limit + 1))
+            rows = cur.fetchall()
+        has_more = len(rows) > limit
+        rows = rows[:limit]
+        items = [{
+            "feedItemId": str(row[0]), "roomId": str(row[0]), "contentId": str(row[1]),
+            "creatorId": str(row[2]), "creatorName": row[3], "title": row[4],
+            "sourceType": "native_live_room", "mediaType": "video",
+            "scheduledStart": _iso(row[5]), "scheduledEnd": _iso(row[6]), "liveState": row[7],
+            "statusSource": "trusted_room_state", "playbackPolicy": "unavailable",
+            "mediaUrl": None, "thumbnailUrl": None,
+        } for row in rows]
+        next_cursor = self._encode_cursor(scope, rows[-1][8], rows[-1][0], None, None) if has_more else None
+        return {"surface": "live", "items": items, "hasMore": has_more,
+                "nextCursor": next_cursor, "feedSessionToken": feed_session_token}
+
     def get_ranked_feed(self, feed_session_token=None, *, account_id=_UNSET,
                         surface="home", limit=20, cursor=None,
                         topic_id=None, creator_id=None, music_query=None):

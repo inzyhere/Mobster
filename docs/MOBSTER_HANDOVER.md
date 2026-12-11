@@ -71,3 +71,6 @@ Added foreground-only bounded staged discovery and explicit new-recommendation b
 
 ## Stabilization checkpoint
 Fixed Shorts standby handoff/deactivation ordering, cancelled resolver registration, active standby cleanup, music preload handoff invalidation/rank collision, anchor-centered navigation windows and duplicate Home row keys. Build/device checks remain pending. Next: native Live catalogue contract and integration, plus remaining runtime validation.
+
+## Native Live catalogue checkpoint
+Migration 035 and opt-in native Live metadata feed added. Explicit scheduled/broadcasting state and fresh heartbeat are required; public eligibility and account exclusions rechecked. Shared session/keyset API, no VOD playback grant. No control-plane writer, stream delivery, Android UI, deployment or migration applied. Next: Android native-room metadata UI and trusted lifecycle/stream delivery. See MOBSTER_NATIVE_LIVE_API.md.

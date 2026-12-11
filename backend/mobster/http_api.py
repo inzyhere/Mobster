@@ -5,6 +5,7 @@ are available only when their trusted backend services are configured.
 """
 import json
 import logging
+import os
 import re
 import uuid
 from typing import Protocol
@@ -32,7 +33,7 @@ from .upload_service import (
 )
 
 _MAX_BODY_BYTES = 64 * 1024
-_ALLOWED_SURFACES = {"home", "shorts", "topic", "creator", "music"}
+_ALLOWED_SURFACES = {"home", "shorts", "topic", "creator", "music", "live"}
 
 
 class MediaDeliveryAdapter(Protocol):
@@ -904,6 +905,17 @@ class FeedHttpApi:
                 music_query = one("q")
                 if music_query is not None and surface != "music":
                     raise ValueError("q requires music surface")
+                if surface == "live":
+                    if topic_id is not None or creator_id is not None:
+                        raise ValueError("topic and creator filters are not supported for live rooms")
+                    if os.environ.get("MOBSTER_NATIVE_LIVE_ENABLED", "").lower() != "true":
+                        return self._response(start_response, "503 Service Unavailable",
+                            self._problem(request_id, 503, "native_live_unavailable", "Native Live catalogue unavailable", retryable=True))
+                    result = repository.get_live_feed(feed_session_token=token, account_id=account_id,
+                                                      limit=limit, cursor=cursor)
+                    connection.commit()
+                    # Never route room metadata through the VOD media signer.
+                    return self._response(start_response, "200 OK", result)
                 search_args = {"music_query": music_query} if music_query is not None else {}
                 result = repository.get_ranked_feed(
                     feed_session_token=token,

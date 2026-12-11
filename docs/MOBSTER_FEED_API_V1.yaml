@@ -2,20 +2,20 @@ openapi: 3.1.0
 info:
   title: Mobster Neon feed API
   version: 1.0.0
-  description: Native catalogue feeds, attributed Openverse discovery, and opt-in PeerTube metadata discovery. Native Live and external Shorts playback are not covered.
+  description: Native catalogue feeds, attributed Openverse discovery, and opt-in PeerTube metadata discovery. Opt-in native Live room metadata is supported; native live streaming and external Shorts playback are not covered.
 servers:
   - url: https://mobster-platform-api-3kk4.onrender.com
 paths:
   /v1/feed:
     get:
-      summary: Ranked native catalogue page
+      summary: Ranked native catalogue page or native Live room metadata
       security:
         - {}
         - bearer: []
       parameters:
         - name: surface
           in: query
-          schema: {type: string, enum: [home, music, shorts, topic, creator], default: home}
+          schema: {type: string, enum: [home, music, shorts, topic, creator, live], default: home}
         - name: limit
           in: query
           schema: {type: integer, minimum: 1, maximum: 50, default: 20}
@@ -39,7 +39,7 @@ paths:
           schema: {type: string, format: uuid}
       responses:
         "200":
-          description: Ranked page; items may be empty even when another cursor exists.
+          description: Ranked catalogue page or creation-key-ordered Live room metadata; items may be empty even when another cursor exists. Live is opt-in and does not issue playback grants.
           content:
             application/json:
               schema:
@@ -61,9 +61,16 @@ paths:
                             title: {type: string}
                             mediaUrl: {type: [string, "null"]}
                             thumbnailUrl: {type: [string, "null"]}
+                            roomId: {type: string, format: uuid, description: Native Live room identity}
+                            liveState: {type: string, enum: [live, upcoming]}
+                            scheduledStart: {type: string, format: date-time}
+                            scheduledEnd: {type: string, format: date-time}
+                            statusSource: {const: trusted_room_state}
+                            playbackPolicy: {const: unavailable}
         "400": {description: Invalid parameters or continuation}
         "401": {description: Invalid account or feed session}
-        "503": {description: Temporarily unavailable}
+        "429": {description: Native Live request budget reached}
+        "503": {description: Temporarily unavailable or native Live not enabled}
   /v1/music/discover/openverse:
     get:
       summary: Discover externally indexed open music; original source pages only

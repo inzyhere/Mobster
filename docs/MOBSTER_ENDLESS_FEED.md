@@ -65,3 +65,6 @@ Home/Live default feeds, the main Shorts pager and native Music For You can prob
 
 ## Integration stabilization
 Retain a ready Shorts standby during ordinary page deactivation so the next page can promote it; explicit pause/background discards speculative playback. Active standby replacement detaches and releases it before retry; cancelled resolver jobs cannot register a stale source. Music warm-up retains its priority until handoff, uses distinct ranks for active and pending managed sources, and cleans abandoned handoffs. Navigation windows retain the actual visible item even in long sessions, and Home removes duplicate URL keys. These source fixes are not a compiled or device-tested release.
+
+## Native Live catalogue phase 1
+Added migration 035 and opt-in /v1/feed?surface=live metadata-only room discovery, trusted state/heartbeat freshness, public eligibility, session/account-bound stable keyset, rate-limit and no VOD signing. See MOBSTER_NATIVE_LIVE_API.md. No stream ingest, room writer, playback or Android integration yet; existing Live remains unchanged. Migration not applied and rollout disabled.

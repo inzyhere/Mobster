@@ -1,0 +1,9 @@
+# Native Live catalogue — phase 1
+
+`GET /v1/feed?surface=live&limit=20` uses the existing account-authenticated or guest feed session. Send X-Feed-Session with its opaque nextCursor on subsequent pages. No topic, creator or search filters in phase 1. Room order is creation time plus room UUID; it is not an interest-ranked snapshot.
+
+Migration 035 introduces native_live_room: a trusted control-plane-owned status record referring to already approved public catalogue video metadata. Scheduled rooms are visible only before start, within seven days; broadcasting rooms need a non-future start and heartbeat within 90 seconds, and must be before scheduled end. Ended, cancelled, expired and stale-heartbeat rooms are excluded. The underlying content rights, moderation, safety, publication, availability, active creator, account blocks and hidden feedback are rechecked at read time. Do not create fake room records or use uploaded VOD metadata as evidence of broadcasting.
+
+The API emits roomId, contentId, creator identity, title, scheduled times, liveState, statusSource and playbackPolicy=unavailable, with null media/thumbnail URLs. It does not register room exposure for engagement or invoke the VOD signer. No ingest, live encoder, playback, chat, room authoring or heartbeat writer exists in this phase. A separately authorized control plane with verified source status must be implemented before populating rooms. The catalogue remains disabled by default; MOBSTER_NATIVE_LIVE_ENABLED=true is a rollout switch only after schema migration and operational readiness. Database failure returns 503; per-client Live read budget is 30/minute. No deployment or migration applied.
+
+Next: Android typed room metadata list, then authenticated room lifecycle/status ingest and authorized live delivery design. Until that exists, existing external Live discovery remains the playable path where supported.
