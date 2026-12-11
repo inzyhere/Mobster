@@ -265,15 +265,23 @@ fun VideoDiscoverySection(
     // Search input stays empty; discovery runs independently.
     val navigationCache = LocalMobsterFeedNavigation.current
     val navigationKey = if (initialFeedQuery.equals("Live videos", true)) "live" else "home"
-    val navigationSnapshot = remember(navigationCache, initialFeedQuery) {
+    val memorySnapshot = remember(navigationCache, initialFeedQuery) {
         navigationCache?.read(navigationKey, HomeNavigationSnapshot::class.java,
             if (navigationKey == "live") 60_000L else 300_000L)
+    }
+    val diskSnapshot = remember(navigationCache, initialFeedQuery) {
+        if (memorySnapshot == null) navigationCache?.disk?.read(navigationKey) else null
+    }
+    val navigationSnapshot = memorySnapshot ?: diskSnapshot?.let { saved ->
+        HomeNavigationSnapshot(saved.rows.map { row ->
+            FeedVideo(row.key, row.title, row.key, row.artwork, row.creator, row.duration, row.platform)
+        }, initialFeedQuery, saved.page, true, saved.anchor, saved.offset)
     }
     var query by remember { mutableStateOf(navigationSnapshot?.query ?: initialFeedQuery) }
     var feedQuery by remember { mutableStateOf(navigationSnapshot?.query ?: initialFeedQuery) }
     var videos by remember { mutableStateOf(navigationSnapshot?.rows.orEmpty()) }
     var playlists by remember { mutableStateOf(emptyList<FeedPlaylist>()) }
-    var loading by remember { mutableStateOf(navigationSnapshot == null) }
+    var loading by remember { mutableStateOf(navigationSnapshot == null || diskSnapshot != null) }
     // A newer refresh/search invalidates older in-flight results so slow providers
     // cannot overwrite the feed the user most recently requested.
     var requestGeneration by remember { mutableIntStateOf(0) }
@@ -300,6 +308,15 @@ fun VideoDiscoverySection(
                         if (anchor == listState.layoutInfo.visibleItemsInfo.firstOrNull()?.key)
                             listState.firstVisibleItemScrollOffset else 0))
             }
+        }
+    }
+    MobsterFeedCheckpoint(navigationKey, navigationCache != null) {
+        if (!loading && feedQuery == initialFeedQuery && videos.isNotEmpty()) {
+            val visible = listState.layoutInfo.visibleItemsInfo.firstOrNull { info -> videos.any { it.url == info.key } }
+            val anchor = visible?.key as? String
+            navigationCache?.disk?.write(navigationKey, MobsterFeedDiskStore.Snapshot(
+                videos.map { row -> MobsterFeedDiskStore.Row(row.url, row.title, row.uploader, row.platform, row.thumbnail, row.duration) },
+                anchor, if (visible?.index == listState.firstVisibleItemIndex) listState.firstVisibleItemScrollOffset else 0, page))
         }
     }
     var discoveryHeaderVisible by remember { mutableStateOf(true) }
@@ -880,7 +897,14 @@ fun VideoDiscoverySection(
     }
 
     LaunchedEffect(Unit) {
-        if (navigationSnapshot != null) return@LaunchedEffect
+        if (memorySnapshot != null) return@LaunchedEffect
+        if (diskSnapshot != null) {
+            val next = (diskSnapshot.page + 1).coerceAtMost(MobsterFeedDiskStore.MAX_PAGE)
+            // Disk snapshots have no signed session or cursor. Refresh discovery
+            // from a fresh lane, retaining visible rows while loading.
+            load(initialFeedQuery, next, append = true, force = true)
+            return@LaunchedEffect
+        }
         if (initialFeedQuery.isNotBlank()) {
             query = initialFeedQuery
             feedQuery = initialFeedQuery

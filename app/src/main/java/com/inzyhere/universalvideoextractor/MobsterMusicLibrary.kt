@@ -121,7 +121,14 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
     }
     val navigationCache = LocalMobsterFeedNavigation.current
     val navigationSnapshot = remember(navigationCache, owner, collection) {
-        if (collection == "feed") navigationCache?.read("music", MusicNavigationSnapshot::class.java) else null
+        if (collection == "feed") {
+            navigationCache?.read("music", MusicNavigationSnapshot::class.java)
+                ?: navigationCache?.disk?.read("music")?.let { saved ->
+                    MusicNavigationSnapshot(saved.rows.map {
+                        PlayerQueueItem(url = it.key, title = it.title, artist = it.creator, platform = "Mobster")
+                    }, saved.anchor, saved.offset)
+                }
+        } else null
     }
     var cachedPreview by remember(owner, collection) { mutableStateOf(navigationSnapshot != null) }
     var recommendations by remember(owner, collection) { mutableStateOf(navigationSnapshot?.rows.orEmpty()) }
@@ -279,6 +286,15 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                     if (anchor == feedListState.layoutInfo.visibleItemsInfo.firstOrNull()?.key)
                         feedListState.firstVisibleItemScrollOffset else 0))
             }
+        }
+    }
+    MobsterFeedCheckpoint(Pair(owner, collection), navigationCache != null && collection == "feed") {
+        if (!cachedPreview && !feedBusy && recommendations.isNotEmpty() && collection == "feed") {
+            val visible = feedListState.layoutInfo.visibleItemsInfo.firstOrNull { info -> recommendations.any { it.url == info.key } }
+            navigationCache?.disk?.write("music", MobsterFeedDiskStore.Snapshot(
+                recommendations.map { row -> MobsterFeedDiskStore.Row(row.url, row.title, row.artist, "Mobster") },
+                visible?.key as? String, if (visible?.index == feedListState.firstVisibleItemIndex)
+                    feedListState.firstVisibleItemScrollOffset else 0, 0))
         }
     }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle

@@ -168,11 +168,20 @@ internal fun ShortsFeedScreen(
     }
     val scope = rememberCoroutineScope()
     val navigationCache = LocalMobsterFeedNavigation.current.takeIf { initialVideos.isEmpty() && onBack == null }
-    val navigationSnapshot = remember(navigationCache, initialVideos) {
+    val memorySnapshot = remember(navigationCache, initialVideos) {
         navigationCache?.read("shorts", ShortsNavigationSnapshot::class.java)
     }
+    val diskSnapshot = remember(navigationCache, initialVideos) {
+        if (memorySnapshot == null) navigationCache?.disk?.read("shorts") else null
+    }
+    val navigationSnapshot = memorySnapshot ?: diskSnapshot?.let { saved ->
+        val rows = saved.rows.filter { isShortFeedCandidate(it.key, it.duration) }.map {
+            ShortFeedVideo(it.key, it.title, it.artwork, it.creator, it.platform, it.duration)
+        }
+        ShortsNavigationSnapshot(rows, saved.page, true, rows.firstOrNull { it.url == saved.anchor }?.let(::shortsDedupKey))
+    }
     var videos by remember(initialVideos) { mutableStateOf(navigationSnapshot?.rows ?: initialVideos.distinctBy(::shortsDedupKey)) }
-    var loading by remember(initialVideos) { mutableStateOf(initialVideos.isEmpty() && navigationSnapshot == null) }
+    var loading by remember(initialVideos) { mutableStateOf(initialVideos.isEmpty() && (navigationSnapshot == null || diskSnapshot != null)) }
     // Ignore stale network completions after a refresh or a newer feed request.
     var requestGeneration by remember { mutableIntStateOf(0) }
     var page by remember { mutableIntStateOf(navigationSnapshot?.page ?: 0) }
@@ -201,6 +210,13 @@ internal fun ShortsFeedScreen(
                 if (safeRows.isNotEmpty()) navigationCache?.write("shorts",
                     ShortsNavigationSnapshot(safeRows, page, hasMore, anchor))
             }
+        }
+    }
+    MobsterFeedCheckpoint("shorts", navigationCache != null) {
+        if (!loading && videos.isNotEmpty()) {
+            navigationCache?.disk?.write("shorts", MobsterFeedDiskStore.Snapshot(
+                videos.map { row -> MobsterFeedDiskStore.Row(row.url, row.title, row.uploader, row.platform, row.thumbnail, row.duration) },
+                videos.getOrNull(pager.settledPage)?.url, 0, page))
         }
     }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -462,8 +478,17 @@ internal fun ShortsFeedScreen(
         }
     }
 
+    var diskRefreshPending by remember { mutableStateOf(diskSnapshot != null) }
     LaunchedEffect(screenResumed, initialVideos) {
-        if (!screenResumed || initialVideos.isNotEmpty() || videos.isNotEmpty()) return@LaunchedEffect
+        if (!screenResumed || initialVideos.isNotEmpty()) return@LaunchedEffect
+        if (diskRefreshPending) {
+            diskRefreshPending = false
+            loading = false
+            val next = ((diskSnapshot?.page ?: 0) + 1).coerceAtMost(MobsterFeedDiskStore.MAX_PAGE)
+            load(next, append = videos.isNotEmpty())
+            return@LaunchedEffect
+        }
+        if (videos.isNotEmpty()) return@LaunchedEffect
         val prefs = mobsterAccountPreferences(context, "mobster_shorts")
         // A fresh activity/resume starts a new discovery lane instead of
         // replaying the same persisted 8–20 items from the previous session.

@@ -62,3 +62,6 @@ Native catalogue queue has one near-end audio warm-up per generation, in-memory 
 
 ## Local performance instrumentation checkpoint
 Bounded rolling p50/p95 and counters via MobsterFeedMetrics, across main feed loads, activity cache, native playback, decoder drops, shared source bytes and heap estimates. Device measurement protocol: MOBSTER_PERFORMANCE_BENCHMARKS.md. Next: process-death-safe restoration and stabilization; actual benchmarks/build pending.
+
+## Process-death restoration checkpoint
+Added bounded private account-scoped persistent metadata snapshots and stable visible anchors for default Home, Live, Shorts and Music For You. Periodic and lifecycle checkpoints; expiry, schema and public-page/native-ID validation; old account store cleared. Fresh discovery/grant revalidation rather than persisting tokens. Next: new-content staging/banner and stabilization. Runtime verification pending.
