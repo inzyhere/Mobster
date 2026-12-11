@@ -175,7 +175,9 @@ internal fun ShortsFeedScreen(
         mutableStateOf(mobsterAccountPreferences(context, "mobster_shorts")
             .getBoolean("auto_scroll", false))
     }
-    val pager = rememberPagerState(initialPage = initialIndex.coerceAtLeast(0), pageCount = { videos.size })
+    val selectedUrl = initialVideos.getOrNull(initialIndex)?.let(::shortsDedupKey)
+    val deduplicatedIndex = videos.indexOfFirst { shortsDedupKey(it) == selectedUrl }
+    val pager = rememberPagerState(initialPage = deduplicatedIndex.coerceAtLeast(0), pageCount = { videos.size })
     val lifecycleOwner = LocalLifecycleOwner.current
     var screenResumed by remember(lifecycleOwner) {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
@@ -396,7 +398,7 @@ internal fun ShortsFeedScreen(
         } catch (t: Throwable) {
             if (requestId == requestGeneration) {
                 if (videos.isEmpty()) {
-                    error = "Discovery failed (${t.javaClass.simpleName}): ${t.message ?: "No additional details"}"
+                    error = "Shorts unavailable. Try again."
                 }
                 if (isTransientDiscoveryFailure(t) &&
                     consecutiveEmptyPages < 3
@@ -497,8 +499,8 @@ internal fun ShortsFeedScreen(
                 key = { index -> videos.getOrNull(index)?.url ?: "short-page-$index" }
             ) { index ->
                 val video = videos[index]
-                val shouldPrepare = screenResumed && index >= pager.currentPage &&
-                    index <= pager.currentPage + playbackTuning.preloadDepth
+                val shouldPrepare = screenResumed && (index == pager.settledPage ||
+                    (index >= pager.currentPage && index <= pager.currentPage + playbackTuning.preloadDepth))
                 ShortVideoPage(
                     video = video,
                     index = index,
@@ -1259,6 +1261,7 @@ private fun ShortInlinePlayer(
     var lastYoutubeWatchSecond by remember(pageUrl) { mutableStateOf(0L) }
     var prepareStartedAt by remember(pageUrl) { mutableStateOf(0L) }
     var resolverRefreshToken by remember(pageUrl) { mutableIntStateOf(0) }
+    var manualRetryGeneration by remember(pageUrl) { mutableIntStateOf(0) }
 
     val resolverHeadersJson = remember(pageUrl) {
         JSONObject().apply {
@@ -1267,7 +1270,7 @@ private fun ShortInlinePlayer(
         }.toString()
     }
 
-    LaunchedEffect(pageUrl, shouldPrepare, resolverRefreshToken) {
+    LaunchedEffect(pageUrl, shouldPrepare, prepared, resolverRefreshToken, manualRetryGeneration) {
         if (youtubeId != null || !shouldPrepare || prepared || failure.isNotBlank()) return@LaunchedEffect
         try {
             val resolverStartedAtMs = SystemClock.elapsedRealtime()
@@ -1285,7 +1288,7 @@ private fun ShortInlinePlayer(
                 context,
                 pageUrl,
                 resolverHeadersJson,
-                forceRefresh = resolverRefreshToken > 0,
+                forceRefresh = resolverRefreshToken > 0 || manualRetryGeneration > 0,
                 preferredVideoCodec = if (resolverRefreshToken > 0) "avc1" else null,
                 maxVideoHeight = fallbackHeight
             )
@@ -1421,9 +1424,18 @@ private fun ShortInlinePlayer(
         }
     }
 
-    LaunchedEffect(prepared, isActive, shouldPlay, muted, pageUrl, index) {
-        if (prepared) {
+    LaunchedEffect(prepared, isActive, shouldPlay, muted, pageUrl, index, failure) {
+        if (isActive && (youtubeId != null || !prepared || failure.isNotBlank())) {
+            coordinator.pause()
+        }
+        if (prepared && failure.isBlank()) {
             if (shouldPlay) {
+                if (!coordinator.hasSource(pageUrl)) {
+                    prepared = false
+                    firstFrameRendered = false
+                    buffering = true
+                    return@LaunchedEffect
+                }
                 val sourceChanged = coordinator.activate(pageUrl, index, true, muted)
                 if (sourceChanged) {
                     firstFrameRendered = false
@@ -1470,6 +1482,7 @@ private fun ShortInlinePlayer(
             var totalBufferingMs = 0L
             val listener = object : Player.Listener {
                 override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (player.currentMediaItem?.mediaId != pageUrl) return
                     buffering = playbackState == Player.STATE_BUFFERING
                     if (playbackState == Player.STATE_BUFFERING && bufferingStartedAt == 0L) {
                         bufferingStartedAt = SystemClock.elapsedRealtime()
@@ -1494,6 +1507,7 @@ private fun ShortInlinePlayer(
                 }
 
                 override fun onRenderedFirstFrame() {
+                    if (player.currentMediaItem?.mediaId != pageUrl) return
                     firstFrameRendered = true
                     buffering = false
                     if (prepareStartedAt > 0L) {
@@ -1504,6 +1518,7 @@ private fun ShortInlinePlayer(
                 }
 
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                    if (player.currentMediaItem?.mediaId != pageUrl) return
                     android.util.Log.e("MobsterShorts", "Shorts playback failed host=${runCatching { Uri.parse(pageUrl).host }.getOrNull() ?: "unknown"} error=${error.javaClass.simpleName}")
                     buffering = false
                     if (resolverRefreshToken < 2 && shouldRefreshShortStream(error)) {
@@ -1579,7 +1594,10 @@ private fun ShortInlinePlayer(
                         TextButton(onClick = {
                             failure = ""
                             prepared = false
-                            resolverRefreshToken = (resolverRefreshToken + 1).coerceAtMost(2)
+                            firstFrameRendered = false
+                            buffering = true
+                            resolverRefreshToken = 0
+                            manualRetryGeneration += 1
                         }) { Text("Retry") }
                         TextButton(onClick = {
                             runCatching {

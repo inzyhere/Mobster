@@ -238,6 +238,8 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         return sourceChanged
     }
 
+    fun hasSource(mediaId: String): Boolean = registered.containsKey(mediaId)
+
     fun deactivate(mediaId: String) {
         if (activeMediaId == mediaId) {
             player.playWhenReady = false

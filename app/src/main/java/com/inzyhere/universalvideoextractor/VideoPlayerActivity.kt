@@ -1280,6 +1280,7 @@ internal fun YouTubeCustomPlayer(
                         @android.webkit.JavascriptInterface
                         fun onPlayerStateChanged(state: Int) {
                             context.mainExecutor.execute {
+                                if (webView !== embedView) return@execute
                                 val wasPlaying = playing
                                 playing = state == 1
                                 onPlayingChanged(state == 1)
@@ -1297,7 +1298,9 @@ internal fun YouTubeCustomPlayer(
 
                         @android.webkit.JavascriptInterface
                         fun onCaptionsChanged(enabled: Boolean) {
-                            context.mainExecutor.execute { captionsEnabled = enabled }
+                            context.mainExecutor.execute {
+                                if (webView === embedView) captionsEnabled = enabled
+                            }
                         }
                     }, "MobsterBridge")
                     val html = """
