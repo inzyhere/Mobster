@@ -68,6 +68,8 @@ class MobsterAudioPlayerActivity : ComponentActivity() {
         var playing by remember { mutableStateOf(false) }
         var buffering by remember { mutableStateOf(true) }
         var playbackError by remember { mutableStateOf("") }
+        var volume by remember(service) { mutableFloatStateOf(player.volume) }
+        var downloadTrack by remember { mutableStateOf<PlayerQueueItem?>(null) }
         LaunchedEffect(service, session?.playbackKey, session?.loading) {
             playbackError = ""
             position = 0L
@@ -82,6 +84,7 @@ class MobsterAudioPlayerActivity : ComponentActivity() {
                     duration = player.duration.coerceAtLeast(0L)
                     playing = player.playWhenReady && player.playbackState != Player.STATE_ENDED
                     buffering = player.playbackState == Player.STATE_BUFFERING
+                    volume = player.volume
                     playbackError = if (player.playerError != null) "Audio could not continue." else ""
                 }
                 delay(250)
@@ -121,8 +124,25 @@ class MobsterAudioPlayerActivity : ComponentActivity() {
             onPrevious = { service.previousAudio() }, onNext = { service.nextAudio() },
             shuffleEnabled = current.shuffle, repeatMode = current.repeatMode,
             onShuffleToggle = { service.toggleAudioShuffle() }, onRepeatCycle = { service.cycleAudioRepeat() },
-            queueItems = current.queue, onQueueItemClick = { service.selectAudio(it) }, onSeek = { player.seekTo(it) }
+            queueItems = current.queue, onQueueItemClick = { service.selectAudio(it) }, onSeek = { player.seekTo(it) },
+            volume = volume, onVolumeChange = { volume = it; player.volume = it },
+            album = track.album,
+            onDownload = if (current.localUri == null &&
+                (track.url.startsWith("https://") || track.url.startsWith("http://"))) {
+                { downloadTrack = track }
+            } else null,
+            onOpenDownloads = {
+                startActivity(Intent(this@MobsterAudioPlayerActivity, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .putExtra(MainActivity.EXTRA_OPEN_TAB, 3))
+                finish()
+            }
         )
+        downloadTrack?.let { item ->
+            DownloadOptionsSheet(url = item.url, mediaTitle = item.title, thumbnailUrl = item.thumbnail,
+                headersJson = org.json.JSONObject().put("referer", item.url).toString(),
+                audioOnly = true, onDismiss = { downloadTrack = null })
+        }
     }
 
     override fun onDestroy() {

@@ -1428,6 +1428,7 @@ private fun DiscoverySearchScreen(
             mediaTitle = item.title,
             thumbnailUrl = item.thumbnail,
             headersJson = headers,
+            audioOnly = selectedTab == "Music",
             onDismiss = { downloadTarget = null }
         )
     }

@@ -189,7 +189,13 @@ internal fun MobsterPlaybackMiniPlayer(
                         if (artwork.isNotBlank()) AsyncImage(artwork, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                         else Icon(Icons.Outlined.MusicNote, null)
                     }
-                    Text(title.ifBlank { "Now playing" }, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Column(Modifier.weight(1f)) {
+                        Text(title.ifBlank { "Now playing" }, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.titleSmall)
+                        val artist = binder?.player?.currentMediaItem?.mediaMetadata?.artist?.toString().orEmpty()
+                        if (artist.isNotBlank()) Text(artist, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     IconButton(onClick = { toggle() }) { Icon(if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, if (isPlaying) "Pause" else "Play") }
                     IconButton(onClick = { close() }) { Icon(Icons.Outlined.Close, "Close player") }
                 }

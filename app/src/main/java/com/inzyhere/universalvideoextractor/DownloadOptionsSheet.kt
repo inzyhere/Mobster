@@ -72,7 +72,8 @@ fun DownloadOptionsSheet(
     mediaTitle: String,
     onDismiss: () -> Unit,
     headersJson: String = "",
-    thumbnailUrl: String = ""
+    thumbnailUrl: String = "",
+    audioOnly: Boolean = false
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -82,7 +83,7 @@ fun DownloadOptionsSheet(
     var analyzing by remember(url, headersJson) { mutableStateOf(true) }
     var queueing by remember(url, headersJson) { mutableStateOf(false) }
     var scheduledAtMillis by remember(url, headersJson) { mutableStateOf<Long?>(null) }
-    var audioOutputFormat by remember(url, headersJson) { mutableStateOf("original") }
+    var audioOutputFormat by remember(url, headersJson, audioOnly) { mutableStateOf(if (audioOnly) "mp3" else "original") }
 
     LaunchedEffect(url, headersJson) {
         analyzing = true
@@ -123,16 +124,18 @@ fun DownloadOptionsSheet(
                     ))
                 }
             }
-            formats = found
+            val available = if (audioOnly) found.filter { it.audioOnly } else found
+            formats = available
             val preferred = context.getSharedPreferences("vidzap_settings", Context.MODE_PRIVATE)
                 .getString("default_quality", "Best available") ?: "Best available"
-            val preferredId = json.optString("default_format_id").takeIf { id -> id.isNotBlank() && found.any { it.id == id } }
-                ?: found.firstOrNull { it.resolution.startsWith(preferred, true) }?.id
-                ?: found.firstOrNull()?.id.orEmpty()
+            val preferredId = if (audioOnly) available.maxByOrNull { it.bitrate }?.id.orEmpty()
+                else json.optString("default_format_id").takeIf { id -> id.isNotBlank() && available.any { it.id == id } }
+                    ?: available.firstOrNull { it.resolution.startsWith(preferred, true) }?.id
+                    ?: available.firstOrNull()?.id.orEmpty()
             selected = if (preferredId.isBlank()) emptySet() else setOf(preferredId)
-            status = if (found.isEmpty()) json.optString("error",
-                "No downloadable formats were exposed by this source.")
-                else "Choose a quality, then tap Download."
+            status = if (available.isEmpty()) json.optString("error",
+                if (audioOnly) "No downloadable audio-only formats are available from this source." else "No downloadable formats were exposed by this source.")
+                else if (audioOnly) "Choose audio quality and file format." else "Choose a quality, then tap Download."
         } catch (error: Exception) {
             status = "Couldn't inspect this video: ${error.message ?: "unknown error"}"
         } finally {
@@ -159,7 +162,7 @@ fun DownloadOptionsSheet(
                     contentScale = ContentScale.Crop
                 )
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("SAVE OFFLINE", style = MaterialTheme.typography.labelSmall,
+                    Text(if (audioOnly) "DOWNLOAD MUSIC" else "SAVE OFFLINE", style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                     Text(mediaTitle.ifBlank { "Your video" }, style = MaterialTheme.typography.titleMedium,
                         maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
