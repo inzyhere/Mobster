@@ -46,16 +46,29 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
     var showPasswordEditor by remember(owner) { mutableStateOf(false) }
     var profile by remember(owner) { mutableStateOf<JSONObject?>(null) }
     var methods by remember(owner) { mutableStateOf<JSONObject?>(null) }
+    var profileError by remember(owner) { mutableStateOf(false) }
+    var methodsError by remember(owner) { mutableStateOf(false) }
+    var editingProfile by remember(owner) { mutableStateOf(false) }
+    var displayNameDraft by remember(owner) { mutableStateOf("") }
+    var bioDraft by remember(owner) { mutableStateOf("") }
     var changes by remember { mutableIntStateOf(0) }
     var suggestions by remember(username) { mutableStateOf(emptyList<String>()) }
 
     LaunchedEffect(owner, changes) {
         val id = owner ?: return@LaunchedEffect
+        profileError = false
+        methodsError = false
         try {
-            profile = MobsterSession.authenticated("POST", "/me/account-profile", JSONObject(), id)
-            methods = MobsterSession.authenticated("GET", "/me/credentials", expectedId = id)
+            val result = MobsterSession.authenticated("GET", "/me/profile", expectedId = id)
+            if (MobsterSession.accountId.value == id) profile = result
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { message = "Couldn’t load your account. Try again." }
+        catch (_: Exception) { if (MobsterSession.accountId.value == id) profileError = true }
+        if (MobsterSession.accountId.value != id) return@LaunchedEffect
+        try {
+            val result = MobsterSession.authenticated("GET", "/me/credentials", expectedId = id)
+            if (MobsterSession.accountId.value == id) methods = result
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { if (MobsterSession.accountId.value == id) methodsError = true }
     }
 
     fun runAction(action: suspend () -> Unit) {
@@ -143,10 +156,52 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
                     for (name in suggestions) TextButton(onClick = { username = name }) { Text("@" + name) }
                 } else if (handle.isNotEmpty()) Text("@" + handle, style = MaterialTheme.typography.titleMedium)
 
+                val currentProfile = profile
+                if (profileError) {
+                    Text("Couldn’t load your profile.", color = MaterialTheme.colorScheme.error)
+                    OutlinedButton(enabled = !busy, onClick = { changes++ }) { Text("Retry profile") }
+                } else if (currentProfile == null) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                } else {
+                    Text("Profile", style = MaterialTheme.typography.titleMedium)
+                    if (editingProfile) {
+                        OutlinedTextField(displayNameDraft, { displayNameDraft = it.take(80) },
+                            label = { Text("Display name") }, singleLine = true,
+                            enabled = !busy, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(bioDraft, { bioDraft = it.take(500) },
+                            label = { Text("Bio") }, minLines = 2, maxLines = 5,
+                            enabled = !busy, modifier = Modifier.fillMaxWidth())
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(enabled = !busy, onClick = { runAction {
+                                val id = owner ?: return@runAction
+                                val body = JSONObject().put("displayName", displayNameDraft.trim())
+                                    .put("bio", bioDraft.trim())
+                                MobsterSession.authenticated("PATCH", "/me/profile", body, expectedId = id)
+                                if (MobsterSession.accountId.value == id) {
+                                    editingProfile = false
+                                    changes++
+                                    message = "Profile updated."
+                                }
+                            } }) { Text("Save profile") }
+                            TextButton(enabled = !busy, onClick = { editingProfile = false }) { Text("Cancel") }
+                        }
+                    } else {
+                        Text(currentProfile.optString("displayName"))
+                        currentProfile.optString("bio").takeIf { it.isNotBlank() }?.let { Text(it) }
+                        OutlinedButton(enabled = !busy, onClick = {
+                            displayNameDraft = currentProfile.optString("displayName")
+                            bioDraft = currentProfile.optString("bio")
+                            editingProfile = true
+                        }) { Text("Edit profile") }
+                    }
+                }
+
                 val info = methods
-                if (info == null) {
-                    if (message.isBlank()) LinearProgressIndicator()
-                    else OutlinedButton(onClick = { message = ""; changes++ }) { Text("Retry") }
+                if (methodsError) {
+                    Text("Couldn’t load your sign-in methods.", color = MaterialTheme.colorScheme.error)
+                    OutlinedButton(enabled = !busy, onClick = { changes++ }) { Text("Retry sign-in methods") }
+                } else if (info == null) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
                 } else {
                     Text("Sign-in methods", style = MaterialTheme.typography.titleMedium)
                     val keys = info.getJSONArray("passkeys")

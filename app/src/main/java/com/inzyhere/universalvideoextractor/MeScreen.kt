@@ -85,6 +85,12 @@ fun MeScreen(
 ) {
     val context = LocalContext.current
     val nativeAccount by MobsterSession.accountId.collectAsState()
+    nativeAccount?.let { accountId ->
+        key(accountId) {
+            MobsterNativeMeScreen(accountId, onOpenDownloads, onOpenSettings)
+        }
+        return
+    }
     val saved by MobsterCloudInteractions.savedFlow.collectAsState()
     val liked by MobsterCloudInteractions.likedFlow.collectAsState()
     val history by MobsterCloudInteractions.historyFlow.collectAsState()
