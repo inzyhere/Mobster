@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -82,6 +83,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -101,6 +103,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.chaquo.python.Python
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -483,6 +486,9 @@ private fun DiscoverySearchScreen(
     var nativeMusicRequest by remember(nativeMusicOwner, searchGeneration, selectedTab, query) {
         mutableStateOf(0)
     }
+    var nativeMusicEmptyPages by remember(nativeMusicOwner, searchGeneration, selectedTab, query) {
+        mutableStateOf(0)
+    }
     LaunchedEffect(nativeMusicOwner, searchGeneration, selectedTab, query, nativeMusicEnabled, nativeMusicRequest) {
         if (!nativeMusicEnabled) return@LaunchedEffect
         val owner = nativeMusicOwner
@@ -495,8 +501,11 @@ private fun DiscoverySearchScreen(
             val response = MobsterMusicFeedApi.page(owner, cursor, "search:" + term)
             if (MobsterSession.accountId.value == owner && searchGeneration == generation &&
                 selectedTab == "Music" && hasSearched && query.trim() == term) {
+                val previousSize = nativeMusicTracks.size
                 nativeMusicTracks = (nativeMusicTracks + response.tracks).distinctBy { it.url }.take(300)
                 nativeMusicCursor = response.cursor?.takeUnless { it == cursor || nativeMusicTracks.size >= 300 }
+                nativeMusicEmptyPages = if (nativeMusicTracks.size == previousSize) nativeMusicEmptyPages + 1 else 0
+                if (nativeMusicCursor != null && nativeMusicEmptyPages >= 3) nativeMusicFailed = true
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -1356,8 +1365,31 @@ private fun DiscoverySearchScreen(
                     }
                 }
             } else {
+                val resultListState = key(searchGeneration, selectedTab, nativeMusicOwner) { rememberLazyListState() }
+                // Native rows precede external results. Prefetch relative to their own boundary,
+                // rather than waiting for the end of the mixed-provider result list.
+                LaunchedEffect(resultListState, nativeMusicEnabled, selectedProvider) {
+                    if (!nativeMusicEnabled || selectedProvider !in setOf("All providers", "Mobster")) return@LaunchedEffect
+                    snapshotFlow {
+                        val visible = resultListState.layoutInfo.visibleItemsInfo
+                        val count = nativeMusicTracks.size
+                        val first = visible.firstOrNull()?.index ?: -1
+                        val last = visible.lastOrNull()?.index ?: -1
+                        nativeMusicCursor?.takeIf {
+                            !nativeMusicBusy && !nativeMusicFailed &&
+                                MobsterFeedLookahead.needsSectionPage(count, first, last, MobsterFeedLookahead.MUSIC)
+                        }
+                    }.collect { cursor ->
+                        if (cursor != null && cursor == nativeMusicCursor && !nativeMusicBusy &&
+                            !nativeMusicFailed && MobsterSession.accountId.value == nativeMusicOwner) {
+                            nativeMusicBusy = true
+                            nativeMusicRequest++
+                        }
+                    }
+                }
                 LazyColumn(
                     Modifier.weight(1f).fillMaxWidth(),
+                    state = resultListState,
                     verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = if (selectedTab == "Music" || selectedTab == "Playlists") 8.dp else 0.dp, vertical = 8.dp)
                 ) {
@@ -1385,16 +1417,18 @@ private fun DiscoverySearchScreen(
                                 }
                             }, onDownload = null)
                         }
-                        if (nativeMusicBusy || nativeMusicFailed || nativeMusicCursor != null) item {
+                        if (nativeMusicBusy || nativeMusicFailed || nativeMusicCursor != null) item(key = "native-music-tail") {
                             if (nativeMusicBusy) {
                                 Row(Modifier.fillMaxWidth().padding(12.dp),
                                     horizontalArrangement = Arrangement.Center) {
                                     CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
                                 }
-                            } else TextButton(onClick = {
+                            } else if (nativeMusicFailed) TextButton(onClick = {
+                                nativeMusicEmptyPages = 0
                                 nativeMusicBusy = true
                                 nativeMusicRequest++
-                            }) { Text(if (nativeMusicFailed) "Retry Mobster tracks" else "More Mobster tracks") }
+                            }) { Text("Retry Mobster tracks") }
+                            else Box(Modifier.fillMaxWidth().height(1.dp))
                         }
                     }
                     if (results.isEmpty() && loading && visibleNativeMusic.isEmpty()) {
@@ -1501,6 +1535,7 @@ private fun DiscoverySearchScreen(
     }
     if (showProviderFilters) {
         val providers = (results.map { it.platform } + playlists.map { it.platform })
+            .plus(if (nativeMusicEnabled) listOf("Mobster") else emptyList())
             .filter { it.isNotBlank() }.distinct().sorted()
         AlertDialog(
             onDismissRequest = { showProviderFilters = false },

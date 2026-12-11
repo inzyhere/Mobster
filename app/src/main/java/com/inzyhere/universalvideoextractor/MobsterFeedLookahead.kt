@@ -18,6 +18,11 @@ internal object MobsterFeedLookahead {
 
     fun needsPage(total: Int, lastVisible: Int, buffer: Int): Boolean =
         total > 0 && lastVisible >= 0 && total - lastVisible - 1 <= buffer
+
+    /** Leading native section followed by a tail sentinel and unrelated provider rows. */
+    fun needsSectionPage(total: Int, firstVisible: Int, lastVisible: Int, buffer: Int): Boolean =
+        total >= 0 && firstVisible >= 0 && lastVisible >= firstVisible &&
+            firstVisible <= total && total - lastVisible - 1 <= buffer
 }
 
 /**
