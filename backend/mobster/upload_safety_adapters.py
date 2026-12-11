@@ -142,8 +142,8 @@ class FFprobeMetadataExtractor:
 
             try:
                 completed = subprocess.run(
-                    [self.executable, "-v", "error", "-show_entries",
-                     "format=duration", "-of", "json", path],
+                    [self.executable, "-v", "error", "-protocol_whitelist", "file",
+                     "-show_entries", "format=duration", "-of", "json", path],
                     capture_output=True, text=True, timeout=self.timeout_seconds,
                     check=False,
                 )

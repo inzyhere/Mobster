@@ -43,4 +43,4 @@ class ReviewPreviewTests(unittest.TestCase):
         self.cur.fetchone.return_value=None
         with self.assertRaises(InvalidScanEvidence):
             worker._assert_active_claim(self.cur,(ASSET,None,None,None,2))
-        self.assertIn("attempts = %s AND lease_until > now()",self.cur.execute.call_args.args[0])
+        self.assertIn("attempts = %s AND lease_until > clock_timestamp()",self.cur.execute.call_args.args[0])

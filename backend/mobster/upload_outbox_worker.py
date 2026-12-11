@@ -10,7 +10,8 @@ import json
 import logging
 import re
 import uuid
-from datetime import timedelta
+from contextlib import contextmanager
+from threading import Event, Thread
 
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -65,7 +66,7 @@ class UploadOutboxWorker:
                                  AND scanned.safety_state = 'clean'
                          ))
                          AND (state IN ('pending','failed')
-                              OR (state = 'processing' AND (lease_until IS NULL OR lease_until < now())))
+                              OR (state = 'processing' AND (lease_until IS NULL OR lease_until <= clock_timestamp())))
                        ORDER BY available_at, created_at
                        FOR UPDATE SKIP LOCKED
                        LIMIT 1
@@ -83,10 +84,94 @@ class UploadOutboxWorker:
             )
             return cur.fetchone()
 
+    def _renew_claim(self, job):
+        # Independent short transaction: never share the scanner's connection.
+        connection = self.connection_factory()
+        try:
+            with connection.cursor() as cur:
+                cur.execute("SET LOCAL statement_timeout = '5s'")
+                cur.execute("SET LOCAL lock_timeout = '3s'")
+                cur.execute("""UPDATE fluxhub_upload_outbox
+                    SET lease_until = clock_timestamp() + (%s * interval '1 second')
+                    WHERE outbox_id = %s AND state = 'processing'
+                      AND lease_owner = %s AND attempts = %s
+                      AND lease_until > clock_timestamp()""",
+                    (self.lease_seconds, job[0], self.worker_id, job[4]))
+                renewed = cur.rowcount == 1
+            connection.commit()
+            return renewed
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
+    @contextmanager
+    def _keep_claim(self, job):
+        stop, lost = Event(), Event()
+        interval = max(5, self.lease_seconds // 3)
+
+        def heartbeat():
+            while not stop.wait(interval):
+                try:
+                    if not self._renew_claim(job):
+                        lost.set()
+                        return
+                except Exception:
+                    # Fail closed. A worker which cannot prove ownership may
+                    # finish local work but cannot publish its result.
+                    lost.set()
+                    logging.getLogger(__name__).warning("Upload lease renewal failed")
+                    return
+
+        if not self._renew_claim(job):
+            raise InvalidScanEvidence("worker_lease_lost")
+        thread = Thread(target=heartbeat, name="upload-lease-renewal", daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            thread.join(timeout=20)
+            if thread.is_alive():
+                lost.set()
+        if lost.is_set():
+            raise InvalidScanEvidence("worker_lease_lost")
+
+    def recover_exhausted(self, *, limit=50):
+        """Close abandoned final-attempt jobs; never reset the retry budget."""
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("invalid recovery limit")
+        connection = self.connection_factory()
+        try:
+            with connection.cursor() as cur:
+                cur.execute("""WITH exhausted AS (
+                    SELECT outbox_id FROM fluxhub_upload_outbox
+                    WHERE event_type IN ('scan_file','extract_metadata')
+                      AND attempts >= %s AND state = 'processing'
+                      AND (lease_until IS NULL OR lease_until <= clock_timestamp())
+                    ORDER BY lease_until NULLS FIRST, outbox_id
+                    FOR UPDATE SKIP LOCKED LIMIT %s
+                )
+                UPDATE fluxhub_upload_outbox o SET state = 'failed',
+                    available_at = 'infinity'::timestamptz,
+                    lease_owner = NULL, lease_until = NULL,
+                    last_error_code = 'retry_budget_exhausted'
+                FROM exhausted e WHERE o.outbox_id = e.outbox_id""",
+                    (self.max_attempts, limit))
+                recovered = cur.rowcount
+            connection.commit()
+            return recovered
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
     def _assert_active_claim(self, cur, job):
         cur.execute("""SELECT 1 FROM fluxhub_upload_outbox WHERE outbox_id = %s
                        AND state = 'processing' AND lease_owner = %s
-                       AND attempts = %s AND lease_until > now() FOR UPDATE""",
+                       AND attempts = %s AND lease_until > clock_timestamp() FOR UPDATE""",
                     (job[0],self.worker_id,job[4]))
         if not cur.fetchone():
             raise InvalidScanEvidence("worker_lease_lost")
@@ -108,7 +193,7 @@ class UploadOutboxWorker:
                                             ELSE now() + (%s * interval '1 second') END,
                        lease_owner = NULL, lease_until = NULL, last_error_code = %s
                    WHERE outbox_id = %s AND state = 'processing' AND lease_owner = %s
-                     AND attempts = %s AND lease_until > now()""",
+                     AND attempts = %s AND lease_until > clock_timestamp()""",
                 (terminal, delay, error_code[:100], job[0], self.worker_id, job[4]),
             )
             updated = cur.rowcount
@@ -211,16 +296,20 @@ class UploadOutboxWorker:
                         or not isinstance(stored_version, str)
                         or payload.get("objectVersion") != stored_version):
                     raise InvalidScanEvidence("metadata_promoted_reference_mismatch")
-                current_version = self.storage.get_object_version(object_key, expected_hash)
-                if current_version != stored_version:
-                    raise InvalidScanEvidence("metadata_object_version_changed")
-                extractor = self.metadata_extractor
-                if extractor is None:
-                    raise ScannerUnavailable("metadata_extractor_unavailable")
-                result = extractor.extract(
-                    storage=self.storage, object_key=object_key,
-                    expected_sha256=expected_hash, mime_type=payload.get("mimeType"),
-                )
+                connection.commit()
+                with self._keep_claim(job):
+                    current_version = self.storage.get_object_version(object_key, expected_hash)
+                    if current_version != stored_version:
+                        raise InvalidScanEvidence("metadata_object_version_changed")
+                    extractor = self.metadata_extractor
+                    if extractor is None:
+                        raise ScannerUnavailable("metadata_extractor_unavailable")
+                    result = extractor.extract(
+                        storage=self.storage, object_key=object_key,
+                        expected_sha256=expected_hash, mime_type=payload.get("mimeType"),
+                    )
+                    if self.storage.get_object_version(object_key, expected_hash) != stored_version:
+                        raise InvalidScanEvidence("metadata_object_version_changed")
                 # Passing expected_sha256 into an adapter is not proof that it
                 # inspected the correct object; require its independently observed hash.
                 duration_ms = self._validate_metadata_result(result, expected_hash)
@@ -266,9 +355,11 @@ class UploadOutboxWorker:
         The worker remains fail-closed: absent adapters defer their jobs and
         never mark assets clean or fabricate metadata.
         """
+        recovered = self.recover_exhausted()
         scan_result = self.process_one()
         metadata_result = self.process_metadata_one()
-        return {"scan": scan_result, "metadata": metadata_result}
+        return {"scan": scan_result, "metadata": metadata_result,
+                "recovery": {"processed": recovered > 0, "terminalJobs": recovered}}
 
     def process_one(self):
         if self.scanner is None:
@@ -305,18 +396,21 @@ class UploadOutboxWorker:
                     raise ScannerUnavailable("scanner_unavailable")
                 if not self._promotion_available():
                     raise ScannerUnavailable("storage_promotion_unavailable")
-                promoted_key, promoted_version = self.storage.promote_object(
-                    object_key, job[2], expected_hash, source_version,
-                )
-                if (not isinstance(promoted_key, str)
-                        or not promoted_key.startswith("private/fluxhub/immutable/")
-                        or not isinstance(promoted_version, str)
-                        or not promoted_version.startswith("sha256:" + expected_hash + ":")):
-                    raise InvalidScanEvidence("promoted_object_reference_invalid")
-                evidence = self.scanner.scan(
-                    storage=self.storage, object_key=promoted_key,
-                    expected_sha256=expected_hash,
-                )
+                with self._keep_claim(job):
+                    promoted_key, promoted_version = self.storage.promote_object(
+                        object_key, job[2], expected_hash, source_version,
+                    )
+                    if (not isinstance(promoted_key, str)
+                            or promoted_key != "private/fluxhub/immutable/" + str(job[2]) + "/" + expected_hash
+                            or not isinstance(promoted_version, str)
+                            or not promoted_version.startswith("sha256:" + expected_hash + ":")):
+                        raise InvalidScanEvidence("promoted_object_reference_invalid")
+                    evidence = self.scanner.scan(
+                        storage=self.storage, object_key=promoted_key,
+                        expected_sha256=expected_hash,
+                    )
+                    if self.storage.get_object_version(promoted_key, expected_hash) != promoted_version:
+                        raise InvalidScanEvidence("scan_object_version_changed")
                 digest, name, version, verdict, findings = self._validate_evidence(
                     evidence, expected_hash
                 )
@@ -387,6 +481,8 @@ class UploadOutboxWorker:
                            WHERE content_id = %s AND safety_state IN ('pending','stale')""",
                         (safety_state, job[2]),
                     )
+                    if cur.rowcount != 1:
+                        raise InvalidScanEvidence("scan_safety_state_changed")
                     if safety_state != "clean":
                         cur.execute(
                             """UPDATE fluxhub_upload_outbox
