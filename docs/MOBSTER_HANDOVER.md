@@ -45,3 +45,6 @@ Shared PeerTube and Openverse provider routes now suppress previously returned I
 
 ## Android provider transport checkpoint
 Open Music now uses the shared Openverse endpoint and typed session/cursor continuation, with initial-404-only legacy fallback and automatic tail loading. A common transport supports PeerTube Home/Live requests, but their existing playback UI is intentionally unchanged until a distinct source-page-only presentation is integrated. Next: Home/Live metadata presentation and cache-first/scroll state. No APK build, deployment or runtime verification.
+
+## Android Home/Live gateway presentation checkpoint
+Home and Live have a toolbar open-discovery entry with explicit PeerTube metadata search, virtualized automatic pagination, source-page-only opening and unverified Live state labels. Normal playable feeds remain separate. No new upstream, rollout or native Live catalogue. Next: account-scoped cache-first/scroll restoration, followed by Shorts playback pool and benchmarks. Runtime verification pending.

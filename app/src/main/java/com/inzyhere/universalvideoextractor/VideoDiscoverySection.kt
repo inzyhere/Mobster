@@ -1090,6 +1090,14 @@ fun VideoDiscoverySection(
     // Use one stable collector. Changing loading or page cannot cancel the
     // request that is currently populating the buffer.
     val liveSurface = initialFeedQuery.equals("Live videos", true)
+    var showOpenDiscovery by remember(initialFeedQuery) { mutableStateOf(false) }
+    if (showOpenDiscovery) {
+        MobsterOpenVideoDiscovery(
+            source = if (liveSurface) MobsterProviderFeedApi.Source.LIVE_VIDEO else MobsterProviderFeedApi.Source.HOME_VIDEO,
+            initialQuery = if (liveSurface) "" else feedQuery.take(100),
+            onDismiss = { showOpenDiscovery = false }
+        )
+    }
     LaunchedEffect(listState) {
         snapshotFlow {
             val layout = listState.layoutInfo
@@ -1136,6 +1144,9 @@ fun VideoDiscoverySection(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
+                    IconButton(onClick = { showOpenDiscovery = true }) {
+                        Icon(Icons.Outlined.Public, contentDescription = "Discover open videos")
+                    }
                     IconButton(onClick = onOpenNotifications) {
                         Icon(Icons.Outlined.Notifications, contentDescription = "Notifications")
                     }
