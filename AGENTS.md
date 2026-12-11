@@ -34,6 +34,7 @@ Build Mobster for millions of ordinary users. Evaluate decisions from their pers
 - Work directly in the Mobster repository. Inspect the existing implementation before writing replacements.
 - Preserve approved work, valuable code, and commit history. Use non-destructive Git operations. Review merges and rollbacks deliberately and resolve conflicts explicitly.
 - Verify that an implementation exists before reporting it. Report test passes only when verified.
+- Edit the GitHub repository directly. Use a disposable local clone to test, compile, and build. Deliver the verified APK and remove the disposable checkout afterward.
 - Obtain explicit permission before building an APK.
 - Continue authorized implementation without waiting for repeated prompts to proceed.
 

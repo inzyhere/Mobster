@@ -48,7 +48,8 @@ def connect_database():
 # Mobster-owned sessions are checked first. Firebase ID tokens remain a
 # compatibility path while the Android client migrates to Mobster sessions.
 password_auth = PasswordAuthService()
-firebase_identity = FirebaseIdentityVerifier(_required_env("FIREBASE_PROJECT_ID"))
+legacy_project = os.environ.get("FIREBASE_PROJECT_ID", "").strip()
+firebase_identity = FirebaseIdentityVerifier(legacy_project) if legacy_project else None
 
 
 def authenticate_bearer(token: str):
@@ -65,10 +66,16 @@ def authenticate_bearer(token: str):
     finally:
         connection.close()
 
+    if not firebase_identity:
+        return None
     firebase_uid, display_name = firebase_identity.verify(token)
     connection = connect_database()
     try:
         account_id = resolve_mobster_account_id(connection, firebase_uid, display_name)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT migrated_at FROM mobster_firebase_identity WHERE account_id = %s", (account_id,))
+            if cursor.fetchone()[0] is not None:
+                return None
         connection.commit()
         return account_id
     except Exception:
@@ -76,6 +83,16 @@ def authenticate_bearer(token: str):
         raise
     finally:
         connection.close()
+
+
+def verify_migration(connection, token):
+    if not firebase_identity:
+        raise PermissionError("legacy account verification unavailable")
+    try:
+        uid, display_name = firebase_identity.verify(token, require_recent=True)
+        return resolve_mobster_account_id(connection, uid, display_name)
+    except ValueError as exc:
+        raise PermissionError("verify your existing account again") from exc
 
 
 def _optional_passkey_service():
@@ -109,6 +126,7 @@ api = create_feed_app(
     media_delivery=NeonMediaDeliveryAdapter(upload_storage) if upload_storage else None,
     auth_service=password_auth,
     passkey_service=passkey_auth,
+    verify_migration=verify_migration,
 )
 
 

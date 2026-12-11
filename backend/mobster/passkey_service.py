@@ -7,7 +7,6 @@ purpose-bound and consumed before response verification.
 from __future__ import annotations
 
 import base64
-import hashlib
 import json
 import re
 import uuid
@@ -108,8 +107,8 @@ class PasskeyAuthService:
         allowed = {"usb", "nfc", "ble", "internal", "hybrid"}
         return sorted({v for v in values if isinstance(v, str) and v in allowed})
 
-    def _save_challenge(self, cursor, *, challenge, purpose, account_id, username):
-        challenge_id = uuid.uuid4()
+    def _save_challenge(self, cursor, *, challenge, purpose, account_id, username, challenge_id=None):
+        challenge_id = challenge_id or uuid.uuid4()
         cursor.execute(
             """INSERT INTO fluxhub_passkey_challenge
                (challenge_id, challenge, purpose, account_id, username_hint,
@@ -121,41 +120,46 @@ class PasskeyAuthService:
         )
         return str(challenge_id)
 
+    def _registration_options(self, w, account_id, username, excluded):
+        return w["generate_registration_options"](
+            rp_id=self.rp_id, rp_name=self.rp_name, user_name=username,
+            user_display_name=username, user_id=uuid.UUID(str(account_id)).bytes,
+            authenticator_selection=w["AuthenticatorSelectionCriteria"](
+                resident_key=w["ResidentKeyRequirement"].REQUIRED,
+                user_verification=w["UserVerificationRequirement"].REQUIRED,
+            ),
+            exclude_credentials=excluded,
+        )
+
+    def begin_signup(self, connection, legacy_account=None):
+        w = self._load_webauthn()
+        challenge_id = uuid.uuid4()
+        account_id = legacy_account or challenge_id
+        username = "m_" + challenge_id.hex[:24]
+        with connection.cursor() as cursor:
+            if legacy_account:
+                self._require_unmigrated(cursor, legacy_account)
+                cursor.execute("SELECT username FROM fluxhub_account WHERE account_id = %s", (legacy_account,))
+                username = cursor.fetchone()[0]
+            options = self._registration_options(w, account_id, username, [])
+            self._save_challenge(cursor, challenge=options.challenge, purpose="migration" if legacy_account else "signup",
+                                 account_id=legacy_account, username=username, challenge_id=challenge_id)
+        return {"challengeId": str(challenge_id), "publicKey": json.loads(w["options_to_json"](options))}
+
     @staticmethod
-    def _require_recent_session(cursor, account_id, access_token):
-        if not isinstance(access_token, str):
-            raise InvalidCredentials("recent authentication is required")
-        try:
-            digest = hashlib.sha256(access_token.encode("ascii")).digest()
-        except UnicodeEncodeError:
-            raise InvalidCredentials("recent authentication is required")
+    def _require_unmigrated(cursor, account_id):
+        PasswordAuthService.lock_account(cursor, account_id)
         cursor.execute(
-            """SELECT 1 FROM fluxhub_auth_session
-               JOIN fluxhub_account a ON a.account_id = fluxhub_auth_session.account_id
-               WHERE fluxhub_auth_session.account_id = %s
-                 AND fluxhub_auth_session.access_token_sha256 = %s
-                 AND fluxhub_auth_session.revoked_at IS NULL
-                 AND fluxhub_auth_session.access_expires_at > now()
-                 AND (
-                     fluxhub_auth_session.created_at > now() - interval '10 minutes'
-                     OR (
-                         a.password_hash IS NULL
-                         AND fluxhub_auth_session.created_at > now() - interval '24 hours'
-                         AND NOT EXISTS (
-                             SELECT 1 FROM fluxhub_passkey_credential c
-                             WHERE c.account_id = a.account_id AND c.revoked_at IS NULL
-                         )
-                     )
-                 )""",
-            (account_id, digest),
+            """SELECT 1 FROM mobster_firebase_identity WHERE account_id = %s AND migrated_at IS NULL""",
+            (account_id,),
         )
         if not cursor.fetchone():
-            raise InvalidCredentials("recent authentication is required")
+            raise PasskeyConflict("account has already migrated")
 
     def begin_registration(self, connection, account_id, access_token):
         w = self._load_webauthn()
         with connection.cursor() as cursor:
-            self._require_recent_session(cursor, account_id, access_token)
+            PasswordAuthService.require_confirmation(cursor, account_id, access_token)
             cursor.execute(
                 "SELECT username FROM fluxhub_account WHERE account_id = %s AND account_status = 'active'",
                 (account_id,),
@@ -169,22 +173,14 @@ class PasskeyAuthService:
                    WHERE account_id = %s AND revoked_at IS NULL""", (account_id,)
             )
             excluded = [w["PublicKeyCredentialDescriptor"](id=row[0]) for row in cursor.fetchall()]
-            options = w["generate_registration_options"](
-                rp_id=self.rp_id, rp_name=self.rp_name, user_name=username,
-                user_display_name=username, user_id=uuid.UUID(str(account_id)).bytes,
-                authenticator_selection=w["AuthenticatorSelectionCriteria"](
-                    resident_key=w["ResidentKeyRequirement"].REQUIRED,
-                    user_verification=w["UserVerificationRequirement"].REQUIRED,
-                ),
-                exclude_credentials=excluded,
-            )
+            options = self._registration_options(w, account_id, username, excluded)
             challenge_id = self._save_challenge(
                 cursor, challenge=options.challenge, purpose="registration",
                 account_id=account_id, username=username,
             )
             return {"challengeId": challenge_id, "publicKey": json.loads(w["options_to_json"](options))}
 
-    def complete_registration(self, connection, account_id, access_token, challenge_id, credential, display_name=None):
+    def complete_registration(self, connection, account_id, access_token, challenge_id, credential, display_name=None, *, purpose="registration", device_label=None):
         w = self._load_webauthn()
         try:
             challenge_uuid = uuid.UUID(str(challenge_id))
@@ -193,14 +189,19 @@ class PasskeyAuthService:
         if not isinstance(credential, dict):
             raise InvalidPasskey("invalid passkey response")
         with connection.cursor() as cursor:
-            self._require_recent_session(cursor, account_id, access_token)
+            if purpose == "registration":
+                PasswordAuthService.require_confirmation(cursor, account_id, access_token)
+            elif purpose == "migration":
+                self._require_unmigrated(cursor, account_id)
+            elif purpose != "signup" or account_id is not None:
+                raise InvalidPasskey("invalid registration purpose")
             cursor.execute(
-                """SELECT challenge, relying_party_id, expected_origin
+                """SELECT challenge, relying_party_id, expected_origin, username_hint
                    FROM fluxhub_passkey_challenge
-                   WHERE challenge_id = %s AND purpose = 'registration'
-                     AND account_id = %s AND consumed_at IS NULL
+                   WHERE challenge_id = %s AND purpose = %s
+                     AND account_id IS NOT DISTINCT FROM %s AND consumed_at IS NULL
                      AND expires_at > now()
-                   FOR UPDATE""", (challenge_uuid, account_id)
+                   FOR UPDATE""", (challenge_uuid, purpose, account_id)
             )
             row = cursor.fetchone()
             if not row:
@@ -209,7 +210,7 @@ class PasskeyAuthService:
                 "UPDATE fluxhub_passkey_challenge SET consumed_at = now() WHERE challenge_id = %s",
                 (challenge_uuid,),
             )
-            challenge, rp_id, expected_origin = row
+            challenge, rp_id, expected_origin, username = row
             try:
                 verified = w["verify_registration_response"](
                     credential=credential, expected_challenge=bytes(challenge),
@@ -219,28 +220,43 @@ class PasskeyAuthService:
             except Exception as exc:
                 self._audit(cursor, account_id, "passkey_registered", "failure")
                 raise InvalidPasskey("passkey registration could not be verified") from exc
-            try:
+            if purpose == "signup":
+                account_id = challenge_uuid
                 cursor.execute(
-                    """INSERT INTO fluxhub_passkey_credential
-                       (credential_id, account_id, public_key_cose, sign_count, transports, display_name)
-                       VALUES (%s, %s, %s, %s, %s, %s)""",
-                    (verified.credential_id, account_id, verified.credential_public_key,
-                     verified.sign_count, self._credential_transports(credential),
-                     display_name[:80] if isinstance(display_name, str) else None),
+                    "INSERT INTO fluxhub_account(account_id, username) VALUES (%s, %s)",
+                    (account_id, username),
                 )
-            except Exception as exc:
-                if getattr(exc, "sqlstate", None) == "23505" or getattr(exc, "pgcode", None) == "23505":
-                    self._audit(cursor, account_id, "passkey_registered", "failure")
-                    raise InvalidPasskey("passkey is already registered") from None
-                raise
+            cursor.execute(
+                """INSERT INTO fluxhub_passkey_credential
+                   (credential_id, account_id, public_key_cose, sign_count, transports, display_name)
+                   VALUES (%s, %s, %s, %s, %s, %s)
+                   ON CONFLICT (credential_id) DO NOTHING RETURNING credential_id""",
+                (verified.credential_id, account_id, verified.credential_public_key,
+                 verified.sign_count, self._credential_transports(credential),
+                 display_name[:80] if isinstance(display_name, str) else None),
+            )
+            if not cursor.fetchone():
+                # Conflict rolls back the entire transaction, including any new account.
+                raise PasskeyConflict("passkey is already registered")
+            if purpose == "migration":
+                cursor.execute(
+                    "UPDATE mobster_firebase_identity SET migrated_at = now() WHERE account_id = %s",
+                    (account_id,),
+                )
+            PasswordAuthService.revoke_account_sessions(cursor, account_id)
             self._audit(cursor, account_id, "passkey_registered", "success",
                         {"deviceType": str(verified.credential_device_type),
                          "backedUp": bool(verified.credential_backed_up)})
+            if purpose != "registration":
+                session, session_id = PasswordAuthService._issue_session(cursor, account_id, device_label)
+                self._audit(cursor, account_id, "account_created" if purpose == "signup" else "credential_changed",
+                            "success", {"sessionId": str(session_id)})
+                return {**session, "username": username}
             return {"registered": True}
 
     def begin_authentication(self, connection, username):
         w = self._load_webauthn()
-        username = PasswordAuthService.normalize_username(username)
+        username = None if username is None else PasswordAuthService.normalize_username(username)
         with connection.cursor() as cursor:
             cursor.execute(
                 """SELECT a.account_id, c.credential_id, c.transports
@@ -291,6 +307,12 @@ class PasskeyAuthService:
                 "UPDATE fluxhub_passkey_challenge SET consumed_at = now() WHERE challenge_id = %s",
                 (challenge_uuid,),
             )
+            cursor.execute("SELECT account_id FROM fluxhub_passkey_credential WHERE credential_id = %s", (credential_id,))
+            owner = cursor.fetchone()
+            if not owner or (username is not None and str(owner[0]) != str(account_id)):
+                raise InvalidPasskey("invalid username or passkey")
+            account_id = owner[0]
+            PasswordAuthService.lock_account(cursor, account_id)
             cursor.execute(
                 """SELECT c.account_id, c.public_key_cose, c.sign_count
                    FROM fluxhub_passkey_credential c
@@ -308,6 +330,8 @@ class PasskeyAuthService:
                 self._audit(cursor, account_id, "passkey_login_failed", "failure")
                 raise InvalidPasskey("invalid username or passkey")
             user_handle = response_data.get("userHandle")
+            if username is None and user_handle is None:
+                raise InvalidPasskey("missing passkey user handle")
             if user_handle is not None:
                 try:
                     supplied_handle = w["base64url_to_bytes"](user_handle)
@@ -332,8 +356,7 @@ class PasskeyAuthService:
                    WHERE credential_id = %s AND revoked_at IS NULL""",
                 (verified.new_sign_count, credential_id),
             )
-            auth = object.__new__(PasswordAuthService)
-            session, session_id = auth._issue_session(cursor, account_id, device_label)
+            session, session_id = PasswordAuthService._issue_session(cursor, account_id, device_label)
             self._audit(cursor, account_id, "passkey_login_succeeded", "success",
                         {"sessionId": str(session_id)})
             return session
@@ -346,7 +369,7 @@ class PasskeyAuthService:
     def list_credentials(self, connection, account_id):
         with connection.cursor() as cursor:
             cursor.execute(
-                """SELECT password_hash IS NOT NULL, recovery_email, recovery_email_verified_at
+                """SELECT EXISTS (SELECT 1 FROM mobster_password_credential p WHERE p.account_id = fluxhub_account.account_id), recovery_email, recovery_email_verified_at
                    FROM fluxhub_account WHERE account_id = %s AND account_status = 'active'""",
                 (account_id,),
             )
@@ -391,9 +414,9 @@ class PasskeyAuthService:
         ):
             raise InvalidPasskey("invalid passkey identifier")
         with connection.cursor() as cursor:
-            self._require_recent_session(cursor, account_id, access_token)
+            PasswordAuthService.require_confirmation(cursor, account_id, access_token)
             cursor.execute(
-                """SELECT password_hash IS NOT NULL
+                """SELECT EXISTS (SELECT 1 FROM mobster_password_credential p WHERE p.account_id = fluxhub_account.account_id)
                    FROM fluxhub_account
                    WHERE account_id = %s AND account_status = 'active'
                    FOR UPDATE""",
@@ -424,6 +447,7 @@ class PasskeyAuthService:
                    WHERE credential_id = %s AND account_id = %s AND revoked_at IS NULL""",
                 (raw_id, account_id),
             )
+            PasswordAuthService.revoke_account_sessions(cursor, account_id)
             self._audit(
                 cursor, account_id, "credential_changed", "success",
                 {"action": "passkey_revoked"},

@@ -96,23 +96,24 @@ class PasswordAuthService:
             (account_id, session_id, event_type, outcome, json.dumps(metadata or {})),
         )
 
-    def _issue_session(self, cursor, account_id, device_label=None):
+    @classmethod
+    def _issue_session(cls, cursor, account_id, device_label=None):
         session_id = uuid.uuid4()
         family_id = uuid.uuid4()
-        access_token = self._new_token()
-        refresh_token = self._new_token()
+        access_token = cls._new_token()
+        refresh_token = cls._new_token()
         cursor.execute(
             """INSERT INTO fluxhub_auth_session
                (session_id, account_id, access_token_sha256, access_expires_at, device_label)
                VALUES (%s, %s, %s, now() + (%s * interval '1 minute'), %s)""",
-            (session_id, account_id, self._digest(access_token), _ACCESS_MINUTES,
+            (session_id, account_id, cls._digest(access_token), _ACCESS_MINUTES,
              device_label[:120] if isinstance(device_label, str) else None),
         )
         cursor.execute(
             """INSERT INTO fluxhub_auth_refresh_token
                (token_sha256, session_id, family_id, expires_at)
                VALUES (%s, %s, %s, now() + (%s * interval '1 day'))""",
-            (self._digest(refresh_token), session_id, family_id, _REFRESH_DAYS),
+            (cls._digest(refresh_token), session_id, family_id, _REFRESH_DAYS),
         )
         cursor.execute(
             """SELECT access_expires_at FROM fluxhub_auth_session
@@ -121,7 +122,7 @@ class PasswordAuthService:
         access_expires_at = cursor.fetchone()[0]
         cursor.execute(
             """SELECT expires_at FROM fluxhub_auth_refresh_token
-               WHERE token_sha256 = %s""", (self._digest(refresh_token),)
+               WHERE token_sha256 = %s""", (cls._digest(refresh_token),)
         )
         refresh_expires_at = cursor.fetchone()[0]
         return {
@@ -133,17 +134,25 @@ class PasswordAuthService:
         }, session_id
 
     def create_password_account(self, connection, username, password, device_label=None):
-        username = self.normalize_username(username)
+        account_id = uuid.uuid4()
+        if username is None:
+            username = "m_" + account_id.hex[:24]
+        else:
+            username = self.normalize_username(username)
+            if username.startswith("m_"):
+                raise InvalidAuthInput("this username prefix is reserved")
         password = self.validate_password(password)
         password_hash = self.password_hasher.hash(password)
-        account_id = uuid.uuid4()
         try:
             with connection.cursor() as cursor:
                 cursor.execute(
                     """INSERT INTO fluxhub_account
-                       (account_id, username, password_hash)
-                       VALUES (%s, %s, %s)""",
-                    (account_id, username, password_hash),
+                       (account_id, username) VALUES (%s, %s)""",
+                    (account_id, username),
+                )
+                cursor.execute(
+                    "INSERT INTO mobster_password_credential(account_id, password_hash) VALUES (%s, %s)",
+                    (account_id, password_hash),
                 )
                 session, session_id = self._issue_session(cursor, account_id, device_label)
                 self._audit(cursor, account_id, session_id, "account_created", "success",
@@ -157,27 +166,6 @@ class PasswordAuthService:
             raise
 
 
-    def create_passkey_account(self, connection, username, device_label=None):
-        """Create a username account with no password; registration follows in a separate ceremony."""
-        username = self.normalize_username(username)
-        account_id = uuid.uuid4()
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """INSERT INTO fluxhub_account
-                       (account_id, username, password_hash)
-                       VALUES (%s, %s, NULL)""",
-                    (account_id, username),
-                )
-                session, session_id = self._issue_session(cursor, account_id, device_label)
-                self._audit(cursor, account_id, session_id, "account_created", "success",
-                            {"credential": "passkey_pending"})
-            return session
-        except Exception as exc:
-            if getattr(exc, "sqlstate", None) == "23505" or getattr(exc, "pgcode", None) == "23505":
-                raise UsernameUnavailable("username unavailable") from None
-            raise
-
     def create_username_session(self, connection, username, password, device_label=None):
         username = self.normalize_username(username)
         if not isinstance(password, str):
@@ -189,9 +177,10 @@ class PasswordAuthService:
             raise InvalidCredentials("invalid username or password")
         with connection.cursor() as cursor:
             cursor.execute(
-                """SELECT account_id, password_hash
-                   FROM fluxhub_account
-                   WHERE username = %s AND account_status = 'active'""",
+                """SELECT a.account_id, p.password_hash
+                   FROM fluxhub_account a
+                   LEFT JOIN mobster_password_credential p ON p.account_id = a.account_id
+                   WHERE a.username = %s AND a.account_status = 'active' FOR UPDATE OF a""",
                 (username,),
             )
             row = cursor.fetchone()
@@ -208,13 +197,85 @@ class PasswordAuthService:
             account_id = row[0]
             if self.password_hasher.check_needs_rehash(stored_hash):
                 cursor.execute(
-                    "UPDATE fluxhub_account SET password_hash = %s, updated_at = now() WHERE account_id = %s",
+                    "UPDATE mobster_password_credential SET password_hash = %s, updated_at = now() WHERE account_id = %s",
                     (self.password_hasher.hash(password), account_id),
                 )
             session, session_id = self._issue_session(cursor, account_id, device_label)
             self._audit(cursor, account_id, session_id,
                         "password_login_succeeded", "success")
             return session
+
+    @staticmethod
+    def lock_account(cursor, account_id):
+        cursor.execute(
+            "SELECT 1 FROM fluxhub_account WHERE account_id = %s AND account_status = 'active' FOR UPDATE",
+            (account_id,),
+        )
+        if not cursor.fetchone():
+            raise InvalidCredentials("account unavailable")
+
+    @staticmethod
+    def revoke_account_sessions(cursor, account_id):
+        # Both access and refresh verification check the parent session's revocation.
+        cursor.execute(
+            "UPDATE fluxhub_auth_session SET revoked_at = now() WHERE account_id = %s AND revoked_at IS NULL",
+            (account_id,),
+        )
+
+    @classmethod
+    def confirm_session(cls, connection, account_id, access_token, proof_token):
+        """Bind a second, recently authenticated Mobster session to this session."""
+        if not isinstance(proof_token, str) or not proof_token.isascii() or not 32 <= len(proof_token) <= 2048:
+            raise InvalidCredentials("confirm your identity again")
+        with connection.cursor() as cursor:
+            cls.lock_account(cursor, account_id)
+            cursor.execute(
+                """UPDATE fluxhub_auth_session current_session SET step_up_at = now()
+                   FROM fluxhub_auth_session proof
+                   WHERE current_session.account_id = %s AND current_session.access_token_sha256 = %s
+                     AND current_session.revoked_at IS NULL AND current_session.access_expires_at > now()
+                     AND proof.account_id = current_session.account_id
+                     AND proof.access_token_sha256 = %s AND proof.session_id <> current_session.session_id
+                     AND proof.created_at >= current_session.created_at
+                     AND proof.created_at > now() - interval '5 minutes'
+                     AND proof.revoked_at IS NULL AND proof.access_expires_at > now()
+                   RETURNING proof.session_id""",
+                (account_id, cls._digest(access_token), cls._digest(proof_token)),
+            )
+            row = cursor.fetchone()
+            if not row:
+                raise InvalidCredentials("confirm your identity again")
+            cursor.execute("UPDATE fluxhub_auth_session SET revoked_at = now() WHERE session_id = %s", (row[0],))
+        return {"confirmed": True}
+
+    @classmethod
+    def require_confirmation(cls, cursor, account_id, access_token):
+        cls.lock_account(cursor, account_id)
+        cursor.execute(
+            """SELECT 1 FROM fluxhub_auth_session
+               WHERE account_id = %s AND access_token_sha256 = %s AND revoked_at IS NULL
+                 AND access_expires_at > now() AND step_up_at > now() - interval '5 minutes'""",
+            (account_id, cls._digest(access_token)),
+        )
+        if not cursor.fetchone():
+            raise InvalidCredentials("confirm your identity again")
+
+    def change_password(self, connection, account_id, access_token, password):
+        password_hash = None if password is None else self.password_hasher.hash(self.validate_password(password))
+        with connection.cursor() as cursor:
+            self.require_confirmation(cursor, account_id, access_token)
+            if password_hash is None:
+                cursor.execute(
+                    "SELECT 1 FROM fluxhub_passkey_credential WHERE account_id = %s AND revoked_at IS NULL LIMIT 1",
+                    (account_id,),
+                )
+                if not cursor.fetchone():
+                    raise InvalidAuthInput("add a passkey before removing your password")
+            cursor.execute("UPDATE fluxhub_account SET password_hash = %s, updated_at = now() WHERE account_id = %s",
+                           (password_hash, account_id))
+            self.revoke_account_sessions(cursor, account_id)
+            self._audit(cursor, account_id, None, "credential_changed", "success", {"action": "password_changed"})
+        return {"passwordEnabled": password_hash is not None}
 
     def rotate_refresh_token(self, connection, refresh_token):
         if not isinstance(refresh_token, str) or not 32 <= len(refresh_token) <= 2048:

@@ -53,7 +53,7 @@ class FeedHttpApi:
     def __init__(self, connection_factory, cursor_secret, authenticate_bearer,
                  repository_factory=PostgresFeedRepository, upload_storage=None,
                  upload_max_size_bytes=5 * 1024**3, media_delivery=None,
-                 auth_service=None, passkey_service=None, recovery_service=None):
+                 auth_service=None, passkey_service=None, recovery_service=None, verify_migration=None):
         if not callable(connection_factory):
             raise ValueError("connection_factory is required")
         if not isinstance(cursor_secret, (bytes, bytearray)) or len(cursor_secret) < 32:
@@ -67,6 +67,7 @@ class FeedHttpApi:
         self.upload_storage = upload_storage
         self.upload_max_size_bytes = upload_max_size_bytes
         self.media_delivery = media_delivery
+        self.verify_migration = verify_migration
         self.auth_service = auth_service
         self.passkey_service = passkey_service
         self.recovery_service = recovery_service
@@ -211,7 +212,9 @@ class FeedHttpApi:
         is_auth_route = (
             is_auth_account_route or is_auth_username_session_route or is_auth_refresh_route
             or is_auth_logout_route or is_recovery_contacts_route or is_recovery_consume_route
-            or is_passkey_route
+            or is_passkey_route or path in {"/auth/confirm", "/auth/password", "/auth/usernames/availability",
+                                            "/auth/passkeys/signup/verify", "/auth/passkeys/migration/options",
+                                            "/auth/passkeys/migration/verify"}
         )
         is_account_security_route = is_credentials_route or is_passkey_revoke_route
         if path not in {"/feed", "/feed/events", "/feed/feedback", "/social/posts", "/topics"} and not is_rights_route and not is_review_route and not is_review_queue_route and not is_content_review_route and not is_content_review_queue_route and not asset_rights_submit_route and not asset_rights_review_route and not asset_rights_queue_route and not asset_moderation_route and not asset_moderation_queue_route and not asset_status_route and not asset_download_route and not asset_publish_route and not is_upload_create_route and not is_upload_finalize_route and not is_auth_route and not is_account_security_route and not is_owner_uploads_route and not is_my_profile_route and not is_account_profile_route and not is_username_claim_route:
@@ -225,7 +228,8 @@ class FeedHttpApi:
 
         connection = None
         try:
-            account_id = self._account_id(environ)
+            migration = path in {"/auth/passkeys/migration/options", "/auth/passkeys/migration/verify"}
+            account_id = None if migration else self._account_id(environ)
             connection = self.connection_factory()
             repository = self.repository_factory(connection, self.cursor_secret)
 
@@ -317,12 +321,57 @@ class FeedHttpApi:
                                       "Identity service unavailable", retryable=True),
                     )
                 payload = self._read_json(environ)
+                if path == "/auth/usernames/availability":
+                    if set(payload) != {"username"}:
+                        raise ValueError("username is required")
+                    from .creator_profile_service import username_availability
+                    return self._response(start_response, "200 OK", username_availability(connection, payload["username"]))
+                if path in {"/auth/confirm", "/auth/password"}:
+                    if account_id is None:
+                        raise PermissionError("sign-in is required")
+                    token = self._header(environ, "Authorization").split()[1]
+                    if path == "/auth/confirm":
+                        if set(payload) != {"proofToken"}:
+                            raise ValueError("a fresh sign-in is required")
+                        result = self.auth_service.confirm_session(connection, account_id, token, payload["proofToken"])
+                    else:
+                        if set(payload) != {"password"}:
+                            raise ValueError("password is required")
+                        result = self.auth_service.change_password(connection, account_id, token, payload["password"])
+                    connection.commit()
+                    return self._response(start_response, "200 OK", result)
+                if migration or path == "/auth/passkeys/signup/verify":
+                    if self.passkey_service is None:
+                        return self._response(start_response, "503 Service Unavailable",
+                                              self._problem(request_id, 503, "passkey_unavailable", "Passkeys unavailable"))
+                    if migration:
+                        match = re.fullmatch(r"Bearer\s+([^\s]+)", self._header(environ, "Authorization"), flags=re.IGNORECASE)
+                        if not match or not self.verify_migration:
+                            raise PermissionError("verify your existing account")
+                        account_id = self.verify_migration(connection, match.group(1))
+                    elif account_id is not None:
+                        raise ValueError("use your account to add a passkey")
+                    if path.endswith("/options"):
+                        if payload:
+                            raise ValueError("request body must be empty")
+                        result = self.passkey_service.begin_signup(connection, account_id)
+                    else:
+                        if set(payload) != {"challengeId", "credential"}:
+                            raise ValueError("challengeId and credential are required")
+                        result = self.passkey_service.complete_registration(
+                            connection, account_id, None, payload["challengeId"], payload["credential"],
+                            purpose="migration" if migration else "signup",
+                            device_label=self._header(environ, "X-Device-Label"))
+                    connection.commit()
+                    return self._response(start_response, "200 OK", result)
                 if is_auth_account_route:
+                    if account_id is not None:
+                        raise ValueError("already signed in")
                     if set(payload) - {"username", "credentialMethod", "password"}:
                         raise ValueError("unsupported account creation field")
                     method_name = payload.get("credentialMethod")
                     if method_name == "passkey":
-                        if set(payload) != {"username", "credentialMethod"}:
+                        if set(payload) - {"username", "credentialMethod"}:
                             raise ValueError("passkey signup accepts only username and credentialMethod")
                         if self.passkey_service is None:
                             return self._response(
@@ -330,12 +379,11 @@ class FeedHttpApi:
                                 self._problem(request_id, 503, "passkey_unavailable",
                                               "Passkey service is not configured", retryable=True),
                             )
-                        result = self.auth_service.create_passkey_account(
-                            connection, payload.get("username"),
-                            self._header(environ, "X-Device-Label"),
-                        )
+                        result = self.passkey_service.begin_signup(connection)
+                        connection.commit()
+                        return self._response(start_response, "200 OK", result)
                     elif method_name == "password":
-                        if set(payload) != {"username", "credentialMethod", "password"}:
+                        if "password" not in payload:
                             raise ValueError("password signup requires username, credentialMethod and password")
                         if not isinstance(payload.get("password"), str):
                             raise ValueError("password is required")
@@ -439,9 +487,9 @@ class FeedHttpApi:
                         connection.commit()
                         return self._response(start_response, "201 Created", result)
                     if path == "/auth/passkeys/authentication/options":
-                        if set(payload) != {"username"}:
-                            raise ValueError("username is required")
-                        result = self.passkey_service.begin_authentication(connection, payload["username"])
+                        if set(payload) - {"username"}:
+                            raise ValueError("unsupported authentication field")
+                        result = self.passkey_service.begin_authentication(connection, payload.get("username"))
                         connection.commit()
                         return self._response(start_response, "200 OK", result)
                     if set(payload) != {"challengeId", "credential"}:
@@ -845,7 +893,7 @@ class FeedHttpApi:
 def create_feed_app(connection_factory, cursor_secret, authenticate_bearer, *,
                     upload_storage=None, upload_max_size_bytes=5 * 1024**3,
                     media_delivery=None, auth_service=None, passkey_service=None,
-                    recovery_service=None):
+                    recovery_service=None, verify_migration=None):
     """Return a WSGI app; mount it behind TLS, rate limits and request logging."""
     return FeedHttpApi(
         connection_factory, cursor_secret, authenticate_bearer,
@@ -854,5 +902,5 @@ def create_feed_app(connection_factory, cursor_secret, authenticate_bearer, *,
         media_delivery=media_delivery,
         auth_service=auth_service,
         passkey_service=passkey_service,
-        recovery_service=recovery_service,
+        recovery_service=recovery_service, verify_migration=verify_migration,
     )

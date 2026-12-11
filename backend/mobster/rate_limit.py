@@ -28,7 +28,7 @@ class DatabaseRateLimitMiddleware:
         if method != "POST":
             return None
         if path in {"/auth/accounts", "/auth/username-sessions",
-                    "/auth/refresh", "/auth/logout",
+                    "/auth/refresh", "/auth/logout", "/auth/password", "/auth/confirm", "/auth/usernames/availability",
                     "/auth/recovery-contacts", "/auth/recovery-links/consume"}:
             return ("auth", 20, 60)
         if path.startswith("/auth/passkeys/"):

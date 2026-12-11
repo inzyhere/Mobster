@@ -196,6 +196,9 @@ class FakeAuthService:
 
 
 class FakePasskeyService:
+    def begin_signup(self, connection, legacy_account=None):
+        return {"challengeId": "signup", "publicKey": {"challenge": "test"}}
+
     def begin_registration(self, connection, account_id, access_token):
         return {"challengeId": "challenge-registration", "publicKey": {"challenge": "abc"}}
 
@@ -381,8 +384,10 @@ class FeedHttpApiTests(unittest.TestCase):
             "/auth/accounts", method="POST",
             payload={"username": "creator_passkey", "credentialMethod": "passkey"},
         )
-        self.assertEqual(response["status"], "201 Created")
-        self.assertEqual(body["accessToken"], "p" * 64)
+        self.assertEqual(response["status"], "200 OK")
+        self.assertEqual(body["challengeId"], "signup")
+        self.assertNotIn("accessToken", body)
+        self.assertNotIn("refreshToken", body)
 
     def test_authenticated_passkey_registration_options_and_verify(self):
         self.app.auth_service = FakeAuthService()

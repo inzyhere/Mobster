@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import time
 import uuid
 
 from google.auth.transport.requests import Request
@@ -34,7 +35,7 @@ class FirebaseIdentityVerifier:
         self.issuer = "https://securetoken.google.com/" + project_id
         self.request = request or Request()
 
-    def verify(self, token: str) -> tuple[str, str | None]:
+    def verify(self, token: str, *, require_recent=False) -> tuple[str, str | None]:
         if not isinstance(token, str) or not 20 <= len(token) <= 8192:
             raise FirebaseTokenError("Firebase ID token is invalid")
         try:
@@ -46,6 +47,10 @@ class FirebaseIdentityVerifier:
             raise FirebaseTokenError("Firebase ID token is invalid or expired") from exc
         if claims.get("iss") != self.issuer or claims.get("aud") != self.project_id:
             raise FirebaseTokenError("Firebase ID token issuer or audience is invalid")
+        if require_recent:
+            authenticated_at = claims.get("auth_time")
+            if type(authenticated_at) is not int or not 0 <= time.time() - authenticated_at <= 300:
+                raise FirebaseTokenError("recent legacy account authentication is required")
         firebase_claims = claims.get("firebase")
         if not isinstance(firebase_claims, dict):
             raise FirebaseTokenError("Firebase ID token is missing provider claims")

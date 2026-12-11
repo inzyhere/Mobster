@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import secrets
 import uuid
 
 from .auth_service import UsernameUnavailable
@@ -117,13 +118,7 @@ def claim_account_username(connection, account_id, username):
         account_id = str(uuid.UUID(str(account_id)))
     except (ValueError, TypeError, AttributeError):
         raise ValueError("valid account ID is required")
-    if not isinstance(username, str):
-        raise ValueError("username is required")
-    username = username.strip().removeprefix("@").lower()
-    if not re.fullmatch(r"[a-z0-9_]{3,32}", username):
-        raise ValueError("username must be 3-32 letters, digits or underscores")
-    if username.startswith("m_"):
-        raise ValueError("this username prefix is reserved")
+    username = normalize_claim(username)
 
     try:
         with connection.cursor() as cur:
@@ -165,3 +160,25 @@ def claim_account_username(connection, account_id, username):
         "avatarUrl": row[4],
         "createdAt": row[5].isoformat() if row[5] else None,
     }
+
+
+def normalize_claim(username):
+    if not isinstance(username, str):
+        raise ValueError("username is required")
+    username = username.strip().removeprefix("@").lower()
+    if not re.fullmatch(r"[a-z0-9_]{3,32}", username):
+        raise ValueError("username must be 3-32 letters, digits or underscores")
+    if username.startswith("m_"):
+        raise ValueError("this username prefix is reserved")
+    return username
+
+
+def username_availability(connection, username):
+    username = normalize_claim(username)
+    candidates = [username] + [username[:26] + "_" + str(suffix) for suffix in
+                               sorted(secrets.SystemRandom().sample(range(10000, 100000), 5))]
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT username FROM fluxhub_account WHERE username = ANY(%s)", (candidates,))
+        taken = {row[0] for row in cursor.fetchall()}
+    return {"available": username not in taken,
+            "suggestions": [name for name in candidates[1:] if name not in taken][:3] if username in taken else []}
