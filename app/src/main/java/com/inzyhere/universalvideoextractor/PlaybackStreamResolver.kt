@@ -219,12 +219,13 @@ internal object PlaybackStreamResolver {
                 is MobsterPlaybackRouter.Route.NativeMedia -> {
                     Log.d("MobsterPlaybackMetrics", "source_route=native delivery=${route.delivery}")
                     val safeHeaders = MediaRequestHeaders.sanitizeJson(headersJson, pageUrl)
-                    return@withContext JSONObject()
-                        .put("ok", true)
-                        .put("url", pageUrl)
-                        .put("mime_type", route.mimeType.orEmpty())
-                        .put("http_headers", runCatching { JSONObject(safeHeaders) }.getOrDefault(JSONObject()))
-                        .toString()
+                    val headerObject = runCatching { JSONObject(safeHeaders) }.getOrDefault(JSONObject())
+                    val result = JSONObject().put("ok", true).put("url", pageUrl)
+                        .put("mime_type", route.mimeType.orEmpty()).put("http_headers", headerObject)
+                    if (audioOnly && route.mimeType?.startsWith("audio/") == true) {
+                        result.put("audio_url", pageUrl).put("audio_headers", headerObject)
+                    }
+                    return@withContext result.toString()
                 }
                 is MobsterPlaybackRouter.Route.ResolveProvider ->
                     Log.d("MobsterPlaybackMetrics", "source_route=provider adapter=${route.providerId}")

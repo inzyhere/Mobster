@@ -85,8 +85,15 @@ fun DownloadOptionsSheet(
     var scheduledAtMillis by remember(url, headersJson) { mutableStateOf<Long?>(null) }
     var audioOutputFormat by remember(url, headersJson, audioOnly) { mutableStateOf(if (audioOnly) "mp3" else "original") }
 
-    LaunchedEffect(url, headersJson) {
+    LaunchedEffect(url, headersJson, audioOnly) {
         analyzing = true
+        formats = emptyList()
+        selected = emptySet()
+        if (audioOnly && MobsterPlaybackRouter.route(url) is MobsterPlaybackRouter.Route.OfficialPlayer) {
+            status = "This source requires its official player. Audio download is unavailable."
+            analyzing = false
+            return@LaunchedEffect
+        }
         try {
             val raw = withContext(Dispatchers.IO) {
                 ensureVidzapPython(context)
@@ -136,8 +143,10 @@ fun DownloadOptionsSheet(
             status = if (available.isEmpty()) json.optString("error",
                 if (audioOnly) "No downloadable audio-only formats are available from this source." else "No downloadable formats were exposed by this source.")
                 else if (audioOnly) "Choose audio quality and file format." else "Choose a quality, then tap Download."
-        } catch (error: Exception) {
-            status = "Couldn't inspect this video: ${error.message ?: "unknown error"}"
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            status = if (audioOnly) "Couldn't inspect this audio source." else "Couldn't inspect this media source."
         } finally {
             analyzing = false
         }

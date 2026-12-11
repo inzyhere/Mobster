@@ -483,6 +483,16 @@ private fun DiscoverySearchScreen(
 
     fun openMedia(item: DiscoverySearchResult) {
         FeedEngagement.record(context, "watch_start", item.url, item.title, item.uploader, item.platform, query)
+        if (selectedTab == "Music" && MobsterPlaybackRouter.route(item.url) is MobsterPlaybackRouter.Route.OfficialPlayer) {
+            context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
+                putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, item.url)
+                putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, item.title)
+                putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, item.thumbnail)
+                putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, item.uploader)
+                putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, item.platform)
+            })
+            return
+        }
         if (selectedTab == "Shorts") {
             val shortResults = results.filter {
                 selectedProvider == "All providers" || it.platform.equals(selectedProvider, ignoreCase = true)
@@ -521,7 +531,10 @@ private fun DiscoverySearchScreen(
             val queue = if (item.isLive || currentIndex < 0) emptyList() else {
                 results.drop(currentIndex + 1)
                     .filter { candidate ->
-                        !candidate.isLive && !isShortSearchResult(candidate) &&
+                        !candidate.isLive &&
+                            (if (selectedTab == "Music")
+                                MobsterPlaybackRouter.route(candidate.url) !is MobsterPlaybackRouter.Route.OfficialPlayer
+                            else !isShortSearchResult(candidate)) &&
                             (selectedProvider == "All providers" ||
                                 candidate.platform.equals(selectedProvider, ignoreCase = true))
                     }
@@ -1640,6 +1653,8 @@ private fun MusicSearchTrackRow(item: DiscoverySearchResult, onPlay: () -> Unit,
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        IconButton(onClick = onDownload) { Icon(Icons.Outlined.Download, contentDescription = "Download track") }
+        if (MobsterPlaybackRouter.route(item.url) is MobsterPlaybackRouter.Route.OfficialPlayer) {
+            TextButton(onClick = onPlay) { Text("Watch") }
+        } else IconButton(onClick = onDownload) { Icon(Icons.Outlined.Download, contentDescription = "Download track") }
     }
 }

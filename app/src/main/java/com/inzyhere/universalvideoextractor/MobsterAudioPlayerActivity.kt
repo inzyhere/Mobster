@@ -149,6 +149,7 @@ class MobsterAudioPlayerActivity : ComponentActivity() {
             volume = volume, onVolumeChange = { volume = it; player.volume = it },
             album = localMetadata?.album?.takeIf { it.isNotBlank() } ?: track.album,
             onDownload = if (current.localUri == null &&
+                MobsterPlaybackRouter.route(track.url) !is MobsterPlaybackRouter.Route.OfficialPlayer &&
                 (track.url.startsWith("https://") || track.url.startsWith("http://"))) {
                 { downloadTrack = track }
             } else null,

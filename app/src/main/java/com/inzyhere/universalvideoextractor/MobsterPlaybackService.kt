@@ -404,12 +404,17 @@ class MobsterPlaybackService : MediaSessionService() {
             // downloading a video track which the user never watches.
             val audioUrl = resolved.optString("audio_url")
             val source = if (audioUrl.startsWith("https://") || audioUrl.startsWith("http://")) {
-                val headers = resolved.optJSONObject("audio_headers") ?: JSONObject()
+                val headers = resolved.optJSONObject("audio_headers")
+                    ?: resolved.optJSONObject("http_headers") ?: JSONObject()
                 val map = buildMap<String, String> {
                     val keys = headers.keys()
                     while (keys.hasNext()) { val key = keys.next(); put(key, headers.optString(key)) }
                 }
                 val audioItem = MediaItem.Builder().setMediaId(playbackKey).setUri(audioUrl)
+                    .apply {
+                        val mime = resolved.optString("mime_type")
+                        if (mime.startsWith("audio/")) setMimeType(mime)
+                    }
                     .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder()
                         .setTitle(resolved.optString("title"))
                         .setArtist(resolved.optString("artist"))
