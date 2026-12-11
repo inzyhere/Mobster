@@ -87,6 +87,11 @@ def register_pending_location(
                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'pending')
                ON CONFLICT (provider_key, provider_object_ref, content_sha256)
                DO UPDATE SET updated_at = now()
+               WHERE fluxhub_content_storage_location.content_id = EXCLUDED.content_id
+                 AND fluxhub_content_storage_location.size_bytes = EXCLUDED.size_bytes
+                 AND fluxhub_content_storage_location.mime_type = EXCLUDED.mime_type
+                 AND fluxhub_content_storage_location.state NOT IN ('revoked','deletion_pending','deleted')
+                 AND fluxhub_content_storage_location.deletion_status = 'not_requested'
                RETURNING storage_location_id, state""",
             (location_id, content_id, content_sha256, size_bytes, mime_type,
              provider_key, provider_class, provider_object_ref, owner_account_id,
@@ -94,6 +99,8 @@ def register_pending_location(
              provider_terms_version),
         )
         row = cur.fetchone()
+    if not row:
+        raise StorageLocationError("location conflicts with an existing or retired reference")
     return {"storageLocationId": str(row[0]), "state": row[1]}
 
 
@@ -123,6 +130,9 @@ def mark_location_verified(
                    END,
                    last_health_check_at = now(), updated_at = now()
                WHERE storage_location_id = %s
+                 AND state IN ('pending','healthy','degraded','unavailable')
+                 AND deletion_status = 'not_requested'
+                 AND (retention_until IS NULL OR retention_until > now())
                RETURNING state""",
             (observed_sha256, observed_size_bytes, observed_sha256,
              observed_size_bytes, storage_location_id),
@@ -164,3 +174,31 @@ def list_healthy_locations(connection, content_id, content_sha256):
         }
         for row in rows
     ]
+
+
+def register_verified_upload_origin(connection, upload_id, content_id, object_key, sha256):
+    """Trusted scan worker only: bind the verified immutable origin to the catalogue."""
+    upload_id = _uuid(upload_id, "upload_id")
+    content_id = _uuid(content_id, "content_id")
+    if not isinstance(sha256, str) or not _SHA256.fullmatch(sha256):
+        raise StorageLocationError("invalid scan hash")
+    if object_key != "private/fluxhub/immutable/" + content_id + "/" + sha256:
+        raise StorageLocationError("invalid immutable origin")
+    with connection.cursor() as cur:
+        cur.execute("""SELECT u.creator_account_id,u.storage_provider,u.actual_size_bytes,
+                       c.mime_type
+                FROM fluxhub_upload_session u JOIN content_item c ON c.content_id = u.content_id
+                WHERE u.upload_id = %s AND u.content_id = %s
+                  AND u.state = 'verified' AND u.storage_object_key = %s
+                  AND u.verified_sha256 = %s AND c.safety_state = 'clean'
+                  AND c.deleted_at IS NULL""", (upload_id,content_id,object_key,sha256))
+        row = cur.fetchone()
+    if not row:
+        raise StorageLocationError("verified clean origin unavailable")
+    owner, provider, size, mime = row
+    registered = register_pending_location(connection,content_id=content_id,
+        content_sha256=sha256,size_bytes=int(size),mime_type=mime,provider_key=provider,
+        provider_class="platform",provider_object_ref=object_key,owner_account_id=owner,
+        access_mode="signed",location_role="origin")
+    return mark_location_verified(connection,registered["storageLocationId"],
+        observed_sha256=sha256,observed_size_bytes=int(size))

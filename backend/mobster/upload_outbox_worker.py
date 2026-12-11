@@ -483,6 +483,9 @@ class UploadOutboxWorker:
                     )
                     if cur.rowcount != 1:
                         raise InvalidScanEvidence("scan_safety_state_changed")
+                    if safety_state == "clean":
+                        from .storage_location_service import register_verified_upload_origin
+                        register_verified_upload_origin(connection,job[1],job[2],promoted_key,digest)
                     if safety_state != "clean":
                         cur.execute(
                             """UPDATE fluxhub_upload_outbox

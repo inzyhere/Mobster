@@ -333,5 +333,22 @@ class NeonObjectStorage:
         )
         return url, lifetime
 
+    def inventory_page(self, *, limit=100, cursor=None):
+        """Bounded, read-only inventory of current objects, not historical versions."""
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError("inventory limit must be 1 to 500")
+        args = {"Bucket": self.bucket, "MaxKeys": limit}
+        if cursor is not None:
+            if not isinstance(cursor, str) or not 1 <= len(cursor) <= 4096:
+                raise ValueError("invalid inventory cursor")
+            args["ContinuationToken"] = cursor
+        result = self.client.list_objects_v2(**args)
+        objects = [{"key": item["Key"], "sizeBytes": item["Size"]}
+                   for item in result.get("Contents", [])]
+        next_cursor = result.get("NextContinuationToken") if result.get("IsTruncated") else None
+        if result.get("IsTruncated") and (not next_cursor or next_cursor == cursor):
+            raise RuntimeError("inventory pagination did not advance")
+        return {"items": objects, "nextCursor": next_cursor}
+
     def abort_upload(self, storage_upload_id, object_key):
         self.client.delete_object(Bucket=self.bucket, Key=object_key)
