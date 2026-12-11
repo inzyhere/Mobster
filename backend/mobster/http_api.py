@@ -15,6 +15,7 @@ from .auth_service import (
 )
 from .passkey_service import InvalidPasskey, PasskeyConflict
 from .recovery_service import RecoveryDeliveryUnavailable
+from .provider_gateway import PROVIDER_PATHS, discover_provider, UnsupportedProviderSurface, ProviderUnavailable
 from .feed_repository import (
     IdempotencyConflict,
     InvalidFeedCursor,
@@ -246,7 +247,8 @@ class FeedHttpApi:
         music_playback_match = re.fullmatch(r"/feed/music/([0-9a-fA-F-]{36})/playback", path)
         music_library_match = re.fullmatch(r"/music/library/(recent|saved|liked)", path)
         music_open_route = path == "/music/discover/openverse"
-        video_provider_route = path == "/feed/providers/peertube"
+        provider_name = PROVIDER_PATHS.get(path)
+        video_provider_route = provider_name is not None
         music_creator_route = path == "/music/creators"
         music_playlist_route = path == "/music/playlists"
         music_playlist_tracks_match = re.fullmatch(r"/music/playlists/([0-9a-fA-F-]{36})/tracks", path)
@@ -268,28 +270,28 @@ class FeedHttpApi:
             migration = path in {"/auth/passkeys/migration/options", "/auth/passkeys/migration/verify"}
             account_id = None if migration else self._account_id(environ)
             if video_provider_route:
-                from .video_provider_discovery import discover_video, VideoProviderUnavailable
                 from .feed_continuation import InvalidContinuation
                 raw = environ.get("QUERY_STRING", "")
                 if len(raw) > 4096:
                     raise ValueError("query too long")
                 query = parse_qs(raw, keep_blank_values=True, max_num_fields=4, errors="strict")
                 if set(query) - {"q", "surface", "cursor", "session"} or any(len(v) != 1 for v in query.values()):
-                    raise ValueError("invalid video provider query")
-                surface = query.get("surface", ["home"])[0]
-                if surface == "shorts":
-                    return self._response(start_response, "422 Unprocessable Entity", self._problem(
-                        request_id, 422, "provider_surface_unsupported", "Provider cannot reliably classify Shorts"))
+                    raise ValueError("invalid provider query")
+                surface = query.get("surface", ["music" if provider_name == "openverse" else "home"])[0]
                 try:
-                    result = discover_video(self.cursor_secret, account_id, surface=surface,
+                    result = discover_provider(provider_name, self.cursor_secret, account_id, surface=surface,
                         term=query.get("q", [""])[0], cursor=query.get("cursor", [None])[0],
                         session=query.get("session", [None])[0])
+                except UnsupportedProviderSurface:
+                    return self._response(start_response, "422 Unprocessable Entity", self._problem(
+                        request_id, 422, "provider_surface_unsupported", "Provider does not support this surface"))
                 except InvalidContinuation:
                     return self._response(start_response, "400 Bad Request", self._problem(
                         request_id, 400, "invalid_cursor", "Invalid or expired continuation"))
-                except VideoProviderUnavailable:
+                except ProviderUnavailable:
                     return self._response(start_response, "503 Service Unavailable", self._problem(
-                        request_id, 503, "video_provider_unavailable", "Video provider unavailable", retryable=True))
+                        request_id, 503, "music_provider_unavailable" if provider_name == "openverse" else "video_provider_unavailable",
+                        "Provider unavailable", retryable=True))
                 return self._response(start_response, "200 OK", result)
             if music_open_route:
                 from .open_music_discovery import search_open_music, OpenMusicUnavailable

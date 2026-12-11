@@ -167,6 +167,65 @@ paths:
         "422": {description: External Shorts classification unsupported}
         "429": {description: Shared request quota reached}
         "503": {description: Provider disabled, rate limiter unavailable or upstream failure}
+  /v1/feed/providers/openverse:
+    get:
+      summary: Discover attributed external music through the shared provider registry
+      description: Source-page-only metadata. Session-bound cursors are distinct from legacy Openverse cursors. Both routes share rate-limit buckets.
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - name: surface
+          in: query
+          schema: {type: string, const: music, default: music}
+        - name: q
+          in: query
+          required: true
+          schema: {type: string, minLength: 2, maxLength: 100}
+        - name: cursor
+          in: query
+          schema: {type: string, maxLength: 1024}
+        - name: session
+          in: query
+          description: Required alongside cursor; use returned feedSessionId.
+          schema: {type: string, format: uuid}
+      responses:
+        "200":
+          description: Up to 20 music records with namespaced IDs; empty filtered pages may continue.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    required: [provider, surface, feedSessionId]
+                    properties:
+                      provider: {const: openverse}
+                      surface: {const: music}
+                      feedSessionId: {type: string, format: uuid}
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          required: [id, title, creator, sourcePage, mediaType, playbackPolicy, licenseVerified]
+                          properties:
+                            id: {type: string, pattern: "^openverse:"}
+                            provider: {const: openverse}
+                            title: {type: string}
+                            creator: {type: string}
+                            sourcePage: {type: string, format: uri}
+                            mediaType: {const: audio}
+                            liveState: {const: none}
+                            availabilityState: {const: unknown}
+                            playbackPolicy: {const: source_page_only}
+                            licenseVerified: {const: false}
+                            licenseUrl: {type: string, format: uri}
+                            durationMs: {type: integer}
+        "400": {description: Invalid query or continuation}
+        "401": {description: Invalid account}
+        "422": {description: Unsupported provider surface}
+        "429": {description: Shared provider quota reached}
+        "503": {description: Provider or rate limiter unavailable}
 components:
   securitySchemes:
     bearer:

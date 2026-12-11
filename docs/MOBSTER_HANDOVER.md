@@ -36,3 +36,6 @@ Native ranked feed cursors now bind to account and server feed session; older ra
 
 ## PeerTube gateway checkpoint
 Neon now has an opt-in source-page-only PeerTube adapter for query-driven Home and indexed Live/upcoming candidates, signed session-scoped cursors and database-backed aggregate request ceilings. External Shorts remains unsupported (422); the provider does not establish reliable Shorts identity. No Android routing change or deployment. Next: verify upstream fields and provider quota, add other authorized adapters or native Live status catalogue, integrate bounded client fallback and cross-page dedup; see MOBSTER_ENDLESS_FEED.md and MOBSTER_FEED_API_V1.yaml.
+
+## Shared provider registry checkpoint
+PeerTube Home/Live and Openverse Music now share explicit provider dispatch, session-scoped cursor contracts and namespaced external identities at /v1/feed/providers/{provider}. Legacy Openverse endpoint remains compatible and shares the same rate-limit buckets with the new route. Next: bounded cross-page deduplication, Android adapter integration, native Live catalogue and Shorts eligibility. No deployment, new upstream or APK build. See MOBSTER_ENDLESS_FEED.md and MOBSTER_FEED_API_V1.yaml.

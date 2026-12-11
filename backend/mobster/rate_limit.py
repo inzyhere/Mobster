@@ -6,6 +6,8 @@ import logging
 import time
 from urllib.parse import parse_qs
 
+from .provider_gateway import OPENVERSE_PATHS
+
 
 class DatabaseRateLimitMiddleware:
     """Shared fixed-window limits for sensitive writes and authentication routes.
@@ -30,7 +32,7 @@ class DatabaseRateLimitMiddleware:
             return ("search", 30, 60)
         if path == "/feed/providers/peertube" and method == "GET":
             return ("video-provider", 6, 60)
-        if path == "/music/discover/openverse" and method == "GET":
+        if path in OPENVERSE_PATHS and method == "GET":
             return ("music-open", 6, 60)
         if method == "GET" and (path.startswith("/music/") or path.startswith("/feed/music/")):
             return ("music-read", 90, 60)
@@ -135,7 +137,7 @@ class DatabaseRateLimitMiddleware:
             environ.get("QUERY_STRING", "")).get("surface", [])
         if music_feed:
             policy = ("music-read", 90, 60)
-        protected_music = music_feed or path.startswith(("/music/", "/feed/music/"))
+        protected_music = music_feed or path in OPENVERSE_PATHS or path.startswith(("/music/", "/feed/music/"))
         if policy is not None:
             scope, limit, window_seconds = policy
             identity = self._client_address(environ)
@@ -153,7 +155,7 @@ class DatabaseRateLimitMiddleware:
                     if allowed:
                         allowed, retry_after = self._consume(
                             self._bucket_key("video-provider-global-day", "all"), 120, 86400)
-                if allowed and path == "/music/discover/openverse":
+                if allowed and path in OPENVERSE_PATHS:
                     # Bound aggregate requests across workers; cache hits also count.
                     allowed, retry_after = self._consume(
                         self._bucket_key("music-open-global-minute", "all"), 3, 60)
