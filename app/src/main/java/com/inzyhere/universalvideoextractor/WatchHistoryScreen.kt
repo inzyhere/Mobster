@@ -42,7 +42,7 @@ data class WatchHistoryEntry(
 )
 
 object WatchHistoryStore {
-    /** Account history is synchronized from Firestore; no local history file is maintained. */
+    /** Native sessions use the Mobster API; legacy sessions retain their existing store. */
     fun all(context: Context): List<WatchHistoryEntry> = MobsterCloudInteractions.historyEntries()
 
     fun record(context: Context, entry: WatchHistoryEntry) {
@@ -60,6 +60,11 @@ object WatchHistoryStore {
 
 @Composable
 fun WatchHistoryScreen(modifier: Modifier = Modifier) {
+    val nativeOwner by MobsterSession.accountId.collectAsState()
+    nativeOwner?.let { id ->
+        key(id) { MobsterNativeLibraryScreen(id, "history", modifier = modifier) }
+        return
+    }
     val context = LocalContext.current
     val auth = remember { FirebaseAuth.getInstance() }
     var signedIn by remember { mutableStateOf(auth.currentUser?.takeUnless { it.isAnonymous } != null) }
@@ -170,7 +175,7 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun HistoryRow(entry: WatchHistoryEntry, onPlay: () -> Unit, onRemove: () -> Unit, removeLabel: String) {
+internal fun HistoryRow(entry: WatchHistoryEntry, onPlay: () -> Unit, onRemove: () -> Unit, removeLabel: String) {
     var expanded by remember(entry.url) { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
         Surface(

@@ -87,7 +87,7 @@ fun MeScreen(
     val nativeAccount by MobsterSession.accountId.collectAsState()
     nativeAccount?.let { accountId ->
         key(accountId) {
-            MobsterNativeMeScreen(accountId, onOpenDownloads, onOpenSettings)
+            MobsterNativeMeScreen(accountId, onOpenHistory, onOpenDownloads, onOpenSettings)
         }
         return
     }

@@ -1,6 +1,7 @@
 package com.inzyhere.universalvideoextractor
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -24,10 +25,19 @@ import org.json.JSONObject
 @Composable
 internal fun MobsterNativeMeScreen(
     accountId: String,
+    onOpenHistory: () -> Unit,
     onOpenDownloads: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     val context = LocalContext.current
+    var collection by remember(accountId) { mutableStateOf<String?>(null) }
+    collection?.let { kind ->
+        BackHandler { collection = null }
+        key(kind) {
+            MobsterNativeLibraryScreen(accountId, kind, onBack = { collection = null })
+        }
+        return
+    }
     var profile by remember(accountId) { mutableStateOf<JSONObject?>(null) }
     var loading by remember(accountId) { mutableStateOf(true) }
     var failed by remember(accountId) { mutableStateOf(false) }
@@ -96,6 +106,18 @@ internal fun MobsterNativeMeScreen(
                     }
                 }
             }
+        }
+        OutlinedButton(onClick = { collection = "saved" }, modifier = Modifier.fillMaxWidth()) {
+            Text("Watch later")
+        }
+        OutlinedButton(onClick = { collection = "liked" }, modifier = Modifier.fillMaxWidth()) {
+            Text("Liked videos")
+        }
+        OutlinedButton(onClick = { collection = "disliked" }, modifier = Modifier.fillMaxWidth()) {
+            Text("Disliked videos")
+        }
+        OutlinedButton(onClick = onOpenHistory, modifier = Modifier.fillMaxWidth()) {
+            Text("Watch history")
         }
         OutlinedButton(onClick = onOpenDownloads, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Outlined.Download, contentDescription = null)

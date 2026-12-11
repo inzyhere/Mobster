@@ -507,6 +507,7 @@ object MobsterCloudInteractions {
     }
 
     private fun accountFor(context: Context, requireLogin: Boolean = true): Pair<String, com.google.firebase.firestore.DocumentReference>? {
+        if (MobsterSession.accountId.value != null) return null
         start(context)
         val uid = auth.currentUser?.uid
         if (uid.isNullOrBlank()) {
@@ -638,7 +639,9 @@ object MobsterCloudInteractions {
     fun savedEntries(): List<WatchHistoryEntry> = saved.values.sortedByDescending { it.watchedAt }
     fun likedEntries(): List<WatchHistoryEntry> = liked.values.sortedByDescending { it.watchedAt }
     fun dislikedEntries(): List<WatchHistoryEntry> = disliked.values.sortedByDescending { it.watchedAt }
-    fun historyEntries(): List<WatchHistoryEntry> = history.values.sortedByDescending { it.watchedAt }
+    fun historyEntries(): List<WatchHistoryEntry> =
+        if (MobsterSession.accountId.value != null) emptyList()
+        else history.values.sortedByDescending { it.watchedAt }
 
     fun setSaved(context: Context, entry: WatchHistoryEntry, selected: Boolean): Boolean {
         if (!validVideoUrl(entry.url)) return false
@@ -744,6 +747,10 @@ object MobsterCloudInteractions {
 
     fun recordHistory(context: Context, entry: WatchHistoryEntry) {
         if (!validVideoUrl(entry.url)) return
+        MobsterSession.accountId.value?.let { owner ->
+            MobsterNativeLibrary.recordHistory(context, owner, entry)
+            return
+        }
         val (uid, account) = accountFor(context, requireLogin = false) ?: return
         val now = System.currentTimeMillis()
         val updated = entry.copy(
@@ -821,6 +828,10 @@ object MobsterCloudInteractions {
 
     fun removeHistory(context: Context, url: String) {
         if (!validVideoUrl(url)) return
+        MobsterSession.accountId.value?.let { owner ->
+            MobsterNativeLibrary.changeHistory(context, owner, JSONObject().put("action", "remove").put("url", url))
+            return
+        }
         val (uid, account) = accountFor(context) ?: return
         val previous = history.remove(url)
         publishHistory()
@@ -836,6 +847,10 @@ object MobsterCloudInteractions {
     }
 
     fun clearHistory(context: Context) {
+        MobsterSession.accountId.value?.let { owner ->
+            MobsterNativeLibrary.changeHistory(context, owner, JSONObject().put("action", "clear"))
+            return
+        }
         val (uid, account) = accountFor(context) ?: return
         val historyTask = account.collection("history").get()
         val watchEventsTask = account.collection("engagementEvents")
