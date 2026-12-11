@@ -107,6 +107,50 @@ class LiveChat:
                 self._review(cur,mid,owner,"removed")
         return {"messageId":mid,"state":"removed"}
 
+    def global_queue(self, reviewer, *, limit=25):
+        """All-room moderator queue; prioritize reviewable, currently live rooms."""
+        reviewer = identifier(reviewer)
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise ValueError("limit must be between 1 and 50")
+        with self.connection.cursor() as cur:
+            _moderator(cur, reviewer)
+            cur.execute(f"""SELECT m.message_id, m.room_id, m.author_id, sender.username,
+                m.body, m.created_at, c.title,
+                COALESCE(({_ELIGIBLE}
+                    AND sender.account_status='active' AND r.room_state='broadcasting'
+                    AND r.started_at<=now() AND r.scheduled_end>now()
+                    AND r.heartbeat_at BETWEEN now()-interval '90 seconds' AND now()
+                    AND NOT EXISTS (SELECT 1 FROM account_block b
+                        WHERE (b.blocker_account_id=m.author_id AND b.blocked_account_id=c.creator_account_id)
+                           OR (b.blocker_account_id=c.creator_account_id AND b.blocked_account_id=m.author_id))), FALSE) AS can_approve
+                FROM native_live_chat_message m
+                JOIN native_live_room r ON r.room_id=m.room_id
+                JOIN content_item c ON c.content_id=r.content_id
+                JOIN fluxhub_account a ON a.account_id=c.creator_account_id
+                JOIN fluxhub_account sender ON sender.account_id=m.author_id
+                WHERE m.state='pending' AND m.author_id<>%s
+                ORDER BY can_approve DESC, m.created_at, m.message_id LIMIT %s""",
+                (reviewer, limit))
+            rows = cur.fetchall()
+        return {"items": [{"messageId": str(row[0]), "roomId": str(row[1]),
+            "authorId": str(row[2]), "authorName": row[3], "body": row[4],
+            "createdAt": row[5].isoformat(), "title": row[6],
+            "canApprove": bool(row[7])} for row in rows]}
+
+    def review_global(self, reviewer, payload):
+        reviewer = identifier(reviewer)
+        exact_keys(payload, ("messageId", "decision"))
+        mid = identifier(payload["messageId"])
+        with self.connection.cursor() as cur:
+            _moderator(cur, reviewer)
+            cur.execute("SELECT room_id FROM native_live_chat_message WHERE message_id=%s", (mid,))
+            row = cur.fetchone()
+            if not row:
+                raise LiveNotFound("message unavailable")
+        # The existing audited, room-scoped reviewer performs its own role,
+        # state, self-review, and live eligibility checks under locks.
+        return self.review(reviewer, str(row[0]), payload)
+
     def queue(self,reviewer,room):
         reviewer,room=identifier(reviewer),identifier(room)
         with self.connection.cursor() as cur:

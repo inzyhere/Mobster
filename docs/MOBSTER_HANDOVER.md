@@ -104,3 +104,6 @@ Live room discovery now shares existing bounded native ranking profile hydration
 
 ## Native Live chat checkpoint
 Added migration 038, owner/room/account-isolated moderated chat, bounded snapshot polling, spam budgets, pending-only submission, audited approval/removal, Android foreground chat UI. No auto-approval, WebSocket service, moderator UI or retention cleanup. Next: moderation workflow UI and integration verification before adding camera encoder. No production migration, build or deployment; tests added not run.
+
+## Live chat moderation checkpoint
+Added content-moderator-only cross-room Live chat queue and audited review API, integrated into existing Android Me > Moderation dashboard. Prioritize eligible active rooms, stale/ineligible pending messages removal-only, foreground refresh, explicit confirmation and role rechecks. No auto approval or new migration. Next: private Live chat reports and bounded retention policy, then nonproduction media rehearsal and encoder decision. Tests added not run; no APK build or deployment.

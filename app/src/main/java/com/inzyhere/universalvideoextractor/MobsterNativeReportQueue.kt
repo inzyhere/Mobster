@@ -8,6 +8,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -62,6 +68,7 @@ private data class ReviewDecision(val queue: ReviewQueue, val id: String, val va
 private val contentQueues = listOf(
     ReviewQueue("reports", "Reports", "reportId"),
     ReviewQueue("comments", "Pending comments", "commentId"),
+    ReviewQueue("live-chat", "Live chat", "messageId"),
     ReviewQueue("social-posts", "Pending posts", "postId", patch = true),
     ReviewQueue("catalogue-assets", "Media review", "contentId", patch = true),
     ReviewQueue("safety", "Safety scan status", "contentId", readOnly = true)
@@ -85,21 +92,56 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
     var menu by remember(owner) { mutableStateOf(false) }
     var revision by remember(owner) { mutableIntStateOf(0) }
     var preview by remember(owner) { mutableStateOf<String?>(null) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val account by MobsterSession.accountId.collectAsState()
+    var resumed by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, _ ->
+            resumed = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    if (account != owner) {
+        Text("Moderation session changed.")
+        return
+    }
+    // Only the Live queue polls. Preserve the existing manual workflow elsewhere.
+    LaunchedEffect(owner, queue, resumed) {
+        if (queue?.path == "live-chat" && resumed) {
+            while (true) {
+                delay(10_000L)
+                if (!busy && decision == null && !menu && error.isBlank()) {
+                    busy = true
+                    revision++
+                }
+            }
+        }
+    }
 
     suspend fun load(selected: ReviewQueue) {
         val result = MobsterSession.authenticated("GET", "/moderation/" + selected.path + "?limit=25", expectedId = owner)
+        currentCoroutineContext().ensureActive()
         if (MobsterSession.accountId.value != owner) return
         val array = result.getJSONArray("items")
+        require(array.length() <= 50)
         rows = List(array.length()) { array.getJSONObject(it) }.filter {
-            it.optString("creatorId") != owner
-        }
+            it.optString("creatorId") != owner && (selected.path != "live-chat" || it.optString("authorId") != owner)
+        }.distinctBy { it.getString(selected.idKey) }
     }
-    LaunchedEffect(owner, revision) {
+    LaunchedEffect(owner, revision, resumed) {
+        if (!resumed) {
+            rows = emptyList()
+            decision = null
+            busy = false
+            return@LaunchedEffect
+        }
         busy = true
         error = ""
         rows = emptyList()
         try {
             val access = MobsterSession.authenticated("GET", "/moderation/access", expectedId = owner)
+            currentCoroutineContext().ensureActive()
             if (MobsterSession.accountId.value == owner) {
                 available = (if (access.optBoolean("content")) contentQueues else emptyList()) +
                     (if (access.optBoolean("rights")) rightsQueues else emptyList())
@@ -109,7 +151,7 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
                 else load(selected)
             }
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { error = "Moderation access or queue unavailable." }
+        catch (_: Exception) { rows = emptyList(); error = "Moderation access or queue unavailable." }
         finally { busy = false }
     }
 
@@ -138,6 +180,8 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
                 }
             }
         }
+        if (queue?.path == "live-chat") Text("Live messages require independent review. Active rooms first; refreshes every 10 seconds while open.",
+            style = MaterialTheme.typography.bodySmall)
         if (queue?.readOnly == true) Text("Read-only scanner status. Safety clearance is controlled by the scanning worker, not this dashboard.")
         if (queue?.path == "catalogue-assets") Text("Preview is available only for verified, safety-clean media. Independently inspect the asset before approving.")
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -155,6 +199,7 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
                                 "rightsState" to "Rights", "safetyState" to "Safety", "availabilityState" to "Availability",
                                 "contentState" to "Content state", "postId" to "Post ID", "contentId" to "Asset ID",
                                 "attachmentContentId" to "Attachment ID", "mimeType" to "MIME",
+                                "roomId" to "Live room", "authorName" to "Author", "createdAt" to "Submitted",
                                 "scanJobState" to "Scan job", "scanAttempts" to "Attempts", "scanError" to "Last scan error").forEach { (field,label) ->
                                 row.optString(field).takeIf { it.isNotBlank() && it != "null" }?.let { Text("$label: $it") }
                             }
@@ -171,12 +216,13 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
                                 val options = when {
                                     selected.rights -> listOf("accepted" to "Accept", "rejected" to "Reject")
                                     selected.path == "reports" -> listOf("dismissed" to "Dismiss", "removed" to "Remove")
+                                    selected.path == "live-chat" && !row.optBoolean("canApprove") -> listOf("removed" to "Remove")
                                     selected.patch -> listOf("approved" to "Approve", "limited" to "Limit", "removed" to "Remove")
                                     else -> listOf("approved" to "Approve", "removed" to "Remove")
                                 }
                                 Row {
                                     options.forEach { (value,label) ->
-                                        TextButton(enabled = !busy,onClick = { choose(selected,id,value) }) { Text(label) }
+                                        TextButton(enabled = !busy && resumed,onClick = { choose(selected,id,value) }) { Text(label) }
                                     }
                                 }
                             }
@@ -202,7 +248,7 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
                     }
                 }
             },
-            confirmButton = { TextButton(enabled = !busy && (!selected.queue.patch || reviewed),onClick = {
+            confirmButton = { TextButton(enabled = !busy && resumed && (!selected.queue.patch || reviewed),onClick = {
                 val body = JSONObject().put("decision",selected.value)
                 val path = "/moderation/" + selected.queue.path
                 val method = if (selected.queue.patch) "PATCH" else "POST"
@@ -215,9 +261,10 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
                     try {
                         MobsterSession.authenticated(method, if (selected.queue.patch) path + "/" + selected.id else path,
                             body,expectedId = owner)
-                        if (MobsterSession.accountId.value == owner) load(selected.queue)
+                        currentCoroutineContext().ensureActive()
+                        if (MobsterSession.accountId.value == owner && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) load(selected.queue)
                     } catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) { error = "Decision not confirmed. Refresh to verify." }
+                    catch (_: Exception) { rows = emptyList(); error = "Decision not confirmed. Refresh to verify." }
                     finally { busy = false }
                 }
             }) { Text("Confirm") } },

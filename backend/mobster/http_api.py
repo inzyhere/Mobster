@@ -170,10 +170,11 @@ class FeedHttpApi:
         live_edge_match = re.fullmatch(r"/live/control/rooms/([0-9a-f-]{36})/authorize", path)
         live_grant_route = bool(live_grant_match or live_edge_match)
         live_chat_match = re.fullmatch(r"/live/rooms/([0-9a-f-]{36})/chat(?:/(remove|moderation))?", path)
-        live_control_route = bool(live_schedule_route or live_owner_match or live_ingest_match or live_grant_route or live_chat_match)
+        live_chat_dashboard = path == "/moderation/live-chat"
+        live_control_route = bool(live_schedule_route or live_owner_match or live_ingest_match or live_grant_route or live_chat_match or live_chat_dashboard)
         live_dashboard_route = live_schedule_route and method == "GET"
         live_chat_read = live_chat_match and method == "GET" and live_chat_match.group(2) != "remove"
-        if live_control_route and method != "POST" and not live_dashboard_route and not live_chat_read:
+        if live_control_route and method != "POST" and not live_dashboard_route and not live_chat_read and not (live_chat_dashboard and method == "GET"):
             return self._response(start_response, "405 Method Not Allowed",
                 self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
         rights_match = re.fullmatch(r"/social/posts/([0-9a-fA-F-]{36})/rights-declarations", path)
@@ -286,6 +287,28 @@ class FeedHttpApi:
         try:
             migration = path in {"/auth/passkeys/migration/options", "/auth/passkeys/migration/verify"}
             account_id = None if migration or live_ingest_match or live_edge_match else self._account_id(environ)
+            if live_chat_dashboard:
+                if not live_control_enabled() or not live_chat_enabled():
+                    return self._response(start_response, "503 Service Unavailable",
+                        self._problem(request_id, 503, "native_live_unavailable", "Native Live chat unavailable"))
+                if not account_id:
+                    raise PermissionError("sign-in required")
+                raw = environ.get("QUERY_STRING", "")
+                if len(raw) > 128:
+                    raise ValueError("invalid moderation query")
+                connection = self.connection_factory()
+                chat = LiveChat(connection)
+                if method == "GET":
+                    query = parse_qs(raw, keep_blank_values=True)
+                    if set(query) - {"limit"} or any(len(v) != 1 for v in query.values()):
+                        raise ValueError("invalid moderation query")
+                    result = chat.global_queue(account_id, limit=int(query.get("limit", ["25"])[0]))
+                else:
+                    if raw:
+                        raise ValueError("review does not accept query parameters")
+                    result = chat.review_global(account_id, self._read_json(environ))
+                connection.commit()
+                return self._response(start_response, "200 OK", result)
             if live_chat_match:
                 if not live_control_enabled() or not live_chat_enabled():
                     return self._response(start_response, "503 Service Unavailable",

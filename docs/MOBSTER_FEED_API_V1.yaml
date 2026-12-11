@@ -6,6 +6,58 @@ info:
 servers:
   - url: https://mobster-platform-api-3kk4.onrender.com
 paths:
+  /v1/moderation/live-chat:
+    get:
+      summary: Cross-room pending Live chat moderation queue (active eligible rooms first)
+      security: [{bearer: []}]
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 50, default: 25}}
+      responses:
+        "200":
+          description: Pending messages excluding reviewer-owned messages; canApprove is advisory and rechecked on review
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    maxItems: 50
+                    items:
+                      type: object
+                      properties:
+                        messageId: {type: string, format: uuid}
+                        roomId: {type: string, format: uuid}
+                        authorId: {type: string, format: uuid}
+                        authorName: {type: string}
+                        body: {type: string}
+                        title: {type: string}
+                        createdAt: {type: string, format: date-time}
+                        canApprove: {type: boolean}
+        "403": {description: Content moderation permission required}
+        "429": {description: Rate limit}
+        "503": {description: Chat unavailable}
+    post:
+      summary: Audited independent approval or removal by message UUID
+      security: [{bearer: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [messageId, decision]
+              additionalProperties: false
+              properties:
+                messageId: {type: string, format: uuid}
+                decision: {type: string, enum: [approved, removed]}
+      responses:
+        "200": {description: Recorded decision}
+        "403": {description: Moderator permission required or self-review denied}
+        "404": {description: Message or active room unavailable}
+        "409": {description: State conflict}
+        "429": {description: Rate limit}
+        "503": {description: Chat unavailable}
   /v1/live/rooms/{roomId}/chat:
     parameters:
       - {name: roomId, in: path, required: true, schema: {type: string, format: uuid}}
