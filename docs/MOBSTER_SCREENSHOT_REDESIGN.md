@@ -1,0 +1,20 @@
+# Mobster screenshot-driven redesign — retained product requirements
+
+Source: user's five YouTube screenshots supplied in the conversation, plus the explicit request for functional continuing mini video playback and gesture animation. These are design references, not a request to copy YouTube branding.
+
+## Required visual system
+- Both dark and light themes; compact branded app bar with notifications and search.
+- Flat, horizontally scrollable category tabs with an underline for selection. Keep Mobster's supported categories and routes; no invented provider features.
+- Edge-to-edge 16:9 video thumbnails, bottom-right duration, title (two lines), creator avatar/name and actual metadata. Compact reaction/comment/save/overflow actions; only expose functional actions. Bottom-rounded metadata surfaces and clear inter-item spacing.
+- Compact bottom navigation, consistent icons and typography. Remove nonessential descriptions, repeated labels and fake counts.
+- Preserve immersive Shorts, separate audio-focused player, compact Me/library and dismissible Instagram-inspired first-launch authentication (only at first launch).
+
+## Continuing video player
+- Use the existing playback service as the single source of truth, same native player and current media position across card, mini and expanded playback.
+- Compact live preview at lower right above navigation, pause/play, close, progress line; larger preview on upward drag or tap, compact on downward drag, smooth spring animation. Eventually use an overlay that does not reflow the feed; preserve aspect ratio including vertical video.
+- Reopen full player without restarting media; save progress on dismissal, use existing persisted progress and preserve playback identity including catalogue context. Audio remains in the independent music player.
+- Horizontal swipe-to-dismiss, interactive transition to full player, stable view ownership, immediate metadata updates and proper lifecycle behavior are required. Respect official provider embed restrictions; no audio extraction or unofficial bypass for protected media.
+- Verify Home, Search, full player, Shorts, audio, background/foreground, retry, pause, close, rotation and progress continuation on device. No extra cost, no APK build or GitHub Actions from the assistant.
+
+## First implementation status
+Native service mini player: real PlayerView, compact/expanded preview size animation, vertical swipe, play/pause, close, progress, full-player entry, handoff from scrolled-away Home card. Uses existing service checkpoint persistence. This is not the complete redesign: overlay placement, continuous drag-follow animation, horizontal dismissal, official embed continuation, and full-player transition without re-resolution still require implementation and device testing. No claims of visual or runtime verification until an APK is tested.

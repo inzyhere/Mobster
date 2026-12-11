@@ -300,17 +300,15 @@ fun VideoDiscoverySection(
     var refreshMode by remember { mutableStateOf(false) }
     var downloadTarget by remember { mutableStateOf<FeedVideo?>(null) }
     var activePlayer by remember { mutableStateOf<FeedVideo?>(null) }
-    val latestActivePlayer = androidx.compose.runtime.rememberUpdatedState(activePlayer)
-    androidx.compose.runtime.DisposableEffect(context) {
+    // A visible inline card retains the video surface. When it leaves the
+    // viewport or Home is covered, the service continues and the mini player
+    // can attach without a second decoder or a competing PlayerView.
+    androidx.compose.runtime.DisposableEffect(activePlayer?.url, homeScreenResumed) {
+        val ownedUrl = activePlayer?.url?.takeIf { homeScreenResumed && youtubeVideoId(it) == null }
+        if (ownedUrl != null) MobsterInlineVideoSurface.owner.value = ownedUrl
         onDispose {
-            // The service owns the player independently of the card composition.
-            // If Home itself leaves composition, do not leave its autoplay audio running.
-            if (latestActivePlayer.value != null) {
-                context.startService(
-                    Intent(context, MobsterPlaybackService::class.java)
-                        .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK)
-                )
-            }
+            if (ownedUrl != null && MobsterInlineVideoSurface.owner.value == ownedUrl)
+                MobsterInlineVideoSurface.owner.value = null
         }
     }
     // A source opened in Browser must not immediately auto-start again when Home regains focus.
@@ -1034,10 +1032,9 @@ fun VideoDiscoverySection(
             // the still-playing service session.
             if (playing != null && candidate != null &&
                     (candidate.url != playing.url || candidate.url == suppressedAutoPlayUrl)) {
-                // The inline player is service-owned. Stop it when its card is no
-                // longer the active feed item; never replace it with another card.
-                context.startService(Intent(context, MobsterPlaybackService::class.java)
-                    .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
+                // Leave the native service playing; its mini player takes over
+                // as the inline card leaves the viewport. Official embeds remain
+                // scoped to their provider-controlled view.
                 activePlayer = null
             }
         }
