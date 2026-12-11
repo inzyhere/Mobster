@@ -28,6 +28,8 @@ class DatabaseRateLimitMiddleware:
 
     @staticmethod
     def _policy(path, method):
+        if path == "/live/rooms" and method == "GET":
+            return ("native-live-dashboard", 30, 60)
         if path.startswith("/live/") and method == "POST":
             if path.startswith("/live/control/") and path.endswith("/authorize"):
                 return ("native-live-edge", 240, 60)
@@ -148,7 +150,7 @@ class DatabaseRateLimitMiddleware:
             environ.get("QUERY_STRING", "")).get("surface", [])
         if live_feed:
             policy = ("native-live-read", 30, 60)
-        live_control = path.startswith("/live/") and method == "POST"
+        live_control = path.startswith("/live/") and (method == "POST" or (path == "/live/rooms" and method == "GET"))
         if policy is not None:
             scope, limit, window_seconds = policy
             identity = self._client_address(environ)

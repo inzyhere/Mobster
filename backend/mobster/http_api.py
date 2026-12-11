@@ -169,7 +169,8 @@ class FeedHttpApi:
         live_edge_match = re.fullmatch(r"/live/control/rooms/([0-9a-f-]{36})/authorize", path)
         live_grant_route = bool(live_grant_match or live_edge_match)
         live_control_route = bool(live_schedule_route or live_owner_match or live_ingest_match or live_grant_route)
-        if live_control_route and method != "POST":
+        live_dashboard_route = live_schedule_route and method == "GET"
+        if live_control_route and method != "POST" and not live_dashboard_route:
             return self._response(start_response, "405 Method Not Allowed",
                 self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
         rights_match = re.fullmatch(r"/social/posts/([0-9a-fA-F-]{36})/rights-declarations", path)
@@ -318,10 +319,12 @@ class FeedHttpApi:
                     raise PermissionError("sign-in required")
                 if environ.get("QUERY_STRING", ""):
                     raise ValueError("live control does not accept query parameters")
-                payload = self._read_json(environ)
+                payload = {} if live_dashboard_route else self._read_json(environ)
                 connection = self.connection_factory()
                 control = LiveRoomControl(connection)
-                if live_schedule_route:
+                if live_dashboard_route:
+                    result = control.dashboard(account_id)
+                elif live_schedule_route:
                     result = control.schedule(account_id, payload)
                 elif live_owner_match:
                     if payload:

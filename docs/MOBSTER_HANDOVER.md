@@ -95,3 +95,6 @@ Added single-room loopback MediaMTX HTTP auth, room-scoped grant admission, nati
 
 ## Android protected Live playback checkpoint
 Added opt-in fixed HTTPS media origin, dedicated foreground Media3 HLS viewer, strict same-origin/room resource validation, redirect-free OkHttp with in-memory expiring/renewed viewer credentials. Backend explicitly advertises protected_hls for a configured single room only. No disk playback cache, downloads or background playback. Tests added not run. Next: creator room management UI and nonproduction end-to-end rehearsal; migration 035–037, TLS edge and device build remain pending.
+
+## Live studio checkpoint
+Added owner-scoped dashboard API and Android Live studio schedule/manage/cancel/end, explicit publish grant rotation/revocation and secure credential display. Stable schedule UUID on retry; no fake start or camera encoder. Existing control flags, migrations and media host remain prerequisites. Next: interest-based native Live ranking/feedback contract, then live chat and rehearsal. No APK build, test execution, migration or manual deployment.

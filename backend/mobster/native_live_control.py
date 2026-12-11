@@ -88,6 +88,30 @@ class LiveRoomControl:
     def __init__(self, connection):
         self.connection = connection
 
+    def dashboard(self, owner):
+        """Bounded owner-only management view, including rooms no longer public."""
+        owner = identifier(owner)
+        with self.connection.cursor() as cur:
+            cur.execute("SELECT account_id FROM fluxhub_account WHERE account_id=%s AND account_status='active'", (owner,))
+            if not cur.fetchone():
+                raise PermissionError("active account required")
+            cur.execute(f"""SELECT {_COLUMNS}, c.title
+                FROM native_live_room r JOIN content_item c ON c.content_id=r.content_id
+                WHERE c.creator_account_id=%s
+                ORDER BY (r.room_state IN ('scheduled','broadcasting') AND r.scheduled_end>now()) DESC,
+                         r.created_at DESC, r.room_id DESC LIMIT 101""", (owner,))
+            rooms = cur.fetchall()
+            cur.execute(f"""SELECT c.content_id,c.title FROM content_item c
+                JOIN fluxhub_account a ON a.account_id=c.creator_account_id
+                WHERE c.creator_account_id=%s AND {_ELIGIBLE}
+                  AND NOT EXISTS (SELECT 1 FROM native_live_room r WHERE r.content_id=c.content_id
+                      AND r.room_state IN ('scheduled','broadcasting') AND r.scheduled_end>now())
+                ORDER BY c.published_at DESC,c.content_id DESC LIMIT 101""", (owner,))
+            assets = cur.fetchall()
+        return {"rooms": [dict(response(row[:10]), title=row[10]) for row in rooms[:100]],
+                "eligibleVideos": [{"contentId": str(row[0]), "title": row[1]} for row in assets[:100]],
+                "roomsTruncated": len(rooms)>100, "videosTruncated": len(assets)>100}
+
     def schedule(self, owner, payload):
         exact_keys(payload, ("roomId", "contentId", "scheduledStart", "scheduledEnd"))
         room_id, content_id = identifier(payload["roomId"]), identifier(payload["contentId"])

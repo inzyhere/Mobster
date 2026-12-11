@@ -40,6 +40,27 @@ paths:
         "429": {description: Rate limit}
         "503": {description: Grants unavailable}
   /v1/live/rooms:
+    get:
+      summary: Owner-only Live studio dashboard
+      description: At most 100 owned rooms (active first) and 100 eligible approved public video records without an open room. No stream credentials or URLs.
+      security:
+        - bearer: []
+      responses:
+        "200":
+          description: Bounded owner dashboard
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [rooms, eligibleVideos, roomsTruncated, videosTruncated]
+                properties:
+                  rooms: {type: array, maxItems: 100, items: {type: object}}
+                  eligibleVideos: {type: array, maxItems: 100, items: {type: object}}
+                  roomsTruncated: {type: boolean}
+                  videosTruncated: {type: boolean}
+        "401": {description: Sign-in required}
+        "429": {description: Rate limit}
+        "503": {description: Control plane unavailable}
     post:
       summary: Schedule a room for an eligible creator-owned video catalogue record
       security:

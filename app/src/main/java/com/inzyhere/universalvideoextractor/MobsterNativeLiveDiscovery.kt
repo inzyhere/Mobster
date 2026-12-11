@@ -32,16 +32,24 @@ internal fun MobsterNativeLiveDiscovery(onDismiss: () -> Unit) {
     val owner by MobsterSession.accountId.collectAsState()
     var generation by remember(owner) { mutableIntStateOf(0) }
     var watching by remember(owner) { mutableStateOf<MobsterNativeLiveApi.Room?>(null) }
-    fun close() { if (watching != null) watching = null else onDismiss() }
+    var managing by remember(owner) { mutableStateOf(false) }
+    fun close() {
+        if (watching != null) { watching = null; generation++ }
+        else if (managing) { managing = false; generation++ }
+        else onDismiss()
+    }
     Dialog(onDismissRequest = { close() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.fillMaxSize().padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Mobster Live rooms", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    Text(if (managing) "Live studio" else "Mobster Live rooms", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    if (owner != null && !managing && watching == null) TextButton(onClick = { managing = true }) { Text("Studio") }
                     IconButton(onClick = { close() }) { Icon(Icons.Outlined.Close, if (watching != null) "Close playback" else "Close rooms") }
                 }
                 val selected = watching
-                if (selected != null && owner != null) {
+                if (managing && owner != null) {
+                    key(owner) { MobsterLiveStudio(owner!!, Modifier.weight(1f)) }
+                } else if (selected != null && owner != null) {
                     key(owner, selected.roomId) {
                         MobsterProtectedLivePlayer(owner!!, selected, Modifier.weight(1f))
                     }
