@@ -113,3 +113,6 @@ Added migration 039, private deduplicated reports, independent moderation with a
 
 ## Native camera checkpoint
 Live Studio local CameraX 1.4.2 preview, permission/start controls, front/rear camera, owner/lifecycle-bound release; no microphone or data upload. RootEncoder 2.6.7 TLS hostname verification not established; secure actual publisher transport remains blocked pending audited implementation and nonproduction RTMPS media edge. See MOBSTER_NATIVE_CAMERA.md. Next: secure transport selection/implementation, then actual end-to-end rehearsal. No APK build, migration or deployment.
+
+## Secure encoder checkpoint
+Guarded MediaMTX RTMPS-only local configuration and TLS-source kick handling added. RootEncoder 2.8.2 pinned source hardening recipe addresses default-disabled hostname verification and reviewed RTMP command logs; source not built/audited end to end, no Android encoder wired. Next: verified hardened artifact and actual H.264/AAC capture/transport integration in nonproduction. No migration/deployment/build/tests run.

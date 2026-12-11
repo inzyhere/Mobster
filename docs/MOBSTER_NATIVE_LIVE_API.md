@@ -46,3 +46,6 @@ Migration 039 adds one private report per reporter/message, 20/day account budge
 
 ## Phase 14a — native camera preparation
 Added foreground CameraX preview inside Live Studio with explicit permission/start, front/rear selection and lifecycle release. Local preview only; no microphone or publishing. RootEncoder 2.6.7 review identified missing explicit hostname verification in Java TLS socket path; no encoder dependency or production credential use added. See MOBSTER_NATIVE_CAMERA.md for transport gates. No migration/build/deployment.
+
+## Phase 14b — secure transport preparation
+Added TLS-only guarded local RTMPS configuration and distinct RTMPS revocation kick path. RootEncoder 2.8.2 supports explicit hostname checking; pinned source preparation tool hardens Java TLS and reviewed command logging. No encoder dependency installed or camera media uploaded; further integration and runtime checks required. See MOBSTER_NATIVE_CAMERA.md.

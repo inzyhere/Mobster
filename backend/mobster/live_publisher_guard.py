@@ -19,7 +19,7 @@ def eq(a, b):
     return isinstance(a, str) and len(a) <= 256 and hmac.compare_digest(a.encode(), b.encode())
 
 
-def guarded_config(room, preview, observer, callback):
+def guarded_config(room, preview, observer, callback, *, tls=False):
     if len({preview, observer, callback}) != 3:
         raise ValueError("local secrets must be distinct")
     cfg = config(room, callback, preview, observer)
@@ -27,6 +27,10 @@ def guarded_config(room, preview, observer, callback):
     cfg.update(authMethod="http", authHTTPAddress="http://127.0.0.1:8896/auth/" + callback,
                authHTTPExclude=[], apiAddress="127.0.0.1:9997", rtmpAddress="127.0.0.1:1935",
                hlsAddress="127.0.0.1:8888", rtmpEncryption="no")
+    if tls:
+        # Local rehearsal only; cert/key are mounted read-only by separate Compose.
+        cfg.update(rtmpEncryption="strict", rtmpsAddress="127.0.0.1:1936",
+                   rtmpServerKey="/live-tls/server.key", rtmpServerCert="/live-tls/server.crt")
     return cfg
 
 
@@ -140,7 +144,7 @@ class GuardedObserver(Observer):
             self.previous = None
             return "waiting_for_media"
         source = value.get("source")
-        if not isinstance(source,dict) or source.get("type") != "rtmpConn":
+        if not isinstance(source,dict) or source.get("type") not in ("rtmpConn","rtmpsConn"):
             self.previous = None
             return "waiting_for_media"
         try:
@@ -151,7 +155,8 @@ class GuardedObserver(Observer):
         # Check even if codecs/byte growth are not yet sufficient for a heartbeat.
         if self.terminal or not self.guard.allowed(sid):
             self.previous = None
-            status,_ = self.request("http://127.0.0.1:9997/v3/rtmp/conns/kick/"+sid,self.local_headers,{})
+            protocol = "rtmps" if source["type"] == "rtmpsConn" else "rtmp"
+            status,_ = self.request("http://127.0.0.1:9997/v3/"+protocol+"/conns/kick/"+sid,self.local_headers,{})
             return "publisher_disconnected" if status in (200,404) else "disconnect_unconfirmed"
         current = sample(self.room,value,time.monotonic())
         active = progressing(self.previous,current)
@@ -178,7 +183,8 @@ def main():
     preview = secret("MOBSTER_LIVE_PREVIEW_PASSWORD")
     observer = secret("MOBSTER_LIVE_OBSERVER_PASSWORD")
     callback = secret("MOBSTER_LIVE_AUTH_CALLBACK_SECRET")
-    cfg = guarded_config(room,preview,observer,callback)
+    tls = os.environ.get("MOBSTER_LIVE_PUBLISHER_TLS_ENABLED") == "true"
+    cfg = guarded_config(room,preview,observer,callback,tls=tls)
     if len(sys.argv)==3 and sys.argv[1]=="config":
         fd = os.open(sys.argv[2],os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
         with os.fdopen(fd,"w",encoding="utf-8") as f:
