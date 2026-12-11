@@ -41,3 +41,6 @@ Native service mini player: real PlayerView, compact/expanded preview size anima
 
 ## Eighth checkpoint
 - Audio end-of-track identity is retained in memory so queue advance and repeat can observe completion. Music artwork, artist and saved seek position are preserved; reopening the mini audio player restores the current UI queue/history/shuffle/repeat while the service survives. Local audio/video mini-player reopen routes retain the local URI. Queue advancement while the audio activity is absent still needs a service-owned queue controller; process-death queue persistence and device verification remain pending.
+
+## Ninth checkpoint
+- Music queue, track resolution, repeat and next-track handling now belong to the playback service. The audio Activity observes service state and no longer owns a competing auto-advance loop. Pending resolutions are cancelled when playback switches or is dismissed. Existing whole-app background pause policy remains unchanged; in-app navigation can continue music. Queue is in-memory only; compilation and real-device checks pending.

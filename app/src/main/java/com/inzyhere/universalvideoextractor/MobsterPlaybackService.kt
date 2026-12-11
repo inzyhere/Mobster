@@ -21,6 +21,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.chaquo.python.Python
@@ -108,11 +111,87 @@ class MobsterPlaybackService : MediaSessionService() {
         val playbackKey: String,
         val track: PlayerQueueItem,
         val queue: List<PlayerQueueItem>,
-        val history: List<PlayerQueueItem>,
-        val shuffle: Boolean,
-        val repeatMode: Int
+        val history: List<PlayerQueueItem> = emptyList(),
+        val shuffle: Boolean = false,
+        val repeatMode: Int = 0,
+        val localUri: android.net.Uri? = null,
+        val loading: Boolean = true,
+        val error: String = ""
     )
-    private var audioUiSession: AudioUiSession? = null
+    private val audioUiSession = MutableStateFlow<AudioUiSession?>(null)
+    private var audioLoadJob: Job? = null
+    private var audioGeneration = 0L
+
+    private fun cancelAudioQueue() {
+        audioGeneration++
+        audioLoadJob?.cancel()
+        audioLoadJob = null
+        audioUiSession.value = null
+    }
+
+    private fun loadAudio(session: AudioUiSession, retry: Boolean = false) {
+        audioGeneration++
+        val generation = audioGeneration
+        audioLoadJob?.cancel()
+        player.pause()
+        restoreJob?.cancel()
+        restoreJob = null
+        audioUiSession.value = session.copy(loading = true, error = "")
+        audioLoadJob = restoreScope.launch {
+            try {
+                val track = session.track
+                if (session.localUri != null) {
+                    localBinder.playLocalMedia(session.localUri, track.title, session.playbackKey, true, managedAudio = true)
+                } else {
+                    val result = JSONObject(PlaybackStreamResolver.resolve(
+                        this@MobsterPlaybackService, track.url, "{}", forceRefresh = retry, audioOnly = true))
+                    coroutineContext.ensureActive()
+                    if (generation != audioGeneration) return@launch
+                    if (!result.optBoolean("ok")) {
+                        val message = if (result.optString("error_code") == "official_player_required")
+                            "This source requires its official video player. Separate audio is unavailable."
+                        else "Audio stream unavailable."
+                        audioUiSession.value = audioUiSession.value?.copy(loading = false, error = message)
+                        return@launch
+                    }
+                    result.put("title", track.title).put("artist", track.artist.ifBlank { track.uploader })
+                        .put("thumbnail", track.thumbnail)
+                    localBinder.playAudioResolved(result.toString(), session.playbackKey, managedAudio = true)
+                }
+                if (generation == audioGeneration)
+                    audioUiSession.value = audioUiSession.value?.copy(loading = false, error = "")
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                if (generation == audioGeneration)
+                    audioUiSession.value = audioUiSession.value?.copy(loading = false, error = "Could not start audio playback.")
+            }
+        }
+    }
+
+    private fun selectAudioTrack(session: AudioUiSession, index: Int) {
+        if (index !in session.queue.indices) return
+        val track = session.queue[index]
+        loadAudio(session.copy(playbackKey = track.url, track = track,
+            queue = session.queue.filterIndexed { i, _ -> i != index },
+            history = (session.history + session.track).takeLast(100), localUri = null))
+    }
+
+    private fun advanceAudio(completed: Boolean) {
+        val session = audioUiSession.value ?: return
+        if (session.loading || session.error.isNotBlank()) return
+        if (completed && (!activeAudioOnly || activePlaybackKey != session.playbackKey)) return
+        if (completed && (session.repeatMode == 1 ||
+                    (session.repeatMode == 2 && session.queue.isEmpty() && session.history.isEmpty()))) {
+            player.seekTo(0L)
+            player.play()
+        } else if (session.queue.isNotEmpty()) {
+            selectAudioTrack(session, if (session.shuffle) session.queue.indices.random() else 0)
+        } else if (completed && session.repeatMode == 2 && session.history.isNotEmpty()) {
+            val track = session.history.first()
+            loadAudio(session.copy(playbackKey = track.url, track = track,
+                queue = session.history.drop(1) + session.track, history = emptyList(), localUri = null))
+        }
+    }
 
     inner class LocalBinder : Binder() {
         val player: ExoPlayer
@@ -121,10 +200,35 @@ class MobsterPlaybackService : MediaSessionService() {
             get() = activePlaybackKey.orEmpty()
         val isAudioOnlyPlayback: Boolean
             get() = activeAudioOnly
-        internal fun audioSession(): AudioUiSession? =
-            audioUiSession?.takeIf { activeAudioOnly && it.playbackKey == activePlaybackKey }
-        internal fun rememberAudioSession(session: AudioUiSession) {
-            if (activeAudioOnly && session.playbackKey == activePlaybackKey) audioUiSession = session
+        internal val audioState: StateFlow<AudioUiSession?> get() = audioUiSession
+        internal fun startAudio(track: PlayerQueueItem, queue: List<PlayerQueueItem>, local: android.net.Uri?, attach: Boolean) {
+            if (attach && audioUiSession.value != null) return
+            val key = if (local != null) "local-media:" + local.toString().hashCode() else track.url
+            val session = AudioUiSession(key, track,
+                if (local != null) emptyList() else queue.filter { it.url != track.url }.distinctBy { it.url }.take(100),
+                localUri = local)
+            if (attach) {
+                if (activeAudioOnly && activePlaybackKey == key && player.currentMediaItem != null)
+                    audioUiSession.value = session.copy(loading = false)
+                else audioUiSession.value = session.copy(loading = false, error = "The active track changed.")
+            } else loadAudio(session)
+        }
+        internal fun nextAudio() = advanceAudio(false)
+        internal fun previousAudio() {
+            val session = audioUiSession.value ?: return
+            val previous = session.history.lastOrNull() ?: return
+            loadAudio(session.copy(playbackKey = previous.url, track = previous,
+                queue = listOf(session.track) + session.queue, history = session.history.dropLast(1), localUri = null))
+        }
+        internal fun selectAudio(index: Int) {
+            audioUiSession.value?.let { selectAudioTrack(it, index) }
+        }
+        internal fun retryAudio() { audioUiSession.value?.let { loadAudio(it, retry = true) } }
+        internal fun toggleAudioShuffle() {
+            audioUiSession.value?.let { audioUiSession.value = it.copy(shuffle = !it.shuffle) }
+        }
+        internal fun cycleAudioRepeat() {
+            audioUiSession.value?.let { audioUiSession.value = it.copy(repeatMode = (it.repeatMode + 1) % 3) }
         }
 
         // Only expose the validated catalogue identity, not signed URLs or headers.
@@ -149,7 +253,7 @@ class MobsterPlaybackService : MediaSessionService() {
         ) {
             val wasAudioOnly = activeAudioOnly
             activeAudioOnly = false
-            audioUiSession = null
+            cancelAudioQueue()
             restoreJob?.cancel()
             restoreJob = null
             val requestedMediaUri = mediaItem?.localConfiguration?.uri
@@ -223,7 +327,8 @@ class MobsterPlaybackService : MediaSessionService() {
             player.playWhenReady = true
         }
 
-        fun playAudioResolved(payload: String, playbackKey: String) {
+        fun playAudioResolved(payload: String, playbackKey: String, managedAudio: Boolean = false) {
+            if (!managedAudio) cancelAudioQueue()
             if (activeAudioOnly && activePlaybackKey == playbackKey &&
                 player.playerError == null &&
                 player.playbackState != Player.STATE_IDLE &&
@@ -238,7 +343,6 @@ class MobsterPlaybackService : MediaSessionService() {
             restoreJob = null
             persistPlaybackPosition()
             val resolved = JSONObject(payload)
-            audioUiSession = null
             // Use a separately resolved audio rendition instead of merging and
             // downloading a video track which the user never watches.
             val audioUrl = resolved.optString("audio_url")
@@ -312,8 +416,10 @@ class MobsterPlaybackService : MediaSessionService() {
             uri: android.net.Uri,
             title: String,
             playbackKey: String,
-            audioOnly: Boolean = false
+            audioOnly: Boolean = false,
+            managedAudio: Boolean = false
         ) {
+            if (!managedAudio) cancelAudioQueue()
             val wasAudioOnly = activeAudioOnly
             require(uri.scheme.equals("content", true) || uri.scheme.equals("file", true)) {
                 "Local media URI must use content:// or file://"
@@ -332,7 +438,6 @@ class MobsterPlaybackService : MediaSessionService() {
 
             persistPlaybackPosition()
             activeAudioOnly = audioOnly
-            audioUiSession = null
             preloadedHomeSources.values.forEach { preloadManager.remove(it.source) }
             preloadedHomeSources.clear()
             homePreloadPolicy.currentIndex = C.INDEX_UNSET
@@ -369,6 +474,7 @@ class MobsterPlaybackService : MediaSessionService() {
             player.playWhenReady = true
         }
         fun stopPlayback() {
+            cancelAudioQueue()
             // Capture the live playhead before stop()/clearMediaItems() reset it.
             // This checkpoint is required when Home is genuinely dismissed.
             persistPlaybackPosition()
@@ -381,7 +487,6 @@ class MobsterPlaybackService : MediaSessionService() {
             homePreloadPolicy.currentIndex = C.INDEX_UNSET
             preloadManager.invalidate()
             activePlaybackKey = null
-            audioUiSession = null
             preferences.edit().remove(KEY_ACTIVE_PLAYBACK_KEY)
                 .remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR).remove(KEY_PLAY_WHEN_READY).apply()
             stopSelf()
@@ -510,10 +615,15 @@ class MobsterPlaybackService : MediaSessionService() {
                 }
                 if (playbackState == Player.STATE_ENDED) {
                     activePlaybackKey?.let { preferences.edit().remove(positionKey(it)).apply() }
-                    // Retain the in-memory key until dismissal or next item.
-                    // The audio UI must observe ENDED and advance/repeat.
+                    // Schedule queue advancement outside the player callback.
                     preferences.edit().remove(KEY_ACTIVE_PLAYBACK_KEY)
                         .remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR).remove(KEY_PLAY_WHEN_READY).apply()
+                    val finishedKey = activePlaybackKey
+                    val generation = audioGeneration
+                    progressHandler.post {
+                        if (generation == audioGeneration && activePlaybackKey == finishedKey &&
+                            player.playbackState == Player.STATE_ENDED) advanceAudio(true)
+                    }
                 } else {
                     persistPlaybackPosition()
                 }
@@ -806,6 +916,10 @@ class MobsterPlaybackService : MediaSessionService() {
 
     private fun pauseForBackgroundInternal() {
         if (!::player.isInitialized) return
+        // Keep the existing app-background policy; cancel in-flight queue
+        // resolution so it cannot unexpectedly start after backgrounding.
+        if (audioUiSession.value?.loading == true) cancelAudioQueue()
+        audioGeneration++
         player.pause()
         persistPlaybackPosition()
         preferences.edit().putBoolean(KEY_PLAY_WHEN_READY, false).apply()
@@ -822,6 +936,8 @@ class MobsterPlaybackService : MediaSessionService() {
         }
         if (intent?.action == ACTION_PAUSE_FOR_BACKGROUND) {
             if (::player.isInitialized) {
+                if (audioUiSession.value?.loading == true) cancelAudioQueue()
+                audioGeneration++
                 player.pause()
                 persistPlaybackPosition()
                 preferences.edit().putBoolean(KEY_PLAY_WHEN_READY, false).apply()
@@ -919,6 +1035,7 @@ class MobsterPlaybackService : MediaSessionService() {
     override fun onDestroy() {
         persistPlaybackPosition()
         progressHandler.removeCallbacks(checkpoint)
+        cancelAudioQueue()
         restoreScope.cancel()
         isPlaying = false
         if (runningInstance === this) runningInstance = null

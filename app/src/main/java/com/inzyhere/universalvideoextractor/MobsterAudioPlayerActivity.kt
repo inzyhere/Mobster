@@ -17,9 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
-import org.json.JSONObject
 
 /** Independent audio UI, with the existing single foreground playback service. */
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -63,106 +61,43 @@ class MobsterAudioPlayerActivity : ComponentActivity() {
     private fun AudioScreen(service: MobsterPlaybackService.LocalBinder, initial: PlayerQueueItem,
                             initialQueue: List<PlayerQueueItem>, local: Uri?, attach: Boolean) {
         val player = service.player
-        val restored = remember(service, attach) { if (attach) service.audioSession() else null }
-        var track by remember { mutableStateOf(restored?.track ?: initial) }
-        var queue by remember { mutableStateOf(restored?.queue ?: if (local != null) emptyList() else initialQueue.filter { it.url != initial.url }.distinctBy { it.url }) }
-        var history by remember { mutableStateOf(restored?.history.orEmpty()) }
-        var shuffle by remember { mutableStateOf(restored?.shuffle ?: false) }
-        var repeatMode by remember { mutableIntStateOf(restored?.repeatMode ?: 0) }
-        val firstTrack = remember { track }
-        var attaching by remember { mutableStateOf(attach) }
-        fun expectedKey(): String = if (local != null) "local-media:" + local.toString().hashCode() else track.url
-        var attempt by remember { mutableIntStateOf(0) }
-        var ready by remember { mutableStateOf(false) }
-        var error by remember { mutableStateOf("") }
+        val session by service.audioState.collectAsState()
+        LaunchedEffect(service) { service.startAudio(initial, initialQueue, local, attach) }
         var position by remember { mutableLongStateOf(0L) }
         var duration by remember { mutableLongStateOf(0L) }
         var playing by remember { mutableStateOf(false) }
         var buffering by remember { mutableStateOf(true) }
-        fun next() {
-            if (queue.isEmpty()) return
-            val index = if (shuffle) queue.indices.random() else 0
-            history = (history + track).takeLast(20)
-            track = queue[index]
-            queue = queue.filterIndexed { i, _ -> i != index }
-        }
-        LaunchedEffect(service, track, attempt) {
-            ready = false
-            error = ""
+        var playbackError by remember { mutableStateOf("") }
+        LaunchedEffect(service, session?.playbackKey, session?.loading) {
+            playbackError = ""
             position = 0L
             duration = 0L
             playing = false
             buffering = true
-            try {
-                if (attaching && track == firstTrack && attempt == 0) {
-                    check(service.isAudioOnlyPlayback && service.currentPlaybackKey == expectedKey()) { "The active track changed." }
-                    attaching = false
-                } else if (local != null) {
-                    service.playLocalMedia(local, track.title, "local-media:" + local.toString().hashCode(), true)
-                } else {
-                    val result = JSONObject(PlaybackStreamResolver.resolve(this@MobsterAudioPlayerActivity, track.url,
-                        "{}", forceRefresh = attempt > 0, audioOnly = true))
-                    if (!result.optBoolean("ok")) {
-                        error = if (result.optString("error_code") == "official_player_required")
-                            "This source requires its official video player. Separate audio is not available."
-                        else result.optString("error", "Audio stream unavailable.").take(240)
-                        return@LaunchedEffect
-                    }
-                    result.put("title", track.title)
-                    result.put("artist", track.artist.ifBlank { track.uploader })
-                    result.put("thumbnail", track.thumbnail)
-                    service.playAudioResolved(result.toString(), track.url)
-                }
-                ready = true
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { error = "Could not start audio playback." }
-        }
-        LaunchedEffect(service, ready, track, queue, history, shuffle, repeatMode) {
-            if (ready) service.rememberAudioSession(MobsterPlaybackService.AudioUiSession(
-                expectedKey(), track, queue, history, shuffle, repeatMode
-            ))
-        }
-        LaunchedEffect(player, ready, track, repeatMode, shuffle, queue) {
-            if (!ready) return@LaunchedEffect
+            val current = session ?: return@LaunchedEffect
+            if (current.loading || current.error.isNotBlank()) return@LaunchedEffect
             while (true) {
-                val expected = expectedKey()
-                if (service.currentPlaybackKey != expected || !service.isAudioOnlyPlayback) {
-                    error = "Playback switched to another item."
-                    ready = false
-                    break
+                if (service.currentPlaybackKey == current.playbackKey && service.isAudioOnlyPlayback) {
+                    position = player.currentPosition.coerceAtLeast(0L)
+                    duration = player.duration.coerceAtLeast(0L)
+                    playing = player.playWhenReady && player.playbackState != Player.STATE_ENDED
+                    buffering = player.playbackState == Player.STATE_BUFFERING
+                    playbackError = if (player.playerError != null) "Audio could not continue." else ""
                 }
-                position = player.currentPosition.coerceAtLeast(0L)
-                duration = player.duration.coerceAtLeast(0L)
-                playing = player.isPlaying
-                buffering = player.playbackState == Player.STATE_BUFFERING
-                if (player.playerError != null) {
-                    error = "Audio could not continue. Retry the track."
-                    ready = false
-                    break
-                }
-                if (player.playbackState == Player.STATE_ENDED) {
-                    if (repeatMode == 1 || (repeatMode == 2 && queue.isEmpty() && history.isEmpty())) {
-                        player.seekTo(0)
-                        player.play()
-                    }
-                    else if (queue.isNotEmpty()) { next(); break }
-                    else if (repeatMode == 2 && history.isNotEmpty()) {
-                        queue = history.drop(1) + track
-                        track = history.first()
-                        history = emptyList()
-                        break
-                    }
-                }
-                delay(300)
+                delay(250)
             }
         }
+        val current = session
+        val track = current?.track ?: initial
+        val error = current?.error.orEmpty().ifBlank { playbackError }
         if (error.isNotBlank()) {
             Column(Modifier.fillMaxSize().systemBarsPadding().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 TextButton(onClick = { finish() }) { Text("Back") }
                 Text(track.title, style = MaterialTheme.typography.titleLarge)
                 Text(error, color = MaterialTheme.colorScheme.error)
-                if (local != null || track.url.startsWith("https://") || track.url.startsWith("http://"))
-                    Button(onClick = { attaching = false; attempt++ }) { Text("Retry") }
+                Button(onClick = { service.retryAudio() }) { Text("Retry") }
+                if (current?.queue?.isNotEmpty() == true)
+                    TextButton(onClick = { service.selectAudio(0) }) { Text("Next track") }
                 if (MobsterPlaybackRouter.route(track.url) is MobsterPlaybackRouter.Route.OfficialPlayer)
                     OutlinedButton(onClick = {
                         startActivity(Intent(this@MobsterAudioPlayerActivity, VideoPlayerActivity::class.java)
@@ -171,20 +106,22 @@ class MobsterAudioPlayerActivity : ComponentActivity() {
                         finish()
                     }) { Text("Watch video") }
             }
-        } else if (!ready) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
+        } else if (current == null || current.loading) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator()
+                TextButton(onClick = { finish() }) { Text("Back") }
+            }
         } else MusicNowPlayingScreen(
             modifier = Modifier.systemBarsPadding(), title = track.title,
             artist = track.artist.ifBlank { track.uploader.ifBlank { "Mobster Music" } }, artworkUrl = track.thumbnail,
             positionMs = position, durationMs = duration, isPlaying = playing, isBuffering = buffering,
-            canGoPrevious = history.isNotEmpty(), canGoNext = queue.isNotEmpty(),
-            onPlayPause = { if (player.isPlaying) player.pause() else { if (player.playbackState == Player.STATE_ENDED) player.seekTo(0); player.play() } },
-            onPrevious = { history.lastOrNull()?.let { previous -> queue = listOf(track) + queue; track = previous; history = history.dropLast(1) } },
-            onNext = { next() }, shuffleEnabled = shuffle, repeatMode = repeatMode,
-            onShuffleToggle = { shuffle = !shuffle }, onRepeatCycle = { repeatMode = (repeatMode + 1) % 3 },
-            queueItems = queue, onQueueItemClick = { i -> if (i in queue.indices) {
-                history = (history + track).takeLast(20); track = queue[i]; queue = queue.filterIndexed { index, _ -> index != i }
-            } }, onSeek = { player.seekTo(it) }
+            canGoPrevious = current.history.isNotEmpty(), canGoNext = current.queue.isNotEmpty(),
+            onPlayPause = { if (player.playWhenReady && player.playbackState != Player.STATE_ENDED) player.pause()
+                else { if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L); player.play() } },
+            onPrevious = { service.previousAudio() }, onNext = { service.nextAudio() },
+            shuffleEnabled = current.shuffle, repeatMode = current.repeatMode,
+            onShuffleToggle = { service.toggleAudioShuffle() }, onRepeatCycle = { service.cycleAudioRepeat() },
+            queueItems = current.queue, onQueueItemClick = { service.selectAudio(it) }, onSeek = { player.seekTo(it) }
         )
     }
 
