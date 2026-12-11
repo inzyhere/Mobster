@@ -29,6 +29,10 @@ class DatabaseRateLimitMiddleware:
     @staticmethod
     def _policy(path, method):
         if path.startswith("/live/") and method == "POST":
+            if path.startswith("/live/control/") and path.endswith("/authorize"):
+                return ("native-live-edge", 240, 60)
+            if "/grants/" in path:
+                return ("native-live-grants", 30, 60)
             return ("native-live-control", 120 if path.startswith("/live/control/") else 20, 60)
         if path == "/search" and method == "GET":
             return ("search", 30, 60)

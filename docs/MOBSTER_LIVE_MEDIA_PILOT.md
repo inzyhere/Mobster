@@ -24,3 +24,6 @@ Use a locally configured RTMP encoder (e.g. OBS) with the exact room path and pu
 ## Next
 
 Implement revocable room-scoped publisher grants, trusted ingest authorization at the media edge and viewer HLS access controls covering every manifest/segment, before any public deployment. Existing Render free HTTP API and Neon are not a live media data plane; hosting bandwidth and encoder resources must be budgeted separately.
+
+## Authorization follow-up
+The backend now has opt-in grant issue/revoke and trusted edge authorization routes (migration 037). This local pilot still uses its separate operator credentials; do not expose it publicly or treat the grant API as enforcement. A protected HLS edge must authorize every request and periodically revalidate active publisher connections before public use.

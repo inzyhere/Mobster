@@ -83,3 +83,6 @@ Added migration 036 and separately opt-in authenticated schedule/cancel/end cont
 
 ## Native Live media-plane checkpoint
 Opt-in single-room local MediaMTX 1.22.1 pilot with private RTMP/HLS/control ports, distinct credentials, observed publisher/codec/byte progression, trusted control-plane event reporting. No automatic launch, production migration, public stream grants or real media test. Next: room-scoped publisher authorization and revocable viewer manifest/segment access; actual live moderation and deployment are unresolved.
+
+## Native Live grants checkpoint
+Migration 037 and opt-in room/account/purpose-scoped publisher and signed-in viewer grants, hash-only storage, bounded expiry, rotation/revocation and trusted edge revalidation API. No media URL or public access enabled. Existing local MediaMTX pilot is unchanged; next: protected HLS edge enforcement and publisher connection lease integration. No migration/deployment/build; tests added not run.
