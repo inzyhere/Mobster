@@ -39,3 +39,7 @@ Native sessions do not fall back to legacy Firebase routes. Features still using
 Android refresh-token rotation persists the replacement session before honoring UI cancellation. If a rotated response cannot be validated or saved, the client clears the consumed local session and requires sign-in again. Username claims remain bound to the original signed-in account.
 
 The native Me tab loads the shared API profile, displays server-provided counts, refreshes after returning from account management, and does not compose the legacy Firebase profile/library/social views for a native owner. Account management uses GET and PATCH `/me/profile` for display name and bio, independently of credential-list loading. Native profile avatar uploads, library sync, notifications and community still require migration; the existing legacy UI is retained for legacy users.
+
+### Native library API
+
+Migration 022 adds account-scoped saved, liked, disliked and watch history entries. `GET /v1/me/library/{kind}` accepts `limit` (1–100) and an optional `cursor`; `POST` accepts explicit `put`, `remove` or (history only) `clear` actions. All requests require an authenticated account. The service stores metadata, never fetches submitted URLs, prevents simultaneous like/dislike, and keeps the newest 500 history entries. Other collections have a 5,000-entry limit, returning a conflict instead of silently removing existing entries. Android client integration and authorized legacy Firebase data transfer are separate rollout steps; no production migration is applied by this commit.

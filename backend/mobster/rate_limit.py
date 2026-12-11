@@ -33,6 +33,8 @@ class DatabaseRateLimitMiddleware:
             return ("auth", 20, 60)
         if path.startswith("/auth/passkeys/"):
             return ("passkey", 20, 60)
+        if path in {"/me/library/saved", "/me/library/liked", "/me/library/disliked", "/me/library/history"}:
+            return ("library-write", 120, 60)
         if path in {"/social/posts", "/uploads", "/feed/events"}:
             return ("write:" + path, 120 if path == "/feed/events" else 30, 60)
         if path.endswith("/rights-declarations") or path.endswith("/finalize"):

@@ -197,6 +197,8 @@ class FeedHttpApi:
         is_recovery_consume_route = path == "/auth/recovery-links/consume"
         is_owner_uploads_route = path == "/me/uploads"
         is_account_profile_route = path == "/me/account-profile"
+        library_match = re.fullmatch(r"/me/library/(saved|liked|disliked|history)", path)
+        is_library_route = library_match is not None
         is_username_claim_route = path == "/me/username"
         is_my_profile_route = path == "/me/profile"
         is_credentials_route = path == "/me/credentials"
@@ -217,12 +219,12 @@ class FeedHttpApi:
                                             "/auth/passkeys/migration/verify"}
         )
         is_account_security_route = is_credentials_route or is_passkey_revoke_route
-        if path not in {"/feed", "/feed/events", "/feed/feedback", "/social/posts", "/topics"} and not is_rights_route and not is_review_route and not is_review_queue_route and not is_content_review_route and not is_content_review_queue_route and not asset_rights_submit_route and not asset_rights_review_route and not asset_rights_queue_route and not asset_moderation_route and not asset_moderation_queue_route and not asset_status_route and not asset_download_route and not asset_publish_route and not is_upload_create_route and not is_upload_finalize_route and not is_auth_route and not is_account_security_route and not is_owner_uploads_route and not is_my_profile_route and not is_account_profile_route and not is_username_claim_route:
+        if path not in {"/feed", "/feed/events", "/feed/feedback", "/social/posts", "/topics"} and not is_rights_route and not is_review_route and not is_review_queue_route and not is_content_review_route and not is_content_review_queue_route and not asset_rights_submit_route and not asset_rights_review_route and not asset_rights_queue_route and not asset_moderation_route and not asset_moderation_queue_route and not asset_status_route and not asset_download_route and not asset_publish_route and not is_upload_create_route and not is_upload_finalize_route and not is_auth_route and not is_account_security_route and not is_owner_uploads_route and not is_my_profile_route and not is_account_profile_route and not is_username_claim_route and not is_library_route:
             return self._response(start_response, "404 Not Found",
                                   self._problem(request_id, 404, "not_found", "Not Found"))
         if (path in {"/feed", "/feed/feedback", "/topics", "/moderation/rights-declarations", "/moderation/social-posts", "/moderation/asset-rights-declarations", "/moderation/catalogue-assets"} and method != "GET") or ((asset_status_route or asset_download_route) and method != "GET") or (
             (path in {"/feed/events", "/social/posts", "/uploads"} or is_rights_route or is_upload_finalize_route or asset_rights_submit_route or asset_publish_route) and method != "POST"
-        ) or ((is_review_route or is_content_review_route or asset_rights_review_route or asset_moderation_route) and method != "PATCH") or (is_auth_route and method != "POST") or (is_credentials_route or is_owner_uploads_route or (is_my_profile_route and method == "GET")) and method != "GET" or (is_my_profile_route and method not in {"GET", "PATCH"}) or (is_account_profile_route and method != "POST") or (is_username_claim_route and method != "POST") or (is_passkey_revoke_route and method != "DELETE"):
+        ) or ((is_review_route or is_content_review_route or asset_rights_review_route or asset_moderation_route) and method != "PATCH") or (is_auth_route and method != "POST") or (is_credentials_route or is_owner_uploads_route or (is_my_profile_route and method == "GET")) and method != "GET" or (is_my_profile_route and method not in {"GET", "PATCH"}) or (is_account_profile_route and method != "POST") or (is_username_claim_route and method != "POST") or (is_passkey_revoke_route and method != "DELETE") or (is_library_route and method not in {"GET", "POST"}):
             return self._response(start_response, "405 Method Not Allowed",
                                   self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
 
@@ -232,6 +234,28 @@ class FeedHttpApi:
             account_id = None if migration else self._account_id(environ)
             connection = self.connection_factory()
             repository = self.repository_factory(connection, self.cursor_secret)
+
+            if is_library_route:
+                if account_id is None:
+                    raise PermissionError("sign-in is required")
+                from .library_service import list_entries, change_entry, LibraryLimitReached
+                kind = library_match.group(1)
+                if method == "GET":
+                    query = parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True)
+                    if set(query) - {"limit", "cursor"} or any(len(v) != 1 for v in query.values()):
+                        raise ValueError("invalid library query")
+                    result = list_entries(connection, account_id, kind,
+                                          limit=int(query.get("limit", ["50"])[0]),
+                                          cursor=query.get("cursor", [None])[0])
+                else:
+                    try:
+                        result = change_entry(connection, account_id, kind, self._read_json(environ))
+                    except LibraryLimitReached:
+                        self._rollback(connection)
+                        return self._response(start_response, "409 Conflict",
+                                              self._problem(request_id, 409, "library_full", "Library collection is full"))
+                connection.commit()
+                return self._response(start_response, "200 OK", result)
 
             if is_username_claim_route:
                 if account_id is None:

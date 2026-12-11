@@ -1,0 +1,166 @@
+"""Private library state for external and catalogue video links.
+
+All operations are scoped to the authenticated Mobster account. URLs are
+stored as metadata, not fetched. Explicit state changes are safe to repeat.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import uuid
+from datetime import datetime
+from urllib.parse import urlsplit
+
+KINDS = {"saved", "liked", "disliked", "history"}
+HISTORY_LIMIT = 500
+COLLECTION_LIMIT = 5000
+MAX_PAGE = 100
+
+
+class LibraryLimitReached(ValueError):
+    pass
+
+
+def _scope(account_id, kind):
+    if kind not in KINDS:
+        raise ValueError("invalid library collection")
+    return str(uuid.UUID(str(account_id)))
+
+
+def _url(value, *, optional=False):
+    if optional and value == "":
+        return ""
+    if not isinstance(value, str) or not 1 <= len(value) <= 2048:
+        raise ValueError("invalid video URL")
+    if any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in value):
+        raise ValueError("invalid video URL")
+    try:
+        parts = urlsplit(value)
+        if (parts.scheme not in {"https", "http"} or not parts.hostname
+                or parts.username is not None or parts.password is not None):
+            raise ValueError("invalid video URL")
+        _ = parts.port
+    except (TypeError, ValueError) as exc:
+        raise ValueError("invalid video URL") from exc
+    return value
+
+
+def _text(value, limit):
+    if not isinstance(value, str) or len(value) > limit or "\0" in value:
+        raise ValueError("invalid video metadata")
+    return value
+
+
+def _hash(url):
+    return hashlib.sha256(url.encode("utf-8")).digest()
+
+
+def _cursor(row):
+    raw = json.dumps([row[5].isoformat(), bytes(row[6]).hex()], separators=(",", ":"))
+    return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
+
+
+def _decode_cursor(value):
+    if not isinstance(value, str) or not 1 <= len(value) <= 256:
+        raise ValueError("invalid library cursor")
+    try:
+        stamp, digest = json.loads(base64.b64decode(value + "=" * (-len(value) % 4), altchars=b"-_", validate=True))
+        stamp = datetime.fromisoformat(stamp)
+        digest = bytes.fromhex(digest)
+        if stamp.tzinfo is None or len(digest) != 32:
+            raise ValueError("invalid library cursor")
+        return stamp, digest
+    except (ValueError, TypeError, UnicodeError, OverflowError) as exc:
+        raise ValueError("invalid library cursor") from exc
+
+
+def list_entries(connection, account_id, kind, *, limit=50, cursor=None):
+    account_id = _scope(account_id, kind)
+    if type(limit) is not int or not 1 <= limit <= MAX_PAGE:
+        raise ValueError("limit must be between 1 and 100")
+    params = [account_id, kind]
+    where = ""
+    if cursor is not None:
+        stamp, digest = _decode_cursor(cursor)
+        where = " AND (recorded_at, url_hash) < (%s, %s)"
+        params.extend((stamp, digest))
+    params.append(limit + 1)
+    with connection.cursor() as cur:
+        cur.execute(
+            """SELECT url, title, thumbnail, uploader, platform, recorded_at, url_hash
+               FROM mobster_library_entry WHERE account_id = %s AND kind = %s"""
+            + where + " ORDER BY recorded_at DESC, url_hash DESC LIMIT %s", params,
+        )
+        rows = cur.fetchall()
+    page = rows[:limit]
+    return {
+        "items": [{"url": r[0], "title": r[1], "thumbnail": r[2], "uploader": r[3],
+                   "platform": r[4], "watchedAt": int(r[5].timestamp() * 1000)}
+                  for r in page],
+        "nextCursor": _cursor(page[-1]) if len(rows) > limit else None,
+    }
+
+
+def change_entry(connection, account_id, kind, payload):
+    account_id = _scope(account_id, kind)
+    if not isinstance(payload, dict):
+        raise ValueError("library action is required")
+    action = payload.get("action")
+    if action == "clear":
+        if kind != "history" or set(payload) != {"action"}:
+            raise ValueError("only watch history can be cleared")
+    elif action == "remove":
+        if set(payload) != {"action", "url"}:
+            raise ValueError("a video URL is required")
+        url = _url(payload["url"])
+    elif action == "put":
+        if set(payload) - {"action", "url", "title", "thumbnail", "uploader", "platform"} or not {"url", "title"} <= set(payload):
+            raise ValueError("video URL and title are required")
+        url = _url(payload["url"])
+        title = _text(payload["title"], 300)
+        thumbnail = _url(payload.get("thumbnail", ""), optional=True)
+        uploader = _text(payload.get("uploader", ""), 200)
+        platform = _text(payload.get("platform", "Video"), 80)
+    else:
+        raise ValueError("invalid library action")
+    with connection.cursor() as cur:
+        # Serialize library changes for a single account, including opposing
+        # reactions and history cleanup. Other accounts are independent.
+        cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                    ("mobster:library:" + account_id,))
+        if action == "clear":
+            cur.execute("DELETE FROM mobster_library_entry WHERE account_id = %s AND kind = 'history'", (account_id,))
+            return {"cleared": True}
+        digest = _hash(url)
+        if action == "remove":
+            cur.execute("DELETE FROM mobster_library_entry WHERE account_id = %s AND kind = %s AND url_hash = %s",
+                        (account_id, kind, digest))
+            return {"selected": False}
+        if kind != "history":
+            cur.execute("""SELECT count(*), COALESCE(bool_or(url_hash = %s), false)
+                           FROM mobster_library_entry WHERE account_id = %s AND kind = %s""",
+                        (digest, account_id, kind))
+            count, exists = cur.fetchone()
+            if count >= COLLECTION_LIMIT and not exists:
+                raise LibraryLimitReached("library collection is full")
+        cur.execute("""INSERT INTO mobster_library_entry
+                       (account_id, kind, url_hash, url, title, thumbnail, uploader, platform)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                       ON CONFLICT (account_id, kind, url_hash) DO UPDATE SET
+                       url = EXCLUDED.url, title = EXCLUDED.title, thumbnail = EXCLUDED.thumbnail,
+                       uploader = EXCLUDED.uploader, platform = EXCLUDED.platform,
+                       recorded_at = CASE WHEN EXCLUDED.kind = 'history' THEN now()
+                                         ELSE mobster_library_entry.recorded_at END""",
+                    (account_id, kind, digest, url, title, thumbnail, uploader, platform))
+        if kind in {"liked", "disliked"}:
+            other = "disliked" if kind == "liked" else "liked"
+            cur.execute("DELETE FROM mobster_library_entry WHERE account_id = %s AND kind = %s AND url_hash = %s",
+                        (account_id, other, digest))
+        elif kind == "history":
+            cur.execute("""DELETE FROM mobster_library_entry WHERE account_id = %s AND kind = 'history'
+                           AND url_hash IN (SELECT url_hash FROM mobster_library_entry
+                               WHERE account_id = %s AND kind = 'history'
+                               ORDER BY recorded_at DESC, url_hash DESC OFFSET %s)""",
+                        (account_id, account_id, HISTORY_LIMIT))
+    return {"selected": True}
