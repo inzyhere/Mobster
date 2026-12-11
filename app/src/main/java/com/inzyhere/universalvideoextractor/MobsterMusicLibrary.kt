@@ -409,7 +409,8 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                         "Liked".takeIf { state.liked }, "Saved".takeIf { state.saved }, "Not interested".takeIf { state.hidden }) }.orEmpty()
                     if (markers.isNotEmpty()) Text(markers.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                 }
-                val state = feedback[track.url] ?: MobsterMusicFeedApi.Feedback()
+                val confirmed = feedback[track.url]
+                val state = confirmed ?: MobsterMusicFeedApi.Feedback()
                 var menu by remember(track.url) { mutableStateOf(false) }
                 Box {
                     TextButton(enabled = track.url !in pendingFeedback && !feedBusy, onClick = { menu = true }) { Text("⋯") }
@@ -423,13 +424,30 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                         if (collection.startsWith("playlist:")) DropdownMenuItem(text = { Text("Remove from playlist") }, onClick = {
                             menu = false; mutatePlaylist("remove", collection.removePrefix("playlist:"), track = track.url)
                         })
-                        DropdownMenuItem(text = { Text(if (state.liked) "Unlike" else "Like") }, onClick = {
+                        if (confirmed == null) DropdownMenuItem(text = { Text("Retry track actions") }, onClick = {
+                            menu = false
+                            val account = owner
+                            val selected = collection
+                            val key = track.url
+                            pendingFeedback = pendingFeedback + key
+                            scope.launch {
+                                try {
+                                    val updated = MobsterMusicFeedApi.feedback(account, listOf(key))
+                                    if (MobsterSession.accountId.value == account && collection == selected)
+                                        feedback = feedback + updated
+                                } catch (e: CancellationException) { throw e }
+                                catch (_: Exception) {
+                                    android.widget.Toast.makeText(context, "Track actions unavailable", android.widget.Toast.LENGTH_SHORT).show()
+                                } finally { pendingFeedback = pendingFeedback - key }
+                            }
+                        })
+                        DropdownMenuItem(enabled = confirmed != null, text = { Text(if (state.liked) "Unlike" else "Like") }, onClick = {
                             menu = false; updateFeedback(track, if (state.liked) "unlike" else "like")
                         })
-                        DropdownMenuItem(text = { Text(if (state.saved) "Remove from saved" else "Save track") }, onClick = {
+                        DropdownMenuItem(enabled = confirmed != null, text = { Text(if (state.saved) "Remove from saved" else "Save track") }, onClick = {
                             menu = false; updateFeedback(track, if (state.saved) "unsave" else "save")
                         })
-                        DropdownMenuItem(text = { Text(if (state.hidden) "Undo not interested" else "Not interested") }, onClick = {
+                        DropdownMenuItem(enabled = confirmed != null, text = { Text(if (state.hidden) "Undo not interested" else "Not interested") }, onClick = {
                             menu = false; updateFeedback(track, if (state.hidden) "undo_not_interested" else "not_interested")
                         })
                     }

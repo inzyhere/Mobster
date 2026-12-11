@@ -93,7 +93,8 @@ internal object MobsterMusicFeedApi {
         val path = endpoint + if (cursor == null) "" else "&cursor=" + Uri.encode(cursor)
         val result = try { request(owner, "GET", path, token = existing) }
         catch (e: AccountError) {
-            if (e.status != 401 || cursor != null || existing == null || MobsterSession.accountId.value != owner) throw e
+            if (e.status != 401 || e.code != "invalid_feed_session" || cursor != null ||
+                existing == null || MobsterSession.accountId.value != owner) throw e
             request(owner, "GET", path)
         }
         val token = result.getString("feedSessionToken")
@@ -109,8 +110,13 @@ internal object MobsterMusicFeedApi {
                 channelId = row.optString("creatorId"),
                 thumbnail = row.optString("thumbnailUrl").takeIf { it.startsWith("https://") }.orEmpty())
         }
-        Page(tracks, result.optString("nextCursor").takeUnless { it.isBlank() || it == "null" },
-            feedback(owner, tracks.map { it.url }))
+        val states = try { feedback(owner, tracks.map { it.url }) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { emptyMap() }
+        // A transient feedback failure must not hide playable catalogue entries.
+        // Missing entries are unknown, not confirmed false.
+        check(MobsterSession.accountId.value == owner) { "Account changed" }
+        Page(tracks, result.optString("nextCursor").takeUnless { it.isBlank() || it == "null" }, states)
     }
     suspend fun feedback(owner: String?, keys: List<String>): Map<String, Feedback> {
         val ids = keys.mapNotNull(::contentId).distinct().take(100)

@@ -4,6 +4,7 @@ from __future__ import annotations
 import hmac
 import logging
 import time
+from urllib.parse import parse_qs
 
 
 class DatabaseRateLimitMiddleware:
@@ -27,6 +28,12 @@ class DatabaseRateLimitMiddleware:
     def _policy(path, method):
         if path == "/search" and method == "GET":
             return ("search", 30, 60)
+        if path == "/music/discover/openverse" and method == "GET":
+            return ("music-open", 6, 60)
+        if method == "GET" and (path.startswith("/music/") or path.startswith("/feed/music/")):
+            return ("music-read", 90, 60)
+        if path == "/music/playlists" and method == "POST":
+            return ("music-write", 30, 60)
         if method == "PATCH" and path.startswith("/moderation/"):
             return ("moderation-review", 30, 60)
         if method != "POST":
@@ -122,6 +129,11 @@ class DatabaseRateLimitMiddleware:
         path = environ.get("PATH_INFO", "")
         method = environ.get("REQUEST_METHOD", "GET").upper()
         policy = self._policy(path, method)
+        music_feed = path == "/feed" and method == "GET" and "music" in parse_qs(
+            environ.get("QUERY_STRING", "")).get("surface", [])
+        if music_feed:
+            policy = ("music-read", 90, 60)
+        protected_music = music_feed or path.startswith(("/music/", "/feed/music/"))
         if policy is not None:
             scope, limit, window_seconds = policy
             identity = self._client_address(environ)
@@ -133,6 +145,13 @@ class DatabaseRateLimitMiddleware:
                     # sufficient protection against distributed traffic.
                     allowed, retry_after = self._consume(
                         self._bucket_key("search-global", "all"), 120, 60)
+                if allowed and path == "/music/discover/openverse":
+                    # Bound aggregate requests across workers; cache hits also count.
+                    allowed, retry_after = self._consume(
+                        self._bucket_key("music-open-global-minute", "all"), 3, 60)
+                    if allowed:
+                        allowed, retry_after = self._consume(
+                            self._bucket_key("music-open-global-day", "all"), 60, 86400)
                 if not allowed:
                     body = (
                         '{"type":"about:blank","title":"Too Many Requests",'
@@ -152,8 +171,9 @@ class DatabaseRateLimitMiddleware:
                         "API rate limiting unavailable; apply migration 013 and verify database connectivity"
                     )
                     self._warned_unavailable = True
-                if path.startswith("/auth/") or path == "/search":
+                if path.startswith("/auth/") or path == "/search" or protected_music:
                     body = (b'{"code":"search_unavailable","status":503}' if path == "/search"
+                            else b'{"code":"music_unavailable","status":503}' if protected_music
                             else b'{"code":"identity_unavailable","status":503}')
                     start_response("503 Service Unavailable", [("Content-Type", "application/problem+json"),
                                    ("Cache-Control", "no-store"), ("Content-Length", str(len(body)))])
