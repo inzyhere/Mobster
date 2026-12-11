@@ -7,6 +7,10 @@ plugins {
 
 
 val mobsterSearchApiBaseUrl = providers.gradleProperty("MOBSTER_SEARCH_API_BASE_URL").orElse("").get().replace("\"", "")
+val mobsterAccountApi = providers.gradleProperty("MOBSTER_ACCOUNT_API_URL").orElse("").get().trimEnd('/')
+require(mobsterAccountApi.isEmpty() || mobsterAccountApi.matches(Regex("https://[A-Za-z0-9.-]+(:[0-9]+)?"))) {
+    "MOBSTER_ACCOUNT_API_URL must be an HTTPS origin"
+}
 android {
     namespace = "com.inzyhere.universalvideoextractor"
     compileSdk = 37
@@ -19,6 +23,8 @@ android {
         versionName = "0.6.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "MOBSTER_SEARCH_API_BASE_URL", "\"$mobsterSearchApiBaseUrl\"")
+
+        buildConfigField("String", "MOBSTER_ACCOUNT_API_URL", "\"$mobsterAccountApi\"")
 
         ndk {
             abiFilters += listOf("arm64-v8a")

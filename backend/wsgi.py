@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 
 import psycopg
 
@@ -139,6 +140,17 @@ class PrefixAndHealthMiddleware:
     def __call__(self, environ, start_response):
         start_response = wrap_start_response(start_response)
         path = environ.get("PATH_INFO", "")
+        if path == "/.well-known/assetlinks.json":
+            fingerprints = [item.strip().upper() for item in os.environ.get("MOBSTER_ANDROID_CERT_SHA256", "").split(",")]
+            if not fingerprints or not all(re.fullmatch(r"(?:[0-9A-F]{2}:){31}[0-9A-F]{2}", item) for item in fingerprints):
+                start_response("404 Not Found", [("Content-Length", "0")])
+                return [b""]
+            body = json.dumps([{"relation": ["delegate_permission/common.get_login_creds"],
+                                "target": {"namespace": "android_app",
+                                           "package_name": "com.inzyhere.universalvideoextractor",
+                                           "sha256_cert_fingerprints": fingerprints}}]).encode()
+            start_response("200 OK", [("Content-Type", "application/json"), ("Content-Length", str(len(body)))])
+            return [body]
         if path == "/health":
             body = b'{"status":"ok"}'
             start_response("200 OK", [

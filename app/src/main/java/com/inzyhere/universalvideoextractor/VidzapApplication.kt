@@ -13,6 +13,7 @@ import java.util.concurrent.TimeUnit
 class VidzapApplication : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
+        MobsterSession.initialize(this)
         MobsterCloudInteractions.start(this)
         // The recommendation worker uses account-scoped interaction signals and
         // local model caches to suggest downloads; it never downloads media automatically.

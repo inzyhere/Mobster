@@ -84,6 +84,7 @@ fun MeScreen(
     onExitCommunity: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val nativeAccount by MobsterSession.accountId.collectAsState()
     val saved by MobsterCloudInteractions.savedFlow.collectAsState()
     val liked by MobsterCloudInteractions.likedFlow.collectAsState()
     val history by MobsterCloudInteractions.historyFlow.collectAsState()
@@ -514,13 +515,13 @@ fun MeScreen(
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text("Your Mobster account", style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold)
-                                Text("Sign in to save videos, sync history and create your profile.",
+                                Text(if (nativeAccount != null) "Signed in" else "Sign in to your account.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Button(onClick = {
                                 context.startActivity(Intent(context, MobsterAuthenticationActivity::class.java))
-                            }) { Text("Sign in") }
+                            }) { Text(if (nativeAccount != null) "Manage" else "Sign in") }
                         }
                     }
                 } else {
@@ -734,6 +735,14 @@ private fun MeQuickAction(
 @Composable
 private fun MobsterAccountSection(displayName: String) {
     val context = LocalContext.current
+    val nativeAccount by MobsterSession.accountId.collectAsState()
+    if (nativeAccount != null) {
+        OutlinedButton(onClick = { context.startActivity(Intent(context, MobsterAuthenticationActivity::class.java)) }) {
+            Text("Manage sign-in methods")
+        }
+        return
+    }
+
     val auth = remember { FirebaseAuth.getInstance() }
     val scope = rememberCoroutineScope()
     var user by remember { mutableStateOf(auth.currentUser) }

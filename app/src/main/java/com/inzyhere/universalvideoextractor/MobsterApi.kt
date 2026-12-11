@@ -232,6 +232,10 @@ object MobsterApi {
         expectedUid: String? = null,
         baseUrl: String = BASE_URL
     ): JSONObject = withContext(Dispatchers.IO) {
+        if (baseUrl == BACKEND_BASE_URL && MobsterSession.accountId.value != null) {
+            return@withContext MobsterSession.authenticated(method, path.removePrefix("/v1"), body,
+                expectedUid ?: MobsterSession.accountId.value)
+        }
         val user = FirebaseAuth.getInstance().currentUser
             ?: throw IllegalStateException("Sign in to your Mobster account first.")
         if (expectedUid != null && user.uid != expectedUid) {

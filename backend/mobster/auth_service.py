@@ -177,20 +177,22 @@ class PasswordAuthService:
             raise InvalidCredentials("invalid username or password")
         with connection.cursor() as cursor:
             cursor.execute(
-                """SELECT a.account_id, p.password_hash
-                   FROM fluxhub_account a
-                   LEFT JOIN mobster_password_credential p ON p.account_id = a.account_id
-                   WHERE a.username = %s AND a.account_status = 'active' FOR UPDATE OF a""",
+                """SELECT account_id FROM fluxhub_account
+                   WHERE username = %s AND account_status = 'active' FOR UPDATE""",
                 (username,),
             )
             row = cursor.fetchone()
-            stored_hash = row[1] if row and row[1] else self._dummy_hash
+            credential = None
+            if row:
+                cursor.execute("SELECT password_hash FROM mobster_password_credential WHERE account_id = %s", (row[0],))
+                credential = cursor.fetchone()
+            stored_hash = credential[0] if credential else self._dummy_hash
             verified = False
             try:
                 verified = self.password_hasher.verify(stored_hash, password)
             except (VerifyMismatchError, VerificationError, InvalidHashError, HashingError):
                 verified = False
-            if not row or not row[1] or not verified:
+            if not credential or not verified:
                 self._audit(cursor, row[0] if row else None, None,
                             "password_login_failed", "failure")
                 raise InvalidCredentials("invalid username or password")
