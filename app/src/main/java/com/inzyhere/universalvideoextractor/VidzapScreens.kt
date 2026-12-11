@@ -33,7 +33,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import coil.compose.AsyncImage
 
-private data class SavedMediaItem(
+internal data class SavedMediaItem(
     val uri: Uri,
     val name: String,
     val thumbnail: Bitmap?,
@@ -128,55 +128,7 @@ fun DownloadsScreen() {
     }
     val items by produceState(initialValue = emptyList<SavedMediaItem>(), refresh) {
         value = withContext(Dispatchers.IO) {
-            val found = mutableListOf<SavedMediaItem>()
-            val projection = arrayOf(
-                android.provider.MediaStore.MediaColumns._ID,
-                android.provider.MediaStore.MediaColumns.DISPLAY_NAME,
-                android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
-                android.provider.MediaStore.MediaColumns.MIME_TYPE
-            )
-            try {
-                context.contentResolver.query(
-                    android.provider.MediaStore.Files.getContentUri("external"),
-                    projection, null, null,
-                    android.provider.MediaStore.MediaColumns.DATE_ADDED + " DESC"
-                )?.use { cursor ->
-                    val idCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.MediaColumns._ID)
-                    val nameCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.MediaColumns.DISPLAY_NAME)
-                    val pathCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.MediaColumns.RELATIVE_PATH)
-                    val mimeCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.MediaColumns.MIME_TYPE)
-                    while (cursor.moveToNext()) {
-                        val path = cursor.getString(pathCol) ?: ""
-                        if (path.contains("Mobster", ignoreCase = true) || path.contains("Vidzap", ignoreCase = true)) {
-                            val uri = Uri.withAppendedPath(
-                                android.provider.MediaStore.Files.getContentUri("external"),
-                                cursor.getLong(idCol).toString()
-                            )
-                            val mime = cursor.getString(mimeCol)
-                            val thumbnail = if (android.os.Build.VERSION.SDK_INT >= 29 && mime?.startsWith("video/", true) == true) {
-                                runCatching { context.contentResolver.loadThumbnail(uri, Size(480, 270), null) }.getOrNull()
-                            } else null
-                            found.add(SavedMediaItem(uri, cursor.getString(nameCol), thumbnail, mime))
-                        }
-                    }
-                }
-            } catch (_: Exception) { }
-            val customTree = context.getSharedPreferences("vidzap_settings", 0)
-                .getString("download_tree_uri", null)
-            if (!customTree.isNullOrBlank()) {
-                try {
-                    DocumentFile.fromTreeUri(context, Uri.parse(customTree))?.listFiles()
-                        ?.filter { it.isFile }
-                        ?.forEach { file ->
-                            val mime = file.type
-                            val thumbnail = if (mime?.startsWith("video/", true) == true) {
-                                runCatching { context.contentResolver.loadThumbnail(file.uri, Size(480, 270), null) }.getOrNull()
-                            } else null
-                            found.add(SavedMediaItem(file.uri, file.name ?: "Downloaded file", thumbnail, mime))
-                        }
-                } catch (_: Exception) { }
-            }
-            found
+            loadMobsterSavedMedia(context)
         }
     }
     val activeCount = visibleJobs.count {
@@ -468,7 +420,9 @@ fun DownloadsScreen() {
                                 Surface(
                                     onClick = {
                                         val isVideo = item.mimeType?.startsWith("video/", true) == true
-                                        val intent = if (isVideo) {
+                                        val intent = if (isMobsterAudio(item)) {
+                                            mobsterLocalAudioIntent(context, item)
+                                        } else if (isVideo) {
                                             Intent(context, LocalVideoPlayerActivity::class.java).apply {
                                                 putExtra(LocalVideoPlayerActivity.EXTRA_MEDIA_URI, item.uri.toString())
                                                 putExtra(LocalVideoPlayerActivity.EXTRA_MEDIA_TITLE, item.name)
@@ -517,7 +471,9 @@ fun DownloadsScreen() {
                                             onClick = {
                                                 menuExpanded = false
                                                 val isVideo = item.mimeType?.startsWith("video/", true) == true
-                                                val intent = if (isVideo) {
+                                                val intent = if (isMobsterAudio(item)) {
+                                                    mobsterLocalAudioIntent(context, item)
+                                                } else if (isVideo) {
                                                     Intent(context, LocalVideoPlayerActivity::class.java).apply {
                                                         putExtra(LocalVideoPlayerActivity.EXTRA_MEDIA_URI, item.uri.toString())
                                                         putExtra(LocalVideoPlayerActivity.EXTRA_MEDIA_TITLE, item.name)
@@ -986,3 +942,55 @@ private fun formatTorrentBytes(bytes: Long): String {
 
 private fun formatTorrentRate(bytesPerSecond: Int): String =
     formatTorrentBytes(bytesPerSecond.toLong()) + "/s"
+
+internal fun loadMobsterSavedMedia(context: Context, audioOnly: Boolean = false): List<SavedMediaItem> {
+    val found = mutableListOf<SavedMediaItem>()
+    val projection = arrayOf(
+        android.provider.MediaStore.MediaColumns._ID,
+        android.provider.MediaStore.MediaColumns.DISPLAY_NAME,
+        android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
+        android.provider.MediaStore.MediaColumns.MIME_TYPE
+    )
+    try {
+        context.contentResolver.query(
+            android.provider.MediaStore.Files.getContentUri("external"),
+            projection, null, null,
+            android.provider.MediaStore.MediaColumns.DATE_ADDED + " DESC"
+        )?.use { cursor ->
+            val idCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.MediaColumns._ID)
+            val nameCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.MediaColumns.DISPLAY_NAME)
+            val pathCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.MediaColumns.RELATIVE_PATH)
+            val mimeCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.MediaColumns.MIME_TYPE)
+            while (cursor.moveToNext()) {
+                val path = cursor.getString(pathCol) ?: ""
+                if (path.contains("Mobster", ignoreCase = true) || path.contains("Vidzap", ignoreCase = true)) {
+                    val uri = Uri.withAppendedPath(
+                        android.provider.MediaStore.Files.getContentUri("external"),
+                        cursor.getLong(idCol).toString()
+                    )
+                    val mime = cursor.getString(mimeCol)
+                    val thumbnail = if (!audioOnly && android.os.Build.VERSION.SDK_INT >= 29 && mime?.startsWith("video/", true) == true) {
+                        runCatching { context.contentResolver.loadThumbnail(uri, Size(480, 270), null) }.getOrNull()
+                    } else null
+                    found.add(SavedMediaItem(uri, cursor.getString(nameCol), thumbnail, mime))
+                }
+            }
+        }
+    } catch (_: Exception) { }
+    val customTree = context.getSharedPreferences("vidzap_settings", 0)
+        .getString("download_tree_uri", null)
+    if (!customTree.isNullOrBlank()) {
+        try {
+            DocumentFile.fromTreeUri(context, Uri.parse(customTree))?.listFiles()
+                ?.filter { it.isFile }
+                ?.forEach { file ->
+                    val mime = file.type
+                    val thumbnail = if (!audioOnly && mime?.startsWith("video/", true) == true) {
+                        runCatching { context.contentResolver.loadThumbnail(file.uri, Size(480, 270), null) }.getOrNull()
+                    } else null
+                    found.add(SavedMediaItem(file.uri, file.name ?: "Downloaded file", thumbnail, mime))
+                }
+        } catch (_: Exception) { }
+    }
+    return found.distinctBy { it.uri }
+}

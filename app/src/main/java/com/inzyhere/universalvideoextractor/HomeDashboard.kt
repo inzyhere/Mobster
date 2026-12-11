@@ -10,7 +10,8 @@ fun HomeDashboard(
     onOpenNotifications: () -> Unit = {},
     onOpenMovies: () -> Unit = {},
     homeReselectKey: Int = 0,
-    onOfficialVideo: ((String?, String, String) -> Unit)? = null
+    onOfficialVideo: ((String?, String, String) -> Unit)? = null,
+    onOpenMusic: (() -> Unit)? = null
 ) {
     VideoDiscoverySection(
         modifier = Modifier.fillMaxSize(),
@@ -19,5 +20,6 @@ fun HomeDashboard(
         onOpenNotifications = onOpenNotifications,
         onOpenMovies = onOpenMovies,
         onOfficialVideo = onOfficialVideo,
+        onOpenMusic = onOpenMusic,
     )
 }

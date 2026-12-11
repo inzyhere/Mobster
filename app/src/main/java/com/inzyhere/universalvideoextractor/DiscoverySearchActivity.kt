@@ -504,8 +504,12 @@ private fun DiscoverySearchScreen(
             })
             return
         }
-        context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
-            putExtra(VideoPlayerActivity.EXTRA_PLAYER_SURFACE, if (selectedTab == "Music") "music" else surfaceFor(selectedTab))
+        context.startActivity(Intent(context, if (selectedTab == "Music") MobsterAudioPlayerActivity::class.java else VideoPlayerActivity::class.java).apply {
+            putExtra(VideoPlayerActivity.EXTRA_PLAYER_SURFACE, surfaceFor(selectedTab))
+            if (selectedTab == "Music") {
+                putExtra(MobsterAudioPlayerActivity.EXTRA_ARTIST, item.artist)
+                putExtra(MobsterAudioPlayerActivity.EXTRA_ALBUM, item.album)
+            }
             putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, item.url)
             putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, item.title)
             putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, item.thumbnail)

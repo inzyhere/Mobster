@@ -229,7 +229,8 @@ fun VideoDiscoverySection(
     onSearch: () -> Unit = {},
     onOpenNotifications: () -> Unit = {},
     onOpenMovies: () -> Unit = {},
-    onOfficialVideo: ((String?, String, String) -> Unit)? = null
+    onOfficialVideo: ((String?, String, String) -> Unit)? = null,
+    onOpenMusic: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -1148,6 +1149,8 @@ fun VideoDiscoverySection(
                             MobsterUnderlineTab(category, selected) {
                                 if (category == "Movies & Series") {
                                     onOpenMovies()
+                                } else if (category == "Music" && onOpenMusic != null) {
+                                    onOpenMusic()
                                 } else {
                                     val term = if (category == "Home") "" else "$category videos"
                                     query = term

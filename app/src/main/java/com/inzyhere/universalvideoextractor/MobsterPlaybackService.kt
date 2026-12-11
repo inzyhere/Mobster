@@ -168,12 +168,19 @@ class MobsterPlaybackService : MediaSessionService() {
         }
     }
 
+    private fun localAudioUri(track: PlayerQueueItem): android.net.Uri? =
+        android.net.Uri.parse(track.url).takeIf { it.scheme == "content" || it.scheme == "file" }
+
+    private fun audioKey(track: PlayerQueueItem): String = localAudioUri(track)?.let {
+        "local-media:" + it.toString().hashCode()
+    } ?: track.url
+
     private fun selectAudioTrack(session: AudioUiSession, index: Int) {
         if (index !in session.queue.indices) return
         val track = session.queue[index]
-        loadAudio(session.copy(playbackKey = track.url, track = track,
+        loadAudio(session.copy(playbackKey = audioKey(track), track = track,
             queue = session.queue.filterIndexed { i, _ -> i != index },
-            history = (session.history + session.track).takeLast(100), localUri = null))
+            history = (session.history + session.track).takeLast(100), localUri = localAudioUri(track)))
     }
 
     private fun advanceAudio(completed: Boolean) {
@@ -188,8 +195,8 @@ class MobsterPlaybackService : MediaSessionService() {
             selectAudioTrack(session, if (session.shuffle) session.queue.indices.random() else 0)
         } else if (completed && session.repeatMode == 2 && session.history.isNotEmpty()) {
             val track = session.history.first()
-            loadAudio(session.copy(playbackKey = track.url, track = track,
-                queue = session.history.drop(1) + session.track, history = emptyList(), localUri = null))
+            loadAudio(session.copy(playbackKey = audioKey(track), track = track,
+                queue = session.history.drop(1) + session.track, history = emptyList(), localUri = localAudioUri(track)))
         }
     }
 
@@ -205,7 +212,7 @@ class MobsterPlaybackService : MediaSessionService() {
             if (attach && audioUiSession.value != null) return
             val key = if (local != null) "local-media:" + local.toString().hashCode() else track.url
             val session = AudioUiSession(key, track,
-                if (local != null) emptyList() else queue.filter { it.url != track.url }.distinctBy { it.url }.take(100),
+                queue.filter { it.url != track.url && (local == null || localAudioUri(it) != null) }.distinctBy { it.url }.take(100),
                 localUri = local)
             if (attach) {
                 if (activeAudioOnly && activePlaybackKey == key && player.currentMediaItem != null)
@@ -217,8 +224,8 @@ class MobsterPlaybackService : MediaSessionService() {
         internal fun previousAudio() {
             val session = audioUiSession.value ?: return
             val previous = session.history.lastOrNull() ?: return
-            loadAudio(session.copy(playbackKey = previous.url, track = previous,
-                queue = listOf(session.track) + session.queue, history = session.history.dropLast(1), localUri = null))
+            loadAudio(session.copy(playbackKey = audioKey(previous), track = previous,
+                queue = listOf(session.track) + session.queue, history = session.history.dropLast(1), localUri = localAudioUri(previous)))
         }
         internal fun selectAudio(index: Int) {
             audioUiSession.value?.let { selectAudioTrack(it, index) }

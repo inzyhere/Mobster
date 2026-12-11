@@ -235,7 +235,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         requestedTab = intent.getIntExtra(EXTRA_OPEN_TAB, -1)
-            .takeIf { it in setOf(0, 2, 5, 6, 7) } ?: -1
+            .takeIf { it in setOf(0, 2, 3, 5, 6, 7, 12) } ?: -1
         if (requestedTab >= 0) navigationSequence++
         incomingNotificationId = intent.getStringExtra("mobster_notification_id")
             ?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{16,80}")) }
@@ -254,7 +254,7 @@ class MainActivity : ComponentActivity() {
         importSharedMedia(payload)
         incomingAnalyzeUrl = null
         requestedTab = intent.getIntExtra(EXTRA_OPEN_TAB, -1)
-            .takeIf { it in setOf(0, 2, 5, 6, 7) } ?: -1
+            .takeIf { it in setOf(0, 2, 3, 5, 6, 7, 12) } ?: -1
         if (requestedTab >= 0) navigationSequence++
         incomingNotificationId = intent.getStringExtra("mobster_notification_id")
             ?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{16,80}")) }
@@ -380,7 +380,7 @@ private fun ExtractorScreen(
     val downloadScope = rememberCoroutineScope()
     var activeTab by remember {
         mutableIntStateOf(
-            requestedTab.takeIf { it in setOf(0, 2, 5, 6, 7) }
+            requestedTab.takeIf { it in setOf(0, 2, 3, 5, 6, 7, 12) }
                 ?: if (initialNotificationId != null) 5 else 0
         )
     }
@@ -420,7 +420,7 @@ private fun ExtractorScreen(
         if (!initialNotificationId.isNullOrBlank()) activeTab = 5
     }
     LaunchedEffect(requestedTab, navigationSequence) {
-        if (requestedTab in setOf(0, 2, 5, 6, 7)) activeTab = requestedTab
+        if (requestedTab in setOf(0, 2, 3, 5, 6, 7, 12)) activeTab = requestedTab
     }
     BackHandler(enabled = true) {
         if (officialVideo != null) {
@@ -596,6 +596,7 @@ private fun ExtractorScreen(
                     onSearch = { context.startActivity(android.content.Intent(context, DiscoverySearchActivity::class.java).putExtra(DiscoverySearchActivity.EXTRA_QUERY, "")) },
                     onOpenNotifications = { notificationsReturnTab = 0; activeTab = 7 },
                     onOpenMovies = { activeTab = 11 },
+                    onOpenMusic = { activeTab = 12 },
                     homeReselectKey = homeReselectKey,
                     onOfficialVideo = onOfficialVideo
                 )
@@ -610,6 +611,9 @@ private fun ExtractorScreen(
                     onOpenNotifications = { notificationsReturnTab = 6; activeTab = 7 },
                     onOfficialVideo = onOfficialVideo
                 )
+            }
+            12 -> Box(Modifier.fillMaxSize().padding(padding)) {
+                MobsterMusicLibrary(onDownloads = { downloadsReturnTab = 12; activeTab = 3 })
             }
             3 -> Box(Modifier.fillMaxSize().padding(padding)) { DownloadsScreen() }
             4 -> Box(Modifier.fillMaxSize().padding(padding)) {
