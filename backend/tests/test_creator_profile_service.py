@@ -23,6 +23,8 @@ class FakeCursor:
         self.calls += 1
 
     def fetchone(self):
+        if "FROM mobster_profile_avatar" in self.query:
+            return None
         return self.profile_row
 
     def fetchall(self):
@@ -47,6 +49,7 @@ class CreatorProfileServiceTests(unittest.TestCase):
         post = (post_id, "My first video", "video", "video/mp4", 12000,
                 now, 99, False)
         result = get_account_profile(FakeConnection(row, [post]), account_id)
+        self.assertIsNone(result["avatarAssetId"])
         self.assertEqual(result["username"], "creator_1")
         self.assertEqual(result["displayName"], "Creator One")
         self.assertEqual(result["followerCount"], 12)

@@ -164,6 +164,9 @@ class PostgresUploadCoordinator:
                     )
                 transfer = None
                 if prior[5] in {"created", "uploading"}:
+                    configured_provider = getattr(self.storage, "PROVIDER", None)
+                    if configured_provider is not None and configured_provider != prior[2]:
+                        raise UploadStorageUnavailable("original upload storage provider unavailable")
                     try:
                         bounded = getattr(self.storage, "get_bounded_upload_instructions", None)
                         if callable(bounded):
@@ -279,6 +282,9 @@ class PostgresUploadCoordinator:
                 return {"uploadId": upload_id, "state": "expired", "replayed": False}
             if prior_key and prior_key != idempotency_key:
                 raise UploadIdempotencyConflict("upload finalization key does not match prior attempt")
+            configured_provider = getattr(self.storage, "PROVIDER", None)
+            if configured_provider is not None and configured_provider != row_provider:
+                raise UploadStorageUnavailable("original upload storage provider unavailable")
 
             try:
                 verified = self.storage.inspect_completed_upload(

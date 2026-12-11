@@ -127,6 +127,24 @@ class MediaDeliveryTests(unittest.TestCase):
         self.assertIn("account_status = 'active'", self.connection.value.sql)
         self.assertIn("sp.attachment_content_id = c.content_id", self.connection.value.sql)
 
+    def test_catalogue_delivery_filters_blocked_asset_owner(self):
+        self.adapter.resolve_published_asset(self.connection, ASSET, purpose="media",
+            expires_in_seconds=300, feed_item=self.catalogue_item, account_id=CREATOR)
+        self.assertIn("b.blocked_account_id = c.creator_account_id", self.connection.value.sql)
+        self.assertEqual(self.connection.value.params[-3:], (CREATOR,CREATOR,CREATOR))
+
+    def test_other_assets_immutable_key_is_denied(self):
+        wrong = ("private/fluxhub/immutable/" + POST + "/" + HASH, *self.row[1:])
+        result = self.adapter.resolve_published_asset(FakeConnection(wrong), ASSET,
+            purpose="media",expires_in_seconds=300,feed_item=self.catalogue_item)
+        self.assertIsNone(result)
+        self.assertEqual(self.storage.urls, [])
+
+    def test_insecure_storage_url_is_denied(self):
+        self.storage.create_media_url = lambda *args, **kwargs: ("http://storage.example/private",300)
+        self.assertIsNone(self.adapter.resolve_published_asset(self.connection,ASSET,
+            purpose="media",expires_in_seconds=300,feed_item=self.catalogue_item))
+
     def test_unknown_source_type_is_denied(self):
         item = dict(self.catalogue_item, sourceType="unknown")
         url = self.adapter.resolve_published_asset(

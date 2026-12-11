@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from urllib.parse import urlsplit
 
 
 class NeonMediaDeliveryAdapter:
@@ -53,6 +54,7 @@ class NeonMediaDeliveryAdapter:
                    JOIN content_item c ON c.content_id = u.content_id
                    WHERE c.content_id = %s
                      AND c.source_type = 'catalogue_asset'
+                     AND u.creator_account_id = c.creator_account_id
                      AND u.state = 'verified'
                      AND c.publication_state = 'published'
                      AND c.rights_state = 'cleared'
@@ -83,6 +85,9 @@ class NeonMediaDeliveryAdapter:
                              AND p.source_type = 'social_post'
                              AND p.publication_state = 'published'
                              AND p.moderation_state = 'approved'
+                             AND p.rights_state = 'cleared'
+                             AND sp.creator_account_id = c.creator_account_id
+                             AND p.creator_account_id = sp.creator_account_id
                              AND p.safety_state = 'clean'
                              AND p.availability_state = 'available'
                              AND p.deleted_at IS NULL
@@ -105,17 +110,22 @@ class NeonMediaDeliveryAdapter:
                                 ))
                              )
                        ))
-                     )""",
+                     )
+                     AND (%s::uuid IS NULL OR NOT EXISTS (
+                         SELECT 1 FROM account_block b
+                         WHERE (b.blocker_account_id = %s::uuid AND b.blocked_account_id = c.creator_account_id)
+                            OR (b.blocked_account_id = %s::uuid AND b.blocker_account_id = c.creator_account_id)
+                     ))""",
                 (asset_id, source_type, asset_id, source_type,
                  feed_item.get("contentId"), account_id, account_id,
-                 account_id, account_id, account_id),
+                 account_id, account_id, account_id, account_id, account_id, account_id),
             )
             row = cur.fetchone()
         if not row:
             return None
         object_key, stored_version, verified_hash, mime_type, asset_media_type = row
         version_parts = stored_version.split(":", 3) if isinstance(stored_version, str) else []
-        if (not isinstance(object_key, str) or not object_key.startswith("private/fluxhub/immutable/")
+        if (not isinstance(object_key, str) or object_key != "private/fluxhub/immutable/" + asset_id + "/" + str(verified_hash)
                 or len(version_parts) != 4 or version_parts[0] != "sha256"
                 or not version_parts[2] or not version_parts[3]
                 or not isinstance(verified_hash, str)
@@ -136,4 +146,12 @@ class NeonMediaDeliveryAdapter:
         except Exception:
             # Delivery is deliberately fail-closed; the feed item remains text-only.
             return None
-        return url if isinstance(url, str) else None
+        if not isinstance(url, str) or len(url) > 4096:
+            return None
+        try:
+            parsed = urlsplit(url)
+            if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None or parsed.password is not None or parsed.fragment:
+                return None
+        except ValueError:
+            return None
+        return url

@@ -3,7 +3,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 
 from backend.mobster.upload_service import (
-    PostgresUploadCoordinator, UploadIdempotencyConflict, UploadTooLarge,
+    PostgresUploadCoordinator, UploadIdempotencyConflict, UploadTooLarge, UploadStorageUnavailable,
 )
 
 
@@ -186,6 +186,14 @@ class UploadCoordinatorTests(unittest.TestCase):
                       if "INSERT INTO fluxhub_upload_outbox" in query]
         self.assertEqual(len(outbox_sql), 2)
         self.assertTrue(all("now() + interval '3605 seconds'" in query for query in outbox_sql))
+
+    def test_finalize_does_not_use_wrong_configured_provider(self):
+        self.connection.finalize_session = self._finalize_row()
+        self.storage.PROVIDER = "different-provider"
+        with self.assertRaises(UploadStorageUnavailable):
+            self.service.finalize(ACCOUNT,UPLOAD,idempotency_key="finalize-upload-key-001",
+                sha256=self.storage.completed["sha256"])
+        self.assertFalse(self.connection.content_inserted)
 
     def test_finalize_rejects_size_mismatch(self):
         self.connection.finalize_session = self._finalize_row()
