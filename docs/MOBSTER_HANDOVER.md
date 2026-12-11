@@ -56,3 +56,6 @@ Added bounded account-scoped in-activity metadata restoration for Home, Live, Sh
 Optional independent standby ExoPlayer for eligible next progressive MP4 Shorts on capable unmetered devices, with muted preparation, ready-only promotion, primary Media3 fallback and bounded release. Official embeds, merged/live streams remain single-path. No device/runtime verification; next: next-audio warmup and benchmark instrumentation, then stabilize/build on user device.
 
 Standby MP4 eligibility and anti-churn guard corrected in follow-up; runtime verification remains pending.
+
+## Music next-track warm-up checkpoint
+Native catalogue queue has one near-end audio warm-up per generation, in-memory Media3 source, matching account/track/time-bound grant handoff and normal resolution fallback. External/local/shuffle/repeat-one excluded. Tests and real-device performance verification pending; next: benchmark instrumentation and stabilization.

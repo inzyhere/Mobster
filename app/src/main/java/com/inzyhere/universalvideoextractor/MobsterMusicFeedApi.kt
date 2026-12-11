@@ -146,6 +146,7 @@ internal object MobsterMusicFeedApi {
         val uri = Uri.parse(url)
         require(uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null)
         return JSONObject().put("ok", true).put("audio_url", url)
+            .put("expiresInSeconds", response.optInt("expiresInSeconds", 0))
     }
     suspend fun event(key: String, kind: String, watchedMs: Long = 0L, owner: String? = MobsterSession.accountId.value) {
         val id = contentId(key) ?: return
