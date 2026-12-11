@@ -25,6 +25,7 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit) {
     var draft by remember(owner) { mutableStateOf("") }
     var submission by remember(owner) { mutableStateOf<Pair<String, String>?>(null) }
     var posting by remember(owner) { mutableStateOf(false) }
+    var followingBusy by remember(owner) { mutableStateOf<String?>(null) }
     var message by remember(owner) { mutableStateOf("") }
 
     suspend fun load(mine: Boolean, next: String? = null): Pair<List<JSONObject>, String?> {
@@ -48,6 +49,29 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit) {
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { error = "Could not load posts." }
         finally { loading = false }
+    }
+
+    fun setFollowing(target: String, following: Boolean) {
+        if (followingBusy != null || loading || owner == target ||
+            MobsterSession.accountId.value != owner) return
+        followingBusy = target
+        message = ""
+        scope.launch {
+            try {
+                val response = MobsterSession.authenticated("POST", "/me/follow",
+                    JSONObject().put("targetId", target).put("following", following), expectedId = owner)
+                if (MobsterSession.accountId.value == owner && response.getString("targetId") == target) {
+                    val selected = response.getBoolean("following")
+                    posts = posts.map { post ->
+                        if (post.optString("authorId") == target)
+                            JSONObject(post.toString()).put("following", selected)
+                        else post
+                    }
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { message = "Could not update follow status. Refresh and retry." }
+            finally { followingBusy = null }
+        }
     }
 
     fun publish() {
@@ -85,11 +109,11 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit) {
         Button(onClick = { publish() }, enabled = !posting && draft.isNotBlank()) { Text("Submit for review") }
         if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = !own, onClick = { own = false }, label = { Text("Community") }, enabled = !loading)
-            FilterChip(selected = own, onClick = { own = true }, label = { Text("My posts") }, enabled = !loading)
-            TextButton(onClick = { revision++ }, enabled = !loading) { Text("Refresh") }
+            FilterChip(selected = !own, onClick = { own = false }, label = { Text("Community") }, enabled = !loading && followingBusy == null)
+            FilterChip(selected = own, onClick = { own = true }, label = { Text("My posts") }, enabled = !loading && followingBusy == null)
+            TextButton(onClick = { revision++ }, enabled = !loading && followingBusy == null) { Text("Refresh") }
         }
-        if (loading || posting) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (loading || posting || followingBusy != null) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
         if (!loading && error.isBlank() && posts.isEmpty()) Text("No posts yet.")
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -97,7 +121,17 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit) {
                 MobsterGlassSurface(modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(post.optString("displayName"), style = MaterialTheme.typography.titleSmall)
-                        Text("@" + post.optString("username"), style = MaterialTheme.typography.bodySmall)
+                        post.optString("username").takeIf { it.isNotBlank() }?.let {
+                            Text("@" + it, style = MaterialTheme.typography.bodySmall)
+                        }
+                        val author = post.optString("authorId")
+                        if (!own && author.isNotBlank() && author != owner) {
+                            val following = post.getBoolean("following")
+                            OutlinedButton(enabled = !loading && followingBusy == null,
+                                onClick = { setFollowing(author, !following) }) {
+                                Text(if (following) "Following" else "Follow")
+                            }
+                        }
                         Text(post.optString("body"))
                         if (own) Text("Review: " + post.optString("moderationState") +
                             " · " + post.optString("publicationState"), style = MaterialTheme.typography.labelSmall)

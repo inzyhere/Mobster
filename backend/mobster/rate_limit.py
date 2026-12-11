@@ -33,6 +33,8 @@ class DatabaseRateLimitMiddleware:
             return ("auth", 20, 60)
         if path.startswith("/auth/passkeys/"):
             return ("passkey", 20, 60)
+        if path == "/me/follow":
+            return ("relationship-write", 30, 60)
         if path == "/me/notifications":
             return ("notification-write", 60, 60)
         if path == "/me/engagement":
