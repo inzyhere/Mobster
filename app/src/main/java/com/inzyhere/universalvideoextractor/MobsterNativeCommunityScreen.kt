@@ -26,6 +26,7 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit) {
     var submission by remember(owner) { mutableStateOf<Pair<String, String>?>(null) }
     var posting by remember(owner) { mutableStateOf(false) }
     var followingBusy by remember(owner) { mutableStateOf<String?>(null) }
+    var likeBusy by remember(owner) { mutableStateOf<String?>(null) }
     var message by remember(owner) { mutableStateOf("") }
 
     suspend fun load(mine: Boolean, next: String? = null): Pair<List<JSONObject>, String?> {
@@ -74,6 +75,29 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit) {
         }
     }
 
+    fun setLike(postId: String, liked: Boolean) {
+        if (likeBusy != null || followingBusy != null || loading || posting ||
+            MobsterSession.accountId.value != owner) return
+        likeBusy = postId
+        message = ""
+        scope.launch {
+            try {
+                val response = MobsterSession.authenticated("POST", "/community/likes",
+                    JSONObject().put("postId", postId).put("liked", liked), expectedId = owner)
+                if (MobsterSession.accountId.value == owner && response.getString("postId") == postId) {
+                    posts = posts.map { post ->
+                        if (post.getString("postId") == postId)
+                            JSONObject(post.toString()).put("liked", response.getBoolean("liked"))
+                                .put("likeCount", response.getLong("likeCount"))
+                        else post
+                    }
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { message = "Could not update like. Refresh and retry." }
+            finally { likeBusy = null }
+        }
+    }
+
     fun publish() {
         if (posting || draft.isBlank() || MobsterSession.accountId.value != owner) return
         val body = draft.trim()
@@ -109,11 +133,11 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit) {
         Button(onClick = { publish() }, enabled = !posting && draft.isNotBlank()) { Text("Submit for review") }
         if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = !own, onClick = { own = false }, label = { Text("Community") }, enabled = !loading && followingBusy == null)
-            FilterChip(selected = own, onClick = { own = true }, label = { Text("My posts") }, enabled = !loading && followingBusy == null)
-            TextButton(onClick = { revision++ }, enabled = !loading && followingBusy == null) { Text("Refresh") }
+            FilterChip(selected = !own, onClick = { own = false }, label = { Text("Community") }, enabled = !loading && followingBusy == null && likeBusy == null)
+            FilterChip(selected = own, onClick = { own = true }, label = { Text("My posts") }, enabled = !loading && followingBusy == null && likeBusy == null)
+            TextButton(onClick = { revision++ }, enabled = !loading && followingBusy == null && likeBusy == null) { Text("Refresh") }
         }
-        if (loading || posting || followingBusy != null) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (loading || posting || followingBusy != null || likeBusy != null) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
         if (!loading && error.isBlank() && posts.isEmpty()) Text("No posts yet.")
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -127,19 +151,28 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit) {
                         val author = post.optString("authorId")
                         if (!own && author.isNotBlank() && author != owner) {
                             val following = post.getBoolean("following")
-                            OutlinedButton(enabled = !loading && followingBusy == null,
+                            OutlinedButton(enabled = !loading && followingBusy == null && likeBusy == null,
                                 onClick = { setFollowing(author, !following) }) {
                                 Text(if (following) "Following" else "Follow")
                             }
                         }
                         Text(post.optString("body"))
+                        if (post.optString("moderationState") == "approved" &&
+                            post.optString("publicationState") == "published" &&
+                            post.optString("visibility") == "public") {
+                            val liked = post.optBoolean("liked")
+                            TextButton(enabled = !loading && likeBusy == null && followingBusy == null && !posting,
+                                onClick = { setLike(post.getString("postId"), !liked) }) {
+                                Text((if (liked) "Liked" else "Like") + " · " + post.optLong("likeCount"))
+                            }
+                        }
                         if (own) Text("Review: " + post.optString("moderationState") +
                             " · " + post.optString("publicationState"), style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
             if (cursor != null) item {
-                TextButton(enabled = !loading, onClick = {
+                TextButton(enabled = !loading && likeBusy == null && followingBusy == null, onClick = {
                     val next = cursor ?: return@TextButton
                     val mine = own
                     val version = revision

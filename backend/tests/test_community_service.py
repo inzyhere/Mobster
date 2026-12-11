@@ -19,16 +19,16 @@ class CommunityServiceTests(unittest.TestCase):
         self.assertIn("sp.visibility = 'public'", sql)
         self.assertIn("ci.safety_state = 'clean'", sql)
         self.assertIn("account_block", sql)
-        self.assertEqual(args, [OWNER, OWNER, OWNER, 21])
+        self.assertEqual(args, [OWNER, OWNER, OWNER, OWNER, 21])
 
     def test_own_pending_posts_are_owner_scoped(self):
         self.cur.fetchall.return_value = [(POST, OWNER, "member", "Member", "Hello",
-            datetime.now(timezone.utc), "public", "pending", "published", False)]
+            datetime.now(timezone.utc), "public", "pending", "published", False, False, 0)]
         result = list_text_posts(self.connection, OWNER, own=True)
         self.assertEqual(result["items"][0]["moderationState"], "pending")
         sql, args = self.cur.execute.call_args.args
         self.assertIn("sp.creator_account_id = %s", sql)
-        self.assertEqual(args, [OWNER, OWNER, 21])
+        self.assertEqual(args, [OWNER, OWNER, OWNER, 21])
 
     def test_invalid_cursor_rejected(self):
         with self.assertRaises(ValueError):
@@ -37,7 +37,7 @@ class CommunityServiceTests(unittest.TestCase):
 
     def test_pagination(self):
         row = (POST, OWNER, "member", "Member", "Hello", datetime.now(timezone.utc),
-               "public", "approved", "published", True)
+               "public", "approved", "published", True, True, 2)
         self.cur.fetchall.return_value = [row, row]
         page = list_text_posts(self.connection, OWNER, limit=1)
         self.assertEqual(len(page["items"]), 1)

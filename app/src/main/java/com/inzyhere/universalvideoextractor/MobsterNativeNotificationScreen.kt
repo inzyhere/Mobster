@@ -72,9 +72,12 @@ internal fun MobsterNativeNotificationScreen(owner: String, onBack: () -> Unit) 
                 val read = entry.optBoolean("read")
                 MobsterGlassSurface(modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(if (entry.optString("kind") == "new_follower")
-                            entry.optString("actorName", "Mobster member") + " followed you."
-                            else "New account activity.",
+                        val actorName = entry.optString("actorName", "Mobster member")
+                        Text(when (entry.optString("kind")) {
+                            "new_follower" -> actorName + " followed you."
+                            "post_like" -> actorName + " liked your post."
+                            else -> "New account activity."
+                        },
                             style = if (read) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleSmall)
                         Text(entry.optString("createdAt").take(10), style = MaterialTheme.typography.labelSmall)
                         Row {

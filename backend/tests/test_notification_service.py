@@ -37,7 +37,7 @@ class NotificationTests(unittest.TestCase):
     def test_trusted_producer_deduplicates(self):
         emit_new_follower(self.conn, OWNER, ACTOR)
         sql, params = self.cur.execute.call_args.args
-        self.assertIn("ON CONFLICT (recipient_id, actor_id, kind) DO NOTHING", sql)
+        self.assertIn("ON CONFLICT DO NOTHING", sql)
         self.assertEqual(params[1:], (OWNER, ACTOR))
 
     def test_no_self_notification(self):
@@ -46,7 +46,7 @@ class NotificationTests(unittest.TestCase):
         self.conn.cursor.assert_not_called()
 
     def test_cursor_and_read_state(self):
-        row = (NOTICE, ACTOR, "", "m_temp", "new_follower", datetime.now(timezone.utc), None)
+        row = (NOTICE, ACTOR, "", "m_temp", "new_follower", datetime.now(timezone.utc), None, None)
         self.cur.fetchall.return_value = [row, row]
         result = inbox(self.conn, OWNER, limit=1)
         self.assertFalse(result["items"][0]["read"])

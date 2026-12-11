@@ -21,8 +21,20 @@ def emit_new_follower(connection, recipient, actor):
         cur.execute("""INSERT INTO mobster_notification
             (notification_id, recipient_id, actor_id, kind)
             VALUES (%s, %s, %s, 'new_follower')
-            ON CONFLICT (recipient_id, actor_id, kind) DO NOTHING""",
+            ON CONFLICT DO NOTHING""",
             (str(uuid.uuid4()), recipient, actor))
+
+
+def emit_post_like(connection, recipient, actor, post):
+    recipient, actor, post = _id(recipient), _id(actor), _id(post)
+    if recipient == actor:
+        return
+    with connection.cursor() as cur:
+        cur.execute("""INSERT INTO mobster_notification
+            (notification_id, recipient_id, actor_id, kind, post_id)
+            VALUES (%s, %s, %s, 'post_like', %s)
+            ON CONFLICT DO NOTHING""",
+            (str(uuid.uuid4()), recipient, actor, post))
 
 
 def inbox(connection, account_id, *, limit=20, cursor=None):
@@ -44,10 +56,21 @@ def inbox(connection, account_id, *, limit=20, cursor=None):
     params.append(limit + 1)
     with connection.cursor() as cur:
         cur.execute("""SELECT n.notification_id, n.actor_id, a.display_name,
-                       a.username, n.kind, n.created_at, n.read_at
+                       a.username, n.kind, n.created_at, n.read_at, n.post_id
                   FROM mobster_notification n JOIN fluxhub_account a ON a.account_id = n.actor_id
                   WHERE n.recipient_id = %s AND n.dismissed_at IS NULL
                     AND a.account_status = 'active'
+                    AND (n.kind = 'new_follower' OR EXISTS (
+                        SELECT 1 FROM social_post sp
+                        JOIN content_item ci ON ci.content_id = sp.post_id
+                        JOIN feed_item_feedback f ON f.content_id = sp.post_id
+                        WHERE sp.post_id = n.post_id AND sp.creator_account_id = n.recipient_id
+                          AND sp.visibility = 'public' AND sp.publication_state = 'published'
+                          AND ci.visibility = 'public' AND ci.publication_state = 'published'
+                          AND ci.moderation_state = 'approved' AND ci.deleted_at IS NULL
+                          AND ci.rights_state IN ('pending','cleared')
+                          AND ci.safety_state = 'clean' AND ci.availability_state = 'available'
+                          AND f.account_id = n.actor_id AND f.feedback_type = 'like' AND f.is_active))
                     AND NOT EXISTS (SELECT 1 FROM account_block b
                        WHERE (b.blocker_account_id = n.recipient_id AND b.blocked_account_id = n.actor_id)
                           OR (b.blocked_account_id = n.recipient_id AND b.blocker_account_id = n.actor_id))"""
@@ -56,7 +79,7 @@ def inbox(connection, account_id, *, limit=20, cursor=None):
     items = [{"id": str(r[0]), "actorId": str(r[1]),
               "actorName": r[2] or ("Mobster member" if r[3].startswith("m_") else r[3]),
               "kind": r[4], "createdAt": r[5].isoformat(),
-              "read": r[6] is not None} for r in rows[:limit]]
+              "read": r[6] is not None, "postId": str(r[7]) if r[7] else None} for r in rows[:limit]]
     return {"items": items, "nextCursor":
         rows[limit-1][5].isoformat() + "|" + str(rows[limit-1][0])
         if len(rows) > limit else None}

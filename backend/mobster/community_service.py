@@ -43,19 +43,24 @@ def list_text_posts(connection, account_id, *, own=False, limit=20, cursor=None)
                    ci.moderation_state, ci.publication_state,
                    EXISTS (SELECT 1 FROM account_follow f
                            WHERE f.follower_account_id = %s
-                             AND f.followed_account_id = sp.creator_account_id)
+                             AND f.followed_account_id = sp.creator_account_id),
+                   EXISTS (SELECT 1 FROM feed_item_feedback f
+                           WHERE f.account_id = %s AND f.content_id = sp.post_id
+                             AND f.feedback_type = 'like' AND f.is_active),
+                   (SELECT count(*) FROM feed_item_feedback f
+                    WHERE f.content_id = sp.post_id AND f.feedback_type = 'like' AND f.is_active)
                    FROM social_post sp
                    JOIN content_item ci ON ci.content_id = sp.post_id
                    JOIN fluxhub_account a ON a.account_id = sp.creator_account_id
                    WHERE sp.post_type = 'text' AND sp.publication_state = 'published'
                      AND ci.deleted_at IS NULL AND a.account_status = 'active' AND """
-                    + where + " ORDER BY sp.created_at DESC, sp.post_id DESC LIMIT %s", [account_id] + params)
+                    + where + " ORDER BY sp.created_at DESC, sp.post_id DESC LIMIT %s", [account_id, account_id] + params)
         rows = cur.fetchall()
     items = [{"postId": str(r[0]), "authorId": str(r[1]), "username": "" if r[2].startswith("m_") else r[2],
               "displayName": r[3] or ("Mobster member" if r[2].startswith("m_") else r[2]), "body": r[4],
               "createdAt": r[5].isoformat(), "visibility": r[6],
               "moderationState": r[7], "publicationState": r[8],
-              "following": bool(r[9])} for r in rows[:limit]]
+              "following": bool(r[9]), "liked": bool(r[10]), "likeCount": int(r[11])} for r in rows[:limit]]
     return {"items": items, "nextCursor":
             rows[limit-1][5].isoformat() + "|" + str(rows[limit-1][0])
             if len(rows) > limit else None}
