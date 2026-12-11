@@ -71,3 +71,5 @@ Added migration 035 and opt-in /v1/feed?surface=live metadata-only room discover
 
 ## Android native Live rooms phase 2
 Separate Live toolbar room browser, typed metadata-only records, account-bound in-memory continuation, automatic pagination and room ID deduplication, bounded 20-page browsing generation, stale-status indication and explicit refresh. Existing external feed continues independently. No native live delivery, ingest or room writer; migration 035/rollout still pending.
+
+Native Live phase 3 adds authenticated owner schedule/cancel/end and trusted ingest event control, migration 036, freshness and replay protection. No streaming data plane or deployed control service. See MOBSTER_NATIVE_LIVE_API.md.

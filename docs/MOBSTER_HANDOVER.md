@@ -77,3 +77,6 @@ Migration 035 and opt-in native Live metadata feed added. Explicit scheduled/bro
 
 ## Android native Live rooms checkpoint
 Live toolbar Rooms entry now consumes the opt-in native Live catalogue with typed metadata-only parsing, account/session/cursor isolation, automatic tail paging, room deduplication, stale-status labels and bounded list. No native playback or grants; existing Live discovery remains separate. Migration 035 unapplied and API disabled. Next: trusted room lifecycle/status ingest and authenticated live delivery design; no build/device verification.
+
+## Native Live lifecycle checkpoint
+Added migration 036 and separately opt-in authenticated schedule/cancel/end control plus trusted server-only monotonic start/heartbeat/end reports. Owner cannot declare a live broadcast; replay cannot refresh heartbeat; terminal states cannot revive. Source-only, no real ingest service or streaming grant, no production migration/deployment. Next: implement actual verified ingest/delivery integration and creator UI only when supported. Tests added, not run.

@@ -17,6 +17,7 @@ from .auth_service import (
 from .passkey_service import InvalidPasskey, PasskeyConflict
 from .recovery_service import RecoveryDeliveryUnavailable
 from .provider_gateway import PROVIDER_PATHS, discover_provider, UnsupportedProviderSurface, ProviderUnavailable
+from .native_live_control import LiveRoomControl, LiveConflict, LiveNotFound, enabled as live_control_enabled, authorized_ingest
 from .feed_repository import (
     IdempotencyConflict,
     InvalidFeedCursor,
@@ -160,6 +161,13 @@ class FeedHttpApi:
         request_id = str(uuid.uuid4())
         method = environ.get("REQUEST_METHOD", "GET").upper()
         path = environ.get("PATH_INFO", "")
+        live_schedule_route = path == "/live/rooms"
+        live_owner_match = re.fullmatch(r"/live/rooms/([0-9a-f-]{36})/(cancel|end)", path)
+        live_ingest_match = re.fullmatch(r"/live/control/rooms/([0-9a-f-]{36})/events", path)
+        live_control_route = bool(live_schedule_route or live_owner_match or live_ingest_match)
+        if live_control_route and method != "POST":
+            return self._response(start_response, "405 Method Not Allowed",
+                self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
         rights_match = re.fullmatch(r"/social/posts/([0-9a-fA-F-]{36})/rights-declarations", path)
         is_rights_route = rights_match is not None
         review_match = re.fullmatch(
@@ -257,7 +265,7 @@ class FeedHttpApi:
             return self._response(start_response, "405 Method Not Allowed", self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
         if (music_playback_match or music_library_match or music_playlist_tracks_match or music_creator_route or music_open_route or video_provider_route) and method != "GET":
             return self._response(start_response, "405 Method Not Allowed", self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
-        if path not in {"/feed", "/feed/events", "/feed/feedback", "/social/posts", "/topics"} and not is_rights_route and not is_review_route and not is_review_queue_route and not is_content_review_route and not is_content_review_queue_route and not asset_rights_submit_route and not asset_rights_review_route and not asset_rights_queue_route and not asset_moderation_route and not asset_moderation_queue_route and not asset_status_route and not asset_download_route and not asset_publish_route and not is_upload_create_route and not is_upload_finalize_route and not is_auth_route and not is_account_security_route and not is_owner_uploads_route and not is_my_profile_route and not is_account_profile_route and not is_username_claim_route and not is_library_route and not is_engagement_sync_route and not is_community_route and not is_notification_route and not is_follow_route and not is_post_like_route and not is_comment_route and not is_comment_review_route and not is_community_media_route and not is_relationship_read and not is_block_route and not is_account_search and not is_asset_grant and not is_avatar_route and not is_report_route and not is_report_review_route and not is_withdraw_route and not is_review_access_route and not is_safety_queue_route and not is_preview_route and not music_playback_match and not music_library_match and not music_playlist_route and not music_playlist_tracks_match and not music_creator_route and not music_open_route and not video_provider_route:
+        if path not in {"/feed", "/feed/events", "/feed/feedback", "/social/posts", "/topics"} and not is_rights_route and not is_review_route and not is_review_queue_route and not is_content_review_route and not is_content_review_queue_route and not asset_rights_submit_route and not asset_rights_review_route and not asset_rights_queue_route and not asset_moderation_route and not asset_moderation_queue_route and not asset_status_route and not asset_download_route and not asset_publish_route and not is_upload_create_route and not is_upload_finalize_route and not is_auth_route and not is_account_security_route and not is_owner_uploads_route and not is_my_profile_route and not is_account_profile_route and not is_username_claim_route and not is_library_route and not is_engagement_sync_route and not is_community_route and not is_notification_route and not is_follow_route and not is_post_like_route and not is_comment_route and not is_comment_review_route and not is_community_media_route and not is_relationship_read and not is_block_route and not is_account_search and not is_asset_grant and not is_avatar_route and not is_report_route and not is_report_review_route and not is_withdraw_route and not is_review_access_route and not is_safety_queue_route and not is_preview_route and not music_playback_match and not music_library_match and not music_playlist_route and not music_playlist_tracks_match and not music_creator_route and not music_open_route and not video_provider_route and not live_control_route:
             return self._response(start_response, "404 Not Found",
                                   self._problem(request_id, 404, "not_found", "Not Found"))
         if (path in {"/feed", "/feed/feedback", "/topics", "/moderation/rights-declarations", "/moderation/social-posts", "/moderation/asset-rights-declarations", "/moderation/catalogue-assets"} and method != "GET") or ((asset_status_route or asset_download_route) and method != "GET") or (
@@ -269,7 +277,31 @@ class FeedHttpApi:
         connection = None
         try:
             migration = path in {"/auth/passkeys/migration/options", "/auth/passkeys/migration/verify"}
-            account_id = None if migration else self._account_id(environ)
+            account_id = None if migration or live_ingest_match else self._account_id(environ)
+            if live_control_route:
+                if not live_control_enabled():
+                    return self._response(start_response, "503 Service Unavailable",
+                        self._problem(request_id, 503, "native_live_unavailable", "Native Live control unavailable"))
+                if live_ingest_match:
+                    if self._header(environ, "Authorization") or not authorized_ingest(self._header(environ, "X-Mobster-Ingest-Token")):
+                        raise PermissionError("trusted ingest authentication required")
+                elif not account_id:
+                    raise PermissionError("sign-in required")
+                if environ.get("QUERY_STRING", ""):
+                    raise ValueError("live control does not accept query parameters")
+                payload = self._read_json(environ)
+                connection = self.connection_factory()
+                control = LiveRoomControl(connection)
+                if live_schedule_route:
+                    result = control.schedule(account_id, payload)
+                elif live_owner_match:
+                    if payload:
+                        raise ValueError("owner action body must be empty")
+                    result = control.owner_action(account_id, live_owner_match.group(1), live_owner_match.group(2))
+                else:
+                    result = control.ingest(live_ingest_match.group(1), payload)
+                connection.commit()
+                return self._response(start_response, "200 OK", result)
             if video_provider_route:
                 from .feed_continuation import InvalidContinuation
                 raw = environ.get("QUERY_STRING", "")
@@ -1233,6 +1265,14 @@ class FeedHttpApi:
             return self._response(start_response, "503 Service Unavailable",
                                   self._problem(request_id, 503, "upload_storage_unavailable",
                                                 "Upload storage unavailable", str(exc), retryable=True))
+        except LiveNotFound as exc:
+            self._rollback(connection)
+            return self._response(start_response, "404 Not Found",
+                self._problem(request_id, 404, "live_room_not_found", "Room not found"))
+        except LiveConflict as exc:
+            self._rollback(connection)
+            return self._response(start_response, "409 Conflict",
+                self._problem(request_id, 409, "live_room_conflict", "Room conflict", str(exc)))
         except InvalidFeedSession as exc:
             self._rollback(connection)
             return self._response(start_response, "401 Unauthorized",

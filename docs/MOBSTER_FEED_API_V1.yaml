@@ -6,6 +6,52 @@ info:
 servers:
   - url: https://mobster-platform-api-3kk4.onrender.com
 paths:
+  /v1/live/rooms:
+    post:
+      summary: Schedule a room for an eligible creator-owned video catalogue record
+      security:
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [roomId, contentId, scheduledStart, scheduledEnd]
+              properties:
+                roomId: {type: string, format: uuid}
+                contentId: {type: string, format: uuid}
+                scheduledStart: {type: string, format: date-time}
+                scheduledEnd: {type: string, format: date-time}
+      responses:
+        "200": {description: Scheduled room or exact idempotent replay; no stream grant}
+        "400": {description: Invalid schedule}
+        "401": {description: Sign-in required}
+        "404": {description: Eligible owned content not found}
+        "409": {description: Room conflict or quota}
+        "429": {description: Rate limit}
+        "503": {description: Control plane unavailable}
+  /v1/live/rooms/{roomId}/{action}:
+    post:
+      summary: Owner cancellation or end; cannot start a broadcast
+      security:
+        - bearer: []
+      parameters:
+        - {name: roomId, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: action, in: path, required: true, schema: {type: string, enum: [cancel, end]}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses:
+        "200": {description: Terminal room state or idempotent replay}
+        "401": {description: Sign-in required}
+        "404": {description: Room not found}
+        "409": {description: Invalid transition}
+        "429": {description: Rate limit}
+        "503": {description: Control plane unavailable}
   /v1/feed:
     get:
       summary: Ranked native catalogue page or native Live room metadata
