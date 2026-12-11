@@ -53,14 +53,12 @@ class MigrationReadinessTests(unittest.TestCase):
             path = Path(root, source.name)
             path.write_bytes(raw)
             self.assertTrue(migration_status(connection, root)["ready"])
-            cursor.fetchone.return_value = (legacy,)
             self.assertEqual(apply_migrations(connection, root), [])
             self.assertFalse(any("CREATE INDEX" in str(call.args[0])
                                  for call in cursor.execute.call_args_list))
             path.write_bytes(raw + b"\n-- changed\n")
             cursor.fetchone.return_value = ("fluxhub_schema_migration",)
             self.assertEqual(migration_status(connection, root)["checksumMismatch"], [14])
-            cursor.fetchone.return_value = (legacy,)
             with self.assertRaises(MigrationError):
                 apply_migrations(connection, root)
 
@@ -73,3 +71,28 @@ class MigrationReadinessTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             Path(root, "013_other.sql").write_bytes(raw)
             self.assertEqual(migration_status(connection, root)["checksumMismatch"], [13])
+
+    def test_later_mismatch_blocks_earlier_unchecked_ledger_write(self):
+        connection = MagicMock()
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchall.return_value = [(1, None), (2, "a" * 64)]
+        with tempfile.TemporaryDirectory() as root:
+            Path(root, "001_first.sql").write_text("SELECT 1;")
+            Path(root, "002_second.sql").write_text("SELECT 2;")
+            with self.assertRaises(MigrationError):
+                apply_migrations(connection, root)
+        self.assertFalse(any("UPDATE fluxhub_schema_migration SET checksum" in str(call.args[0])
+                             for call in cursor.execute.call_args_list))
+        connection.rollback.assert_called()
+
+    def test_out_of_order_gap_and_unknown_version_are_rejected(self):
+        for ledger in ([(2, None)], [(3, None)]):
+            with self.subTest(ledger=ledger), tempfile.TemporaryDirectory() as root:
+                connection = MagicMock()
+                cursor = connection.cursor.return_value.__enter__.return_value
+                cursor.fetchall.return_value = ledger
+                Path(root, "001_first.sql").write_text("SELECT 1;")
+                Path(root, "002_second.sql").write_text("SELECT 2;")
+                with self.assertRaises(MigrationError):
+                    apply_migrations(connection, root)
+                self.assertFalse(any(call.args[0] == "SELECT 1;" for call in cursor.execute.call_args_list))

@@ -71,7 +71,10 @@ def apply_migrations(connection, migration_dir=None):
         raise ValueError("connection is required")
     if migration_dir is None:
         migration_dir = Path(__file__).resolve().parents[1] / "migrations"
-    files = _migration_files(migration_dir)
+    # Read every file before touching the database, and execute these exact
+    # validated bodies rather than re-reading mutable files mid-run.
+    files = [(version, path, *_migration_sql_and_checksums(path))
+             for version, path in _migration_files(migration_dir)]
     lock_key = "fluxhub:postgres:migrations"
     locked = False
     applied = []
@@ -88,28 +91,33 @@ def apply_migrations(connection, migration_dir=None):
                    )"""
             )
             cur.execute("ALTER TABLE fluxhub_schema_migration ADD COLUMN IF NOT EXISTS checksum CHAR(64)")
+            cur.execute("SELECT version, checksum FROM fluxhub_schema_migration ORDER BY version")
+            ledger = {int(version): checksum for version, checksum in cur.fetchall()}
+            known = {version for version, _, _, _, _ in files}
+            unknown = sorted(ledger.keys() - known)
+            if unknown:
+                raise MigrationError("unknown applied migration versions: " + str(unknown))
+            for version, path, _, _, accepted in files:
+                if version in ledger and ledger[version] and ledger[version].strip() not in accepted:
+                    raise MigrationError("applied migration checksum changed: " + path.name)
+            if any(version not in ledger and version < max(ledger, default=0)
+                   for version in known):
+                raise MigrationError("migration ledger has an out-of-order gap")
         connection.commit()
 
-        for version, path in files:
+        for version, path, sql, checksum, accepted_checksums in files:
             with connection.cursor() as cur:
-                cur.execute(
-                    "SELECT checksum FROM fluxhub_schema_migration WHERE version = %s",
-                    (version,),
-                )
-                existing = cur.fetchone()
-                sql, checksum, accepted_checksums = _migration_sql_and_checksums(path)
-                if existing:
-                    if not existing[0]:
-                        # Legacy baseline migration 001 recorded its version before
-                        # checksum support existed. Pin its current reviewed contents.
+                if version in ledger:
+                    if not ledger[version]:
+                        # Reviewed legacy entries predate checksum recording.
+                        # All non-null checksums and the ledger order were
+                        # validated under the same lock before reaching here.
                         cur.execute(
                             "UPDATE fluxhub_schema_migration SET checksum = %s WHERE version = %s AND checksum IS NULL",
                             (checksum, version),
                         )
                         connection.commit()
                         continue
-                    if existing[0].strip() not in accepted_checksums:
-                        raise MigrationError("applied migration checksum changed: " + path.name)
                     continue
                 cur.execute(sql)
                 cur.execute(
