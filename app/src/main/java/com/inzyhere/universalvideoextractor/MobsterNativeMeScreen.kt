@@ -19,6 +19,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 /** Native account home. Never reads the previous Firebase user's private cache. */
@@ -30,6 +33,11 @@ internal fun MobsterNativeMeScreen(
     onOpenSettings: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val persistenceEnabled by MobsterNativeEngagement.persistenceEnabled.collectAsState()
+    val persistenceFailed by MobsterNativeEngagement.persistenceFailed.collectAsState()
+    var privacyBusy by remember(accountId) { mutableStateOf(false) }
+    var privacyMessage by remember(accountId) { mutableStateOf("") }
     var collection by remember(accountId) { mutableStateOf<String?>(null) }
     collection?.let { kind ->
         BackHandler { collection = null }
@@ -123,6 +131,46 @@ internal fun MobsterNativeMeScreen(
             Icon(Icons.Outlined.Download, contentDescription = null)
             Spacer(Modifier.width(8.dp))
             Text("Downloads")
+        }
+        MobsterGlassSurface(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().padding(MobsterSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Remember recommendations on this device", style = MaterialTheme.typography.titleSmall)
+                        Text("Optional encrypted local cache, up to 512 KiB. Includes recent search and viewing signals. Not uploaded; removed on sign-out.",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(checked = persistenceEnabled, enabled = !privacyBusy,
+                        onCheckedChange = { enabled ->
+                            privacyBusy = true
+                            privacyMessage = ""
+                            scope.launch {
+                                try {
+                                    val ok = withContext(Dispatchers.IO) {
+                                        MobsterNativeEngagement.setPersistence(accountId, enabled)
+                                    }
+                                    if (!ok) privacyMessage = "Could not update the local privacy setting."
+                                } finally { privacyBusy = false }
+                            }
+                        })
+                }
+                TextButton(enabled = !privacyBusy, onClick = {
+                    privacyBusy = true
+                    scope.launch {
+                        try {
+                            val ok = withContext(Dispatchers.IO) {
+                                MobsterNativeEngagement.clearLocalSignals(accountId)
+                            }
+                            privacyMessage = if (ok) "Local recommendation signals cleared."
+                                else "Could not clear the saved cache. Try again."
+                        } finally { privacyBusy = false }
+                    }
+                }) { Text("Clear local recommendation signals") }
+                if (persistenceFailed) Text("Local recommendation cache could not be updated.",
+                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                if (privacyMessage.isNotBlank()) Text(privacyMessage, style = MaterialTheme.typography.bodySmall)
+            }
         }
         OutlinedButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Outlined.Settings, contentDescription = null)

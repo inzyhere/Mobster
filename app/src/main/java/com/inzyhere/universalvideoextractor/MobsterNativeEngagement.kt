@@ -1,16 +1,87 @@
 package com.inzyhere.universalvideoextractor
 
+import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 /**
- * Bounded, in-memory personalization for the active native account.
- * No automatic cloud-learning upload, disk write or background polling.
+ * Bounded personalization for the active native account.
+ * Optional encrypted local persistence; no automatic cloud-learning upload or polling.
  * All callers must supply the captured Mobster UUID.
  */
 internal object MobsterNativeEngagement {
     private const val MAX_EVENTS = 1000
     private var owner: String? = null
     private val events = ArrayList<JSONObject>()
+    private var storage: MobsterEngagementStorage? = null
+    private val persisted = MutableStateFlow(false)
+    val persistenceEnabled = persisted.asStateFlow()
+    private val failed = MutableStateFlow(false)
+    val persistenceFailed = failed.asStateFlow()
+    private val flushes = Channel<Unit>(Channel.CONFLATED)
+
+    init {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            for (request in flushes) {
+                delay(3000)
+                while (flushes.tryReceive().isSuccess) { /* coalesce pending changes */ }
+                flush()
+            }
+        }
+    }
+
+    @Synchronized
+    fun initialize(context: Context) {
+        if (storage == null) storage = MobsterEngagementStorage(context.applicationContext)
+    }
+
+    @Synchronized
+    private fun flush() {
+        val id = owner ?: return
+        if (!persisted.value || !valid(id)) return
+        try {
+            storage?.save(id, events) ?: error("Storage unavailable")
+            failed.value = false
+        } catch (_: Exception) {
+            failed.value = true
+        }
+    }
+
+    private fun scheduleFlush() {
+        if (persisted.value) flushes.trySend(Unit)
+    }
+
+    /** Call from Dispatchers.IO. Never retains another account's file. */
+    @Synchronized
+    fun setPersistence(id: String, enabled: Boolean): Boolean {
+        if (!valid(id)) return false
+        val store = storage ?: return false
+        return try {
+            if (enabled) store.save(id, events) else store.erase()
+            persisted.value = enabled
+            failed.value = false
+            true
+        } catch (_: Exception) {
+            failed.value = true
+            false
+        }
+    }
+
+    @Synchronized
+    fun clearLocalSignals(id: String): Boolean {
+        if (!valid(id)) return false
+        events.clear()
+        if (!persisted.value) return true
+        flush()
+        return !failed.value
+    }
     private val acceptedTypes = setOf(
         "impression", "watch_start", "watch_duration", "watch_complete", "replay", "search",
         "like", "unlike", "dislike", "undislike", "save", "unsave", "not_interested",
@@ -20,9 +91,28 @@ internal object MobsterNativeEngagement {
 
     @Synchronized
     fun bind(id: String?) {
-        if (owner == id) return
+        if (owner == id && id != null) return
+        val previous = owner
         owner = id
         events.clear()
+        persisted.value = false
+        failed.value = false
+        try {
+            val store = storage ?: return
+            if (id == null || (previous != null && previous != id)) {
+                store.erase()
+            } else {
+                val restored = store.load(id)
+                if (restored != null) {
+                    events.addAll(restored.takeLast(MAX_EVENTS))
+                    persisted.value = true
+                }
+            }
+        } catch (_: Exception) {
+            failed.value = true
+            // A damaged cache is never used for personalization.
+            runCatching { storage?.erase() }
+        }
     }
 
     private fun valid(id: String): Boolean =
@@ -58,6 +148,7 @@ internal object MobsterNativeEngagement {
             .put("position", event.optInt("position", -1).coerceAtLeast(-1))
         events.add(row)
         if (events.size > MAX_EVENTS) events.subList(0, events.size - MAX_EVENTS).clear()
+        scheduleFlush()
     }
 
     @Synchronized
@@ -95,6 +186,7 @@ internal object MobsterNativeEngagement {
         if (!valid(id)) return
         events.removeAll { it.optString("type") == "search" &&
             (term == null || it.optString("title") == term) }
+        scheduleFlush()
     }
 
     @Synchronized
@@ -102,6 +194,7 @@ internal object MobsterNativeEngagement {
         if (!valid(id)) return
         events.removeAll { it.optString("type") in setOf("watch_start", "watch_duration", "watch_complete", "replay") &&
             (url == null || it.optString("url") == url) }
+        scheduleFlush()
     }
 
     @Synchronized

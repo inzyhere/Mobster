@@ -34,7 +34,11 @@ internal object MobsterSession {
 
     fun initialize(context: Context) {
         file = AtomicFile(File(context.noBackupFilesDir, "mobster-account-v1"))
-        if (!file.baseFile.exists()) return
+        MobsterNativeEngagement.initialize(context)
+        if (!file.baseFile.exists()) {
+            MobsterNativeEngagement.bind(null)
+            return
+        }
         try {
             val encrypted = file.readFully()
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
