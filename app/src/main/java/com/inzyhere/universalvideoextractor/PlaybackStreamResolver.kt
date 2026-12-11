@@ -57,7 +57,8 @@ internal object PlaybackStreamResolver {
                     appContext.applicationInfo.nativeLibraryDir + "/libqjs.so",
                     rawHeaders.toString(),
                     request.preferredVideoCodec.orEmpty(),
-                    request.maxVideoHeight ?: 0
+                    request.maxVideoHeight ?: 0,
+                    request.audioOnly
                 ).toString()
                 val json = runCatching { JSONObject(payload) }.getOrNull()
                     ?: return@defaultRegistry MobsterExtractionEngine.Attempt.Failure(
@@ -110,12 +111,13 @@ internal object PlaybackStreamResolver {
         headersJson: String,
         preferredVideoCodec: String? = null,
         maxVideoHeight: Int? = null,
-        contentContext: CatalogContentContext? = null
+        contentContext: CatalogContentContext? = null,
+        audioOnly: Boolean = false
     ): String {
         val digest = MessageDigest.getInstance("SHA-256")
             .digest((pageUrl + "\u0000" + headersJson + "\u0000" +
                 preferredVideoCodec.orEmpty() + "\u0000" + (maxVideoHeight ?: 0) + "\u0000" +
-                contentContext?.toJsonString().orEmpty()).toByteArray(Charsets.UTF_8))
+                contentContext?.toJsonString().orEmpty() + "\u0000" + audioOnly).toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it) }
     }
 
@@ -193,7 +195,8 @@ internal object PlaybackStreamResolver {
         forceRefresh: Boolean = false,
         preferredVideoCodec: String? = null,
         maxVideoHeight: Int? = null,
-        contentContext: CatalogContentContext? = null
+        contentContext: CatalogContentContext? = null,
+        audioOnly: Boolean = false
     ): String = withContext(Dispatchers.IO) {
         // Native media has a stable account API identity. Never pass it to external
         // extractors or cache a signed grant across accounts.
@@ -231,7 +234,7 @@ internal object PlaybackStreamResolver {
         // Playback extraction is intentionally public-media-only. Strip browser
         // cookies and non-allowlisted headers before cache-keying or provider calls.
         val safeHeadersJson = MediaRequestHeaders.sanitizeJson(headersJson, pageUrl)
-        val key = keyFor(pageUrl, safeHeadersJson, preferredVideoCodec, maxVideoHeight, contentContext)
+        val key = keyFor(pageUrl, safeHeadersJson, preferredVideoCodec, maxVideoHeight, contentContext, audioOnly)
         val keyLockEntry = mutexFor(key)
         val keyMutex = keyLockEntry.mutex
         val wasInFlight = synchronized(lock) {
@@ -277,7 +280,8 @@ internal object PlaybackStreamResolver {
                     forceRefresh = forceRefresh,
                     preferredVideoCodec = preferredVideoCodec,
                     maxVideoHeight = maxVideoHeight,
-                    contentContext = contentContext?.takeIf { it.isValid() }
+                    contentContext = contentContext?.takeIf { it.isValid() },
+                    audioOnly = audioOnly
                 )
             )) {
                 is MobsterExtractionEngine.Attempt.Success -> {

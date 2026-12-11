@@ -80,6 +80,15 @@ class LocalVideoPlayerActivity : ComponentActivity() {
             return
         }
 
+        val isAudio = runCatching { contentResolver.getType(mediaUri)?.startsWith("audio/", true) == true }.getOrDefault(false) ||
+            mediaUri.lastPathSegment.orEmpty().substringAfterLast('.', "").lowercase() in setOf("mp3", "m4a", "aac", "ogg", "opus", "wav", "flac")
+        if (isAudio) {
+            startActivity(Intent(this, MobsterAudioPlayerActivity::class.java)
+                .setData(mediaUri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                .putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, activeMediaTitle))
+            finish()
+            return
+        }
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
         @Suppress("DEPRECATION")

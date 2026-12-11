@@ -150,6 +150,11 @@ class VideoPlayerActivity : ComponentActivity() {
             ?.trim()?.takeIf { it.isNotEmpty() && it.length <= 2048 }
         val recommendationSurface = intent.getStringExtra(EXTRA_PLAYER_SURFACE)
             ?.takeIf { it == "shorts" || it == "music" } ?: "home"
+        if (recommendationSurface == "music") {
+            startActivity(Intent(intent).setClass(this, MobsterAudioPlayerActivity::class.java))
+            finish()
+            return
+        }
         val upNext = parsePlayerQueue(intent.getStringExtra(EXTRA_PLAYER_QUEUE_JSON).orEmpty())
         val musicHistory = parsePlayerQueue(intent.getStringExtra(EXTRA_PLAYER_HISTORY_JSON).orEmpty())
         val musicShuffleEnabled = intent.getBooleanExtra(EXTRA_PLAYER_SHUFFLE_ENABLED, false)
@@ -333,7 +338,7 @@ internal fun encodePlayerQueue(items: List<PlayerQueueItem>): String =
             }
     }.toString()
 
-private fun parsePlayerQueue(raw: String): List<PlayerQueueItem> {
+internal fun parsePlayerQueue(raw: String): List<PlayerQueueItem> {
     if (raw.isBlank() || raw.length > 100_000) return emptyList()
     val array = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
     return buildList {

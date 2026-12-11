@@ -2570,7 +2570,7 @@ def _playback_format_selector(height_limit=0, force_avc=False, fallback=False):
 
 
 def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_video_codec=None,
-                        max_video_height=None):
+                        max_video_height=None, audio_only=False):
     """Resolve permitted media, optionally limiting fallback to a lower progressive rendition."""
     try:
         try:
@@ -2616,7 +2616,9 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
             "fragment_retries": 1,
             "file_access_retries": 1,
         }
-        if force_avc:
+        if audio_only:
+            options["format"] = "bestaudio/best"
+        elif force_avc:
             # Decoder recovery is allowed to request a strict AVC-only stream.
             # If the source has no compatible rendition, fail clearly instead
             # of selecting the same VP9 stream that just failed in Media3.
@@ -2636,7 +2638,7 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
         # Explicit access denials, login walls, DRM and anti-bot challenges are
         # returned immediately; a fallback must never become an access bypass.
         fallback_options = dict(options)
-        if not force_avc:
+        if not force_avc and not audio_only:
             fallback_options["format"] = _playback_format_selector(height_limit, fallback=True)
         info = None
         last_error = None
@@ -2672,6 +2674,18 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
             return json.dumps({"ok": False, "url": "", "video_url": "", "audio_url": "",
                                "error": "This link points to a channel or playlist, not a single video."})
         formats = info.get("formats") or []
+        if audio_only:
+            candidates = [f for f in formats + [info]
+                          if f.get("url") and f.get("url") != page_url
+                          and f.get("acodec") not in (None, "none")
+                          and f.get("vcodec") == "none"]
+            if candidates:
+                candidates.sort(key=lambda f: (f.get("abr") or 0, f.get("tbr") or 0), reverse=True)
+                track = candidates[0]
+                return json.dumps({"ok": True, "url": track["url"], "video_url": "", "audio_url": "",
+                    "title": info.get("title") or "", "http_headers": _media_headers(track, info, request_headers),
+                    "mode": "audio", **_live_playback_metadata(info)})
+            # A combined public media source remains playable with video disabled.
         manifests = [
             f for f in formats
             if f.get("url") and f.get("url") != page_url and

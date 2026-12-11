@@ -194,7 +194,7 @@ class MobsterPlaybackService : MediaSessionService() {
         }
 
         fun playAudioResolved(payload: String, playbackKey: String) {
-            if (activePlaybackKey == playbackKey &&
+            if (activeAudioOnly && activePlaybackKey == playbackKey &&
                 player.playerError == null &&
                 player.playbackState != Player.STATE_IDLE &&
                 player.playbackState != Player.STATE_ENDED
@@ -217,7 +217,8 @@ class MobsterPlaybackService : MediaSessionService() {
                     val keys = headers.keys()
                     while (keys.hasNext()) { val key = keys.next(); put(key, headers.optString(key)) }
                 }
-                val audioItem = MediaItem.Builder().setMediaId(playbackKey).setUri(audioUrl).build()
+                val audioItem = MediaItem.Builder().setMediaId(playbackKey).setUri(audioUrl)
+                    .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setTitle(resolved.optString("title")).build()).build()
                 MediaPlaybackCache.mediaSourceFactory(this@MobsterPlaybackService, map).createMediaSource(audioItem)
             } else createResolvedMediaSource(resolved)
             preloadedHomeSources.values.forEach { preloadManager.remove(it.source) }

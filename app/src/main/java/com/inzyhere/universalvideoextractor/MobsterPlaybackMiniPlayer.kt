@@ -94,7 +94,15 @@ internal fun MobsterPlaybackMiniPlayer(
     if (visible) {
         Surface(
             modifier = Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.sm, vertical = MobsterSpacing.xs)
-                .clickable { onOpen(mediaUrl, title.ifBlank { "Now playing" }, artwork, audioOnly) },
+                .clickable {
+                    if (audioOnly) {
+                        context.startActivity(Intent(context, MobsterAudioPlayerActivity::class.java)
+                            .putExtra(MobsterAudioPlayerActivity.EXTRA_ATTACH_ACTIVE, true)
+                            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, mediaUrl)
+                            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, title.ifBlank { "Now playing" })
+                            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, artwork))
+                    } else onOpen(mediaUrl, title.ifBlank { "Now playing" }, artwork, false)
+                },
             shape = RoundedCornerShape(MobsterCorners.card),
             color = MaterialTheme.colorScheme.surfaceVariant,
             tonalElevation = 2.dp

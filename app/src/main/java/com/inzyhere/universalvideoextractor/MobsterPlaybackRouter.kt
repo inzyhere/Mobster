@@ -70,6 +70,15 @@ internal object MobsterPlaybackRouter {
                 return Route.NativeMedia(Delivery.PROGRESSIVE, "video/webm")
             path == "mov" ->
                 return Route.NativeMedia(Delivery.PROGRESSIVE, "video/quicktime")
+            path in setOf("mp3", "m4a", "aac", "ogg", "opus", "wav", "flac") ->
+                return Route.NativeMedia(Delivery.PROGRESSIVE, when (path) {
+                    "mp3" -> "audio/mpeg"
+                    "m4a" -> "audio/mp4"
+                    "aac" -> "audio/aac"
+                    "ogg", "opus" -> "audio/ogg"
+                    "wav" -> "audio/wav"
+                    else -> "audio/flac"
+                })
             path == "mkv" ->
                 return Route.NativeMedia(Delivery.PROGRESSIVE, "video/x-matroska")
         }

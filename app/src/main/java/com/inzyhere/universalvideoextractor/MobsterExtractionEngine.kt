@@ -29,7 +29,8 @@ internal object MobsterExtractionEngine {
         val preferredVideoCodec: String? = null,
         val maxVideoHeight: Int? = null,
         /** Optional catalogue identity; never inferred from a generic source URL. */
-        val contentContext: CatalogContentContext? = null
+        val contentContext: CatalogContentContext? = null,
+        val audioOnly: Boolean = false
     )
 
     data class Descriptor(
