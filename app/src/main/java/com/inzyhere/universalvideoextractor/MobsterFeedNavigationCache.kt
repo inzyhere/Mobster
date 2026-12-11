@@ -1,0 +1,71 @@
+package com.inzyhere.universalvideoextractor
+
+import androidx.compose.runtime.staticCompositionLocalOf
+import java.net.URI
+import java.util.Locale
+
+/** Activity-owned, account-scoped metadata only. Never persist playback grants or headers. */
+internal class MobsterFeedNavigationCache(private val now: () -> Long = { android.os.SystemClock.elapsedRealtime() }) {
+    private data class Entry(val value: Any, val writtenAt: Long)
+    private val entries = mutableMapOf<String, Entry>()
+    private val allowed = setOf("home", "live", "shorts", "music")
+
+    fun <T : Any> read(key: String, type: Class<T>, maxAge: Long = 300_000L): T? {
+        val entry = entries[key] ?: return null
+        val age = now() - entry.writtenAt
+        if (age !in 0..maxAge || !type.isInstance(entry.value)) {
+            entries.remove(key)
+            return null
+        }
+        return type.cast(entry.value)
+    }
+
+    fun write(key: String, value: Any) {
+        require(key in allowed)
+        entries[key] = Entry(value, now())
+    }
+
+    fun clear(key: String) { entries.remove(key) }
+}
+
+internal val LocalMobsterFeedNavigation = staticCompositionLocalOf<MobsterFeedNavigationCache?> { null }
+
+internal object MobsterFeedRestore {
+    const val MAX_ROWS = 200
+
+    /** Only known public page routes; arbitrary direct media URLs are not reusable metadata. */
+    fun publicPage(value: String): Boolean {
+        if (value.length !in 1..2048 || value.any { it.isWhitespace() || it.isISOControl() || it == '\\' }) return false
+        val uri = runCatching { URI(value) }.getOrNull() ?: return false
+        val host = uri.host?.lowercase(Locale.ROOT)?.removePrefix("www.") ?: return false
+        if (uri.scheme != "https" || uri.rawUserInfo != null || uri.port !in listOf(-1, 443) ||
+            uri.rawFragment != null) return false
+        val path = uri.path.orEmpty()
+        val query = uri.rawQuery
+        return when (host) {
+            "youtube.com", "m.youtube.com" -> when {
+                path == "/watch" -> query?.matches(Regex("v=[A-Za-z0-9_-]{11}")) == true
+                else -> query == null && path.matches(Regex("/(shorts|live)/[A-Za-z0-9_-]{11}/?"))
+            }
+            "youtu.be" -> query == null && path.matches(Regex("/[A-Za-z0-9_-]{11}/?"))
+            "vimeo.com" -> query == null && path.matches(Regex("/[0-9]+/?"))
+            "dailymotion.com" -> query == null && path.matches(Regex("/video/[A-Za-z0-9]+/?"))
+            "tiktok.com" -> query == null && path.matches(Regex("/@[A-Za-z0-9_.-]+/video/[0-9]+/?"))
+            "instagram.com" -> query == null && path.matches(Regex("/(reel|p)/[A-Za-z0-9_-]+/?"))
+            "twitch.tv", "kick.com" -> query == null && path.matches(Regex("/[A-Za-z0-9_]+/?"))
+            else -> false
+        }
+    }
+
+    fun publicArtwork(value: String): String {
+        val uri = runCatching { URI(value) }.getOrNull() ?: return ""
+        return value.takeIf {
+            uri.scheme == "https" && uri.host in setOf("i.ytimg.com", "img.youtube.com") &&
+                uri.rawUserInfo == null && uri.port in listOf(-1, 443) &&
+                uri.rawQuery == null && uri.rawFragment == null && value.length <= 2048
+        }.orEmpty()
+    }
+
+    fun <T> index(rows: List<T>, anchor: String?, identity: (T) -> String): Int =
+        if (anchor == null) 0 else rows.indexOfFirst { identity(it) == anchor }.coerceAtLeast(0)
+}

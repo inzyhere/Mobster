@@ -184,6 +184,11 @@ private data class FeedVideo(
         }
 }
 
+private data class HomeNavigationSnapshot(
+    val rows: List<FeedVideo>, val query: String, val page: Int,
+    val hasMore: Boolean, val anchor: String?, val offset: Int
+)
+
 private data class FeedPlaylist(
     val id: String,
     val title: String,
@@ -258,18 +263,45 @@ fun VideoDiscoverySection(
     val playbackTuning by MobsterInstantPlaybackEngine.observeTuning(context).collectAsState()
     val scope = rememberCoroutineScope()
     // Search input stays empty; discovery runs independently.
-    var query by remember { mutableStateOf(initialFeedQuery) }
-    var feedQuery by remember { mutableStateOf(initialFeedQuery) }
-    var videos by remember { mutableStateOf(emptyList<FeedVideo>()) }
+    val navigationCache = LocalMobsterFeedNavigation.current
+    val navigationKey = if (initialFeedQuery.equals("Live videos", true)) "live" else "home"
+    val navigationSnapshot = remember(navigationCache, initialFeedQuery) {
+        navigationCache?.read(navigationKey, HomeNavigationSnapshot::class.java,
+            if (navigationKey == "live") 60_000L else 300_000L)
+    }
+    var query by remember { mutableStateOf(navigationSnapshot?.query ?: initialFeedQuery) }
+    var feedQuery by remember { mutableStateOf(navigationSnapshot?.query ?: initialFeedQuery) }
+    var videos by remember { mutableStateOf(navigationSnapshot?.rows.orEmpty()) }
     var playlists by remember { mutableStateOf(emptyList<FeedPlaylist>()) }
-    var loading by remember { mutableStateOf(true) }
+    var loading by remember { mutableStateOf(navigationSnapshot == null) }
     // A newer refresh/search invalidates older in-flight results so slow providers
     // cannot overwrite the feed the user most recently requested.
     var requestGeneration by remember { mutableIntStateOf(0) }
-    var page by remember { mutableIntStateOf(0) }
-    var hasMore by remember { mutableStateOf(true) }
+    var page by remember { mutableIntStateOf(navigationSnapshot?.page ?: 0) }
+    var hasMore by remember { mutableStateOf(navigationSnapshot?.hasMore ?: true) }
     var consecutiveEmptyPages by remember { mutableIntStateOf(0) }
-    val listState = rememberLazyListState()
+    val restoredIndex = navigationSnapshot?.let {
+        MobsterFeedRestore.index(it.rows, it.anchor) { row -> row.url }
+    } ?: 0
+    val listState = rememberLazyListState(restoredIndex, navigationSnapshot?.offset ?: 0)
+    androidx.compose.runtime.DisposableEffect(navigationCache, navigationKey) {
+        onDispose {
+            if (!loading && videos.isNotEmpty()) {
+                val anchor = listState.layoutInfo.visibleItemsInfo.firstOrNull { visible ->
+                    videos.any { it.url == visible.key }
+                }?.key as? String
+                val safeRows = videos.filter { MobsterFeedRestore.publicPage(it.url) }
+                    .takeLast(MobsterFeedRestore.MAX_ROWS)
+                    .map { it.copy(thumbnail = MobsterFeedRestore.publicArtwork(it.thumbnail),
+                        creatorAvatar = "", sourceUrl = "", channelUrl = "", licenseUrl = "") }
+                if (safeRows.isNotEmpty()) navigationCache?.write(navigationKey,
+                    HomeNavigationSnapshot(safeRows, feedQuery, page, hasMore,
+                        anchor?.takeIf { key -> safeRows.any { it.url == key } },
+                        if (anchor == listState.layoutInfo.visibleItemsInfo.firstOrNull()?.key)
+                            listState.firstVisibleItemScrollOffset else 0))
+            }
+        }
+    }
     var discoveryHeaderVisible by remember { mutableStateOf(true) }
     LaunchedEffect(listState) {
         var previousIndex = 0
@@ -290,7 +322,7 @@ fun VideoDiscoverySection(
             previousOffset = offset
         }
     }
-    var message by remember { mutableStateOf("Loading your feed…") }
+    var message by remember { mutableStateOf(if (navigationSnapshot == null) "Loading your feed…" else "Restored your feed") }
     val feedCategories = remember { homeFeedCategories() }
     // LazyColumn has a variable number of non-video rows (empty-state text,
     // loading placeholders, and playlists). Compute the true first video index
@@ -409,7 +441,7 @@ fun VideoDiscoverySection(
             playlists = emptyList()
         }
         var retryPage: Int? = null
-        val prefs = mobsterAccountPreferences(context, "mobster_discovery")
+        val prefs = mobsterAccountPreferences(context, if (navigationKey == "live") "mobster_live_discovery" else "mobster_discovery")
         val cacheKey = "feed_cache_" + (search.trim().lowercase() + ":" + requestedPage).hashCode()
         // Render the last successful page immediately, then revalidate it from the network.
         // A short TTL avoids treating cached discovery results as permanently fresh.
@@ -806,6 +838,7 @@ fun VideoDiscoverySection(
     // Pull-to-refresh replaces the complete Home discovery session. It must
     // not append a newer page beneath stale videos or keep an old player alive.
     fun refreshHomeFeed() {
+        navigationCache?.clear(navigationKey)
         scope.launch {
             refreshing = true
             refreshMode = true
@@ -840,6 +873,7 @@ fun VideoDiscoverySection(
     }
 
     LaunchedEffect(Unit) {
+        if (navigationSnapshot != null) return@LaunchedEffect
         if (initialFeedQuery.isNotBlank()) {
             query = initialFeedQuery
             feedQuery = initialFeedQuery
@@ -967,8 +1001,10 @@ fun VideoDiscoverySection(
         }
     }
 
+    var handledReselect by remember { mutableIntStateOf(homeReselectKey) }
     LaunchedEffect(homeReselectKey) {
-        if (homeReselectKey > 0) {
+        if (homeReselectKey != handledReselect) {
+            handledReselect = homeReselectKey
             val alreadyAtTop = listState.firstVisibleItemIndex == 0 &&
                 listState.firstVisibleItemScrollOffset == 0
             if (alreadyAtTop) refreshHomeFeed()
@@ -1171,6 +1207,7 @@ fun VideoDiscoverySection(
                                     onOpenMusic()
                                 } else {
                                     val term = if (category == "Home") "" else "$category videos"
+                                    navigationCache?.clear(navigationKey)
                                     query = term
                                     feedQuery = term
                                     if (term.isNotBlank()) FeedEngagement.record(context, "search", "", term)

@@ -48,3 +48,6 @@ Open Music now uses the shared Openverse endpoint and typed session/cursor conti
 
 ## Android Home/Live gateway presentation checkpoint
 Home and Live have a toolbar open-discovery entry with explicit PeerTube metadata search, virtualized automatic pagination, source-page-only opening and unverified Live state labels. Normal playable feeds remain separate. No new upstream, rollout or native Live catalogue. Next: account-scoped cache-first/scroll restoration, followed by Shorts playback pool and benchmarks. Runtime verification pending.
+
+## Navigation restoration checkpoint
+Added bounded account-scoped in-activity metadata restoration for Home, Live, Shorts and native Music For You. Home/Live use distinct discovery preference namespaces; Shorts retains populated rows across ordinary resume; Music revalidates before enabling cached actions. Scope excludes direct/unknown video URLs and does not persist playback grants. Process-death restoration, broader disk-cache migration, decoder pool and measured performance remain pending. No build or runtime verification.

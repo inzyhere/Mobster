@@ -148,6 +148,10 @@ private fun readSafePlaybackHeaders(json: JSONObject?): Map<String, String> {
     return result
 }
 
+private data class ShortsNavigationSnapshot(
+    val rows: List<ShortFeedVideo>, val page: Int, val hasMore: Boolean, val anchor: String?
+)
+
 @Composable
 internal fun ShortsFeedScreen(
     modifier: Modifier = Modifier,
@@ -163,12 +167,16 @@ internal fun ShortsFeedScreen(
         onDispose { playbackCoordinator.release() }
     }
     val scope = rememberCoroutineScope()
-    var videos by remember(initialVideos) { mutableStateOf(initialVideos.distinctBy(::shortsDedupKey)) }
-    var loading by remember(initialVideos) { mutableStateOf(initialVideos.isEmpty()) }
+    val navigationCache = LocalMobsterFeedNavigation.current.takeIf { initialVideos.isEmpty() && onBack == null }
+    val navigationSnapshot = remember(navigationCache, initialVideos) {
+        navigationCache?.read("shorts", ShortsNavigationSnapshot::class.java)
+    }
+    var videos by remember(initialVideos) { mutableStateOf(navigationSnapshot?.rows ?: initialVideos.distinctBy(::shortsDedupKey)) }
+    var loading by remember(initialVideos) { mutableStateOf(initialVideos.isEmpty() && navigationSnapshot == null) }
     // Ignore stale network completions after a refresh or a newer feed request.
     var requestGeneration by remember { mutableIntStateOf(0) }
-    var page by remember { mutableIntStateOf(0) }
-    var hasMore by remember(initialVideos) { mutableStateOf(initialVideos.isEmpty()) }
+    var page by remember { mutableIntStateOf(navigationSnapshot?.page ?: 0) }
+    var hasMore by remember(initialVideos) { mutableStateOf(navigationSnapshot?.hasMore ?: initialVideos.isEmpty()) }
     var consecutiveEmptyPages by remember { mutableIntStateOf(0) }
     // Prevent the pager threshold and the delayed empty-page retry from
     // requesting the same next page at the same time.
@@ -179,9 +187,22 @@ internal fun ShortsFeedScreen(
         mutableStateOf(mobsterAccountPreferences(context, "mobster_shorts")
             .getBoolean("auto_scroll", false))
     }
-    val selectedUrl = initialVideos.getOrNull(initialIndex)?.let(::shortsDedupKey)
+    val selectedUrl = navigationSnapshot?.anchor ?: initialVideos.getOrNull(initialIndex)?.let(::shortsDedupKey)
     val deduplicatedIndex = videos.indexOfFirst { shortsDedupKey(it) == selectedUrl }
     val pager = rememberPagerState(initialPage = deduplicatedIndex.coerceAtLeast(0), pageCount = { videos.size })
+    DisposableEffect(navigationCache, initialVideos) {
+        onDispose {
+            if (!loading && videos.isNotEmpty()) {
+                val anchor = videos.getOrNull(pager.settledPage)?.let(::shortsDedupKey)
+                val safeRows = videos.filter { MobsterFeedRestore.publicPage(it.url) }
+                    .takeLast(MobsterFeedRestore.MAX_ROWS)
+                    .map { it.copy(thumbnail = MobsterFeedRestore.publicArtwork(it.thumbnail),
+                        creatorAvatar = "", sourceUrl = "", channelUrl = "", licenseUrl = "") }
+                if (safeRows.isNotEmpty()) navigationCache?.write("shorts",
+                    ShortsNavigationSnapshot(safeRows, page, hasMore, anchor))
+            }
+        }
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     var screenResumed by remember(lifecycleOwner) {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
@@ -435,7 +456,7 @@ internal fun ShortsFeedScreen(
     }
 
     LaunchedEffect(screenResumed, initialVideos) {
-        if (!screenResumed || initialVideos.isNotEmpty()) return@LaunchedEffect
+        if (!screenResumed || initialVideos.isNotEmpty() || videos.isNotEmpty()) return@LaunchedEffect
         val prefs = mobsterAccountPreferences(context, "mobster_shorts")
         // A fresh activity/resume starts a new discovery lane instead of
         // replaying the same persisted 8–20 items from the previous session.

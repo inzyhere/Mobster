@@ -378,6 +378,15 @@ private fun ExtractorScreen(
 ) {
     val context = LocalContext.current
     val downloadScope = rememberCoroutineScope()
+    val nativeFeedOwner by MobsterSession.accountId.collectAsState()
+    val legacyAuth = remember { com.google.firebase.auth.FirebaseAuth.getInstance() }
+    var legacyFeedOwner by remember(legacyAuth) { mutableStateOf(legacyAuth.currentUser?.uid) }
+    DisposableEffect(legacyAuth) {
+        val listener = com.google.firebase.auth.FirebaseAuth.AuthStateListener { legacyFeedOwner = it.currentUser?.uid }
+        legacyAuth.addAuthStateListener(listener)
+        onDispose { legacyAuth.removeAuthStateListener(listener) }
+    }
+    val feedNavigation = remember(nativeFeedOwner, legacyFeedOwner) { MobsterFeedNavigationCache() }
     var activeTab by remember {
         mutableIntStateOf(
             requestedTab.takeIf { it in setOf(0, 2, 3, 5, 6, 7, 12) }
@@ -590,6 +599,8 @@ private fun ExtractorScreen(
         }
     ) { padding ->
         Box(Modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalMobsterFeedNavigation provides feedNavigation) {
+        key(feedNavigation) {
         when (activeTab) {
             0 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 HomeDashboard(
@@ -677,6 +688,8 @@ private fun ExtractorScreen(
                     }
                 )
             }
+        }
+        }
         }
         if (activeTab in setOf(0, 6) && officialVideo != null) {
             officialVideo?.let { item ->
