@@ -53,6 +53,25 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
     val owner by MobsterSession.accountId.collectAsState()
     var collection by remember(owner) { mutableStateOf("feed") }
     val scope = rememberCoroutineScope()
+    var playlists by remember(owner) { mutableStateOf<List<MobsterMusicFeedApi.Playlist>>(emptyList()) }
+    var playlistBusy by remember(owner) { mutableStateOf(false) }
+    var playlistError by remember(owner) { mutableStateOf(false) }
+    var playlistRefresh by remember(owner) { mutableIntStateOf(0) }
+    var addTrack by remember(owner) { mutableStateOf<PlayerQueueItem?>(null) }
+    var naming by remember(owner) { mutableStateOf(false) }
+    var editPlaylist by remember(owner) { mutableStateOf<MobsterMusicFeedApi.Playlist?>(null) }
+    var deletePlaylist by remember(owner) { mutableStateOf<MobsterMusicFeedApi.Playlist?>(null) }
+    var playlistName by remember(owner) { mutableStateOf("") }
+    val activePlaylist = playlists.firstOrNull { collection == "playlist:" + it.id }
+    LaunchedEffect(owner, playlistRefresh, collection == "playlists", addTrack != null) {
+        val account = owner ?: return@LaunchedEffect
+        if (collection != "playlists" && !collection.startsWith("playlist:") && addTrack == null) return@LaunchedEffect
+        playlistBusy = true; playlistError = false
+        try { playlists = MobsterMusicFeedApi.playlists(account) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { playlistError = true }
+        finally { playlistBusy = false }
+    }
     var recommendations by remember(owner, collection) { mutableStateOf<List<PlayerQueueItem>>(emptyList()) }
     var nextCursor by remember(owner, collection) { mutableStateOf<String?>(null) }
     var feedBusy by remember(owner, collection) { mutableStateOf(true) }
@@ -80,7 +99,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
     }
     LaunchedEffect(owner, collection, feedRefresh) {
         feedBusy = true; feedError = false
-        if (collection == "downloads" || (collection != "feed" && owner == null)) {
+        if (collection in setOf("downloads", "playlists") || (collection != "feed" && owner == null)) {
             feedBusy = false
             return@LaunchedEffect
         }
@@ -114,6 +133,53 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
         val track = list.getOrNull(index) ?: return
         context.startActivity(mobsterLocalAudioIntent(context, track, list.drop(index + 1)))
     }
+    fun mutatePlaylist(action: String, id: String, name: String? = null, track: String? = null) {
+        val account = owner ?: return
+        if (playlistBusy) return
+        val selected = collection
+        playlistBusy = true
+        scope.launch {
+            try {
+                MobsterMusicFeedApi.changePlaylist(account, action, id, name, track)
+                if (MobsterSession.accountId.value != account) return@launch
+                if (action == "delete" && collection == "playlist:" + id) collection = "playlists"
+                if (action == "remove" && selected == "playlist:" + id && collection == selected)
+                    recommendations = recommendations.filterNot { it.url == track }
+                playlistRefresh++
+                addTrack = null; naming = false; deletePlaylist = null
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { android.widget.Toast.makeText(context, "Playlist change failed", android.widget.Toast.LENGTH_SHORT).show() }
+            finally { playlistBusy = false }
+        }
+    }
+    if (naming) AlertDialog(onDismissRequest = { if (!playlistBusy) naming = false },
+        title = { Text(if (editPlaylist == null) "New playlist" else "Rename playlist") },
+        text = { OutlinedTextField(playlistName, { playlistName = it.take(100) }, singleLine = true, label = { Text("Name") }) },
+        confirmButton = { TextButton(enabled = !playlistBusy && playlistName.isNotBlank(), onClick = {
+            val editing = editPlaylist
+            mutatePlaylist(if (editing == null) "create" else "rename",
+                editing?.id ?: java.util.UUID.randomUUID().toString(), playlistName.trim())
+        }) { Text("Save") } },
+        dismissButton = { TextButton(enabled = !playlistBusy, onClick = { naming = false }) { Text("Cancel") } })
+    deletePlaylist?.let { target ->
+        AlertDialog(onDismissRequest = { if (!playlistBusy) deletePlaylist = null }, title = { Text("Delete playlist?") },
+            text = { Text(target.name) }, confirmButton = { TextButton(enabled = !playlistBusy,
+                onClick = { mutatePlaylist("delete", target.id) }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { deletePlaylist = null }) { Text("Cancel") } })
+    }
+    addTrack?.let { target ->
+        AlertDialog(onDismissRequest = { if (!playlistBusy) addTrack = null }, title = { Text("Add to playlist") },
+            text = { Column {
+                if (playlistBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (playlistError) Text("Could not load playlists")
+                if (!playlistBusy && playlists.isEmpty()) Text("Create a playlist in the Playlists tab first.")
+                LazyColumn(Modifier.heightIn(max = 300.dp)) {
+                    itemsIndexed(playlists, key = { _, p -> p.id }) { _, p ->
+                        TextButton(enabled = !playlistBusy, onClick = { mutatePlaylist("add", p.id, track = target.url) }) { Text(p.name) }
+                    }
+                }
+            } }, confirmButton = { TextButton(enabled = !playlistBusy, onClick = { addTrack = null }) { Text("Close") } })
+    }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 100.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
@@ -133,15 +199,39 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
         }
         item {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf("feed" to "For you", "recent" to "Recent", "saved" to "Saved", "liked" to "Liked", "downloads" to "Offline").forEach { (key, label) ->
+                listOf("feed" to "For you", "recent" to "Recent", "saved" to "Saved", "liked" to "Liked", "playlists" to "Playlists", "downloads" to "Offline").forEach { (key, label) ->
                     MobsterUnderlineTab(label, collection == key) { collection = key }
                 }
             }
         }
-        if (collection != "downloads") {
+        if (collection == "playlists") {
+            item {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Playlists", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    if (owner != null) TextButton(enabled = !playlistBusy, onClick = {
+                        editPlaylist = null; playlistName = ""; naming = true
+                    }) { Text("New") }
+                }
+                if (owner == null) TextButton(onClick = { context.startActivity(Intent(context, MobsterAuthenticationActivity::class.java)) }) { Text("Sign in") }
+                if (playlistBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (playlistError) TextButton(onClick = { playlistRefresh++ }) { Text("Retry") }
+                else if (!playlistBusy && owner != null && playlists.isEmpty()) Text("No playlists yet")
+            }
+            itemsIndexed(playlists, key = { _, p -> p.id }) { _, p ->
+                Row(Modifier.fillMaxWidth().clickable { collection = "playlist:" + p.id }.padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.MusicNote, null)
+                    Text(p.name, Modifier.weight(1f).padding(horizontal = 12.dp), maxLines = 2)
+                    TextButton(enabled = !playlistBusy, onClick = { editPlaylist = p; playlistName = p.name; naming = true }) { Text("Rename") }
+                    TextButton(enabled = !playlistBusy, onClick = { deletePlaylist = p }) { Text("Delete") }
+                }
+            }
+        }
+        if (collection != "downloads" && collection != "playlists") {
         item {
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(when (collection) { "recent" -> "Recently played"; "saved" -> "Saved tracks"; "liked" -> "Liked tracks"; else -> "For you" }, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(when (collection) { "recent" -> "Recently played"; "saved" -> "Saved tracks"; "liked" -> "Liked tracks"; else -> if (collection.startsWith("playlist:")) activePlaylist?.name ?: "Playlist" else "For you" }, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                if (collection.startsWith("playlist:")) TextButton(onClick = { collection = "playlists" }) { Text("Back") }
                 TextButton(onClick = { feedRefresh++ }, enabled = !feedBusy) { Text("Refresh") }
             }
             if (feedBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -168,6 +258,12 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                 Box {
                     TextButton(enabled = track.url !in pendingFeedback && !feedBusy, onClick = { menu = true }) { Text("⋯") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        if (owner != null) DropdownMenuItem(text = { Text("Add to playlist") }, onClick = {
+                            menu = false; addTrack = track
+                        })
+                        if (collection.startsWith("playlist:")) DropdownMenuItem(text = { Text("Remove from playlist") }, onClick = {
+                            menu = false; mutatePlaylist("remove", collection.removePrefix("playlist:"), track = track.url)
+                        })
                         DropdownMenuItem(text = { Text(if (state.liked) "Unlike" else "Like") }, onClick = {
                             menu = false; updateFeedback(track, if (state.liked) "unlike" else "like")
                         })

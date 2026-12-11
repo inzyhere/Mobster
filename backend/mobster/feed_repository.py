@@ -1126,12 +1126,105 @@ class PostgresFeedRepository:
             ]
         }
 
-    def get_music_library(self, kind, *, account_id, feed_session_token=None, limit=30, cursor=None):
+    def music_playlists(self, account_id):
         if not account_id:
             raise PermissionError("sign-in required")
-        if kind not in {"recent", "saved", "liked"} or not 1 <= limit <= 50:
+        with self.connection.cursor() as cur:
+            cur.execute("""SELECT playlist_id, name, updated_at FROM music_playlist
+                WHERE account_id = %s ORDER BY updated_at DESC, playlist_id DESC LIMIT 100""", (account_id,))
+            return {"items": [{"playlistId": str(row[0]), "name": row[1], "updatedAt": _iso(row[2])}
+                              for row in cur.fetchall()]}
+
+    def change_music_playlist(self, account_id, payload, feed_session_token=None):
+        if not account_id:
+            raise PermissionError("sign-in required")
+        if not isinstance(payload, dict):
+            raise ValueError("invalid playlist action")
+        action = payload.get("action")
+        fields = {"create": {"action", "playlistId", "name"}, "rename": {"action", "playlistId", "name"},
+                  "delete": {"action", "playlistId"}, "add": {"action", "playlistId", "contentId"},
+                  "remove": {"action", "playlistId", "contentId"}}
+        if action not in fields or set(payload) != fields[action]:
+            raise ValueError("invalid playlist action")
+        playlist_id = str(uuid.UUID(str(payload["playlistId"])))
+        if action in {"create", "rename"}:
+            name = payload["name"]
+            if not isinstance(name, str) or not 1 <= len(name.strip()) <= 100 or any(ord(c) < 32 for c in name):
+                raise ValueError("invalid playlist name")
+            name = name.strip()
+        if action in {"add", "remove"}:
+            content_id = str(uuid.UUID(str(payload["contentId"])))
+        if action == "add":
+            session_id, owner = self._resolve_session(feed_session_token)
+            if owner != account_id:
+                raise InvalidFeedSession("feed session account mismatch")
+        with self.connection.cursor() as cur:
+            cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                        ("mobster:music-playlist:" + str(account_id),))
+            cur.execute("SELECT name FROM music_playlist WHERE playlist_id = %s AND account_id = %s",
+                        (playlist_id, account_id))
+            existing = cur.fetchone()
+            if action == "create":
+                if existing:
+                    return {"playlistId": playlist_id, "name": existing[0]}
+                cur.execute("SELECT count(*) FROM music_playlist WHERE account_id = %s", (account_id,))
+                if cur.fetchone()[0] >= 100:
+                    raise ValueError("playlist limit reached")
+                cur.execute("""INSERT INTO music_playlist (playlist_id, account_id, name)
+                    VALUES (%s, %s, %s) ON CONFLICT (playlist_id) DO NOTHING""", (playlist_id, account_id, name))
+                if not cur.rowcount:
+                    raise ValueError("playlist identity conflict")
+                return {"playlistId": playlist_id, "name": name}
+            if not existing:
+                raise PermissionError("playlist unavailable")
+            if action == "rename":
+                cur.execute("UPDATE music_playlist SET name = %s, updated_at = now() WHERE playlist_id = %s AND account_id = %s",
+                            (name, playlist_id, account_id))
+            elif action == "delete":
+                cur.execute("DELETE FROM music_playlist WHERE playlist_id = %s AND account_id = %s", (playlist_id, account_id))
+            elif action == "remove":
+                cur.execute("DELETE FROM music_playlist_track WHERE playlist_id = %s AND content_id = %s",
+                            (playlist_id, content_id))
+            else:
+                cur.execute("""SELECT 1 FROM feed_session_item e JOIN content_item c ON c.content_id = e.content_id
+                    JOIN fluxhub_account a ON a.account_id = c.creator_account_id
+                    WHERE e.feed_session_id = %s AND c.content_id = %s
+                      AND c.media_type = 'audio' AND c.source_type = 'catalogue_asset'
+                      AND c.visibility = 'public' AND c.publication_state = 'published'
+                      AND c.rights_state = 'cleared' AND c.moderation_state = 'approved'
+                      AND c.safety_state = 'clean' AND c.availability_state = 'available'
+                      AND c.deleted_at IS NULL AND a.account_status = 'active'
+                      AND NOT EXISTS (SELECT 1 FROM account_block b
+                        WHERE (b.blocker_account_id = %s AND b.blocked_account_id = c.creator_account_id)
+                           OR (b.blocked_account_id = %s AND b.blocker_account_id = c.creator_account_id))""",
+                    (session_id, content_id, account_id, account_id))
+                if not cur.fetchone():
+                    raise ValueError("track unavailable")
+                cur.execute("SELECT count(*), COALESCE(bool_or(content_id = %s), false) FROM music_playlist_track WHERE playlist_id = %s",
+                            (content_id, playlist_id))
+                count, already_added = cur.fetchone()
+                if count >= 500 and not already_added:
+                    raise ValueError("playlist track limit reached")
+                cur.execute("""INSERT INTO music_playlist_track (playlist_id, content_id)
+                    VALUES (%s, %s) ON CONFLICT (playlist_id, content_id) DO NOTHING""", (playlist_id, content_id))
+            if action in {"add", "remove"}:
+                cur.execute("UPDATE music_playlist SET updated_at = now() WHERE playlist_id = %s AND account_id = %s",
+                            (playlist_id, account_id))
+        return {"playlistId": playlist_id, "ok": True}
+
+    def get_music_library(self, kind, *, account_id, feed_session_token=None, limit=30, cursor=None, playlist_id=None):
+        if not account_id:
+            raise PermissionError("sign-in required")
+        if kind not in {"recent", "saved", "liked", "playlist"} or not 1 <= limit <= 50:
             raise ValueError("invalid music collection or limit")
-        scope = "music_library_" + kind
+        if kind == "playlist":
+            playlist_id = str(uuid.UUID(str(playlist_id)))
+            with self.connection.cursor() as cur:
+                cur.execute("SELECT 1 FROM music_playlist WHERE playlist_id = %s AND account_id = %s",
+                            (playlist_id, account_id))
+                if not cur.fetchone():
+                    raise PermissionError("playlist unavailable")
+        scope = "music_library_" + kind + (":" + playlist_id if kind == "playlist" else "")
         decoded = self._decode_cursor(cursor, scope, None, account_id)
         stamp = decoded["p"] if decoded else None
         identity = decoded["i"] if decoded else None
@@ -1145,6 +1238,11 @@ class PostgresFeedRepository:
             when = "l.last_played_at"
             condition = "AND l.last_played_at >= now() - interval '90 days'"
             params = [account_id]
+        elif kind == "playlist":
+            source = "(SELECT t.content_id, t.added_at, p.account_id, p.playlist_id FROM music_playlist_track t JOIN music_playlist p ON p.playlist_id = t.playlist_id) l"
+            when = "l.added_at"
+            condition = "AND l.playlist_id = %s"
+            params = [account_id, playlist_id]
         else:
             source = "feed_item_feedback l"
             when = "l.last_event_at"

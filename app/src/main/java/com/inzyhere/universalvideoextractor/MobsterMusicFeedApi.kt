@@ -24,11 +24,30 @@ internal object MobsterMusicFeedApi {
         check(MobsterSession.accountId.value == owner) { "Account changed" }
         return result
     }
+    data class Playlist(val id: String, val name: String)
+    suspend fun playlists(owner: String): List<Playlist> {
+        val items = request(owner, "GET", "/music/playlists").optJSONArray("items") ?: JSONArray()
+        return (0 until minOf(items.length(), 100)).mapNotNull { i ->
+            val row = items.optJSONObject(i) ?: return@mapNotNull null
+            val id = runCatching { UUID.fromString(row.getString("playlistId")).toString() }.getOrNull() ?: return@mapNotNull null
+            Playlist(id, row.optString("name"))
+        }
+    }
+    suspend fun changePlaylist(owner: String, action: String, id: String, name: String? = null, track: String? = null) {
+        val body = JSONObject().put("action", action).put("playlistId", UUID.fromString(id).toString())
+        name?.let { body.put("name", it) }
+        track?.let { body.put("contentId", contentId(it) ?: error("Invalid track")) }
+        val token = current?.takeIf { it.owner == owner }?.token
+        request(owner, "POST", "/music/playlists", body, token)
+    }
     suspend fun page(owner: String?, cursor: String?, collection: String = "feed"): Page = pageMutex.withLock {
-        require(collection in setOf("feed", "recent", "saved", "liked"))
+        val playlistId = collection.takeIf { it.startsWith("playlist:") }?.removePrefix("playlist:")
+            ?.let { UUID.fromString(it).toString() }
+        require(playlistId != null || collection in setOf("feed", "recent", "saved", "liked"))
         if (collection != "feed") require(owner != null) { "Sign in to your music library" }
         val existing = current?.takeIf { it.owner == owner }?.token
-        val endpoint = if (collection == "feed") "/feed?surface=music&limit=30" else "/music/library/$collection?limit=30"
+        val endpoint = if (playlistId != null) "/music/playlists/$playlistId/tracks?limit=30"
+            else if (collection == "feed") "/feed?surface=music&limit=30" else "/music/library/$collection?limit=30"
         val path = endpoint + if (cursor == null) "" else "&cursor=" + Uri.encode(cursor)
         val result = try { request(owner, "GET", path, token = existing) }
         catch (e: AccountError) {

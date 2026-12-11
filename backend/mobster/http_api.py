@@ -245,9 +245,13 @@ class FeedHttpApi:
         is_account_security_route = is_credentials_route or is_passkey_revoke_route
         music_playback_match = re.fullmatch(r"/feed/music/([0-9a-fA-F-]{36})/playback", path)
         music_library_match = re.fullmatch(r"/music/library/(recent|saved|liked)", path)
-        if (music_playback_match or music_library_match) and method != "GET":
+        music_playlist_route = path == "/music/playlists"
+        music_playlist_tracks_match = re.fullmatch(r"/music/playlists/([0-9a-fA-F-]{36})/tracks", path)
+        if music_playlist_route and method not in {"GET", "POST"}:
             return self._response(start_response, "405 Method Not Allowed", self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
-        if path not in {"/feed", "/feed/events", "/feed/feedback", "/social/posts", "/topics"} and not is_rights_route and not is_review_route and not is_review_queue_route and not is_content_review_route and not is_content_review_queue_route and not asset_rights_submit_route and not asset_rights_review_route and not asset_rights_queue_route and not asset_moderation_route and not asset_moderation_queue_route and not asset_status_route and not asset_download_route and not asset_publish_route and not is_upload_create_route and not is_upload_finalize_route and not is_auth_route and not is_account_security_route and not is_owner_uploads_route and not is_my_profile_route and not is_account_profile_route and not is_username_claim_route and not is_library_route and not is_engagement_sync_route and not is_community_route and not is_notification_route and not is_follow_route and not is_post_like_route and not is_comment_route and not is_comment_review_route and not is_community_media_route and not is_relationship_read and not is_block_route and not is_account_search and not is_asset_grant and not is_avatar_route and not is_report_route and not is_report_review_route and not is_withdraw_route and not is_review_access_route and not is_safety_queue_route and not is_preview_route and not music_playback_match and not music_library_match:
+        if (music_playback_match or music_library_match or music_playlist_tracks_match) and method != "GET":
+            return self._response(start_response, "405 Method Not Allowed", self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
+        if path not in {"/feed", "/feed/events", "/feed/feedback", "/social/posts", "/topics"} and not is_rights_route and not is_review_route and not is_review_queue_route and not is_content_review_route and not is_content_review_queue_route and not asset_rights_submit_route and not asset_rights_review_route and not asset_rights_queue_route and not asset_moderation_route and not asset_moderation_queue_route and not asset_status_route and not asset_download_route and not asset_publish_route and not is_upload_create_route and not is_upload_finalize_route and not is_auth_route and not is_account_security_route and not is_owner_uploads_route and not is_my_profile_route and not is_account_profile_route and not is_username_claim_route and not is_library_route and not is_engagement_sync_route and not is_community_route and not is_notification_route and not is_follow_route and not is_post_like_route and not is_comment_route and not is_comment_review_route and not is_community_media_route and not is_relationship_read and not is_block_route and not is_account_search and not is_asset_grant and not is_avatar_route and not is_report_route and not is_report_review_route and not is_withdraw_route and not is_review_access_route and not is_safety_queue_route and not is_preview_route and not music_playback_match and not music_library_match and not music_playlist_route and not music_playlist_tracks_match:
             return self._response(start_response, "404 Not Found",
                                   self._problem(request_id, 404, "not_found", "Not Found"))
         if (path in {"/feed", "/feed/feedback", "/topics", "/moderation/rights-declarations", "/moderation/social-posts", "/moderation/asset-rights-declarations", "/moderation/catalogue-assets"} and method != "GET") or ((asset_status_route or asset_download_route) and method != "GET") or (
@@ -263,7 +267,18 @@ class FeedHttpApi:
             connection = self.connection_factory()
             repository = self.repository_factory(connection, self.cursor_secret)
 
-            if music_library_match:
+            if music_playlist_route:
+                if not account_id:
+                    raise PermissionError("sign-in required")
+                if method == "GET":
+                    result = repository.music_playlists(account_id)
+                else:
+                    result = repository.change_music_playlist(account_id, self._read_json(environ),
+                        self._header(environ, "X-Feed-Session") or None)
+                connection.commit()
+                return self._response(start_response, "200 OK", result)
+
+            if music_library_match or music_playlist_tracks_match:
                 if not account_id:
                     raise PermissionError("sign-in required")
                 query = parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True)
@@ -273,8 +288,10 @@ class FeedHttpApi:
                 cursor = query.get("cursor", [None])[0]
                 if cursor is not None and len(cursor) > 4096:
                     raise ValueError("cursor too long")
-                result = repository.get_music_library(music_library_match.group(1), account_id=account_id,
-                    feed_session_token=self._header(environ, "X-Feed-Session") or None, limit=limit, cursor=cursor)
+                kwargs = {"playlist_id": music_playlist_tracks_match.group(1)} if music_playlist_tracks_match else {}
+                result = repository.get_music_library("playlist" if music_playlist_tracks_match else music_library_match.group(1),
+                    account_id=account_id, feed_session_token=self._header(environ, "X-Feed-Session") or None,
+                    limit=limit, cursor=cursor, **kwargs)
                 connection.commit()
                 return self._response(start_response, "200 OK", result)
 
