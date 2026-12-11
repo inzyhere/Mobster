@@ -24,6 +24,29 @@ internal object MobsterMusicFeedApi {
         check(MobsterSession.accountId.value == owner) { "Account changed" }
         return result
     }
+    data class OpenTrack(val id: String, val title: String, val creator: String,
+                         val source: String, val license: String, val sourcePage: String, val licenseUrl: String)
+    data class OpenPage(val tracks: List<OpenTrack>, val nextPage: Int?)
+    suspend fun openMusic(owner: String?, query: String, page: Int = 1): OpenPage {
+        require(query.trim().length in 2..100 && page in 1..5)
+        val result = request(owner, "GET", "/music/discover/openverse?q=" + Uri.encode(query.trim()) + "&page=" + page)
+        val rows = result.optJSONArray("items") ?: JSONArray()
+        fun safeUrl(raw: String): Boolean {
+            val uri = Uri.parse(raw)
+            return uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null &&
+                (uri.port == -1 || uri.port == 443)
+        }
+        return OpenPage((0 until minOf(rows.length(), 20)).mapNotNull { i ->
+            val row = rows.optJSONObject(i) ?: return@mapNotNull null
+            val id = runCatching { UUID.fromString(row.getString("id")).toString() }.getOrNull() ?: return@mapNotNull null
+            val sourcePage = row.optString("sourcePage")
+            val licenseUrl = row.optString("licenseUrl")
+            if (!safeUrl(sourcePage) || !safeUrl(licenseUrl)) return@mapNotNull null
+            OpenTrack(id, row.optString("title").take(300), row.optString("creator").take(200),
+                row.optString("source").take(80), row.optString("license").uppercase(java.util.Locale.ROOT),
+                sourcePage, licenseUrl)
+        }, result.optInt("nextPage", -1).takeIf { it in 2..5 && it > page })
+    }
     data class Creator(val id: String, val name: String)
     data class CreatorPage(val creators: List<Creator>, val cursor: String?)
     suspend fun creators(owner: String?, query: String, cursor: String? = null): CreatorPage {
