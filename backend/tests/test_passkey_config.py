@@ -55,3 +55,9 @@ class PasskeyConfigTests(unittest.TestCase):
         self.env["MOBSTER_WEBAUTHN_ORIGINS"] = '["https://other.example.net"]'
         with self.assertRaises(ValueError):
             configured_passkey_service(self.env)
+
+    def test_raw_android_origin_cannot_bypass_assetlinks_fingerprints(self):
+        self.env["MOBSTER_WEBAUTHN_ORIGINS"] = '["' + android_origin(self.fingerprint) + '"]'
+        self.env.pop("MOBSTER_ANDROID_CERT_SHA256")
+        with self.assertRaises(ValueError):
+            configured_passkey_service(self.env)

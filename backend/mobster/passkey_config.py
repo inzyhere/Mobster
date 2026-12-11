@@ -43,6 +43,8 @@ def configured_passkey_service(environ):
             raise ValueError("MOBSTER_WEBAUTHN_ORIGINS must be an array of strings")
     # The same explicitly configured signing certificates authorize the Android
     # WebAuthn origins and the public Digital Asset Links association.
+    if any(not origin.startswith("https://") for origin in origins):
+        raise ValueError("MOBSTER_WEBAUTHN_ORIGINS accepts only HTTPS web origins; configure Android signing fingerprints separately")
     origins.extend(android_origin(value) for value in fingerprints)
     return PasskeyAuthService(rp_id=rp_id, rp_name=rp_name, expected_origins=origins)
 

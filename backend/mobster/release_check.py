@@ -44,11 +44,13 @@ def probe_search(origin, query):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--schema", action="store_true")
+    parser.add_argument("--auth-schema", action="store_true",
+                        help="Read-only legacy migration preconditions or native identity integrity")
     parser.add_argument("--search-origin")
     parser.add_argument("--query", default="robots exclusion protocol")
     args = parser.parse_args()
-    if not args.schema and not args.search_origin:
-        parser.error("select --schema or --search-origin")
+    if not args.schema and not args.auth_schema and not args.search_origin:
+        parser.error("select --schema, --auth-schema or --search-origin")
     result = {}
     failed = False
     if args.schema:
@@ -57,6 +59,13 @@ def main():
             connection.execute("SET TRANSACTION READ ONLY")
             result["schema"] = migration_status(connection)
         failed = not result["schema"]["ready"]
+    if args.auth_schema:
+        import psycopg
+        from .auth_readiness import auth_schema_status
+        with psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=10) as connection:
+            connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            result["authSchema"] = auth_schema_status(connection)
+        failed = failed or not result["authSchema"]["ready"]
     if args.search_origin:
         try:
             result["search"] = probe_search(args.search_origin, args.query)
