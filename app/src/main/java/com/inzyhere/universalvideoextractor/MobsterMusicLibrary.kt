@@ -55,11 +55,26 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
     var feedBusy by remember(owner) { mutableStateOf(true) }
     var feedError by remember(owner) { mutableStateOf(false) }
     var feedRefresh by remember(owner) { mutableIntStateOf(0) }
+    var feedback by remember(owner) { mutableStateOf<Map<String, MobsterMusicFeedApi.Feedback>>(emptyMap()) }
+    var pendingFeedback by remember(owner) { mutableStateOf<Set<String>>(emptySet()) }
+    fun updateFeedback(track: PlayerQueueItem, kind: String) {
+        val key = track.url
+        if (key in pendingFeedback) return
+        pendingFeedback = pendingFeedback + key
+        scope.launch {
+            try {
+                MobsterMusicFeedApi.event(key, kind, owner = owner)
+                feedback = feedback + MobsterMusicFeedApi.feedback(owner, listOf(key))
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { android.widget.Toast.makeText(context, "Could not confirm feedback", android.widget.Toast.LENGTH_SHORT).show() }
+            finally { pendingFeedback = pendingFeedback - key }
+        }
+    }
     LaunchedEffect(owner, feedRefresh) {
         feedBusy = true; feedError = false
         try {
             val page = MobsterMusicFeedApi.page(owner, null)
-            recommendations = page.tracks; nextCursor = page.cursor
+            recommendations = page.tracks; nextCursor = page.cursor; feedback = page.feedback
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { feedError = true }
         finally { feedBusy = false }
@@ -122,12 +137,26 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                 Column(Modifier.weight(1f)) {
                     Text(track.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
                     if (track.artist.isNotBlank()) Text(track.artist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val markers = feedback[track.url]?.let { state -> listOfNotNull(
+                        "Liked".takeIf { state.liked }, "Saved".takeIf { state.saved }, "Not interested".takeIf { state.hidden }) }.orEmpty()
+                    if (markers.isNotEmpty()) Text(markers.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                 }
-                var liked by remember(track.url) { mutableStateOf(false) }
-                TextButton(enabled = !liked, onClick = { scope.launch {
-                    try { MobsterMusicFeedApi.event(track.url, "like", owner = owner); liked = true }
-                    catch (e: CancellationException) { throw e } catch (_: Exception) { android.widget.Toast.makeText(context, "Could not save feedback", android.widget.Toast.LENGTH_SHORT).show() }
-                } }) { Text(if (liked) "Liked" else "Like") }
+                val state = feedback[track.url] ?: MobsterMusicFeedApi.Feedback()
+                var menu by remember(track.url) { mutableStateOf(false) }
+                Box {
+                    TextButton(enabled = track.url !in pendingFeedback && !feedBusy, onClick = { menu = true }) { Text("⋯") }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text(if (state.liked) "Unlike" else "Like") }, onClick = {
+                            menu = false; updateFeedback(track, if (state.liked) "unlike" else "like")
+                        })
+                        DropdownMenuItem(text = { Text(if (state.saved) "Remove from saved" else "Save track") }, onClick = {
+                            menu = false; updateFeedback(track, if (state.saved) "unsave" else "save")
+                        })
+                        DropdownMenuItem(text = { Text(if (state.hidden) "Undo not interested" else "Not interested") }, onClick = {
+                            menu = false; updateFeedback(track, if (state.hidden) "undo_not_interested" else "not_interested")
+                        })
+                    }
+                }
                 IconButton(onClick = { playRecommended(index) }) { Icon(Icons.Filled.PlayArrow, "Play track") }
             }
         }
@@ -138,6 +167,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                 try {
                     val page = MobsterMusicFeedApi.page(owner, cursor)
                     recommendations = (recommendations + page.tracks).distinctBy { it.url }; nextCursor = page.cursor
+                    feedback = feedback + page.feedback
                 } catch (e: CancellationException) { throw e } catch (_: Exception) { feedError = true }
                 finally { feedBusy = false }
             } }) { Text("Load more") }

@@ -9,7 +9,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 internal object MobsterMusicFeedApi {
-    data class Page(val tracks: List<PlayerQueueItem>, val cursor: String?)
+    data class Feedback(val liked: Boolean = false, val saved: Boolean = false, val hidden: Boolean = false)
+    data class Page(val tracks: List<PlayerQueueItem>, val cursor: String?, val feedback: Map<String, Feedback>)
     private data class FeedSession(val owner: String?, val token: String)
     @Volatile private var current: FeedSession? = null
     private val pageMutex = Mutex()
@@ -35,18 +36,33 @@ internal object MobsterMusicFeedApi {
         require(token.length in 20..256)
         current = FeedSession(owner, token)
         val items = result.optJSONArray("items") ?: JSONArray()
-        Page((0 until minOf(items.length(), 50)).mapNotNull { i ->
+        val tracks = (0 until minOf(items.length(), 50)).mapNotNull { i ->
             val row = items.optJSONObject(i) ?: return@mapNotNull null
             if (row.optString("mediaType") != "audio" || row.optString("sourceType") != "catalogue_asset") return@mapNotNull null
             val id = runCatching { UUID.fromString(row.getString("contentId")).toString() }.getOrNull() ?: return@mapNotNull null
             PlayerQueueItem(url = "mobster-audio:" + id, title = row.optString("title").take(300),
                 artist = row.optString("creatorName").take(160), platform = "Mobster",
                 thumbnail = row.optString("thumbnailUrl").takeIf { it.startsWith("https://") }.orEmpty())
-        }, result.optString("nextCursor").takeUnless { it.isBlank() || it == "null" })
+        }
+        Page(tracks, result.optString("nextCursor").takeUnless { it.isBlank() || it == "null" },
+            feedback(owner, tracks.map { it.url }))
     }
-    suspend fun resolve(key: String): JSONObject {
+    suspend fun feedback(owner: String?, keys: List<String>): Map<String, Feedback> {
+        val ids = keys.mapNotNull(::contentId).distinct().take(100)
+        if (ids.isEmpty()) return emptyMap()
+        val token = current?.takeIf { it.owner == owner }?.token ?: error("Music feed session unavailable")
+        val result = request(owner, "GET", "/feed/feedback?contentIds=" + Uri.encode(ids.joinToString(",")), token = token)
+        val rows = result.optJSONArray("items") ?: JSONArray()
+        return buildMap {
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                val id = row.optString("contentId")
+                if (id in ids) put("mobster-audio:" + id, Feedback(row.optBoolean("liked"), row.optBoolean("saved"), row.optBoolean("notInterested")))
+            }
+        }
+    }
+    suspend fun resolve(key: String, owner: String?): JSONObject {
         val id = contentId(key) ?: error("Invalid music identity")
-        val owner = MobsterSession.accountId.value
         val token = current?.takeIf { it.owner == owner }?.token ?: error("Open the Music feed again")
         val response = request(owner, "GET", "/feed/music/" + id + "/playback", token = token)
         require(response.optString("contentId") == id)

@@ -103,6 +103,8 @@ class MobsterPlaybackService : MediaSessionService() {
     private var musicSignalOwner: String? = null
     private var musicListenMs = 0L
     private var musicLastTick = 0L
+    private var musicLastReportedMs = 0L
+    private var musicWasPlaying = false
     private fun sendMusicEvent(key: String, event: String, duration: Long = 0L, owner: String? = MobsterSession.accountId.value) {
         if (MobsterMusicFeedApi.contentId(key) == null) return
         restoreScope.launch {
@@ -110,20 +112,27 @@ class MobsterPlaybackService : MediaSessionService() {
             catch (e: CancellationException) { throw e } catch (_: Exception) { }
         }
     }
-    private fun recordMusicListening() {
+    private fun recordMusicListening(force: Boolean = false) {
         val key = activePlaybackKey
-        val owner = MobsterSession.accountId.value
+        val owner = audioUiSession.value?.feedOwner
         val now = SystemClock.elapsedRealtime()
         if (musicSignalKey != key || musicSignalOwner != owner) {
-            musicSignalKey = key; musicSignalOwner = owner; musicListenMs = 0L; musicLastTick = now
+            musicSignalKey = key; musicSignalOwner = owner
+            musicListenMs = 0L; musicLastReportedMs = 0L; musicLastTick = now
+            musicWasPlaying = false
         }
-        if (key != null && activeAudioOnly && player.isPlaying && MobsterMusicFeedApi.contentId(key) != null) {
-            musicListenMs += (now - musicLastTick).coerceIn(0L, 3000L)
-            if (musicListenMs >= 15000L) {
-                sendMusicEvent(key, "watch_duration", musicListenMs, owner); musicListenMs = 0L
+        if (key != null && activeAudioOnly && MobsterMusicFeedApi.contentId(key) != null &&
+            owner == MobsterSession.accountId.value) {
+            if (musicWasPlaying) musicListenMs = (musicListenMs +
+                (now - musicLastTick).coerceIn(0L, 3000L)).coerceAtMost(86400000L)
+            if (musicListenMs - musicLastReportedMs >= 15000L ||
+                (force && musicListenMs > musicLastReportedMs)) {
+                sendMusicEvent(key, "watch_duration", musicListenMs, owner)
+                musicLastReportedMs = musicListenMs
             }
         }
         musicLastTick = now
+        musicWasPlaying = player.isPlaying
     }
     private val checkpoint = object : Runnable {
         override fun run() {
@@ -142,6 +151,7 @@ class MobsterPlaybackService : MediaSessionService() {
         val shuffle: Boolean = false,
         val repeatMode: Int = 0,
         val localUri: android.net.Uri? = null,
+        val feedOwner: String? = null,
         val loading: Boolean = true,
         val error: String = ""
     )
@@ -157,6 +167,7 @@ class MobsterPlaybackService : MediaSessionService() {
     }
 
     private fun loadAudio(session: AudioUiSession, retry: Boolean = false) {
+        recordMusicListening(force = true)
         audioGeneration++
         val generation = audioGeneration
         audioLoadJob?.cancel()
@@ -171,11 +182,15 @@ class MobsterPlaybackService : MediaSessionService() {
                     localBinder.playLocalMedia(session.localUri, track.title, session.playbackKey, true, managedAudio = true)
                 } else {
                     val result = if (MobsterMusicFeedApi.contentId(track.url) != null)
-                        MobsterMusicFeedApi.resolve(track.url)
+                        MobsterMusicFeedApi.resolve(track.url, session.feedOwner)
                     else JSONObject(PlaybackStreamResolver.resolve(
                         this@MobsterPlaybackService, track.url, "{}", forceRefresh = retry, audioOnly = true))
                     coroutineContext.ensureActive()
                     if (generation != audioGeneration) return@launch
+                    if (MobsterMusicFeedApi.contentId(track.url) != null && session.feedOwner != MobsterSession.accountId.value) {
+                        audioUiSession.value = session.copy(loading = false, error = "Account changed. Reopen Music.")
+                        return@launch
+                    }
                     if (!result.optBoolean("ok")) {
                         val message = if (result.optString("error_code") == "official_player_required")
                             "This source requires its official video player. Separate audio is unavailable."
@@ -238,11 +253,17 @@ class MobsterPlaybackService : MediaSessionService() {
             get() = activeAudioOnly
         internal val audioState: StateFlow<AudioUiSession?> get() = audioUiSession
         internal fun startAudio(track: PlayerQueueItem, queue: List<PlayerQueueItem>, local: android.net.Uri?, attach: Boolean) {
-            if (attach && audioUiSession.value != null) return
+            if (attach && audioUiSession.value != null) {
+                val active = audioUiSession.value ?: return
+                if (MobsterMusicFeedApi.contentId(active.track.url) != null && active.feedOwner != MobsterSession.accountId.value) {
+                    stopPlayback()
+                }
+                return
+            }
             val key = if (local != null) "local-media:" + local.toString().hashCode() else track.url
             val session = AudioUiSession(key, track,
                 queue.filter { it.url != track.url && (local == null || localAudioUri(it) != null) }.distinctBy { it.url }.take(100),
-                localUri = local)
+                localUri = local, feedOwner = MobsterSession.accountId.value)
             if (attach) {
                 if (activeAudioOnly && activePlaybackKey == key && player.currentMediaItem != null)
                     audioUiSession.value = session.copy(loading = false)
@@ -510,6 +531,7 @@ class MobsterPlaybackService : MediaSessionService() {
             player.playWhenReady = true
         }
         fun stopPlayback() {
+            recordMusicListening(force = true)
             cancelAudioQueue()
             // Capture the live playhead before stop()/clearMediaItems() reset it.
             // This checkpoint is required when Home is genuinely dismissed.
@@ -633,7 +655,8 @@ class MobsterPlaybackService : MediaSessionService() {
         mediaSession = MediaSession.Builder(this, player).build()
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlayingNow: Boolean) {
-                if (isPlayingNow && activeAudioOnly) activePlaybackKey?.let { sendMusicEvent(it, "watch_start") }
+                recordMusicListening(force = !isPlayingNow)
+                if (isPlayingNow && activeAudioOnly) activePlaybackKey?.let { sendMusicEvent(it, "watch_start", owner = audioUiSession.value?.feedOwner) }
                 isPlaying = isPlayingNow
                 persistPlaybackPosition()
             }
@@ -656,7 +679,8 @@ class MobsterPlaybackService : MediaSessionService() {
                     preferences.edit().remove(KEY_ACTIVE_PLAYBACK_KEY)
                         .remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR).remove(KEY_PLAY_WHEN_READY).apply()
                     val finishedKey = activePlaybackKey
-                    if (activeAudioOnly && finishedKey != null) sendMusicEvent(finishedKey, "watch_complete")
+                    recordMusicListening(force = true)
+                    if (activeAudioOnly && finishedKey != null) sendMusicEvent(finishedKey, "watch_complete", owner = audioUiSession.value?.feedOwner)
                     val generation = audioGeneration
                     progressHandler.post {
                         if (generation == audioGeneration && activePlaybackKey == finishedKey &&
@@ -687,6 +711,14 @@ class MobsterPlaybackService : MediaSessionService() {
             }
         })
         restoreLastPlayback()
+        restoreScope.launch {
+            MobsterSession.accountId.collect { owner ->
+                val session = audioUiSession.value
+                if (session != null && MobsterMusicFeedApi.contentId(session.track.url) != null && session.feedOwner != owner) {
+                    localBinder.stopPlayback()
+                }
+            }
+        }
         progressHandler.post(checkpoint)
     }
 
