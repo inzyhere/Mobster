@@ -67,7 +67,14 @@ chaquopy {
             buildPython(mobsterBuildPython)
         }
         pip {
-            install("yt-dlp[default]==2026.10.26")
+            // Python 3.14 is a compile-review compatibility target. Its Android
+            // wheel set cannot resolve the default extra (Brotli in particular).
+            // Keep full production dependencies on the default Python 3.11 target.
+            if (mobsterPythonVersion == "3.14") {
+                install("yt-dlp==2026.10.26")
+            } else {
+                install("yt-dlp[default]==2026.10.26")
+            }
         }
     }
 }
