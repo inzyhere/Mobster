@@ -201,12 +201,14 @@ def rank_feed_candidates(candidates, profile=None, surface="home", *, eligibilit
     """
     if eligibility_filtered is not True:
         raise ValueError("candidate eligibility must be enforced before ranking")
-    if surface not in {"home", "shorts", "topic", "search", "creator"}:
+    if surface not in {"home", "shorts", "topic", "search", "creator", "music"}:
         raise ValueError("unsupported feed surface")
     prepared = []
     originals = {}
     for record in candidates or []:
         item = adapt_candidate(record)
+        if surface == "music" and item["media_type"] != "audio":
+            continue
         identity = item["url"]
         if identity in originals:
             continue

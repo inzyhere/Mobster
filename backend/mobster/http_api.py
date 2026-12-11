@@ -31,7 +31,7 @@ from .upload_service import (
 )
 
 _MAX_BODY_BYTES = 64 * 1024
-_ALLOWED_SURFACES = {"home", "shorts", "topic", "creator"}
+_ALLOWED_SURFACES = {"home", "shorts", "topic", "creator", "music"}
 
 
 class MediaDeliveryAdapter(Protocol):
@@ -243,7 +243,10 @@ class FeedHttpApi:
                                             "/auth/passkeys/migration/verify"}
         )
         is_account_security_route = is_credentials_route or is_passkey_revoke_route
-        if path not in {"/feed", "/feed/events", "/feed/feedback", "/social/posts", "/topics"} and not is_rights_route and not is_review_route and not is_review_queue_route and not is_content_review_route and not is_content_review_queue_route and not asset_rights_submit_route and not asset_rights_review_route and not asset_rights_queue_route and not asset_moderation_route and not asset_moderation_queue_route and not asset_status_route and not asset_download_route and not asset_publish_route and not is_upload_create_route and not is_upload_finalize_route and not is_auth_route and not is_account_security_route and not is_owner_uploads_route and not is_my_profile_route and not is_account_profile_route and not is_username_claim_route and not is_library_route and not is_engagement_sync_route and not is_community_route and not is_notification_route and not is_follow_route and not is_post_like_route and not is_comment_route and not is_comment_review_route and not is_community_media_route and not is_relationship_read and not is_block_route and not is_account_search and not is_asset_grant and not is_avatar_route and not is_report_route and not is_report_review_route and not is_withdraw_route and not is_review_access_route and not is_safety_queue_route and not is_preview_route:
+        music_playback_match = re.fullmatch(r"/feed/music/([0-9a-fA-F-]{36})/playback", path)
+        if music_playback_match and method != "GET":
+            return self._response(start_response, "405 Method Not Allowed", self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
+        if path not in {"/feed", "/feed/events", "/feed/feedback", "/social/posts", "/topics"} and not is_rights_route and not is_review_route and not is_review_queue_route and not is_content_review_route and not is_content_review_queue_route and not asset_rights_submit_route and not asset_rights_review_route and not asset_rights_queue_route and not asset_moderation_route and not asset_moderation_queue_route and not asset_status_route and not asset_download_route and not asset_publish_route and not is_upload_create_route and not is_upload_finalize_route and not is_auth_route and not is_account_security_route and not is_owner_uploads_route and not is_my_profile_route and not is_account_profile_route and not is_username_claim_route and not is_library_route and not is_engagement_sync_route and not is_community_route and not is_notification_route and not is_follow_route and not is_post_like_route and not is_comment_route and not is_comment_review_route and not is_community_media_route and not is_relationship_read and not is_block_route and not is_account_search and not is_asset_grant and not is_avatar_route and not is_report_route and not is_report_review_route and not is_withdraw_route and not is_review_access_route and not is_safety_queue_route and not is_preview_route and not music_playback_match:
             return self._response(start_response, "404 Not Found",
                                   self._problem(request_id, 404, "not_found", "Not Found"))
         if (path in {"/feed", "/feed/feedback", "/topics", "/moderation/rights-declarations", "/moderation/social-posts", "/moderation/asset-rights-declarations", "/moderation/catalogue-assets"} and method != "GET") or ((asset_status_route or asset_download_route) and method != "GET") or (
@@ -258,6 +261,17 @@ class FeedHttpApi:
             account_id = None if migration else self._account_id(environ)
             connection = self.connection_factory()
             repository = self.repository_factory(connection, self.cursor_secret)
+
+            if music_playback_match:
+                token = self._header(environ, "X-Feed-Session")
+                if not token:
+                    raise InvalidFeedSession("X-Feed-Session is required")
+                content_id = str(uuid.UUID(music_playback_match.group(1)))
+                result = repository.get_music_playback(token, content_id, account_id, self.media_delivery)
+                if result is None:
+                    return self._response(start_response, "404 Not Found", self._problem(request_id, 404, "media_unavailable", "Music unavailable"))
+                connection.commit()
+                return self._response(start_response, "200 OK", result)
 
             if is_preview_route:
                 if not account_id:
@@ -801,7 +815,7 @@ class FeedHttpApi:
                 for item in result.get("items", []):
                     item["mediaUrl"] = None
                     item["thumbnailUrl"] = None
-                    if self.media_delivery is None or item.get("mediaType") == "text":
+                    if surface == "music" or self.media_delivery is None or item.get("mediaType") == "text":
                         continue
                     asset_id = item.get("attachmentContentId") or item.get("contentId")
                     if not asset_id:

@@ -109,6 +109,12 @@ class MixedMediaRankingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             service.rank_feed_candidates([], {"events": []})
 
+    def test_music_surface_excludes_non_audio(self):
+        records = [{"contentId": "audio", "creatorId": "u1", "title": "Track", "mediaType": "audio"},
+                   {"contentId": "video", "creatorId": "u2", "title": "Clip", "mediaType": "video"}]
+        result = service.rank_feed_candidates(records, surface="music", eligibility_filtered=True)
+        self.assertEqual([row["contentId"] for row in result], ["audio"])
+
     def test_rank_feed_returns_original_catalogue_records(self):
         records = [
             {"contentId": "c1", "creatorId": "u1", "title": "One", "mediaType": "video"},

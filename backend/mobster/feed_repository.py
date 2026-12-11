@@ -135,7 +135,7 @@ class PostgresFeedRepository:
                     active_ms = min(86400000, max(0, int(event.get("activeDurationMs") or 0)))
                     position = min(10000, max(0, int(event.get("position") or 0)))
                     surface = str(event.get("surface") or "home")
-                    if surface not in {"home", "topic", "search", "creator", "shorts"}:
+                    if surface not in {"home", "topic", "search", "creator", "shorts", "music"}:
                         surface = "home"
                 except (ValueError, TypeError, OverflowError):
                     continue
@@ -1115,10 +1115,29 @@ class PostgresFeedRepository:
             ]
         }
 
+    def get_music_playback(self, token, content_id, account_id, delivery):
+        session_id, owner = self._resolve_session(token)
+        if owner != account_id:
+            raise InvalidFeedSession('feed session account mismatch')
+        with self.connection.cursor() as cur:
+            cur.execute("""SELECT c.content_id FROM feed_session_item e
+                JOIN content_item c ON c.content_id = e.content_id
+                WHERE e.feed_session_id = %s AND c.content_id = %s
+                  AND c.media_type = 'audio' AND c.source_type = 'catalogue_asset'
+                  AND c.visibility = 'public'""", (session_id, content_id))
+            if not cur.fetchone():
+                return None
+        if delivery is None:
+            return None
+        url = delivery.resolve_published_asset(self.connection, content_id,
+            purpose='media', expires_in_seconds=300, account_id=account_id,
+            feed_item={'contentId': content_id, 'sourceType': 'catalogue_asset', 'mediaType': 'audio'})
+        return {'contentId': content_id, 'mediaUrl': url, 'expiresInSeconds': 300} if url else None
+
     def get_ranked_feed(self, feed_session_token=None, *, account_id=_UNSET,
                         surface="home", limit=20, cursor=None,
                         topic_id=None, creator_id=None):
-        if surface not in {"home", "shorts", "topic", "creator"}:
+        if surface not in {"home", "shorts", "topic", "creator", "music"}:
             raise ValueError("unsupported feed surface")
         limit = min(50, max(1, int(limit)))
         expected_account_id = account_id
@@ -1189,6 +1208,7 @@ class PostgresFeedRepository:
                      AND (%s::timestamptz IS NULL OR c.published_at < %s
                           OR (c.published_at = %s AND c.content_id < %s::uuid))
                      AND (%s <> 'shorts' OR (c.media_type = 'video' AND c.is_short))
+                     AND (%s <> 'music' OR (c.media_type = 'audio' AND c.source_type = 'catalogue_asset' AND c.visibility = 'public' AND c.rights_state = 'cleared'))
                      AND (%s <> 'creator' OR c.creator_account_id = %s::uuid)
                      AND (%s <> 'topic' OR EXISTS (
                          SELECT 1 FROM content_item_topic filter_topic
@@ -1210,7 +1230,7 @@ class PostgresFeedRepository:
         params = (
             account_id, account_id,
             cursor_time, cursor_time, cursor_time, cursor_id,
-            surface, surface, creator_id,
+            surface, surface, surface, creator_id,
             surface, topic_id,
             account_id, account_id, account_id,
             account_id, account_id, limit + 1,
@@ -1250,10 +1270,11 @@ class PostgresFeedRepository:
                             event_row_id
                      FROM feed_event
                      WHERE (account_id = %s OR (account_id IS NULL AND feed_session_id = %s))
+                       AND (%s <> 'music' OR surface = 'music')
                      ORDER BY occurred_at DESC, event_row_id DESC LIMIT 500
                    ) recent
                    ORDER BY occurred_at ASC, event_row_id ASC""",
-                (account_id, session_id),
+                (account_id, session_id, surface),
             )
             event_rows = cur.fetchall()
         event_payloads = []

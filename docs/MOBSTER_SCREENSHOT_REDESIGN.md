@@ -59,3 +59,6 @@ Native service mini player: real PlayerView, compact/expanded preview size anima
 
 ## Dedicated music library checkpoint
 - Added a Mobster Music bottom navigation destination and Home Music entry, with music-only search, real downloaded-audio library, play-all/shuffled local queues and downloads access. Downloads now open audio in the native player rather than an external app. Search opens the audio player directly and passes artist/album metadata. Local queue entries keep their content URI and playback key during next/previous/repeat. No fabricated recommendations or catalog. Visual/device verification pending.
+
+## Personalized Music feed checkpoint
+- Music navigation now has a For you feed backed by the shared /v1/feed music surface, account/guest sessions, feedback and service-side playback grants. Migration 031 and API documentation added. Production migration blocker remains; no database execution, build or device verification performed.

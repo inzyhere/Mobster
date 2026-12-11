@@ -99,9 +99,36 @@ class MobsterPlaybackService : MediaSessionService() {
     private val progressHandler = Handler(Looper.getMainLooper())
     private val restoreScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var restoreJob: Job? = null
+    private var musicSignalKey: String? = null
+    private var musicSignalOwner: String? = null
+    private var musicListenMs = 0L
+    private var musicLastTick = 0L
+    private fun sendMusicEvent(key: String, event: String, duration: Long = 0L, owner: String? = MobsterSession.accountId.value) {
+        if (MobsterMusicFeedApi.contentId(key) == null) return
+        restoreScope.launch {
+            try { MobsterMusicFeedApi.event(key, event, duration, owner) }
+            catch (e: CancellationException) { throw e } catch (_: Exception) { }
+        }
+    }
+    private fun recordMusicListening() {
+        val key = activePlaybackKey
+        val owner = MobsterSession.accountId.value
+        val now = SystemClock.elapsedRealtime()
+        if (musicSignalKey != key || musicSignalOwner != owner) {
+            musicSignalKey = key; musicSignalOwner = owner; musicListenMs = 0L; musicLastTick = now
+        }
+        if (key != null && activeAudioOnly && player.isPlaying && MobsterMusicFeedApi.contentId(key) != null) {
+            musicListenMs += (now - musicLastTick).coerceIn(0L, 3000L)
+            if (musicListenMs >= 15000L) {
+                sendMusicEvent(key, "watch_duration", musicListenMs, owner); musicListenMs = 0L
+            }
+        }
+        musicLastTick = now
+    }
     private val checkpoint = object : Runnable {
         override fun run() {
             persistPlaybackPosition()
+            recordMusicListening()
             progressHandler.postDelayed(this, 3_000L)
         }
     }
@@ -143,7 +170,9 @@ class MobsterPlaybackService : MediaSessionService() {
                 if (session.localUri != null) {
                     localBinder.playLocalMedia(session.localUri, track.title, session.playbackKey, true, managedAudio = true)
                 } else {
-                    val result = JSONObject(PlaybackStreamResolver.resolve(
+                    val result = if (MobsterMusicFeedApi.contentId(track.url) != null)
+                        MobsterMusicFeedApi.resolve(track.url)
+                    else JSONObject(PlaybackStreamResolver.resolve(
                         this@MobsterPlaybackService, track.url, "{}", forceRefresh = retry, audioOnly = true))
                     coroutineContext.ensureActive()
                     if (generation != audioGeneration) return@launch
@@ -604,6 +633,7 @@ class MobsterPlaybackService : MediaSessionService() {
         mediaSession = MediaSession.Builder(this, player).build()
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlayingNow: Boolean) {
+                if (isPlayingNow && activeAudioOnly) activePlaybackKey?.let { sendMusicEvent(it, "watch_start") }
                 isPlaying = isPlayingNow
                 persistPlaybackPosition()
             }
@@ -626,6 +656,7 @@ class MobsterPlaybackService : MediaSessionService() {
                     preferences.edit().remove(KEY_ACTIVE_PLAYBACK_KEY)
                         .remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR).remove(KEY_PLAY_WHEN_READY).apply()
                     val finishedKey = activePlaybackKey
+                    if (activeAudioOnly && finishedKey != null) sendMusicEvent(finishedKey, "watch_complete")
                     val generation = audioGeneration
                     progressHandler.post {
                         if (generation == audioGeneration && activePlaybackKey == finishedKey &&

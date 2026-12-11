@@ -1,0 +1,81 @@
+package com.inzyhere.universalvideoextractor
+
+import android.net.Uri
+import org.json.JSONObject
+import org.json.JSONArray
+import java.time.Instant
+import java.util.UUID
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+internal object MobsterMusicFeedApi {
+    data class Page(val tracks: List<PlayerQueueItem>, val cursor: String?)
+    private data class FeedSession(val owner: String?, val token: String)
+    @Volatile private var current: FeedSession? = null
+    private val pageMutex = Mutex()
+    fun contentId(key: String): String? = key.takeIf { it.startsWith("mobster-audio:") }
+        ?.removePrefix("mobster-audio:")?.let { runCatching { UUID.fromString(it).toString() }.getOrNull() }
+    private suspend fun request(owner: String?, method: String, path: String, body: JSONObject? = null,
+                                token: String? = null): JSONObject {
+        check(MobsterSession.accountId.value == owner) { "Account changed" }
+        val result = if (owner == null) MobsterSession.call(method, path, body, feedSession = token)
+            else MobsterSession.authenticated(method, path, body, expectedId = owner, feedSession = token)
+        check(MobsterSession.accountId.value == owner) { "Account changed" }
+        return result
+    }
+    suspend fun page(owner: String?, cursor: String?): Page = pageMutex.withLock {
+        val existing = current?.takeIf { it.owner == owner }?.token
+        val path = "/feed?surface=music&limit=30" + if (cursor == null) "" else "&cursor=" + Uri.encode(cursor)
+        val result = try { request(owner, "GET", path, token = existing) }
+        catch (e: AccountError) {
+            if (e.status != 401 || cursor != null || existing == null || MobsterSession.accountId.value != owner) throw e
+            request(owner, "GET", path)
+        }
+        val token = result.getString("feedSessionToken")
+        require(token.length in 20..256)
+        current = FeedSession(owner, token)
+        val items = result.optJSONArray("items") ?: JSONArray()
+        Page((0 until minOf(items.length(), 50)).mapNotNull { i ->
+            val row = items.optJSONObject(i) ?: return@mapNotNull null
+            if (row.optString("mediaType") != "audio" || row.optString("sourceType") != "catalogue_asset") return@mapNotNull null
+            val id = runCatching { UUID.fromString(row.getString("contentId")).toString() }.getOrNull() ?: return@mapNotNull null
+            PlayerQueueItem(url = "mobster-audio:" + id, title = row.optString("title").take(300),
+                artist = row.optString("creatorName").take(160), platform = "Mobster",
+                thumbnail = row.optString("thumbnailUrl").takeIf { it.startsWith("https://") }.orEmpty())
+        }, result.optString("nextCursor").takeUnless { it.isBlank() || it == "null" })
+    }
+    suspend fun resolve(key: String): JSONObject {
+        val id = contentId(key) ?: error("Invalid music identity")
+        val owner = MobsterSession.accountId.value
+        val token = current?.takeIf { it.owner == owner }?.token ?: error("Open the Music feed again")
+        val response = request(owner, "GET", "/feed/music/" + id + "/playback", token = token)
+        require(response.optString("contentId") == id)
+        val url = response.getString("mediaUrl")
+        val uri = Uri.parse(url)
+        require(uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null)
+        return JSONObject().put("ok", true).put("audio_url", url)
+    }
+    suspend fun event(key: String, kind: String, watchedMs: Long = 0L, owner: String? = MobsterSession.accountId.value) {
+        val id = contentId(key) ?: return
+        val token = current?.takeIf { it.owner == owner }?.token ?: error("Music feed session unavailable")
+        val event = JSONObject().put("eventId", UUID.randomUUID().toString()).put("contentId", id)
+            .put("eventType", kind).put("occurredAt", Instant.now().toString())
+            .put("surface", "music").put("watchedDurationMs", watchedMs.coerceIn(0L, 86400000L))
+        val result = request(owner, "POST", "/feed/events", JSONObject().put("events", JSONArray().put(event)), token)
+        check(result.optInt("accepted") == 1) { "Music feedback not accepted" }
+    }
+    fun encodeQueue(tracks: List<PlayerQueueItem>): String = JSONArray().apply {
+        tracks.filter { contentId(it.url) != null }.take(30).forEach {
+            put(JSONObject().put("url", it.url).put("title", it.title).put("artist", it.artist))
+        }
+    }.toString()
+    fun parseQueue(raw: String): List<PlayerQueueItem> = runCatching {
+        val items = JSONArray(raw.take(50000))
+        (0 until minOf(items.length(), 30)).mapNotNull { i ->
+            val row = items.optJSONObject(i) ?: return@mapNotNull null
+            val key = row.optString("url")
+            if (contentId(key) == null) null else PlayerQueueItem(url = key, title = row.optString("title").take(300),
+                artist = row.optString("artist").take(160), platform = "Mobster")
+        }
+    }.getOrDefault(emptyList())
+}

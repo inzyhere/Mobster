@@ -45,7 +45,9 @@ class MobsterAudioPlayerActivity : ComponentActivity() {
             album = intent.getStringExtra(EXTRA_ALBUM).orEmpty()
         )
         if (local == null && !attach && initial.url.isBlank()) { finish(); return }
-        val initialQueue = if (local == null) parsePlayerQueue(intent.getStringExtra(VideoPlayerActivity.EXTRA_PLAYER_QUEUE_JSON).orEmpty())
+        val initialQueue = if (MobsterMusicFeedApi.contentId(initial.url) != null)
+            MobsterMusicFeedApi.parseQueue(intent.getStringExtra(EXTRA_FEED_QUEUE).orEmpty())
+        else if (local == null) parsePlayerQueue(intent.getStringExtra(VideoPlayerActivity.EXTRA_PLAYER_QUEUE_JSON).orEmpty())
             else runCatching {
                 val items = org.json.JSONArray(intent.getStringExtra(EXTRA_LOCAL_QUEUE).orEmpty())
                 (0 until minOf(items.length(), 100)).mapNotNull { index ->
@@ -165,5 +167,6 @@ class MobsterAudioPlayerActivity : ComponentActivity() {
         const val EXTRA_ARTIST = "mobster.audio.ARTIST"
         const val EXTRA_ALBUM = "mobster.audio.ALBUM"
         const val EXTRA_LOCAL_QUEUE = "mobster.audio.LOCAL_QUEUE"
+        const val EXTRA_FEED_QUEUE = "mobster.audio.FEED_QUEUE"
     }
 }

@@ -1003,10 +1003,15 @@ def rank_candidates(videos, profile=None, surface="home"):
     event_negative = Counter()
     creator_positive = Counter()
     creator_negative = Counter()
+    music_topic_positive, music_topic_negative = Counter(), Counter()
     for feedback_item, label, weight in _event_examples(profile, surface, now):
         title_terms = _tokens(feedback_item.get("title"))
         creator_terms = _tokens(feedback_item.get("uploader"))
         bounded_signal = min(4.0, max(0.0, _safe_float(weight)))
+        if surface == "music":
+            target = music_topic_positive if label > 0 else music_topic_negative
+            for token in set(_tokens(feedback_item.get("category") or feedback_item.get("topic"))):
+                target[token] += bounded_signal
         if label > 0:
             for token in title_terms:
                 event_positive[token] += bounded_signal
@@ -1085,6 +1090,9 @@ def rank_candidates(videos, profile=None, surface="home"):
                        for t in title_tokens)
         negative += sum(event_negative[t] * 1.4 for t in title_tokens)
         negative += sum(creator_negative[t] * 0.7 for t in creator_tokens)
+        if surface == "music":
+            positive += min(8.0, sum(music_topic_positive[t] for t in set(_tokens(topic))))
+            negative += min(8.0, sum(music_topic_negative[t] for t in set(_tokens(topic))))
 
         features = _feature_vector(item, feature_profile, surface, query, now)
         learned_score = _dot(learned_weights, features)

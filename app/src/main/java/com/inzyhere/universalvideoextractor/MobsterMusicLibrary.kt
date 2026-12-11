@@ -22,6 +22,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -46,6 +48,30 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
     val context = LocalContext.current
     var tracks by remember { mutableStateOf<List<SavedMediaItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
+    val owner by MobsterSession.accountId.collectAsState()
+    val scope = rememberCoroutineScope()
+    var recommendations by remember(owner) { mutableStateOf<List<PlayerQueueItem>>(emptyList()) }
+    var nextCursor by remember(owner) { mutableStateOf<String?>(null) }
+    var feedBusy by remember(owner) { mutableStateOf(true) }
+    var feedError by remember(owner) { mutableStateOf(false) }
+    var feedRefresh by remember(owner) { mutableIntStateOf(0) }
+    LaunchedEffect(owner, feedRefresh) {
+        feedBusy = true; feedError = false
+        try {
+            val page = MobsterMusicFeedApi.page(owner, null)
+            recommendations = page.tracks; nextCursor = page.cursor
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { feedError = true }
+        finally { feedBusy = false }
+    }
+    fun playRecommended(index: Int) {
+        val track = recommendations.getOrNull(index) ?: return
+        context.startActivity(Intent(context, MobsterAudioPlayerActivity::class.java)
+            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, track.url)
+            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, track.title)
+            .putExtra(MobsterAudioPlayerActivity.EXTRA_ARTIST, track.artist)
+            .putExtra(MobsterAudioPlayerActivity.EXTRA_FEED_QUEUE, MobsterMusicFeedApi.encodeQueue(recommendations.drop(index + 1))))
+    }
     LaunchedEffect(context) {
         while (true) {
             tracks = withContext(Dispatchers.IO) { loadMobsterSavedMedia(context, audioOnly = true).filter(::isMobsterAudio) }
@@ -77,6 +103,44 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                     Text("Search music")
                 }
             }
+        }
+        item {
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("For you", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                TextButton(onClick = { feedRefresh++ }, enabled = !feedBusy) { Text("Refresh") }
+            }
+            if (feedBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (feedError) Text("Music feed unavailable", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else if (!feedBusy && recommendations.isEmpty()) Text("No published tracks yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        itemsIndexed(recommendations, key = { _, track -> track.url }) { index, track ->
+            Row(Modifier.fillMaxWidth().clickable { playRecommended(index) }.padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Surface(Modifier.size(54.dp), shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                    Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.MusicNote, null) }
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(track.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+                    if (track.artist.isNotBlank()) Text(track.artist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                var liked by remember(track.url) { mutableStateOf(false) }
+                TextButton(enabled = !liked, onClick = { scope.launch {
+                    try { MobsterMusicFeedApi.event(track.url, "like", owner = owner); liked = true }
+                    catch (e: CancellationException) { throw e } catch (_: Exception) { android.widget.Toast.makeText(context, "Could not save feedback", android.widget.Toast.LENGTH_SHORT).show() }
+                } }) { Text(if (liked) "Liked" else "Like") }
+                IconButton(onClick = { playRecommended(index) }) { Icon(Icons.Filled.PlayArrow, "Play track") }
+            }
+        }
+        if (nextCursor != null) item {
+            TextButton(enabled = !feedBusy, onClick = { scope.launch {
+                val cursor = nextCursor ?: return@launch
+                feedBusy = true
+                try {
+                    val page = MobsterMusicFeedApi.page(owner, cursor)
+                    recommendations = (recommendations + page.tracks).distinctBy { it.url }; nextCursor = page.cursor
+                } catch (e: CancellationException) { throw e } catch (_: Exception) { feedError = true }
+                finally { feedBusy = false }
+            } }) { Text("Load more") }
         }
         item {
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
