@@ -23,7 +23,7 @@ class CommunityServiceTests(unittest.TestCase):
 
     def test_own_pending_posts_are_owner_scoped(self):
         self.cur.fetchall.return_value = [(POST, OWNER, "member", "Member", "Hello",
-            datetime.now(timezone.utc), "public", "pending", "published", False, False, 0)]
+            datetime.now(timezone.utc), "public", "pending", "published", False, False, 0, "text", None)]
         result = list_text_posts(self.connection, OWNER, own=True)
         self.assertEqual(result["items"][0]["moderationState"], "pending")
         sql, args = self.cur.execute.call_args.args
@@ -37,9 +37,18 @@ class CommunityServiceTests(unittest.TestCase):
 
     def test_pagination(self):
         row = (POST, OWNER, "member", "Member", "Hello", datetime.now(timezone.utc),
-               "public", "approved", "published", True, True, 2)
+               "public", "approved", "published", True, True, 2, "text", None)
         self.cur.fetchall.return_value = [row, row]
         page = list_text_posts(self.connection, OWNER, limit=1)
         self.assertEqual(len(page["items"]), 1)
         list_text_posts(self.connection, OWNER, limit=1, cursor=page["nextCursor"])
         self.assertIn("(sp.created_at, sp.post_id) < (%s, %s)", self.cur.execute.call_args.args[0])
+
+    def test_own_media_submissions_include_attachment(self):
+        self.cur.fetchall.return_value = [(POST, OWNER, "member", "Member", "",
+            datetime.now(timezone.utc), "public", "pending", "published",
+            False, False, 0, "video", POST)]
+        result = list_text_posts(self.connection, OWNER, own=True)["items"][0]
+        self.assertEqual(result["postType"], "video")
+        self.assertEqual(result["attachmentContentId"], POST)
+        self.assertNotIn("sp.post_type = 'text'", self.cur.execute.call_args.args[0])

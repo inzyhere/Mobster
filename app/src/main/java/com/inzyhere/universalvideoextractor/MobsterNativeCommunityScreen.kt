@@ -31,6 +31,8 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit) {
     var revision by remember(owner) { mutableIntStateOf(0) }
     var draft by remember(owner) { mutableStateOf("") }
     var submission by remember(owner) { mutableStateOf<Pair<String, String>?>(null) }
+    var attachment by remember(owner) { mutableStateOf<JSONObject?>(null) }
+    var showAttachments by remember(owner) { mutableStateOf(false) }
     var posting by remember(owner) { mutableStateOf(false) }
     var followingBusy by remember(owner) { mutableStateOf<String?>(null) }
     var likeBusy by remember(owner) { mutableStateOf<String?>(null) }
@@ -106,19 +108,22 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit) {
     }
 
     fun publish() {
-        if (posting || draft.isBlank() || MobsterSession.accountId.value != owner) return
-        val body = draft.trim()
-        val pending = submission?.takeIf { it.first == body } ?: (body to UUID.randomUUID().toString())
+        if (posting || (draft.isBlank() && attachment == null) || MobsterSession.accountId.value != owner) return
+        val payload = JSONObject().put("postType", attachment?.getString("mediaType") ?: "text")
+            .put("body", draft.trim()).put("visibility", "public")
+        attachment?.let { payload.put("attachmentContentId", it.getString("contentId")) }
+        val serialized = payload.toString()
+        val pending = submission?.takeIf { it.first == serialized } ?: (serialized to UUID.randomUUID().toString())
         submission = pending
         posting = true
         message = ""
         scope.launch {
             try {
                 val response = MobsterSession.authenticated("POST", "/social/posts",
-                    JSONObject().put("postType", "text").put("body", pending.first)
-                        .put("visibility", "public"), expectedId = owner, idempotencyKey = pending.second)
+                    JSONObject(pending.first), expectedId = owner, idempotencyKey = pending.second)
                 if (MobsterSession.accountId.value == owner) {
                     draft = ""
+                    attachment = null
                     submission = null
                     own = true
                     revision++
@@ -136,8 +141,22 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit) {
         TextButton(onClick = onBack, enabled = !posting) { Text("Back") }
         Text("Community", style = MaterialTheme.typography.headlineSmall)
         OutlinedTextField(draft, { draft = it.take(10000) }, modifier = Modifier.fillMaxWidth(),
-            label = { Text("Write a public text post") }, minLines = 2, maxLines = 4, enabled = !posting)
-        Button(onClick = { publish() }, enabled = !posting && draft.isNotBlank()) { Text("Submit for review") }
+            label = { Text(if (attachment == null) "Write a public post" else "Add a caption (optional)") },
+            minLines = 2, maxLines = 4, enabled = !posting)
+        attachment?.let { selected ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(selected.optString("fileName").take(60), Modifier.weight(1f))
+                TextButton(enabled = !posting, onClick = { attachment = null }) { Text("Remove") }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(enabled = !posting, onClick = { showAttachments = true }) { Text("Attach media") }
+            Button(onClick = { publish() }, enabled = !posting && (draft.isNotBlank() || attachment != null)) {
+                Text("Submit for review")
+            }
+        }
+        if (showAttachments) MobsterNativeAssetPicker(owner, onDismiss = { showAttachments = false },
+            onSelect = { attachment = it; showAttachments = false })
         if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = !own, onClick = { own = false }, label = { Text("Community") }, enabled = !loading && followingBusy == null && likeBusy == null)
@@ -163,8 +182,13 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit) {
                                 Text(if (following) "Following" else "Follow")
                             }
                         }
+                        val postType = post.optString("postType", "text")
+                        if (postType != "text") {
+                            Text(postType.replaceFirstChar { it.uppercase() } + " attachment",
+                                style = MaterialTheme.typography.labelLarge)
+                        }
                         Text(post.optString("body"))
-                        if (post.optString("moderationState") == "approved" &&
+                        if (postType == "text" && post.optString("moderationState") == "approved" &&
                             post.optString("publicationState") == "published" &&
                             post.optString("visibility") == "public") {
                             val liked = post.optBoolean("liked")

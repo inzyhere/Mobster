@@ -17,7 +17,7 @@ def _eligible(cur, owner, post):
           AND ci.deleted_at IS NULL AND a.account_status = 'active'
           AND NOT EXISTS (SELECT 1 FROM account_block b
             WHERE (b.blocker_account_id = %s AND b.blocked_account_id = a.account_id)
-               OR (b.blocked_account_id = a.account_id AND b.blocked_account_id = %s))
+               OR (b.blocker_account_id = a.account_id AND b.blocked_account_id = %s))
         FOR SHARE OF sp, ci, a""", (post, owner, owner))
     row = cur.fetchone()
     if row is None:

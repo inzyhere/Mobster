@@ -1,4 +1,4 @@
-"""Native community text-post reads on the existing platform tables.
+"""Native public text posts and owner text/media submissions.
 
 Public listings use the same moderation, rights and safety gates as discovery.
 The owner listing includes the owner's pending submissions and their real status.
@@ -16,7 +16,7 @@ def list_text_posts(connection, account_id, *, own=False, limit=20, cursor=None)
         where = "sp.creator_account_id = %s"
         params = [account_id]
     else:
-        where = """sp.visibility = 'public' AND ci.visibility = 'public'
+        where = """sp.post_type = 'text' AND sp.visibility = 'public' AND ci.visibility = 'public'
             AND ci.publication_state = 'published'
             AND ci.moderation_state = 'approved'
             AND ci.rights_state IN ('pending', 'cleared')
@@ -48,11 +48,12 @@ def list_text_posts(connection, account_id, *, own=False, limit=20, cursor=None)
                            WHERE f.account_id = %s AND f.content_id = sp.post_id
                              AND f.feedback_type = 'like' AND f.is_active),
                    (SELECT count(*) FROM feed_item_feedback f
-                    WHERE f.content_id = sp.post_id AND f.feedback_type = 'like' AND f.is_active)
+                    WHERE f.content_id = sp.post_id AND f.feedback_type = 'like' AND f.is_active),
+                   sp.post_type, sp.attachment_content_id
                    FROM social_post sp
                    JOIN content_item ci ON ci.content_id = sp.post_id
                    JOIN fluxhub_account a ON a.account_id = sp.creator_account_id
-                   WHERE sp.post_type = 'text' AND sp.publication_state = 'published'
+                   WHERE sp.publication_state = 'published'
                      AND ci.deleted_at IS NULL AND a.account_status = 'active' AND """
                     + where + " ORDER BY sp.created_at DESC, sp.post_id DESC LIMIT %s", [account_id, account_id] + params)
         rows = cur.fetchall()
@@ -60,7 +61,8 @@ def list_text_posts(connection, account_id, *, own=False, limit=20, cursor=None)
               "displayName": r[3] or ("Mobster member" if r[2].startswith("m_") else r[2]), "body": r[4],
               "createdAt": r[5].isoformat(), "visibility": r[6],
               "moderationState": r[7], "publicationState": r[8],
-              "following": bool(r[9]), "liked": bool(r[10]), "likeCount": int(r[11])} for r in rows[:limit]]
+              "following": bool(r[9]), "liked": bool(r[10]), "likeCount": int(r[11]),
+              "postType": r[12], "attachmentContentId": str(r[13]) if r[13] else None} for r in rows[:limit]]
     return {"items": items, "nextCursor":
             rows[limit-1][5].isoformat() + "|" + str(rows[limit-1][0])
             if len(rows) > limit else None}
