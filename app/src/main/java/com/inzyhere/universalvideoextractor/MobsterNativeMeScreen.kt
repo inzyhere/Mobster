@@ -202,7 +202,7 @@ internal fun MobsterNativeMeScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Remember recommendations on this device", style = MaterialTheme.typography.titleSmall)
-                        Text("Optional encrypted local cache, up to 512 KiB. Includes recent search and viewing signals. Not uploaded; removed on sign-out.",
+                        Text("Encrypted search and viewing signals (up to 512 KiB). Stays on this device; removed on sign-out.",
                             style = MaterialTheme.typography.bodySmall)
                     }
                     Switch(checked = persistenceEnabled, enabled = !privacyBusy,

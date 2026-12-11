@@ -82,7 +82,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
             TextButton(onClick = { runOperation { load() } }, enabled = !busy) { Text("Refresh") }
         }
         Text("My uploads", style = MaterialTheme.typography.headlineSmall)
-        Text("Choose media up to 100 MiB. Files remain unpublished until safety, rights and moderation checks pass.",
+        Text("Up to 100 MiB. Publishing requires safety, rights and moderation approval.",
             style = MaterialTheme.typography.bodySmall)
         OutlinedButton(enabled = !busy, onClick = {
             picker.launch(arrayOf("image/jpeg","image/png","image/gif","image/webp","video/mp4","video/webm","audio/mpeg","audio/mp3"))

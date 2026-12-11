@@ -84,7 +84,7 @@ internal fun MobsterSectionHeading(
 
 @Composable
 internal fun MobsterPageHeading(
-    kicker: String,
+    kicker: String? = null,
     title: String,
     description: String? = null,
     modifier: Modifier = Modifier
@@ -93,7 +93,7 @@ internal fun MobsterPageHeading(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xxs)
     ) {
-        Text(
+        if (!kicker.isNullOrBlank()) Text(
             kicker.uppercase(),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.primary,

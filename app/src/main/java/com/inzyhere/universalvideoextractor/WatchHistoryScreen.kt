@@ -115,7 +115,7 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
                     Icon(Icons.Outlined.History, null, modifier = Modifier.size(42.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("Sign in to sync your activity", style = MaterialTheme.typography.titleMedium)
-                    Text("Your watch history is private to your Mobster account and available across devices.",
+                    Text("Private · Synced across devices",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Button(onClick = {
                         context.startActivity(Intent(context, MobsterAuthenticationActivity::class.java))

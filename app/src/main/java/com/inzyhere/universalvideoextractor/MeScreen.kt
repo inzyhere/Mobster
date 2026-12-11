@@ -603,26 +603,23 @@ fun MeScreen(
 
                 Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
                     if (signedInUid != null) {
-                        MeQuickAction(Icons.Outlined.BookmarkBorder, "Watch later", "Your saved videos", onClick = { libraryTab = "Watch later"; showLibrary = true })
-                        MeQuickAction(Icons.Outlined.ThumbUp, "Liked videos", "Videos you have liked", onClick = { libraryTab = "Liked videos"; showLibrary = true })
+                        MeQuickAction(Icons.Outlined.BookmarkBorder, "Watch later", onClick = { libraryTab = "Watch later"; showLibrary = true })
+                        MeQuickAction(Icons.Outlined.ThumbUp, "Liked videos", onClick = { libraryTab = "Liked videos"; showLibrary = true })
                         MeQuickAction(Icons.Outlined.History, "Watch history",
-                            "Pick up where you left off", onOpenHistory)
+                            onClick = onOpenHistory)
                         MeQuickAction(Icons.Outlined.Download, "Downloads",
-                            "Offline videos and transfers", onOpenDownloads)
-                        MeQuickAction(Icons.Outlined.PersonSearch, "Find people",
-                            "Discover public and opt-in private profiles") { showDiscoverUsers = true }
-                        MeQuickAction(Icons.Outlined.Person, "Account & privacy",
-                            "Profile, connections and privacy controls") { showAccountPrivacy = true }
+                            onClick = onOpenDownloads)
+                        MeQuickAction(Icons.Outlined.PersonSearch, "Find people") { showDiscoverUsers = true }
+                        MeQuickAction(Icons.Outlined.Person, "Account & privacy") { showAccountPrivacy = true }
                         MeQuickAction(Icons.Outlined.Settings, "Settings",
-                            "Appearance, downloads and automatic detection", onOpenSettings)
+                            onClick = onOpenSettings)
                     } else {
                         MeQuickAction(Icons.Outlined.Download, "Downloads",
-                            "Offline videos and transfers", onOpenDownloads)
+                            onClick = onOpenDownloads)
                         MeQuickAction(Icons.Outlined.Settings, "Settings",
-                            "Appearance, downloads and automatic detection", onOpenSettings)
+                            onClick = onOpenSettings)
                     }
-                    MeQuickAction(Icons.Outlined.Groups, "Community & posts",
-                        "Publish text, audio or voice and follow updates") { showCommunity = true }
+                    MeQuickAction(Icons.Outlined.Groups, "Community & posts") { showCommunity = true }
                 }
             }
         }
@@ -710,7 +707,7 @@ private fun MeStatTile(
 private fun MeQuickAction(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     onClick: () -> Unit
 ) {
     Surface(
@@ -728,7 +725,7 @@ private fun MeQuickAction(
                 modifier = Modifier.size(22.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
-                Text(subtitle, style = MaterialTheme.typography.bodySmall,
+                if (!subtitle.isNullOrBlank()) Text(subtitle, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
                     overflow = TextOverflow.Ellipsis)
             }
@@ -923,10 +920,9 @@ private fun MobsterAccountSection(displayName: String) {
             Text("MOBSTER ACCOUNT", style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold,
                 letterSpacing = 1.1.sp)
-            Text("Your account, your community.", style = MaterialTheme.typography.titleMedium)
             if (user == null) {
                 Text(
-                    "Sign in to back up your profile and use Mobster features across devices. YouTube connection is separate.",
+                    "Sign in to sync across devices. YouTube is connected separately.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -2256,7 +2252,7 @@ private fun StatTile(label: String, value: String, modifier: Modifier = Modifier
 }
 
 @Composable
-private fun LibraryAction(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
+private fun LibraryAction(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, subtitle: String? = null, onClick: () -> Unit) {
     Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum)
@@ -2276,7 +2272,7 @@ private fun LibraryAction(icon: androidx.compose.ui.graphics.vector.ImageVector,
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(title, style = MaterialTheme.typography.titleMedium)
-                Text(subtitle, style = MaterialTheme.typography.bodySmall,
+                if (!subtitle.isNullOrBlank()) Text(subtitle, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Icon(Icons.Outlined.ChevronRight, null,
@@ -2567,7 +2563,7 @@ private fun YouTubeAccountSection() {
                     }
                 }
                 if (account.playlists.isEmpty()) {
-                    Text("No playlists yet. Create one to get started.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("No playlists yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
                     account.playlists.forEach { playlist ->
                         Surface(
@@ -3318,7 +3314,7 @@ private fun MobsterDiscoverUsersScreen(
             }
         } else if (!hasSearched) {
             Box(Modifier.fillMaxSize().padding(MobsterSpacing.xl), contentAlignment = Alignment.Center) {
-                Text("Search a username to find people on Mobster.",
+                Text("Search by username.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {

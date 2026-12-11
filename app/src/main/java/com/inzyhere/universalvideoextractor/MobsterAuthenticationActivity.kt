@@ -10,6 +10,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -28,6 +36,9 @@ class MobsterAuthenticationActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent { MobsterAppTheme { AccountScreen(this) } }
+    }
+    companion object {
+        const val EXTRA_FIRST_LAUNCH = "mobster.auth.FIRST_LAUNCH"
     }
 }
 
@@ -67,6 +78,11 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
     var bioDraft by remember(owner) { mutableStateOf("") }
     var changes by remember { mutableIntStateOf(0) }
     var suggestions by remember(username) { mutableStateOf(emptyList<String>()) }
+
+    val firstLaunch = activity.intent.getBooleanExtra(MobsterAuthenticationActivity.EXTRA_FIRST_LAUNCH, false)
+    LaunchedEffect(owner, firstLaunch) {
+        if (firstLaunch && owner != null) activity.finish()
+    }
 
     LaunchedEffect(owner, changes) {
         val id = owner ?: return@LaunchedEffect
@@ -143,11 +159,26 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
     }
 
     Surface(modifier = Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            TextButton(onClick = { activity.finish() }) { Text("Back") }
-            Text(if (owner == null) "Sign in to Mobster" else "Your Mobster account",
-                style = MaterialTheme.typography.headlineMedium)
+        BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
+        val viewport = maxHeight
+        val signedOut = owner == null
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+            .heightIn(min = if (signedOut) viewport else 0.dp)
+            .padding(start = 28.dp, end = 28.dp, top = if (signedOut) 72.dp else 16.dp, bottom = 28.dp),
+            verticalArrangement = if (signedOut) Arrangement.spacedBy(14.dp, Alignment.CenterVertically)
+                else Arrangement.spacedBy(12.dp),
+            horizontalAlignment = if (signedOut) Alignment.CenterHorizontally else Alignment.Start) {
+            if (signedOut) {
+                Image(painterResource(R.drawable.ic_mobster), contentDescription = null,
+                    modifier = Modifier.size(84.dp))
+                Text("Mobster", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(16.dp))
+                Text(if (passwordLogin) "Sign in" else if (legacyUid != null) "Secure your account" else "Welcome",
+                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            } else {
+                IconButton(onClick = { activity.finish() }) { Icon(Icons.Outlined.ArrowBack, "Back") }
+                Text("Your account", style = MaterialTheme.typography.headlineMedium)
+            }
             if (owner == null) {
                 if (legacyUid != null && !passwordLogin) {
                     Text("Transfer your existing account to a Mobster passkey. Your previous identity is used only to verify ownership.")
@@ -196,9 +227,11 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
                     } }) { Text("I already have a Mobster passkey") }
                     TextButton(enabled = !busy, onClick = { passwordLogin = true }) { Text("Use my Mobster password") }
                 } else if (passwordLogin) {
-                    OutlinedTextField(username, { username = it }, label = { Text("Username") }, singleLine = true)
+                    OutlinedTextField(username, { username = it }, label = { Text("Username") },
+                        singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
                     SecretField("Password", password) { password = it }
-                    Button(enabled = !busy && username.isNotBlank() && password.isNotEmpty(), onClick = { runAction {
+                    Button(modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                        enabled = !busy && username.isNotBlank() && password.isNotEmpty(), onClick = { runAction {
                         val session = client.passwordSignIn(username, password)
                         MobsterSession.accept(session)
                         legacyAuth.signOut()
@@ -206,11 +239,15 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
                     } }) { Text("Sign in") }
                     TextButton(onClick = { passwordLogin = false; password = "" }, enabled = !busy) { Text("Use a passkey") }
                 } else {
-                    Button(enabled = !busy, onClick = { runAction { MobsterSession.accept(client.passkeySignIn()) } }) {
+                    Button(modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                        shape = RoundedCornerShape(14.dp), enabled = !busy,
+                        onClick = { runAction { MobsterSession.accept(client.passkeySignIn()) } }) {
                         Text("Sign in with a passkey")
                     }
-                    OutlinedButton(enabled = !busy, onClick = { runAction { MobsterSession.accept(client.signUp()) } }) {
-                        Text("Create an account")
+                    OutlinedButton(modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                        shape = RoundedCornerShape(14.dp), enabled = !busy,
+                        onClick = { runAction { MobsterSession.accept(client.signUp()) } }) {
+                        Text("Create account")
                     }
                     TextButton(enabled = !busy, onClick = { passwordLogin = true }) { Text("Use a password") }
                 }
@@ -323,7 +360,15 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
                 TextButton(enabled = !busy, onClick = { runAction { MobsterSession.signOut() } }) { Text("Sign out") }
             }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodyMedium)
+            if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (signedOut) {
+            IconButton(onClick = { activity.finish() },
+                modifier = Modifier.align(Alignment.TopEnd).padding(12.dp)) {
+                Icon(Icons.Outlined.Close, contentDescription = "Skip sign-in")
+            }
+        }
         }
     }
 }
@@ -331,6 +376,7 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
 @Composable
 private fun SecretField(label: String, value: String, change: (String) -> Unit) {
     OutlinedTextField(value, change, label = { Text(label) }, singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
         visualTransformation = PasswordVisualTransformation())
 }

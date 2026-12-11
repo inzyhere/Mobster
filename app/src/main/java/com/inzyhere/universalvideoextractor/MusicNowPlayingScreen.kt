@@ -272,12 +272,6 @@ internal fun MusicNowPlayingScreen(
                 }
             }
         }
-        Text(
-            "Playing through Mobster",
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .42f),
-            style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.align(Alignment.CenterHorizontally)
-        )
     }
 }
 

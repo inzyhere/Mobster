@@ -211,9 +211,8 @@ fun DownloadsScreen() {
             verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
         ) {
             MobsterPageHeading(
-                kicker = "OFFLINE LIBRARY",
                 title = "Downloads",
-                description = if (activeCount + queuedCount == 0) "Your offline library"
+                description = if (activeCount + queuedCount == 0) null
                     else "${activeCount} active · ${queuedCount} queued"
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -763,19 +762,10 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(MobsterSpacing.lg)
     ) {
         TextButton(onClick = onBack) { Text("Back to Me") }
-        MobsterPageHeading(
-            kicker = "MAKE IT YOURS",
-            title = "Settings",
-            description = "Make Mobster work the way you want."
-        )
+        MobsterPageHeading(title = "Settings")
 
         SettingsGroup("APPEARANCE") {
             Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
-                Text(
-                    "Choose how Mobster looks on this device.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
@@ -801,7 +791,7 @@ fun SettingsScreen(
         SettingsGroup("NOTIFICATIONS") {
             SettingsPreferenceRow(
                 "Smart download suggestions",
-                if (downloadRecommendations) "Occasional suggestions based on videos you watch, replay or save" else "Disabled",
+                "Based on your viewing and saved videos",
                 trailing = {
                     Switch(checked = downloadRecommendations, onCheckedChange = ::updateDownloadRecommendations)
                 },
@@ -809,8 +799,7 @@ fun SettingsScreen(
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
             SettingsPreferenceRow(
-                "App notifications",
-                "Manage Mobster notification permissions in Android settings"
+                "App notifications"
             ) {
                 context.startActivity(
                     Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
@@ -822,7 +811,7 @@ fun SettingsScreen(
         SettingsGroup("PLAYBACK & DATA") {
             SettingsPreferenceRow(
                 "Media session access",
-                if (mediaSessionAccessEnabled) "Enabled · Mobster can read Android media session metadata" else "Disabled · Enable to detect media sessions from other apps",
+                if (mediaSessionAccessEnabled) "Enabled · Reads media metadata from other apps" else "Disabled · Reads media metadata from other apps when enabled",
                 trailing = { Text("Manage", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) },
                 onClick = {
                     mediaSessionSettingsLauncher.launch(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
@@ -833,7 +822,7 @@ fun SettingsScreen(
         SettingsGroup("DOWNLOADS & STORAGE") {
             SettingsPreferenceRow(
                 "Download on Wi-Fi only",
-                if (wifiOnlyDownloads) "Queued and resumed downloads wait for a Wi-Fi connection before starting" else "Downloads may use mobile data",
+                if (wifiOnlyDownloads) null else "Mobile data may be used",
                 trailing = {
                     Switch(checked = wifiOnlyDownloads, onCheckedChange = ::updateWifiOnlyDownloads)
                 },
@@ -903,11 +892,6 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Text(
-                "Mobster can only inspect information an app exposes through Android's accessibility interface. It cannot read another app's private player data or decrypt its HTTPS traffic.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
             androidx.compose.material3.Button(
                 onClick = { requestAccessibilitySetup() },
                 modifier = Modifier.fillMaxWidth()
@@ -916,10 +900,23 @@ fun SettingsScreen(
 
         SettingsGroup("HELP & SUPPORT") {
             SettingsPreferenceRow(
-                "About Mobster",
-                "App information and project links"
+                "About Mobster"
             ) { onOpenAbout() }
         }
+    }
+    // Preserve the actual permission disclosure rather than decorative copy.
+    if (showAccessibilityDisclosure) {
+        AlertDialog(onDismissRequest = { showAccessibilityDisclosure = false },
+            title = { Text("Accessibility access") },
+            text = { Text("Mobster reads text, content descriptions and URLs exposed by other apps through Android Accessibility to detect media. Detection is optional, processed locally, and may not work in every app. You can turn it off in Settings.") },
+            confirmButton = { TextButton(onClick = {
+                prefs.edit().putBoolean("accessibility_disclosure_accepted", true)
+                    .putBoolean("auto_detect", true).apply()
+                autoDetect = true
+                showAccessibilityDisclosure = false
+                if (!accessibilityEnabled) accessibilitySettingsLauncher.launch(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }) { Text("Agree and continue") } },
+            dismissButton = { TextButton(onClick = { showAccessibilityDisclosure = false }) { Text("Cancel") } })
     }
 }
 
@@ -931,7 +928,7 @@ private fun SettingsGroup(title: String, content: @Composable androidx.compose.f
 @Composable
 private fun SettingsPreferenceRow(
     title: String,
-    summary: String,
+    summary: String? = null,
     trailing: @Composable () -> Unit = { Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant) },
     onClick: () -> Unit = {}
 ) {
@@ -939,7 +936,8 @@ private fun SettingsPreferenceRow(
         Row(Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xxs)) {
                 Text(title, style = MaterialTheme.typography.bodyLarge)
-                Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!summary.isNullOrBlank()) Text(summary, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             trailing()
         }
@@ -959,16 +957,12 @@ fun AboutScreen(onBack: () -> Unit) {
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         TextButton(onClick = onBack) { Text("Back") }
-        MobsterPageHeading(
-            kicker = "THE PLATFORM",
-            title = "About Mobster",
-            description = "A relationship-first social platform for people, creators and communities. Discovery, media and collaboration bring people together."
-        )
+        MobsterPageHeading(title = "About Mobster")
         Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(MobsterCorners.panel), color = MaterialTheme.colorScheme.surfaceVariant) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("Developer", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 Text("inzyhere", style = MaterialTheme.typography.titleLarge)
-                Text("Independent developer · Creator of Mobster")
+                Text("Independent developer")
             }
         }
         TextButton(onClick = { open("https://github.com/inzyhere") }, modifier = Modifier.fillMaxWidth()) { Text("GitHub profile · @inzyhere") }

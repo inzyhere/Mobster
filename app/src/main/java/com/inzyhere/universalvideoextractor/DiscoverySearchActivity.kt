@@ -1338,9 +1338,6 @@ private fun DiscoverySearchScreen(
                             Text(provider)
                         }
                     }
-                    Text("Use the tabs to filter videos, playlists, Shorts, music and live results.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
             confirmButton = {

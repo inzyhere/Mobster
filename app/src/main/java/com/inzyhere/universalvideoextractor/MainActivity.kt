@@ -266,6 +266,26 @@ class MainActivity : ComponentActivity() {
             )
         }
         sharedLinkIntent?.let(::startActivity)
+        // A dismissible welcome, never an authentication requirement. External
+        // shares, notification launches and existing accounts must not be interrupted.
+        if (savedInstanceState == null && intent.action == Intent.ACTION_MAIN &&
+            sharedLinkIntent == null && requestedTab < 0 && incomingNotificationId == null) {
+            val welcome = getSharedPreferences("mobster_first_launch", MODE_PRIVATE)
+            if (!welcome.getBoolean("auth_prompt_seen", false)) {
+                val signedIn = MobsterSession.accountId.value != null ||
+                    runCatching { com.google.firebase.auth.FirebaseAuth.getInstance()
+                        .currentUser?.let { !it.isAnonymous } == true }.getOrDefault(false)
+                if (signedIn) {
+                    welcome.edit().putBoolean("auth_prompt_seen", true).apply()
+                } else {
+                    runCatching {
+                        startActivity(Intent(this, MobsterAuthenticationActivity::class.java)
+                            .putExtra(MobsterAuthenticationActivity.EXTRA_FIRST_LAUNCH, true))
+                        welcome.edit().putBoolean("auth_prompt_seen", true).apply()
+                    }.onFailure { android.util.Log.w("MobsterWelcome", "Welcome unavailable", it) }
+                }
+            }
+        }
     }
 }
 

@@ -48,7 +48,7 @@ internal fun MobsterEngagementSyncControls(owner: String) {
         Column(Modifier.fillMaxWidth().padding(MobsterSpacing.md),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Recommendations across devices", style = MaterialTheme.typography.titleSmall)
-            Text("Optional manual sync of recent searches, viewing and feedback to your Mobster account. Up to 200 events (32 KiB). Separate from local storage.",
+            Text("Manually sync searches, viewing and feedback (200 events, 32 KiB) to your account.",
                 style = MaterialTheme.typography.bodySmall)
             val current = state
             Text(when (current?.enabled) {
