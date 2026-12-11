@@ -1398,6 +1398,7 @@ private fun ShortInlinePlayer(
 
             val mediaItem: MediaItem
             val mediaSource: androidx.media3.exoplayer.source.MediaSource
+            var standbyFactory: (() -> androidx.media3.exoplayer.source.MediaSource)? = null
             val mediaSourceBuildStartedAtMs = SystemClock.elapsedRealtime()
             if (videoTrack.isNotBlank() && audioTrack.isNotBlank()) {
                 mediaItem = MediaItem.Builder().setMediaId(pageUrl).setUri(videoTrack)
@@ -1419,6 +1420,13 @@ private fun ShortInlinePlayer(
                     .setSubtitleConfigurations(subtitleConfigurations).build()
                 mediaSource = MediaPlaybackCache.mediaSourceFactory(context, streamHeaders)
                     .createMediaSource(mediaItem)
+                // Only explicitly finite, progressive MP4 sources get a second
+                // independent MediaSource. Official embeds and merged/live streams
+                // keep the existing single-player preload path.
+                if (video.duration in 1..180 && !result.optBoolean("is_live") &&
+                    stream.startsWith("https://") && mediaItem.localConfiguration?.mimeType == MimeTypes.VIDEO_MP4) {
+                    standbyFactory = { MediaPlaybackCache.mediaSourceFactory(context, streamHeaders).createMediaSource(mediaItem) }
+                }
                 android.util.Log.d(
                     "MobsterPlaybackMetrics",
                     "stage=media_source_built surface=shorts mode=single " +
@@ -1439,7 +1447,7 @@ private fun ShortInlinePlayer(
                 "stage=source_registered surface=shorts resolve_to_register_ms=" +
                     (SystemClock.elapsedRealtime() - resolverStartedAtMs)
             )
-            coordinator.register(mediaItem, mediaSource, index)
+            coordinator.register(mediaItem, mediaSource, index, standbyFactory)
             prepared = true
             buffering = true
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -1481,9 +1489,8 @@ private fun ShortInlinePlayer(
         }
     }
 
-    // The coordinator owns one shared ExoPlayer. Only the active page may
-    // attribute its position to a video; inactive pager pages must not poll it
-    // or accidentally credit the active video's watch time to their own URL.
+    // Only the coordinator's currently active ExoPlayer may be attributed to a page.
+    // Inactive pager pages must not credit the visible video's watch time.
     LaunchedEffect(shouldPlay, pageUrl) {
         if (youtubeId != null || !shouldPlay) return@LaunchedEffect
         var lastRecordedSecond = 0L
@@ -1505,11 +1512,12 @@ private fun ShortInlinePlayer(
         }
     }
 
-    DisposableEffect(coordinator, pageUrl, isActive) {
+    val activeNativePlayer = coordinator.player
+    DisposableEffect(activeNativePlayer, pageUrl, isActive) {
         if (youtubeId != null || !isActive) {
             onDispose { }
         } else {
-            val player = coordinator.player
+            val player = activeNativePlayer
             var bufferingStartedAt = 0L
             var bufferingEvents = 0
             var totalBufferingMs = 0L
@@ -1568,7 +1576,10 @@ private fun ShortInlinePlayer(
                 }
             }
             player.addListener(listener)
-            onDispose { player.removeListener(listener) }
+            // A promoted standby may already be READY before the UI attaches.
+            if (player.currentMediaItem?.mediaId == pageUrl && player.playbackState == Player.STATE_READY)
+                listener.onPlaybackStateChanged(Player.STATE_READY)
+            onDispose { runCatching { player.removeListener(listener) } }
         }
     }
 
@@ -1647,13 +1658,13 @@ private fun ShortInlinePlayer(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
                     SwipeThroughPlayerView(ctx).apply {
-                        player = coordinator.player
+                        player = activeNativePlayer
                         useController = false
                         resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
                         setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
                     }
                 },
-                update = { view -> view.player = coordinator.player },
+                update = { view -> view.player = activeNativePlayer },
                 onRelease = { view -> view.player = null }
             )
             if (!firstFrameRendered || buffering) {

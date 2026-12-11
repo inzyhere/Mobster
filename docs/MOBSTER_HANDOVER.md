@@ -51,3 +51,6 @@ Home and Live have a toolbar open-discovery entry with explicit PeerTube metadat
 
 ## Navigation restoration checkpoint
 Added bounded account-scoped in-activity metadata restoration for Home, Live, Shorts and native Music For You. Home/Live use distinct discovery preference namespaces; Shorts retains populated rows across ordinary resume; Music revalidates before enabling cached actions. Scope excludes direct/unknown video URLs and does not persist playback grants. Process-death restoration, broader disk-cache migration, decoder pool and measured performance remain pending. No build or runtime verification.
+
+## Shorts adaptive player pool checkpoint
+Optional independent standby ExoPlayer for eligible next progressive MP4 Shorts on capable unmetered devices, with muted preparation, ready-only promotion, primary Media3 fallback and bounded release. Official embeds, merged/live streams remain single-path. No device/runtime verification; next: next-audio warmup and benchmark instrumentation, then stabilize/build on user device.

@@ -2,6 +2,12 @@ package com.inzyhere.universalvideoextractor
 
 import android.content.Context
 import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.media3.common.Player
+import androidx.media3.common.PlaybackException
+import kotlinx.coroutines.delay
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -21,7 +27,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
 /**
- * Owns the single Shorts player and its Media3 preload manager.
+ * Owns a primary Shorts player, its Media3 preload manager, and one optional standby.
  *
  * Feed pages register resolved MediaSources (including provider-specific headers,
  * merged audio/video and subtitle tracks) with their stable feed index. The shared
@@ -36,19 +42,21 @@ internal class ShortsPlaybackCoordinator(context: Context) {
     private data class RegisteredSource(
         val mediaItem: MediaItem,
         val mediaSource: MediaSource,
-        val index: Int
+        val index: Int,
+        val standbyFactory: (() -> MediaSource)?
     )
 
     private class FeedPreloadPolicy(@Volatile var tuning: MobsterInstantPlaybackEngine.Tuning) : TargetPreloadStatusControl<Int> {
         @Volatile
         var currentIndex: Int = C.INDEX_UNSET
+        @Volatile var standbyIndex: Int = C.INDEX_UNSET
 
         override fun getTargetPreloadStatus(
             rankingData: Int
         ): TargetPreloadStatusControl.PreloadStatus? {
             val distance = rankingData - currentIndex
             return when {
-                currentIndex == C.INDEX_UNSET -> null
+                currentIndex == C.INDEX_UNSET || rankingData == standbyIndex -> null
                 distance == 1 -> DefaultPreloadManager.Status(
                     DefaultPreloadManager.Status.STAGE_LOADED_FOR_DURATION_MS,
                     tuning.nextPreloadMs
@@ -88,7 +96,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         .setRenderersFactory(renderersFactory)
 
     val preloadManager: DefaultPreloadManager = builder.build()
-    val player: ExoPlayer = builder.buildExoPlayer().apply {
+    private val primary: ExoPlayer = builder.buildExoPlayer().apply {
         setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
@@ -103,10 +111,93 @@ internal class ShortsPlaybackCoordinator(context: Context) {
             .setPreferredVideoMimeType(MimeTypes.VIDEO_H264)
             .build()
     }
+    var player: ExoPlayer by mutableStateOf(primary)
+        private set
+    private var standby: ExoPlayer? = null
+    private var standbyId: String? = null
+    private var standbyFailed = false
+    private var released = false
+    private var playbackRequested = false
+    private val decoderInstances by lazy { ShortsPoolPolicy.decoderInstances() }
     private val adaptiveQualityController =
-        MobsterAdaptiveQualityController(appContext, player, "shorts", dynamicLoadControl)
+        MobsterAdaptiveQualityController(appContext, primary, "shorts", dynamicLoadControl)
+
+    private fun discardStandby() {
+        val spare = standby ?: return
+        if (spare === player) return
+        standby = null
+        standbyId = null
+        preloadPolicy.standbyIndex = C.INDEX_UNSET
+        spare.playWhenReady = false
+        spare.release()
+        preloadManager.invalidate()
+    }
+
+    private fun poolAllowed(): Boolean = !standbyFailed && tuning.preloadDepth >= 2 &&
+        ShortsPoolPolicy.eligible(appContext, tuning.fastNetwork, decoderInstances)
+
+    private fun warmNext() {
+        if (released || !playbackRequested || player !== primary || !poolAllowed()) {
+            discardStandby()
+            return
+        }
+        if (primary.playbackState != Player.STATE_READY || !primary.isPlaying ||
+            primary.bufferedPosition - primary.currentPosition < 5_000L) {
+            discardStandby()
+            return
+        }
+        val next = registered.entries.firstOrNull {
+            it.value.index == preloadPolicy.currentIndex + 1 && it.value.standbyFactory != null
+        } ?: run { discardStandby(); return }
+        if (standbyId == next.key) return
+        discardStandby()
+        try {
+            val spare = ExoPlayer.Builder(appContext, DefaultRenderersFactory(appContext)
+                .setEnableDecoderFallback(true))
+                .setLoadControl(MobsterDynamicLoadControl(1_000, 3_000, 350, 900,
+                    3 * 1024 * 1024, prioritizeTimeOverSize = false))
+                .build()
+            standby = spare
+            standbyId = next.key
+            preloadPolicy.standbyIndex = next.value.index
+            preloadManager.invalidate()
+            spare.volume = 0f
+            spare.playWhenReady = false
+            spare.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), false)
+            spare.setHandleAudioBecomingNoisy(true)
+            spare.trackSelectionParameters = spare.trackSelectionParameters.buildUpon()
+                .setPreferredVideoMimeType(MimeTypes.VIDEO_H264)
+                .setMaxVideoSize(854, 854).setMaxVideoBitrate(1_500_000).build()
+            spare.addListener(object : Player.Listener {
+                override fun onPlayerError(error: PlaybackException) {
+                    if (standby !== spare) return
+                    standbyFailed = true
+                    Log.w("MobsterPlaybackMetrics", "surface=shorts standby_error code=${error.errorCode}")
+                    // Release outside the Media3 listener dispatch. An active
+                    // promoted player remains owned by the normal recovery path.
+                    tuningScope.launch {
+                        if (!released && standby === spare && player !== spare) discardStandby()
+                    }
+                }
+            })
+            spare.setMediaSource(next.value.standbyFactory!!.invoke())
+            spare.prepare()
+            Log.d("MobsterPlaybackMetrics", "surface=shorts standby_prepare index=${next.value.index}")
+        } catch (error: Exception) {
+            standbyFailed = true
+            discardStandby()
+            Log.w("MobsterPlaybackMetrics", "surface=shorts standby_disabled type=${error.javaClass.simpleName}")
+        }
+    }
 
     init {
+        tuningScope.launch {
+            while (true) {
+                delay(1_000)
+                warmNext()
+            }
+        }
         tuningScope.launch {
             MobsterInstantPlaybackEngine.observeTuning(appContext).collect { updated ->
                 if (updated != tuning) {
@@ -120,6 +211,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
                         if (updated.preloadDepth >= 2) 12 * 1024 * 1024 else 8 * 1024 * 1024,
                         prioritizeTimeOverSize = true
                     )
+                    if (!poolAllowed()) discardStandby()
                     preloadManager.invalidate()
                     if (preloadPolicy.currentIndex != C.INDEX_UNSET) {
                         trimToWindow(preloadPolicy.currentIndex)
@@ -154,12 +246,15 @@ internal class ShortsPlaybackCoordinator(context: Context) {
     }
 
     /** Register a fully configured source. Duplicate URLs update their feed ranking. */
-    fun register(mediaItem: MediaItem, mediaSource: MediaSource, index: Int) {
+    fun register(mediaItem: MediaItem, mediaSource: MediaSource, index: Int,
+                 standbyFactory: (() -> MediaSource)? = null) {
+        if (released) return
         val mediaId = mediaItem.mediaId.ifBlank { mediaItem.localConfiguration?.uri?.toString().orEmpty() }
         if (mediaId.isBlank()) return
 
         registered[mediaId]?.let { previous ->
             if (previous.mediaSource === mediaSource && previous.index == index) return
+            if (standbyId == mediaId && standby !== player) discardStandby()
             if (activeMediaId == mediaId) {
                 player.playWhenReady = false
                 player.pause()
@@ -169,7 +264,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
             }
             preloadManager.remove(previous.mediaSource)
         }
-        registered[mediaId] = RegisteredSource(mediaItem, mediaSource, index)
+        registered[mediaId] = RegisteredSource(mediaItem, mediaSource, index, standbyFactory)
         preloadManager.add(mediaSource, index)
         preloadManager.invalidate()
         // Before the first page activates there is no authoritative center index.
@@ -182,57 +277,57 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         Log.d("MobsterPlaybackMetrics", "shorts_source_registered index=$index sources=${preloadManager.sourceCount}")
     }
 
-    /** Update ranking and hand the manager's already-preloaded source to the one player. */
+    /** Promote only a ready, matching standby; otherwise retain the original Media3 path. */
     fun activate(mediaId: String, index: Int, playWhenReady: Boolean, muted: Boolean): Boolean {
+        if (released) return false
         var sourceChanged = false
         val entry = registered[mediaId]
         if (playWhenReady && entry == null) {
-            // A newly visible page can race source resolution/registration.
-            // Never let the previous page keep playing under the new page's UI.
-            player.playWhenReady = false
-            player.pause()
+            pause()
             return false
         }
         if (playWhenReady && entry != null && activeMediaId != mediaId) {
-            val preloadedSource = preloadManager.getMediaSource(entry.mediaItem)
-            val handoffSource = preloadedSource ?: entry.mediaSource
-            Log.d(
-                "MobsterPlaybackMetrics",
-                "surface=shorts source_handoff_preloaded=${preloadedSource != null} index=$index"
-            )
-            // Never use the first available subtitle as a proxy for the video's
-            // spoken language. Providers commonly list translated tracks first.
-            val defaultSubtitle = entry.mediaItem.localConfiguration
-                ?.subtitleConfigurations
+            playbackRequested = false
+            player.playWhenReady = false
+            player.pause()
+            player.stop()
+            player.clearMediaItems()
+            val spare = standby
+            val promote = player === primary && spare != null && standbyId == mediaId &&
+                spare.playbackState == Player.STATE_READY && poolAllowed()
+            if (promote && spare != null) {
+                player = spare
+                preloadPolicy.standbyIndex = C.INDEX_UNSET
+                spare.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
+                Log.d("MobsterPlaybackMetrics", "surface=shorts standby_promoted index=$index")
+            } else {
+                player = primary
+                discardStandby()
+                val preloaded = preloadManager.getMediaSource(entry.mediaItem)
+                primary.setMediaSource(preloaded ?: entry.mediaSource)
+                primary.prepare()
+                Log.d("MobsterPlaybackMetrics", "surface=shorts source_handoff_preloaded=${preloaded != null} index=$index")
+            }
+            val defaultSubtitle = entry.mediaItem.localConfiguration?.subtitleConfigurations
                 ?.firstOrNull { it.selectionFlags and C.SELECTION_FLAG_DEFAULT != 0 }
             val textSelection = player.trackSelectionParameters.buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, defaultSubtitle == null)
-            defaultSubtitle?.language?.takeIf { it.isNotBlank() }?.let {
-                textSelection.setPreferredTextLanguage(it)
-            }
+            defaultSubtitle?.language?.takeIf { it.isNotBlank() }?.let { textSelection.setPreferredTextLanguage(it) }
             player.trackSelectionParameters = textSelection.build()
-            player.setMediaSource(handoffSource)
-            player.prepare()
             activeMediaId = mediaId
             sourceChanged = true
-            Log.d("MobsterPlaybackMetrics", "shorts_preloaded_source_handoff index=$index")
         }
-
-        // Update ranking after handing the selected source to the player. This
-        // reprioritizes the next item without disturbing the source being handed off.
         preloadPolicy.currentIndex = index
         preloadManager.setCurrentPlayingIndex(index)
-        // Media3 1.6.1 requires an explicit invalidation after ranking changes.
         preloadManager.invalidate()
-
         if (playWhenReady) {
+            playbackRequested = true
             player.volume = if (muted) 0f else 1f
             player.playWhenReady = true
             player.play()
         } else if (activeMediaId == mediaId) {
-            // An off-screen page must never pause a different page's active video.
-            player.playWhenReady = false
-            player.pause()
+            pause()
         }
         trimToWindow(index)
         return sourceChanged
@@ -241,15 +336,15 @@ internal class ShortsPlaybackCoordinator(context: Context) {
     fun hasSource(mediaId: String): Boolean = registered.containsKey(mediaId)
 
     fun deactivate(mediaId: String) {
-        if (activeMediaId == mediaId) {
-            player.playWhenReady = false
-            player.pause()
-        }
+        if (activeMediaId == mediaId) pause()
     }
 
     fun pause() {
+        if (released) return
+        playbackRequested = false
         player.playWhenReady = false
         player.pause()
+        discardStandby()
     }
 
     /**
@@ -258,10 +353,12 @@ internal class ShortsPlaybackCoordinator(context: Context) {
      * ranked beside the new feed's items.
      */
     fun resetFeed() {
-        player.playWhenReady = false
-        player.pause()
+        if (released) return
+        pause()
         player.stop()
         player.clearMediaItems()
+        player = primary
+        discardStandby()
         registered.values.forEach { preloadManager.remove(it.mediaSource) }
         registered.clear()
         activeMediaId = null
@@ -273,25 +370,28 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         val iterator = registered.entries.iterator()
         while (iterator.hasNext()) {
             val entry = iterator.next()
-            if (kotlin.math.abs(entry.value.index - centerIndex) > minOf(MAX_RETAINED_DISTANCE, preloadDepth)) {
+            if (entry.key != activeMediaId && kotlin.math.abs(entry.value.index - centerIndex) > minOf(MAX_RETAINED_DISTANCE, preloadDepth)) {
+                if (standbyId == entry.key) discardStandby()
                 preloadManager.remove(entry.value.mediaSource)
-                if (activeMediaId == entry.key) activeMediaId = null
                 iterator.remove()
             }
         }
     }
 
     fun release() {
+        if (released) return
+        released = true
         tuningScope.cancel()
+        playbackRequested = false
         player.playWhenReady = false
         player.pause()
-        // Detach the active source before the preload manager releases its
-        // managed sources, then release the player built from the same builder.
         player.stop()
         player.clearMediaItems()
+        player = primary
+        discardStandby()
         adaptiveQualityController.release()
         preloadManager.release()
-        player.release()
+        primary.release()
         registered.clear()
         activeMediaId = null
     }
