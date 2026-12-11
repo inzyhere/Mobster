@@ -48,6 +48,23 @@ def _without_transaction_wrapper(sql):
             break
     return "\n".join(lines).strip()
 
+def _migration_sql_and_checksums(path):
+    raw = path.read_bytes()
+    sql = _without_transaction_wrapper(raw.decode("utf-8"))
+    if not sql:
+        raise MigrationError("empty migration: " + path.name)
+    canonical = hashlib.sha256(sql.encode("utf-8")).hexdigest()
+    accepted = {canonical}
+    # Production migration 014 was recorded by the legacy runner using the
+    # complete file bytes (including BEGIN/COMMIT and the trailing newline).
+    # Accept only that exact, independently verified historical file digest.
+    legacy = "75f166c28f7d968dabcd25e1099888e69d4c3dbbe3a3cbb50a15d17ea112060e"
+    if (path.name == "014_upload_scan_ready_index.sql"
+            and hashlib.sha256(raw).hexdigest() == legacy):
+        accepted.add(legacy)
+    return sql, canonical, accepted
+
+
 def apply_migrations(connection, migration_dir=None):
     """Apply unapplied migrations; caller supplies a dedicated PostgreSQL connection."""
     if connection is None:
@@ -80,10 +97,7 @@ def apply_migrations(connection, migration_dir=None):
                     (version,),
                 )
                 existing = cur.fetchone()
-                sql = _without_transaction_wrapper(path.read_text(encoding="utf-8"))
-                if not sql:
-                    raise MigrationError("empty migration: " + path.name)
-                checksum = hashlib.sha256(sql.encode("utf-8")).hexdigest()
+                sql, checksum, accepted_checksums = _migration_sql_and_checksums(path)
                 if existing:
                     if not existing[0]:
                         # Legacy baseline migration 001 recorded its version before
@@ -94,7 +108,7 @@ def apply_migrations(connection, migration_dir=None):
                         )
                         connection.commit()
                         continue
-                    if existing[0].strip() != checksum:
+                    if existing[0].strip() not in accepted_checksums:
                         raise MigrationError("applied migration checksum changed: " + path.name)
                     continue
                 cur.execute(sql)
@@ -125,10 +139,7 @@ def migration_status(connection, migration_dir=None):
         migration_dir = Path(__file__).resolve().parents[1] / "migrations"
     expected = {}
     for version, path in _migration_files(migration_dir):
-        sql = _without_transaction_wrapper(path.read_text(encoding="utf-8"))
-        if not sql:
-            raise MigrationError("empty migration: " + path.name)
-        expected[version] = hashlib.sha256(sql.encode("utf-8")).hexdigest()
+        _, _, expected[version] = _migration_sql_and_checksums(path)
     with connection.cursor() as cur:
         cur.execute("SELECT to_regclass('fluxhub_schema_migration')")
         if cur.fetchone()[0] is None:
@@ -140,7 +151,7 @@ def migration_status(connection, migration_dir=None):
     unknown = sorted(applied.keys() - expected.keys())
     unchecked = sorted(v for v in expected.keys() & applied.keys() if not applied[v])
     mismatches = sorted(v for v in expected.keys() & applied.keys()
-                        if applied[v] and applied[v] != expected[v])
+                        if applied[v] and applied[v] not in expected[v])
     return {"ready": not (missing or unknown or unchecked or mismatches),
             "expectedVersion": max(expected, default=0),
             "appliedVersion": max(applied, default=0),
