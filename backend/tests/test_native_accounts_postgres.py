@@ -1,0 +1,149 @@
+"""Native account contract against a fresh PostgreSQL schema and real WebAuthn verification.
+
+Set MOBSTER_AUTH_TEST_DATABASE_URL to a disposable PostgreSQL database to run.
+"""
+import base64
+import hashlib
+import json
+import os
+import secrets
+import unittest
+import uuid
+
+import cbor2
+import psycopg
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from psycopg import sql
+
+from backend.mobster.auth_service import InvalidCredentials, PasswordAuthService
+from backend.mobster.creator_profile_service import claim_account_username, username_availability
+from backend.mobster.firebase_identity import resolve_mobster_account_id
+from backend.mobster.migrations import apply_migrations
+from backend.mobster.passkey_service import PasskeyAuthService, PasskeyConflict
+
+
+def b64(raw):
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+
+class TestAuthenticator:
+    """Generate normal registration and assertion responses for the test RP."""
+    rp = "mobster.example"
+
+    def __init__(self):
+        self.key = ec.generate_private_key(ec.SECP256R1())
+        self.id = secrets.token_bytes(32)
+        self.count = 0
+
+    def response(self, options, registration):
+        public = options["publicKey"]
+        kind = "webauthn.create" if registration else "webauthn.get"
+        client = json.dumps({"type": kind, "origin": "https://" + self.rp, "challenge": public["challenge"]}).encode()
+        self.count += 1
+        auth_data = hashlib.sha256(self.rp.encode()).digest() + bytes([69 if registration else 5]) + self.count.to_bytes(4, "big")
+        reply = {"clientDataJSON": b64(client)}
+        if registration:
+            self.handle = public["user"]["id"]
+            point = self.key.public_key().public_numbers()
+            cose = cbor2.dumps({1: 2, 3: -7, -1: 1, -2: point.x.to_bytes(32, "big"), -3: point.y.to_bytes(32, "big")})
+            auth_data += bytes(16) + len(self.id).to_bytes(2, "big") + self.id + cose
+            reply["attestationObject"] = b64(cbor2.dumps({"fmt": "none", "attStmt": {}, "authData": auth_data}))
+        else:
+            signature = self.key.sign(auth_data + hashlib.sha256(client).digest(), ec.ECDSA(hashes.SHA256()))
+            reply.update(authenticatorData=b64(auth_data), signature=b64(signature), userHandle=self.handle)
+        return {"rawId": b64(self.id), "id": b64(self.id), "type": "public-key", "response": reply}
+
+
+@unittest.skipUnless(os.environ.get("MOBSTER_AUTH_TEST_DATABASE_URL"), "requires disposable PostgreSQL")
+class NativeAccountsTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.connection = psycopg.connect(os.environ["MOBSTER_AUTH_TEST_DATABASE_URL"])
+        schema = sql.Identifier("native_auth_test_" + uuid.uuid4().hex)
+        cls.connection.execute(sql.SQL("CREATE SCHEMA {}").format(schema))
+        cls.connection.execute(sql.SQL("SET search_path TO {}").format(schema))
+        cls.connection.commit()
+
+        def clean():
+            cls.connection.rollback()
+            cls.connection.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(schema))
+            cls.connection.commit()
+            cls.connection.close()
+
+        cls.addClassCleanup(clean)
+        apply_migrations(cls.connection)
+        cls.passwords = PasswordAuthService()
+        cls.passkeys = PasskeyAuthService(rp_id=TestAuthenticator.rp, rp_name="Mobster",
+                                         expected_origins=["https://" + TestAuthenticator.rp])
+
+    def setUp(self):
+        self.device = TestAuthenticator()
+        self.addCleanup(self.connection.rollback)
+
+    def signup(self, existing=None):
+        options = self.passkeys.begin_signup(self.connection, existing)
+        self.assertNotIn("accessToken", options)
+        if not existing:
+            result = self.connection.execute("SELECT count(*) FROM fluxhub_account WHERE account_id = %s",
+                                             (options["challengeId"],)).fetchone()
+            self.assertEqual(result[0], 0)
+        return self.passkeys.complete_registration(
+            self.connection, existing, None, options["challengeId"], self.device.response(options, True),
+            purpose="migration" if existing else "signup",
+        )
+
+    def sign_in(self, device):
+        options = self.passkeys.begin_authentication(self.connection, None)
+        return self.passkeys.complete_authentication(self.connection, options["challengeId"], device.response(options, False))
+
+    def test_signup_claim_and_password_lifecycle(self):
+        registered = self.signup()
+        account = registered["accountId"]
+        self.assertTrue(registered["username"].startswith("m_"))
+        session = self.sign_in(self.device)
+        self.assertEqual(account, session["accountId"])
+        username = "member_" + uuid.uuid4().hex[:10]
+        self.assertTrue(username_availability(self.connection, username)["available"])
+        self.assertEqual(claim_account_username(self.connection, account, username)["accountId"], account)
+        self.assertEqual(len(username_availability(self.connection, username)["suggestions"]), 3)
+        self.assertEqual(self.connection.execute("SELECT username FROM mobster_user_profile WHERE account_id = %s",
+                                                (account,)).fetchone()[0], username)
+        token = session["accessToken"]
+        with self.assertRaises(InvalidCredentials):
+            self.passwords.change_password(self.connection, account, token, "a strong test password")
+        self.passwords.confirm_session(self.connection, account, token, self.sign_in(self.device)["accessToken"])
+        with self.assertRaises(PasskeyConflict):
+            self.passkeys.revoke_credential(self.connection, account, token, b64(self.device.id))
+        self.passwords.change_password(self.connection, account, token, "a strong test password")
+        self.assertIsNone(self.passwords.authenticate_access_token(self.connection, token))
+        with self.assertRaises(InvalidCredentials):
+            self.passwords.rotate_refresh_token(self.connection, session["refreshToken"])
+        password_session = self.passwords.create_username_session(self.connection, username, "a strong test password")
+        self.assertEqual(password_session["accountId"], account)
+        stored = self.connection.execute("SELECT password_hash FROM mobster_password_credential WHERE account_id = %s",
+                                         (account,)).fetchone()[0]
+        self.assertTrue(stored.startswith("$argon2id$"))
+
+    def test_second_passkey_and_revocation(self):
+        first = self.signup()
+        account, token = first["accountId"], first["accessToken"]
+        self.passwords.confirm_session(self.connection, account, token, self.sign_in(self.device)["accessToken"])
+        other = TestAuthenticator()
+        options = self.passkeys.begin_registration(self.connection, account, token)
+        self.passkeys.complete_registration(self.connection, account, token, options["challengeId"], other.response(options, True))
+        self.assertIsNone(self.passwords.authenticate_access_token(self.connection, token))
+        current = self.sign_in(other)["accessToken"]
+        self.passwords.confirm_session(self.connection, account, current, self.sign_in(other)["accessToken"])
+        self.passkeys.revoke_credential(self.connection, account, current, b64(self.device.id))
+        self.assertEqual(len(self.passkeys.list_credentials(self.connection, account)["passkeys"]), 1)
+        self.assertEqual(self.sign_in(other)["accountId"], account)
+
+    def test_verified_legacy_owner_keeps_uuid(self):
+        uid = "legacy_" + uuid.uuid4().hex
+        old = resolve_mobster_account_id(self.connection, uid)
+        result = self.signup(old)
+        self.assertEqual(result["accountId"], old)
+        self.assertEqual(self.sign_in(self.device)["accountId"], old)
+        with self.assertRaises(PasskeyConflict):
+            self.passkeys.begin_signup(self.connection, old)
