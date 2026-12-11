@@ -53,9 +53,19 @@ android {
     }
 }
 
+// Keep the existing runtime default; allow an explicit local compatibility build.
+val mobsterPythonVersion = providers.gradleProperty("MOBSTER_PYTHON_VERSION").orElse("3.11").get()
+require(mobsterPythonVersion in setOf("3.11", "3.14")) {
+    "MOBSTER_PYTHON_VERSION must be 3.11 or the opt-in 3.14 compatibility runtime"
+}
+val mobsterBuildPython = providers.gradleProperty("MOBSTER_BUILD_PYTHON").orNull
+
 chaquopy {
     defaultConfig {
-        version = "3.11"
+        version = mobsterPythonVersion
+        if (!mobsterBuildPython.isNullOrBlank()) {
+            buildPython(mobsterBuildPython)
+        }
         pip {
             install("yt-dlp[default]==2026.10.26")
         }

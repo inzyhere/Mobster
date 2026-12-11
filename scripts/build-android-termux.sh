@@ -43,8 +43,17 @@ need() { command -v "$1" >/dev/null 2>&1 || fail "Missing command: $1"; }
 
 need java
 need gradle
-PYTHON_BIN="${CHAQUOPY_HOST_PYTHON:-python3.11}"
+TARGET_PYTHON="${MOBSTER_PYTHON_VERSION:-3.11}"
+case "$TARGET_PYTHON" in
+  3.11|3.14) ;;
+  *) fail "MOBSTER_PYTHON_VERSION must be 3.11 or 3.14" ;;
+esac
+PYTHON_BIN="${CHAQUOPY_HOST_PYTHON:-python$TARGET_PYTHON}"
+if [[ -z "${CHAQUOPY_HOST_PYTHON:-}" ]] && ! command -v "$PYTHON_BIN" >/dev/null 2>&1; then
+  PYTHON_BIN=python
+fi
 need "$PYTHON_BIN"
+PYTHON_BIN="$(command -v "$PYTHON_BIN")"
 need curl
 need sha256sum
 
@@ -55,8 +64,8 @@ if [[ "$JAVA_MAJOR" == "1" ]]; then JAVA_MAJOR="$(cut -d. -f2 <<<"$JAVA_VERSION"
 (( JAVA_MAJOR >= 17 )) || fail "Java 17 or newer is required; found $JAVA_VERSION"
 
 PYTHON_VERSION="$("$PYTHON_BIN" -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
-"$PYTHON_BIN" -c 'import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 11) else 1)' \
-  || fail "Chaquopy 17.2.0 is configured for Python 3.11; found $PYTHON_VERSION. Set CHAQUOPY_HOST_PYTHON to a Python 3.11 executable."
+[[ "$PYTHON_VERSION" == "$TARGET_PYTHON" ]] \
+  || fail "Chaquopy requires matching host and target Python major/minor versions. Requested $TARGET_PYTHON, found $PYTHON_VERSION. Set MOBSTER_PYTHON_VERSION and CHAQUOPY_HOST_PYTHON accordingly."
 
 SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 find_platform_37() {
@@ -100,7 +109,8 @@ fi
 
 # Forward explicitly provided public API origins; never guess them from DNS
 # or the peer directory. Otherwise preserve existing Gradle properties.
-GRADLE_ARGS=(--no-daemon --stacktrace --warning-mode all "-Pandroid.aapt2FromMavenOverride=$AAPT2_BIN")
+GRADLE_ARGS=(--no-daemon --stacktrace --warning-mode all "-Pandroid.aapt2FromMavenOverride=$AAPT2_BIN"
+  "-PMOBSTER_PYTHON_VERSION=$TARGET_PYTHON" "-PMOBSTER_BUILD_PYTHON=$PYTHON_BIN")
 for key in MOBSTER_ACCOUNT_API_URL MOBSTER_SEARCH_API_BASE_URL; do
   value="${!key:-}"
   if [[ -n "$value" ]]; then
