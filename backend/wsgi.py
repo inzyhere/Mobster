@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 
@@ -117,7 +118,11 @@ def _optional_passkey_service():
     return PasskeyAuthService(rp_id=rp_id, rp_name=rp_name, expected_origins=origins)
 
 
-passkey_auth = _optional_passkey_service()
+try:
+    passkey_auth = _optional_passkey_service()
+except (ValueError, RuntimeError) as exc:
+    logging.getLogger(__name__).error("Passkey configuration is invalid: %s", exc)
+    passkey_auth = None
 upload_storage = NeonObjectStorage.from_environment()
 api = create_feed_app(
     connection_factory=connect_database,

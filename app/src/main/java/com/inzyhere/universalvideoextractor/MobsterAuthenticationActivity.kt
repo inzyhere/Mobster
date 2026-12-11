@@ -102,6 +102,10 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
                         MobsterSession.accept(session)
                         FirebaseAuth.getInstance().signOut()
                     } }) { Text("Add a passkey to my account") }
+                    TextButton(enabled = !busy, onClick = { runAction {
+                        MobsterSession.accept(client.passkeySignIn())
+                        FirebaseAuth.getInstance().signOut()
+                    } }) { Text("I already have a Mobster passkey") }
                 } else if (passwordLogin) {
                     OutlinedTextField(username, { username = it }, label = { Text("Username") }, singleLine = true)
                     SecretField("Password", password) { password = it }

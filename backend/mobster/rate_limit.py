@@ -117,5 +117,10 @@ class DatabaseRateLimitMiddleware:
                         "API rate limiting unavailable; apply migration 013 and verify database connectivity"
                     )
                     self._warned_unavailable = True
+                if path.startswith("/auth/"):
+                    body = b'{"code":"identity_unavailable","status":503}'
+                    start_response("503 Service Unavailable", [("Content-Type", "application/problem+json"),
+                                   ("Cache-Control", "no-store"), ("Content-Length", str(len(body)))])
+                    return [body]
         return self.application(environ, start_response)
 

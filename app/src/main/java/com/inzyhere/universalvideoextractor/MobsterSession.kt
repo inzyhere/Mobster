@@ -21,7 +21,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.net.ssl.HttpsURLConnection
 
-internal class AccountError(val status: Int, message: String) : Exception(message)
+internal class AccountError(val status: Int, message: String, val code: String? = null) : Exception(message)
 
 internal object MobsterSession {
     private const val keyAlias = "mobster-account-session-v1"
@@ -114,7 +114,7 @@ internal object MobsterSession {
                         status == 400 -> "Check your details and try again."
                         else -> "Mobster accounts are unavailable. Please try again later."
                     }
-                    throw AccountError(status, message)
+                    throw AccountError(status, message, code)
                 }
                 JSONObject(http.inputStream.bufferedReader().use { it.readText() })
             } finally { http.disconnect() }
@@ -136,7 +136,12 @@ internal object MobsterSession {
                 save(next)
                 saved = next
             }
-            call(method, path, body, saved.getString("accessToken"))
+            try {
+                call(method, path, body, saved.getString("accessToken"))
+            } catch (failure: AccountError) {
+                if (failure.status == 401 && failure.code == "unauthorized") forget()
+                throw failure
+            }
         }
     }
 

@@ -273,8 +273,13 @@ class PasswordAuthService:
                 )
                 if not cursor.fetchone():
                     raise InvalidAuthInput("add a passkey before removing your password")
-            cursor.execute("UPDATE fluxhub_account SET password_hash = %s, updated_at = now() WHERE account_id = %s",
-                           (password_hash, account_id))
+                cursor.execute("DELETE FROM mobster_password_credential WHERE account_id = %s", (account_id,))
+            else:
+                cursor.execute(
+                    """INSERT INTO mobster_password_credential(account_id, password_hash) VALUES (%s, %s)
+                       ON CONFLICT (account_id) DO UPDATE SET password_hash = excluded.password_hash, updated_at = now()""",
+                    (account_id, password_hash),
+                )
             self.revoke_account_sessions(cursor, account_id)
             self._audit(cursor, account_id, None, "credential_changed", "success", {"action": "password_changed"})
         return {"passwordEnabled": password_hash is not None}

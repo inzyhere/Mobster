@@ -1,0 +1,35 @@
+# Mobster native accounts
+
+The Android account entry point uses Credential Manager. The shared Python API verifies WebAuthn responses, issues opaque Mobster sessions and stores optional Argon2id credentials in PostgreSQL. The account UUID survives a username claim, credential replacement and migration from a verified legacy UID.
+
+## Hosting and Android association
+
+Choose a long-lived HTTPS relying-party hostname controlled by the project. A project-owned hosting subdomain works. Passkeys created under a staging domain stay scoped to that relying party. Keep the test signing certificate on the staging domain and the release signing certificate on the production domain.
+
+Configure `MOBSTER_WEBAUTHN_RP_ID`, `MOBSTER_WEBAUTHN_RP_NAME` and `MOBSTER_WEBAUTHN_ORIGINS` on the backend. Origins are an explicit JSON array of HTTPS web origins and Android origins. The Android origin is `android:apk-key-hash:` followed by the unpadded base64url SHA-256 digest of the DER signing certificate. Set the Android build property `MOBSTER_ACCOUNT_API_URL` to the shared API's HTTPS origin. The API and relying party can have different hostnames.
+
+Publish `/.well-known/assetlinks.json` at the relying-party hostname, with a direct HTTP 200 response and an application/json content type. Use the relation `delegate_permission/common.get_login_creds`, Android package `com.inzyhere.universalvideoextractor` and the colon-separated SHA-256 certificate fingerprint. The Python host can serve this file when `MOBSTER_ANDROID_CERT_SHA256` is configured. A separate static host can serve the same JSON. Firebase Hosting provides HTTPS subdomains for this association independently of Firebase Authentication.
+
+## API contract
+
+All routes use the `/v1` prefix. Send JSON over HTTPS. Account management routes require a Mobster bearer access token.
+
+| Flow | Requests |
+| --- | --- |
+| New account | POST `/auth/accounts` with `{"credentialMethod":"passkey"}`. Send the returned publicKey to the authenticator. POST challengeId and credential to `/auth/passkeys/signup/verify` to receive a session. |
+| Returning account | POST `/auth/passkeys/authentication/options` with an empty object for discoverable credentials. POST challengeId and credential to `/auth/passkeys/authentication/verify`. |
+| Optional password | POST username and password to `/auth/username-sessions`. |
+| Username | POST username to `/auth/usernames/availability` for availability and suggestions. POST the chosen username to `/me/username` while signed in. |
+| Account security | GET `/me/credentials`. Sign in again with the same account and POST its new access token as proofToken to `/auth/confirm` using the original session. The proof session is consumed. Confirmation expires after five minutes. |
+| Add a passkey | POST `/auth/passkeys/registration/options` and `/auth/passkeys/registration/verify` with the confirmed session. |
+| Change a credential | DELETE `/me/passkeys/{credentialId}` or POST `/auth/password` with a password string or null. Credential changes revoke the account's sessions. |
+| Sessions | POST refreshToken to `/auth/refresh`. POST an empty object to `/auth/logout` with the current bearer token. |
+| Legacy migration | Send a freshly authenticated legacy ID token as bearer to both `/auth/passkeys/migration/options` and `/auth/passkeys/migration/verify`. Verification enrolls the passkey on the UUID mapped to the verified UID. Existing mobile clients with stale credentials require fresh proof of ownership. |
+
+## Validation and rollout
+
+Apply the ordered migrations on an isolated database and run `PYTHONPATH=backend python -m unittest discover -s backend/tests`. Set `MOBSTER_AUTH_TEST_DATABASE_URL` to a disposable PostgreSQL database to include signed registration, assertion, password changes and UUID preservation. The integration tests create and clean up a dedicated schema.
+
+The legacy Android library, notifications and social features still have Firebase UID and Firestore dependencies. Verify data access under Mobster sessions and the migration of existing users' cloud data before a production cutover. Keep the legacy service available to existing clients during validation.
+
+[Android Credential Manager](https://developer.android.com/identity/credential-manager/prerequisites) · [Firebase Hosting domains](https://firebase.google.com/docs/hosting/default-site)
