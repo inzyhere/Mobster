@@ -46,6 +46,9 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.ThumbDown
+import androidx.compose.material.icons.outlined.ThumbUp
+import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.OpenInNew
@@ -1165,7 +1168,7 @@ fun VideoDiscoverySection(
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
             start = 0.dp, top = 0.dp, end = 0.dp, bottom = MobsterSpacing.xl
         ),
-        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
+        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.lg)
     ) {
         if (message.isNotBlank() && videos.isEmpty() && playlists.isEmpty()) {
             item {
@@ -1586,8 +1589,8 @@ private fun FeedVideoCard(
         modifier = Modifier
             .fillMaxWidth()
             .clipToBounds(),
-        shape = RoundedCornerShape(0.dp),
-        color = MaterialTheme.colorScheme.background
+        shape = RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = MobsterCorners.card, bottomEnd = MobsterCorners.card),
+        color = MaterialTheme.colorScheme.surface
     ) {
         Column(Modifier.fillMaxWidth()) {
             if (isPlaying) {
@@ -1806,9 +1809,10 @@ private fun FeedVideoCard(
                     }
                 }
             }
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
                 Text(video.title, style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.clickable(onClick = onPlay))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -1836,13 +1840,13 @@ private fun FeedVideoCard(
                     }
                     if (!video.isLive) {
                         IconButton(onClick = { setLiked(!liked) }) {
-                            Icon(if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                            Icon(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
                                 if (liked) "Unlike" else "Like",
                                 tint = if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
                         }
                     }
                     IconButton(onClick = ::toggleSaved) {
-                        Icon(Icons.Outlined.BookmarkBorder, if (saved) "Remove from saved" else "Save",
+                        Icon(if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder, if (saved) "Remove from saved" else "Save",
                             tint = if (saved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
                     }
                     FeedVideoOverflowMenu(
@@ -1894,6 +1898,13 @@ private fun FeedVideoOverflowMenu(
             Icon(Icons.Outlined.MoreVert, contentDescription = "More video actions", tint = iconTint)
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { onExpandedChange(false) }) {
+            if (!video.isLive) {
+                DropdownMenuItem(
+                    text = { Text(if (disliked) "Remove dislike" else "Not for me") },
+                    leadingIcon = { Icon(Icons.Outlined.ThumbDown, contentDescription = null) },
+                    onClick = { onExpandedChange(false); onToggleDislike() }
+                )
+            }
             DropdownMenuItem(
                 text = { Text(if (saved) "Remove from saved" else "Save") },
                 leadingIcon = { Icon(Icons.Outlined.BookmarkBorder, contentDescription = null) },

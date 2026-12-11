@@ -23,3 +23,9 @@ The debug review build may have blank API origins; it now reports that configura
 ## Migration ledger reconciliation (2026-12-11)
 
 Read-only production inspection confirmed the migration 014 index definition and that the recorded checksum is SHA-256 of the exact complete historical SQL file, rather than the normalized execution body. Accept only this specific historical digest for the unchanged file in both the runner and readiness check; do not rewrite the ledger, modify the migration, or rerun it. Migrations 015–018 still lack recorded checksums; 020–030 remain pending. Production writes and full rollout validation have not been performed.
+
+## Feed reference and legacy schema inspection
+
+The latest user-supplied YouTube light/dark screenshots are inspiration, not a replacement for Mobster branding or navigation. Home cards retain full-width media, add a solid themed metadata surface with rounded lower corners and clearer separation, and use a thumbs-up icon and filled saved state. Restore the existing non-live dislike action in the overflow menu. No fabricated creator dates, counts, comments or nonfunctional controls are added. Android compilation and device review remain pending.
+
+Read-only production inspection of migrations 015–018 found the expected storage-location columns, constraints and indexes; creator profile length and avatar constraints; and both enabled publication triggers with the expected gate and receipt logic. These four versions still have NULL ledger checksums; no production ledger writes were made. The 020–030 rollout still requires isolated validation and explicit production cutover.
