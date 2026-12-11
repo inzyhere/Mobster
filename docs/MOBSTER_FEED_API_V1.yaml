@@ -33,7 +33,7 @@ paths:
                   purpose: {type: string, enum: [publish, view]}
                   grant: {type: string, minLength: 43, maxLength: 43}
                   expiresAt: {type: string, format: date-time}
-                  playbackPolicy: {const: unavailable}
+                  playbackPolicy: {type: string, enum: [unavailable, protected_hls]}
                   revoked: {type: boolean}
         "401": {description: Authentication required}
         "404": {description: Eligible room not found}

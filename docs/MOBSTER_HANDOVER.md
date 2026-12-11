@@ -92,3 +92,6 @@ Opt-in local room-scoped HLS edge using existing trusted authorization API on ev
 
 ## Publisher guard checkpoint
 Added single-room loopback MediaMTX HTTP auth, room-scoped grant admission, native RTMP expiry and periodic source UUID authorization/kick checks before heartbeat. Separate guarded Compose/config, no default rollout. Revocation not instant; failed disconnect/guard failure relies on expiry and stale heartbeat. Next: Android protected Live playback integration, then creator UI and actual nonproduction rehearsal. Tests added not run; production migration/deployment still blocked.
+
+## Android protected Live playback checkpoint
+Added opt-in fixed HTTPS media origin, dedicated foreground Media3 HLS viewer, strict same-origin/room resource validation, redirect-free OkHttp with in-memory expiring/renewed viewer credentials. Backend explicitly advertises protected_hls for a configured single room only. No disk playback cache, downloads or background playback. Tests added not run. Next: creator room management UI and nonproduction end-to-end rehearsal; migration 035–037, TLS edge and device build remain pending.

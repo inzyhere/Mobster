@@ -80,8 +80,14 @@ class LiveGrantService:
             row = cur.fetchone()
             if not row:
                 raise LiveConflict("room expired")
+        # Explicit one-room rollout only; never advertise playback simply
+        # because a credential exists. The media host is client-configured.
+        playback = ("protected_hls" if role == "view"
+                    and os.environ.get("MOBSTER_NATIVE_LIVE_PLAYBACK_ENABLED") == "true"
+                    and os.environ.get("MOBSTER_NATIVE_LIVE_HLS_ROOM_ID") == room_id
+                    else "unavailable")
         return {"roomId": room_id, "purpose": role, "grant": token,
-                "expiresAt": row[0].isoformat(), "playbackPolicy": "unavailable"}
+                "expiresAt": row[0].isoformat(), "playbackPolicy": playback}
 
     def revoke(self, owner, room_id, role):
         owner, room_id, role = identifier(owner), identifier(room_id), purpose(role)

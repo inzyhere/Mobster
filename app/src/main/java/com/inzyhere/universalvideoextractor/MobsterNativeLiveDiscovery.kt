@@ -31,17 +31,27 @@ import kotlinx.coroutines.delay
 internal fun MobsterNativeLiveDiscovery(onDismiss: () -> Unit) {
     val owner by MobsterSession.accountId.collectAsState()
     var generation by remember(owner) { mutableIntStateOf(0) }
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    var watching by remember(owner) { mutableStateOf<MobsterNativeLiveApi.Room?>(null) }
+    fun close() { if (watching != null) watching = null else onDismiss() }
+    Dialog(onDismissRequest = { close() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.fillMaxSize().padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Mobster Live rooms", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                    IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, "Close rooms") }
+                    IconButton(onClick = { close() }) { Icon(Icons.Outlined.Close, if (watching != null) "Close playback" else "Close rooms") }
                 }
-                Text("Room discovery only · Streaming not available", style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                key(owner, generation) {
-                    NativeLiveRoomList(owner, Modifier.weight(1f), onRefresh = { generation++ })
+                val selected = watching
+                if (selected != null && owner != null) {
+                    key(owner, selected.roomId) {
+                        MobsterProtectedLivePlayer(owner!!, selected, Modifier.weight(1f))
+                    }
+                } else {
+                    if (!MobsterLivePlayback.configured) Text("Room discovery only · Streaming not configured",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    key(owner, generation) {
+                        NativeLiveRoomList(owner, Modifier.weight(1f), onRefresh = { generation++ },
+                            onWatch = { watching = it })
+                    }
                 }
             }
         }
@@ -49,7 +59,8 @@ internal fun MobsterNativeLiveDiscovery(onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun NativeLiveRoomList(owner: String?, modifier: Modifier, onRefresh: () -> Unit) {
+private fun NativeLiveRoomList(owner: String?, modifier: Modifier, onRefresh: () -> Unit,
+                               onWatch: (MobsterNativeLiveApi.Room) -> Unit) {
     var rooms by remember { mutableStateOf<List<MobsterNativeLiveApi.Room>>(emptyList()) }
     var next by remember { mutableStateOf<MobsterNativeLiveApi.Continuation?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -130,6 +141,10 @@ private fun NativeLiveRoomList(owner: String?, modifier: Modifier, onRefresh: ()
                 if (room.creator.isNotBlank()) Text(room.creator, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(formatter.format(room.start), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (MobsterLivePlayback.configured && room.state == "live" && wall.isBefore(room.end)) {
+                    TextButton(enabled = owner != null && resumed && room.status(now, wall) == "Live at last check",
+                        onClick = { onWatch(room) }) { Text(if (owner == null) "Sign in to watch" else "Watch") }
+                }
             }
             HorizontalDivider()
         }

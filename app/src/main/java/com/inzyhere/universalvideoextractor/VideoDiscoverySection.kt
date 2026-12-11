@@ -1248,7 +1248,10 @@ fun VideoDiscoverySection(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    if (liveSurface) TextButton(onClick = { showNativeRooms = true }) { Text("Rooms") }
+                    if (liveSurface) TextButton(onClick = {
+                        activePlayer = null
+                        showNativeRooms = true
+                    }) { Text("Rooms") }
                     IconButton(onClick = { showOpenDiscovery = true }) {
                         Icon(Icons.Outlined.Public, contentDescription = "Discover open videos")
                     }

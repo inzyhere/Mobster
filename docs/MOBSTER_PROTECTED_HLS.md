@@ -15,3 +15,5 @@ Use an authenticated test viewer to issue a view grant and a player that sends t
 This pilot does not terminate already buffered media or enforce publisher grants on active RTMP connections. Per-request database-backed authorization and the current shared edge quota (240/min per source IP) limit concurrent viewers; scaling requires an explicit authorization/revocation and delivery design. No container launched, stream verified, test run or migration applied.
 
 Publisher admission and active source revalidation now have a separate guarded local pilot; see MOBSTER_LIVE_PUBLISHER_GUARD.md. Neither pilot is ready for public exposure.
+
+Android viewer support now exists for a separately configured HTTPS edge (MOBSTER_LIVE_HLS_ORIGIN) and explicit backend single-room playback opt-in. Local plaintext loopback remains operator-only and cannot be used directly by the app. See MOBSTER_NATIVE_LIVE_API.md. Grant rotation can interrupt outstanding requests; retry reconnects. No public edge or Android build performed.

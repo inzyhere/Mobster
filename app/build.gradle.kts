@@ -14,6 +14,12 @@ val mobsterAccountApi = providers.gradleProperty("MOBSTER_ACCOUNT_API_URL").orEl
 require(mobsterAccountApi.isEmpty() || mobsterAccountApi.matches(Regex("https://[A-Za-z0-9.-]+(:[0-9]+)?"))) {
     "MOBSTER_ACCOUNT_API_URL must be an HTTPS origin"
 }
+// Optional, separately hosted protected Live media edge. Never default to the account API.
+val mobsterLiveHlsOrigin = providers.gradleProperty("MOBSTER_LIVE_HLS_ORIGIN").orElse("").get().trim().trimEnd('/')
+require(mobsterLiveHlsOrigin.isEmpty() || (mobsterLiveHlsOrigin.matches(Regex("https://[A-Za-z0-9.-]+(:[0-9]+)?")) &&
+    mobsterLiveHlsOrigin != mobsterAccountApi)) {
+    "MOBSTER_LIVE_HLS_ORIGIN must be a separate HTTPS origin"
+}
 android {
     namespace = "com.inzyhere.universalvideoextractor"
     compileSdk = 37
@@ -30,6 +36,7 @@ android {
             (providers.gradleProperty("MOBSTER_ALLOW_EXPERIMENTAL_MWMBL").orElse("false").get() == "true").toString())
 
         buildConfigField("String", "MOBSTER_ACCOUNT_API_URL", "\"$mobsterAccountApi\"")
+        buildConfigField("String", "MOBSTER_LIVE_HLS_ORIGIN", "\"$mobsterLiveHlsOrigin\"")
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -138,6 +145,8 @@ dependencies {
     implementation("org.libtorrent4j:libtorrent4j-android-arm64:2.1.0-39")
     implementation("androidx.media3:media3-exoplayer:1.6.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.6.1")
+    implementation("androidx.media3:media3-datasource-okhttp:1.6.1")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("androidx.media3:media3-exoplayer-dash:1.6.1")
     implementation("androidx.media3:media3-ui:1.6.1")
     implementation("androidx.media3:media3-session:1.6.1")
