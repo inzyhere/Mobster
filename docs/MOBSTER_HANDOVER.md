@@ -74,3 +74,6 @@ Fixed Shorts standby handoff/deactivation ordering, cancelled resolver registrat
 
 ## Native Live catalogue checkpoint
 Migration 035 and opt-in native Live metadata feed added. Explicit scheduled/broadcasting state and fresh heartbeat are required; public eligibility and account exclusions rechecked. Shared session/keyset API, no VOD playback grant. No control-plane writer, stream delivery, Android UI, deployment or migration applied. Next: Android native-room metadata UI and trusted lifecycle/stream delivery. See MOBSTER_NATIVE_LIVE_API.md.
+
+## Android native Live rooms checkpoint
+Live toolbar Rooms entry now consumes the opt-in native Live catalogue with typed metadata-only parsing, account/session/cursor isolation, automatic tail paging, room deduplication, stale-status labels and bounded list. No native playback or grants; existing Live discovery remains separate. Migration 035 unapplied and API disabled. Next: trusted room lifecycle/status ingest and authenticated live delivery design; no build/device verification.

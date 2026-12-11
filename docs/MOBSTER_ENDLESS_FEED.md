@@ -68,3 +68,6 @@ Retain a ready Shorts standby during ordinary page deactivation so the next page
 
 ## Native Live catalogue phase 1
 Added migration 035 and opt-in /v1/feed?surface=live metadata-only room discovery, trusted state/heartbeat freshness, public eligibility, session/account-bound stable keyset, rate-limit and no VOD signing. See MOBSTER_NATIVE_LIVE_API.md. No stream ingest, room writer, playback or Android integration yet; existing Live remains unchanged. Migration not applied and rollout disabled.
+
+## Android native Live rooms phase 2
+Separate Live toolbar room browser, typed metadata-only records, account-bound in-memory continuation, automatic pagination and room ID deduplication, bounded 20-page browsing generation, stale-status indication and explicit refresh. Existing external feed continues independently. No native live delivery, ingest or room writer; migration 035/rollout still pending.

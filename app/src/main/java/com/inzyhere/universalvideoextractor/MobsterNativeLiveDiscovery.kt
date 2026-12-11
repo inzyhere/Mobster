@@ -1,0 +1,150 @@
+package com.inzyhere.universalvideoextractor
+
+import android.os.SystemClock
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+
+/** Explicit opt-in room browsing, never attached to the existing player or feed cache. */
+@Composable
+internal fun MobsterNativeLiveDiscovery(onDismiss: () -> Unit) {
+    val owner by MobsterSession.accountId.collectAsState()
+    var generation by remember(owner) { mutableIntStateOf(0) }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize().padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Mobster Live rooms", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, "Close rooms") }
+                }
+                Text("Room discovery only · Streaming not available", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                key(owner, generation) {
+                    NativeLiveRoomList(owner, Modifier.weight(1f), onRefresh = { generation++ })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NativeLiveRoomList(owner: String?, modifier: Modifier, onRefresh: () -> Unit) {
+    var rooms by remember { mutableStateOf<List<MobsterNativeLiveApi.Room>>(emptyList()) }
+    var next by remember { mutableStateOf<MobsterNativeLiveApi.Continuation?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var initialComplete by remember { mutableStateOf(false) }
+    var failure by remember { mutableStateOf<String?>(null) }
+    var capped by remember { mutableStateOf(false) }
+    var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    var wall by remember { mutableStateOf(Instant.now()) }
+    val list = rememberLazyListState()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var resumed by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, _ ->
+            resumed = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(resumed) {
+        if (resumed) while (true) {
+            now = SystemClock.elapsedRealtime()
+            wall = Instant.now()
+            delay(5_000L)
+        }
+    }
+    suspend fun load(cursor: MobsterNativeLiveApi.Continuation?) {
+        if (busy || !resumed) return
+        busy = true
+        failure = null
+        val started = MobsterFeedMetrics.now()
+        try {
+            val result = MobsterNativeLiveApi.page(owner, cursor)
+            if (MobsterSession.accountId.value != owner) return
+            val before = rooms.size
+            rooms = (rooms + result.rooms).distinctBy { it.roomId }
+            next = result.next
+            capped = result.capped
+            now = SystemClock.elapsedRealtime()
+            wall = Instant.now()
+            initialComplete = true
+            MobsterFeedMetrics.page(MobsterFeedMetrics.Surface.LIVE, cursor != null, started, rooms.size - before)
+        } catch (e: CancellationException) { throw e }
+        catch (e: AccountError) {
+            initialComplete = true
+            failure = when (e.status) {
+                429 -> "Request limit reached. Refresh later."
+                401 -> "Session expired. Refresh or sign in again."
+                400 -> "Live discovery is unavailable or expired. Refresh to retry."
+                404, 503 -> "Native Live rooms are not available yet."
+                else -> "Could not load Live rooms."
+            }
+        } catch (_: Exception) {
+            initialComplete = true
+            failure = "Could not load Live rooms."
+        } finally { busy = false }
+    }
+    LaunchedEffect(resumed) {
+        if (resumed && !initialComplete) load(null)
+    }
+    MobsterAutomaticTail(list, owner, MobsterFeedLookahead.LIVE, candidate = {
+        if (resumed && initialComplete && !busy && failure == null) next else null
+    }) { cursor -> load(cursor) }
+
+    val formatter = remember {
+        DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
+            .withZone(ZoneId.systemDefault())
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("Rooms", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        IconButton(onClick = onRefresh, enabled = !busy && resumed) { Icon(Icons.Outlined.Refresh, "Refresh rooms") }
+    }
+    LazyColumn(modifier.fillMaxWidth(), state = list, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        items(rooms, key = { it.roomId }) { room ->
+            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                Text(room.status(now, wall), style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary)
+                Text(room.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (room.creator.isNotBlank()) Text(room.creator, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(formatter.format(room.start), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            HorizontalDivider()
+        }
+        item(key = "native-live-status") {
+            when {
+                busy || !initialComplete -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                failure != null -> {
+                    Text(failure.orEmpty(), style = MaterialTheme.typography.bodyMedium)
+                    TextButton(onClick = onRefresh, enabled = resumed) { Text("Refresh") }
+                }
+                capped -> Text("Refresh to discover more rooms.", style = MaterialTheme.typography.bodySmall)
+                rooms.isEmpty() && next == null -> Text("No scheduled or active rooms")
+                next == null -> Text("No more rooms", style = MaterialTheme.typography.bodySmall)
+                else -> Text("Finding more rooms…", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}

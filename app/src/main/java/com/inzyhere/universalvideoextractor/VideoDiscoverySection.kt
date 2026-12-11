@@ -1164,6 +1164,10 @@ fun VideoDiscoverySection(
     // request that is currently populating the buffer.
     val liveSurface = initialFeedQuery.equals("Live videos", true)
     var showOpenDiscovery by remember(initialFeedQuery) { mutableStateOf(false) }
+    var showNativeRooms by remember(initialFeedQuery) { mutableStateOf(false) }
+    if (liveSurface && showNativeRooms) {
+        MobsterNativeLiveDiscovery(onDismiss = { showNativeRooms = false })
+    }
     if (showOpenDiscovery) {
         MobsterOpenVideoDiscovery(
             source = if (liveSurface) MobsterProviderFeedApi.Source.LIVE_VIDEO else MobsterProviderFeedApi.Source.HOME_VIDEO,
@@ -1177,11 +1181,11 @@ fun VideoDiscoverySection(
             val last = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
             val nearTail = MobsterFeedLookahead.needsPage(layout.totalItemsCount, last,
                 if (liveSurface) MobsterFeedLookahead.LIVE else MobsterFeedLookahead.HOME)
-            if (homeScreenResumed && !loading && !retryScheduled && !stagingBusy && hasMore &&
+            if (homeScreenResumed && !showNativeRooms && !showOpenDiscovery && !loading && !retryScheduled && !stagingBusy && hasMore &&
                 videos.isNotEmpty() && (!initialPagePrefetchStarted || nearTail))
                 Triple(requestGeneration, feedQuery, page + 1) else null
         }.filterNotNull().distinctUntilChanged().collect { (generation, search, next) ->
-            if (generation == requestGeneration && !loading && !retryScheduled && !stagingBusy) {
+            if (generation == requestGeneration && !showNativeRooms && !showOpenDiscovery && !loading && !retryScheduled && !stagingBusy) {
                 initialPagePrefetchStarted = true
                 load(search, next, append = true)
             }
@@ -1193,7 +1197,7 @@ fun VideoDiscoverySection(
             val batch = stagedVideos
             if (batch != null && !MobsterFeedStaging.fresh(android.os.SystemClock.elapsedRealtime(), batch.issued, liveSurface))
                 stagedVideos = null
-            !loading && !retryScheduled && !stagingBusy && !showOpenDiscovery &&
+            !loading && !retryScheduled && !stagingBusy && !showOpenDiscovery && !showNativeRooms &&
                 stagedVideos == null && videos.isNotEmpty() && feedQuery == initialFeedQuery &&
                 MobsterAudioWarmupPolicy.networkAllowed(context)
         }) {
@@ -1206,7 +1210,7 @@ fun VideoDiscoverySection(
             val response = MobsterFeedStaging.discovery(context, term, navigationKey, videos.map { it.url })
             if (response.optBoolean("ok") && generation == requestGeneration && feedQuery == term &&
                 nativeOwner == MobsterSession.accountId.value && legacyOwner == FirebaseAuth.getInstance().currentUser?.uid &&
-                homeScreenResumed && !showOpenDiscovery) {
+                homeScreenResumed && !showOpenDiscovery && !showNativeRooms) {
                 val rows = MobsterFeedStaging.unseen(parseDiscoveryVideos(response).filter {
                     MobsterFeedRestore.publicPage(it.url)
                 }, videos) { it.url }
@@ -1244,6 +1248,7 @@ fun VideoDiscoverySection(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
+                    if (liveSurface) TextButton(onClick = { showNativeRooms = true }) { Text("Rooms") }
                     IconButton(onClick = { showOpenDiscovery = true }) {
                         Icon(Icons.Outlined.Public, contentDescription = "Discover open videos")
                     }
