@@ -1,0 +1,24 @@
+# Separate opt-in worker deployment. No public ports, no automatic migrations.
+services:
+  upload-worker:
+    build:
+      context: ../..
+      dockerfile: Dockerfile.worker
+    env_file:
+      - ${MOBSTER_WORKER_ENV_FILE:?Set an absolute private worker environment file}
+    environment:
+      MOBSTER_ENABLE_STAGING_CLEANUP: "false"
+      MOBSTER_CLAMAV_DATABASE_DIR: /tmp/mobster-clamav
+    volumes:
+      - type: bind
+        source: ${MOBSTER_CLAMAV_DATA_DIR:?Set existing persistent signature directory}
+        target: /tmp/mobster-clamav
+        bind:
+          create_host_path: false
+    restart: "no"
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 2h

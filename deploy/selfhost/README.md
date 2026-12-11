@@ -67,3 +67,7 @@ The repository has no Cargo.lock at the time of this change; pin resolved
 dependencies after the first successful reviewed build. An initial single-host
 deployment is not a guarantee of global coverage or millions-user throughput.
 Do not enable paid upgrades or overage-billed storage without explicit approval.
+
+## Optional upload worker
+
+The separate `deploy/selfhost/compose.worker.yaml` packages the existing ClamAV/FFprobe worker without public ports. Set MOBSTER_WORKER_ENV_FILE to a protected environment file outside the checkout with the runtime database and scoped storage credentials, and MOBSTER_CLAMAV_DATA_DIR to an existing private persistent directory writable by UID 10001. Start only after reviewing the schema, credential scope, host capacity and signature download allowance. Build with `docker compose -f deploy/selfhost/compose.worker.yaml build`; explicit startup is `docker compose -f deploy/selfhost/compose.worker.yaml up -d`. Automatic restart and staging cleanup are disabled in this initial deployment configuration. The worker checks schema and bucket before processing; unavailable scanner tools pause claims rather than exhausting retries. Existing signatures may be refreshed by the worker. The read-only `python -m backend.mobster.release_check --worker` checks local tools and bucket reachability, not write permissions or a completed scan. No host or worker is deployed by these files.

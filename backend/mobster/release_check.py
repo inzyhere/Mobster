@@ -46,11 +46,13 @@ def main():
     parser.add_argument("--schema", action="store_true")
     parser.add_argument("--auth-schema", action="store_true",
                         help="Read-only legacy migration preconditions or native identity integrity")
+    parser.add_argument("--worker", action="store_true",
+                        help="Read-only storage, schema and local scanner checks")
     parser.add_argument("--search-origin")
     parser.add_argument("--query", default="robots exclusion protocol")
     args = parser.parse_args()
-    if not args.schema and not args.auth_schema and not args.search_origin:
-        parser.error("select --schema, --auth-schema or --search-origin")
+    if not args.schema and not args.auth_schema and not args.search_origin and not args.worker:
+        parser.error("select --schema, --auth-schema, --worker or --search-origin")
     result = {}
     failed = False
     if args.schema:
@@ -66,6 +68,20 @@ def main():
             connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             result["authSchema"] = auth_schema_status(connection)
         failed = failed or not result["authSchema"]["ready"]
+    if args.worker:
+        try:
+            import psycopg
+            from .neon_object_storage import NeonObjectStorage
+            from .upload_safety_adapters import create_clamav_scanner, create_ffprobe_extractor
+            from .worker_readiness import check_worker_dependencies, tools_ready
+            with psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=10) as connection:
+                connection.execute("SET TRANSACTION READ ONLY")
+                result["worker"] = check_worker_dependencies(connection, NeonObjectStorage.from_environment())
+            result["worker"]["localTools"] = tools_ready(create_clamav_scanner(), create_ffprobe_extractor())
+            result["worker"]["ready"] = result["worker"]["ready"] and result["worker"]["localTools"]
+        except Exception as exc:
+            result["worker"] = {"ready": False, "errorType": type(exc).__name__}
+        failed = failed or not result["worker"]["ready"]
     if args.search_origin:
         try:
             result["search"] = probe_search(args.search_origin, args.query)

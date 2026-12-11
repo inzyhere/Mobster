@@ -27,11 +27,13 @@ try:
     from mobster.neon_object_storage import NeonObjectStorage
     from mobster.upload_outbox_worker import UploadOutboxWorker
     from mobster.storage_lifecycle import cleanup_abandoned
+    from mobster.worker_readiness import check_worker_dependencies, tools_ready
     from mobster.upload_safety_adapters import create_clamav_scanner, create_ffprobe_extractor
 except ModuleNotFoundError:
     from backend.mobster.neon_object_storage import NeonObjectStorage
     from backend.mobster.upload_outbox_worker import UploadOutboxWorker
     from backend.mobster.storage_lifecycle import cleanup_abandoned
+    from backend.mobster.worker_readiness import check_worker_dependencies, tools_ready
     from backend.mobster.upload_safety_adapters import create_clamav_scanner, create_ffprobe_extractor
 
 
@@ -101,6 +103,13 @@ def main() -> None:
     if storage is None:
         raise RuntimeError("Neon object storage is not configured")
 
+    # Do not claim jobs or spend their retry budgets on a misconfigured host.
+    with psycopg.connect(database_url, connect_timeout=10) as connection:
+        connection.execute("SET TRANSACTION READ ONLY")
+        dependencies = check_worker_dependencies(connection, storage)
+    if not dependencies["ready"]:
+        raise RuntimeError("Upload worker schema or storage preflight failed")
+
     # Built-in open-source adapters are the secure default.
     _refresh_clamav_signatures()
     scanner = (_adapter_from_environment('MOBSTER_UPLOAD_SCANNER_FACTORY', 'scan')
@@ -136,7 +145,14 @@ def main() -> None:
     # Explicit operator opt-in: existing media is never swept by this job.
     cleanup_enabled = os.environ.get("MOBSTER_ENABLE_STAGING_CLEANUP", "false").lower() == "true"
     next_cleanup = 0.0
+    last_tool_warning = -3600.0
     while not shutdown.is_set():
+        if not tools_ready(scanner, extractor):
+            if time.monotonic() - last_tool_warning >= 300:
+                logger.warning("Upload tools unavailable; waiting without claiming jobs")
+                last_tool_warning = time.monotonic()
+            shutdown.wait(60)
+            continue
         if cleanup_enabled and time.monotonic() >= next_cleanup:
             next_cleanup = time.monotonic() + 3600
             try:
