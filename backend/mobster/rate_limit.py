@@ -28,6 +28,8 @@ class DatabaseRateLimitMiddleware:
     def _policy(path, method):
         if path == "/search" and method == "GET":
             return ("search", 30, 60)
+        if path == "/feed/providers/peertube" and method == "GET":
+            return ("video-provider", 6, 60)
         if path == "/music/discover/openverse" and method == "GET":
             return ("music-open", 6, 60)
         if method == "GET" and (path.startswith("/music/") or path.startswith("/feed/music/")):
@@ -145,6 +147,12 @@ class DatabaseRateLimitMiddleware:
                     # sufficient protection against distributed traffic.
                     allowed, retry_after = self._consume(
                         self._bucket_key("search-global", "all"), 120, 60)
+                if allowed and path == "/feed/providers/peertube":
+                    allowed, retry_after = self._consume(
+                        self._bucket_key("video-provider-global-minute", "all"), 6, 60)
+                    if allowed:
+                        allowed, retry_after = self._consume(
+                            self._bucket_key("video-provider-global-day", "all"), 120, 86400)
                 if allowed and path == "/music/discover/openverse":
                     # Bound aggregate requests across workers; cache hits also count.
                     allowed, retry_after = self._consume(
@@ -171,8 +179,9 @@ class DatabaseRateLimitMiddleware:
                         "API rate limiting unavailable; apply migration 013 and verify database connectivity"
                     )
                     self._warned_unavailable = True
-                if path.startswith("/auth/") or path == "/search" or protected_music:
+                if path.startswith("/auth/") or path == "/search" or protected_music or path == "/feed/providers/peertube":
                     body = (b'{"code":"search_unavailable","status":503}' if path == "/search"
+                            else b'{"code":"video_provider_unavailable","status":503}' if path == "/feed/providers/peertube"
                             else b'{"code":"music_unavailable","status":503}' if protected_music
                             else b'{"code":"identity_unavailable","status":503}')
                     start_response("503 Service Unavailable", [("Content-Type", "application/problem+json"),

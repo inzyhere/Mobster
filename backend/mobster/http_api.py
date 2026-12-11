@@ -246,14 +246,15 @@ class FeedHttpApi:
         music_playback_match = re.fullmatch(r"/feed/music/([0-9a-fA-F-]{36})/playback", path)
         music_library_match = re.fullmatch(r"/music/library/(recent|saved|liked)", path)
         music_open_route = path == "/music/discover/openverse"
+        video_provider_route = path == "/feed/providers/peertube"
         music_creator_route = path == "/music/creators"
         music_playlist_route = path == "/music/playlists"
         music_playlist_tracks_match = re.fullmatch(r"/music/playlists/([0-9a-fA-F-]{36})/tracks", path)
         if music_playlist_route and method not in {"GET", "POST"}:
             return self._response(start_response, "405 Method Not Allowed", self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
-        if (music_playback_match or music_library_match or music_playlist_tracks_match or music_creator_route or music_open_route) and method != "GET":
+        if (music_playback_match or music_library_match or music_playlist_tracks_match or music_creator_route or music_open_route or video_provider_route) and method != "GET":
             return self._response(start_response, "405 Method Not Allowed", self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
-        if path not in {"/feed", "/feed/events", "/feed/feedback", "/social/posts", "/topics"} and not is_rights_route and not is_review_route and not is_review_queue_route and not is_content_review_route and not is_content_review_queue_route and not asset_rights_submit_route and not asset_rights_review_route and not asset_rights_queue_route and not asset_moderation_route and not asset_moderation_queue_route and not asset_status_route and not asset_download_route and not asset_publish_route and not is_upload_create_route and not is_upload_finalize_route and not is_auth_route and not is_account_security_route and not is_owner_uploads_route and not is_my_profile_route and not is_account_profile_route and not is_username_claim_route and not is_library_route and not is_engagement_sync_route and not is_community_route and not is_notification_route and not is_follow_route and not is_post_like_route and not is_comment_route and not is_comment_review_route and not is_community_media_route and not is_relationship_read and not is_block_route and not is_account_search and not is_asset_grant and not is_avatar_route and not is_report_route and not is_report_review_route and not is_withdraw_route and not is_review_access_route and not is_safety_queue_route and not is_preview_route and not music_playback_match and not music_library_match and not music_playlist_route and not music_playlist_tracks_match and not music_creator_route and not music_open_route:
+        if path not in {"/feed", "/feed/events", "/feed/feedback", "/social/posts", "/topics"} and not is_rights_route and not is_review_route and not is_review_queue_route and not is_content_review_route and not is_content_review_queue_route and not asset_rights_submit_route and not asset_rights_review_route and not asset_rights_queue_route and not asset_moderation_route and not asset_moderation_queue_route and not asset_status_route and not asset_download_route and not asset_publish_route and not is_upload_create_route and not is_upload_finalize_route and not is_auth_route and not is_account_security_route and not is_owner_uploads_route and not is_my_profile_route and not is_account_profile_route and not is_username_claim_route and not is_library_route and not is_engagement_sync_route and not is_community_route and not is_notification_route and not is_follow_route and not is_post_like_route and not is_comment_route and not is_comment_review_route and not is_community_media_route and not is_relationship_read and not is_block_route and not is_account_search and not is_asset_grant and not is_avatar_route and not is_report_route and not is_report_review_route and not is_withdraw_route and not is_review_access_route and not is_safety_queue_route and not is_preview_route and not music_playback_match and not music_library_match and not music_playlist_route and not music_playlist_tracks_match and not music_creator_route and not music_open_route and not video_provider_route:
             return self._response(start_response, "404 Not Found",
                                   self._problem(request_id, 404, "not_found", "Not Found"))
         if (path in {"/feed", "/feed/feedback", "/topics", "/moderation/rights-declarations", "/moderation/social-posts", "/moderation/asset-rights-declarations", "/moderation/catalogue-assets"} and method != "GET") or ((asset_status_route or asset_download_route) and method != "GET") or (
@@ -266,6 +267,30 @@ class FeedHttpApi:
         try:
             migration = path in {"/auth/passkeys/migration/options", "/auth/passkeys/migration/verify"}
             account_id = None if migration else self._account_id(environ)
+            if video_provider_route:
+                from .video_provider_discovery import discover_video, VideoProviderUnavailable
+                from .feed_continuation import InvalidContinuation
+                raw = environ.get("QUERY_STRING", "")
+                if len(raw) > 4096:
+                    raise ValueError("query too long")
+                query = parse_qs(raw, keep_blank_values=True, max_num_fields=4, errors="strict")
+                if set(query) - {"q", "surface", "cursor", "session"} or any(len(v) != 1 for v in query.values()):
+                    raise ValueError("invalid video provider query")
+                surface = query.get("surface", ["home"])[0]
+                if surface == "shorts":
+                    return self._response(start_response, "422 Unprocessable Entity", self._problem(
+                        request_id, 422, "provider_surface_unsupported", "Provider cannot reliably classify Shorts"))
+                try:
+                    result = discover_video(self.cursor_secret, account_id, surface=surface,
+                        term=query.get("q", [""])[0], cursor=query.get("cursor", [None])[0],
+                        session=query.get("session", [None])[0])
+                except InvalidContinuation:
+                    return self._response(start_response, "400 Bad Request", self._problem(
+                        request_id, 400, "invalid_cursor", "Invalid or expired continuation"))
+                except VideoProviderUnavailable:
+                    return self._response(start_response, "503 Service Unavailable", self._problem(
+                        request_id, 503, "video_provider_unavailable", "Video provider unavailable", retryable=True))
+                return self._response(start_response, "200 OK", result)
             if music_open_route:
                 from .open_music_discovery import search_open_music, OpenMusicUnavailable
                 from .feed_continuation import ProviderContinuation, InvalidContinuation

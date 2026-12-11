@@ -33,3 +33,6 @@ Key docs: MOBSTER_ENDLESS_FEED.md, MOBSTER_MUSIC_API.md, MOBSTER_SCREENSHOT_REDE
 
 ## Latest continuation checkpoint
 Native ranked feed cursors now bind to account and server feed session; older ranked cursors require refresh. Openverse uses signed expiring opaque cursor pagination on Android and the shared API. Reusable provider continuation codec and separate Neon OpenAPI contract added. Remaining: real server-side provider adapters for Home/Live/Shorts, native live rooms, ranked snapshot/dedup and player/scroll integration. See MOBSTER_ENDLESS_FEED.md for current boundaries.
+
+## PeerTube gateway checkpoint
+Neon now has an opt-in source-page-only PeerTube adapter for query-driven Home and indexed Live/upcoming candidates, signed session-scoped cursors and database-backed aggregate request ceilings. External Shorts remains unsupported (422); the provider does not establish reliable Shorts identity. No Android routing change or deployment. Next: verify upstream fields and provider quota, add other authorized adapters or native Live status catalogue, integrate bounded client fallback and cross-page dedup; see MOBSTER_ENDLESS_FEED.md and MOBSTER_FEED_API_V1.yaml.
