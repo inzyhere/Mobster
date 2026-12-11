@@ -1,0 +1,55 @@
+import unittest
+from unittest.mock import MagicMock
+from datetime import datetime, timezone
+from backend.mobster.notification_service import inbox, change_notification, emit_new_follower
+
+OWNER = "11111111-1111-4111-8111-111111111111"
+ACTOR = "22222222-2222-4222-8222-222222222222"
+NOTICE = "33333333-3333-4333-8333-333333333333"
+
+class NotificationTests(unittest.TestCase):
+    def setUp(self):
+        self.conn = MagicMock()
+        self.cur = self.conn.cursor.return_value.__enter__.return_value
+
+    def test_inbox_scoped_and_block_filtered(self):
+        self.cur.fetchall.return_value = []
+        self.assertEqual(inbox(self.conn, OWNER)["items"], [])
+        sql, params = self.cur.execute.call_args.args
+        self.assertIn("n.recipient_id = %s", sql)
+        self.assertIn("account_block", sql)
+        self.assertEqual(params, [OWNER, 21])
+
+    def test_mark_and_dismiss_are_owner_scoped(self):
+        for action in ("read", "unread", "dismiss"):
+            change_notification(self.conn, OWNER, {"id": NOTICE, "action": action})
+            sql, params = self.cur.execute.call_args.args
+            self.assertIn("recipient_id = %s AND notification_id = %s", sql)
+            self.assertEqual(params, (OWNER, NOTICE))
+
+    def test_no_arbitrary_creation_or_recipient_override(self):
+        for payload in ({"id": NOTICE, "action": "create"},
+                        {"id": NOTICE, "action": "read", "recipientId": ACTOR}):
+            with self.assertRaises(ValueError):
+                change_notification(self.conn, OWNER, payload)
+        self.conn.cursor.assert_not_called()
+
+    def test_trusted_producer_deduplicates(self):
+        emit_new_follower(self.conn, OWNER, ACTOR)
+        sql, params = self.cur.execute.call_args.args
+        self.assertIn("ON CONFLICT (recipient_id, actor_id, kind) DO NOTHING", sql)
+        self.assertEqual(params[1:], (OWNER, ACTOR))
+
+    def test_no_self_notification(self):
+        with self.assertRaises(ValueError):
+            emit_new_follower(self.conn, OWNER, OWNER)
+        self.conn.cursor.assert_not_called()
+
+    def test_cursor_and_read_state(self):
+        row = (NOTICE, ACTOR, "", "m_temp", "new_follower", datetime.now(timezone.utc), None)
+        self.cur.fetchall.return_value = [row, row]
+        result = inbox(self.conn, OWNER, limit=1)
+        self.assertFalse(result["items"][0]["read"])
+        self.assertEqual(result["items"][0]["actorName"], "Mobster member")
+        inbox(self.conn, OWNER, limit=1, cursor=result["nextCursor"])
+        self.assertIn("(n.created_at, n.notification_id) < (%s, %s)", self.cur.execute.call_args.args[0])
