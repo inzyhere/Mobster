@@ -3,6 +3,8 @@ package com.inzyhere.universalvideoextractor
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -49,14 +51,15 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
     var tracks by remember { mutableStateOf<List<SavedMediaItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     val owner by MobsterSession.accountId.collectAsState()
+    var collection by remember(owner) { mutableStateOf("feed") }
     val scope = rememberCoroutineScope()
-    var recommendations by remember(owner) { mutableStateOf<List<PlayerQueueItem>>(emptyList()) }
-    var nextCursor by remember(owner) { mutableStateOf<String?>(null) }
-    var feedBusy by remember(owner) { mutableStateOf(true) }
-    var feedError by remember(owner) { mutableStateOf(false) }
+    var recommendations by remember(owner, collection) { mutableStateOf<List<PlayerQueueItem>>(emptyList()) }
+    var nextCursor by remember(owner, collection) { mutableStateOf<String?>(null) }
+    var feedBusy by remember(owner, collection) { mutableStateOf(true) }
+    var feedError by remember(owner, collection) { mutableStateOf(false) }
     var feedRefresh by remember(owner) { mutableIntStateOf(0) }
-    var feedback by remember(owner) { mutableStateOf<Map<String, MobsterMusicFeedApi.Feedback>>(emptyMap()) }
-    var pendingFeedback by remember(owner) { mutableStateOf<Set<String>>(emptySet()) }
+    var feedback by remember(owner, collection) { mutableStateOf<Map<String, MobsterMusicFeedApi.Feedback>>(emptyMap()) }
+    var pendingFeedback by remember(owner, collection) { mutableStateOf<Set<String>>(emptySet()) }
     fun updateFeedback(track: PlayerQueueItem, kind: String) {
         val key = track.url
         if (key in pendingFeedback) return
@@ -64,16 +67,25 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
         scope.launch {
             try {
                 MobsterMusicFeedApi.event(key, kind, owner = owner)
-                feedback = feedback + MobsterMusicFeedApi.feedback(owner, listOf(key))
+                val updated = MobsterMusicFeedApi.feedback(owner, listOf(key))
+                feedback = feedback + updated
+                if (collection == "saved" && updated[key]?.saved == false ||
+                    collection == "liked" && updated[key]?.liked == false) {
+                    recommendations = recommendations.filterNot { it.url == key }
+                }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { android.widget.Toast.makeText(context, "Could not confirm feedback", android.widget.Toast.LENGTH_SHORT).show() }
             finally { pendingFeedback = pendingFeedback - key }
         }
     }
-    LaunchedEffect(owner, feedRefresh) {
+    LaunchedEffect(owner, collection, feedRefresh) {
         feedBusy = true; feedError = false
+        if (collection == "downloads" || (collection != "feed" && owner == null)) {
+            feedBusy = false
+            return@LaunchedEffect
+        }
         try {
-            val page = MobsterMusicFeedApi.page(owner, null)
+            val page = MobsterMusicFeedApi.page(owner, null, collection)
             recommendations = page.tracks; nextCursor = page.cursor; feedback = page.feedback
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { feedError = true }
@@ -120,13 +132,23 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
             }
         }
         item {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf("feed" to "For you", "recent" to "Recent", "saved" to "Saved", "liked" to "Liked", "downloads" to "Offline").forEach { (key, label) ->
+                    MobsterUnderlineTab(label, collection == key) { collection = key }
+                }
+            }
+        }
+        if (collection != "downloads") {
+        item {
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("For you", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(when (collection) { "recent" -> "Recently played"; "saved" -> "Saved tracks"; "liked" -> "Liked tracks"; else -> "For you" }, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 TextButton(onClick = { feedRefresh++ }, enabled = !feedBusy) { Text("Refresh") }
             }
             if (feedBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (feedError) Text("Music feed unavailable", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            else if (!feedBusy && recommendations.isEmpty()) Text("No published tracks yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else if (owner == null && collection != "feed") {
+                TextButton(onClick = { context.startActivity(Intent(context, MobsterAuthenticationActivity::class.java)) }) { Text("Sign in to your music library") }
+            } else if (!feedBusy && recommendations.isEmpty()) Text(if (collection == "feed") "No published tracks yet" else "No tracks yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         itemsIndexed(recommendations, key = { _, track -> track.url }) { index, track ->
             Row(Modifier.fillMaxWidth().clickable { playRecommended(index) }.padding(vertical = 8.dp),
@@ -165,13 +187,15 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                 val cursor = nextCursor ?: return@launch
                 feedBusy = true
                 try {
-                    val page = MobsterMusicFeedApi.page(owner, cursor)
+                    val page = MobsterMusicFeedApi.page(owner, cursor, collection)
                     recommendations = (recommendations + page.tracks).distinctBy { it.url }; nextCursor = page.cursor
                     feedback = feedback + page.feedback
                 } catch (e: CancellationException) { throw e } catch (_: Exception) { feedError = true }
                 finally { feedBusy = false }
             } }) { Text("Load more") }
         }
+        }
+        if (collection == "downloads") {
         item {
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Downloaded music", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -202,6 +226,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                 }
                 IconButton(onClick = { play(index) }) { Icon(Icons.Filled.PlayArrow, "Play track") }
             }
+        }
         }
     }
 }

@@ -167,8 +167,19 @@ class PostgresFeedRepository:
                      watched_ms, active_ms, position, surface, content_id,
                      event_type, event_type, event_type, event_type, session_id),
                 )
-                accepted += max(0, cur.rowcount)
-                if account_id and cur.rowcount:
+                inserted = cur.rowcount > 0
+                accepted += int(inserted)
+                if account_id and inserted and surface == "music" and (
+                    event_type in {"watch_start", "watch_complete"} or
+                    (event_type == "watch_duration" and watched_ms > 0)
+                ):
+                    cur.execute("""INSERT INTO music_recent_track (account_id, content_id, last_played_at)
+                        SELECT %s, content_id, %s FROM content_item
+                        WHERE content_id = %s AND media_type = 'audio' AND source_type = 'catalogue_asset'
+                        ON CONFLICT (account_id, content_id) DO UPDATE
+                        SET last_played_at = GREATEST(music_recent_track.last_played_at, EXCLUDED.last_played_at)""",
+                        (account_id, occurred_at, content_id))
+                if account_id and inserted:
                     feedback = {
                         "like": ("like", True), "unlike": ("like", False),
                         "dislike": ("dislike", True), "undislike": ("dislike", False),
@@ -1114,6 +1125,63 @@ class PostgresFeedRepository:
                 for row in rows
             ]
         }
+
+    def get_music_library(self, kind, *, account_id, feed_session_token=None, limit=30, cursor=None):
+        if not account_id:
+            raise PermissionError("sign-in required")
+        if kind not in {"recent", "saved", "liked"} or not 1 <= limit <= 50:
+            raise ValueError("invalid music collection or limit")
+        scope = "music_library_" + kind
+        decoded = self._decode_cursor(cursor, scope, None, account_id)
+        stamp = decoded["p"] if decoded else None
+        identity = decoded["i"] if decoded else None
+        if not feed_session_token:
+            feed_session_token = self.issue_feed_session(account_id=account_id)["feedSessionToken"]
+        session_id, owner = self._resolve_session(feed_session_token)
+        if owner != account_id:
+            raise InvalidFeedSession("feed session account mismatch")
+        if kind == "recent":
+            source = "music_recent_track l"
+            when = "l.last_played_at"
+            condition = "AND l.last_played_at >= now() - interval '90 days'"
+            params = [account_id]
+        else:
+            source = "feed_item_feedback l"
+            when = "l.last_event_at"
+            condition = "AND l.feedback_type = %s AND l.is_active"
+            params = [account_id, "save" if kind == "saved" else "like"]
+        # Identifiers above are fixed internal constants, never request strings.
+        query = f"""SELECT c.content_id, c.title, a.username, {when}, c.creator_account_id
+            FROM {source} JOIN content_item c ON c.content_id = l.content_id
+            JOIN fluxhub_account a ON a.account_id = c.creator_account_id
+            WHERE l.account_id = %s {condition}
+              AND c.source_type = 'catalogue_asset' AND c.media_type = 'audio'
+              AND c.visibility = 'public' AND c.publication_state = 'published'
+              AND c.rights_state = 'cleared' AND c.moderation_state = 'approved'
+              AND c.safety_state = 'clean' AND c.availability_state = 'available'
+              AND c.deleted_at IS NULL AND a.account_status = 'active'
+              AND NOT EXISTS (SELECT 1 FROM account_block b
+                WHERE (b.blocker_account_id = %s AND b.blocked_account_id = c.creator_account_id)
+                   OR (b.blocked_account_id = %s AND b.blocker_account_id = c.creator_account_id))
+              AND (%s::timestamptz IS NULL OR ({when}, c.content_id) < (%s::timestamptz, %s::uuid))
+            ORDER BY {when} DESC, c.content_id DESC LIMIT %s"""
+        params.extend((account_id, account_id, stamp, stamp, identity, limit + 1))
+        with self.connection.cursor() as cur:
+            cur.execute(query, params)
+            rows = cur.fetchall()
+            page = rows[:limit]
+            # Register exposures for the existing scoped playback and feedback API.
+            for row in page:
+                cur.execute("""INSERT INTO feed_session_item (feed_session_id, content_id)
+                    VALUES (%s, %s) ON CONFLICT (feed_session_id, content_id)
+                    DO UPDATE SET last_served_at = now(), served_count = feed_session_item.served_count + 1""",
+                    (session_id, row[0]))
+        return {"items": [{"contentId": str(row[0]), "title": row[1], "creatorName": row[2],
+                           "creatorId": str(row[4]), "mediaType": "audio", "sourceType": "catalogue_asset"}
+                          for row in page],
+                "nextCursor": self._encode_cursor(scope, page[-1][3], page[-1][0], None, account_id)
+                              if len(rows) > limit else None,
+                "feedSessionToken": feed_session_token}
 
     def get_music_playback(self, token, content_id, account_id, delivery):
         session_id, owner = self._resolve_session(token)

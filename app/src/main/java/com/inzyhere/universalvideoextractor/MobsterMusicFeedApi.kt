@@ -24,9 +24,12 @@ internal object MobsterMusicFeedApi {
         check(MobsterSession.accountId.value == owner) { "Account changed" }
         return result
     }
-    suspend fun page(owner: String?, cursor: String?): Page = pageMutex.withLock {
+    suspend fun page(owner: String?, cursor: String?, collection: String = "feed"): Page = pageMutex.withLock {
+        require(collection in setOf("feed", "recent", "saved", "liked"))
+        if (collection != "feed") require(owner != null) { "Sign in to your music library" }
         val existing = current?.takeIf { it.owner == owner }?.token
-        val path = "/feed?surface=music&limit=30" + if (cursor == null) "" else "&cursor=" + Uri.encode(cursor)
+        val endpoint = if (collection == "feed") "/feed?surface=music&limit=30" else "/music/library/$collection?limit=30"
+        val path = endpoint + if (cursor == null) "" else "&cursor=" + Uri.encode(cursor)
         val result = try { request(owner, "GET", path, token = existing) }
         catch (e: AccountError) {
             if (e.status != 401 || cursor != null || existing == null || MobsterSession.accountId.value != owner) throw e
