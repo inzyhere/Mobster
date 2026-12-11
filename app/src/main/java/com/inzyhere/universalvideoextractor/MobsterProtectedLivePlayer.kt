@@ -116,6 +116,7 @@ private fun ActiveLivePlayer(owner: String, room: MobsterNativeLiveApi.Room, mod
             player.setMediaSource(HlsMediaSource.Factory(OkHttpDataSource.Factory(http)).createMediaSource(item))
             player.prepare()
             player.playWhenReady = true
+            var renewalExhausted = false
             while (error == null) {
                 delay(1_000L)
                 if (!Instant.now().isBefore(room.end)) {
@@ -129,13 +130,14 @@ private fun ActiveLivePlayer(owner: String, room: MobsterNativeLiveApi.Room, mod
                 }
                 val left = minOf(current.deadline-SystemClock.elapsedRealtime(),
                     java.time.Duration.between(Instant.now(),current.expiry).toMillis())
-                if (left <= 45_000L && java.time.Duration.between(Instant.now(),room.end).seconds > 45) {
-                    val renewed = MobsterLivePlayback.issue(owner,room.roomId)
+                if (!renewalExhausted && left <= 45_000L && java.time.Duration.between(Instant.now(),room.end).seconds > 45) {
+                    val renewed = MobsterLivePlayback.renew(owner,room.roomId,current)
                     currentCoroutineContext().ensureActive()
                     if (error != null) break
                     grant.set(renewed)
-                    // A rotation may invalidate one in-flight request; a failed
-                    // player stops and exposes explicit reconnect, never loops grants.
+                    // No token rotation: outstanding manifest/segment requests retain
+                    // their authorization. At the absolute lease cap, stop renewing.
+                    renewalExhausted = !renewed.expiry.isAfter(current.expiry)
                     delay(5_000L)
                 }
             }

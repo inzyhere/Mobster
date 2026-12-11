@@ -167,7 +167,7 @@ class FeedHttpApi:
         live_schedule_route = path == "/live/rooms"
         live_owner_match = re.fullmatch(r"/live/rooms/([0-9a-f-]{36})/(cancel|end)", path)
         live_ingest_match = re.fullmatch(r"/live/control/rooms/([0-9a-f-]{36})/events", path)
-        live_grant_match = re.fullmatch(r"/live/rooms/([0-9a-f-]{36})/grants/(publish|view)/(issue|revoke)", path)
+        live_grant_match = re.fullmatch(r"/live/rooms/([0-9a-f-]{36})/grants/(publish|view)/(issue|revoke|renew)", path)
         live_edge_match = re.fullmatch(r"/live/control/rooms/([0-9a-f-]{36})/authorize(?:/(publish|view))?", path)
         live_grant_route = bool(live_grant_match or live_edge_match)
         live_chat_match = re.fullmatch(r"/live/rooms/([0-9a-f-]{36})/chat(?:/(remove|moderation|report))?", path)
@@ -361,7 +361,11 @@ class FeedHttpApi:
                     result = grants.check(live_edge_match.group(1), payload["purpose"], payload["grant"])
                 else:
                     room, role, operation = live_grant_match.groups()
-                    if payload == {"mode": "native_camera"} and role == "publish" and operation == "issue":
+                    if operation == "renew":
+                        if role != "view" or set(payload) != {"grant"}:
+                            raise ValueError("only exact viewer leases may renew")
+                        result = grants.renew_view(account_id, room, payload["grant"])
+                    elif payload == {"mode": "native_camera"} and role == "publish" and operation == "issue":
                         result = grants.issue(account_id, room, role, native_camera=True)
                     elif set(payload) == {"grant"} and operation == "revoke":
                         result = grants.revoke(account_id, room, role, grant=payload["grant"]) if isinstance(payload["grant"], str) else None

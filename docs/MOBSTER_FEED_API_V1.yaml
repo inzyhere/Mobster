@@ -226,14 +226,14 @@ paths:
         "409": {description: State conflict}
   /v1/live/rooms/{roomId}/grants/{purpose}/{operation}:
     post:
-      summary: Issue or revoke a room-specific credential (authenticated, opt-in)
+      summary: Issue, renew or revoke a room-specific credential (authenticated, opt-in)
       description: Issuance rotates the previous credential for this account, room and purpose. Publisher ownership and current room eligibility are required. Viewer grants require a fresh live room and signed-in viewer. No media URL is issued.
       security:
         - bearer: []
       parameters:
         - {name: roomId, in: path, required: true, schema: {type: string, format: uuid}}
         - {name: purpose, in: path, required: true, schema: {type: string, enum: [publish, view]}}
-        - {name: operation, in: path, required: true, schema: {type: string, enum: [issue, revoke]}}
+        - {name: operation, in: path, required: true, schema: {type: string, enum: [issue, revoke, renew]}}
       requestBody:
         required: true
         content:
@@ -243,10 +243,10 @@ paths:
               additionalProperties: false
               properties:
                 mode: {const: native_camera, description: Only publish issue in an explicitly enabled test room}
-                grant: {type: string, minLength: 43, maxLength: 43, description: Optional exact credential on revoke; never revokes a newer rotated credential}
+                grant: {type: string, minLength: 43, maxLength: 43, description: Required exact viewer credential for renew; optional exact credential on revoke}
       responses:
         "200":
-          description: New opaque credential and expiry, or idempotent revocation
+          description: New opaque credential and expiry, renewed viewer expiry without token rotation, or idempotent revocation
           content:
             application/json:
               schema:

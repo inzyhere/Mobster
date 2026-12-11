@@ -125,3 +125,6 @@ Fixed owner-control/ingest rate bucket collision; added exact-credential grant r
 
 ## Native Live authorization isolation checkpoint
 Publisher and viewer edge authorization now use separate purpose-bound endpoints and rate scopes, with legacy compatibility. HLS edge and guard switched to their typed routes; backend must update first. WSGI regression tests added, not run. No migration, APK build or explicit deployment. Actual media/encoder rehearsal and production prerequisites remain unresolved.
+
+## Viewer playback continuity checkpoint
+Added exact viewer lease renewal (no token rotation during active HLS requests), room/account/eligibility rechecks, 120-second renewable lease with 30-minute absolute credential cap. Android renews the same token, stops at cap or failure, and requires explicit reconnect. Source-only; no runtime tests, migration, APK build or deployment. Actual Live media/encoder rehearsal remains blocked on authorized infrastructure and migration readiness.

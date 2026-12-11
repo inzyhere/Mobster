@@ -59,6 +59,21 @@ internal object MobsterLivePlayback {
         return grant
     }
 
+    suspend fun renew(owner: String, room: String, current: Grant): Grant {
+        require(configured && validRoom(room) && current.valid())
+        check(MobsterSession.accountId.value == owner)
+        val start = SystemClock.elapsedRealtime()
+        val response = MobsterSession.authenticated("POST", "/live/rooms/$room/grants/view/renew",
+            JSONObject().put("grant",current.token), expectedId = owner)
+        currentCoroutineContext().ensureActive()
+        check(MobsterSession.accountId.value == owner)
+        require(response.optString("roomId") == room && response.optString("purpose") == "view" &&
+            response.optString("playbackPolicy") == "protected_hls")
+        val expiry = Instant.parse(response.getString("expiresAt"))
+        require(!expiry.isBefore(current.expiry))
+        return Grant(current.token,expiry,start+120_000L).also { require(it.valid()) }
+    }
+
     fun manifest(room: String): String {
         require(configured && validRoom(room))
         return "$origin/hls/$room/index.m3u8".also { require(allowedResource(origin,room,it)) }

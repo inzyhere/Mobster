@@ -17,3 +17,6 @@ This pilot does not terminate already buffered media or enforce publisher grants
 Publisher admission and active source revalidation now have a separate guarded local pilot; see MOBSTER_LIVE_PUBLISHER_GUARD.md. Neither pilot is ready for public exposure.
 
 Android viewer support now exists for a separately configured HTTPS edge (MOBSTER_LIVE_HLS_ORIGIN) and explicit backend single-room playback opt-in. Local plaintext loopback remains operator-only and cannot be used directly by the app. See MOBSTER_NATIVE_LIVE_API.md. Grant rotation can interrupt outstanding requests; retry reconnects. No public edge or Android build performed.
+
+## Viewer lease renewal
+The Android foreground player now renews the exact active viewer grant rather than issuing a replacement every 75 seconds. The authenticated /grants/view/renew endpoint rechecks eligibility and current digest, never revives an expired/revoked/rotated grant, and caps each lease at 120 seconds, room end and 30 minutes from initial issue. At the absolute cap the viewer must explicitly reconnect. No authorization caching, publisher renewal or schema change. Deploy updated backend before updated Android viewer; older backend cannot renew. Tests added, not executed.

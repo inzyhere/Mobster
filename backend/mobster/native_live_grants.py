@@ -93,6 +93,40 @@ class LiveGrantService:
                 "expiresAt": row[0].isoformat(), "playbackPolicy": playback,
                 "publisherPolicy": "native_rtmps_pilot" if native_camera else "unavailable"}
 
+    def renew_view(self, owner, room_id, token):
+        """Extend the exact current viewer lease without invalidating in-flight HLS requests."""
+        owner, room_id = identifier(owner), identifier(room_id)
+        hashed = digest(token)
+        if (os.environ.get("MOBSTER_NATIVE_LIVE_PLAYBACK_ENABLED") != "true"
+                or os.environ.get("MOBSTER_NATIVE_LIVE_HLS_ROOM_ID") != room_id):
+            raise LiveNotFound("live playback unavailable")
+        with self.connection.cursor() as cur:
+            # Same room-first lock order as issuance. Never revive a revoked,
+            # expired or replaced grant, and recheck current viewer eligibility.
+            cur.execute(f"""SELECT r.room_id FROM native_live_room r
+                JOIN content_item c ON c.content_id=r.content_id
+                JOIN fluxhub_account a ON a.account_id=c.creator_account_id
+                JOIN fluxhub_account viewer ON viewer.account_id=%s AND viewer.account_status='active'
+                WHERE r.room_id=%s AND {_ELIGIBLE} AND {_ACCESS}
+                FOR UPDATE OF r""", (owner, room_id, "view", owner, "view", owner, owner))
+            if not cur.fetchone():
+                raise LiveNotFound("eligible room not found")
+            cur.execute("""UPDATE native_live_grant g
+                SET expires_at=LEAST(r.scheduled_end, g.issued_at + interval '30 minutes',
+                    now() + interval '120 seconds')
+                FROM native_live_room r
+                WHERE r.room_id=g.room_id AND g.room_id=%s AND g.account_id=%s
+                  AND g.purpose='view' AND g.token_sha256=%s
+                  AND g.revoked_at IS NULL AND g.expires_at>now()
+                  AND g.issued_at + interval '30 minutes'>now()
+                  AND r.scheduled_end>now()
+                RETURNING g.expires_at""", (room_id, owner, hashed))
+            row=cur.fetchone()
+            if not row:
+                raise PermissionError("viewer lease no longer renewable")
+        return {"roomId":room_id,"purpose":"view","expiresAt":row[0].isoformat(),
+                "playbackPolicy":"protected_hls"}
+
     def revoke(self, owner, room_id, role, *, grant=None):
         owner, room_id, role = identifier(owner), identifier(room_id), purpose(role)
         with self.connection.cursor() as cur:
