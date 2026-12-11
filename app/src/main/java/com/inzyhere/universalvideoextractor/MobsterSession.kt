@@ -107,7 +107,7 @@ internal object MobsterSession {
                      idempotencyKey: String? = null): JSONObject =
         withContext(Dispatchers.IO) {
             val origin = BuildConfig.MOBSTER_ACCOUNT_API_URL
-            if (origin.isBlank()) throw AccountError(503, "Account service is unavailable.")
+            if (origin.isBlank()) throw AccountError(503, "Account service is not connected in this build.")
             val http = URL(origin + "/v1" + path).openConnection() as HttpsURLConnection
             try {
                 http.instanceFollowRedirects = false

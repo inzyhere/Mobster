@@ -299,6 +299,9 @@ private suspend fun searchMwmbl(query: String, page: Int): MobsterDirectoryPage 
         }
     }
 
+private fun webSearchConfigured(): Boolean = BuildConfig.MOBSTER_SEARCH_API_BASE_URL.isNotBlank() ||
+    (BuildConfig.DEBUG && BuildConfig.MOBSTER_ALLOW_EXPERIMENTAL_MWMBL)
+
 private suspend fun searchWebDirectory(query: String, page: Int): MobsterDirectoryPage {
     val configuredBaseUrl = BuildConfig.MOBSTER_SEARCH_API_BASE_URL.trim()
     var local: MobsterDirectoryPage? = null
@@ -581,6 +584,13 @@ private fun DiscoverySearchScreen(
                 directoryHasMore = false
                 directoryError = ""
             }
+            if (!webSearchConfigured()) {
+                loading = false
+                directoryHasMore = false
+                directoryError = "Web search is not connected in this build."
+                status = ""
+                return
+            }
             val requestId = searchGeneration
             val requestedPage = if (append) directoryPage + 1 else 0
             loading = true
@@ -594,9 +604,11 @@ private fun DiscoverySearchScreen(
                     directoryHasMore = response.hasMore
                     status = if (directoryResults.isEmpty()) "No web listings found" else "${directoryResults.size} web listings · ${response.sourceLabel}"
                     directoryError = ""
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
                 } catch (error: Exception) {
                     if (requestId == searchGeneration && query.trim() == clean && selectedTab == "Web") {
-                        directoryError = error.message ?: "Search is temporarily unavailable."
+                        directoryError = "Could not reach web search. Try again later."
                         status = "Web search unavailable"
                     }
                 } finally {
@@ -1098,7 +1110,7 @@ private fun DiscoverySearchScreen(
                                 Text("Web search unavailable", style = MaterialTheme.typography.titleSmall)
                                 Text(directoryError, style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                TextButton(onClick = { runSearch(query, "Web") }) { Text("Retry") }
+                                if (webSearchConfigured()) TextButton(onClick = { runSearch(query, "Web") }) { Text("Retry") }
                             }
                         }
                     }

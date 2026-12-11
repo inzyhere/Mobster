@@ -80,6 +80,7 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
     var suggestions by remember(username) { mutableStateOf(emptyList<String>()) }
 
     val firstLaunch = activity.intent.getBooleanExtra(MobsterAuthenticationActivity.EXTRA_FIRST_LAUNCH, false)
+    val accountConfigured = BuildConfig.MOBSTER_ACCOUNT_API_URL.isNotBlank()
     LaunchedEffect(owner, firstLaunch) {
         if (firstLaunch && owner != null) activity.finish()
     }
@@ -103,6 +104,7 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
 
     fun runAction(action: suspend () -> Unit) {
         if (busy) return
+        if (!accountConfigured) { message = "Account service is not connected in this build."; return }
         busy = true
         message = ""
         scope.launch {
@@ -185,18 +187,18 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
                     val hasGoogle = legacy?.providerData?.any { it.providerId == "google.com" } == true
                     val hasPassword = legacy?.providerData?.any { it.providerId == "password" } == true
                     if (!legacyNeedsProof) {
-                        Button(enabled = !busy, onClick = { runAction { migrateExisting(legacyUid) } }) {
+                        Button(enabled = accountConfigured && !busy, onClick = { runAction { migrateExisting(legacyUid) } }) {
                             Text("Add a passkey to my account")
                         }
                     } else {
                         Text("Recent verification is required for this transfer.")
                         if (hasPassword) {
-                            TextButton(enabled = !busy, onClick = { useLegacyPassword = !useLegacyPassword }) {
+                            TextButton(enabled = accountConfigured && !busy, onClick = { useLegacyPassword = !useLegacyPassword }) {
                                 Text("Verify existing password")
                             }
                             if (useLegacyPassword) {
                                 SecretField("Existing account password", legacyPassword) { legacyPassword = it }
-                                Button(enabled = !busy && legacyPassword.isNotEmpty(), onClick = { runAction {
+                                Button(enabled = accountConfigured && !busy && legacyPassword.isNotEmpty(), onClick = { runAction {
                                     val current = legacyAuth.currentUser?.takeIf { it.uid == legacyUid }
                                         ?: throw AccountError(401, "Existing account changed.")
                                     val email = current.email ?: throw AccountError(401, "Existing password sign-in is unavailable.")
@@ -208,7 +210,7 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
                             }
                         }
                         if (hasGoogle) {
-                            OutlinedButton(enabled = !busy, onClick = { runAction {
+                            OutlinedButton(enabled = accountConfigured && !busy, onClick = { runAction {
                                 val current = MobsterBackend.reauthenticate(activity)
                                 if (current.uid != legacyUid || legacyAuth.currentUser?.uid != legacyUid)
                                     throw AccountError(401, "Choose the Google account linked to your existing account.")
@@ -216,40 +218,40 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
                             } }) { Text("Verify linked Google account for transfer") }
                         }
                         if (!hasPassword && !hasGoogle) Text("Complete verification using your existing account sign-in, then return here. We will not create a replacement account.")
-                        TextButton(enabled = !busy, onClick = { runAction { migrateExisting(legacyUid) } }) {
+                        TextButton(enabled = accountConfigured && !busy, onClick = { runAction { migrateExisting(legacyUid) } }) {
                             Text("Retry transfer")
                         }
                     }
-                    TextButton(enabled = !busy, onClick = { runAction {
+                    TextButton(enabled = accountConfigured && !busy, onClick = { runAction {
                         val session = client.passkeySignIn()
                         MobsterSession.accept(session)
                         legacyAuth.signOut()
                     } }) { Text("I already have a Mobster passkey") }
-                    TextButton(enabled = !busy, onClick = { passwordLogin = true }) { Text("Use my Mobster password") }
+                    TextButton(enabled = accountConfigured && !busy, onClick = { passwordLogin = true }) { Text("Use my Mobster password") }
                 } else if (passwordLogin) {
                     OutlinedTextField(username, { username = it }, label = { Text("Username") },
-                        singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
+                        singleLine = true, enabled = accountConfigured && !busy, modifier = Modifier.fillMaxWidth())
                     SecretField("Password", password) { password = it }
                     Button(modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
-                        enabled = !busy && username.isNotBlank() && password.isNotEmpty(), onClick = { runAction {
+                        enabled = accountConfigured && !busy && username.isNotBlank() && password.isNotEmpty(), onClick = { runAction {
                         val session = client.passwordSignIn(username, password)
                         MobsterSession.accept(session)
                         legacyAuth.signOut()
                         password = ""
                     } }) { Text("Sign in") }
-                    TextButton(onClick = { passwordLogin = false; password = "" }, enabled = !busy) { Text("Use a passkey") }
+                    TextButton(onClick = { passwordLogin = false; password = "" }, enabled = accountConfigured && !busy) { Text("Use a passkey") }
                 } else {
                     Button(modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                        shape = RoundedCornerShape(14.dp), enabled = !busy,
+                        shape = RoundedCornerShape(14.dp), enabled = accountConfigured && !busy,
                         onClick = { runAction { MobsterSession.accept(client.passkeySignIn()) } }) {
                         Text("Sign in with a passkey")
                     }
                     OutlinedButton(modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                        shape = RoundedCornerShape(14.dp), enabled = !busy,
+                        shape = RoundedCornerShape(14.dp), enabled = accountConfigured && !busy,
                         onClick = { runAction { MobsterSession.accept(client.signUp()) } }) {
                         Text("Create account")
                     }
-                    TextButton(enabled = !busy, onClick = { passwordLogin = true }) { Text("Use a password") }
+                    TextButton(enabled = accountConfigured && !busy, onClick = { passwordLogin = true }) { Text("Use a password") }
                 }
             } else {
                 val handle = profile?.optString("username").orEmpty()
@@ -358,6 +360,11 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
                     } }) { Text("Remove password") }
                 }
                 TextButton(enabled = !busy, onClick = { runAction { MobsterSession.signOut() } }) { Text("Sign out") }
+            }
+            if (signedOut && !accountConfigured) {
+                Text("Account service is not connected in this build. You can continue as a guest.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = { activity.finish() }) { Text("Continue as guest") }
             }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodyMedium,

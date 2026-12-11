@@ -82,6 +82,28 @@ chaquopy {
     }
 }
 
+// Debug APKs may remain guest-only for device review. A release APK must not
+// silently ship without its own account and web search origins.
+val validateMobsterReleaseConfiguration = tasks.register("validateMobsterReleaseConfiguration") {
+    inputs.property("accountOriginConfigured", mobsterAccountApi.isNotBlank())
+    inputs.property("searchOriginConfigured", mobsterSearchApiBaseUrl.isNotBlank())
+    inputs.property("productionPythonRuntime", mobsterPythonVersion == "3.11")
+    doLast {
+        check(inputs.properties["accountOriginConfigured"] == true) {
+            "Release requires MOBSTER_ACCOUNT_API_URL."
+        }
+        check(inputs.properties["searchOriginConfigured"] == true) {
+            "Release requires MOBSTER_SEARCH_API_BASE_URL."
+        }
+        check(inputs.properties["productionPythonRuntime"] == true) {
+            "Python 3.14 is a debug compatibility configuration, not a verified production runtime."
+        }
+    }
+}
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    dependsOn(validateMobsterReleaseConfiguration)
+}
+
 dependencies {
     implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
     implementation("com.google.firebase:firebase-auth")
