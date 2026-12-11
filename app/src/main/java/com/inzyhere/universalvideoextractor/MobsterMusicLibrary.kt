@@ -59,7 +59,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
     var openQuery by remember(owner) { mutableStateOf("") }
     var openSubmitted by remember(owner) { mutableStateOf("") }
     var openRows by remember(owner) { mutableStateOf<List<MobsterMusicFeedApi.OpenTrack>>(emptyList()) }
-    var openNext by remember(owner) { mutableStateOf<String?>(null) }
+    var openNext by remember(owner) { mutableStateOf<MobsterProviderFeedApi.Continuation?>(null) }
     var openBusy by remember(owner) { mutableStateOf(false) }
     var openError by remember(owner) { mutableStateOf(false) }
     var openRefresh by remember(owner) { mutableIntStateOf(0) }
@@ -283,7 +283,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
     }
     // The external provider has a much smaller shared quota. Do not warm pages
     // speculatively: request only once the user actually reaches its last row.
-    MobsterAutomaticTail(feedListState, Triple(owner, openSubmitted, openRefresh), 1,
+    MobsterAutomaticTail(feedListState, Triple(owner, collection, Pair(openSubmitted, openRefresh)), 1,
         candidate = { if (resumed && collection == "open" && !openBusy && !openError) openNext else null }) { cursor ->
         val account = owner
         val query = openSubmitted
@@ -292,7 +292,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
             val page = MobsterMusicFeedApi.openMusic(account, query, cursor)
             if (MobsterSession.accountId.value == account && collection == "open" && openSubmitted == query) {
                 openRows = (openRows + page.tracks).distinctBy { it.id }
-                openNext = page.cursor.takeUnless { it == cursor }
+                openNext = page.cursor
             }
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { openError = true }
@@ -350,7 +350,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                 }
                 if (openBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (openError) TextButton(enabled = !openBusy, onClick = { openRefresh++ }) { Text("Source unavailable · Retry") }
-                else if (!openBusy && openSubmitted.isNotBlank() && openRows.isEmpty()) Text("No matching tracks on this page")
+                else if (!openBusy && openSubmitted.isNotBlank() && openRows.isEmpty() && openNext == null) Text("No matching tracks")
             }
             itemsIndexed(openRows, key = { _, track -> track.id }) { _, track ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,

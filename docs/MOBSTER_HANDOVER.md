@@ -42,3 +42,6 @@ PeerTube Home/Live and Openverse Music now share explicit provider dispatch, ses
 
 ## Cross-page provider deduplication checkpoint
 Shared PeerTube and Openverse provider routes now suppress previously returned IDs/source pages across a sequential cursor chain with bounded signed fingerprint state, no extra hosting, DB migration or upstream request. New cursors can be up to 6600 characters; old shared-gateway cursors require refresh (legacy Openverse and native cursors unchanged). Next: Android provider gateway integration, bounded fallback and cache-first state. Runtime verification pending.
+
+## Android provider transport checkpoint
+Open Music now uses the shared Openverse endpoint and typed session/cursor continuation, with initial-404-only legacy fallback and automatic tail loading. A common transport supports PeerTube Home/Live requests, but their existing playback UI is intentionally unchanged until a distinct source-page-only presentation is integrated. Next: Home/Live metadata presentation and cache-first/scroll state. No APK build, deployment or runtime verification.

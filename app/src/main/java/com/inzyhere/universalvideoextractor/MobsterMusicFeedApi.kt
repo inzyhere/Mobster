@@ -26,28 +26,31 @@ internal object MobsterMusicFeedApi {
     }
     data class OpenTrack(val id: String, val title: String, val creator: String,
                          val source: String, val license: String, val sourcePage: String, val licenseUrl: String)
-    data class OpenPage(val tracks: List<OpenTrack>, val cursor: String?)
-    suspend fun openMusic(owner: String?, query: String, cursor: String? = null): OpenPage {
-        require(query.trim().length in 2..100 && (cursor == null || cursor.length in 1..1024))
-        val path = "/music/discover/openverse?q=" + Uri.encode(query.trim()) +
-            if (cursor == null) "" else "&cursor=" + Uri.encode(cursor)
-        val result = request(owner, "GET", path)
-        val rows = result.optJSONArray("items") ?: JSONArray()
+    data class OpenPage(val tracks: List<OpenTrack>, val cursor: MobsterProviderFeedApi.Continuation?)
+    suspend fun openMusic(owner: String?, query: String,
+                          cursor: MobsterProviderFeedApi.Continuation? = null): OpenPage {
+        val result = MobsterProviderFeedApi.page(MobsterProviderFeedApi.Source.OPEN_MUSIC, owner, query, cursor)
+        val rows = result.rows
         fun safeUrl(raw: String): Boolean {
             val uri = Uri.parse(raw)
             return uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null &&
                 (uri.port == -1 || uri.port == 443)
         }
-        return OpenPage((0 until minOf(rows.length(), 20)).mapNotNull { i ->
+        return OpenPage((0 until rows.length()).mapNotNull { i ->
             val row = rows.optJSONObject(i) ?: return@mapNotNull null
-            val id = runCatching { UUID.fromString(row.getString("id")).toString() }.getOrNull() ?: return@mapNotNull null
+            val rawId = row.optString("id")
+            if (!result.legacy && (!rawId.startsWith("openverse:") ||
+                row.optString("provider") != "openverse" || row.optString("mediaType") != "audio" ||
+                row.optString("playbackPolicy") != "source_page_only" ||
+                row.opt("licenseVerified") != false)) return@mapNotNull null
+            val id = runCatching { UUID.fromString(rawId.removePrefix("openverse:")).toString() }.getOrNull() ?: return@mapNotNull null
             val sourcePage = row.optString("sourcePage")
             val licenseUrl = row.optString("licenseUrl")
             if (!safeUrl(sourcePage) || !safeUrl(licenseUrl)) return@mapNotNull null
-            OpenTrack(id, row.optString("title").take(300), row.optString("creator").take(200),
+            OpenTrack("openverse:" + id, row.optString("title").take(300), row.optString("creator").take(200),
                 row.optString("source").take(80), row.optString("license").uppercase(java.util.Locale.ROOT),
                 sourcePage, licenseUrl)
-        }, result.optString("nextCursor").takeIf { it.isNotBlank() && it != "null" && it.length <= 1024 && it != cursor })
+        }, result.next)
     }
     data class Creator(val id: String, val name: String)
     data class CreatorPage(val creators: List<Creator>, val cursor: String?)
