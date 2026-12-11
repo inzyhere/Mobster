@@ -384,6 +384,18 @@ private fun ExtractorScreen(
                 ?: if (initialNotificationId != null) 5 else 0
         )
     }
+    var officialVideo by remember { mutableStateOf<PlayerQueueItem?>(null) }
+    val onOfficialVideo: (String?, String, String) -> Unit = { source, name, artwork ->
+        if (source == null) officialVideo = null
+        else {
+            context.startService(Intent(context, MobsterPlaybackService::class.java)
+                .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
+            officialVideo = PlayerQueueItem(url = source, title = name, thumbnail = artwork, platform = "YouTube")
+        }
+    }
+    LaunchedEffect(activeTab) {
+        if (activeTab !in setOf(0, 6)) officialVideo = null
+    }
     var selectedNotification by remember { mutableStateOf<MobsterNotification?>(null) }
     var selectedNotificationSequence by remember { mutableIntStateOf(0) }
     var historyReturnTab by remember { mutableIntStateOf(if (initialNotificationId != null) 5 else 0) }
@@ -411,7 +423,9 @@ private fun ExtractorScreen(
         if (requestedTab in setOf(0, 2, 5, 6, 7)) activeTab = requestedTab
     }
     BackHandler(enabled = true) {
-        if (activeTab == 7) {
+        if (officialVideo != null) {
+            officialVideo = null
+        } else if (activeTab == 7) {
             activeTab = notificationsReturnTab
         } else if (activeTab == 1) {
             // Return to the surface that opened History (Home or Me).
@@ -582,7 +596,8 @@ private fun ExtractorScreen(
                     onSearch = { context.startActivity(android.content.Intent(context, DiscoverySearchActivity::class.java).putExtra(DiscoverySearchActivity.EXTRA_QUERY, "")) },
                     onOpenNotifications = { notificationsReturnTab = 0; activeTab = 7 },
                     onOpenMovies = { activeTab = 11 },
-                    homeReselectKey = homeReselectKey
+                    homeReselectKey = homeReselectKey,
+                    onOfficialVideo = onOfficialVideo
                 )
             }
             1 -> Box(Modifier.fillMaxSize().padding(padding)) { WatchHistoryScreen() }
@@ -592,7 +607,8 @@ private fun ExtractorScreen(
                     modifier = Modifier.fillMaxSize(),
                     initialFeedQuery = "Live videos",
                     onSearch = { context.startActivity(android.content.Intent(context, DiscoverySearchActivity::class.java).putExtra(DiscoverySearchActivity.EXTRA_QUERY, "")) },
-                    onOpenNotifications = { notificationsReturnTab = 6; activeTab = 7 }
+                    onOpenNotifications = { notificationsReturnTab = 6; activeTab = 7 },
+                    onOfficialVideo = onOfficialVideo
                 )
             }
             3 -> Box(Modifier.fillMaxSize().padding(padding)) { DownloadsScreen() }
@@ -658,7 +674,14 @@ private fun ExtractorScreen(
                 )
             }
         }
-        if (activeTab != 2) {
+        if (activeTab in setOf(0, 6) && officialVideo != null) {
+            officialVideo?.let { item ->
+                key(item.url) {
+                    MobsterOfficialVideoHost(item, Modifier.align(Alignment.BottomEnd).padding(padding),
+                        onClose = { officialVideo = null })
+                }
+            }
+        } else if (activeTab != 2) {
             MobsterPlaybackMiniPlayer(
                 modifier = Modifier.align(Alignment.BottomEnd).padding(padding),
                 onOpen = { mediaUrl, title, artwork, _ ->

@@ -44,3 +44,6 @@ Native service mini player: real PlayerView, compact/expanded preview size anima
 
 ## Ninth checkpoint
 - Music queue, track resolution, repeat and next-track handling now belong to the playback service. The audio Activity observes service state and no longer owns a competing auto-advance loop. Pending resolutions are cancelled when playback switches or is dismissed. Existing whole-app background pause policy remains unchanged; in-app navigation can continue music. Queue is in-memory only; compilation and real-device checks pending.
+
+## Tenth checkpoint
+- Home and Live can open a persistent, visible official YouTube embed outside feed-card composition. The same WebView stays mounted through compact/expanded size changes; its native controls remain unobstructed and the host enforces a 200 x 200 dp minimum viewport. Resize controls sit outside the embed. It pauses when the Activity is covered and closes on unrelated tabs; cross-Activity continuous playback and smaller YouTube floating previews are not claimed. See https://developers.google.com/youtube/terms/required-minimum-functionality. Compilation/device verification pending.

@@ -1094,7 +1094,8 @@ internal fun YouTubeCustomPlayer(
     externalPlaybackControl: Boolean = false,
     onPlayingChanged: (Boolean) -> Unit = {},
     onUserInteraction: () -> Unit = {},
-    resumeProgress: Boolean = false
+    resumeProgress: Boolean = false,
+    providerControls: Boolean = false
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -1111,8 +1112,9 @@ internal fun YouTubeCustomPlayer(
     DisposableEffect(lifecycleOwner, webView, shouldPlay) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
+                Lifecycle.Event.ON_PAUSE -> if (providerControls) webView?.evaluateJavascript("mobsterPause()", null)
                 Lifecycle.Event.ON_STOP -> webView?.evaluateJavascript("mobsterPause()", null)
-                Lifecycle.Event.ON_RESUME -> if (shouldPlay == true) {
+                Lifecycle.Event.ON_RESUME -> if (!providerControls && shouldPlay == true) {
                     webView?.evaluateJavascript("mobsterPlay()", null)
                 }
                 else -> Unit
@@ -1185,7 +1187,8 @@ internal fun YouTubeCustomPlayer(
 
     LaunchedEffect(webView, playerReady, shouldPlay) {
         val activeWebView = webView
-        if (activeWebView != null && playerReady && shouldPlay != null) {
+        if (activeWebView != null && playerReady && shouldPlay != null &&
+            lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
             activeWebView.evaluateJavascript(
                 if (shouldPlay) "mobsterPlay()" else "mobsterPause()",
                 null
@@ -1256,6 +1259,7 @@ internal fun YouTubeCustomPlayer(
             } else Modifier
         )
     ) {
+        if (!providerControls || embedFailure.isBlank()) {
         androidx.compose.runtime.key(videoId, embedAttempt) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
@@ -1352,7 +1356,7 @@ internal fun YouTubeCustomPlayer(
                           function onYouTubeIframeAPIReady(){
                             mobsterPlayer=new YT.Player('player',{
                               width:'100%',height:'100%',videoId:'$videoId',
-                              playerVars:{playsinline:1,controls:0,disablekb:0,rel:0,enablejsapi:1,
+                              playerVars:{playsinline:1,controls:${if (providerControls) 1 else 0},disablekb:0,rel:0,enablejsapi:1,
                                 origin:'https://www.youtube-nocookie.com'},
                               events:{
                                 onReady:function(){
@@ -1471,7 +1475,8 @@ internal fun YouTubeCustomPlayer(
         )
         }
 
-        if (!playerReady && embedFailure.isBlank()) {
+        }
+        if (!providerControls && !playerReady && embedFailure.isBlank()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 androidx.compose.material3.CircularProgressIndicator(
                     modifier = Modifier.size(34.dp),
@@ -1481,7 +1486,7 @@ internal fun YouTubeCustomPlayer(
             }
         }
 
-        if (!externalPlaybackControl) {
+        if (!providerControls && !externalPlaybackControl) {
             Box(
                 Modifier.fillMaxSize().pointerInput(videoId, playing, isFullscreen) {
                     detectTapGestures(
@@ -1523,6 +1528,7 @@ internal fun YouTubeCustomPlayer(
             )
         }
 
+        if (!providerControls) {
         MobsterPlayerTopActions(
             controlsVisible = fullscreenControlsVisible,
             captionsEnabled = captionsEnabled,
@@ -1625,6 +1631,7 @@ internal fun YouTubeCustomPlayer(
             modifier = Modifier.fillMaxSize()
         )
 
+        }
         if (embedFailure.isNotBlank()) {
             Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
                 Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally,

@@ -228,7 +228,8 @@ fun VideoDiscoverySection(
     initialFeedQuery: String = "",
     onSearch: () -> Unit = {},
     onOpenNotifications: () -> Unit = {},
-    onOpenMovies: () -> Unit = {}
+    onOpenMovies: () -> Unit = {},
+    onOfficialVideo: ((String?, String, String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -1283,7 +1284,11 @@ fun VideoDiscoverySection(
                     // Explicit user play overrides a previous "Open original" suppression.
                     suppressedAutoPlayUrl = ""
                     manuallyClosedVideo = ""
-                    if (video.isMusic) {
+                    if (onOfficialVideo != null && youtubeVideoId(video.url) != null && !video.isMusic) {
+                        activePlayer = null
+                        onOfficialVideo(video.url, video.title, video.thumbnail)
+                    } else if (video.isMusic) {
+                        onOfficialVideo?.invoke(null, "", "")
                         // Hand audio-only sources to the dedicated audio UI. It owns
                         // the same playback service, so the Home card must release
                         // its inline ownership before the Activity starts.
@@ -1305,6 +1310,7 @@ fun VideoDiscoverySection(
                                         thumbnail = it.thumbnail, uploader = it.uploader, platform = it.platform) }))
                         })
                     } else {
+                        onOfficialVideo?.invoke(null, "", "")
                         activePlayer = video
                     }
                 },
@@ -1314,6 +1320,7 @@ fun VideoDiscoverySection(
                     // before launching the original source and suppress this card's
                     // automatic restart when the user returns to the feed.
                     suppressedAutoPlayUrl = video.url
+                    onOfficialVideo?.invoke(null, "", "")
                     context.startService(Intent(context, MobsterPlaybackService::class.java)
                         .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
                     activePlayer = null
