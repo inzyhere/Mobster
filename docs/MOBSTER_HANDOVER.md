@@ -65,3 +65,6 @@ Bounded rolling p50/p95 and counters via MobsterFeedMetrics, across main feed lo
 
 ## Process-death restoration checkpoint
 Added bounded private account-scoped persistent metadata snapshots and stable visible anchors for default Home, Live, Shorts and Music For You. Periodic and lifecycle checkpoints; expiry, schema and public-page/native-ID validation; old account store cleared. Fresh discovery/grant revalidation rather than persisting tokens. Next: new-content staging/banner and stabilization. Runtime verification pending.
+
+## Staged recommendations checkpoint
+Added foreground-only bounded staged discovery and explicit new-recommendation banners for default Home, Live, Shorts and Music For You. Accept appends and jumps to the new block; dismiss discards. Existing pagination cursor and active list order retained. Music probe reuses existing session (no token rotation). New means unseen candidates, not newly published content. Next: stabilize source integrations and run user-device build/benchmark verification. No APK build or runtime validation.

@@ -184,6 +184,33 @@ private data class FeedVideo(
         }
 }
 
+private fun parseDiscoveryVideos(json: JSONObject): List<FeedVideo> {
+    val array = json.optJSONArray("videos")
+    return buildList {
+        if (array != null) for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            val url = item.optString("url")
+            if (!url.startsWith("https://") && !url.startsWith("http://")) continue
+            add(FeedVideo(
+                item.optString("id", url),
+                item.optString("title", "Video"),
+                url,
+                item.optString("thumbnail"),
+                item.optString("uploader"),
+                item.optInt("duration"),
+                item.optString("platform", "Video"),
+                item.optLong("view_count"),
+                item.optLong("like_count"),
+                item.optLong("channel_follower_count"),
+                item.optString("channel_id"), item.optString("channel_url"),
+                item.optString("creator_avatar"), item.optString("source_url"),
+                item.optString("license"), item.optString("license_url"),
+                item.optBoolean("is_live"), item.optString("live_status"), item.optInt("width"), item.optInt("height")
+            ))
+        }
+    }
+}
+
 private data class HomeNavigationSnapshot(
     val rows: List<FeedVideo>, val query: String, val page: Int,
     val hasMore: Boolean, val anchor: String?, val offset: Int
@@ -371,6 +398,8 @@ fun VideoDiscoverySection(
     // Further pages are requested from the scroll buffer, never from playback.
     var initialPagePrefetchStarted by remember { mutableStateOf(false) }
     var manuallyClosedVideo by remember { mutableStateOf("") }
+    var stagedVideos by remember(requestGeneration, feedQuery) { mutableStateOf<MobsterStagedBatch<FeedVideo>?>(null) }
+    var stagingBusy by remember { mutableStateOf(false) }
 
     val searchLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -621,30 +650,7 @@ fun VideoDiscoverySection(
                     if (videos.isEmpty()) message = "Recommendations are temporarily unavailable. Pull to retry."
                 }
             } else {
-                val array = json.optJSONArray("videos")
-                val found = buildList {
-                    if (array != null) for (i in 0 until array.length()) {
-                        val item = array.optJSONObject(i) ?: continue
-                        val url = item.optString("url")
-                        if (!url.startsWith("https://") && !url.startsWith("http://")) continue
-                        add(FeedVideo(
-                            item.optString("id", url),
-                            item.optString("title", "Video"),
-                            url,
-                            item.optString("thumbnail"),
-                            item.optString("uploader"),
-                            item.optInt("duration"),
-                            item.optString("platform", "Video"),
-                            item.optLong("view_count"),
-                            item.optLong("like_count"),
-                            item.optLong("channel_follower_count"),
-                            item.optString("channel_id"), item.optString("channel_url"),
-                            item.optString("creator_avatar"), item.optString("source_url"),
-                            item.optString("license"), item.optString("license_url"),
-                            item.optBoolean("is_live"), item.optString("live_status"), item.optInt("width"), item.optInt("height")
-                        ))
-                    }
-                }
+                val found = parseDiscoveryVideos(json)
                 // Render provider results immediately. Account statistics are useful
                 // decoration, not a prerequisite for showing or starting the video.
                 val enrichedFound = found
@@ -1171,15 +1177,42 @@ fun VideoDiscoverySection(
             val last = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
             val nearTail = MobsterFeedLookahead.needsPage(layout.totalItemsCount, last,
                 if (liveSurface) MobsterFeedLookahead.LIVE else MobsterFeedLookahead.HOME)
-            if (homeScreenResumed && !loading && !retryScheduled && hasMore &&
+            if (homeScreenResumed && !loading && !retryScheduled && !stagingBusy && hasMore &&
                 videos.isNotEmpty() && (!initialPagePrefetchStarted || nearTail))
                 Triple(requestGeneration, feedQuery, page + 1) else null
         }.filterNotNull().distinctUntilChanged().collect { (generation, search, next) ->
-            if (generation == requestGeneration && !loading && !retryScheduled) {
+            if (generation == requestGeneration && !loading && !retryScheduled && !stagingBusy) {
                 initialPagePrefetchStarted = true
                 load(search, next, append = true)
             }
         }
+    }
+
+    MobsterStagingPoll(Pair(requestGeneration, feedQuery), homeScreenResumed,
+        eligible = {
+            val batch = stagedVideos
+            if (batch != null && !MobsterFeedStaging.fresh(android.os.SystemClock.elapsedRealtime(), batch.issued, liveSurface))
+                stagedVideos = null
+            !loading && !retryScheduled && !stagingBusy && !showOpenDiscovery &&
+                stagedVideos == null && videos.isNotEmpty() && feedQuery == initialFeedQuery &&
+                MobsterAudioWarmupPolicy.networkAllowed(context)
+        }) {
+        val generation = requestGeneration
+        val term = feedQuery
+        val nativeOwner = MobsterSession.accountId.value
+        val legacyOwner = FirebaseAuth.getInstance().currentUser?.uid
+        stagingBusy = true
+        try {
+            val response = MobsterFeedStaging.discovery(context, term, navigationKey, videos.map { it.url })
+            if (response.optBoolean("ok") && generation == requestGeneration && feedQuery == term &&
+                nativeOwner == MobsterSession.accountId.value && legacyOwner == FirebaseAuth.getInstance().currentUser?.uid &&
+                homeScreenResumed && !showOpenDiscovery) {
+                val rows = MobsterFeedStaging.unseen(parseDiscoveryVideos(response).filter {
+                    MobsterFeedRestore.publicPage(it.url)
+                }, videos) { it.url }
+                if (rows.isNotEmpty()) stagedVideos = MobsterStagedBatch(rows)
+            }
+        } finally { stagingBusy = false }
     }
 
     val pullRefreshState = rememberPullRefreshState(
@@ -1465,6 +1498,22 @@ fun VideoDiscoverySection(
             }
         }
     }
+    }
+    stagedVideos?.let { batch ->
+        MobsterNewContentBanner(batch.rows.size, !loading && !stagingBusy && !retryScheduled,
+            onShow = {
+                stagedVideos = null
+                if (MobsterFeedStaging.fresh(android.os.SystemClock.elapsedRealtime(), batch.issued, liveSurface)) {
+                    val newRows = MobsterFeedStaging.unseen(batch.rows, videos) { it.url }
+                    if (newRows.isNotEmpty()) {
+                        val first = videoItemsStartIndex + videos.size
+                        videos = videos + newRows
+                        scope.launch { listState.scrollToItem(first) }
+                    }
+                }
+            }, onDismiss = { stagedVideos = null },
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 104.dp),
+            noun = if (liveSurface) "live candidates" else "videos")
     }
     androidx.compose.material.pullrefresh.PullRefreshIndicator(
         refreshing = refreshing,

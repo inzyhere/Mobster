@@ -313,10 +313,37 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
         if (last < 0) emptyList() else MobsterArtworkBudget.upcoming(last, recommendations.size, 6)
             .mapNotNull { recommendations.getOrNull(it)?.thumbnail }
     }
+    var stagedMusic by remember(owner, collection, feedRefresh) { mutableStateOf<MobsterStagedBatch<PlayerQueueItem>?>(null) }
+    var stagedFeedback by remember(owner, collection, feedRefresh) { mutableStateOf<Map<String, MobsterMusicFeedApi.Feedback>>(emptyMap()) }
+    var stagingBusy by remember { mutableStateOf(false) }
+    MobsterStagingPoll(Triple(owner, collection, feedRefresh), resumed && collection == "feed",
+        eligible = {
+            val batch = stagedMusic
+            if (batch != null && !MobsterFeedStaging.fresh(android.os.SystemClock.elapsedRealtime(), batch.issued, false)) {
+                stagedMusic = null
+                stagedFeedback = emptyMap()
+            }
+            !feedBusy && !feedError && !cachedPreview && !stagingBusy && stagedMusic == null &&
+                recommendations.isNotEmpty() && MobsterAudioWarmupPolicy.networkAllowed(context)
+        }) {
+        val account = owner
+        val generation = feedRefresh
+        stagingBusy = true
+        try {
+            val result = MobsterMusicFeedApi.page(account, null, "feed", preview = true)
+            if (MobsterSession.accountId.value == account && collection == "feed" && feedRefresh == generation && resumed) {
+                val rows = MobsterFeedStaging.unseen(result.tracks, recommendations) { it.url }
+                if (rows.isNotEmpty()) {
+                    stagedFeedback = result.feedback.filterKeys { key -> rows.any { it.url == key } }
+                    stagedMusic = MobsterStagedBatch(rows)
+                }
+            }
+        } finally { stagingBusy = false }
+    }
     MobsterAutomaticTail(feedListState, Triple(owner, collection, feedRefresh), MobsterFeedLookahead.MUSIC,
         candidate = {
             if (resumed && collection !in setOf("downloads", "playlists", "creators", "open") &&
-                !feedBusy && !feedError) nextCursor else null
+                !feedBusy && !feedError && !stagingBusy) nextCursor else null
         }) { cursor ->
         val account = owner
         val selected = collection
@@ -373,6 +400,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
         catch (_: Exception) { openError = true }
         finally { openBusy = false }
     }
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(Modifier.fillMaxSize(), state = feedListState, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 100.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
@@ -605,5 +633,23 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
             }
         }
         }
+    }
+    stagedMusic?.let { batch ->
+        MobsterNewContentBanner(batch.rows.size, !feedBusy && !stagingBusy,
+            onShow = {
+                stagedMusic = null
+                if (MobsterFeedStaging.fresh(android.os.SystemClock.elapsedRealtime(), batch.issued, false)) {
+                    val rows = MobsterFeedStaging.unseen(batch.rows, recommendations) { it.url }
+                    if (rows.isNotEmpty()) {
+                        val first = recommendations.size + 3
+                        recommendations = recommendations + rows
+                        feedback = feedback + stagedFeedback
+                        scope.launch { feedListState.scrollToItem(first) }
+                    }
+                }
+                stagedFeedback = emptyMap()
+            }, onDismiss = { stagedMusic = null; stagedFeedback = emptyMap() },
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp), noun = "tracks")
+    }
     }
 }

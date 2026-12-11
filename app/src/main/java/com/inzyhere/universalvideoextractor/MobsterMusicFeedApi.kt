@@ -81,7 +81,9 @@ internal object MobsterMusicFeedApi {
         val token = current?.takeIf { it.owner == owner }?.token
         request(owner, "POST", "/music/playlists", body, token)
     }
-    suspend fun page(owner: String?, cursor: String?, collection: String = "feed"): Page = pageMutex.withLock {
+    suspend fun page(owner: String?, cursor: String?, collection: String = "feed",
+                     preview: Boolean = false): Page = pageMutex.withLock {
+        if (preview) require(cursor == null && collection == "feed")
         val playlistId = collection.takeIf { it.startsWith("playlist:") }?.removePrefix("playlist:")
             ?.let { UUID.fromString(it).toString() }
         val creatorId = collection.takeIf { it.startsWith("creator:") }?.removePrefix("creator:")
@@ -91,6 +93,7 @@ internal object MobsterMusicFeedApi {
         require(playlistId != null || creatorId != null || searchQuery != null || collection in setOf("feed", "recent", "saved", "liked"))
         if (collection != "feed" && creatorId == null && searchQuery == null) require(owner != null) { "Sign in to your music library" }
         val existing = current?.takeIf { it.owner == owner }?.token
+        if (preview) require(existing != null) { "No existing music session" }
         val endpoint = if (playlistId != null) "/music/playlists/$playlistId/tracks?limit=30"
             else if (searchQuery != null) "/feed?surface=music&limit=30&q=" + Uri.encode(searchQuery)
             else if (creatorId != null) "/feed?surface=music&limit=30&creatorId=" + creatorId
@@ -98,13 +101,14 @@ internal object MobsterMusicFeedApi {
         val path = endpoint + if (cursor == null) "" else "&cursor=" + Uri.encode(cursor)
         val result = try { request(owner, "GET", path, token = existing) }
         catch (e: AccountError) {
-            if (e.status != 401 || e.code != "invalid_feed_session" || cursor != null ||
+            if (preview || e.status != 401 || e.code != "invalid_feed_session" || cursor != null ||
                 existing == null || MobsterSession.accountId.value != owner) throw e
             request(owner, "GET", path)
         }
         val token = result.getString("feedSessionToken")
         require(token.length in 20..256)
-        current = FeedSession(owner, token)
+        if (preview) check(token == existing) { "Preview session changed" }
+        else current = FeedSession(owner, token)
         val items = result.optJSONArray("items") ?: JSONArray()
         val tracks = (0 until minOf(items.length(), 50)).mapNotNull { i ->
             val row = items.optJSONObject(i) ?: return@mapNotNull null
