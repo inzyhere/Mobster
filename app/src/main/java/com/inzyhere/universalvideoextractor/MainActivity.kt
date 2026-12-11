@@ -555,17 +555,6 @@ private fun ExtractorScreen(
         contentWindowInsets = WindowInsets.safeDrawing,
         bottomBar = {
             Column {
-                MobsterPlaybackMiniPlayer(
-                    onOpen = { mediaUrl, title, artwork, audioOnly ->
-                        context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, mediaUrl)
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, title)
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, artwork)
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_SURFACE, if (audioOnly) "music" else "home")
-                            putExtra(VideoPlayerActivity.EXTRA_START_FULLSCREEN, audioOnly)
-                        })
-                    }
-                )
                 if (activeTab !in setOf(2, 4, 8, 11)) {
                     MobsterBottomBar(
                         selectedTab = when (activeTab) {
@@ -586,6 +575,7 @@ private fun ExtractorScreen(
             }
         }
     ) { padding ->
+        Box(Modifier.fillMaxSize()) {
         when (activeTab) {
             0 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 HomeDashboard(
@@ -668,6 +658,19 @@ private fun ExtractorScreen(
                 )
             }
         }
+        if (activeTab != 2) {
+            MobsterPlaybackMiniPlayer(
+                modifier = Modifier.align(Alignment.BottomEnd).padding(padding),
+                onOpen = { mediaUrl, title, artwork, _ ->
+                    context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
+                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, mediaUrl)
+                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, title)
+                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, artwork)
+                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_SURFACE, "home")
+                    })
+                }
+            )
+        }
         if (activeTab == 0 && clipboardUrl?.isNotBlank() == true &&
             clipboardUrl != dismissedClipboardUrl
         ) {
@@ -675,6 +678,7 @@ private fun ExtractorScreen(
                 url = clipboardUrl,
                 onDismiss = { dismissedClipboardUrl = clipboardUrl }
             )
+        }
         }
     }
 }

@@ -949,9 +949,9 @@ private fun DiscoverySearchScreen(
 
     BackHandler(onBack = onBack)
 
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
     Column(
-        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding().nestedScroll(searchChromeScrollConnection)
+        Modifier.fillMaxSize().statusBarsPadding().nestedScroll(searchChromeScrollConnection)
     ) {
         AnimatedVisibility(
             visible = searchChromeVisible,
@@ -1342,7 +1342,9 @@ private fun DiscoverySearchScreen(
                 }
             }
         }
-        if (hasSearched) MobsterPlaybackMiniPlayer(
+    }
+        MobsterPlaybackMiniPlayer(
+            modifier = Modifier.align(Alignment.BottomEnd),
             onOpen = { mediaUrl, title, artwork, audioOnly ->
                 context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
                     putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, mediaUrl)

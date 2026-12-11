@@ -9,7 +9,8 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -47,7 +48,8 @@ internal object MobsterInlineVideoSurface {
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 internal fun MobsterPlaybackMiniPlayer(
-    onOpen: (String, String, String, Boolean) -> Unit
+    onOpen: (String, String, String, Boolean) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -62,6 +64,11 @@ internal fun MobsterPlaybackMiniPlayer(
     var visible by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
     var expanded by remember(mediaUrl) { mutableStateOf(false) }
+    var aspect by remember(mediaUrl) { mutableFloatStateOf(16f / 9f) }
+    var dragX by remember(mediaUrl) { mutableFloatStateOf(0f) }
+    var dragY by remember(mediaUrl) { mutableFloatStateOf(0f) }
+    var dragging by remember(mediaUrl) { mutableStateOf(false) }
+    val density = LocalDensity.current
 
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, _ ->
@@ -103,6 +110,11 @@ internal fun MobsterPlaybackMiniPlayer(
             audioOnly = local.isAudioOnlyPlayback
             isPlaying = player.playWhenReady && player.playbackState != Player.STATE_ENDED
             visible = item != null && mediaUrl.isNotBlank() && player.playbackState != Player.STATE_IDLE
+            val videoSize = player.videoSize
+            if (videoSize.width > 0 && videoSize.height > 0) {
+                aspect = (videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height)
+                    .takeIf { it.isFinite() && it > 0f }?.coerceIn(9f / 16f, 21f / 9f) ?: (16f / 9f)
+            }
             val duration = player.duration
             progress = if (duration > 0 && !player.isCurrentMediaItemLive)
                 (player.currentPosition.toDouble() / duration).toFloat().coerceIn(0f, 1f) else 0f
@@ -139,7 +151,7 @@ internal fun MobsterPlaybackMiniPlayer(
     if (!visible || !resumed || (!audioOnly && inlineOwner == mediaUrl)) return
 
     if (audioOnly) {
-        Surface(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+        Surface(modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
             shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
             Column {
                 Row(Modifier.fillMaxWidth().clickable { open() }.padding(horizontal = 8.dp),
@@ -158,15 +170,26 @@ internal fun MobsterPlaybackMiniPlayer(
         return
     }
 
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
-        val width by animateDpAsState(
-            targetValue = if (expanded) maxWidth else minOf(210.dp, maxWidth),
-            animationSpec = spring(dampingRatio = 0.85f), label = "mini player width"
+    BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
+        val compactWidth = minOf(if (aspect < 1f) 138.dp else 210.dp, maxWidth)
+        val expandedWidth = minOf(maxWidth, if (aspect < 1f) 230.dp else maxWidth)
+        val dragDistance = with(density) { dragY.toDp() }
+        val targetWidth = if (dragging) {
+            (if (expanded) expandedWidth - dragDistance else compactWidth - dragDistance)
+                .coerceIn(compactWidth, expandedWidth)
+        } else if (expanded) expandedWidth else compactWidth
+        val animatedWidth by animateDpAsState(
+            targetValue = targetWidth, animationSpec = spring(dampingRatio = 0.85f), label = "mini player width"
         )
-        Surface(Modifier.align(Alignment.CenterEnd).width(width),
+        val width = if (dragging) targetWidth else animatedWidth
+        val offsetX by animateDpAsState(
+            targetValue = if (dragging && !expanded) with(density) { dragX.toDp() }.coerceIn((-90).dp, 90.dp) else 0.dp,
+            animationSpec = spring(dampingRatio = 0.85f), label = "mini player horizontal offset"
+        )
+        Surface(Modifier.align(Alignment.CenterEnd).offset(x = offsetX).width(width),
             shape = RoundedCornerShape(12.dp), color = Color.Black, shadowElevation = 4.dp) {
             Column {
-                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
+                Box(Modifier.fillMaxWidth().aspectRatio(aspect)) {
                     AndroidView(
                         modifier = Modifier.fillMaxSize(),
                         factory = { ctx -> PlayerView(ctx).apply {
@@ -181,13 +204,25 @@ internal fun MobsterPlaybackMiniPlayer(
                     )
                     Box(Modifier.matchParentSize().clickable { expanded = !expanded }
                         .pointerInput(mediaUrl) {
-                            var distance = 0f
-                            detectVerticalDragGestures(
-                                onDragStart = { distance = 0f },
-                                onVerticalDrag = { change, amount -> change.consume(); distance += amount },
+                            detectDragGestures(
+                                onDragStart = { dragX = 0f; dragY = 0f; dragging = true },
+                                onDrag = { change, amount ->
+                                    change.consume()
+                                    dragX += amount.x
+                                    dragY += amount.y
+                                },
+                                onDragCancel = { dragging = false; dragX = 0f; dragY = 0f },
                                 onDragEnd = {
-                                    if (distance < -24.dp.toPx()) expanded = true
-                                    else if (distance > 24.dp.toPx()) expanded = false
+                                    if (!expanded && kotlin.math.abs(dragX) > kotlin.math.abs(dragY) &&
+                                        kotlin.math.abs(dragX) >= 72.dp.toPx()) {
+                                        close()
+                                    } else if (kotlin.math.abs(dragY) >= kotlin.math.abs(dragX)) {
+                                        if (dragY < -24.dp.toPx()) expanded = true
+                                        else if (dragY > 24.dp.toPx()) expanded = false
+                                    }
+                                    dragging = false
+                                    dragX = 0f
+                                    dragY = 0f
                                 }
                             )
                         })

@@ -18,3 +18,7 @@ Source: user's five YouTube screenshots supplied in the conversation, plus the e
 
 ## First implementation status
 Native service mini player: real PlayerView, compact/expanded preview size animation, vertical swipe, play/pause, close, progress, full-player entry, handoff from scrolled-away Home card. Uses existing service checkpoint persistence. This is not the complete redesign: overlay placement, continuous drag-follow animation, horizontal dismissal, official embed continuation, and full-player transition without re-resolution still require implementation and device testing. No claims of visual or runtime verification until an APK is tested.
+
+## Second implementation checkpoint
+- Home and Search now host the continuing player in a bottom-end overlay, outside feed/list sizing. Shorts hides the mini surface to avoid overlapping players.
+- Native preview follows vertical drag size, animates to compact/expanded width, preserves video orientation, and dismisses on a deliberate horizontal swipe. Android compile and gesture/surface tests remain pending. Full-player service attach and official provider embed continuation remain separate tasks.
