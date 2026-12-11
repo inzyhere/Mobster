@@ -69,6 +69,7 @@ private val contentQueues = listOf(
     ReviewQueue("reports", "Reports", "reportId"),
     ReviewQueue("comments", "Pending comments", "commentId"),
     ReviewQueue("live-chat", "Live chat", "messageId"),
+    ReviewQueue("live-chat-reports", "Live chat reports", "reportId"),
     ReviewQueue("social-posts", "Pending posts", "postId", patch = true),
     ReviewQueue("catalogue-assets", "Media review", "contentId", patch = true),
     ReviewQueue("safety", "Safety scan status", "contentId", readOnly = true)
@@ -108,7 +109,7 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
     }
     // Only the Live queue polls. Preserve the existing manual workflow elsewhere.
     LaunchedEffect(owner, queue, resumed) {
-        if (queue?.path == "live-chat" && resumed) {
+        if (queue?.path in setOf("live-chat","live-chat-reports") && resumed) {
             while (true) {
                 delay(10_000L)
                 if (!busy && decision == null && !menu && error.isBlank()) {
@@ -126,7 +127,7 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
         val array = result.getJSONArray("items")
         require(array.length() <= 50)
         rows = List(array.length()) { array.getJSONObject(it) }.filter {
-            it.optString("creatorId") != owner && (selected.path != "live-chat" || it.optString("authorId") != owner)
+            it.optString("creatorId") != owner && (selected.path !in setOf("live-chat","live-chat-reports") || it.optString("authorId") != owner)
         }.distinctBy { it.getString(selected.idKey) }
     }
     LaunchedEffect(owner, revision, resumed) {
@@ -215,7 +216,7 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
                             if (!selected.readOnly) {
                                 val options = when {
                                     selected.rights -> listOf("accepted" to "Accept", "rejected" to "Reject")
-                                    selected.path == "reports" -> listOf("dismissed" to "Dismiss", "removed" to "Remove")
+                                    selected.path in setOf("reports","live-chat-reports") -> listOf("dismissed" to "Dismiss", "removed" to "Remove")
                                     selected.path == "live-chat" && !row.optBoolean("canApprove") -> listOf("removed" to "Remove")
                                     selected.patch -> listOf("approved" to "Approve", "limited" to "Limit", "removed" to "Remove")
                                     else -> listOf("approved" to "Approve", "removed" to "Remove")

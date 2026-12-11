@@ -6,6 +6,58 @@ info:
 servers:
   - url: https://mobster-platform-api-3kk4.onrender.com
 paths:
+  /v1/live/rooms/{roomId}/chat/report:
+    post:
+      summary: Privately report another visible approved chat message
+      security: [{bearer: []}]
+      parameters:
+        - {name: roomId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [messageId, reason]
+              additionalProperties: false
+              properties:
+                messageId: {type: string, format: uuid}
+                reason: {type: string, enum: [spam, harassment, sexual_content, violence, other]}
+      responses:
+        "200": {description: Accepted or duplicate report}
+        "404": {description: Message unavailable}
+        "409": {description: Report budget reached}
+        "429": {description: Rate limit}
+        "503": {description: Chat unavailable}
+  /v1/moderation/live-chat-reports:
+    get:
+      summary: Private cross-room report queue for authorized independent reviewers
+      security: [{bearer: []}]
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 50, default: 25}}
+      responses:
+        "200": {description: Pending report items excluding reporter or author self-review}
+        "403": {description: Moderator permission required}
+        "503": {description: Chat unavailable}
+    post:
+      summary: Dismiss a report or remove the reported message
+      security: [{bearer: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reportId, decision]
+              additionalProperties: false
+              properties:
+                reportId: {type: string, format: uuid}
+                decision: {type: string, enum: [dismissed, removed]}
+      responses:
+        "200": {description: Audited report decision}
+        "403": {description: Independent moderator required}
+        "404": {description: Report unavailable}
+        "409": {description: Report already reviewed}
   /v1/moderation/live-chat:
     get:
       summary: Cross-room pending Live chat moderation queue (active eligible rooms first)

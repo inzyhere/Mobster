@@ -107,3 +107,6 @@ Added migration 038, owner/room/account-isolated moderated chat, bounded snapsho
 
 ## Live chat moderation checkpoint
 Added content-moderator-only cross-room Live chat queue and audited review API, integrated into existing Android Me > Moderation dashboard. Prioritize eligible active rooms, stale/ineligible pending messages removal-only, foreground refresh, explicit confirmation and role rechecks. No auto approval or new migration. Next: private Live chat reports and bounded retention policy, then nonproduction media rehearsal and encoder decision. Tests added not run; no APK build or deployment.
+
+## Live chat reports/retention checkpoint
+Added migration 039, private deduplicated reports, independent moderation with audited removal/dismissal, Android report UI and Me > Moderation > Live chat reports. Optional existing-worker bounded 30-day chat retention cleanup; disabled by default, includes report/review cascades and requires policy approval. No DB migration, deletion, worker deployment, APK build or tests run. Next: integration rehearsal/readiness and native camera broadcasting feasibility.

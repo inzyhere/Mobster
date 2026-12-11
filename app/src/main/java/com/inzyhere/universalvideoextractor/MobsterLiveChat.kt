@@ -44,6 +44,11 @@ private object LiveChatApi {
         val result=request(owner,room,"POST",body=JSONObject().put("messageId",id(messageId)).put("body",body))
         require(result.getString("messageId")==messageId && result.getString("state") in setOf("pending","approved"))
     }
+    suspend fun report(owner:String,room:String,messageId:String,reason:String) {
+        require(reason in setOf("spam","harassment","sexual_content","violence","other"))
+        val result=request(owner,room,"POST","/report",JSONObject().put("messageId",id(messageId)).put("reason",reason))
+        require(result.getBoolean("accepted"))
+    }
     suspend fun remove(owner:String,room:String,messageId:String) {
         val result=request(owner,room,"POST","/remove",JSONObject().put("messageId",id(messageId)))
         require(result.getString("messageId")==messageId && result.getString("state")=="removed")
@@ -61,6 +66,8 @@ internal fun MobsterLiveChat(owner:String,room:String,modifier:Modifier=Modifier
     var writeError by remember { mutableStateOf("") }
     var polling by remember { mutableStateOf(true) }
     var refresh by remember { mutableIntStateOf(0) }
+    var reportId by remember { mutableStateOf<String?>(null) }
+    var reportReason by remember { mutableStateOf<String?>(null) }
     val list=rememberLazyListState()
     LaunchedEffect(refresh,polling) {
         if (!polling) return@LaunchedEffect
@@ -111,6 +118,7 @@ internal fun MobsterLiveChat(owner:String,room:String,modifier:Modifier=Modifier
                             finally {busy=false}
                         }
                     }) {Text("Remove")}
+                    else if(!msg.pending) TextButton(enabled=!busy && polling,onClick={reportId=msg.id;reportReason=null}) {Text("Report")}
                 }
             }
         }
@@ -136,5 +144,34 @@ internal fun MobsterLiveChat(owner:String,room:String,modifier:Modifier=Modifier
             }) {Text(if(draft==null) "Send" else "Retry")}
         }
         if(draft!=null) TextButton(enabled=!busy,onClick={draft=null;text="";refresh++}) {Text("Clear pending request")}
+    }
+    reportId?.let { mid ->
+        AlertDialog(onDismissRequest={if(!busy) reportId=null},title={Text("Report chat message")},
+            text={Column {
+                Text("Reports are private and reviewed independently.")
+                listOf("spam" to "Spam","harassment" to "Harassment","sexual_content" to "Sexual content",
+                    "violence" to "Violence","other" to "Other").forEach { (key,label) ->
+                    Row {
+                        RadioButton(selected=reportReason==key,enabled=!busy,onClick={reportReason=key})
+                        TextButton(enabled=!busy,onClick={reportReason=key}) {Text(label)}
+                    }
+                }
+            }},
+            confirmButton={TextButton(enabled=!busy && polling && reportReason!=null,onClick={
+                val reason=reportReason ?: return@TextButton
+                busy=true
+                writeError=""
+                scope.launch {
+                    try {
+                        LiveChatApi.report(owner,room,mid,reason)
+                        reportId=null
+                        reportReason=null
+                        writeError="Report submitted."
+                    } catch(e:CancellationException) {throw e}
+                    catch(_:Exception) {reportId=null;writeError="Report not confirmed. Retry if the message is still available."}
+                    finally {busy=false}
+                }
+            }) {Text("Submit")}},
+            dismissButton={TextButton(enabled=!busy,onClick={reportId=null}) {Text("Cancel")}})
     }
 }

@@ -20,6 +20,7 @@ from .provider_gateway import PROVIDER_PATHS, discover_provider, UnsupportedProv
 from .native_live_control import LiveRoomControl, LiveConflict, LiveNotFound, enabled as live_control_enabled, authorized_ingest
 from .native_live_grants import LiveGrantService, enabled as live_grants_enabled, authorized_edge
 from .native_live_chat import LiveChat, enabled as live_chat_enabled
+from .native_live_chat_reports import LiveChatReports
 from .feed_repository import (
     IdempotencyConflict,
     InvalidFeedCursor,
@@ -169,11 +170,11 @@ class FeedHttpApi:
         live_grant_match = re.fullmatch(r"/live/rooms/([0-9a-f-]{36})/grants/(publish|view)/(issue|revoke)", path)
         live_edge_match = re.fullmatch(r"/live/control/rooms/([0-9a-f-]{36})/authorize", path)
         live_grant_route = bool(live_grant_match or live_edge_match)
-        live_chat_match = re.fullmatch(r"/live/rooms/([0-9a-f-]{36})/chat(?:/(remove|moderation))?", path)
-        live_chat_dashboard = path == "/moderation/live-chat"
+        live_chat_match = re.fullmatch(r"/live/rooms/([0-9a-f-]{36})/chat(?:/(remove|moderation|report))?", path)
+        live_chat_dashboard = path in {"/moderation/live-chat", "/moderation/live-chat-reports"}
         live_control_route = bool(live_schedule_route or live_owner_match or live_ingest_match or live_grant_route or live_chat_match or live_chat_dashboard)
         live_dashboard_route = live_schedule_route and method == "GET"
-        live_chat_read = live_chat_match and method == "GET" and live_chat_match.group(2) != "remove"
+        live_chat_read = live_chat_match and method == "GET" and live_chat_match.group(2) not in {"remove","report"}
         if live_control_route and method != "POST" and not live_dashboard_route and not live_chat_read and not (live_chat_dashboard and method == "GET"):
             return self._response(start_response, "405 Method Not Allowed",
                 self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
@@ -297,16 +298,19 @@ class FeedHttpApi:
                 if len(raw) > 128:
                     raise ValueError("invalid moderation query")
                 connection = self.connection_factory()
-                chat = LiveChat(connection)
+                reports = path == "/moderation/live-chat-reports"
+                chat = LiveChatReports(connection) if reports else LiveChat(connection)
                 if method == "GET":
                     query = parse_qs(raw, keep_blank_values=True)
                     if set(query) - {"limit"} or any(len(v) != 1 for v in query.values()):
                         raise ValueError("invalid moderation query")
-                    result = chat.global_queue(account_id, limit=int(query.get("limit", ["25"])[0]))
+                    limit = int(query.get("limit", ["25"])[0])
+                    result = chat.queue(account_id, limit=limit) if reports else chat.global_queue(account_id, limit=limit)
                 else:
                     if raw:
                         raise ValueError("review does not accept query parameters")
-                    result = chat.review_global(account_id, self._read_json(environ))
+                    payload = self._read_json(environ)
+                    result = chat.review(account_id, payload) if reports else chat.review_global(account_id, payload)
                 connection.commit()
                 return self._response(start_response, "200 OK", result)
             if live_chat_match:
@@ -328,6 +332,8 @@ class FeedHttpApi:
                         result = chat.review(account_id, room, payload)
                     elif operation == "remove":
                         result = chat.remove(account_id, room, payload)
+                    elif operation == "report":
+                        result = LiveChatReports(connection).submit(account_id, room, payload)
                     else:
                         result = chat.send(account_id, room, payload)
                 connection.commit()
