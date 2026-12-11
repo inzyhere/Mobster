@@ -1353,8 +1353,8 @@ class PostgresFeedRepository:
         if expected_account_id is not _UNSET and session_account_id != expected_account_id:
             raise InvalidFeedSession("feed session account mismatch")
         account_id = session_account_id
-        cursor_scope = surface if music_query is None else "music_search:" + hashlib.sha256(
-            (str(account_id or "") + "\n" + music_query).encode("utf-8")).hexdigest()
+        from .feed_continuation import ranked_cursor_scope
+        cursor_scope = ranked_cursor_scope(surface, session_id, account_id, music_query)
         decoded = self._decode_cursor(cursor, cursor_scope, topic_id, creator_id)
         cursor_time = decoded["p"] if decoded else None
         cursor_id = decoded["i"] if decoded else None

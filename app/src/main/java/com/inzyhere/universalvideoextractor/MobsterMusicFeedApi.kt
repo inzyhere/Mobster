@@ -26,10 +26,12 @@ internal object MobsterMusicFeedApi {
     }
     data class OpenTrack(val id: String, val title: String, val creator: String,
                          val source: String, val license: String, val sourcePage: String, val licenseUrl: String)
-    data class OpenPage(val tracks: List<OpenTrack>, val nextPage: Int?)
-    suspend fun openMusic(owner: String?, query: String, page: Int = 1): OpenPage {
-        require(query.trim().length in 2..100 && page in 1..5)
-        val result = request(owner, "GET", "/music/discover/openverse?q=" + Uri.encode(query.trim()) + "&page=" + page)
+    data class OpenPage(val tracks: List<OpenTrack>, val cursor: String?)
+    suspend fun openMusic(owner: String?, query: String, cursor: String? = null): OpenPage {
+        require(query.trim().length in 2..100 && (cursor == null || cursor.length in 1..1024))
+        val path = "/music/discover/openverse?q=" + Uri.encode(query.trim()) +
+            if (cursor == null) "" else "&cursor=" + Uri.encode(cursor)
+        val result = request(owner, "GET", path)
         val rows = result.optJSONArray("items") ?: JSONArray()
         fun safeUrl(raw: String): Boolean {
             val uri = Uri.parse(raw)
@@ -45,7 +47,7 @@ internal object MobsterMusicFeedApi {
             OpenTrack(id, row.optString("title").take(300), row.optString("creator").take(200),
                 row.optString("source").take(80), row.optString("license").uppercase(java.util.Locale.ROOT),
                 sourcePage, licenseUrl)
-        }, result.optInt("nextPage", -1).takeIf { it in 2..5 && it > page })
+        }, result.optString("nextCursor").takeIf { it.isNotBlank() && it != "null" && it.length <= 1024 && it != cursor })
     }
     data class Creator(val id: String, val name: String)
     data class CreatorPage(val creators: List<Creator>, val cursor: String?)

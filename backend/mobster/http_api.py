@@ -268,14 +268,29 @@ class FeedHttpApi:
             account_id = None if migration else self._account_id(environ)
             if music_open_route:
                 from .open_music_discovery import search_open_music, OpenMusicUnavailable
-                query = parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True)
-                if set(query) - {"q", "page"} or any(len(v) != 1 for v in query.values()):
+                from .feed_continuation import ProviderContinuation, InvalidContinuation
+                query = parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True, max_num_fields=3)
+                if set(query) - {"q", "page", "cursor"} or any(len(v) != 1 for v in query.values()) or (
+                        "page" in query and "cursor" in query):
                     raise ValueError("invalid open music query")
+                term = " ".join(query.get("q", [""])[0].split())
+                if not 2 <= len(term) <= 100:
+                    raise ValueError("invalid open music query")
+                codec = ProviderContinuation(self.cursor_secret)
+                scope = codec.scope("openverse", "music", term.casefold(), account_id)
                 try:
-                    result = search_open_music(query.get("q", [""])[0], int(query.get("page", ["1"])[0]))
+                    page = codec.resolve(query["cursor"][0], scope) if "cursor" in query else int(query.get("page", ["1"])[0])
+                except InvalidContinuation:
+                    return self._response(start_response, "400 Bad Request",
+                        self._problem(request_id, 400, "invalid_cursor", "Invalid or expired continuation"))
+                try:
+                    result = dict(search_open_music(term, page))
                 except OpenMusicUnavailable:
                     return self._response(start_response, "503 Service Unavailable",
                         self._problem(request_id, 503, "music_provider_unavailable", "Open music source unavailable"))
+                following = result.get("nextPage")
+                next_cursor = codec.issue(scope, following) if type(following) is int and page < following <= 5 else None
+                result.update(nextCursor=next_cursor, hasMore=next_cursor is not None)
                 return self._response(start_response, "200 OK", result)
             connection = self.connection_factory()
             repository = self.repository_factory(connection, self.cursor_secret)

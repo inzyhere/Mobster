@@ -59,7 +59,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
     var openQuery by remember(owner) { mutableStateOf("") }
     var openSubmitted by remember(owner) { mutableStateOf("") }
     var openRows by remember(owner) { mutableStateOf<List<MobsterMusicFeedApi.OpenTrack>>(emptyList()) }
-    var openNext by remember(owner) { mutableStateOf<Int?>(null) }
+    var openNext by remember(owner) { mutableStateOf<String?>(null) }
     var openBusy by remember(owner) { mutableStateOf(false) }
     var openError by remember(owner) { mutableStateOf(false) }
     var openRefresh by remember(owner) { mutableIntStateOf(0) }
@@ -68,7 +68,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
         openRows = emptyList(); openNext = null; openBusy = true; openError = false
         try {
             val page = MobsterMusicFeedApi.openMusic(owner, openSubmitted)
-            openRows = page.tracks; openNext = page.nextPage
+            openRows = page.tracks; openNext = page.cursor
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { openError = true }
         finally { openBusy = false }
@@ -284,15 +284,15 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
     // The external provider has a much smaller shared quota. Do not warm pages
     // speculatively: request only once the user actually reaches its last row.
     MobsterAutomaticTail(feedListState, Triple(owner, openSubmitted, openRefresh), 1,
-        candidate = { if (resumed && collection == "open" && !openBusy && !openError) openNext else null }) { number ->
+        candidate = { if (resumed && collection == "open" && !openBusy && !openError) openNext else null }) { cursor ->
         val account = owner
         val query = openSubmitted
         openBusy = true
         try {
-            val page = MobsterMusicFeedApi.openMusic(account, query, number)
+            val page = MobsterMusicFeedApi.openMusic(account, query, cursor)
             if (MobsterSession.accountId.value == account && collection == "open" && openSubmitted == query) {
                 openRows = (openRows + page.tracks).distinctBy { it.id }
-                openNext = page.nextPage?.takeIf { it > number }
+                openNext = page.cursor.takeUnless { it == cursor }
             }
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { openError = true }

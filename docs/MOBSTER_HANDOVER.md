@@ -30,3 +30,6 @@ Updated 2026-12-11. Read this first when continuing Mobster in a new chat. Verif
 4. After each source change, verify the branch update and update this handover or its linked docs when context changes. Don't endlessly expand scope instead of stabilizing the app.
 
 Key docs: MOBSTER_ENDLESS_FEED.md, MOBSTER_MUSIC_API.md, MOBSTER_SCREENSHOT_REDESIGN.md, MOBSTER_COMPLETION_TRACKER.md, MOBSTER_NATIVE_AUTH.md, MOBSTER_GLOBAL_DISCOVERY_IMPLEMENTATION.md, MOBSTER_INSTANT_PLAYBACK_ENGINE.md. Current source and actual logs are authoritative.
+
+## Latest continuation checkpoint
+Native ranked feed cursors now bind to account and server feed session; older ranked cursors require refresh. Openverse uses signed expiring opaque cursor pagination on Android and the shared API. Reusable provider continuation codec and separate Neon OpenAPI contract added. Remaining: real server-side provider adapters for Home/Live/Shorts, native live rooms, ranked snapshot/dedup and player/scroll integration. See MOBSTER_ENDLESS_FEED.md for current boundaries.
