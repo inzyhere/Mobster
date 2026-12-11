@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -453,7 +454,7 @@ private fun DiscoverySearchScreen(
     var page by remember { mutableStateOf(0) }
     var consecutiveEmptyPages by remember { mutableStateOf(0) }
     var searchGeneration by remember { mutableStateOf(0) }
-    var status by remember { mutableStateOf("Search videos, music and creators across supported platforms") }
+    var status by remember { mutableStateOf("") }
     var hasSearched by remember { mutableStateOf(false) }
     var selectedProvider by remember { mutableStateOf("All providers") }
     var showProviderFilters by remember { mutableStateOf(false) }
@@ -989,7 +990,7 @@ private fun DiscoverySearchScreen(
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                 trailingIcon = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (hasSearched) IconButton(
+                        if (hasSearched && selectedTab != "Web") IconButton(
                             onClick = { showProviderFilters = true },
                             enabled = true
                         ) {
@@ -1103,9 +1104,25 @@ private fun DiscoverySearchScreen(
         }
 
         if (hasSearched) {
-            Text(status, Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xxs),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val visibleMedia = results.filter { item ->
+                (selectedProvider == "All providers" || item.platform.equals(selectedProvider, ignoreCase = true)) &&
+                    when (selectedTab) {
+                        "Videos" -> !item.isLive && !isShortSearchResult(item)
+                        "Live" -> item.isLive
+                        "Shorts" -> !item.isLive
+                        "Playlists" -> false
+                        else -> true
+                    }
+            }
+            val visiblePlaylists = if (selectedTab in setOf("All", "Playlists")) playlists.filter {
+                selectedProvider == "All providers" || it.platform.equals(selectedProvider, ignoreCase = true)
+            } else emptyList()
+            if (loading && visibleMedia.isEmpty() && visiblePlaylists.isEmpty() &&
+                (selectedTab != "Web" || directoryResults.isEmpty())) {
+                Text("Searching…", Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xxs),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (selectedTab == "Web" && directoryResults.any { it.sourceLabel == "Mwmbl Index" }) {
                 Text(
                     "Mwmbl-sourced listings: CC BY-NC-SA 4.0 (non-commercial use).",
@@ -1200,9 +1217,7 @@ private fun DiscoverySearchScreen(
                     }
                 }
             } else if (selectedTab == "Shorts") {
-                val visibleShorts = results.filter {
-                    selectedProvider == "All providers" || it.platform.equals(selectedProvider, ignoreCase = true)
-                }
+                val visibleShorts = visibleMedia
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
                     modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -1212,17 +1227,25 @@ private fun DiscoverySearchScreen(
                         horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm
                     )
                 ) {
-                    if (results.isEmpty() && loading) {
+                    if (visibleShorts.isEmpty() && loading) {
                         gridItems(List(6) { it }) { Box(Modifier.fillMaxWidth().height(270.dp).background(
                             MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(MobsterCorners.card))) }
                     }
                     gridItems(visibleShorts, key = { it.url }) { item ->
                         ShortsSearchGridCard(item, onPlay = { openMedia(item) }, onDownload = { downloadMedia(item) })
                     }
-                    item {
-                        if (loading && results.isNotEmpty()) CircularProgressIndicator(Modifier.padding(16.dp).size(22.dp))
-                        else if (hasMore) TextButton(onClick = { runSearch(query, selectedTab, append = true) }) {
-                            Text("Load more")
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                            if (loading && visibleShorts.isNotEmpty()) CircularProgressIndicator(Modifier.padding(16.dp).size(22.dp))
+                            else if (!loading && visibleShorts.isEmpty()) {
+                                Text("No Shorts found", style = MaterialTheme.typography.titleSmall)
+                                TextButton(onClick = {
+                                    if (selectedProvider != "All providers") selectedProvider = "All providers"
+                                    else runSearch(query, selectedTab, append = hasMore)
+                                }) { Text(if (selectedProvider != "All providers") "Reset filter" else if (hasMore) "Load more" else "Retry") }
+                            } else if (!loading && hasMore) TextButton(onClick = { runSearch(query, selectedTab, append = true) }) {
+                                Text("Load more")
+                            }
                         }
                     }
                 }
@@ -1238,29 +1261,27 @@ private fun DiscoverySearchScreen(
                                 MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(MobsterCorners.card)))
                         }
                     }
-                    if (((selectedTab == "Playlists" && playlists.none { selectedProvider == "All providers" || it.platform.equals(selectedProvider, ignoreCase = true) }) || (selectedTab != "Playlists" && results.isEmpty() && playlists.none { selectedProvider == "All providers" || it.platform.equals(selectedProvider, ignoreCase = true) })) && !loading) {
+                    if (visibleMedia.isEmpty() && visiblePlaylists.isEmpty() && !loading) {
                         item {
                             Surface(
-                                onClick = { runSearch(query, selectedTab, append = hasMore) },
+                                onClick = {
+                                    if (selectedProvider != "All providers") selectedProvider = "All providers"
+                                    else runSearch(query, selectedTab, append = hasMore)
+                                },
                                 modifier = Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum),
                                 shape = RoundedCornerShape(MobsterCorners.card),
                                 color = MaterialTheme.colorScheme.surfaceVariant
                             ) {
                                 Column(Modifier.padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
-                                    Text(if (hasMore) "Still searching" else "No results found", style = MaterialTheme.typography.titleMedium)
-                                    Text(if (hasMore) "This batch had no new matches. Load the next batch or wait for the next source response."
-                                        else "Try another search or retry this one.", style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text(if (hasMore) "Load more results" else "Retry search",
+                                    Text("No results found", style = MaterialTheme.typography.titleMedium)
+                                    Text(if (selectedProvider != "All providers") "Reset filter" else if (hasMore) "Load more results" else "Retry search",
                                         style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                                 }
                             }
                         }
                     }
                     items(
-                        if (selectedTab == "Playlists" || selectedTab == "All") playlists.filter {
-                            selectedProvider == "All providers" || it.platform.equals(selectedProvider, ignoreCase = true)
-                        } else emptyList(),
+                        visiblePlaylists,
                         key = { "playlist:${it.url}" }
                     ) { playlist ->
                         Card(
@@ -1291,15 +1312,7 @@ private fun DiscoverySearchScreen(
                         }
                     }
                     items(
-                        results.filter { item ->
-                            (selectedProvider == "All providers" || item.platform.equals(selectedProvider, ignoreCase = true)) &&
-                            when (selectedTab) {
-                                "Videos" -> !item.isLive && !isShortSearchResult(item)
-                                "Live" -> item.isLive
-                                "Playlists" -> false
-                                else -> true
-                            }
-                        },
+                        visibleMedia,
                         key = { it.url }
                     ) { item ->
                         if (selectedTab == "Music") MusicSearchTrackRow(item, onPlay = { openMedia(item) }, onDownload = { downloadMedia(item) })
@@ -1495,10 +1508,7 @@ private fun SearchResultCard(
                 } else {
                     Icon(Icons.Outlined.PlayArrow, null, Modifier.align(Alignment.Center).size(52.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Surface(Modifier.align(Alignment.Center), shape = CircleShape, color = Color.Black.copy(alpha = 0.58f)) {
-                    Icon(Icons.Outlined.PlayArrow, "Play", Modifier.padding(10.dp).size(30.dp), tint = Color.White)
-                }
-                if (item.duration > 0) Surface(Modifier.align(Alignment.BottomEnd).padding(8.dp), color = Color.Black.copy(alpha = 0.78f), shape = RoundedCornerShape(5.dp)) {
+                 if (item.duration > 0) Surface(Modifier.align(Alignment.BottomEnd).padding(8.dp), color = Color.Black.copy(alpha = 0.78f), shape = RoundedCornerShape(5.dp)) {
                     Text(formatSearchDuration(item.duration), Modifier.padding(horizontal = 6.dp, vertical = 3.dp), color = Color.White, style = MaterialTheme.typography.labelSmall)
                 }
                 if (item.isLive) Surface(Modifier.align(Alignment.TopStart).padding(8.dp), color = MobsterPalette.BrandRed, shape = RoundedCornerShape(5.dp)) {
@@ -1509,7 +1519,7 @@ private fun SearchResultCard(
                 if (item.creatorAvatar.isNotBlank()) AsyncImage(model = item.creatorAvatar, contentDescription = "Creator", modifier = Modifier.size(40.dp).clip(CircleShape), contentScale = ContentScale.Crop)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(item.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(buildList { add(item.uploader.ifBlank { item.platform }); if (item.viewCount > 0) add("${formatSearchCount(item.viewCount)} views"); add(item.platform) }.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(buildList { add(item.uploader.ifBlank { item.platform }); if (item.viewCount > 0) add("${formatSearchCount(item.viewCount)} views"); if (item.uploader.isNotBlank() && !item.uploader.equals(item.platform, true)) add(item.platform) }.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 IconButton(onClick = onDownload) { Icon(Icons.Outlined.Download, contentDescription = "Download") }
             }

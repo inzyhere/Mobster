@@ -183,7 +183,7 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
             }
             if (owner == null) {
                 if (legacyUid != null && !passwordLogin) {
-                    Text("Transfer your existing account to a Mobster passkey. Your previous identity is used only to verify ownership.")
+                    Text("Verify your existing account to set up a Mobster passkey.")
                     val hasGoogle = legacy?.providerData?.any { it.providerId == "google.com" } == true
                     val hasPassword = legacy?.providerData?.any { it.providerId == "password" } == true
                     if (!legacyNeedsProof) {
@@ -362,7 +362,7 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
                 TextButton(enabled = !busy, onClick = { runAction(requireBackend = false) { MobsterSession.signOut() } }) { Text("Sign out") }
             }
             if (signedOut && !accountConfigured) {
-                Text("Account service is not connected in this build. You can continue as a guest.",
+                Text("Account service unavailable in this build.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 TextButton(onClick = { activity.finish() }) { Text("Continue as guest") }
             }

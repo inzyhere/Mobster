@@ -75,7 +75,10 @@ internal fun MobsterPlaybackMiniPlayer(
     }
 
     LaunchedEffect(binder) {
-        val localBinder = binder ?: return@LaunchedEffect
+        val localBinder = binder ?: run {
+            visible = false
+            return@LaunchedEffect
+        }
         while (true) {
             val player = localBinder.player
             val item = player.currentMediaItem
@@ -125,10 +128,7 @@ internal fun MobsterPlaybackMiniPlayer(
                     }
                 }
                 Column(Modifier.weight(1f)) {
-                    Text(if (audioOnly) "NOW PLAYING" else "CONTINUE PLAYING",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(title.ifBlank { "Mobster playback" }, maxLines = 1,
+                     Text(title.ifBlank { "Mobster playback" }, maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                 }
