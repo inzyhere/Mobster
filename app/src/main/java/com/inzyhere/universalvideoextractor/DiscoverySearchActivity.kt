@@ -465,6 +465,47 @@ private fun DiscoverySearchScreen(
     var showProviderFilters by remember { mutableStateOf(false) }
     var searchChromeVisible by remember { mutableStateOf(true) }
     var activePreviewUrl by remember { mutableStateOf<String?>(null) }
+    val nativeMusicOwner by MobsterSession.accountId.collectAsState()
+    val nativeMusicEnabled = hasSearched && selectedTab == "Music" &&
+        query.trim().length in 2..100 && BuildConfig.MOBSTER_ACCOUNT_API_URL.isNotBlank()
+    var nativeMusicTracks by remember(nativeMusicOwner, searchGeneration, selectedTab, query) {
+        mutableStateOf(emptyList<PlayerQueueItem>())
+    }
+    var nativeMusicCursor by remember(nativeMusicOwner, searchGeneration, selectedTab, query) {
+        mutableStateOf<String?>(null)
+    }
+    var nativeMusicBusy by remember(nativeMusicOwner, searchGeneration, selectedTab, query) {
+        mutableStateOf(nativeMusicEnabled)
+    }
+    var nativeMusicFailed by remember(nativeMusicOwner, searchGeneration, selectedTab, query) {
+        mutableStateOf(false)
+    }
+    var nativeMusicRequest by remember(nativeMusicOwner, searchGeneration, selectedTab, query) {
+        mutableStateOf(0)
+    }
+    LaunchedEffect(nativeMusicOwner, searchGeneration, selectedTab, query, nativeMusicEnabled, nativeMusicRequest) {
+        if (!nativeMusicEnabled) return@LaunchedEffect
+        val owner = nativeMusicOwner
+        val generation = searchGeneration
+        val term = query.trim()
+        val cursor = nativeMusicCursor
+        nativeMusicBusy = true
+        nativeMusicFailed = false
+        try {
+            val response = MobsterMusicFeedApi.page(owner, cursor, "search:" + term)
+            if (MobsterSession.accountId.value == owner && searchGeneration == generation &&
+                selectedTab == "Music" && hasSearched && query.trim() == term) {
+                nativeMusicTracks = (nativeMusicTracks + response.tracks).distinctBy { it.url }.take(300)
+                nativeMusicCursor = response.cursor?.takeUnless { it == cursor || nativeMusicTracks.size >= 300 }
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            nativeMusicFailed = true
+        } finally {
+            nativeMusicBusy = false
+        }
+    }
     val searchChromeScrollConnection = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -1168,6 +1209,8 @@ private fun DiscoverySearchScreen(
                         else -> true
                     }
             }
+            val visibleNativeMusic = if (nativeMusicEnabled &&
+                selectedProvider in setOf("All providers", "Mobster")) nativeMusicTracks else emptyList()
             val visiblePlaylists = if (selectedTab in setOf("All", "Playlists")) playlists.filter {
                 selectedProvider == "All providers" || it.platform.equals(selectedProvider, ignoreCase = true)
             } else emptyList()
@@ -1318,13 +1361,50 @@ private fun DiscoverySearchScreen(
                     verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = if (selectedTab == "Music" || selectedTab == "Playlists") 8.dp else 0.dp, vertical = 8.dp)
                 ) {
-                    if (results.isEmpty() && loading) {
+                    if (selectedTab == "Music" && nativeMusicEnabled &&
+                        selectedProvider in setOf("All providers", "Mobster")) {
+                        items(visibleNativeMusic, key = { "native-music:" + it.url }) { track ->
+                            val item = DiscoverySearchResult(
+                                id = track.url, title = track.title, url = track.url,
+                                thumbnail = track.thumbnail, uploader = track.artist,
+                                duration = 0, platform = "Mobster", artist = track.artist
+                            )
+                            MusicSearchTrackRow(item, onPlay = {
+                                if (MobsterSession.accountId.value == nativeMusicOwner) {
+                                    val index = nativeMusicTracks.indexOfFirst { it.url == track.url }
+                                    if (index >= 0) context.startActivity(
+                                        Intent(context, MobsterAudioPlayerActivity::class.java)
+                                            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, track.url)
+                                            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, track.title)
+                                            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, "Mobster")
+                                            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, track.thumbnail)
+                                            .putExtra(MobsterAudioPlayerActivity.EXTRA_ARTIST, track.artist)
+                                            .putExtra(MobsterAudioPlayerActivity.EXTRA_FEED_QUEUE,
+                                                MobsterMusicFeedApi.encodeQueue(nativeMusicTracks.drop(index + 1)))
+                                    )
+                                }
+                            }, onDownload = null)
+                        }
+                        if (nativeMusicBusy || nativeMusicFailed || nativeMusicCursor != null) item {
+                            if (nativeMusicBusy) {
+                                Row(Modifier.fillMaxWidth().padding(12.dp),
+                                    horizontalArrangement = Arrangement.Center) {
+                                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                                }
+                            } else TextButton(onClick = {
+                                nativeMusicBusy = true
+                                nativeMusicRequest++
+                            }) { Text(if (nativeMusicFailed) "Retry Mobster tracks" else "More Mobster tracks") }
+                        }
+                    }
+                    if (results.isEmpty() && loading && visibleNativeMusic.isEmpty()) {
                         items(5) {
                             Box(Modifier.fillMaxWidth().height(112.dp).background(
                                 MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(MobsterCorners.card)))
                         }
                     }
-                    if (visibleMedia.isEmpty() && visiblePlaylists.isEmpty() && !loading) {
+                    if (visibleMedia.isEmpty() && visiblePlaylists.isEmpty() && visibleNativeMusic.isEmpty() &&
+                        !loading && !(nativeMusicEnabled && (nativeMusicBusy || nativeMusicFailed))) {
                         item {
                             Surface(
                                 onClick = {
@@ -1658,7 +1738,7 @@ private fun formatSearchDuration(seconds: Int): String {
 }
 
 @Composable
-private fun MusicSearchTrackRow(item: DiscoverySearchResult, onPlay: () -> Unit, onDownload: () -> Unit) {
+private fun MusicSearchTrackRow(item: DiscoverySearchResult, onPlay: () -> Unit, onDownload: (() -> Unit)?) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onPlay).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Surface(Modifier.size(64.dp), shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
@@ -1673,8 +1753,11 @@ private fun MusicSearchTrackRow(item: DiscoverySearchResult, onPlay: () -> Unit,
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (MobsterPlaybackRouter.route(item.url) is MobsterPlaybackRouter.Route.OfficialPlayer) {
+        if (MobsterMusicFeedApi.contentId(item.url) != null) {
+            Text("Mobster", style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else if (MobsterPlaybackRouter.route(item.url) is MobsterPlaybackRouter.Route.OfficialPlayer) {
             TextButton(onClick = onPlay) { Text("Watch") }
-        } else IconButton(onClick = onDownload) { Icon(Icons.Outlined.Download, contentDescription = "Download track") }
+        } else if (onDownload != null) IconButton(onClick = onDownload) { Icon(Icons.Outlined.Download, contentDescription = "Download track") }
     }
 }
