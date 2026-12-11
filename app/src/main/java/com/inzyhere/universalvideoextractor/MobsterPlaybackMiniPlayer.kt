@@ -109,7 +109,10 @@ internal fun MobsterPlaybackMiniPlayer(
             artwork = item?.mediaMetadata?.artworkUri?.toString().orEmpty()
             audioOnly = local.isAudioOnlyPlayback
             isPlaying = player.playWhenReady && player.playbackState != Player.STATE_ENDED
-            visible = item != null && mediaUrl.isNotBlank() && player.playbackState != Player.STATE_IDLE
+            val audioSession = local.audioState.value
+            val audioReady = !audioOnly || audioSession == null ||
+                (!audioSession.loading && audioSession.error.isBlank() && audioSession.playbackKey == mediaUrl)
+            visible = audioReady && item != null && mediaUrl.isNotBlank() && player.playbackState != Player.STATE_IDLE
             val videoSize = player.videoSize
             if (videoSize.width > 0 && videoSize.height > 0) {
                 aspect = (videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height)

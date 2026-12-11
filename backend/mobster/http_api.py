@@ -878,12 +878,16 @@ class FeedHttpApi:
                 for item in result.get("items", []):
                     item["mediaUrl"] = None
                     item["thumbnailUrl"] = None
-                    if surface == "music" or self.media_delivery is None or item.get("mediaType") == "text":
+                    if self.media_delivery is None or item.get("mediaType") == "text":
                         continue
                     asset_id = item.get("attachmentContentId") or item.get("contentId")
                     if not asset_id:
                         continue
-                    for purpose, output_key in (("media", "mediaUrl"), ("thumbnail", "thumbnailUrl")):
+                    purposes = (("thumbnail", "thumbnailUrl"),) if surface == "music" else (
+                        ("media", "mediaUrl"), ("thumbnail", "thumbnailUrl"))
+                    if surface == "music" and not item.get("hasThumbnail"):
+                        continue
+                    for purpose, output_key in purposes:
                         try:
                             resolver = getattr(self.media_delivery, "resolve_published_asset", None)
                             if not callable(resolver):

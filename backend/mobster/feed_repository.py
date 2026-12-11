@@ -146,6 +146,7 @@ class PostgresFeedRepository:
                        SELECT %s, %s, %s, c.content_id, %s, %s, %s, %s, %s, %s
                        FROM content_item c
                        WHERE c.content_id = %s
+                         AND (%s <> 'music' OR (c.media_type = 'audio' AND c.source_type = 'catalogue_asset'))
                          AND (
                            (%s IN ('image_open','image_view_duration','image_zoom','image_close')
                             AND c.media_type = 'image')
@@ -164,7 +165,7 @@ class PostgresFeedRepository:
                          )
                        ON CONFLICT (feed_session_id, event_id) DO NOTHING""",
                     (session_id, event_id, account_id, event_type, occurred_at,
-                     watched_ms, active_ms, position, surface, content_id,
+                     watched_ms, active_ms, position, surface, content_id, surface,
                      event_type, event_type, event_type, event_type, session_id),
                 )
                 inserted = cur.rowcount > 0

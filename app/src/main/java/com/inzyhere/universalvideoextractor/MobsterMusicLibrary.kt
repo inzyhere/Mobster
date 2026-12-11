@@ -127,13 +127,16 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
         val key = track.url
         if (key in pendingFeedback) return
         pendingFeedback = pendingFeedback + key
+        val account = owner
+        val selected = collection
         scope.launch {
             try {
-                MobsterMusicFeedApi.event(key, kind, owner = owner)
-                val updated = MobsterMusicFeedApi.feedback(owner, listOf(key))
+                MobsterMusicFeedApi.event(key, kind, owner = account)
+                val updated = MobsterMusicFeedApi.feedback(account, listOf(key))
+                if (MobsterSession.accountId.value != account || collection != selected) return@launch
                 feedback = feedback + updated
-                if (collection == "saved" && updated[key]?.saved == false ||
-                    collection == "liked" && updated[key]?.liked == false) {
+                if ((selected == "saved" && updated[key]?.saved == false) ||
+                    (selected == "liked" && updated[key]?.liked == false)) {
                     recommendations = recommendations.filterNot { it.url == key }
                 }
             } catch (e: CancellationException) { throw e }
@@ -395,7 +398,9 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
             Row(Modifier.fillMaxWidth().clickable { playRecommended(index) }.padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Surface(Modifier.size(54.dp), shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-                    Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.MusicNote, null) }
+                    if (track.thumbnail.isNotBlank()) coil.compose.AsyncImage(track.thumbnail, null,
+                        Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                    else Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.MusicNote, null) }
                 }
                 Column(Modifier.weight(1f)) {
                     Text(track.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
@@ -435,9 +440,12 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
         if (nextCursor != null) item {
             TextButton(enabled = !feedBusy, onClick = { scope.launch {
                 val cursor = nextCursor ?: return@launch
+                val account = owner
+                val selected = collection
                 feedBusy = true
                 try {
-                    val page = MobsterMusicFeedApi.page(owner, cursor, collection)
+                    val page = MobsterMusicFeedApi.page(account, cursor, selected)
+                    if (MobsterSession.accountId.value != account || collection != selected) return@launch
                     recommendations = (recommendations + page.tracks).distinctBy { it.url }; nextCursor = page.cursor
                     feedback = feedback + page.feedback
                 } catch (e: CancellationException) { throw e } catch (_: Exception) { feedError = true }

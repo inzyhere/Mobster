@@ -172,8 +172,17 @@ class MobsterPlaybackService : MediaSessionService() {
         val generation = audioGeneration
         audioLoadJob?.cancel()
         player.pause()
+        persistPlaybackPosition()
         restoreJob?.cancel()
         restoreJob = null
+        // Detach old media before resolving the new selection. Otherwise a failed
+        // resolution leaves the previous song exposed through the mini player.
+        if (activePlaybackKey != session.playbackKey) {
+            activePlaybackKey = null
+            player.stop()
+            player.clearMediaItems()
+            clearSavedPlayback()
+        }
         audioUiSession.value = session.copy(loading = true, error = "")
         audioLoadJob = restoreScope.launch {
             try {
@@ -253,14 +262,18 @@ class MobsterPlaybackService : MediaSessionService() {
             get() = activeAudioOnly
         internal val audioState: StateFlow<AudioUiSession?> get() = audioUiSession
         internal fun startAudio(track: PlayerQueueItem, queue: List<PlayerQueueItem>, local: android.net.Uri?, attach: Boolean) {
+            val key = if (local != null) "local-media:" + local.toString().hashCode() else track.url
             if (attach && audioUiSession.value != null) {
                 val active = audioUiSession.value ?: return
                 if (MobsterMusicFeedApi.contentId(active.track.url) != null && active.feedOwner != MobsterSession.accountId.value) {
                     stopPlayback()
+                    audioUiSession.value = active.copy(loading = false, error = "Account changed. Reopen Music.", queue = emptyList(), history = emptyList())
+                } else if (active.playbackKey != key) {
+                    // An old mini-player click must not replace the live queue.
+                    return
                 }
                 return
             }
-            val key = if (local != null) "local-media:" + local.toString().hashCode() else track.url
             val session = AudioUiSession(key, track,
                 queue.filter { it.url != track.url && (local == null || localAudioUri(it) != null) }.distinctBy { it.url }.take(100),
                 localUri = local, feedOwner = MobsterSession.accountId.value)
