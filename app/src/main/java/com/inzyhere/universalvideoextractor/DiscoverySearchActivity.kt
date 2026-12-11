@@ -312,7 +312,7 @@ private suspend fun searchWebDirectory(query: String, page: Int): MobsterDirecto
 
     var global: MobsterDirectoryPage? = null
     var globalFailure: Exception? = null
-    if (page == 0) {
+    if (page == 0 && BuildConfig.DEBUG && BuildConfig.MOBSTER_ALLOW_EXPERIMENTAL_MWMBL) {
         try {
             global = searchMwmbl(query, page)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -323,7 +323,7 @@ private suspend fun searchWebDirectory(query: String, page: Int): MobsterDirecto
     }
 
     if (local == null && global == null) {
-        throw globalFailure ?: localFailure ?: IllegalStateException("Web search is unavailable.")
+        throw localFailure ?: globalFailure ?: IllegalStateException("Mobster Search is temporarily unavailable.")
     }
     val merged = (local?.results.orEmpty() + global?.results.orEmpty()).distinctBy { it.url }
     val source = when {

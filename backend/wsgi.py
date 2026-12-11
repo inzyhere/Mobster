@@ -16,6 +16,7 @@ from mobster.optional_storage import optional_upload_storage
 from mobster.media_delivery import NeonMediaDeliveryAdapter
 from mobster.security_headers import wrap_start_response
 from mobster.rate_limit import DatabaseRateLimitMiddleware
+from mobster.search_gateway import SearchGateway
 
 
 def _required_env(name: str) -> str:
@@ -201,4 +202,5 @@ class PrefixAndHealthMiddleware:
         return self.application(environ, start_response)
 
 
-app = PrefixAndHealthMiddleware(DatabaseRateLimitMiddleware(api, connect_database, CURSOR_SECRET))
+search_api = SearchGateway(api, enabled=os.environ.get("MOBSTER_SEARCH_GATEWAY_ENABLED", "false").strip().lower() == "true")
+app = PrefixAndHealthMiddleware(DatabaseRateLimitMiddleware(search_api, connect_database, CURSOR_SECRET))

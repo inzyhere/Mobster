@@ -25,6 +25,8 @@ class DatabaseRateLimitMiddleware:
 
     @staticmethod
     def _policy(path, method):
+        if path == "/search" and method == "GET":
+            return ("search", 30, 60)
         if method == "PATCH" and path.startswith("/moderation/"):
             return ("moderation-review", 30, 60)
         if method != "POST":
@@ -126,6 +128,11 @@ class DatabaseRateLimitMiddleware:
             key = self._bucket_key(scope, identity)
             try:
                 allowed, retry_after = self._consume(key, limit, window_seconds)
+                if allowed and path == "/search":
+                    # Shared across processes; per-client addresses are not a
+                    # sufficient protection against distributed traffic.
+                    allowed, retry_after = self._consume(
+                        self._bucket_key("search-global", "all"), 120, 60)
                 if not allowed:
                     body = (
                         '{"type":"about:blank","title":"Too Many Requests",'
@@ -145,8 +152,9 @@ class DatabaseRateLimitMiddleware:
                         "API rate limiting unavailable; apply migration 013 and verify database connectivity"
                     )
                     self._warned_unavailable = True
-                if path.startswith("/auth/"):
-                    body = b'{"code":"identity_unavailable","status":503}'
+                if path.startswith("/auth/") or path == "/search":
+                    body = (b'{"code":"search_unavailable","status":503}' if path == "/search"
+                            else b'{"code":"identity_unavailable","status":503}')
                     start_response("503 Service Unavailable", [("Content-Type", "application/problem+json"),
                                    ("Cache-Control", "no-store"), ("Content-Length", str(len(body)))])
                     return [body]
