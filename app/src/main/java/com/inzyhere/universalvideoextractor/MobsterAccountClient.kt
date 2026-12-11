@@ -47,6 +47,11 @@ internal class MobsterAccountClient(private val activity: Activity) {
         return MobsterSession.call("POST", "/auth/passkeys/authentication/verify", body)
     }
 
+    suspend fun passwordSignUp(username: String, password: String): JSONObject =
+        MobsterSession.call("POST", "/auth/accounts", JSONObject()
+            .put("credentialMethod", "password").put("username", username.trim().lowercase(java.util.Locale.ROOT))
+            .put("password", password))
+
     suspend fun passwordSignIn(username: String, password: String): JSONObject =
         MobsterSession.call("POST", "/auth/username-sessions", JSONObject().put("username", username).put("password", password))
 

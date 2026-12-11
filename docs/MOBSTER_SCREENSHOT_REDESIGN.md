@@ -47,3 +47,6 @@ Native service mini player: real PlayerView, compact/expanded preview size anima
 
 ## Tenth checkpoint
 - Home and Live can open a persistent, visible official YouTube embed outside feed-card composition. The same WebView stays mounted through compact/expanded size changes; its native controls remain unobstructed and the host enforces a 200 x 200 dp minimum viewport. Resize controls sit outside the embed. It pauses when the Activity is covered and closes on unrelated tabs; cross-Activity continuous playback and smaller YouTube floating previews are not claimed. See https://developers.google.com/youtube/terms/required-minimum-functionality. Compilation/device verification pending.
+
+## Eleventh checkpoint
+- Added password account creation using the existing native account endpoint, password confirmation and client-side validation. Existing Firebase users are not offered a second-account signup within the migration flow. Production schema remains at version 19 with four historical missing checksums; live authentication remains blocked until the authorized production migration can be completed through an approved administration path. Build-time account origin remains explicit; no backend or credential changes were made.
