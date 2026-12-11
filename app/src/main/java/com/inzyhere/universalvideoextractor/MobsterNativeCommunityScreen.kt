@@ -18,6 +18,12 @@ import java.util.UUID
 
 @Composable
 internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit) {
+    var profileTarget by remember(owner) { mutableStateOf<String?>(null) }
+    profileTarget?.let { target ->
+        BackHandler { profileTarget = null }
+        key(target) { MobsterNativePublicProfile(owner, target, onBack = { profileTarget = null }) }
+        return
+    }
     var commentPost by remember(owner) { mutableStateOf<String?>(null) }
     commentPost?.let { post ->
         BackHandler { commentPost = null }
@@ -177,7 +183,10 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit) {
             items(posts, key = { it.getString("postId") }) { post ->
                 MobsterGlassSurface(modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(post.optString("displayName"), style = MaterialTheme.typography.titleSmall)
+                        TextButton(enabled = !loading && !posting && followingBusy == null && likeBusy == null,
+                            onClick = { profileTarget = post.getString("authorId") }) {
+                            Text(post.optString("displayName"), style = MaterialTheme.typography.titleSmall)
+                        }
                         post.optString("username").takeIf { it.isNotBlank() }?.let {
                             Text("@" + it, style = MaterialTheme.typography.bodySmall)
                         }
