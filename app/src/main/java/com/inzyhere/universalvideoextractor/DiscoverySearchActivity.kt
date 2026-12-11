@@ -910,24 +910,35 @@ private fun DiscoverySearchScreen(
         }
     }
 
-    LaunchedEffect(query, hasSearched, history) {
+    // Use already displayed public results and recent queries immediately,
+    // even when the independent Web search service is not connected.
+    // Do not persist a second copy of history or fetch full media per keystroke.
+    LaunchedEffect(query, hasSearched, history, selectedTab) {
         val prefix = query.trim()
         suggestions = emptyList()
         if (hasSearched || prefix.isEmpty()) return@LaunchedEffect
-        val local = history.filter { it.startsWith(prefix, ignoreCase = true) &&
-            !it.equals(prefix, ignoreCase = true) }.distinctBy { it.lowercase() }.take(7)
+        fun matching(values: List<String>): List<String> = values.asSequence()
+            .map { it.trim().replace(Regex("\\s+"), " ") }
+            .filter { it.length in 2..120 && !it.equals(prefix, ignoreCase = true) &&
+                it.startsWith(prefix, ignoreCase = true) }
+            .distinctBy { it.lowercase(java.util.Locale.ROOT) }.take(7).toList()
+        val local = matching(history)
         suggestions = local
-        if (prefix.length < 3 || prefix.length > 100 ||
-            BuildConfig.MOBSTER_SEARCH_API_BASE_URL.isBlank()) return@LaunchedEffect
+        if (prefix.length < 2 || prefix.length > 100) return@LaunchedEffect
+        val cached = matching(when (selectedTab) {
+            "Web" -> directoryResults.map { it.title }
+            "Playlists" -> playlists.map { it.title }
+            else -> results.map { it.title }
+        })
+        suggestions = (local + cached).distinctBy { it.lowercase(java.util.Locale.ROOT) }.take(7)
+        if (prefix.length < 3 || !webSearchConfigured()) return@LaunchedEffect
         delay(450)
         val titles = try {
-            searchMobsterDirectory(prefix, 0).results.map { it.title.trim() }
-                .filter { it.length in 3..120 && it.startsWith(prefix, ignoreCase = true) &&
-                    !it.equals(prefix, ignoreCase = true) }
+            matching(searchWebDirectory(prefix, 0).results.map { it.title })
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (_: Exception) { emptyList() }
         if (!hasSearched && query.trim() == prefix)
-            suggestions = (local + titles).distinctBy { it.lowercase() }.take(7)
+            suggestions = (local + cached + titles).distinctBy { it.lowercase(java.util.Locale.ROOT) }.take(7)
     }
 
     LaunchedEffect(defaultQuery) {
