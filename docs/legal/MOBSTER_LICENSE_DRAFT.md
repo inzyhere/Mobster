@@ -2,7 +2,7 @@
 
 NOT IN FORCE. For owner and legal review only. This draft grants no new permissions until adopted by the verified rights holder in a root LICENSE file.
 
-Copyright © [year(s)] [verified legal rights holder] ("Licensor").
+Copyright © 2026 SHAIKH IJMAM SHAIKH MUKHTAR ("Licensor").
 
 1. Scope. These terms concern only original Mobster software and documentation that the Licensor owns or has authority to license ("Covered Work"). Material available under other licenses remains governed by its applicable terms. Nothing here limits mandatory rights under applicable law or separate third-party licenses.
 
@@ -20,4 +20,4 @@ Copyright © [year(s)] [verified legal rights holder] ("Licensor").
 
 8. Rights reserved. All rights not expressly granted remain reserved. Separate commercial or production-use permissions may be negotiated with the Licensor.
 
-Adoption checklist: identify and verify the legal licensor; confirm ownership and upstream license compatibility; obtain legal review in the applicable jurisdiction; remove this draft notice only on explicit adoption. Do not apply retroactively to rights already granted.
+Adoption checklist: the owner has designated the above individual as proposed licensor; independently confirm the scope of rights held and applicable copyright years; confirm ownership and upstream license compatibility; obtain legal review in the applicable jurisdiction; remove this draft notice only on explicit adoption. Do not apply retroactively to rights already granted.

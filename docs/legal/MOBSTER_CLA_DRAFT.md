@@ -2,7 +2,7 @@
 
 NOT IN FORCE. Do not collect signatures or merge outside contributions on the basis of this draft. The verified legal recipient must be identified and the agreement approved before adoption.
 
-Parties: the contributor identified in the private assent record ("Contributor") and [verified legal rights holder] ("Recipient").
+Parties: the contributor identified in the private assent record ("Contributor") and SHAIKH IJMAM SHAIKH MUKHTAR ("Recipient").
 
 1. Contribution. A Contribution is an original work, modification or documentation intentionally submitted by Contributor for inclusion in the official Mobster project, identified by the relevant submission or commit. Material explicitly identified as not submitted for inclusion is excluded.
 
@@ -18,4 +18,4 @@ Parties: the contributor identified in the private assent record ("Contributor")
 
 7. Assent. Before acceptance of any Contribution, record the contributor's legal name or authorized entity, authority where relevant, GitHub account, agreement version, date, affirmative assent and covered submission(s). Keep legal identity and contact details private. A PR checklist is not a substitute for assent. Obtain separate authorized entity agreement where needed. Do not assume that existing or earlier contributors have agreed.
 
-Adoption checklist: verify recipient identity, obtain legal review (including patent scope, enforceability and applicable law), select a private assent mechanism, and specify how contributors can obtain a copy of the agreement. No signature collection until approval.
+Adoption checklist: the owner has designated the above individual as proposed recipient; confirm the recipient's legal capacity and rights, obtain legal review (including patent scope, enforceability and applicable law), select a private assent mechanism, and specify how contributors can obtain a copy of the agreement. No signature collection until approval.
