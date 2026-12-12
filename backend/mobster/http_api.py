@@ -290,6 +290,11 @@ class FeedHttpApi:
                 self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
         music_library_match = re.fullmatch(r"/music/library/(recent|saved|liked)", path)
         music_open_route = path == "/music/discover/openverse"
+        from .provider_batch import BATCH_PATH
+        provider_batch_route = path == BATCH_PATH
+        if provider_batch_route and method != "POST":
+            return self._response(start_response, "405 Method Not Allowed",
+                self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
         provider_name = PROVIDER_PATHS.get(path)
         video_provider_route = provider_name is not None
         music_creator_route = path == "/music/creators"
@@ -299,7 +304,7 @@ class FeedHttpApi:
             return self._response(start_response, "405 Method Not Allowed", self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
         if (music_playback_match or music_download_match or music_eligibility_match or music_library_match or music_playlist_tracks_match or music_creator_route or music_open_route or video_provider_route) and method != "GET":
             return self._response(start_response, "405 Method Not Allowed", self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
-        if path not in {"/feed", "/feed/events", "/feed/feedback", "/social/posts", "/topics"} and not is_rights_route and not is_review_route and not is_review_queue_route and not is_content_review_route and not is_content_review_queue_route and not asset_rights_submit_route and not asset_rights_review_route and not asset_rights_queue_route and not asset_moderation_route and not asset_moderation_queue_route and not asset_status_route and not asset_download_route and not asset_publish_route and not is_upload_create_route and not is_upload_finalize_route and not is_auth_route and not is_account_security_route and not is_owner_uploads_route and not is_my_profile_route and not is_account_profile_route and not is_username_claim_route and not is_library_route and not is_engagement_sync_route and not is_community_route and not is_notification_route and not is_follow_route and not is_post_like_route and not is_comment_route and not is_comment_review_route and not is_community_media_route and not is_relationship_read and not is_block_route and not is_account_search and not is_asset_grant and not is_avatar_route and not is_report_route and not is_report_review_route and not is_withdraw_route and not is_review_access_route and not is_safety_queue_route and not is_preview_route and not music_playback_match and not music_download_match and not music_eligibility_match and not music_policy_match and not music_policy_queue and not music_library_match and not music_playlist_route and not music_playlist_tracks_match and not music_creator_route and not music_open_route and not video_provider_route and not live_control_route:
+        if path not in {"/feed", "/feed/events", "/feed/feedback", "/social/posts", "/topics"} and not is_rights_route and not is_review_route and not is_review_queue_route and not is_content_review_route and not is_content_review_queue_route and not asset_rights_submit_route and not asset_rights_review_route and not asset_rights_queue_route and not asset_moderation_route and not asset_moderation_queue_route and not asset_status_route and not asset_download_route and not asset_publish_route and not is_upload_create_route and not is_upload_finalize_route and not is_auth_route and not is_account_security_route and not is_owner_uploads_route and not is_my_profile_route and not is_account_profile_route and not is_username_claim_route and not is_library_route and not is_engagement_sync_route and not is_community_route and not is_notification_route and not is_follow_route and not is_post_like_route and not is_comment_route and not is_comment_review_route and not is_community_media_route and not is_relationship_read and not is_block_route and not is_account_search and not is_asset_grant and not is_avatar_route and not is_report_route and not is_report_review_route and not is_withdraw_route and not is_review_access_route and not is_safety_queue_route and not is_preview_route and not music_playback_match and not music_download_match and not music_eligibility_match and not music_policy_match and not music_policy_queue and not music_library_match and not music_playlist_route and not music_playlist_tracks_match and not music_creator_route and not music_open_route and not video_provider_route and not provider_batch_route and not live_control_route:
             return self._response(start_response, "404 Not Found",
                                   self._problem(request_id, 404, "not_found", "Not Found"))
         if (path in {"/feed", "/feed/feedback", "/topics", "/moderation/rights-declarations", "/moderation/social-posts", "/moderation/asset-rights-declarations", "/moderation/catalogue-assets"} and method != "GET") or ((asset_status_route or asset_download_route) and method != "GET") or (
@@ -426,6 +431,15 @@ class FeedHttpApi:
                 else:
                     result = control.ingest(live_ingest_match.group(1), payload)
                 connection.commit()
+                return self._response(start_response, "200 OK", result)
+            if provider_batch_route:
+                from .provider_batch import aggregate, enabled, QUOTA_KEY
+                if not enabled() or not callable(environ.get(QUOTA_KEY)):
+                    return self._response(start_response, "503 Service Unavailable", self._problem(
+                        request_id, 503, "provider_batch_unavailable", "Provider aggregation unavailable", retryable=True))
+                if environ.get("QUERY_STRING", ""):
+                    raise ValueError("provider batch does not accept query parameters")
+                result = aggregate(self.cursor_secret, account_id, self._read_json(environ), environ[QUOTA_KEY])
                 return self._response(start_response, "200 OK", result)
             if video_provider_route:
                 from .feed_continuation import InvalidContinuation

@@ -171,3 +171,6 @@ Fixed Home/Live actual-growth accounting, canonical YouTube dedup, auxiliary lan
 
 ## Independent provider continuation checkpoint
 Home/external Live/Shorts now consume independent local provider positions, bounded in-flight reuse, rotated admission, and fresh-generation in-memory continuation. No new backend deployment or provider; global ranker remains shared. Legacy search/music provider calls unchanged. Regression source added (not executed); next integrate backend provider aggregation and external search continuation. No build/migration/deploy.
+
+## Backend provider batch checkpoint
+Added opt-in platform-independent provider batch endpoint, bounded parallel metadata aggregation and independent existing signed continuations; shared rate limits per lane and partial failure isolation. Home/Live PeerTube and Music Openverse are the only registered lanes; no fabricated Shorts provider or native playback grant. Client migration and runtime verification pending; flag off by default, no new migration. Next connect external provider panels to batch contract and preserve independent continuation/retry. No build or manual deployment.

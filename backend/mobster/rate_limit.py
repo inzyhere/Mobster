@@ -7,6 +7,7 @@ import time
 from urllib.parse import parse_qs
 
 from .provider_gateway import OPENVERSE_PATHS
+from .provider_batch import BATCH_PATH, QUOTA_KEY
 
 
 class DatabaseRateLimitMiddleware:
@@ -50,6 +51,8 @@ class DatabaseRateLimitMiddleware:
             return ("native-live-owner-control", 20, 60)
         if path == "/search" and method == "GET":
             return ("search", 30, 60)
+        if path == BATCH_PATH and method == "POST":
+            return ("provider-batch", 6, 60)
         if path == "/feed/providers/peertube" and method == "GET":
             return ("video-provider", 6, 60)
         if path in OPENVERSE_PATHS and method == "GET":
@@ -153,6 +156,25 @@ class DatabaseRateLimitMiddleware:
             except Exception:
                 pass
 
+    def _reserve_batch_provider(self, provider, identity):
+        # Use exactly the existing individual-route quota namespaces. Charge
+        # each requested lane, including two different PeerTube surfaces.
+        if provider == "peertube":
+            scope, minute, day = "video-provider", 6, 120
+        elif provider == "openverse":
+            scope, minute, day = "music-open", 3, 60
+        else:
+            raise ValueError("unsupported provider quota")
+        for name, key, limit, window in (
+            (scope, identity, 6, 60),
+            (scope + "-global-minute", "all", minute, 60),
+            (scope + "-global-day", "all", day, 86400),
+        ):
+            allowed, retry_after = self._consume(self._bucket_key(name, key), limit, window)
+            if not allowed:
+                return False, retry_after
+        return True, 0
+
     def __call__(self, environ, start_response):
         path = environ.get("PATH_INFO", "")
         method = environ.get("REQUEST_METHOD", "GET").upper()
@@ -205,14 +227,18 @@ class DatabaseRateLimitMiddleware:
                         ("Retry-After", str(retry_after)),
                     ])
                     return [body]
+                if path == BATCH_PATH:
+                    # Trusted WSGI environment callback, never an HTTP header.
+                    environ[QUOTA_KEY] = lambda provider: self._reserve_batch_provider(provider, identity)
             except Exception:
                 if not self._warned_unavailable:
                     logging.getLogger(__name__).exception(
                         "API rate limiting unavailable; apply migration 013 and verify database connectivity"
                     )
                     self._warned_unavailable = True
-                if path.startswith("/auth/") or path == "/search" or protected_music or live_feed or live_control or path == "/feed/providers/peertube":
+                if path.startswith("/auth/") or path == "/search" or protected_music or live_feed or live_control or path in {"/feed/providers/peertube", BATCH_PATH}:
                     body = (b'{"code":"search_unavailable","status":503}' if path == "/search"
+                            else b'{"code":"provider_batch_unavailable","status":503}' if path == BATCH_PATH
                             else b'{"code":"video_provider_unavailable","status":503}' if path == "/feed/providers/peertube"
                             else b'{"code":"native_live_unavailable","status":503}' if live_feed or live_control
                             else b'{"code":"music_unavailable","status":503}' if protected_music
