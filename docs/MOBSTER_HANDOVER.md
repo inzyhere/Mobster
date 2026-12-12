@@ -183,3 +183,6 @@ Reused shared backend recommendation engine for individual and merged provider b
 
 ## Combined discovery UI checkpoint
 Home public-discovery dialog adds an explicit All sources view of native music plus ranked PeerTube Home/Live and Openverse Music lanes. Preserves native playback queue and external source-only policy; independent cursors/retries/cooldowns and append-only ordering. Existing PeerTube-only mode remains; no additional upstream requests during ordinary Home scrolling. Main Home catalogue playback and joint backend native/external scoring remain separate. Regression sources added; not compiled or run. No migration or deployment. Next: native/external server ranking contract and primary feed integration where rights/availability allow, then global web provider.
+
+## Joint native/external initial ranking checkpoint
+Combined discovery's initial page now optionally includes eligible native Music with external providers in one shared ranking call, validated order references and preserved native feed session. Subsequent independent pages and fallback preserved. No primary Home migration yet. Next focus on release blockers and global search provider, avoid additional unrelated scope. No build/deploy/migration; regression source added only.

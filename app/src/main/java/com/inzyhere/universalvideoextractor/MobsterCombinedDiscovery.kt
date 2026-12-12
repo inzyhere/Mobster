@@ -87,6 +87,7 @@ internal fun MobsterCombinedDiscoveryResults(owner: String?, query: String, modi
     var nativeRestart by remember { mutableStateOf(false) }
     var nativeEmpty by remember { mutableIntStateOf(0) }
     var nativeRevision by remember { mutableIntStateOf(0) }
+    var initialJointComplete by remember { mutableStateOf(false) }
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var resumed by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
@@ -127,15 +128,35 @@ internal fun MobsterCombinedDiscoveryResults(owner: String?, query: String, modi
         finally { nativeBusy = false }
     }
 
-    suspend fun loadExternal(selected: List<ExternalLaneState>) {
+    suspend fun loadExternal(selected: List<ExternalLaneState>, joint: Boolean = false) {
         if (selected.isEmpty()) return
         externalBusy = true
+        if (joint) nativeBusy = true
         try {
-            val page = MobsterProviderFeedApi.combined(owner,selected.map { it.lane })
+            val jointPage = if (joint) MobsterMusicFeedApi.jointFirstPage(owner,query,selected.map { it.lane }) else null
+            val page = jointPage?.providers ?: MobsterProviderFeedApi.combined(owner,selected.map { it.lane })
             if (MobsterSession.accountId.value != owner) return
             val oldKeys = rows.mapTo(HashSet()) { it.key }
             val incoming = page.orderedRows.mapNotNull { (source,row) -> externalRow(source,row) }
-            append(incoming)
+            val native = jointPage?.native
+            if (native != null) {
+                val nativeRows = native.tracks.map { CombinedRow.Native(it) }
+                val pool = (nativeRows + incoming).associateBy { it.key }
+                val order = page.jointOrder
+                val ranked = if (order == null) emptyList() else (0 until order.length()).mapNotNull { i ->
+                    val ref = order.optJSONObject(i) ?: return@mapNotNull null
+                    val key = when(ref.optString("kind")) {
+                        "native" -> "mobster-audio:" + ref.optString("id")
+                        "external" -> "source:" + ref.optString("id")
+                        else -> return@mapNotNull null
+                    }
+                    pool[key]
+                }
+                append((ranked + pool.values).distinctBy { it.key })
+                nativeCursor = native.cursor
+                nativeInitial = true
+                nativeFailure = false
+            } else append(incoming)
             val outcomes = page.lanes.associateBy { it.lane.source }
             val tick = SystemClock.elapsedRealtime()
             external = external.map { state ->
@@ -172,15 +193,19 @@ internal fun MobsterCombinedDiscoveryResults(owner: String?, query: String, modi
             external = external.map { if (it.lane.source in selectedSources)
                 it.copy(status="transport",retryAt=tick + 15_000L) else it }
             now = tick
-        } finally { externalBusy = false }
+        } finally {
+            externalBusy = false
+            if (joint) nativeBusy = false
+        }
     }
 
     LaunchedEffect(resumed) {
-        if (resumed && !nativeInitial && !nativeBusy && !nativeFailure) loadNative(null)
-    }
-    LaunchedEffect(resumed) {
-        if (resumed && rows.size < 400 && external.all { it.lane.continuation == null && it.ready } && !externalBusy)
-            loadExternal(external)
+        if (resumed && !initialJointComplete && !externalBusy) {
+            loadExternal(external,joint=true)
+            initialJointComplete = true
+            // An older or disabled batch backend must not hide native Music.
+            if (!nativeInitial && !nativeBusy && !nativeFailure) loadNative(null)
+        }
     }
     val cooling = external.any { it.failed && it.retryAt > now }
     LaunchedEffect(cooling,resumed) {

@@ -442,7 +442,10 @@ class FeedHttpApi:
                         request_id, 503, "provider_batch_disabled", "Provider aggregation not enabled"))
                 if environ.get("QUERY_STRING", ""):
                     raise ValueError("provider batch does not accept query parameters")
-                result = aggregate(self.cursor_secret, account_id, self._read_json(environ), environ[QUOTA_KEY])
+                from .provider_batch import native_request
+                payload = self._read_json(environ)
+                native_query = native_request(payload)
+                result = aggregate(self.cursor_secret, account_id, payload, environ[QUOTA_KEY])
                 profile, catalogue = {}, {}
                 if account_id and result["items"]:
                     try:
@@ -461,6 +464,38 @@ class FeedHttpApi:
                         # Preserve every provider page and continuation on optional
                         # ranking failure; the existing round robin is the fallback.
                         result["ranking"] = "provider_order"
+                if native_query is not None:
+                    from .recommendation.service import joint_discovery_order
+                    result["nativeMusic"] = {"status":"unavailable"}
+                    try:
+                        permitted, _ = environ[QUOTA_KEY]("native_music")
+                        if not permitted:
+                            result["nativeMusic"] = {"status":"rate_limited"}
+                        else:
+                            if connection is None:
+                                connection = self.connection_factory()
+                            repository = self.repository_factory(connection, self.cursor_secret)
+                            native = repository.get_ranked_feed(
+                                feed_session_token=self._header(environ,"X-Feed-Session") or None,
+                                account_id=account_id,surface="music",limit=30,music_query=native_query)
+                            self._annotate_music_downloads(connection,native,account_id)
+                            # Native playback still requires the standard per-track grant.
+                            for item in native["items"]:
+                                item["mediaUrl"] = None
+                                item["thumbnailUrl"] = None
+                            connection.commit()
+                            result["nativeMusic"] = dict(native,status="ok")
+                            result["jointOrder"] = joint_discovery_order(native["items"],result["items"],
+                                profile,query=native_query,interaction_catalogue=catalogue)
+                    except InvalidFeedSession:
+                        self._rollback(connection)
+                        result["nativeMusic"] = {"status":"invalid_session"}
+                    except Exception:
+                        self._rollback(connection)
+                        # Retain a committed native page even if optional joint ranking fails.
+                        if result["nativeMusic"]["status"] == "ok":
+                            result["jointOrder"] = ([{"kind":"native","id":x["contentId"]} for x in result["nativeMusic"]["items"]]
+                                + [{"kind":"external","id":x["id"],"laneKey":x["laneKey"]} for x in result["items"]])
                 return self._response(start_response, "200 OK", result)
             if video_provider_route:
                 from .feed_continuation import InvalidContinuation

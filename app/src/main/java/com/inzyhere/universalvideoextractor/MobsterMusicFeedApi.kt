@@ -111,8 +111,17 @@ internal object MobsterMusicFeedApi {
         require(token.length in 20..256)
         if (preview) check(token == existing) { "Preview session changed" }
         else current = FeedSession(owner, token)
+        val tracks = parseNativeTracks(result,owner)
+        val states = try { feedback(owner, tracks.map { it.url }) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { emptyMap() }
+        check(MobsterSession.accountId.value == owner) { "Account changed" }
+        Page(tracks, result.optString("nextCursor").takeUnless { it.isBlank() || it == "null" }, states)
+    }
+
+    private fun parseNativeTracks(result: JSONObject, owner: String?): List<PlayerQueueItem> {
         val items = result.optJSONArray("items") ?: JSONArray()
-        val tracks = (0 until minOf(items.length(), 50)).mapNotNull { i ->
+        return (0 until minOf(items.length(), 50)).mapNotNull { i ->
             val row = items.optJSONObject(i) ?: return@mapNotNull null
             if (row.optString("mediaType") != "audio" || row.optString("sourceType") != "catalogue_asset") return@mapNotNull null
             val id = runCatching { UUID.fromString(row.getString("contentId")).toString() }.getOrNull() ?: return@mapNotNull null
@@ -122,14 +131,26 @@ internal object MobsterMusicFeedApi {
                 nativeDownloadAccount = owner?.takeIf { row.opt("downloadAllowed") == true },
                 thumbnail = row.optString("thumbnailUrl").takeIf { it.startsWith("https://") }.orEmpty())
         }
-        val states = try { feedback(owner, tracks.map { it.url }) }
-        catch (e: kotlinx.coroutines.CancellationException) { throw e }
-        catch (_: Exception) { emptyMap() }
-        // A transient feedback failure must not hide playable catalogue entries.
-        // Missing entries are unknown, not confirmed false.
-        check(MobsterSession.accountId.value == owner) { "Account changed" }
-        Page(tracks, result.optString("nextCursor").takeUnless { it.isBlank() || it == "null" }, states)
     }
+
+    data class JointPage(val providers: MobsterProviderFeedApi.BatchPage, val native: Page?)
+    suspend fun jointFirstPage(owner: String?,query: String,lanes: List<MobsterProviderFeedApi.Lane>): JointPage =
+        pageMutex.withLock {
+            val previous = current?.takeIf { it.owner == owner }?.token
+            val batch = MobsterProviderFeedApi.combined(owner,lanes,query,previous)
+            val raw = batch.nativeMusic?.takeIf { it.optString("status") == "ok" }
+            val native = raw?.let {
+                val token = it.getString("feedSessionToken")
+                require(token.length in 20..256 && (previous == null || token == previous))
+                val cursor = it.optString("nextCursor").takeUnless { value -> value.isBlank() || value == "null" }
+                require(cursor == null || cursor.length <= 4096)
+                check(MobsterSession.accountId.value == owner)
+                current = FeedSession(owner,token)
+                Page(parseNativeTracks(it,owner),cursor,emptyMap())
+            }
+            JointPage(batch,native)
+        }
+
     suspend fun feedback(owner: String?, keys: List<String>): Map<String, Feedback> {
         val ids = keys.mapNotNull(::contentId).distinct().take(100)
         if (ids.isEmpty()) return emptyMap()

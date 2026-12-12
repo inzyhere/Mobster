@@ -159,6 +159,8 @@ class DatabaseRateLimitMiddleware:
     def _reserve_batch_provider(self, provider, identity):
         # Use exactly the existing individual-route quota namespaces. Charge
         # each requested lane, including two different PeerTube surfaces.
+        if provider == "native_music":
+            return self._consume(self._bucket_key("music-read", identity),90,60)
         if provider == "peertube":
             scope, minute, day = "video-provider", 6, 120
         elif provider == "openverse":

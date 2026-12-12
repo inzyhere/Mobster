@@ -296,3 +296,37 @@ def rank_provider_candidates(candidates, profile=None, *, surface="home",
     # Keep pagination complete even if a future ranker suppresses candidates.
     output.extend(row for row in originals.values() if row["id"] not in returned)
     return output
+
+
+def joint_discovery_order(native, external, profile=None, *, query="", interaction_catalogue=None):
+    """Rank scoped native audio and external metadata in a single engine call."""
+    prepared, refs = [], {}
+    for row in native:
+        if row.get("sourceType") != "catalogue_asset" or row.get("mediaType") != "audio":
+            raise ValueError("expected eligible native audio")
+        item = adapt_candidate(row)
+        refs[item["url"]] = {"kind":"native", "id":row["contentId"]}
+        prepared.append(item)
+    for row in external:
+        if row.get("playbackPolicy") != "source_page_only" or row.get("licenseVerified") is not False:
+            raise ValueError("expected scoped provider metadata")
+        provider, identity = row["provider"], row["id"]
+        if provider not in {"peertube","openverse"} or not identity.startswith(provider + ":"):
+            raise ValueError("invalid provider identity")
+        key = "external-provider:" + identity
+        if key in refs:
+            continue
+        refs[key] = {"kind":"external", "id":identity, "laneKey":row["laneKey"]}
+        prepared.append({"url":key,"title":str(row.get("title") or "")[:300],
+            "uploader":str(row.get("creator") or "")[:200],"platform":provider,
+            "media_type":row["mediaType"],"duration":max(0,engine._safe_int(row.get("durationMs"))//1000)})
+    trusted = adapt_profile(profile, interaction_catalogue)
+    trusted["active_query"] = query
+    # Avoid treating an external display name as a verified native follow.
+    trusted.pop("followed_creators", None)
+    ranked = engine.rank_candidates(prepared, trusted, surface="home")
+    keys = list(dict.fromkeys(item["url"] for item in ranked if item["url"] in refs))
+    # The native repository has already applied visibility and feedback gates.
+    # No candidate is silently consumed by optional ordering.
+    keys.extend(key for key in refs if key not in keys)
+    return [refs[key] for key in keys]

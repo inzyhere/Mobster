@@ -26,7 +26,7 @@ def enabled():
 
 
 def validate(payload):
-    if not isinstance(payload, dict) or set(payload) != {"lanes"}:
+    if not isinstance(payload, dict) or "lanes" not in payload or set(payload) - {"lanes", "nativeMusic"}:
         raise ValueError("expected lanes")
     raw = payload["lanes"]
     if not isinstance(raw, list) or not 1 <= len(raw) <= _MAX_LANES:
@@ -196,3 +196,16 @@ def rank_batch(result, profile=None, interaction_catalogue=None):
     merged = rank_provider_candidates(result["items"], profile, surface=surface,
         query=query, interaction_catalogue=interaction_catalogue)
     return dict(result, lanes=ordered, items=merged, ranking="shared_engine_v1")
+
+
+def native_request(payload):
+    """Initial joint page only; subsequent native pages retain the original API."""
+    if "nativeMusic" not in payload:
+        return None
+    request = payload["nativeMusic"]
+    if not isinstance(request, dict) or set(request) != {"q"}:
+        raise ValueError("invalid native music request")
+    query = request["q"]
+    if not isinstance(query,str) or not 2 <= len(query.strip()) <= 100 or any(ord(c)<32 for c in query):
+        raise ValueError("invalid native music query")
+    return query.strip()

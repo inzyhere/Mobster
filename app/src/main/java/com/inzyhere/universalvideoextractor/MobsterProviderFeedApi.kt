@@ -43,10 +43,10 @@ internal object MobsterProviderFeedApi {
     }
 
     private suspend fun request(owner: String?, path: String, method: String = "GET",
-                                body: JSONObject? = null): JSONObject {
+                                body: JSONObject? = null, feedSession: String? = null): JSONObject {
         check(MobsterSession.accountId.value == owner) { "Account changed" }
-        val result = if (owner == null) MobsterSession.call(method, path, body)
-            else MobsterSession.authenticated(method, path, body, expectedId = owner)
+        val result = if (owner == null) MobsterSession.call(method, path, body,feedSession=feedSession)
+            else MobsterSession.authenticated(method, path, body, expectedId = owner,feedSession=feedSession)
         check(MobsterSession.accountId.value == owner) { "Account changed" }
         return result
     }
@@ -57,16 +57,20 @@ internal object MobsterProviderFeedApi {
 
     /** Batch transport preserves one independent result per requested lane.
      * It never retries a provider implicitly or downgrades a failed lane. */
-    data class BatchPage(val lanes: List<LaneResult>, val orderedRows: List<Pair<Source, JSONObject>>)
+    data class BatchPage(val lanes: List<LaneResult>, val orderedRows: List<Pair<Source, JSONObject>>,
+                         val nativeMusic: JSONObject? = null, val jointOrder: JSONArray? = null)
 
     suspend fun batch(owner: String?, lanes: List<Lane>): List<LaneResult> =
         combined(owner,lanes).lanes
 
-    suspend fun combined(owner: String?, lanes: List<Lane>): BatchPage {
+    suspend fun combined(owner: String?, lanes: List<Lane>, nativeQuery: String? = null,
+                         feedSession: String? = null): BatchPage {
         val body = batchBody(owner, lanes)
-        val response = request(owner, "/feed/providers/batch", "POST", body)
+        nativeQuery?.let { body.put("nativeMusic",JSONObject().put("q",it)) }
+        val response = request(owner, "/feed/providers/batch", "POST", body,feedSession)
         val parsed = parseBatch(owner, lanes, response)
-        return BatchPage(parsed, orderedRows(parsed,response.getJSONArray("items")))
+        return BatchPage(parsed, orderedRows(parsed,response.getJSONArray("items")),
+            response.optJSONObject("nativeMusic"),response.optJSONArray("jointOrder"))
     }
 
     /** Resolve ranking order only through rows already validated by lane scope.
