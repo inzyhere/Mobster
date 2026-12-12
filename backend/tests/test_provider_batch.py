@@ -73,3 +73,20 @@ class ProviderBatchTests(unittest.TestCase):
              "CONTENT_LENGTH":str(len(raw)),"wsgi.input":io.BytesIO(raw)},
             lambda status,headers:statuses.append(status))
         self.assertEqual(statuses,["503 Service Unavailable"])
+
+    @patch("backend.mobster.provider_batch.enabled",return_value=False)
+    def test_disabled_flag_distinct_from_limiter_failure(self, flag):
+        api=FeedHttpApi(lambda:self.fail("unexpected DB access"),SECRET,lambda _:None)
+        raw=json.dumps(LANES).encode()
+        statuses=[]
+        body=api({"PATH_INFO":BATCH_PATH,"REQUEST_METHOD":"POST","CONTENT_TYPE":"application/json",
+             "CONTENT_LENGTH":str(len(raw)),"wsgi.input":io.BytesIO(raw),
+             QUOTA_KEY:lambda _:self.fail("disabled route must not reserve quota")},
+            lambda status,headers:statuses.append(status))
+        self.assertEqual(statuses,["503 Service Unavailable"])
+        self.assertEqual(json.loads(b"".join(body))["code"],"provider_batch_disabled")
+
+    def test_exact_unicode_query_echo(self):
+        lane={"provider":"openverse","surface":"music","q":"Straße   Jazz"}
+        result=aggregate(SECRET,None,{"lanes":[lane]},lambda provider:(False,20))
+        self.assertEqual(result["lanes"][0]["q"],lane["q"])

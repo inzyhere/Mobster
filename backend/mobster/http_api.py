@@ -434,9 +434,12 @@ class FeedHttpApi:
                 return self._response(start_response, "200 OK", result)
             if provider_batch_route:
                 from .provider_batch import aggregate, enabled, QUOTA_KEY
-                if not enabled() or not callable(environ.get(QUOTA_KEY)):
+                if not callable(environ.get(QUOTA_KEY)):
                     return self._response(start_response, "503 Service Unavailable", self._problem(
                         request_id, 503, "provider_batch_unavailable", "Provider aggregation unavailable", retryable=True))
+                if not enabled():
+                    return self._response(start_response, "503 Service Unavailable", self._problem(
+                        request_id, 503, "provider_batch_disabled", "Provider aggregation not enabled"))
                 if environ.get("QUERY_STRING", ""):
                     raise ValueError("provider batch does not accept query parameters")
                 result = aggregate(self.cursor_secret, account_id, self._read_json(environ), environ[QUOTA_KEY])

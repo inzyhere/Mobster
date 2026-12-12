@@ -64,14 +64,20 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
     var openNext by remember(owner) { mutableStateOf<MobsterProviderFeedApi.Continuation?>(null) }
     var openBusy by remember(owner) { mutableStateOf(false) }
     var openError by remember(owner) { mutableStateOf(false) }
+    var openRestartRequired by remember(owner) { mutableStateOf(false) }
+    var openFailedCursor by remember(owner) { mutableStateOf<MobsterProviderFeedApi.Continuation?>(null) }
+    var openRetry by remember(owner) { mutableIntStateOf(0) }
+    var openNoGrowth by remember(owner) { mutableIntStateOf(0) }
     var openRefresh by remember(owner) { mutableIntStateOf(0) }
     LaunchedEffect(owner, collection, openSubmitted, openRefresh) {
         if (collection != "open" || openSubmitted.length < 2) return@LaunchedEffect
         openRows = emptyList(); openNext = null; openBusy = true; openError = false
+        openRestartRequired = false; openFailedCursor = null; openNoGrowth = 0
         try {
             val page = MobsterMusicFeedApi.openMusic(owner, openSubmitted)
-            openRows = page.tracks; openNext = page.cursor
+            openRows = page.tracks.distinctBy { it.id }; openNext = page.cursor
         } catch (e: CancellationException) { throw e }
+        catch (e: AccountError) { openError = true; openRestartRequired = e.status in setOf(400,401) }
         catch (_: Exception) { openError = true }
         finally { openBusy = false }
     }
@@ -391,20 +397,35 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
     }
     // The external provider has a much smaller shared quota. Do not warm pages
     // speculatively: request only once the user actually reaches its last row.
-    MobsterAutomaticTail(feedListState, Triple(owner, collection, Pair(openSubmitted, openRefresh)), 1,
-        candidate = { if (resumed && collection == "open" && !openBusy && !openError) openNext else null }) { cursor ->
+    suspend fun loadOpenContinuation(cursor: MobsterProviderFeedApi.Continuation?) {
         val account = owner
         val query = openSubmitted
+        val generation = openRefresh
         openBusy = true
+        openError = false
+        openRestartRequired = false
+        openFailedCursor = cursor
         try {
             val page = MobsterMusicFeedApi.openMusic(account, query, cursor)
-            if (MobsterSession.accountId.value == account && collection == "open" && openSubmitted == query) {
+            if (MobsterSession.accountId.value == account && collection == "open" &&
+                openSubmitted == query && openRefresh == generation) {
+                val before = openRows.size
                 openRows = (openRows + page.tracks).distinctBy { it.id }
                 openNext = page.cursor
+                openNoGrowth = MobsterFeedIdentity.noGrowth(before,openRows.size,openNoGrowth)
+                if (openNoGrowth >= 3 && openNext != null) {
+                    openError = true
+                    openRestartRequired = true
+                }
             }
         } catch (e: CancellationException) { throw e }
+        catch (e: AccountError) { openError = true; openRestartRequired = e.status in setOf(400,401) }
         catch (_: Exception) { openError = true }
         finally { openBusy = false }
+    }
+    MobsterAutomaticTail(feedListState, Triple(owner, collection, Triple(openSubmitted, openRefresh, openRetry)), 1,
+        candidate = { if (resumed && collection == "open" && !openBusy && !openError) openNext else null }) { cursor ->
+        loadOpenContinuation(cursor)
     }
     Box(Modifier.fillMaxSize()) {
     LazyColumn(Modifier.fillMaxSize(), state = feedListState, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 100.dp),
@@ -458,7 +479,13 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                     }) { Text("Search") }
                 }
                 if (openBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                if (openError) TextButton(enabled = !openBusy, onClick = { openRefresh++ }) { Text("Source unavailable · Retry") }
+                if (openError) TextButton(enabled = !openBusy && resumed, onClick = {
+                    if (openRestartRequired) openRefresh++
+                    else {
+                        openBusy = true
+                        scope.launch { loadOpenContinuation(openFailedCursor); openRetry++ }
+                    }
+                }) { Text(if (openRestartRequired) "Refresh discovery" else "Source unavailable · Retry") }
                 else if (!openBusy && openSubmitted.isNotBlank() && openRows.isEmpty() && openNext == null) Text("No matching tracks")
             }
             itemsIndexed(openRows, key = { _, track -> track.id }) { _, track ->

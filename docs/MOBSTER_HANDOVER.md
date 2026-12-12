@@ -174,3 +174,6 @@ Home/external Live/Shorts now consume independent local provider positions, boun
 
 ## Backend provider batch checkpoint
 Added opt-in platform-independent provider batch endpoint, bounded parallel metadata aggregation and independent existing signed continuations; shared rate limits per lane and partial failure isolation. Home/Live PeerTube and Music Openverse are the only registered lanes; no fabricated Shorts provider or native playback grant. Client migration and runtime verification pending; flag off by default, no new migration. Next connect external provider panels to batch contract and preserve independent continuation/retry. No build or manual deployment.
+
+## Android provider batch integration checkpoint
+Typed reusable multi-lane transport, independent continuation validation and explicit opt-in compatibility fallback; existing Open Music and Home/Live source discovery panels now request single lanes through the batch API where enabled. Failed page retries preserve existing rows/cursor; no unauthorized or rate-limit fallback. Combined multi-provider rendering and backend personalized native/external merge remain pending. Flag off; no deployment or build, tests unexecuted.

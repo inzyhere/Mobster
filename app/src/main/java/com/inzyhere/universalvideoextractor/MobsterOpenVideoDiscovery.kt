@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 /** Opt-in discovery, isolated from the ordinary player queue and feed cache. */
 @Composable
@@ -81,6 +82,10 @@ private fun MobsterOpenVideoResults(source: MobsterProviderFeedApi.Source, owner
     var busy by remember { mutableStateOf(true) }
     var failure by remember { mutableStateOf<String?>(null) }
     var emptyPages by remember { mutableIntStateOf(0) }
+    var failedCursor by remember { mutableStateOf<MobsterProviderFeedApi.Continuation?>(null) }
+    var retryGeneration by remember { mutableIntStateOf(0) }
+    var refreshRequired by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     var resumed by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) }
@@ -94,6 +99,8 @@ private fun MobsterOpenVideoResults(source: MobsterProviderFeedApi.Source, owner
     suspend fun load(cursor: MobsterProviderFeedApi.Continuation?) {
         busy = true
         failure = null
+        refreshRequired = false
+        failedCursor = cursor
         try {
             val page = MobsterOpenVideoApi.page(source, owner, query, cursor)
             if (MobsterSession.accountId.value == owner) {
@@ -106,10 +113,14 @@ private fun MobsterOpenVideoResults(source: MobsterProviderFeedApi.Source, owner
                 }
                 next = page.next
                 emptyPages = MobsterFeedIdentity.noGrowth(before, rows.size, emptyPages)
-                if (emptyPages >= 3 && next != null) failure = "No new results in recent pages. Refresh to retry."
+                if (emptyPages >= 3 && next != null) {
+                    refreshRequired = true
+                    failure = "No new results in recent pages. Refresh to retry."
+                }
             }
         } catch (e: CancellationException) { throw e }
         catch (e: AccountError) {
+            refreshRequired = e.status == 400 || e.status == 401
             failure = when (e.status) {
                 429 -> "Source request limit reached. Try again later."
                 400 -> "Discovery expired. Refresh to start again."
@@ -122,7 +133,7 @@ private fun MobsterOpenVideoResults(source: MobsterProviderFeedApi.Source, owner
     LaunchedEffect(Unit) { load(null) }
     // Use a one-row buffer: the upstream quota is small and shared globally.
     // A duplicate-only page still changes its cursor and can advance.
-    MobsterAutomaticTail(list, Unit, 1, candidate = {
+    MobsterAutomaticTail(list, retryGeneration, 1, candidate = {
         if (resumed && !busy && failure == null) next else null
     }) { cursor -> load(cursor) }
     LazyColumn(modifier.fillMaxWidth(), state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -141,7 +152,13 @@ private fun MobsterOpenVideoResults(source: MobsterProviderFeedApi.Source, owner
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             else if (failure != null) {
                 Text(failure.orEmpty(), style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = onRefresh) { Text("Refresh") }
+                TextButton(enabled = resumed, onClick = {
+                    if (refreshRequired) onRefresh()
+                    else if (!busy) {
+                        busy = true
+                        scope.launch { load(failedCursor); retryGeneration++ }
+                    }
+                }) { Text(if (refreshRequired) "Refresh" else "Retry") }
             } else if (next == null && rows.isEmpty()) Text("No matching videos")
             else if (next == null) Text("No more results", style = MaterialTheme.typography.bodySmall)
             else if (rows.isEmpty()) Text("Searching more results…", style = MaterialTheme.typography.bodySmall)

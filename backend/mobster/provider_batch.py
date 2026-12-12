@@ -43,8 +43,9 @@ def validate(payload):
             raise ValueError("unsupported provider/surface lane")
         if not isinstance(term, str) or any(ord(c) < 32 for c in term):
             raise ValueError("invalid lane query")
-        term = " ".join(term.split()).casefold()
-        if not 2 <= len(term) <= 100:
+        # Echo the exact validated client query. Adapters normalize internally
+        # for cursor scope, avoiding cross-language Unicode casefold mismatches.
+        if not 2 <= len(term) <= 100 or not 2 <= len(" ".join(term.split()).casefold()) <= 100:
             raise ValueError("invalid lane query length")
         name = provider + ":" + surface
         if name in names:

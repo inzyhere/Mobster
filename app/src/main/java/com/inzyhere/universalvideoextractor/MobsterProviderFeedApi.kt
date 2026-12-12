@@ -13,10 +13,12 @@ internal object MobsterProviderFeedApi {
 
     data class Continuation(
         val source: Source, val owner: String?, val query: String,
-        val cursor: String, val session: String?, val legacy: Boolean = false
+        val cursor: String, val session: String?, val legacy: Boolean = false,
+        val batch: Boolean = false
     ) {
         init {
             require(query.length in 2..100)
+            require(!legacy || !batch)
             if (legacy) {
                 require(source == Source.OPEN_MUSIC && session == null && cursor.length in 1..1024)
             } else {
@@ -29,12 +31,101 @@ internal object MobsterProviderFeedApi {
 
     data class Page(val rows: JSONArray, val next: Continuation?, val legacy: Boolean)
 
-    private suspend fun request(owner: String?, path: String): JSONObject {
+    data class Lane(val source: Source, val query: String, val continuation: Continuation? = null) {
+        init {
+            require(query == query.trim() && query.length in 2..100 && query.none { it.code < 32 })
+        }
+    }
+
+    data class LaneResult(val lane: Lane, val status: String, val rows: JSONArray,
+                          val next: Continuation?, val retryAfterSeconds: Int?) {
+        val retryable: Boolean get() = status in setOf("busy","rate_limited","unavailable","deadline")
+    }
+
+    private suspend fun request(owner: String?, path: String, method: String = "GET",
+                                body: JSONObject? = null): JSONObject {
         check(MobsterSession.accountId.value == owner) { "Account changed" }
-        val result = if (owner == null) MobsterSession.call("GET", path)
-            else MobsterSession.authenticated("GET", path, expectedId = owner)
+        val result = if (owner == null) MobsterSession.call(method, path, body)
+            else MobsterSession.authenticated(method, path, body, expectedId = owner)
         check(MobsterSession.accountId.value == owner) { "Account changed" }
         return result
+    }
+
+    internal fun fallbackAllowed(error: AccountError): Boolean =
+        (error.status == 404 && error.code == "not_found") ||
+            (error.status == 503 && error.code == "provider_batch_disabled")
+
+    /** Batch transport preserves one independent result per requested lane.
+     * It never retries a provider implicitly or downgrades a failed lane. */
+    suspend fun batch(owner: String?, lanes: List<Lane>): List<LaneResult> {
+        val body = batchBody(owner, lanes)
+        return parseBatch(owner, lanes, request(owner, "/feed/providers/batch", "POST", body))
+    }
+
+    internal fun batchBody(owner: String?, lanes: List<Lane>): JSONObject {
+        require(lanes.size in 1..3 && lanes.map { it.source }.distinct().size == lanes.size)
+        return JSONObject().put("lanes", JSONArray().apply {
+            lanes.forEach { lane ->
+                val row = JSONObject().put("provider",lane.source.provider)
+                    .put("surface",lane.source.surface).put("q",lane.query)
+                lane.continuation?.let { cursor ->
+                    require(cursor.source == lane.source && cursor.owner == owner &&
+                        cursor.query == lane.query && cursor.batch && !cursor.legacy)
+                    row.put("cursor",cursor.cursor).put("session",cursor.session)
+                }
+                put(row)
+            }
+        })
+    }
+
+    internal fun parseBatch(owner: String?, lanes: List<Lane>, result: JSONObject): List<LaneResult> {
+        require(result.opt("version") == 1)
+        val rows = result.getJSONArray("lanes")
+        require(rows.length() == lanes.size)
+        val requested = lanes.associateBy { it.source.provider + ":" + it.source.surface }
+        val parsed = LinkedHashMap<String,LaneResult>()
+        for (i in 0 until rows.length()) {
+            val row = rows.getJSONObject(i)
+            val key = row.getString("key")
+            val lane = requested[key] ?: error("Unexpected provider lane")
+            require(key !in parsed)
+            require(row.optString("provider") == lane.source.provider &&
+                row.optString("surface") == lane.source.surface && row.optString("q") == lane.query)
+            val status = row.getString("status")
+            require(status in setOf("ok","busy","rate_limited","unavailable","deadline","invalid_cursor"))
+            val items = row.getJSONArray("items")
+            require(items.length() <= 20 && (status == "ok" || items.length() == 0))
+            require(row.opt("hasMore") is Boolean)
+            val more = row.getBoolean("hasMore")
+            val following = row.optJSONObject("continuation")
+            require(more == (following != null))
+            val retry = status in setOf("busy","rate_limited","unavailable","deadline")
+            require(!retry || more)
+            require(status != "invalid_cursor" || !more)
+            if (following != null) {
+                require(following.optString("provider") == lane.source.provider &&
+                    following.optString("surface") == lane.source.surface && following.optString("q") == lane.query)
+            }
+            val next = if (retry) {
+                // A failed lane may not advance or replace the requested boundary.
+                val old = lane.continuation
+                require(following != null)
+                require(if (old == null) following.isNull("cursor") && following.isNull("session")
+                    else following.optString("cursor") == old.cursor && following.optString("session") == old.session)
+                old
+            } else following?.let {
+                val cursor = it.getString("cursor")
+                val session = it.getString("session")
+                require(cursor != lane.continuation?.cursor &&
+                    (lane.continuation == null || lane.continuation.session == session))
+                Continuation(lane.source,owner,lane.query,cursor,session,batch=true)
+            }
+            val delay = if (retry) row.getInt("retryAfterSeconds").also { require(it in 1..86400) } else null
+            // Existing per-provider parsers still validate media type, source URL,
+            // identity and license. Never consume the untyped merged items array.
+            parsed[key] = LaneResult(lane,status,items,next,delay)
+        }
+        return lanes.map { parsed.getValue(it.source.provider + ":" + it.source.surface) }
     }
 
     suspend fun page(source: Source, owner: String?, query: String,
@@ -43,6 +134,26 @@ internal object MobsterProviderFeedApi {
         require(term.length in 2..100)
         if (continuation != null) {
             require(continuation.source == source && continuation.owner == owner && continuation.query == term)
+        }
+        if (continuation == null || continuation.batch) {
+            val result = try { batch(owner,listOf(Lane(source,term,continuation))).single() }
+            catch (e: AccountError) {
+                // Rollout compatibility only, not a retry on quota/network/cursor failure.
+                if (continuation != null || !fallbackAllowed(e)) throw e
+                null
+            }
+            if (result != null) {
+                if (result.status != "ok") {
+                    val status = when (result.status) {
+                        "rate_limited" -> 429
+                        "invalid_cursor" -> 400
+                        else -> 503
+                    }
+                    throw AccountError(status,"Provider discovery unavailable",
+                        if (status == 400) "invalid_cursor" else "provider_lane_" + result.status)
+                }
+                return Page(result.rows,result.next,false)
+            }
         }
         var legacy = continuation?.legacy == true
         val suffix = "?q=" + Uri.encode(term)
