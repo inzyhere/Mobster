@@ -667,17 +667,16 @@ fun VideoDiscoverySection(
                     }
                 }
                 if (!append) playlists = foundPlaylists
-                val merged = if (append) {
-                    (if (refreshMode) enrichedFound + videos else videos + enrichedFound).distinctBy { it.url }
-                } else enrichedFound.distinctBy { it.url }
+                val existingRows = if (append) videos else emptyList()
+                val merged = MobsterFeedIdentity.merge(existingRows, enrichedFound) { MobsterFeedIdentity.key(it.url) }
                 // Creator uploads are added only to the live in-memory feed. Signed URLs
                 // are deliberately excluded from persistent discovery caches.
-                val renderedFeed = (merged + creatorVideos).distinctBy { it.url }.distinctBy { it.id }
-                val addedCount = if (append) merged.size - videos.size else renderedFeed.size
+                val renderedFeed = MobsterFeedIdentity.merge(merged, creatorVideos) { MobsterFeedIdentity.key(it.url) }
+                val addedCount = if (append) renderedFeed.size - videos.size else renderedFeed.size
                 MobsterFeedMetrics.page(metricSurface, append, metricStart, addedCount.coerceAtLeast(0))
                 MobsterFeedMetrics.heap(metricSurface)
                 val canRotateDiscovery = isGenericHomeDiscoveryQuery(search)
-                if (addedCount <= 0 && canRotateDiscovery) {
+                if (addedCount <= 0 && (canRotateDiscovery || json.optBoolean("has_more", false))) {
                     // Generic Home discovery keeps rotating regional/topic lanes when
                     // a provider repeats results. Do not falsely end the feed after 3 pages.
                     consecutiveEmptyPages = (consecutiveEmptyPages + 1).coerceAtMost(10)
@@ -759,7 +758,7 @@ fun VideoDiscoverySection(
         } catch (error: Exception) {
             MobsterFeedMetrics.record(metricSurface, MobsterFeedMetrics.Metric.PAGE_ERROR, 1)
             if (requestId == requestGeneration) {
-                if (isGenericHomeDiscoveryQuery(search) && isTransientHomeDiscoveryFailure(error)) {
+                if ((isGenericHomeDiscoveryQuery(search) || liveSurface) && isTransientHomeDiscoveryFailure(error)) {
                     consecutiveEmptyPages = (consecutiveEmptyPages + 1).coerceAtMost(10)
                     if (consecutiveEmptyPages < 3) {
                         retryPage = requestedPage
@@ -779,6 +778,7 @@ fun VideoDiscoverySection(
                     } else {
                         "Couldn't load more recommendations. Try again shortly."
                     }
+                    if (append) page = requestedPage - 1
                 }
             }
             android.util.Log.e("MobsterFeed", "Feed load failed", error)
@@ -833,8 +833,8 @@ fun VideoDiscoverySection(
                             }
                             if (musicJson.optBoolean("ok") && musicItems.isNotEmpty()) {
                                 val wasEmpty = videos.isEmpty()
-                                videos = (videos + musicItems).distinctBy { it.url }
-                                hasMore = hasMore || musicJson.optBoolean("has_more")
+                                videos = MobsterFeedIdentity.merge(videos, musicItems) { MobsterFeedIdentity.key(it.url) }
+                                // The auxiliary music lane does not own the primary cursor.
                                 if (wasEmpty) message = "Recommended music"
                             }
                         }.onFailure {
@@ -854,7 +854,12 @@ fun VideoDiscoverySection(
                         delay(backoffMs)
                         if (requestId == requestGeneration) {
                             retryScheduled = false
-                            if (!loading) load(search, nextPage, true)
+                            if (!loading && homeScreenResumed && !showNativeRooms && !showOpenDiscovery) load(search, nextPage, true)
+                            else if (!loading) {
+                                // Restore the exact retry boundary when this surface resumes.
+                                page = nextPage - 1
+                                initialPagePrefetchStarted = false
+                            }
                         }
                     }
                 } else if (refreshMode) {
@@ -1185,7 +1190,7 @@ fun VideoDiscoverySection(
                 videos.isNotEmpty() && (!initialPagePrefetchStarted || nearTail))
                 Triple(requestGeneration, feedQuery, page + 1) else null
         }.filterNotNull().distinctUntilChanged().collect { (generation, search, next) ->
-            if (generation == requestGeneration && !showNativeRooms && !showOpenDiscovery && !loading && !retryScheduled && !stagingBusy) {
+            if (generation == requestGeneration && homeScreenResumed && !showNativeRooms && !showOpenDiscovery && !loading && !retryScheduled && !stagingBusy) {
                 initialPagePrefetchStarted = true
                 load(search, next, append = true)
             }
@@ -1473,6 +1478,9 @@ fun VideoDiscoverySection(
                 retryScheduled -> Text("Finding more videos…", Modifier.fillMaxWidth().padding(8.dp),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+                videos.isNotEmpty() && !hasMore && (message.startsWith("No new videos") || message.startsWith("Couldn't connect")) -> {
+                    TextButton(onClick = { refreshHomeFeed() }) { Text("Retry discovery") }
+                }
                 hasMore && videos.isNotEmpty() -> {
                     // Normal pagination has no button. Only an actual failure offers retry.
                     if (message.startsWith("Couldn't load")) TextButton(onClick = {

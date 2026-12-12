@@ -79,3 +79,6 @@ Native Live phase 4 adds an optional local MediaMTX RTMP/HLS pilot and transport
 Native Live phase 6 adds opt-in local protected HLS resource delivery using room-scoped viewer grants. No public streaming rollout or Android playback yet.
 
 Native Live phase 10: page-local interest ranking using existing native video interactions and follows, stable raw chronological continuation boundary; no persistent live engagement or new schema.
+
+## Unified pagination stabilization
+Home/Live now merge canonical YouTube variants without conflating unknown provider IDs, count actual visible row growth, preserve the primary cursor when auxiliary music arrives, and bound sparse-page continuation for provider-reported has_more. Shorts appends no longer replay cached pages before network growth accounting; optional account count enrichment runs independently of first render. Delayed Home/Live/Shorts retries check surface visibility and generation. Native Music, native Live rooms and open video discovery pause after three no-growth continuation pages. Native Music refresh invalidates old cursors and strips download hints from navigation cache. Existing provider gateway and per-source quotas remain; no merged backend ranker or new upstream sources. Tests added not run.

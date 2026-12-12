@@ -135,6 +135,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
     var nextCursor by remember(owner, collection) { mutableStateOf<String?>(null) }
     var feedBusy by remember(owner, collection) { mutableStateOf(true) }
     var feedError by remember(owner, collection) { mutableStateOf(false) }
+    var emptyFeedPages by remember(owner, collection) { mutableIntStateOf(0) }
     var feedRefresh by remember(owner) { mutableIntStateOf(0) }
     var feedback by remember(owner, collection) { mutableStateOf<Map<String, MobsterMusicFeedApi.Feedback>>(emptyMap()) }
     var pendingFeedback by remember(owner, collection) { mutableStateOf<Set<String>>(emptySet()) }
@@ -160,7 +161,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
         }
     }
     LaunchedEffect(owner, collection, feedRefresh) {
-        feedBusy = true; feedError = false
+        feedBusy = true; feedError = false; emptyFeedPages = 0; nextCursor = null
         if (collection in setOf("downloads", "playlists", "creators", "open") ||
             (collection != "feed" && !collection.startsWith("creator:") && !collection.startsWith("search:") && owner == null)) {
             feedBusy = false
@@ -282,7 +283,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                 }?.key as? String
                 val safeRows = MobsterFeedRestore.window(recommendations.filter {
                     MobsterMusicFeedApi.contentId(it.url) != null
-                }, anchor) { it.url }.map { it.copy(thumbnail = "") }
+                }, anchor) { it.url }.map { it.copy(thumbnail = "", nativeDownloadAccount = null) }
                 if (safeRows.isNotEmpty()) navigationCache?.write("music", MusicNavigationSnapshot(
                     safeRows, anchor?.takeIf { value -> safeRows.any { it.url == value } },
                     if (anchor == feedListState.layoutInfo.visibleItemsInfo.firstOrNull()?.key)
@@ -349,14 +350,17 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
         }) { cursor ->
         val account = owner
         val selected = collection
+        val generation = feedRefresh
         feedBusy = true
         val metricStart = MobsterFeedMetrics.now()
         try {
             val page = MobsterMusicFeedApi.page(account, cursor, selected)
-            if (MobsterSession.accountId.value == account && collection == selected) {
+            if (MobsterSession.accountId.value == account && collection == selected && feedRefresh == generation) {
                 val before = recommendations.size
                 recommendations = (recommendations + page.tracks).distinctBy { it.url }
                 nextCursor = page.cursor.takeUnless { it == cursor }
+                emptyFeedPages = MobsterFeedIdentity.noGrowth(before, recommendations.size, emptyFeedPages)
+                if (emptyFeedPages >= 3 && nextCursor != null) feedError = true
                 feedback = feedback + page.feedback
                 MobsterFeedMetrics.page(MobsterFeedMetrics.Surface.MUSIC, true, metricStart, (recommendations.size - before).coerceAtLeast(0))
                 MobsterFeedMetrics.heap(MobsterFeedMetrics.Surface.MUSIC)

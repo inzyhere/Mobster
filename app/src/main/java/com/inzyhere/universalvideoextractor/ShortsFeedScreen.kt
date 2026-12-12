@@ -284,7 +284,7 @@ internal fun ShortsFeedScreen(
             val prefs = mobsterAccountPreferences(context, "mobster_shorts")
             val cacheKey = "shorts_page_$nextPage"
             run {
-                val cached = withContext(Dispatchers.IO) { prefs.getString(cacheKey, null) }
+                val cached = if (append) null else withContext(Dispatchers.IO) { prefs.getString(cacheKey, null) }
                 if (requestId != requestGeneration) return
                 if (!cached.isNullOrBlank()) runCatching {
                     val cachedJson = JSONObject(cached)
@@ -380,32 +380,27 @@ internal fun ShortsFeedScreen(
                 }
             } else {
                 val incoming = parseShortDiscoveryVideos(json)
-                val enrichedIncoming = if (accountToken != null) {
-                    val youtubeUrls = incoming.filter { it.platform.contains("youtube", true) }.map { it.url }
-                    if (youtubeUrls.isEmpty()) incoming else {
-                        val counts = runCatching {
-                            YouTubeAccountClient.loadLikeCounts(accountToken!!, youtubeUrls)
-                        }.onFailure {
-                            android.util.Log.w("MobsterShorts", "Unable to refresh YouTube like counts", it)
-                        }.getOrDefault(emptyMap())
-                        val channelIds = incoming.filter { it.platform.contains("youtube", true) }
-                            .map { it.channelId }
-                        val subscriberCounts = runCatching {
-                            YouTubeAccountClient.loadSubscriberCounts(accountToken!!, channelIds)
-                        }.onFailure {
-                            android.util.Log.w("MobsterShorts", "Unable to refresh YouTube subscriber counts", it)
-                        }.getOrDefault(emptyMap())
-                        incoming.map { item ->
-                            val id = YouTubeAccountClient.videoIdFromUrl(item.url)
-                            if (item.platform.contains("youtube", true)) item.copy(
-                                likeCount = counts[id] ?: item.likeCount,
-                                creatorFollowers = subscriberCounts[item.channelId] ?: item.creatorFollowers
-                            ) else item
-                        }
+                val merged = MobsterFeedIdentity.merge(if (append) videos else emptyList(), incoming, ::shortsDedupKey)
+                val enrichmentToken = accountToken
+                val youtubeItems = incoming.filter { it.platform.contains("youtube", true) }
+                if (enrichmentToken != null && youtubeItems.isNotEmpty()) {
+                    scope.launch {
+                        try {
+                            val counts = YouTubeAccountClient.loadLikeCounts(enrichmentToken, youtubeItems.map { it.url })
+                            val subscribers = YouTubeAccountClient.loadSubscriberCounts(enrichmentToken, youtubeItems.map { it.channelId })
+                            if (requestId == requestGeneration && accountToken == enrichmentToken) {
+                                val keys = youtubeItems.mapTo(HashSet(), ::shortsDedupKey)
+                                videos = videos.map { item ->
+                                    if (shortsDedupKey(item) in keys) item.copy(
+                                        likeCount = counts[YouTubeAccountClient.videoIdFromUrl(item.url)] ?: item.likeCount,
+                                        creatorFollowers = subscribers[item.channelId] ?: item.creatorFollowers)
+                                    else item
+                                }
+                            }
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (_: Exception) { /* Optional enrichment cannot block page delivery. */ }
                     }
-                } else incoming
-                val merged = (if (append) videos + enrichedIncoming else enrichedIncoming)
-                    .distinctBy(::shortsDedupKey)
+                }
                 val addedCount = if (append) (merged.size - videos.size).coerceAtLeast(0) else merged.size
                 MobsterFeedMetrics.page(metricSurface, append, metricStart, addedCount)
                 MobsterFeedMetrics.heap(metricSurface)
@@ -462,7 +457,7 @@ internal fun ShortsFeedScreen(
                     consecutiveEmptyPages < 3
                 ) {
                     consecutiveEmptyPages += 1
-                    retryPage = nextPage + 1
+                    retryPage = nextPage
                     hasMore = true
                 } else {
                     hasMore = false
@@ -480,8 +475,14 @@ internal fun ShortsFeedScreen(
                         val backoffMs = (350L * (1L shl consecutiveEmptyPages.coerceIn(0, 4)))
                             .coerceAtMost(5_000L)
                         delay(backoffMs)
-                        retryScheduled = false
-                        if (requestId == requestGeneration && !loading) load(followingPage, true)
+                        if (requestId == requestGeneration) {
+                            retryScheduled = false
+                            if (!loading && screenResumed) load(followingPage, true)
+                            else if (!loading) {
+                                page = followingPage - 1
+                                initialPagePrefetchStarted = false
+                            }
+                        }
                     }
                 }
             }
@@ -552,7 +553,7 @@ internal fun ShortsFeedScreen(
                     videos.size, pager.currentPage, maxOf(MobsterFeedLookahead.SHORTS, playbackTuning.preloadDepth + 1))))
                 requestGeneration to (page + 1) else null
         }.filterNotNull().distinctUntilChanged().collect { (generation, next) ->
-            if (generation == requestGeneration && !loading && !retryScheduled && !stagingBusy) {
+            if (generation == requestGeneration && screenResumed && !loading && !retryScheduled && !stagingBusy) {
                 initialPagePrefetchStarted = true
                 load(next, true)
             }

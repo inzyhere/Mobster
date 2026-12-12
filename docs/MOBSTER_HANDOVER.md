@@ -165,3 +165,6 @@ Implemented account/content/hash-bound partial-file checkpoints, fresh grant per
 
 ## Music offline rights management checkpoint
 Owner policy read endpoint, My uploads request/status/revoke dialog, existing moderation rights queue approval/rejection, evidence/hash review and server feature discovery added. Migration 040 and listener feature flag remain staged. No manual deployment, build or runtime verification. Next: close remaining native Music validation and resume unified endless-feed/provider work; do not claim listener rollout until migration and actual tests.
+
+## Unified feed stabilization checkpoint
+Fixed Home/Live actual-growth accounting, canonical YouTube dedup, auxiliary lane cursor ownership, Shorts page-cache/enrichment bottleneck, foreground delayed retries, and bounded no-growth continuation on native Music/Live and open video. Existing engine, provider contracts, no autoplay change. Next: provider fan-out and cursor integration without source-page/stream conflation; global web provider remains unconfigured. No build, migration or deployment; tests unexecuted.

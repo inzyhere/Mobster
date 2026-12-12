@@ -75,6 +75,7 @@ private fun NativeLiveRoomList(owner: String?, modifier: Modifier, onRefresh: ()
     var initialComplete by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<String?>(null) }
     var capped by remember { mutableStateOf(false) }
+    var emptyPages by remember { mutableIntStateOf(0) }
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     var wall by remember { mutableStateOf(Instant.now()) }
     val list = rememberLazyListState()
@@ -105,6 +106,8 @@ private fun NativeLiveRoomList(owner: String?, modifier: Modifier, onRefresh: ()
             val before = rooms.size
             rooms = (rooms + result.rooms).distinctBy { it.roomId }
             next = result.next
+            emptyPages = MobsterFeedIdentity.noGrowth(before, rooms.size, emptyPages)
+            if (emptyPages >= 3 && next != null) failure = "No new rooms in recent pages. Refresh to retry."
             capped = result.capped
             now = SystemClock.elapsedRealtime()
             wall = Instant.now()

@@ -80,6 +80,7 @@ private fun MobsterOpenVideoResults(source: MobsterProviderFeedApi.Source, owner
     var next by remember { mutableStateOf<MobsterProviderFeedApi.Continuation?>(null) }
     var busy by remember { mutableStateOf(true) }
     var failure by remember { mutableStateOf<String?>(null) }
+    var emptyPages by remember { mutableIntStateOf(0) }
     val list = rememberLazyListState()
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     var resumed by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) }
@@ -96,6 +97,7 @@ private fun MobsterOpenVideoResults(source: MobsterProviderFeedApi.Source, owner
         try {
             val page = MobsterOpenVideoApi.page(source, owner, query, cursor)
             if (MobsterSession.accountId.value == owner) {
+                val before = rows.size
                 val ids = HashSet<String>()
                 val urls = HashSet<String>()
                 rows = (rows + page.items).filter { row ->
@@ -103,6 +105,8 @@ private fun MobsterOpenVideoResults(source: MobsterProviderFeedApi.Source, owner
                     else { ids.add(row.id); urls.add(row.sourcePage); true }
                 }
                 next = page.next
+                emptyPages = MobsterFeedIdentity.noGrowth(before, rows.size, emptyPages)
+                if (emptyPages >= 3 && next != null) failure = "No new results in recent pages. Refresh to retry."
             }
         } catch (e: CancellationException) { throw e }
         catch (e: AccountError) {
