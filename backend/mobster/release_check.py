@@ -85,6 +85,7 @@ def main():
     if args.search_origin:
         try:
             result["search"] = probe_search(args.search_origin, args.query)
+            failed = failed or result["search"]["resultCount"] == 0
         except Exception as exc:
             result["search"] = {"contractReady": False, "errorType": type(exc).__name__}
             failed = True

@@ -51,8 +51,15 @@ internal object NativeMusicDownload {
                     val manager = WorkManager.getInstance(context)
                     val unique = DownloadWorker.uniqueName(directory.name)
                     val tag = taskTag(account, track.url) ?: error("Invalid track")
-                    if (manager.getWorkInfosByTag(tag).get().any {
-                            !it.state.isFinished || it.outputData.getString("status") == "paused"
+                    val history = manager.getWorkInfosByTag(tag).get()
+                    if (history.any { !it.state.isFinished } || history.any { paused ->
+                            paused.outputData.getString("status") == "paused" &&
+                                !DownloadTaskManager.isHidden(context, paused.id) &&
+                                DownloadTaskManager.dataFor(paused,context).getString(DownloadWorker.KEY_JOB_DIR)?.let { path ->
+                                    val old = runCatching { File(path).canonicalFile }.getOrNull()
+                                    old != null && old.parentFile == File(root,"mobster_jobs").canonicalFile &&
+                                        runCatching { File(old,"control").readText().trim() }.getOrNull() == "pause"
+                                } == true
                         }) {
                         false
                     } else {

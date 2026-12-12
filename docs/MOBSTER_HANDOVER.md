@@ -192,3 +192,6 @@ Staged Home/Live/Music primary-list supplemental ranked provider shelves with co
 
 ## Global web search checkpoint
 Existing /v1/search gateway supports optional server-only Tavily basic web listings, daily shared quota, default Android platform origin, automatic local pagination and local-only suggestions. Google Custom Search retirement makes it unsuitable for a new rollout; no paid service enabled. See docs/MOBSTER_GLOBAL_WEB_SEARCH.md for key/flag and smoke test steps. Key, backend deployment, live result quality, local index availability and regression/build verification pending. Next release blockers, migration/deployment, then APK build via OpenCode; scope frozen.
+
+## Release gate checkpoint
+Neon read-only inspection confirmed schema 039 and three accounts; migration 040 pending. Fixed native audio partial cleanup after publication/cancellation, stale paused task admission, nullable affinity and invalid policy action. Release search check fails on empty results. No build or deployment yet. Apply 040 through existing checksummed runner only after backend tests and checksum validation. Search requires server-only free Tavily key; keep feature flags staged pending verified rollout.

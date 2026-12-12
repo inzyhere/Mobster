@@ -88,6 +88,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     Result.success(jobResult("paused", percent).build())
                 }
                 "cancel" -> {
+                    if (format == NATIVE_AUDIO_FORMAT) NativeMusicDownload.clearPartial(jobDir)
                     removeHeadersAfterFinish = true
                     Result.success(jobResult("cancelled", percent).build())
                 }
@@ -184,17 +185,19 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     postFailureNotification(title, "Native music download unavailable")
                     return Result.failure(jobResult("failed", 0).putString("error", "Native music download unavailable").build())
                 }
+                var published = false
                 try {
                     terminalControlResult()?.let { return it }
                     check(MobsterSession.accountId.value == owner) { "Original account required" }
                     val uri = withContext(Dispatchers.IO) { publish(source, controlFile, owner) }
                         ?: error("Could not save downloaded audio")
+                    published = true
                     setProgress(jobProgress(100, "Completed"))
                     postCompletionNotification(title, uri)
                     return Result.success(jobResult("completed", 100).putString("uri", uri.toString()).build())
                 } finally {
                     val command = runCatching { controlFile.takeIf { it.exists() }?.readText()?.trim() }.getOrNull()
-                    if (source.exists() && command != "cancel" && MobsterSession.accountId.value == owner) {
+                    if (!published && source.exists() && command != "cancel" && MobsterSession.accountId.value == owner) {
                         NativeMusicDownload.retainVerified(jobDir, source)
                     } else {
                         NativeMusicDownload.clearPartial(jobDir)

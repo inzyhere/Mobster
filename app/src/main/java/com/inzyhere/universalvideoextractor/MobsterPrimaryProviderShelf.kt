@@ -36,8 +36,10 @@ internal object PrimaryProviderTopic {
                 .containsMatchIn(value.lowercase(Locale.ROOT))
         val selected = allowed.firstOrNull { matches(explicit,it) }
         val learned = allowed.map { topic ->
-            topic to (affinity?.keys()?.asSequence()?.filter { matches(it,topic) }
-                ?.sumOf { affinity.optDouble(it,0.0).takeIf { n -> n.isFinite() }?.coerceIn(-12.0,12.0) ?: 0.0 } ?: 0.0)
+            val score = if (affinity == null) 0.0 else affinity.keys().asSequence()
+                .filter { matches(it,topic) }
+                .sumOf { affinity.optDouble(it,0.0).takeIf { n -> n.isFinite() }?.coerceIn(-12.0,12.0) ?: 0.0 }
+            topic to score
         }.filter { it.second > 0.0 }.maxByOrNull { it.second }?.first
         val topic = selected ?: learned ?: allowed[Math.floorMod(epoch,allowed.size.toLong()).toInt()]
         return when(surface) {

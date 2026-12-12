@@ -30,6 +30,8 @@ def change_permission(connection, account_id, content_id, payload):
     if not isinstance(payload, dict):
         raise ValueError("invalid download policy")
     action = payload.get("action")
+    if not isinstance(action,str):
+        raise ValueError("invalid download policy action")
     expected = {"action", "permissionId", "evidence", "attested"} if action == "request" else (
         {"action", "permissionId", "reviewNote"} if action in {"approve", "reject"} else {"action", "permissionId"})
     if action not in {"request", "approve", "reject", "revoke"} or set(payload) != expected:
