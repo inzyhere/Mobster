@@ -442,8 +442,11 @@ class FeedHttpApi:
                         request_id, 503, "provider_batch_disabled", "Provider aggregation not enabled"))
                 if environ.get("QUERY_STRING", ""):
                     raise ValueError("provider batch does not accept query parameters")
-                from .provider_batch import native_request
+                from .provider_batch import native_request, primary_enabled
                 payload = self._read_json(environ)
+                if payload.get("primary") is True and not primary_enabled():
+                    return self._response(start_response, "503 Service Unavailable", self._problem(
+                        request_id,503,"primary_provider_feed_disabled","Primary provider discovery not enabled"))
                 native_query = native_request(payload)
                 result = aggregate(self.cursor_secret, account_id, payload, environ[QUOTA_KEY])
                 profile, catalogue = {}, {}

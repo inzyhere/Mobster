@@ -186,3 +186,6 @@ Home public-discovery dialog adds an explicit All sources view of native music p
 
 ## Joint native/external initial ranking checkpoint
 Combined discovery's initial page now optionally includes eligible native Music with external providers in one shared ranking call, validated order references and preserved native feed session. Subsequent independent pages and fallback preserved. No primary Home migration yet. Next focus on release blockers and global search provider, avoid additional unrelated scope. No build/deploy/migration; regression source added only.
+
+## Primary feed integration checkpoint
+Staged Home/Live/Music primary-list supplemental ranked provider shelves with coarse-interest retrieval, source-only actions and strict single-attempt bounds. Existing player and feed indices preserved; combined discovery remains full independent pagination; no native Home/Live playback migration or new upstream provider. Both batch and primary flags default off. Next: global search provider, release blockers, then user-authorized APK build; freeze new feature scope. Tests added unexecuted; no deployment or build.

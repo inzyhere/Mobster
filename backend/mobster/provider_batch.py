@@ -25,9 +25,16 @@ def enabled():
     return os.environ.get("MOBSTER_PROVIDER_BATCH_ENABLED", "false").strip().lower() == "true"
 
 
+def primary_enabled():
+    # Automatic discovery is separately staged until provider capacity is verified.
+    return os.environ.get("MOBSTER_PRIMARY_PROVIDER_FEED_ENABLED", "false").strip().lower() == "true"
+
+
 def validate(payload):
-    if not isinstance(payload, dict) or "lanes" not in payload or set(payload) - {"lanes", "nativeMusic"}:
+    if not isinstance(payload, dict) or "lanes" not in payload or set(payload) - {"lanes", "nativeMusic", "primary"}:
         raise ValueError("expected lanes")
+    if "primary" in payload and (payload["primary"] is not True or "nativeMusic" in payload):
+        raise ValueError("invalid primary provider request")
     raw = payload["lanes"]
     if not isinstance(raw, list) or not 1 <= len(raw) <= _MAX_LANES:
         raise ValueError("one to three lanes required")

@@ -64,8 +64,10 @@ internal object MobsterProviderFeedApi {
         combined(owner,lanes).lanes
 
     suspend fun combined(owner: String?, lanes: List<Lane>, nativeQuery: String? = null,
-                         feedSession: String? = null): BatchPage {
+                         feedSession: String? = null, primary: Boolean = false): BatchPage {
         val body = batchBody(owner, lanes)
+        require(!primary || nativeQuery == null)
+        if (primary) body.put("primary",true)
         nativeQuery?.let { body.put("nativeMusic",JSONObject().put("q",it)) }
         val response = request(owner, "/feed/providers/batch", "POST", body,feedSession)
         val parsed = parseBatch(owner, lanes, response)

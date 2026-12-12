@@ -291,7 +291,8 @@ fun VideoDiscoverySection(
     val scope = rememberCoroutineScope()
     // Search input stays empty; discovery runs independently.
     val navigationCache = LocalMobsterFeedNavigation.current
-    val navigationKey = if (initialFeedQuery.equals("Live videos", true)) "live" else "home"
+    val liveSurface = initialFeedQuery.equals("Live videos", true)
+    val navigationKey = if (liveSurface) "live" else "home"
     val memorySnapshot = remember(navigationCache, initialFeedQuery) {
         navigationCache?.read(navigationKey, HomeNavigationSnapshot::class.java,
             if (navigationKey == "live") 60_000L else 300_000L)
@@ -1174,7 +1175,6 @@ fun VideoDiscoverySection(
 
     // Use one stable collector. Changing loading or page cannot cancel the
     // request that is currently populating the buffer.
-    val liveSurface = initialFeedQuery.equals("Live videos", true)
     if (liveSurface && showNativeRooms) {
         MobsterNativeLiveDiscovery(onDismiss = { showNativeRooms = false })
     }
@@ -1227,6 +1227,22 @@ fun VideoDiscoverySection(
                 if (rows.isNotEmpty()) stagedVideos = MobsterStagedBatch(rows)
             }
         } finally { stagingBusy = false }
+    }
+
+    val providerOwner by MobsterSession.accountId.collectAsState()
+    val primaryProviderRows = rememberPrimaryProviderRows(
+        providerOwner, if (liveSurface) "live" else "home", feedQuery,
+        requestGeneration, homeScreenResumed && !showNativeRooms && !showOpenDiscovery && !loading
+    )
+    val visibleProviderRows = primaryProviderRows.filterNot { row ->
+        videos.any { MobsterFeedIdentity.key(it.url) == MobsterFeedIdentity.key(row.sourcePage) }
+    }
+    fun openPrimarySource(url: String) {
+        activePlayer = null
+        onOfficialVideo?.invoke(null, "", "")
+        context.startService(Intent(context,MobsterPlaybackService::class.java)
+            .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
+        openPrimaryProviderSource(context,url)
     }
 
     val pullRefreshState = rememberPullRefreshState(
@@ -1353,6 +1369,7 @@ fun VideoDiscoverySection(
             }
         }
         items(videos, key = { it.url }) { video ->
+            Column {
             Box {
             FeedVideoCard(
                 video = video,
@@ -1476,11 +1493,15 @@ fun VideoDiscoverySection(
                 onCopy = { copyFeedLink(context, video.url) }
             )
             }
+            if (videos.firstOrNull()?.url == video.url)
+                PrimaryProviderShelf(visibleProviderRows, onOpen = ::openPrimarySource)
+            }
         }
         if (videos.isNotEmpty() && loading) {
             item(key = "append-skeleton") { FeedSkeletonCard() }
         }
         item {
+            if (videos.isEmpty()) PrimaryProviderShelf(visibleProviderRows,onOpen=::openPrimarySource)
             when {
                 loading -> Text("Loading more videos…", Modifier.fillMaxWidth().padding(8.dp),
                     style = MaterialTheme.typography.labelSmall,

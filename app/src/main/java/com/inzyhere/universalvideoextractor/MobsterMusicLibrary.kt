@@ -427,6 +427,9 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
         candidate = { if (resumed && collection == "open" && !openBusy && !openError) openNext else null }) { cursor ->
         loadOpenContinuation(cursor)
     }
+    val primaryMusicRows = rememberPrimaryProviderRows(owner,"music",
+        collection.removePrefix("search:").takeIf { collection.startsWith("search:") }.orEmpty(),
+        feedRefresh,resumed && (collection == "feed" || collection.startsWith("search:")) && !feedBusy)
     Box(Modifier.fillMaxSize()) {
     LazyColumn(Modifier.fillMaxSize(), state = feedListState, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 100.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -571,6 +574,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
             }
         }
         itemsIndexed(recommendations, key = { _, track -> track.url }) { index, track ->
+            Column {
             Row(Modifier.fillMaxWidth().clickable(enabled = !cachedPreview) { playRecommended(index) }.padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Surface(Modifier.size(54.dp), shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
@@ -635,7 +639,12 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                 }
                 IconButton(onClick = { playRecommended(index) }) { Icon(Icons.Filled.PlayArrow, "Play track") }
             }
+            if (index == 0 && (collection == "feed" || collection.startsWith("search:")))
+                PrimaryProviderShelf(primaryMusicRows,onOpen=::openSource)
+            }
         }
+        if (recommendations.isEmpty() && (collection == "feed" || collection.startsWith("search:")))
+            item(key="primary-music-sources") { PrimaryProviderShelf(primaryMusicRows,onOpen=::openSource) }
         if (feedBusy && recommendations.isNotEmpty()) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         }
         if (collection == "downloads") {
