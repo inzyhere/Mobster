@@ -177,3 +177,6 @@ Added opt-in platform-independent provider batch endpoint, bounded parallel meta
 
 ## Android provider batch integration checkpoint
 Typed reusable multi-lane transport, independent continuation validation and explicit opt-in compatibility fallback; existing Open Music and Home/Live source discovery panels now request single lanes through the batch API where enabled. Failed page retries preserve existing rows/cursor; no unauthorized or rate-limit fallback. Combined multi-provider rendering and backend personalized native/external merge remain pending. Flag off; no deployment or build, tests unexecuted.
+
+## Provider ranking integration checkpoint
+Reused shared backend recommendation engine for individual and merged provider batch ordering, with existing signed-in interaction profile hydration and guest baseline. All continuation and partial-result boundaries preserved; no external playback rights or native engagement minted. Existing single-lane Android panels receive reordered results, combined rendering remains next. Default-off batch and migration 040 staged; no build/tests/deploy.

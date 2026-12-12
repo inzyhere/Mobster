@@ -1331,6 +1331,16 @@ class PostgresFeedRepository:
             feed_item={'contentId': content_id, 'sourceType': 'catalogue_asset', 'mediaType': 'audio'})
         return {'contentId': content_id, 'mediaUrl': url, 'expiresInSeconds': 300} if url else None
 
+    def provider_ranking_profile(self, account_id):
+        """Reuse trusted native interactions for signed-in provider discovery.
+
+        External source pages are not native feed events. No guest session is
+        minted, no provider history is written, and no profile is sent upstream.
+        """
+        if not account_id:
+            return {}, {}
+        return self._ranking_profile([], account_id, None, "home")
+
     def _ranking_profile(self, candidates, account_id, session_id, surface):
         content_ids = [item["contentId"] for item in candidates]
         with self.connection.cursor() as cur:

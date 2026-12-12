@@ -433,7 +433,7 @@ class FeedHttpApi:
                 connection.commit()
                 return self._response(start_response, "200 OK", result)
             if provider_batch_route:
-                from .provider_batch import aggregate, enabled, QUOTA_KEY
+                from .provider_batch import aggregate, enabled, QUOTA_KEY, rank_batch
                 if not callable(environ.get(QUOTA_KEY)):
                     return self._response(start_response, "503 Service Unavailable", self._problem(
                         request_id, 503, "provider_batch_unavailable", "Provider aggregation unavailable", retryable=True))
@@ -443,6 +443,24 @@ class FeedHttpApi:
                 if environ.get("QUERY_STRING", ""):
                     raise ValueError("provider batch does not accept query parameters")
                 result = aggregate(self.cursor_secret, account_id, self._read_json(environ), environ[QUOTA_KEY])
+                profile, catalogue = {}, {}
+                if account_id and result["items"]:
+                    try:
+                        # Upstream calls have completed before acquiring a DB
+                        # connection. A ranking-context failure cannot hide discovery.
+                        connection = self.connection_factory()
+                        repository = self.repository_factory(connection, self.cursor_secret)
+                        profile, catalogue = repository.provider_ranking_profile(account_id)
+                    except Exception:
+                        self._rollback(connection)
+                        profile, catalogue = {}, {}
+                if result["items"]:
+                    try:
+                        result = rank_batch(result, profile, catalogue)
+                    except Exception:
+                        # Preserve every provider page and continuation on optional
+                        # ranking failure; the existing round robin is the fallback.
+                        result["ranking"] = "provider_order"
                 return self._response(start_response, "200 OK", result)
             if video_provider_route:
                 from .feed_continuation import InvalidContinuation

@@ -243,3 +243,56 @@ def rank_live_candidates(candidates, profile=None, *, interaction_catalogue=None
     # candidates at the tail rather than consume them invisibly on a page.
     seen = {item["contentId"] for item in ranked}
     return ranked + [item for item in candidates if item["contentId"] not in seen]
+
+
+def rank_provider_candidates(candidates, profile=None, *, surface="home",
+                             query="", interaction_catalogue=None):
+    """Rank already-validated external metadata using the existing engine.
+
+    Provider identities never become native content IDs or playback grants.
+    A creator display-name match is not evidence of a native follow relationship.
+    Ranking cannot consume eligible rows or change a provider cursor.
+    """
+    if surface not in {"home", "music", "live"}:
+        raise ValueError("unsupported provider ranking surface")
+    originals, prepared = {}, []
+    for row in candidates:
+        if (not isinstance(row, dict) or row.get("playbackPolicy") != "source_page_only"
+                or row.get("licenseVerified") is not False
+                or row.get("provider") not in {"peertube", "openverse"}):
+            raise ValueError("validated provider metadata required")
+        identity = str(row.get("id") or "")
+        provider = row["provider"]
+        if not identity.startswith(provider + ":") or not row.get("sourcePage"):
+            raise ValueError("invalid provider identity")
+        media = row.get("mediaType")
+        if media not in {"audio", "video"}:
+            raise ValueError("unsupported provider media")
+        if surface == "music" and media != "audio":
+            raise ValueError("non-audio candidate in music")
+        if surface == "live" and (media != "video" or row.get("liveState") not in {"live", "upcoming"}):
+            raise ValueError("non-live candidate in live")
+        key = "external-provider:" + identity
+        if key in originals:
+            continue
+        originals[key] = row
+        prepared.append({
+            "url": key,
+            "title": str(row.get("title") or "")[:300],
+            "uploader": str(row.get("creator") or "")[:200],
+            "platform": provider,
+            "media_type": media,
+            "category": "music" if media == "audio" else "",
+            "duration": max(0, engine._safe_int(row.get("durationMs")) // 1000),
+        })
+    trusted = adapt_profile(profile, interaction_catalogue)
+    trusted["active_query"] = str(query or "")[:100]
+    # Native creator IDs and display names are not verified external identities.
+    for key in ("followed_creators", "followed_creator_ids", "followed_creator_keys", "creator_affinity"):
+        trusted.pop(key, None)
+    ranked = engine.rank_candidates(prepared, trusted, surface=surface)
+    output = [originals[item["url"]] for item in ranked if item.get("url") in originals]
+    returned = {row["id"] for row in output}
+    # Keep pagination complete even if a future ranker suppresses candidates.
+    output.extend(row for row in originals.values() if row["id"] not in returned)
+    return output

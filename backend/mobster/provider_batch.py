@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor, wait
 from .provider_gateway import PROVIDERS, discover_provider, ProviderUnavailable
 from .feed_continuation import InvalidContinuation
 from .provider_deduplication import MAX_CURSOR_LENGTH
+from .recommendation.service import rank_provider_candidates
 
 BATCH_PATH = "/feed/providers/batch"
 QUOTA_KEY = "mobster.provider_batch.reserve"
@@ -170,3 +171,28 @@ def aggregate(secret, account, payload, reserve, *, deadline=_DEADLINE):
     return {"version":1, "lanes":ordered, "items":merged,
             "hasMore":any(lane["hasMore"] for lane in ordered),
             "partial":any(lane["status"] != "ok" for lane in ordered)}
+
+
+def rank_batch(result, profile=None, interaction_catalogue=None):
+    """Reorder complete successful lanes and the deduplicated merged page.
+
+    Continuations, retry boundaries and upstream responses are independent of
+    the ordering. Never expose the account's profile or write feed events here.
+    """
+    ordered = []
+    for lane in result["lanes"]:
+        items = lane["items"]
+        if lane["status"] == "ok" and items:
+            items = rank_provider_candidates(items, profile, surface=lane["surface"],
+                query=lane["q"], interaction_catalogue=interaction_catalogue)
+        ordered.append(dict(lane, items=items))
+    # Use the same engine for the combined page, not a second set of scoring
+    # weights. The original round-robin order is the stable tie-break input.
+    populated = [lane for lane in ordered if lane["items"]]
+    surfaces = {lane["surface"] for lane in populated}
+    queries = {lane["q"] for lane in populated}
+    surface = next(iter(surfaces)) if len(surfaces) == 1 else "home"
+    query = next(iter(queries)) if len(queries) == 1 else ""
+    merged = rank_provider_candidates(result["items"], profile, surface=surface,
+        query=query, interaction_catalogue=interaction_catalogue)
+    return dict(result, lanes=ordered, items=merged, ranking="shared_engine_v1")
