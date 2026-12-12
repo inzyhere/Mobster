@@ -145,11 +145,11 @@ private data class MobsterDirectoryResult(
 )
 private data class MobsterDirectoryPage(val results: List<MobsterDirectoryResult>, val hasMore: Boolean, val sourceLabel: String = "Mobster Search")
 
-private suspend fun searchMobsterDirectory(query: String, page: Int): MobsterDirectoryPage =
+private suspend fun searchMobsterDirectory(query: String, page: Int, suggestionsOnly: Boolean = false): MobsterDirectoryPage =
     withContext(Dispatchers.IO) {
         val baseUrl = BuildConfig.MOBSTER_SEARCH_API_BASE_URL.trim().trimEnd('/')
         require(baseUrl.startsWith("https://")) { "Mobster Search service is not configured with a secure HTTPS endpoint." }
-        val requestUrl = URL("$baseUrl/v1/search?q=${Uri.encode(query)}&page=$page&limit=10&kind=web")
+        val requestUrl = URL("$baseUrl/v1/search?q=${Uri.encode(query)}&page=$page&limit=10&kind=${if (suggestionsOnly) "suggest" else "web"}")
         val connection = (requestUrl.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             instanceFollowRedirects = false
@@ -211,11 +211,12 @@ private suspend fun searchMobsterDirectory(query: String, page: Int): MobsterDir
                         domain = domain,
                         snippet = item.optString("snippet").take(1_000),
                         alternateSources = alternates,
-                        sourceLabel = "Mobster Index"
+                        sourceLabel = item.optString("source_label").takeIf { it == "Tavily Web" } ?: "Mobster Index"
                     ))
                 }
             }
-            MobsterDirectoryPage(parsed.distinctBy { it.url }, payload.optBoolean("has_more"))
+            MobsterDirectoryPage(parsed.distinctBy { it.url }, payload.optBoolean("has_more"),
+                payload.optString("source_label").takeIf { it == "Tavily Web" } ?: "Mobster Search")
         } finally {
             connection.disconnect()
         }
@@ -1033,7 +1034,7 @@ private fun DiscoverySearchScreen(
             BuildConfig.MOBSTER_SEARCH_API_BASE_URL.isBlank()) return@LaunchedEffect
         delay(450)
         val titles = try {
-            matching(searchMobsterDirectory(prefix, 0).results.map { it.title })
+            matching(searchMobsterDirectory(prefix, 0, suggestionsOnly = true).results.map { it.title })
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (_: Exception) { emptyList() }
         if (!hasSearched && query.trim() == prefix)
@@ -1238,8 +1239,15 @@ private fun DiscoverySearchScreen(
                 )
             }
             if (selectedTab == "Web") {
+                val webListState = androidx.compose.foundation.lazy.rememberLazyListState()
+                MobsterAutomaticTail(webListState,searchGeneration,3,candidate = {
+                    if (!loading && directoryError.isBlank() && directoryHasMore && directoryPage < 100)
+                        directoryPage + 1 else null
+                }) { next ->
+                    if (!loading && directoryPage + 1 == next) runSearch(query,"Web",append=true)
+                }
                 LazyColumn(
-                    Modifier.weight(1f).fillMaxWidth(),
+                    Modifier.weight(1f).fillMaxWidth(), state=webListState,
                     verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm)
                 ) {
@@ -1315,11 +1323,7 @@ private fun DiscoverySearchScreen(
                             }
                         }
                     }
-                    if (directoryHasMore && directoryPage < 100) item {
-                        TextButton(onClick = { runSearch(query, "Web", append = true) }, enabled = !loading) {
-                            Text(if (loading) "Loading…" else "Load more")
-                        }
-                    }
+                    if (directoryHasMore && loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                     if (directoryResults.isEmpty() && directoryError.isBlank() && !loading) item {
                         Column(Modifier.fillMaxWidth().padding(MobsterSpacing.md),
                             verticalArrangement = Arrangement.spacedBy(8.dp)) {

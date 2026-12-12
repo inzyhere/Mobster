@@ -6,6 +6,7 @@ from threading import BoundedSemaphore
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Request
+from .global_web_search import search as global_search, QUOTA_KEY, GlobalSearchUnavailable
 
 MAX_RESPONSE = 2 * 1024 * 1024
 NODE_SEARCH = "http://127.0.0.1:8787/v1/search"
@@ -29,7 +30,7 @@ def parse_search(raw):
     page = int(params.get("page", ["0"])[0])
     limit = int(params.get("limit", ["10"])[0])
     kind = params.get("kind", [""])[0]
-    if not 0 <= page <= 100 or not 1 <= limit <= 20 or kind not in ("","web","video"):
+    if not 0 <= page <= 100 or not 1 <= limit <= 20 or kind not in ("","web","video","suggest"):
         raise ValueError("invalid search bounds")
     result = {"q":q,"page":page,"limit":limit}
     if kind:
@@ -38,7 +39,7 @@ def parse_search(raw):
 
 
 def safe_url(value):
-    if not isinstance(value,str) or not 1 <= len(value) <= 2048 or any(ch.isspace() or ord(ch) < 32 for ch in value):
+    if not isinstance(value,str) or not 1 <= len(value) <= 2048 or any(ch.isspace() or ord(ch) < 32 or ch == chr(92) for ch in value):
         return False
     try:
         parsed = urlsplit(value)
@@ -83,9 +84,10 @@ def validate_response(raw, params):
 
 
 class SearchGateway:
-    def __init__(self, application, *, enabled=False):
+    def __init__(self, application, *, enabled=False, global_key=""):
         self.application = application
         self.enabled = enabled
+        self.global_key = global_key.strip()
         self.slots = BoundedSemaphore(4)
         # No environment proxies, redirects, credentials or caller-selected host.
         self.opener = build_opener(ProxyHandler({}), NoRedirect())
@@ -114,7 +116,29 @@ class SearchGateway:
             return self.reply(start_response,"503 Service Unavailable",{"code":"search_busy"},
                               [("Retry-After","2")])
         try:
-            request = Request(NODE_SEARCH + "?" + urlencode(params),
+            # Suggestions are local-only and never consume global free credits.
+            if self.global_key and params.get("kind") in (None,"web") and params["page"] == 0:
+                reserve = environ.get(QUOTA_KEY)
+                if not callable(reserve):
+                    return self.reply(start_response,"503 Service Unavailable",{"code":"search_unavailable"})
+                try:
+                    allowed, retry_after = reserve()
+                except Exception:
+                    return self.reply(start_response,"503 Service Unavailable",{"code":"search_unavailable"})
+                if allowed:
+                    try:
+                        result = global_search(self.opener,self.global_key,params)
+                        return self.reply(start_response,"200 OK",result)
+                    except GlobalSearchUnavailable:
+                        # Local index is a legitimate fallback, not fabricated global results.
+                        pass
+                else:
+                    return self.reply(start_response,"429 Too Many Requests",{"code":"global_search_quota"},
+                        [("Retry-After",str(retry_after))])
+            local_params = dict(params)
+            if local_params.get("kind") == "suggest":
+                local_params["kind"] = "web"
+            request = Request(NODE_SEARCH + "?" + urlencode(local_params),
                               headers={"Accept":"application/json"})
             with self.opener.open(request,timeout=8) as response:
                 raw = response.read(MAX_RESPONSE + 1)

@@ -189,3 +189,6 @@ Combined discovery's initial page now optionally includes eligible native Music 
 
 ## Primary feed integration checkpoint
 Staged Home/Live/Music primary-list supplemental ranked provider shelves with coarse-interest retrieval, source-only actions and strict single-attempt bounds. Existing player and feed indices preserved; combined discovery remains full independent pagination; no native Home/Live playback migration or new upstream provider. Both batch and primary flags default off. Next: global search provider, release blockers, then user-authorized APK build; freeze new feature scope. Tests added unexecuted; no deployment or build.
+
+## Global web search checkpoint
+Existing /v1/search gateway supports optional server-only Tavily basic web listings, daily shared quota, default Android platform origin, automatic local pagination and local-only suggestions. Google Custom Search retirement makes it unsuitable for a new rollout; no paid service enabled. See docs/MOBSTER_GLOBAL_WEB_SEARCH.md for key/flag and smoke test steps. Key, backend deployment, live result quality, local index availability and regression/build verification pending. Next release blockers, migration/deployment, then APK build via OpenCode; scope frozen.
