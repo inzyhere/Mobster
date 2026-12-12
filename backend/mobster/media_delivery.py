@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 import uuid
 from urllib.parse import urlsplit
+from .music_offline_policy import listener_downloads_enabled, LISTENER_CONDITION
 
 
 class NeonMediaDeliveryAdapter:
@@ -58,6 +59,13 @@ class NeonMediaDeliveryAdapter:
             if not callable(getattr(self.storage, "create_download_url", None)):
                 return None
 
+        download_condition = ""
+        if download:
+            download_condition = " AND c.creator_account_id = %s::uuid"
+            if listener_downloads_enabled():
+                download_condition = (
+                    " AND (c.creator_account_id = %s::uuid OR " + LISTENER_CONDITION + ")"
+                )
         with connection.cursor() as cur:
             cur.execute(
                 """SELECT u.storage_object_key, u.object_version, u.verified_sha256,
@@ -127,7 +135,7 @@ class NeonMediaDeliveryAdapter:
                          SELECT 1 FROM account_block b
                          WHERE (b.blocker_account_id = %s::uuid AND b.blocked_account_id = c.creator_account_id)
                             OR (b.blocked_account_id = %s::uuid AND b.blocker_account_id = c.creator_account_id)
-                     ))""" + (" AND c.creator_account_id = %s::uuid" if download else ""),
+                     ))""" + download_condition,
                 (asset_id, source_type, asset_id, source_type,
                  feed_item.get("contentId"), account_id, account_id,
                  account_id, account_id, account_id, account_id, account_id, account_id)
@@ -187,7 +195,7 @@ class NeonMediaDeliveryAdapter:
         return url
 
     def resolve_music_download(self, connection, content_id, account_id):
-        """Issue a separate attachment grant for an uploader's own published audio."""
+        """Issue a separate attachment grant for authorized published native audio."""
         return self.resolve_published_asset(
             connection, content_id, purpose="download", expires_in_seconds=300,
             feed_item={"contentId": content_id, "sourceType": "catalogue_asset", "mediaType": "audio"},

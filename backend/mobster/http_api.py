@@ -265,6 +265,11 @@ class FeedHttpApi:
         is_account_security_route = is_credentials_route or is_passkey_revoke_route
         music_playback_match = re.fullmatch(r"/feed/music/([0-9a-fA-F-]{36})/playback", path)
         music_download_match = re.fullmatch(r"/music/tracks/([0-9a-fA-F-]{36})/download", path)
+        music_policy_match = re.fullmatch(r"/music/tracks/([0-9a-fA-F-]{36})/download-policy", path)
+        music_policy_queue = path == "/music/download-policies/pending"
+        if (music_policy_match and method != "POST") or (music_policy_queue and method != "GET"):
+            return self._response(start_response, "405 Method Not Allowed",
+                self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
         music_library_match = re.fullmatch(r"/music/library/(recent|saved|liked)", path)
         music_open_route = path == "/music/discover/openverse"
         provider_name = PROVIDER_PATHS.get(path)
@@ -276,7 +281,7 @@ class FeedHttpApi:
             return self._response(start_response, "405 Method Not Allowed", self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
         if (music_playback_match or music_download_match or music_library_match or music_playlist_tracks_match or music_creator_route or music_open_route or video_provider_route) and method != "GET":
             return self._response(start_response, "405 Method Not Allowed", self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
-        if path not in {"/feed", "/feed/events", "/feed/feedback", "/social/posts", "/topics"} and not is_rights_route and not is_review_route and not is_review_queue_route and not is_content_review_route and not is_content_review_queue_route and not asset_rights_submit_route and not asset_rights_review_route and not asset_rights_queue_route and not asset_moderation_route and not asset_moderation_queue_route and not asset_status_route and not asset_download_route and not asset_publish_route and not is_upload_create_route and not is_upload_finalize_route and not is_auth_route and not is_account_security_route and not is_owner_uploads_route and not is_my_profile_route and not is_account_profile_route and not is_username_claim_route and not is_library_route and not is_engagement_sync_route and not is_community_route and not is_notification_route and not is_follow_route and not is_post_like_route and not is_comment_route and not is_comment_review_route and not is_community_media_route and not is_relationship_read and not is_block_route and not is_account_search and not is_asset_grant and not is_avatar_route and not is_report_route and not is_report_review_route and not is_withdraw_route and not is_review_access_route and not is_safety_queue_route and not is_preview_route and not music_playback_match and not music_download_match and not music_library_match and not music_playlist_route and not music_playlist_tracks_match and not music_creator_route and not music_open_route and not video_provider_route and not live_control_route:
+        if path not in {"/feed", "/feed/events", "/feed/feedback", "/social/posts", "/topics"} and not is_rights_route and not is_review_route and not is_review_queue_route and not is_content_review_route and not is_content_review_queue_route and not asset_rights_submit_route and not asset_rights_review_route and not asset_rights_queue_route and not asset_moderation_route and not asset_moderation_queue_route and not asset_status_route and not asset_download_route and not asset_publish_route and not is_upload_create_route and not is_upload_finalize_route and not is_auth_route and not is_account_security_route and not is_owner_uploads_route and not is_my_profile_route and not is_account_profile_route and not is_username_claim_route and not is_library_route and not is_engagement_sync_route and not is_community_route and not is_notification_route and not is_follow_route and not is_post_like_route and not is_comment_route and not is_comment_review_route and not is_community_media_route and not is_relationship_read and not is_block_route and not is_account_search and not is_asset_grant and not is_avatar_route and not is_report_route and not is_report_review_route and not is_withdraw_route and not is_review_access_route and not is_safety_queue_route and not is_preview_route and not music_playback_match and not music_download_match and not music_policy_match and not music_policy_queue and not music_library_match and not music_playlist_route and not music_playlist_tracks_match and not music_creator_route and not music_open_route and not video_provider_route and not live_control_route:
             return self._response(start_response, "404 Not Found",
                                   self._problem(request_id, 404, "not_found", "Not Found"))
         if (path in {"/feed", "/feed/feedback", "/topics", "/moderation/rights-declarations", "/moderation/social-posts", "/moderation/asset-rights-declarations", "/moderation/catalogue-assets"} and method != "GET") or ((asset_status_route or asset_download_route) and method != "GET") or (
@@ -494,6 +499,20 @@ class FeedHttpApi:
                 result = repository.get_music_library("playlist" if music_playlist_tracks_match else music_library_match.group(1),
                     account_id=account_id, feed_session_token=self._header(environ, "X-Feed-Session") or None,
                     limit=limit, cursor=cursor, **kwargs)
+                connection.commit()
+                return self._response(start_response, "200 OK", result)
+
+            if music_policy_match or music_policy_queue:
+                from .music_offline_policy import listener_downloads_enabled, change_permission, pending_permissions
+                if not listener_downloads_enabled():
+                    return self._response(start_response, "503 Service Unavailable",
+                        self._problem(request_id, 503, "download_policy_unavailable", "Download policy unavailable"))
+                if not account_id:
+                    raise PermissionError("sign-in required")
+                if environ.get("QUERY_STRING", ""):
+                    raise ValueError("download policy does not accept query parameters")
+                result = pending_permissions(connection, account_id) if music_policy_queue else change_permission(
+                    connection, account_id, music_policy_match.group(1), self._read_json(environ))
                 connection.commit()
                 return self._response(start_response, "200 OK", result)
 

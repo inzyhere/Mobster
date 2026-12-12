@@ -58,6 +58,8 @@ class DatabaseRateLimitMiddleware:
             return ("music-download", 15, 60)
         if method == "GET" and (path.startswith("/music/") or path.startswith("/feed/music/")):
             return ("music-read", 90, 60)
+        if method == "POST" and path.startswith("/music/tracks/") and path.endswith("/download-policy"):
+            return ("music-download-policy", 15, 60)
         if path == "/music/playlists" and method == "POST":
             return ("music-write", 30, 60)
         if method == "PATCH" and path.startswith("/moderation/"):
