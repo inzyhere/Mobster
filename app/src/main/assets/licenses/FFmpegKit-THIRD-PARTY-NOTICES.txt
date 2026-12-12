@@ -5,8 +5,9 @@ Include this file in your application's "Open Source Licenses" or "About"
 screen, or bundle it as an asset accessible to the user. This is required
 by the LGPL license under which FFmpeg is distributed.
 
-Your application code is NOT affected by the LGPL. You may keep your
-source code proprietary and sell your application commercially.
+Proprietary application distribution may be compatible with the LGPL only
+when all applicable license conditions are satisfied. This notice alone
+is not evidence of compliance.
 
 --------------------------------------------------------------------------------
 FFMPEG
@@ -33,15 +34,18 @@ Licensed under the GNU Lesser General Public License (LGPL) version 3.
 SOURCE CODE
 --------------------------------------------------------------------------------
 The complete corresponding source code is available at:
-    https://github.com/ffmpegkit-maintained/ffmpeg-kit
+    https://github.com/ffmpegkit-maintained/ffmpeg/tree/469e560
+Release: https://github.com/ffmpegkit-maintained/ffmpeg/releases/tag/v8.1.9-lts-android
+Source mapping: https://github.com/ffmpegkit-maintained/ffmpeg/blob/main/docs/CORRESPONDING-SOURCE.md
 
 --------------------------------------------------------------------------------
 LIBRARY REPLACEMENT (LGPL section 4)
 --------------------------------------------------------------------------------
 The FFmpeg libraries are included as dynamically linked shared libraries
 (.so files) inside the AAR. They are not statically linked into the
-application code. A user may produce a modified version from the source
-code above and replace them, in accordance with the terms of the LGPL.
+application code. Distribution must provide a compliant way for recipients to use modified
+library versions, including any required materials and permissions under
+the LGPL. The actual APK replacement/relink procedure must be verified.
 
 --------------------------------------------------------------------------------
 Build scripts and packaging: copyright (c) 2026 Jokobee (www.jokobee.com)
