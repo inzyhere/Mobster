@@ -126,6 +126,8 @@ if [[ "$MODE" == "--check" ]]; then
   exit 0
 fi
 
+"${PYTHON_BIN}" "$ROOT/scripts/prepare-firebase-config.py"
+
 # Chaquopy's yt-dlp Android runtime expects the pinned ARM64 QuickJS shared library.
 QUICKJS_DIR="$ROOT/app/src/main/jniLibs/arm64-v8a"
 QUICKJS_LIB="$QUICKJS_DIR/libqjs.so"

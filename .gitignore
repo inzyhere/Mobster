@@ -69,3 +69,6 @@ service-account*.json
 *.dump
 *.pgdump
 *.backup
+
+# Local Firebase Android client configuration
+**/google-services.json
