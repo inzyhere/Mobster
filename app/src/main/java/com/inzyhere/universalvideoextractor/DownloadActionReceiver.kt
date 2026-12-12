@@ -80,6 +80,8 @@ class DownloadActionReceiver : BroadcastReceiver() {
                             .setInitialDelay(remainingDelay, java.util.concurrent.TimeUnit.MILLISECONDS)
                             .setInputData(data)
                             .addTag(DownloadWorker.TAG)
+                            .apply { NativeMusicDownload.taskTag(data.getString(DownloadWorker.KEY_NATIVE_OWNER),
+                                data.getString(DownloadWorker.KEY_URL))?.let { addTag(it) } }
                             .build()
                         // Flush the new work UUID's recovery snapshot without
                         // blocking Android's notification broadcast thread.

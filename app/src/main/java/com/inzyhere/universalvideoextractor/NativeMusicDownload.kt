@@ -28,6 +28,12 @@ internal object NativeMusicDownload {
     private val extensions = mapOf("audio/mpeg" to "mp3", "audio/mp3" to "mp3",
         "audio/flac" to "flac", "audio/ogg" to "ogg", "application/ogg" to "ogg", "audio/mp4" to "m4a")
 
+    fun taskTag(owner: String?, key: String?): String? {
+        val id = key?.let(MobsterMusicFeedApi::contentId) ?: return null
+        val account = runCatching { java.util.UUID.fromString(owner).toString() }.getOrNull() ?: return null
+        return "native-audio:" + account + ":" + id
+    }
+
     suspend fun enqueueWithFeedback(context: Context, track: PlayerQueueItem, owner: String) {
         try {
             val queued = withContext(Dispatchers.IO) {
@@ -36,10 +42,13 @@ internal object NativeMusicDownload {
                     val id = MobsterMusicFeedApi.contentId(track.url) ?: error("Invalid track")
                     val account = java.util.UUID.fromString(owner).toString()
                     val root = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
-                    val directory = File(root, "mobster_jobs/native-" + account + "-" + id)
+                    val directory = File(root, "mobster_jobs/" + java.util.UUID.randomUUID())
                     val manager = WorkManager.getInstance(context)
                     val unique = DownloadWorker.uniqueName(directory.name)
-                    if (manager.getWorkInfosForUniqueWork(unique).get().any { !it.state.isFinished }) {
+                    val tag = taskTag(account, track.url) ?: error("Invalid track")
+                    if (manager.getWorkInfosByTag(tag).get().any {
+                            !it.state.isFinished || it.outputData.getString("status") == "paused"
+                        }) {
                         false
                     } else {
                         check(directory.exists() || directory.mkdirs())
@@ -52,7 +61,7 @@ internal object NativeMusicDownload {
                             .putString(DownloadWorker.KEY_JOB_DIR, directory.absolutePath).build()
                         val request = OneTimeWorkRequestBuilder<DownloadWorker>()
                             .setConstraints(DownloadWorker.networkConstraints(context))
-                            .setInputData(data).addTag(DownloadWorker.TAG).build()
+                            .setInputData(data).addTag(DownloadWorker.TAG).addTag(tag).build()
                         DownloadTaskManager.record(context, request.id, data)
                         check(MobsterSession.accountId.value == owner)
                         manager.enqueueUniqueWork(unique, ExistingWorkPolicy.KEEP, request).result.get()

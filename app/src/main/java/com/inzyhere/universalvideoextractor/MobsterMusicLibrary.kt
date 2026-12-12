@@ -565,7 +565,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                         })
                         if (owner != null && track.channelId == owner) DropdownMenuItem(text = { Text("Download audio") }, onClick = {
                             menu = false
-                            scope.launch { NativeMusicDownload.enqueueWithFeedback(context, track, owner) }
+                            scope.launch { NativeMusicDownload.enqueueWithFeedback(context, track, track.channelId) }
                         })
                         if (owner != null) DropdownMenuItem(text = { Text("Add to playlist") }, onClick = {
                             menu = false; addTrack = track

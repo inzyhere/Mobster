@@ -212,6 +212,8 @@ object DownloadTaskManager {
             .setInitialDelay(remainingDelay, TimeUnit.MILLISECONDS)
             .setInputData(requestData)
             .addTag(DownloadWorker.TAG)
+            .apply { NativeMusicDownload.taskTag(requestData.getString(DownloadWorker.KEY_NATIVE_OWNER),
+                requestData.getString(DownloadWorker.KEY_URL))?.let { addTag(it) } }
             .build()
         record(context, request.id, requestData)
         WorkManager.getInstance(context).enqueueUniqueWork(
@@ -248,6 +250,8 @@ object DownloadTaskManager {
             .setInitialDelay(remainingDelay, TimeUnit.MILLISECONDS)
             .setInputData(requestData)
             .addTag(DownloadWorker.TAG)
+            .apply { NativeMusicDownload.taskTag(requestData.getString(DownloadWorker.KEY_NATIVE_OWNER),
+                requestData.getString(DownloadWorker.KEY_URL))?.let { addTag(it) } }
             .build()
         record(context, request.id, requestData)
         WorkManager.getInstance(context).enqueueUniqueWork(
