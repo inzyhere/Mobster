@@ -30,3 +30,11 @@ References:
 - https://pypi.org/project/mutagen/
 - https://bellard.org/quickjs/quickjs.html
 - https://central.sonatype.com/artifact/org.libtorrent4j/libtorrent4j-android-arm64/2.1.0-39
+
+## Remediation update
+
+The Android Gradle configuration now installs the pinned yt-dlp core and, for Python 3.11, explicitly lists the previous default dependencies other than Mutagen. The existing requests pin satisfies the upstream requests range; CPython uses brotli rather than brotlicffi. Python 3.14 retains its existing core-only profile. Inspection of all seven tracked Android Python modules found no direct Mutagen import or thumbnail-embedding postprocessor configuration. Upstream documents Mutagen as optional for thumbnail embedding in certain formats.
+
+This removes the direct default-extra dependency on Mutagen, not proof of absence from a resolved or distributed APK. Check resolved Python distributions and actual APK contents; verify playback, audio downloads, metadata, thumbnails and the production build before distributing. No build or runtime verification was performed for this change. Existing release APKs are unchanged. EJS bundles code under Unlicense, MIT and ISC; preserve relevant license texts. Other unresolved compliance obligations remain.
+
+References: https://github.com/yt-dlp/yt-dlp/blob/2026.10.26/pyproject.toml and https://github.com/yt-dlp/ejs.

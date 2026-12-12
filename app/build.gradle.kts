@@ -85,13 +85,19 @@ chaquopy {
             // ytdlp_bridge imports requests unconditionally; do not rely on
             // yt-dlp's optional extras to supply an application dependency.
             install("requests==2.32.5")
-            // Python 3.14 is a compile-review compatibility target. Its Android
-            // wheel set cannot resolve the default extra (Brotli in particular).
-            // Keep full production dependencies on the default Python 3.11 target.
-            if (mobsterPythonVersion == "3.14") {
-                install("yt-dlp==2026.10.26")
-            } else {
-                install("yt-dlp[default]==2026.10.26")
+            install("yt-dlp==2026.10.26")
+            // Python 3.14 is a compile-review compatibility target. Keep its
+            // existing core-only profile because Android wheels are limited.
+            // For 3.11 retain the upstream default extra's dependencies except
+            // GPL-licensed Mutagen (optional thumbnail embedding).
+            // Explicit requirements avoid silently adding new default extras.
+            if (mobsterPythonVersion == "3.11") {
+                install("brotli")
+                install("certifi>=2026.10.19")
+                install("pycryptodomex")
+                install("urllib3>=2.0.2,<3")
+                install("websockets>=13.0")
+                install("yt-dlp-ejs==0.8.0")
             }
         }
     }
