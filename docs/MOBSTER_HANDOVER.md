@@ -162,3 +162,6 @@ Bounded server eligibility lookup integrated into music feed/search and collecti
 
 ## Native resumable audio checkpoint
 Implemented account/content/hash-bound partial-file checkpoints, fresh grant per retry, strict HTTP range validation, clean fallback on ignored/unsatisfiable ranges, full SHA-256 before publication, and reuse of verified bytes after publication interruption. Cancellation/denial clear partials; WorkManager automatic retry no longer writes a native pause marker. Pure range regression tests added, not executed. Migration 040 and listener rollout still staged; creator/moderator UI and actual provider/device verification remain pending. No manual deployment or APK build.
+
+## Music offline rights management checkpoint
+Owner policy read endpoint, My uploads request/status/revoke dialog, existing moderation rights queue approval/rejection, evidence/hash review and server feature discovery added. Migration 040 and listener feature flag remain staged. No manual deployment, build or runtime verification. Next: close remaining native Music validation and resume unified endless-feed/provider work; do not claim listener rollout until migration and actual tests.

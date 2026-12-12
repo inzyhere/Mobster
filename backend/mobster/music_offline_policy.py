@@ -121,3 +121,23 @@ def pending_permissions(connection, reviewer_id):
         rows = cur.fetchall()
     return {"items": [{"permissionId":str(r[0]),"contentId":str(r[1]),"creatorId":str(r[2]),
         "evidence":r[3],"title":r[4],"sha256":r[5]} for r in rows]}
+
+
+def owner_permission(connection, account_id, content_id):
+    """Read current request state only for the active uploader."""
+    actor = str(uuid.UUID(str(account_id)))
+    asset = str(uuid.UUID(str(content_id)))
+    with connection.cursor() as cur:
+        cur.execute("""SELECT 1 FROM content_item c
+            JOIN fluxhub_account a ON a.account_id=c.creator_account_id AND a.account_status='active'
+            WHERE c.content_id=%s AND c.creator_account_id=%s
+              AND c.source_type='catalogue_asset' AND c.media_type='audio'""", (asset, actor))
+        if not cur.fetchone():
+            raise PermissionError("owned native audio required")
+        cur.execute("""SELECT permission_id,state,review_note FROM music_offline_permission
+            WHERE content_id=%s AND creator_account_id=%s
+            ORDER BY (state IN ('pending','approved')) DESC,requested_at DESC,permission_id DESC LIMIT 1""",
+            (asset, actor))
+        row = cur.fetchone()
+    return {"contentId":asset,"permissionId":str(row[0]) if row else None,
+            "state":row[1] if row else "not_requested","reviewNote":row[2] if row else ""}

@@ -285,7 +285,7 @@ class FeedHttpApi:
         music_eligibility_match = re.fullmatch(r"/music/tracks/([0-9a-fA-F-]{36})/download-eligibility", path)
         music_policy_match = re.fullmatch(r"/music/tracks/([0-9a-fA-F-]{36})/download-policy", path)
         music_policy_queue = path == "/music/download-policies/pending"
-        if (music_policy_match and method != "POST") or (music_policy_queue and method != "GET"):
+        if (music_policy_match and method not in {"GET","POST"}) or (music_policy_queue and method != "GET"):
             return self._response(start_response, "405 Method Not Allowed",
                 self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
         music_library_match = re.fullmatch(r"/music/library/(recent|saved|liked)", path)
@@ -522,7 +522,7 @@ class FeedHttpApi:
                 return self._response(start_response, "200 OK", result)
 
             if music_policy_match or music_policy_queue:
-                from .music_offline_policy import listener_downloads_enabled, change_permission, pending_permissions
+                from .music_offline_policy import listener_downloads_enabled, change_permission, pending_permissions, owner_permission
                 if not listener_downloads_enabled():
                     return self._response(start_response, "503 Service Unavailable",
                         self._problem(request_id, 503, "download_policy_unavailable", "Download policy unavailable"))
@@ -530,8 +530,12 @@ class FeedHttpApi:
                     raise PermissionError("sign-in required")
                 if environ.get("QUERY_STRING", ""):
                     raise ValueError("download policy does not accept query parameters")
-                result = pending_permissions(connection, account_id) if music_policy_queue else change_permission(
-                    connection, account_id, music_policy_match.group(1), self._read_json(environ))
+                if music_policy_queue:
+                    result = pending_permissions(connection, account_id)
+                elif method == "GET":
+                    result = owner_permission(connection, account_id, music_policy_match.group(1))
+                else:
+                    result = change_permission(connection, account_id, music_policy_match.group(1), self._read_json(environ))
                 connection.commit()
                 return self._response(start_response, "200 OK", result)
 
@@ -589,6 +593,9 @@ class FeedHttpApi:
                 from .moderation_dashboard import review_access, safety_queue
                 if is_review_access_route:
                     result = review_access(connection, account_id)
+                    from .music_offline_policy import listener_downloads_enabled
+                    if result.get("rights") and listener_downloads_enabled():
+                        result["musicOfflineReview"] = True
                 else:
                     query = parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True)
                     if set(query) - {"limit"} or any(len(v) != 1 for v in query.values()):

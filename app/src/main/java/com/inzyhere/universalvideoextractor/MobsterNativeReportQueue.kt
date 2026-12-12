@@ -63,8 +63,8 @@ internal fun MobsterReportDialog(owner: String, post: String, comment: String?, 
 
 private data class ReviewQueue(val path: String, val label: String, val idKey: String,
                                val rights: Boolean = false, val patch: Boolean = false,
-                               val readOnly: Boolean = false)
-private data class ReviewDecision(val queue: ReviewQueue, val id: String, val value: String)
+                               val readOnly: Boolean = false, val musicOffline: Boolean = false)
+private data class ReviewDecision(val queue: ReviewQueue, val id: String, val value: String, val contentId: String = "")
 private val contentQueues = listOf(
     ReviewQueue("reports", "Reports", "reportId"),
     ReviewQueue("comments", "Pending comments", "commentId"),
@@ -121,7 +121,8 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
     }
 
     suspend fun load(selected: ReviewQueue) {
-        val result = MobsterSession.authenticated("GET", "/moderation/" + selected.path + "?limit=25", expectedId = owner)
+        val path = if (selected.musicOffline) "/music/download-policies/pending" else "/moderation/" + selected.path + "?limit=25"
+        val result = MobsterSession.authenticated("GET", path, expectedId = owner)
         currentCoroutineContext().ensureActive()
         if (MobsterSession.accountId.value != owner) return
         val array = result.getJSONArray("items")
@@ -145,7 +146,10 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
             currentCoroutineContext().ensureActive()
             if (MobsterSession.accountId.value == owner) {
                 available = (if (access.optBoolean("content")) contentQueues else emptyList()) +
-                    (if (access.optBoolean("rights")) rightsQueues else emptyList())
+                    (if (access.optBoolean("rights")) rightsQueues else emptyList()) +
+                    (if (access.optBoolean("rights") && access.optBoolean("musicOfflineReview"))
+                        listOf(ReviewQueue("music-offline", "Music download rights", "permissionId", rights = true, musicOffline = true))
+                    else emptyList())
                 val selected = queue?.takeIf { it in available } ?: available.firstOrNull()
                 queue = selected
                 if (selected == null) error = "No moderation permissions."
@@ -156,10 +160,10 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
         finally { busy = false }
     }
 
-    fun choose(selected: ReviewQueue, id: String, value: String) {
+    fun choose(selected: ReviewQueue, id: String, value: String, contentId: String = "") {
         note = ""
         reviewed = false
-        decision = ReviewDecision(selected, id, value)
+        decision = ReviewDecision(selected, id, value, contentId)
     }
 
     Column(Modifier.fillMaxSize().padding(MobsterSpacing.md),verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -201,6 +205,7 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
                                 "contentState" to "Content state", "postId" to "Post ID", "contentId" to "Asset ID",
                                 "attachmentContentId" to "Attachment ID", "mimeType" to "MIME",
                                 "roomId" to "Live room", "authorName" to "Author", "createdAt" to "Submitted",
+                                "evidence" to "Offline distribution evidence", "sha256" to "Verified audio SHA-256",
                                 "scanJobState" to "Scan job", "scanAttempts" to "Attempts", "scanError" to "Last scan error").forEach { (field,label) ->
                                 row.optString(field).takeIf { it.isNotBlank() && it != "null" }?.let { Text("$label: $it") }
                             }
@@ -215,6 +220,7 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
                                 onClick = { preview = previewId }) { Text("Inspect media") }
                             if (!selected.readOnly) {
                                 val options = when {
+                                    selected.musicOffline -> listOf("approve" to "Approve downloads", "reject" to "Reject")
                                     selected.rights -> listOf("accepted" to "Accept", "rejected" to "Reject")
                                     selected.path in setOf("reports","live-chat-reports") -> listOf("dismissed" to "Dismiss", "removed" to "Remove")
                                     selected.path == "live-chat" && !row.optBoolean("canApprove") -> listOf("removed" to "Remove")
@@ -223,7 +229,7 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
                                 }
                                 Row {
                                     options.forEach { (value,label) ->
-                                        TextButton(enabled = !busy && resumed,onClick = { choose(selected,id,value) }) { Text(label) }
+                                        TextButton(enabled = !busy && resumed,onClick = { choose(selected,id,value,row.optString("contentId")) }) { Text(label) }
                                     }
                                 }
                             }
@@ -239,7 +245,8 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Record " + selected.value + " for this item.")
-                    if (selected.queue.patch) {
+                    if (selected.queue.patch || selected.queue.musicOffline) {
+                        if (selected.queue.musicOffline) Text("Approve only if the evidence authorizes permanent offline copies for signed-in listeners, not just streaming.")
                         OutlinedTextField(note, { note = it.take(2000) }, label = { Text("Review note") },
                             maxLines = 4)
                         Row {
@@ -249,12 +256,17 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
                     }
                 }
             },
-            confirmButton = { TextButton(enabled = !busy && resumed && (!selected.queue.patch || reviewed),onClick = {
-                val body = JSONObject().put("decision",selected.value)
-                val path = "/moderation/" + selected.queue.path
+            confirmButton = { TextButton(enabled = !busy && resumed &&
+                (!(selected.queue.patch || selected.queue.musicOffline) || reviewed) &&
+                (!selected.queue.musicOffline || note.isNotBlank()),onClick = {
+                val body = if (selected.queue.musicOffline) JSONObject()
+                    .put("action",selected.value).put("permissionId",selected.id).put("reviewNote",note.trim())
+                    else JSONObject().put("decision",selected.value)
+                val path = if (selected.queue.musicOffline) "/music/tracks/" + selected.contentId + "/download-policy"
+                    else "/moderation/" + selected.queue.path
                 val method = if (selected.queue.patch) "PATCH" else "POST"
                 if (selected.queue.patch) body.put("reviewNote",note.trim())
-                else body.put(selected.queue.idKey,selected.id)
+                else if (!selected.queue.musicOffline) body.put(selected.queue.idKey,selected.id)
                 decision = null
                 busy = true
                 error = ""

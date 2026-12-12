@@ -31,6 +31,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
     var job by remember(owner) { mutableStateOf<Job?>(null) }
     var declaration by remember(owner) { mutableStateOf<String?>(null) }
     var publish by remember(owner) { mutableStateOf<String?>(null) }
+    var offlineAsset by remember(owner) { mutableStateOf<String?>(null) }
     var rights by remember(owner) { mutableStateOf("owns") }
     var attested by remember(owner) { mutableStateOf(false) }
     var detail by remember(owner) { mutableStateOf("") }
@@ -128,11 +129,19 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
                                 }) { Text("Submit rights declaration") }
                             }
                             if (ready) Button(enabled = !busy, onClick = { publish = id }) { Text("Publish asset") }
+                            if (asset.optString("mediaType") == "audio" &&
+                                asset.optString("publicationState") == "published" &&
+                                asset.optString("visibility") == "public") {
+                                TextButton(enabled = !busy, onClick = { offlineAsset = id }) { Text("Listener downloads") }
+                            }
                         }
                     }
                 }
             }
         }
+    }
+    offlineAsset?.let { id ->
+        MobsterMusicOfflinePolicyDialog(owner, id, onDismiss = { offlineAsset = null })
     }
     declaration?.let { id ->
         AlertDialog(onDismissRequest = { declaration = null }, title = { Text("Media rights") },
