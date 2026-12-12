@@ -156,3 +156,6 @@ Native uploader audio actions in Music feed, Music search and dedicated player e
 
 ## Listener offline rights checkpoint
 Migration 040 and opt-in rights request/review/revoke API now implement explicit uploader attestation, independent moderator approval, latest declaration and immutable hash binding, and current permission enforcement at attachment issuance. Owner path remains unchanged with feature flag off. Android listener capability and creator/reviewer UI still pending, no migration or deployment; tests added not run. Commit intentionally skips Render and GitHub CI. Next: integrate policy UI and server-confirmed eligibility into native Music client, then coordinate migration/readiness verification.
+
+## Native listener download capability checkpoint
+Bounded server eligibility lookup integrated into music feed/search and collections; player rechecks the single-track eligibility API. Android actions require account-scoped server eligibility and enqueue recheck; worker still obtains separate fresh grant. No direct URLs or offline rights cached as entitlement. Listener flag remains disabled, migration 040 unapplied. Creator request/revoke and independent reviewer UI, transfer resume and runtime tests remain pending. No manual deployment or build.

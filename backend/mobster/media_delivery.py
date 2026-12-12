@@ -66,6 +66,8 @@ class NeonMediaDeliveryAdapter:
                 download_condition = (
                     " AND (c.creator_account_id = %s::uuid OR " + LISTENER_CONDITION + ")"
                 )
+            download_condition += (" AND EXISTS (SELECT 1 FROM fluxhub_account listener "
+                                   "WHERE listener.account_id=%s::uuid AND listener.account_status='active')")
         with connection.cursor() as cur:
             cur.execute(
                 """SELECT u.storage_object_key, u.object_version, u.verified_sha256,
@@ -139,7 +141,7 @@ class NeonMediaDeliveryAdapter:
                 (asset_id, source_type, asset_id, source_type,
                  feed_item.get("contentId"), account_id, account_id,
                  account_id, account_id, account_id, account_id, account_id, account_id)
-                + ((account_id,) if download else ()),
+                + ((account_id, account_id) if download else ()),
             )
             row = cur.fetchone()
         if not row:
@@ -193,6 +195,42 @@ class NeonMediaDeliveryAdapter:
             return {"contentId": asset_id, "downloadUrl": url, "fileName": file_name,
                     "mimeType": mime_type, "sha256": verified_hash, "expiresInSeconds": lifetime}
         return url
+
+    def music_download_eligible_ids(self, connection, content_ids, account_id):
+        """Bounded metadata-only hint. The grant path rechecks policy and object version."""
+        if not account_id or not callable(getattr(self.storage, "create_download_url", None)):
+            return set()
+        ids = list(dict.fromkeys(str(uuid.UUID(str(v))) for v in content_ids))
+        if not ids:
+            return set()
+        if len(ids) > 50:
+            raise ValueError("too many music tracks")
+        owner = str(uuid.UUID(str(account_id)))
+        condition = " AND c.creator_account_id = %s::uuid"
+        if listener_downloads_enabled():
+            condition = " AND (c.creator_account_id = %s::uuid OR " + LISTENER_CONDITION + ")"
+        with connection.cursor() as cur:
+            cur.execute("""SELECT c.content_id FROM content_item c
+                JOIN fluxhub_upload_session u ON u.content_id=c.content_id
+                  AND u.creator_account_id=c.creator_account_id
+                JOIN fluxhub_account creator ON creator.account_id=c.creator_account_id
+                  AND creator.account_status='active'
+                JOIN fluxhub_account listener ON listener.account_id=%s::uuid
+                  AND listener.account_status='active'
+                WHERE c.content_id=ANY(%s::uuid[])
+                  AND c.source_type='catalogue_asset' AND c.media_type='audio'
+                  AND c.visibility='public' AND c.publication_state='published'
+                  AND c.rights_state='cleared' AND c.moderation_state='approved'
+                  AND c.safety_state='clean' AND c.availability_state='available'
+                  AND c.deleted_at IS NULL AND u.state='verified'
+                  AND c.mime_type IN ('audio/mpeg','audio/mp3','audio/flac','audio/ogg','application/ogg','audio/mp4')
+                  AND u.verified_sha256 IS NOT NULL AND u.object_version IS NOT NULL
+                  AND u.storage_object_key='private/fluxhub/immutable/' || c.content_id::text || '/' || u.verified_sha256
+                  AND NOT EXISTS (SELECT 1 FROM account_block b
+                      WHERE (b.blocker_account_id=%s::uuid AND b.blocked_account_id=c.creator_account_id)
+                         OR (b.blocked_account_id=%s::uuid AND b.blocker_account_id=c.creator_account_id))
+                """ + condition, (owner, ids, owner, owner, owner))
+            return {str(row[0]) for row in cur.fetchall()}
 
     def resolve_music_download(self, connection, content_id, account_id):
         """Issue a separate attachment grant for authorized published native audio."""

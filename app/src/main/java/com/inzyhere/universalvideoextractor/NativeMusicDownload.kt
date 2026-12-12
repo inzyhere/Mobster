@@ -38,7 +38,9 @@ internal object NativeMusicDownload {
         try {
             val queued = withContext(Dispatchers.IO) {
                 enqueueLock.withLock {
-                    check(MobsterSession.accountId.value == owner && track.channelId == owner)
+                    check(MobsterSession.accountId.value == owner)
+                    // The feed hint may have become stale. Do not enqueue a denied track.
+                    if (!MobsterMusicFeedApi.canDownload(track.url, owner)) throw Denied()
                     val id = MobsterMusicFeedApi.contentId(track.url) ?: error("Invalid track")
                     val account = java.util.UUID.fromString(owner).toString()
                     val root = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir

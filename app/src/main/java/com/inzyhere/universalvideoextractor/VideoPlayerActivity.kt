@@ -314,7 +314,9 @@ internal data class PlayerQueueItem(
     val contentContext: CatalogContentContext? = null,
     val artist: String = "",
     val album: String = "",
-    val genre: String = ""
+    val genre: String = "",
+    // Transient account-bound hint only; never a download credential.
+    val nativeDownloadAccount: String? = null
 )
 
 internal fun encodePlayerQueue(items: List<PlayerQueueItem>): String =

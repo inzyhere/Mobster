@@ -563,9 +563,10 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                         if (track.channelId.isNotBlank()) DropdownMenuItem(text = { Text("View creator") }, onClick = {
                             menu = false; creatorTitle = track.artist; collection = "creator:" + track.channelId
                         })
-                        if (owner != null && track.channelId == owner) DropdownMenuItem(text = { Text("Download audio") }, onClick = {
+                        if (!cachedPreview && owner != null && track.nativeDownloadAccount == owner) DropdownMenuItem(text = { Text("Download audio") }, onClick = {
                             menu = false
-                            scope.launch { NativeMusicDownload.enqueueWithFeedback(context, track, track.channelId) }
+                            val account = track.nativeDownloadAccount
+                            if (account != null) scope.launch { NativeMusicDownload.enqueueWithFeedback(context, track, account) }
                         })
                         if (owner != null) DropdownMenuItem(text = { Text("Add to playlist") }, onClick = {
                             menu = false; addTrack = track

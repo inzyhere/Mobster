@@ -117,6 +117,7 @@ internal object MobsterMusicFeedApi {
             PlayerQueueItem(url = "mobster-audio:" + id, title = row.optString("title").take(300),
                 artist = row.optString("creatorName").take(160), platform = "Mobster",
                 channelId = row.optString("creatorId"),
+                nativeDownloadAccount = owner?.takeIf { row.opt("downloadAllowed") == true },
                 thumbnail = row.optString("thumbnailUrl").takeIf { it.startsWith("https://") }.orEmpty())
         }
         val states = try { feedback(owner, tracks.map { it.url }) }
@@ -140,6 +141,11 @@ internal object MobsterMusicFeedApi {
                 if (id in ids) put("mobster-audio:" + id, Feedback(row.optBoolean("liked"), row.optBoolean("saved"), row.optBoolean("notInterested")))
             }
         }
+    }
+    suspend fun canDownload(key: String, owner: String): Boolean {
+        val id = contentId(key) ?: return false
+        val result = request(owner, "GET", "/music/tracks/" + id + "/download-eligibility")
+        return result.optString("contentId") == id && result.opt("downloadAllowed") == true
     }
     suspend fun downloadGrant(key: String, owner: String): JSONObject {
         val id = contentId(key) ?: error("Invalid music identity")

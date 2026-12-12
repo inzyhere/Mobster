@@ -109,6 +109,16 @@ class MobsterAudioPlayerActivity : ComponentActivity() {
         }
         val current = session
         val track = current?.track ?: initial
+        val downloadAccount by produceState<String?>(null, owner, track.url, current?.localUri, current?.loading) {
+            value = null
+            val account = owner ?: return@produceState
+            if (current == null || current.localUri != null || current.loading ||
+                MobsterMusicFeedApi.contentId(track.url) == null) return@produceState
+            try {
+                if (MobsterMusicFeedApi.canDownload(track.url, account)) value = account
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { value = null }
+        }
         val localMetadata by produceState<LocalMusicMetadata?>(null, current?.localUri) {
             value = null
             val uri = current?.localUri ?: return@produceState
@@ -153,8 +163,10 @@ class MobsterAudioPlayerActivity : ComponentActivity() {
             volume = volume, onVolumeChange = { volume = it; player.volume = it },
             album = localMetadata?.album?.takeIf { it.isNotBlank() } ?: track.album,
             onDownload = if (current.localUri == null && owner != null &&
-                track.channelId == owner && MobsterMusicFeedApi.contentId(track.url) != null) {
-                { scope.launch { NativeMusicDownload.enqueueWithFeedback(this@MobsterAudioPlayerActivity, track, track.channelId) } }
+                downloadAccount == owner && MobsterMusicFeedApi.contentId(track.url) != null) {
+                { downloadAccount?.let { account ->
+                    scope.launch { NativeMusicDownload.enqueueWithFeedback(this@MobsterAudioPlayerActivity, track, account) }
+                } }
             } else if (current.localUri == null &&
                 MobsterPlaybackRouter.route(track.url) !is MobsterPlaybackRouter.Route.OfficialPlayer &&
                 (track.url.startsWith("https://") || track.url.startsWith("http://"))) {

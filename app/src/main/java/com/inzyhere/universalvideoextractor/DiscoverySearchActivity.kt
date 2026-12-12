@@ -1416,8 +1416,10 @@ private fun DiscoverySearchScreen(
                                                 MobsterMusicFeedApi.encodeQueue(nativeMusicTracks.drop(index + 1)))
                                     )
                                 }
-                            }, onDownload = if (nativeMusicOwner != null && track.channelId == nativeMusicOwner) {
-                                { scope.launch { NativeMusicDownload.enqueueWithFeedback(context, track, track.channelId) } }
+                            }, onDownload = if (nativeMusicOwner != null && track.nativeDownloadAccount == nativeMusicOwner) {
+                                { track.nativeDownloadAccount?.let { account ->
+                                    scope.launch { NativeMusicDownload.enqueueWithFeedback(context, track, account) }
+                                } }
                             } else null)
                         }
                         if (nativeMusicBusy || nativeMusicFailed || nativeMusicCursor != null) item(key = "native-music-tail") {
