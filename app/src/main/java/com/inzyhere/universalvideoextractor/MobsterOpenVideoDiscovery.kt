@@ -34,6 +34,7 @@ internal fun MobsterOpenVideoDiscovery(source: MobsterProviderFeedApi.Source,
     var input by remember(source, owner) { mutableStateOf(initialQuery) }
     var submitted by remember(source, owner) { mutableStateOf("") }
     var generation by remember(source, owner) { mutableIntStateOf(0) }
+    var combined by remember(source,owner) { mutableStateOf(source == MobsterProviderFeedApi.Source.HOME_VIDEO) }
     fun submit() {
         val term = input.trim()
         if (term.length in 2..100) { submitted = term; generation++ }
@@ -42,19 +43,28 @@ internal fun MobsterOpenVideoDiscovery(source: MobsterProviderFeedApi.Source,
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.fillMaxSize().padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (source == MobsterProviderFeedApi.Source.LIVE_VIDEO) "Open live discovery" else "Open video discovery",
+                    Text(if (combined) "Discover" else if (source == MobsterProviderFeedApi.Source.LIVE_VIDEO) "Open live discovery" else "Open video discovery",
                         Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                     IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, "Close") }
                 }
                 OutlinedTextField(input, { input = it.take(100) }, modifier = Modifier.fillMaxWidth(),
-                    singleLine = true, label = { Text("Search PeerTube") },
+                    singleLine = true, label = { Text(if (combined) "Find videos and music" else "Search PeerTube") },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { submit() }),
                     trailingIcon = { TextButton(enabled = input.trim().length >= 2, onClick = { submit() }) { Text("Search") } })
-                Text("Source pages only · Licence and availability not verified",
+                if (source == MobsterProviderFeedApi.Source.HOME_VIDEO) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MobsterUnderlineTab("All sources",combined) { combined = true }
+                        MobsterUnderlineTab("PeerTube",!combined) { combined = false }
+                    }
+                }
+                if (!combined) Text("Source pages only · Licence and availability not verified",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                key(source, owner, submitted, generation) {
-                    if (submitted.isNotEmpty()) {
+                key(source, owner, submitted, generation,combined) {
+                    if (submitted.isNotEmpty() && combined) {
+                        MobsterCombinedDiscoveryResults(owner,submitted,Modifier.weight(1f),
+                            onRefresh = { generation++ })
+                    } else if (submitted.isNotEmpty()) {
                         MobsterOpenVideoResults(source, owner, submitted,
                             modifier = Modifier.weight(1f), onRefresh = { generation++ },
                             onOpen = { video ->

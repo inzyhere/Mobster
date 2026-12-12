@@ -30,16 +30,18 @@ internal object MobsterMusicFeedApi {
     suspend fun openMusic(owner: String?, query: String,
                           cursor: MobsterProviderFeedApi.Continuation? = null): OpenPage {
         val result = MobsterProviderFeedApi.page(MobsterProviderFeedApi.Source.OPEN_MUSIC, owner, query, cursor)
-        val rows = result.rows
+        return OpenPage(parseOpenRows(result.rows,result.legacy),result.next)
+    }
+    internal fun parseOpenRows(rows: JSONArray, legacy: Boolean = false): List<OpenTrack> {
         fun safeUrl(raw: String): Boolean {
             val uri = Uri.parse(raw)
             return uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null &&
                 (uri.port == -1 || uri.port == 443)
         }
-        return OpenPage((0 until rows.length()).mapNotNull { i ->
+        return (0 until rows.length()).mapNotNull { i ->
             val row = rows.optJSONObject(i) ?: return@mapNotNull null
             val rawId = row.optString("id")
-            if (!result.legacy && (!rawId.startsWith("openverse:") ||
+            if (!legacy && (!rawId.startsWith("openverse:") ||
                 row.optString("provider") != "openverse" || row.optString("mediaType") != "audio" ||
                 row.optString("playbackPolicy") != "source_page_only" ||
                 row.opt("licenseVerified") != false)) return@mapNotNull null
@@ -50,7 +52,7 @@ internal object MobsterMusicFeedApi {
             OpenTrack("openverse:" + id, row.optString("title").take(300), row.optString("creator").take(200),
                 row.optString("source").take(80), row.optString("license").uppercase(java.util.Locale.ROOT),
                 sourcePage, licenseUrl)
-        }, result.next)
+        }
     }
     data class Creator(val id: String, val name: String)
     data class CreatorPage(val creators: List<Creator>, val cursor: String?)

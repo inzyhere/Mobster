@@ -180,3 +180,6 @@ Typed reusable multi-lane transport, independent continuation validation and exp
 
 ## Provider ranking integration checkpoint
 Reused shared backend recommendation engine for individual and merged provider batch ordering, with existing signed-in interaction profile hydration and guest baseline. All continuation and partial-result boundaries preserved; no external playback rights or native engagement minted. Existing single-lane Android panels receive reordered results, combined rendering remains next. Default-off batch and migration 040 staged; no build/tests/deploy.
+
+## Combined discovery UI checkpoint
+Home public-discovery dialog adds an explicit All sources view of native music plus ranked PeerTube Home/Live and Openverse Music lanes. Preserves native playback queue and external source-only policy; independent cursors/retries/cooldowns and append-only ordering. Existing PeerTube-only mode remains; no additional upstream requests during ordinary Home scrolling. Main Home catalogue playback and joint backend native/external scoring remain separate. Regression sources added; not compiled or run. No migration or deployment. Next: native/external server ranking contract and primary feed integration where rights/availability allow, then global web provider.

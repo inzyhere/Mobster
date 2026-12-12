@@ -311,6 +311,8 @@ fun VideoDiscoverySection(
     var loading by remember { mutableStateOf(navigationSnapshot == null || diskSnapshot != null) }
     // A newer refresh/search invalidates older in-flight results so slow providers
     // cannot overwrite the feed the user most recently requested.
+    var showOpenDiscovery by remember(initialFeedQuery) { mutableStateOf(false) }
+    var showNativeRooms by remember(initialFeedQuery) { mutableStateOf(false) }
     var requestGeneration by remember { mutableIntStateOf(0) }
     var providerContinuation by remember { mutableStateOf("{}") }
     var page by remember { mutableIntStateOf(navigationSnapshot?.page ?: 0) }
@@ -1173,8 +1175,6 @@ fun VideoDiscoverySection(
     // Use one stable collector. Changing loading or page cannot cancel the
     // request that is currently populating the buffer.
     val liveSurface = initialFeedQuery.equals("Live videos", true)
-    var showOpenDiscovery by remember(initialFeedQuery) { mutableStateOf(false) }
-    var showNativeRooms by remember(initialFeedQuery) { mutableStateOf(false) }
     if (liveSurface && showNativeRooms) {
         MobsterNativeLiveDiscovery(onDismiss = { showNativeRooms = false })
     }
@@ -1262,7 +1262,12 @@ fun VideoDiscoverySection(
                         activePlayer = null
                         showNativeRooms = true
                     }) { Text("Rooms") }
-                    IconButton(onClick = { showOpenDiscovery = true }) {
+                    IconButton(onClick = {
+                        activePlayer = null
+                        context.startService(Intent(context,MobsterPlaybackService::class.java)
+                            .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
+                        showOpenDiscovery = true
+                    }) {
                         Icon(Icons.Outlined.Public, contentDescription = "Discover open videos")
                     }
                     IconButton(onClick = onOpenNotifications) {

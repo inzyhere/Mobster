@@ -57,9 +57,45 @@ internal object MobsterProviderFeedApi {
 
     /** Batch transport preserves one independent result per requested lane.
      * It never retries a provider implicitly or downgrades a failed lane. */
-    suspend fun batch(owner: String?, lanes: List<Lane>): List<LaneResult> {
+    data class BatchPage(val lanes: List<LaneResult>, val orderedRows: List<Pair<Source, JSONObject>>)
+
+    suspend fun batch(owner: String?, lanes: List<Lane>): List<LaneResult> =
+        combined(owner,lanes).lanes
+
+    suspend fun combined(owner: String?, lanes: List<Lane>): BatchPage {
         val body = batchBody(owner, lanes)
-        return parseBatch(owner, lanes, request(owner, "/feed/providers/batch", "POST", body))
+        val response = request(owner, "/feed/providers/batch", "POST", body)
+        val parsed = parseBatch(owner, lanes, response)
+        return BatchPage(parsed, orderedRows(parsed,response.getJSONArray("items")))
+    }
+
+    /** Resolve ranking order only through rows already validated by lane scope.
+     * The merged array cannot introduce a new source, URL or playback grant. */
+    internal fun orderedRows(lanes: List<LaneResult>, order: JSONArray): List<Pair<Source,JSONObject>> {
+        val byKey = lanes.associateBy { it.lane.source.provider + ":" + it.lane.source.surface }
+        val originals = HashMap<Pair<String,String>,JSONObject>()
+        for ((key,lane) in byKey) {
+            for (i in 0 until lane.rows.length()) {
+                val row = lane.rows.getJSONObject(i)
+                val id = row.getString("id")
+                require(id.startsWith(lane.lane.source.provider + ":"))
+                require(originals.put(key to id,row) == null)
+            }
+        }
+        require(order.length() <= originals.size)
+        val seen = HashSet<String>()
+        val output = ArrayList<Pair<Source,JSONObject>>()
+        for (i in 0 until order.length()) {
+            val entry = order.getJSONObject(i)
+            val key = entry.getString("laneKey")
+            val id = entry.getString("id")
+            val lane = byKey[key] ?: error("Unexpected merged provider lane")
+            val original = originals[key to id] ?: error("Unexpected merged provider row")
+            require(original.getString("sourcePage") == entry.getString("sourcePage"))
+            require(seen.add(id))
+            output.add(lane.lane.source to original)
+        }
+        return output
     }
 
     internal fun batchBody(owner: String?, lanes: List<Lane>): JSONObject {
