@@ -41,3 +41,31 @@ service-account*.json
 /deploy/selfhost/live.generated.yml
 
 /deploy/selfhost/live.guarded.generated.yml
+
+# Private signing material and credential exports
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pkcs12
+*.pem
+*.key
+*.mobileprovision
+**/key.properties
+**/keystore.properties
+**/signing.properties
+**/credentials.json
+**/application_default_credentials.json
+**/*service_account*.json
+**/*serviceAccount*.json
+
+# Local security scans, database exports and private distribution artifacts
+/security-reports/
+/downloads/
+*.apk
+*.aab
+*.apks
+*.sql.gz
+*.dump
+*.pgdump
+*.backup
