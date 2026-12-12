@@ -1,6 +1,6 @@
 # Contributing to Mobster (pre-publication)
 
-Mobster is currently private. External contributions are not yet open. This guide describes the intended process after the owner approves publication and adopts the applicable license and contributor agreement.
+Mobster is currently private. External contributions are not yet open. This guide describes the intended process after the owner approves publication and establishes a private CLA assent process. The owner has adopted [LICENSE](LICENSE) and [CLA.md](CLA.md), subject to third-party obligations.
 
 ## Workflow
 
@@ -8,7 +8,7 @@ Mobster is currently private. External contributions are not yet open. This guid
 2. Target the canonical branch, feature/mobster-discovery-feed, unless the maintainer explicitly changes it. Use your own local or fork branch for a proposed change; do not create additional upstream release lines.
 3. Keep changes focused, explain user impact, and provide relevant reproducible verification. Do not trigger APK distribution or production deployment.
 4. Document the origin and license of any reused source, dependency, asset or generated binary.
-5. Submit a pull request for owner review. Do not merge or deploy without authorization. Agree to the adopted contributor terms before a contribution is accepted.
+5. Submit a pull request for owner review. Do not merge or deploy without authorization. Affirmatively assent to the adopted CLA through the maintainer's private process before a contribution is accepted.
 
 ## Development configuration
 
@@ -20,4 +20,4 @@ Do not disclose vulnerabilities, private user data, credentials or exploit detai
 
 ## Before accepting public contributions
 
-See docs/PUBLIC_RELEASE_SECURITY_GATE.md and docs/PUBLIC_CONTRIBUTION_POLICY_DRAFT.md. These documents are not an operative license and do not authorize external use or contribution.
+See docs/PUBLIC_RELEASE_SECURITY_GATE.md and docs/PUBLIC_CONTRIBUTION_POLICY_DRAFT.md. The operative terms are in LICENSE and CLA.md. The publication gates remain in force; external contribution intake is closed.

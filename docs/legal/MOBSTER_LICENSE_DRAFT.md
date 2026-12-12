@@ -1,6 +1,6 @@
 # Mobster Development License — draft v1.0
 
-NOT IN FORCE. For owner and legal review only. This draft grants no new permissions until adopted by the verified rights holder in a root LICENSE file.
+SUPERSEDED HISTORICAL DRAFT. See the adopted root LICENSE and docs/legal/ADOPTION_RECORD.md.
 
 Copyright © 2026 SHAIKH IJMAM SHAIKH MUKHTAR ("Licensor").
 

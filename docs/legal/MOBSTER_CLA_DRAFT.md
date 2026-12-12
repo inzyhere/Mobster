@@ -1,6 +1,6 @@
 # Mobster Contributor License Agreement — draft v1.0
 
-NOT IN FORCE. Do not collect signatures or merge outside contributions on the basis of this draft. The verified legal recipient must be identified and the agreement approved before adoption.
+SUPERSEDED HISTORICAL DRAFT. See the adopted root CLA.md and docs/legal/ADOPTION_RECORD.md.
 
 Parties: the contributor identified in the private assent record ("Contributor") and SHAIKH IJMAM SHAIKH MUKHTAR ("Recipient").
 

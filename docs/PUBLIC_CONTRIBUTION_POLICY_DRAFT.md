@@ -1,6 +1,6 @@
 # Proposed public contribution policy (owner review required)
 
-Status: DRAFT, not an operative license or contributor agreement. Repository remains private. This document does not grant permission to use code.
+Status: Historical policy draft. Owner adopted the operative root LICENSE and CLA.md on 2026-12-13, subject to third-party licensing obligations. Repository remains private; external intake is closed. This historical policy does not independently grant permission.
 
 ## Intended licensing model
 
