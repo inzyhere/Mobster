@@ -1,0 +1,74 @@
+package com.inzyhere.universalvideoextractor
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import org.json.JSONObject
+
+/** Select already verified and published media belonging to this account. */
+@Composable
+internal fun MobsterNativeAssetPicker(
+    owner: String, onDismiss: () -> Unit, onSelect: (JSONObject) -> Unit,
+    avatarOnly: Boolean = false
+) {
+    var assets by remember(owner) { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var loading by remember(owner) { mutableStateOf(true) }
+    var error by remember(owner) { mutableStateOf(false) }
+    var retry by remember(owner) { mutableIntStateOf(0) }
+    LaunchedEffect(owner, retry) {
+        loading = true
+        error = false
+        try {
+            val result = MobsterSession.authenticated("GET", "/me/uploads?limit=100", expectedId = owner)
+            val rows = result.getJSONArray("items")
+            if (MobsterSession.accountId.value == owner) {
+                assets = List(rows.length()) { rows.getJSONObject(it) }.filter {
+                    !it.isNull("contentId") && it.optString("contentId").isNotBlank() &&
+                        it.optString("uploadState") == "verified" &&
+                        it.optString("publicationState") == "published" &&
+                        it.optString("visibility") == "public" &&
+                        it.optString("rightsState") == "cleared" &&
+                        it.optString("moderationState") == "approved" &&
+                        it.optString("safetyState") == "clean" &&
+                        it.optString("availabilityState") == "available" &&
+                        it.optString("mediaType") in setOf("image", "video", "audio") &&
+                        (!avatarOnly || (it.optString("mediaType") == "image" &&
+                            it.optString("mimeType").lowercase() in setOf("image/jpeg","image/png","image/webp") &&
+                            it.optLong("sizeBytes") in 1L..524288L)) &&
+                        (it.optString("mediaType") != "audio" ||
+                            it.optString("mimeType").lowercase() in setOf("audio/mpeg", "audio/mp3"))
+                }
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { error = true }
+        finally { loading = false }
+    }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(if (avatarOnly) "Choose profile photo" else "Attach your media") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (avatarOnly) "Choose an approved public JPEG, PNG or WebP up to 512 KiB from your uploads."
+                    else "Choose from your latest 100 uploads. Only public, approved images, videos and MP3 audio can be attached.")
+                if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (error) {
+                    Text("Could not load your uploads.", color = MaterialTheme.colorScheme.error)
+                    TextButton(onClick = { retry++ }) { Text("Retry") }
+                } else if (!loading && assets.isEmpty()) {
+                    Text("No eligible media yet. Upload and approval are required first.")
+                }
+                LazyColumn(Modifier.heightIn(max = 260.dp)) {
+                    items(assets, key = { it.getString("uploadId") }) { asset ->
+                        TextButton(onClick = {
+                            if (MobsterSession.accountId.value == owner) onSelect(asset)
+                        }, modifier = Modifier.fillMaxWidth()) {
+                            Text(asset.optString("fileName") + " · " + asset.optString("mediaType"))
+                        }
+                    }
+                }
+            }
+        }, confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } })
+}

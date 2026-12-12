@@ -1,0 +1,5 @@
+# Rust build output and local search data
+/target/
+/mobster-search-data/
+/data/
+/*.log

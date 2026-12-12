@@ -1,0 +1,258 @@
+"""Database-backed rate limiting for sensitive Mobster API operations."""
+from __future__ import annotations
+
+import hmac
+import logging
+import time
+from urllib.parse import parse_qs
+
+from .provider_gateway import OPENVERSE_PATHS
+from .provider_batch import BATCH_PATH, QUOTA_KEY
+from .global_web_search import QUOTA_KEY as GLOBAL_SEARCH_QUOTA_KEY
+
+
+class DatabaseRateLimitMiddleware:
+    """Shared fixed-window limits for sensitive writes and authentication routes.
+
+    The bucket identity is a domain-separated HMAC keyed by the server secret; raw client addresses are not persisted.
+    If migration 013 has not yet been applied or PostgreSQL is unavailable, this
+    middleware fails open and logs once so an incomplete rollout cannot take the
+    entire API offline. Apply migration 013 before enabling this protection.
+    """
+
+    def __init__(self, application, connection_factory, identity_secret):
+        if not isinstance(identity_secret, bytes) or len(identity_secret) < 32:
+            raise ValueError("identity_secret must contain at least 32 random bytes")
+        self.application = application
+        self.connection_factory = connection_factory
+        self.identity_secret = identity_secret
+        self._warned_unavailable = False
+
+    @staticmethod
+    def _policy(path, method):
+        if path in {"/moderation/live-chat","/moderation/live-chat-reports"} and method in {"GET","POST"}:
+            return ("native-live-chat-review-read" if method == "GET" else "native-live-chat-review-write", 30, 60)
+        if path.startswith("/live/rooms/") and "/chat" in path and method in {"GET","POST"}:
+            return ("native-live-chat-read" if method == "GET" else "native-live-chat-write", 30 if method == "GET" else 20, 60)
+        if path == "/live/rooms" and method == "GET":
+            return ("native-live-dashboard", 30, 60)
+        if path.startswith("/live/") and method == "POST":
+            if path.startswith("/live/control/"):
+                if path.endswith("/authorize/publish"):
+                    return ("native-live-edge-publish", 60, 60)
+                if path.endswith("/authorize/view"):
+                    return ("native-live-edge-view", 240, 60)
+                if path.endswith("/authorize"):
+                    # Legacy clients keep their own budget during rollout.
+                    return ("native-live-edge", 240, 60)
+            if "/grants/" in path:
+                return ("native-live-grants", 30, 60)
+            if path.startswith("/live/control/"):
+                return ("native-live-ingest", 120, 60)
+            return ("native-live-owner-control", 20, 60)
+        if path == "/search" and method == "GET":
+            return ("search", 30, 60)
+        if path == BATCH_PATH and method == "POST":
+            return ("provider-batch", 6, 60)
+        if path == "/feed/providers/peertube" and method == "GET":
+            return ("video-provider", 6, 60)
+        if path in OPENVERSE_PATHS and method == "GET":
+            return ("music-open", 6, 60)
+        if method == "GET" and path.startswith("/music/tracks/") and path.endswith("/download"):
+            return ("music-download", 15, 60)
+        if method == "GET" and (path.startswith("/music/") or path.startswith("/feed/music/")):
+            return ("music-read", 90, 60)
+        if method == "POST" and path.startswith("/music/tracks/") and path.endswith("/download-policy"):
+            return ("music-download-policy", 15, 60)
+        if path == "/music/playlists" and method == "POST":
+            return ("music-write", 30, 60)
+        if method == "PATCH" and path.startswith("/moderation/"):
+            return ("moderation-review", 30, 60)
+        if method != "POST":
+            return None
+        if path in {"/auth/accounts", "/auth/username-sessions",
+                    "/auth/refresh", "/auth/logout", "/auth/password", "/auth/confirm", "/auth/usernames/availability",
+                    "/auth/recovery-contacts", "/auth/recovery-links/consume"}:
+            return ("auth", 20, 60)
+        if path.startswith("/auth/passkeys/"):
+            return ("passkey", 20, 60)
+        if path.startswith("/moderation/preview/"):
+            return ("moderation-preview",30,60)
+        if path == "/community/reports":
+            return ("content-report", 10, 60)
+        if path in {"/moderation/reports", "/me/posts/withdraw"}:
+            return ("content-management", 30, 60)
+        if path == "/me/avatar":
+            return ("profile-avatar", 10, 60)
+        if path.startswith(("/community/media/", "/community/assets/")):
+            return ("community-media", 60, 60)
+        if path in {"/community/comments", "/moderation/comments"}:
+            return ("comment-write", 30, 60)
+        if path == "/community/likes":
+            return ("community-like", 60, 60)
+        if path == "/community/accounts/search":
+            return ("account-search", 30, 60)
+        if path in {"/me/follow", "/me/block"}:
+            return ("relationship-write", 30, 60)
+        if path == "/me/notifications":
+            return ("notification-write", 60, 60)
+        if path == "/me/engagement":
+            return ("engagement-sync", 30, 60)
+        if path == "/me/library/state":
+            return ("library-read", 120, 60)
+        if path in {"/me/library/saved", "/me/library/liked", "/me/library/disliked", "/me/library/history"}:
+            return ("library-write", 120, 60)
+        if path in {"/social/posts", "/uploads", "/feed/events"}:
+            return ("write:" + path, 120 if path == "/feed/events" else 30, 60)
+        if path.endswith("/rights-declarations") or path.endswith("/finalize"):
+            return ("asset-write", 30, 60)
+        return None
+
+    @staticmethod
+    def _client_address(environ):
+        # Render's edge proxy appends the address it observed to X-Forwarded-For.
+        # Use the final hop, not the first user-supplied value.
+        forwarded = environ.get("HTTP_X_FORWARDED_FOR", "")
+        if forwarded:
+            candidate = forwarded.split(",")[-1].strip()
+            if candidate and len(candidate) <= 64:
+                return candidate
+        remote = environ.get("REMOTE_ADDR", "").strip()
+        return remote[:64] if remote else "unknown"
+
+    def _bucket_key(self, scope, identity):
+        message = b"fluxhub-rate-limit-v1\0" + (scope + "\0" + identity).encode("utf-8")
+        return hmac.new(self.identity_secret, message, "sha256").hexdigest()
+
+    def _consume(self, key, limit, window_seconds):
+        now = int(time.time())
+        window_start = now - (now % window_seconds)
+        connection = self.connection_factory()
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    INSERT INTO api_rate_limit_bucket
+                        (bucket_key, window_start, request_count, updated_at)
+                    VALUES (%s, %s, 1, now())
+                    ON CONFLICT (bucket_key, window_start)
+                    DO UPDATE SET
+                        request_count = api_rate_limit_bucket.request_count + 1,
+                        updated_at = now()
+                    RETURNING request_count
+                    """,
+                    (key, window_start),
+                )
+                count = int(cursor.fetchone()[0])
+                # Opportunistic bounded cleanup; no extra scheduler is required.
+                if now % 97 == 0:
+                    cursor.execute(
+                        "DELETE FROM api_rate_limit_bucket WHERE updated_at < now() - interval '2 days'"
+                    )
+            connection.commit()
+            return count <= limit, max(1, window_seconds - (now - window_start))
+        finally:
+            try:
+                connection.close()
+            except Exception:
+                pass
+
+    def _reserve_batch_provider(self, provider, identity):
+        # Use exactly the existing individual-route quota namespaces. Charge
+        # each requested lane, including two different PeerTube surfaces.
+        if provider == "native_music":
+            return self._consume(self._bucket_key("music-read", identity),90,60)
+        if provider == "peertube":
+            scope, minute, day = "video-provider", 6, 120
+        elif provider == "openverse":
+            scope, minute, day = "music-open", 3, 60
+        else:
+            raise ValueError("unsupported provider quota")
+        for name, key, limit, window in (
+            (scope, identity, 6, 60),
+            (scope + "-global-minute", "all", minute, 60),
+            (scope + "-global-day", "all", day, 86400),
+        ):
+            allowed, retry_after = self._consume(self._bucket_key(name, key), limit, window)
+            if not allowed:
+                return False, retry_after
+        return True, 0
+
+    def __call__(self, environ, start_response):
+        path = environ.get("PATH_INFO", "")
+        method = environ.get("REQUEST_METHOD", "GET").upper()
+        policy = self._policy(path, method)
+        music_feed = path == "/feed" and method == "GET" and "music" in parse_qs(
+            environ.get("QUERY_STRING", "")).get("surface", [])
+        if music_feed:
+            policy = ("music-read", 90, 60)
+        protected_music = music_feed or path in OPENVERSE_PATHS or path.startswith(("/music/", "/feed/music/"))
+        live_feed = path == "/feed" and method == "GET" and "live" in parse_qs(
+            environ.get("QUERY_STRING", "")).get("surface", [])
+        if live_feed:
+            policy = ("native-live-read", 30, 60)
+        live_control = (path in {"/moderation/live-chat","/moderation/live-chat-reports"} or
+            (path.startswith("/live/") and (method == "POST" or (method == "GET" and (path == "/live/rooms" or "/chat" in path)))))
+        if policy is not None:
+            scope, limit, window_seconds = policy
+            identity = self._client_address(environ)
+            key = self._bucket_key(scope, identity)
+            try:
+                allowed, retry_after = self._consume(key, limit, window_seconds)
+                if allowed and path == "/search":
+                    # Shared across processes; per-client addresses are not a
+                    # sufficient protection against distributed traffic.
+                    allowed, retry_after = self._consume(
+                        self._bucket_key("search-global", "all"), 120, 60)
+                if allowed and path == "/feed/providers/peertube":
+                    allowed, retry_after = self._consume(
+                        self._bucket_key("video-provider-global-minute", "all"), 6, 60)
+                    if allowed:
+                        allowed, retry_after = self._consume(
+                            self._bucket_key("video-provider-global-day", "all"), 120, 86400)
+                if allowed and path in OPENVERSE_PATHS:
+                    # Bound aggregate requests across workers; cache hits also count.
+                    allowed, retry_after = self._consume(
+                        self._bucket_key("music-open-global-minute", "all"), 3, 60)
+                    if allowed:
+                        allowed, retry_after = self._consume(
+                            self._bucket_key("music-open-global-day", "all"), 60, 86400)
+                if not allowed:
+                    body = (
+                        '{"type":"about:blank","title":"Too Many Requests",'
+                        '"status":429,"code":"rate_limited",'
+                        '"detail":"Please wait before retrying this request."}'
+                    ).encode("utf-8")
+                    start_response("429 Too Many Requests", [
+                        ("Content-Type", "application/problem+json; charset=utf-8"),
+                        ("Content-Length", str(len(body))),
+                        ("Cache-Control", "no-store"),
+                        ("Retry-After", str(retry_after)),
+                    ])
+                    return [body]
+                if path == "/search":
+                    # 30/day <= 930 per 31-day month; shared across workers.
+                    # Count attempts rather than successful results.
+                    environ[GLOBAL_SEARCH_QUOTA_KEY] = lambda: self._consume(
+                        self._bucket_key("global-web-free-daily","all"),30,86400)
+                if path == BATCH_PATH:
+                    # Trusted WSGI environment callback, never an HTTP header.
+                    environ[QUOTA_KEY] = lambda provider: self._reserve_batch_provider(provider, identity)
+            except Exception:
+                if not self._warned_unavailable:
+                    logging.getLogger(__name__).exception(
+                        "API rate limiting unavailable; apply migration 013 and verify database connectivity"
+                    )
+                    self._warned_unavailable = True
+                if path.startswith("/auth/") or path == "/search" or protected_music or live_feed or live_control or path in {"/feed/providers/peertube", BATCH_PATH}:
+                    body = (b'{"code":"search_unavailable","status":503}' if path == "/search"
+                            else b'{"code":"provider_batch_unavailable","status":503}' if path == BATCH_PATH
+                            else b'{"code":"video_provider_unavailable","status":503}' if path == "/feed/providers/peertube"
+                            else b'{"code":"native_live_unavailable","status":503}' if live_feed or live_control
+                            else b'{"code":"music_unavailable","status":503}' if protected_music
+                            else b'{"code":"identity_unavailable","status":503}')
+                    start_response("503 Service Unavailable", [("Content-Type", "application/problem+json"),
+                                   ("Cache-Control", "no-store"), ("Content-Length", str(len(body)))])
+                    return [body]
+        return self.application(environ, start_response)
+

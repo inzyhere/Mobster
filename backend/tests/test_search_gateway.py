@@ -1,0 +1,46 @@
+import json
+import unittest
+from unittest.mock import MagicMock
+from backend.mobster.search_gateway import SearchGateway, parse_search, validate_response
+
+
+class SearchGatewayTests(unittest.TestCase):
+    def test_bounds_and_no_upstream_parameter(self):
+        for query in ("q=x&url=https://example.com","q=x&q=y","q=x&page=101","q=x&limit=21","q="):
+            with self.assertRaises(ValueError):
+                parse_search(query)
+
+    def test_disabled_route_fails_closed(self):
+        gateway = SearchGateway(MagicMock())
+        gateway.opener = MagicMock()
+        start = MagicMock()
+        gateway({"PATH_INFO":"/search","REQUEST_METHOD":"GET","QUERY_STRING":"q=hello"},start)
+        self.assertEqual(start.call_args.args[0],"503 Service Unavailable")
+        gateway.opener.open.assert_not_called()
+
+    def test_only_fixed_loopback_upstream_and_no_credentials(self):
+        gateway = SearchGateway(MagicMock(),enabled=True)
+        gateway.opener = MagicMock()
+        response = gateway.opener.open.return_value.__enter__.return_value
+        response.read.return_value = b'{"query":"hello","page":0,"has_more":false,"results":[]}'
+        start = MagicMock()
+        body = gateway({"PATH_INFO":"/search","REQUEST_METHOD":"GET","QUERY_STRING":"q=hello",
+                        "HTTP_AUTHORIZATION":"Bearer secret"},start)
+        request = gateway.opener.open.call_args.args[0]
+        self.assertTrue(request.full_url.startswith("http://127.0.0.1:8787/v1/search?"))
+        self.assertIsNone(request.get_header("Authorization"))
+        self.assertEqual(start.call_args.args[0],"200 OK")
+        self.assertEqual(json.loads(body[0])["results"],[])
+
+    def test_invalid_response_cannot_be_success(self):
+        for raw in (b'{}',b'{"query":"hello","page":0,"has_more":false,"results":[{"url":"file:///etc/passwd"}]}'):
+            with self.assertRaises(ValueError):
+                validate_response(raw,parse_search("q=hello"))
+
+    def test_other_api_routes_are_untouched(self):
+        app = MagicMock()
+        gateway = SearchGateway(app)
+        env = {"PATH_INFO":"/me/profile"}
+        start = MagicMock()
+        gateway(env,start)
+        app.assert_called_once_with(env,start)

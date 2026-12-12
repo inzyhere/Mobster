@@ -1,0 +1,14 @@
+FROM rust:1.88-slim AS builder
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends pkg-config libssl-dev ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY search-engine/node/ /app/
+RUN cargo build --release --bin mobster-search
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends libssl3 ca-certificates curl && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --uid 10001 --create-home mobster
+COPY --from=builder /app/target/release/mobster-search /usr/local/bin/mobster-search
+USER 10001
+ENV RUST_LOG=info MOBSTER_REQUIRE_PERSISTENT_IDENTITY=true
+ENTRYPOINT ["mobster-search"]
+CMD ["serve","/data","127.0.0.1:8787"]

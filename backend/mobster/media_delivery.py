@@ -1,0 +1,240 @@
+"""Private Neon media delivery for feed items that have passed every publication gate.
+
+The bucket stays private. This adapter issues short-lived inline GET URLs only
+after checking the asset lifecycle, the exact feed-post attachment, and the
+current object-version fingerprint against the version scanned and finalized by the worker.
+"""
+from __future__ import annotations
+
+import re
+import uuid
+from urllib.parse import urlsplit
+from .music_offline_policy import listener_downloads_enabled, LISTENER_CONDITION
+
+
+class NeonMediaDeliveryAdapter:
+    _MEDIA_TYPES = {"image", "video", "audio"}
+    _SAFE_MIME_TYPES = {
+        "image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp",
+        "video/mp4", "video/webm",
+        "audio/mpeg", "audio/mp3", "audio/flac", "audio/ogg", "audio/mp4",
+        "application/ogg",
+    }
+
+    def __init__(self, storage):
+        if storage is None or not callable(getattr(storage, "create_media_url", None)):
+            raise ValueError("configured Neon media storage is required")
+        if not callable(getattr(storage, "get_object_version", None)):
+            raise ValueError("storage adapter must expose object version inspection")
+        self.storage = storage
+
+    def resolve_published_asset(
+        self, connection, content_id, *, purpose: str, expires_in_seconds: int,
+        feed_item=None, account_id=None,
+    ) -> str | dict | None:
+        if purpose not in {"media", "download"}:
+            # Thumbnails are not generated yet. Never pretend the original is a thumbnail.
+            return None
+        try:
+            asset_id = str(uuid.UUID(str(content_id)))
+        except (ValueError, TypeError, AttributeError):
+            return None
+        if not isinstance(feed_item, dict):
+            return None
+        source_type = feed_item.get("sourceType")
+        if source_type not in {"catalogue_asset", "social_post"}:
+            return None
+        if feed_item.get("mediaType") not in self._MEDIA_TYPES:
+            return None
+
+        # Playback clearance is not a listener download entitlement.
+        download = purpose == "download"
+        if download:
+            if source_type != "catalogue_asset" or feed_item.get("mediaType") != "audio":
+                return None
+            try:
+                account_id = str(uuid.UUID(str(account_id)))
+            except (ValueError, TypeError, AttributeError):
+                return None
+            if not callable(getattr(self.storage, "create_download_url", None)):
+                return None
+
+        download_condition = ""
+        if download:
+            download_condition = " AND c.creator_account_id = %s::uuid"
+            if listener_downloads_enabled():
+                download_condition = (
+                    " AND (c.creator_account_id = %s::uuid OR " + LISTENER_CONDITION + ")"
+                )
+            download_condition += (" AND EXISTS (SELECT 1 FROM fluxhub_account listener "
+                                   "WHERE listener.account_id=%s::uuid AND listener.account_status='active')")
+        with connection.cursor() as cur:
+            cur.execute(
+                """SELECT u.storage_object_key, u.object_version, u.verified_sha256,
+                          c.mime_type, c.media_type
+                   FROM fluxhub_upload_session u
+                   JOIN content_item c ON c.content_id = u.content_id
+                   WHERE c.content_id = %s
+                     AND c.source_type = 'catalogue_asset'
+                     AND u.creator_account_id = c.creator_account_id
+                     AND u.state = 'verified'
+                     AND c.publication_state = 'published'
+                     AND c.rights_state = 'cleared'
+                     AND c.moderation_state = 'approved'
+                     AND c.safety_state = 'clean'
+                     AND c.availability_state = 'available'
+                     AND c.deleted_at IS NULL
+                     AND c.media_type IN ('image','video','audio')
+                     AND EXISTS (
+                       SELECT 1 FROM fluxhub_account owner
+                       WHERE owner.account_id = c.creator_account_id
+                         AND owner.account_status = 'active'
+                     )
+                     AND (
+                       ( %s = 'catalogue_asset' AND c.visibility = 'public'
+                         AND %s::uuid = c.content_id )
+                       OR
+                       ( %s = 'social_post' AND EXISTS (
+                           SELECT 1
+                           FROM social_post sp
+                           JOIN content_item p ON p.content_id = sp.post_id
+                           JOIN fluxhub_account owner ON owner.account_id = p.creator_account_id
+                             AND owner.account_status = 'active'
+                           WHERE sp.post_id = %s
+                             AND sp.attachment_content_id = c.content_id
+                             AND sp.publication_state = 'published'
+                             AND sp.visibility IN ('public','followers')
+                             AND p.source_type = 'social_post'
+                             AND p.publication_state = 'published'
+                             AND p.moderation_state = 'approved'
+                             AND p.rights_state = 'cleared'
+                             AND sp.creator_account_id = c.creator_account_id
+                             AND p.creator_account_id = sp.creator_account_id
+                             AND p.safety_state = 'clean'
+                             AND p.availability_state = 'available'
+                             AND p.deleted_at IS NULL
+                             AND (%s::uuid IS NULL OR NOT EXISTS (
+                               SELECT 1 FROM account_block b
+                               WHERE (b.blocker_account_id = %s::uuid
+                                      AND b.blocked_account_id = p.creator_account_id)
+                                  OR (b.blocker_account_id = p.creator_account_id
+                                      AND b.blocked_account_id = %s::uuid)
+                             ))
+                             AND (
+                               (sp.visibility = 'public' AND p.visibility = 'public' AND c.visibility = 'public')
+                               OR
+                               (sp.visibility = 'followers' AND p.visibility = 'unlisted'
+                                AND %s::uuid IS NOT NULL
+                                AND EXISTS (
+                                  SELECT 1 FROM account_follow f
+                                  WHERE f.follower_account_id = %s::uuid
+                                    AND f.followed_account_id = p.creator_account_id
+                                ))
+                             )
+                       ))
+                     )
+                     AND (%s::uuid IS NULL OR NOT EXISTS (
+                         SELECT 1 FROM account_block b
+                         WHERE (b.blocker_account_id = %s::uuid AND b.blocked_account_id = c.creator_account_id)
+                            OR (b.blocked_account_id = %s::uuid AND b.blocker_account_id = c.creator_account_id)
+                     ))""" + download_condition,
+                (asset_id, source_type, asset_id, source_type,
+                 feed_item.get("contentId"), account_id, account_id,
+                 account_id, account_id, account_id, account_id, account_id, account_id)
+                + ((account_id, account_id) if download else ()),
+            )
+            row = cur.fetchone()
+        if not row:
+            return None
+        object_key, stored_version, verified_hash, mime_type, asset_media_type = row
+        version_parts = stored_version.split(":", 3) if isinstance(stored_version, str) else []
+        if (not isinstance(object_key, str) or object_key != "private/fluxhub/immutable/" + asset_id + "/" + str(verified_hash)
+                or len(version_parts) != 4 or version_parts[0] != "sha256"
+                or not version_parts[2] or not version_parts[3]
+                or not isinstance(verified_hash, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", verified_hash)
+                or version_parts[1] != verified_hash
+                or asset_media_type != feed_item.get("mediaType")):
+            return None
+        mime_type = (mime_type or "").lower().split(";", 1)[0].strip()
+        if mime_type not in self._SAFE_MIME_TYPES:
+            return None
+        if download and not mime_type.startswith("audio/") and mime_type != "application/ogg":
+            return None
+        try:
+            current_version = self.storage.get_object_version(object_key, verified_hash)
+            if current_version != stored_version:
+                return None
+            if download:
+                extension = {
+                    "audio/mpeg": "mp3", "audio/mp3": "mp3", "audio/flac": "flac",
+                    "audio/ogg": "ogg", "application/ogg": "ogg", "audio/mp4": "m4a",
+                }[mime_type]
+                file_name = asset_id + "." + extension
+                url, lifetime = self.storage.create_download_url(
+                    object_key, file_name, mime_type, expires_in=min(expires_in_seconds, 300)
+                )
+                if type(lifetime) is not int or not 1 <= lifetime <= 300:
+                    return None
+            else:
+                url, _lifetime = self.storage.create_media_url(
+                    object_key, mime_type, expires_in=expires_in_seconds
+                )
+        except Exception:
+            # Delivery is deliberately fail-closed; the feed item remains text-only.
+            return None
+        if not isinstance(url, str) or len(url) > 4096:
+            return None
+        try:
+            parsed = urlsplit(url)
+            if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None or parsed.password is not None or parsed.fragment:
+                return None
+        except ValueError:
+            return None
+        if download:
+            return {"contentId": asset_id, "downloadUrl": url, "fileName": file_name,
+                    "mimeType": mime_type, "sha256": verified_hash, "expiresInSeconds": lifetime}
+        return url
+
+    def music_download_eligible_ids(self, connection, content_ids, account_id):
+        """Bounded metadata-only hint. The grant path rechecks policy and object version."""
+        if not account_id or not callable(getattr(self.storage, "create_download_url", None)):
+            return set()
+        ids = list(dict.fromkeys(str(uuid.UUID(str(v))) for v in content_ids))
+        if not ids:
+            return set()
+        if len(ids) > 50:
+            raise ValueError("too many music tracks")
+        owner = str(uuid.UUID(str(account_id)))
+        condition = " AND c.creator_account_id = %s::uuid"
+        if listener_downloads_enabled():
+            condition = " AND (c.creator_account_id = %s::uuid OR " + LISTENER_CONDITION + ")"
+        with connection.cursor() as cur:
+            cur.execute("""SELECT c.content_id FROM content_item c
+                JOIN fluxhub_upload_session u ON u.content_id=c.content_id
+                  AND u.creator_account_id=c.creator_account_id
+                JOIN fluxhub_account creator ON creator.account_id=c.creator_account_id
+                  AND creator.account_status='active'
+                JOIN fluxhub_account listener ON listener.account_id=%s::uuid
+                  AND listener.account_status='active'
+                WHERE c.content_id=ANY(%s::uuid[])
+                  AND c.source_type='catalogue_asset' AND c.media_type='audio'
+                  AND c.visibility='public' AND c.publication_state='published'
+                  AND c.rights_state='cleared' AND c.moderation_state='approved'
+                  AND c.safety_state='clean' AND c.availability_state='available'
+                  AND c.deleted_at IS NULL AND u.state='verified'
+                  AND c.mime_type IN ('audio/mpeg','audio/mp3','audio/flac','audio/ogg','application/ogg','audio/mp4')
+                  AND u.verified_sha256 IS NOT NULL AND u.object_version IS NOT NULL
+                  AND u.storage_object_key='private/fluxhub/immutable/' || c.content_id::text || '/' || u.verified_sha256
+                  AND NOT EXISTS (SELECT 1 FROM account_block b
+                      WHERE (b.blocker_account_id=%s::uuid AND b.blocked_account_id=c.creator_account_id)
+                         OR (b.blocked_account_id=%s::uuid AND b.blocker_account_id=c.creator_account_id))
+                """ + condition, (owner, ids, owner, owner, owner))
+            return {str(row[0]) for row in cur.fetchall()}
+
+    def resolve_music_download(self, connection, content_id, account_id):
+        """Issue a separate attachment grant for authorized published native audio."""
+        return self.resolve_published_asset(
+            connection, content_id, purpose="download", expires_in_seconds=300,
+            feed_item={"contentId": content_id, "sourceType": "catalogue_asset", "mediaType": "audio"},
+            account_id=account_id)

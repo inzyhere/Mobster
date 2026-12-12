@@ -2,10 +2,16 @@ package com.inzyhere.universalvideoextractor
 
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
+import android.app.Activity
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
@@ -14,63 +20,88 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val Coral = Color(0xFFFA233B)
-private val LightCanvas = Color(0xFFFFFFFF)
-private val LightSurface = Color(0xFFF9FAFB)
-private val LightRaised = Color(0xFFFFFFFF)
-private val LightInk = Color(0xFF111318)
-private val LightMuted = Color(0xFF68707C)
-private val DarkCanvas = Color(0xFF0D0F14)
-private val DarkSurface = Color(0xFF181B22)
-private val DarkRaised = Color(0xFF20242E)
-private val DarkInk = Color(0xFFF5F7FA)
-private val DarkMuted = Color(0xFF9AA2B1)
+/**
+ * Mobster brand palette — the only approved UI colour source.
+ * Light: white canvas/surfaces, black content, Mobster red accent.
+ * Dark: black canvas/surfaces, white content, the same red accent.
+ * Neutral contrast colors are centralized here; keep brand red as the only accent.
+ */
+internal object MobsterPalette {
+    val BrandRed = Color(0xFFE5092A)
+    val Black = Color(0xFF000000)
+    val White = Color(0xFFFFFFFF)
+    val LightBackground = White
+    val LightForeground = Black
+    val DarkBackground = Black
+    val DarkForeground = White
+}
 
 private val MobsterLightColors = lightColorScheme(
-    primary = Coral, onPrimary = Color.White,
-    primaryContainer = Color(0xFFFFE7EA), onPrimaryContainer = Color(0xFF5D0715),
-    secondary = Color(0xFF68707C), onSecondary = Color.White,
-    secondaryContainer = Color(0xFFF0F2F5), onSecondaryContainer = LightInk,
-    tertiary = Color(0xFF68707C),
-    background = LightCanvas, onBackground = LightInk,
-    surface = LightRaised, onSurface = LightInk,
-    surfaceVariant = LightSurface, onSurfaceVariant = LightMuted,
-    outline = Color(0x1F68707C), outlineVariant = Color(0x1477808D),
-    inverseSurface = LightInk, inverseOnSurface = LightCanvas, inversePrimary = Coral
+    primary = MobsterPalette.BrandRed, onPrimary = MobsterPalette.White,
+    primaryContainer = MobsterPalette.BrandRed, onPrimaryContainer = MobsterPalette.White,
+    secondary = MobsterPalette.BrandRed, onSecondary = MobsterPalette.White,
+    secondaryContainer = MobsterPalette.White, onSecondaryContainer = MobsterPalette.Black,
+    tertiary = MobsterPalette.BrandRed, onTertiary = MobsterPalette.White,
+    background = MobsterPalette.LightBackground, onBackground = MobsterPalette.LightForeground,
+    surface = MobsterPalette.White, onSurface = MobsterPalette.Black,
+    surfaceVariant = Color(0xFFF2F2F2), onSurfaceVariant = Color(0xFF555555),
+    outline = MobsterPalette.Black.copy(alpha = .36f),
+    outlineVariant = MobsterPalette.Black.copy(alpha = .16f),
+    inverseSurface = MobsterPalette.Black, inverseOnSurface = MobsterPalette.White,
+    inversePrimary = MobsterPalette.BrandRed,
+    error = MobsterPalette.BrandRed, onError = MobsterPalette.White,
+    errorContainer = MobsterPalette.BrandRed, onErrorContainer = MobsterPalette.White,
+    surfaceDim = MobsterPalette.White, surfaceBright = MobsterPalette.White,
+    surfaceContainerLowest = MobsterPalette.White, surfaceContainerLow = MobsterPalette.White,
+    surfaceContainer = MobsterPalette.White, surfaceContainerHigh = MobsterPalette.White,
+    surfaceContainerHighest = MobsterPalette.White,
+    surfaceTint = MobsterPalette.BrandRed
 )
 
 private val MobsterDarkColors = darkColorScheme(
-    primary = Coral, onPrimary = Color.White,
-    primaryContainer = Color(0xFF4A1720), onPrimaryContainer = Color(0xFFFFDADF),
-    secondary = DarkMuted, onSecondary = DarkCanvas,
-    secondaryContainer = Color(0xFF292E39), onSecondaryContainer = DarkInk,
-    tertiary = Color(0xFFB7C0CE),
-    background = DarkCanvas, onBackground = DarkInk,
-    surface = DarkSurface, onSurface = DarkInk,
-    surfaceVariant = DarkRaised, onSurfaceVariant = DarkMuted,
-    outline = Color(0x26FFFFFF), outlineVariant = Color(0x14FFFFFF),
-    inverseSurface = DarkInk, inverseOnSurface = DarkCanvas, inversePrimary = Coral
+    primary = MobsterPalette.BrandRed, onPrimary = MobsterPalette.White,
+    primaryContainer = MobsterPalette.BrandRed, onPrimaryContainer = MobsterPalette.White,
+    secondary = MobsterPalette.BrandRed, onSecondary = MobsterPalette.White,
+    secondaryContainer = MobsterPalette.Black, onSecondaryContainer = MobsterPalette.White,
+    tertiary = MobsterPalette.BrandRed, onTertiary = MobsterPalette.White,
+    background = MobsterPalette.DarkBackground, onBackground = MobsterPalette.DarkForeground,
+    surface = MobsterPalette.Black, onSurface = MobsterPalette.White,
+    surfaceVariant = Color(0xFF202020), onSurfaceVariant = Color(0xFFBDBDBD),
+    outline = MobsterPalette.White.copy(alpha = .40f),
+    outlineVariant = MobsterPalette.White.copy(alpha = .20f),
+    inverseSurface = MobsterPalette.White, inverseOnSurface = MobsterPalette.Black,
+    inversePrimary = MobsterPalette.BrandRed,
+    error = MobsterPalette.BrandRed, onError = MobsterPalette.White,
+    errorContainer = MobsterPalette.BrandRed, onErrorContainer = MobsterPalette.White,
+    surfaceDim = MobsterPalette.Black, surfaceBright = MobsterPalette.Black,
+    surfaceContainerLowest = MobsterPalette.Black, surfaceContainerLow = MobsterPalette.Black,
+    surfaceContainer = MobsterPalette.Black, surfaceContainerHigh = MobsterPalette.Black,
+    surfaceContainerHighest = MobsterPalette.Black,
+    surfaceTint = MobsterPalette.BrandRed
 )
 
+// Clean sans-serif hierarchy keeps the media-first interface readable at every size.
 private val MobsterTypography = Typography().copy(
-    displayLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 40.sp, lineHeight = 46.sp, letterSpacing = (-1.4).sp),
-    displayMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 34.sp, lineHeight = 40.sp, letterSpacing = (-1.0).sp),
-    headlineLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 30.sp, lineHeight = 36.sp, letterSpacing = (-0.8).sp),
-    headlineMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold, fontSize = 25.sp, lineHeight = 31.sp, letterSpacing = (-0.5).sp),
-    headlineSmall = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold, fontSize = 21.sp, lineHeight = 27.sp, letterSpacing = (-0.25).sp),
+    displayLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 38.sp, lineHeight = 44.sp, letterSpacing = (-1.1).sp),
+    displayMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 34.sp, lineHeight = 40.sp, letterSpacing = (-0.9).sp),
+    headlineLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 30.sp, lineHeight = 36.sp, letterSpacing = (-0.55).sp),
+    headlineMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold, fontSize = 23.sp, lineHeight = 29.sp, letterSpacing = (-0.35).sp),
+    headlineSmall = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, lineHeight = 26.sp, letterSpacing = (-0.2).sp),
     titleLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, lineHeight = 26.sp, letterSpacing = (-0.3).sp),
     titleMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 22.sp),
+    titleSmall = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 20.sp),
     bodyLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 16.sp, lineHeight = 24.sp),
     bodyMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 14.sp, lineHeight = 21.sp),
-    labelSmall = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Medium, fontSize = 11.sp, letterSpacing = 0.45.sp)
+    bodySmall = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 12.sp, lineHeight = 18.sp),
+    labelSmall = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 15.sp, letterSpacing = 0.45.sp)
 )
 
 private val MobsterShapes = Shapes(
-    extraSmall = RoundedCornerShape(10.dp),
-    small = RoundedCornerShape(14.dp),
-    medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(30.dp)
+    extraSmall = RoundedCornerShape(5.dp),
+    small = RoundedCornerShape(8.dp),
+    medium = RoundedCornerShape(10.dp),
+    large = RoundedCornerShape(14.dp),
+    extraLarge = RoundedCornerShape(22.dp)
 )
 
 @Composable
@@ -81,4 +112,41 @@ fun VidzapTheme(darkMode: Boolean, content: @Composable () -> Unit) {
         shapes = MobsterShapes,
         content = content
     )
+}
+
+
+/**
+ * Shared theme entry point for secondary Mobster activities. It reads the same
+ * persisted System / Light / Dark preference as MainActivity and keeps system
+ * bar icon contrast in sync with the resolved appearance.
+ */
+@Composable
+fun MobsterAppTheme(content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val systemDarkMode = isSystemInDarkTheme()
+    val preferences = remember(context) {
+        context.getSharedPreferences("vidzap_settings", android.content.Context.MODE_PRIVATE)
+    }
+    val storedMode = preferences.getString("theme_mode", null)
+    val darkMode = when (storedMode) {
+        "dark" -> true
+        "light" -> false
+        "system" -> systemDarkMode
+        else -> if (preferences.contains("dark_mode")) {
+            preferences.getBoolean("dark_mode", systemDarkMode)
+        } else {
+            systemDarkMode
+        }
+    }
+
+    SideEffect {
+        (context as? Activity)?.window?.let { window ->
+            WindowInsetsControllerCompat(window, window.decorView).apply {
+                isAppearanceLightStatusBars = !darkMode
+                isAppearanceLightNavigationBars = !darkMode
+            }
+        }
+    }
+
+    VidzapTheme(darkMode, content)
 }

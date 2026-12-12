@@ -1,0 +1,16 @@
+# Separate TLS-only local rehearsal. Never run with either previous Live pilot.
+services:
+  guarded-live-media-tls:
+    image: bluenviron/mediamtx:1.22.1
+    network_mode: host
+    volumes:
+      - ./live.guarded.generated.yml:/mediamtx.yml:ro
+      - ${MOBSTER_LIVE_TLS_CERT_DIR:?Set authorized test certificate directory}:/live-tls:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    cpus: 1.0
+    pids_limit: 128
+    restart: "no"

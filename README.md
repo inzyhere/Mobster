@@ -1,128 +1,138 @@
+<div align="center">
+
 # Mobster
 
-**Mobster** is an Android media downloader built with Kotlin, Jetpack Compose, Python, and yt-dlp. It combines URL-based extraction, Android share/clipboard entry points, an optional Firefox for Android WebExtension bridge, and opt-in accessibility/media-session signals for supported cross-app cases.
+**Discover media. Connect with people. Create together.**
 
-> **Project status:** Active development. This is a debug/test build, not a production release. Detection and downloads are not universal; support depends on what Android exposes, the source website, yt-dlp, and the media's access requirements.
+Android-first · Source-available · Actively developed
 
-## Features
+[Vision](#the-vision) · [Features](#what-mobster-does) · [Showcase](#showcase) · [Architecture](#architecture) · [Contribute](#build-with-us)
 
-- **URL extraction:** Analyze supported page or media URLs with the bundled yt-dlp engine.
-- **Format selection:** Inspect available formats before starting a download.
-- **Firefox Android extension:** The companion WebExtension observes active HTML video playback and eligible media-resource URLs in the current tab. The user explicitly taps the extension to send the page/stream candidate to Mobster for analysis.
-- **Background downloads:** Queue supported downloads through AndroidX WorkManager.
-- **Media detection (best effort):** Accessibility-based observation plus an optional Android media-session listener. The latter can receive a media URI only when the source app publishes one in its playback metadata. A floating download bubble is shown only after Mobster identifies usable formats.
-- **Clipboard and sharing:** Detect copied links and accept media or links explicitly shared to Mobster through Android.
-- **Shared-file import:** Import a local media file when another app explicitly shares an accessible Android `content://` URI.
-- **Media processing:** FFmpegKit is included for supported media-processing operations.
-- **Storage:** Save completed downloads to Android's Downloads area.
+</div>
 
-## Platform detection: what to expect
+> **Development preview:** Android 0.6.0. The source is public, but this is not a production-ready app or a general APK distribution release. Provider support, playback, offline availability and cross-device synchronization vary. Web and iOS are planned.
 
-Mobster has several separate input paths. They should not be confused with unrestricted access to other apps:
+## The vision
 
-| Source | Current approach | Important limitation |
-|---|---|---|
-| Firefox for Android with Mobster Media Bridge | WebExtension observes an active HTML video and eligible Resource Timing URLs; the user taps the add-on to hand off the URL | Requires installing the companion add-on; browser cookies are not exported; DRM streams are not downloaded |
-| Chrome for Android | Chrome **Share → Mobster**, or Android **Open with Mobster** for a web link | Explicit user handoff; Chrome mobile does not support extensions or expose its hidden request list |
-| YouTube, Instagram, Facebook, TikTok, X, Reddit and other supported platforms | **Share → Mobster** sends the public page URL to the bundled yt-dlp extractor | Public/reachable links only; each media item can still fail because of privacy, login, rate limits, DRM or site changes |
-| WhatsApp, Snapchat, Telegram and other apps sharing local media | **Share → Mobster** imports the shared video/audio/image URI | Only the file the source app explicitly shares; no private chats, statuses or storage access |
-| Other external browsers | Android Share/Open with handoff; Firefox can additionally use the Mobster extension | Accessibility can read only URLs/text exposed in the visible accessibility tree; it cannot inspect private DOM or hidden requests |
-| Clipboard | Analyze a copied URL | Requires a usable URL; copying does not grant access to app-private media |
+Mobster began as a universal media downloader. The goal is bigger: a relationship- and collaboration-first platform where discovery helps people find shared interests, build meaningful connections, and create together.
 
-### Firefox Android extension
+From independent artists, filmmakers, actors, musicians, writers and developers to educators and everyday users, Mobster aims to help people connect through what they care about, not just how many followers they have. Media is a starting point for relationships and creative work, not the entire product.
 
-The companion add-on is in `browser-extension/firefox`. It uses Firefox WebExtension APIs to observe active HTML video playback and eligible media URLs exposed by the page's Resource Timing API. It does not inspect Firefox's private network stack, export cookies, or start a download automatically. The user explicitly taps **Analyze in Mobster** to send the page and optional media URL through the `mobster://capture` handoff.
+Our pillars are identity, relationships, communities, collaboration, and media & conversation. We want one coherent experience across Android, web and iOS, backed by a shared API rather than three disconnected products.
 
-The CI workflow packages an XPI for validation and distribution testing. It is not yet Mozilla-AMO signed or published. Before a public release, the extension must pass Firefox for Android device testing and Mozilla Add-ons review/signing. Chrome for Android does not support browser extensions, so this add-on does not work in Chrome mobile.
+Read the [product vision](docs/MOBSTER_PRODUCT_VISION.md) and [universal media platform design](docs/MOBSTER_UNIVERSAL_MEDIA_PLATFORM.md).
 
-### Chrome and social-app sharing
+## What Mobster does
 
-On Chrome for Android, open the page and use **⋮ → Share → Mobster**. The same Share target is available to other Android apps that publish their public post/video link through the system Sharesheet. Mobster opens its dedicated analyzer; it does not read Chrome's hidden network traffic or silently watch tabs.
+| Area | Development capabilities |
+| --- | --- |
+| Discovery | Mixed-source Home, Shorts, Live and Music surfaces; search, ranking, deduplication, cache-first and automatic pagination work in progress. |
+| Playback | Native Media3 player, supported official embedded players, shared playback lifecycle, captions and quality controls where available. |
+| Offline media | URL analysis, available video/audio format selection, scheduled downloads, background queue, playlist workflows and supported torrent transfers. |
+| Contextual capture | Android Share, clipboard link detection, optional accessibility/media-session access and companion Firefox extension. |
+| Accounts | Passkey-first native accounts, username identity, profile and private library; guest access and legacy migration paths. |
+| Community | Profiles, follows, people discovery, text/audio posts, blocking and moderation foundations; not all flows are production-verified. |
+| Personalization | Interest-based ranking, explicit feedback, local recommendation controls and optional account synchronization. |
+| Search directory | Shared general-web directory API, provider adapters and experimental Rust search infrastructure; limited upstream quotas. |
 
-For local media, use the source app's **Share → Mobster** action on the actual file. The receiving app imports only the URI granted by Android. App-private content that is not shared as a URL or file remains inaccessible.
+Live audience expression is designed around **Pulse**: shared, voluntary feelings during a live moment, not a separate reaction counter. Full live and collaboration experiences remain evolving work.
 
-### Accessibility service
+## Showcase
 
-For background observation of visible content in other apps, Android requires the user to enable Mobster's Accessibility Service in system settings. Mobster now shows an in-app disclosure and requires affirmative consent before enabling the service. Android may also require the user to allow restricted settings for a sideloaded app on newer Android versions.
+Development-build illustrations based on actual app screenshots. Tap an image for a larger view.
 
-The service can read only information that the source app exposes through Android's accessibility framework. The optional notification listener can read the URI in a media session only when the source app publishes it. Neither service provides access to hidden HTTPS requests, private app databases, private player state, or decrypted network traffic.
+<p align="center">
+  <a href="docs/showcase/01-download-formats.jpg"><img src="docs/showcase/01-download-formats.jpg" width="30%" alt="Video and audio format selection"></a>
+  <a href="docs/showcase/02-offline-options.jpg"><img src="docs/showcase/02-offline-options.jpg" width="30%" alt="Offline quality selection and scheduling"></a>
+  <a href="docs/showcase/03-link-detection.jpg"><img src="docs/showcase/03-link-detection.jpg" width="30%" alt="Detected link preview"></a>
+</p>
+<p align="center">
+  <a href="docs/showcase/04-clipboard.jpg"><img src="docs/showcase/04-clipboard.jpg" width="30%" alt="Clipboard link detection"></a>
+  <a href="docs/showcase/05-instagram.jpg"><img src="docs/showcase/05-instagram.jpg" width="30%" alt="Contextual floating action on Instagram web"></a>
+  <a href="docs/showcase/06-youtube.jpg"><img src="docs/showcase/06-youtube.jpg" width="30%" alt="Contextual floating action on YouTube web"></a>
+</p>
+<p align="center">
+  <a href="docs/showcase/07-whatsapp.jpg"><img src="docs/showcase/07-whatsapp.jpg" width="30%" alt="Contextual action in WhatsApp with private details obscured"></a>
+  <a href="docs/showcase/09-settings.jpg"><img src="docs/showcase/09-settings.jpg" width="30%" alt="User-controlled permissions and settings"></a>
+  <a href="docs/showcase/10-community.jpg"><img src="docs/showcase/10-community.jpg" width="30%" alt="Community and personalization controls"></a>
+</p>
+<p align="center">
+  <a href="docs/showcase/08-about.jpg"><img src="docs/showcase/08-about.jpg" width="30%" alt="About Mobster and source repository"></a>
+</p>
 
-### Platform extractors
+Detection is conditional on permissions and supported inputs. A floating action does not guarantee download availability. Third-party media and marks are illustrative and remain subject to their respective rights; no affiliation or endorsement is implied.
 
-Mobster delegates supported public URLs to yt-dlp. The bundled extractor includes platform-specific extractors for services such as YouTube, Instagram, Facebook, TikTok, X/Twitter, Reddit, Twitch, Vimeo, Snapchat Spotlight, and others. This is extractor availability, **not a promise that every link on those platforms will work**. Login requirements, region restrictions, rate limits, site changes, and individual media settings can prevent extraction.
+## Architecture
 
-The implementation notes and current platform capability table are in [docs/platform-extraction.md](docs/platform-extraction.md).
+| Layer | Technology / direction |
+| --- | --- |
+| Android | Kotlin, Jetpack Compose, Material 3, Coroutines, Media3, WorkManager |
+| Extraction and processing | Python via Chaquopy, yt-dlp, FFmpegKit; optional Firefox WebExtension |
+| Shared backend | Python HTTPS API, WebAuthn/passkeys, opaque sessions, PostgreSQL migrations |
+| Data and storage | PostgreSQL (Neon), S3-compatible object storage, legacy Firebase integrations during migration |
+| Discovery | Provider adapters, ranking, signed continuation cursors where implemented, Rust search/directory components |
+| Hosting | Render backend services; isolated development configuration required |
 
-## Known limitations and security boundaries
+Architecture is designed for incremental scaling, not claimed to have proven mass-market capacity. Keep provider metadata, playback permissions and download rights separate. Keep credentials and production data on the server.
 
-- **No universal media detection:** Android app sandboxing prevents one app from freely inspecting another app's internal state.
-- **No universal private URL extraction:** Android does not expose another app's private player URL to an ordinary third-party app. Per-UID traffic counters can correlate activity but do not reveal full HTTPS URLs or media payloads. Media-session metadata helps only when the source app publishes a URI.
-- **No TLS interception:** Mobster does not currently install a certificate or perform man-in-the-middle interception. PCAPdroid is a possible opt-in companion for traffic diagnostics, but its TLS inspection is limited by certificate trust, certificate pinning, app-specific protocols and unsupported QUIC traffic.
-- **No DRM circumvention:** DRM-protected, encrypted, private, paywalled, or otherwise access-controlled media is not decrypted or downloaded.
-- **No cross-app cookie theft:** Cookies and login sessions from Chrome, YouTube, Instagram, or other apps are not copied into Mobster. Signing in within Mobster's own browser is separate and site-dependent.
-- **No private-folder scraping:** Mobster cannot read another app's private WhatsApp, Snapchat, Instagram, or other app storage. Use Android's Share action when the source app exposes a file.
-- **Blob and segmented streams:** Some web players use `blob:` URLs, Media Source Extensions, HLS/DASH manifests, or short-lived segment requests. These may not be usable as a standalone yt-dlp input.
-- **Format and merge support varies:** Some sources provide separate audio/video streams. Successful selection, download, and merging depend on the available formats and the current implementation.
-- **Background work is OS-managed:** Android may defer or stop background work under battery and system restrictions. A queued task is not the same as a completed download.
-- **Architecture:** Current APK builds target ARM64-v8a only.
+## Roadmap
 
-Download only content you own or have permission to save, and follow the source platform's terms and applicable laws. Google Play prohibits apps that encourage or induce copyright infringement; marketing the app as a way to download other people's copyrighted platform content can make store approval unlikely without appropriate rights.
+1. Backend foundation, identity and account security.
+2. Profiles and reliable private account data.
+3. Discovery, search, feeds, Shorts, music, playback, downloads and live.
+4. Individual personalization and measurable performance.
+5. Social graph, communities, collaboration, web and iOS clients.
+6. Community-wide intelligence only after privacy and safety foundations are dependable.
 
-## Compatibility
-
-| Item | Current configuration |
-|---|---|
-| Platform | Android |
-| Minimum Android version | Android 10 (API 29) |
-| Target SDK | 36 |
-| App version | 0.6.0 (version code 7) |
-| ABI | ARM64-v8a |
-| Python runtime | Python 3.11 via Chaquopy |
-| Extractor | yt-dlp 2026.10.26 |
-
-## Build a test APK
-
-GitHub Actions builds a debug APK on pushes and pull requests targeting `main`, and can also be started manually.
-
-1. Open the repository's **Actions** tab.
-2. Select **Build Android APK**.
-3. Choose **Run workflow** if you want to start a build manually.
-4. Wait for the run to finish successfully.
-5. Open the run and download the **`Mobster-arm64-debug`** APK artifact and **`Mobster-Firefox-Bridge`** extension artifact.
-6. Extract the APK artifact ZIP and install `app-debug.apk` on a compatible ARM64 Android device. The XPI is a companion extension package for Firefox testing; it is not yet AMO-signed for ordinary public installation.
-
-The APK is **debug-signed** and intended for testing. It is not a production/Play Store release and does not yet use a dedicated persistent release signing key. Artifacts are retained by GitHub Actions for 14 days. A failed workflow does not produce a usable APK.
-
-Latest build status: [Build Android APK workflow](https://github.com/inzyhere/UniversalVideoExtractor/actions/workflows/android.yml).
-
-## Technology
-
-- Kotlin
-- Jetpack Compose and Material 3
-- AndroidX WorkManager
-- Kotlin Coroutines
-- Chaquopy with Python 3.11
-- yt-dlp
-- FFmpegKit maintained distribution
-- Firefox for Android WebExtensions (companion add-on)
-- GitHub Actions
-
-## Third-party notices
-
-Third-party license and notice files are maintained under `app/src/main/assets/licenses/`, including notices for FFmpegKit and QuickJS. Review those notices and the applicable upstream licenses before redistributing builds.
-
-## Reporting a bug
-
-A useful report includes:
-
-- Site or app name and the public page URL (remove private tokens and query parameters first).
-- Mobster app version and Android version.
-- Whether the issue happened in Firefox with the Mobster extension, another external app, clipboard detection, or Android Share.
-- The exact action taken and the error text or screenshot.
-- Whether the Accessibility Service is enabled, if the issue concerns external-app detection.
-
-Never share passwords, session cookies, authorization headers, private media URLs, or account credentials in an issue.
+Advertising and creator monetization are future possibilities, not current features. See [platform extensibility](docs/MOBSTER_PLATFORM_EXTENSIBILITY.md) and the [completion tracker](docs/MOBSTER_COMPLETION_TRACKER.md). Source changes are not automatically device-verified.
 
 ## Development
 
-The Android app is built with Gradle. The CI workflow is at [`.github/workflows/android.yml`](.github/workflows/android.yml). The platform extraction design is documented in [`docs/platform-extraction.md`](docs/platform-extraction.md).
+Canonical branch: `feature/mobster-discovery-feed`.
+
+```sh
+git clone --branch feature/mobster-discovery-feed https://github.com/inzyhere/UniversalVideoExtractor.git
+cd UniversalVideoExtractor
+```
+
+Android baseline: Android 10 (API 29) or later, target SDK 36, ARM64-v8a. Inspect [app build configuration](app/build.gradle.kts) for exact toolchain versions and local overrides. Configure your own development endpoints, signing and Firebase resources; never use production credentials.
+
+- [Native authentication](docs/MOBSTER_NATIVE_AUTH.md)
+- [Local Firebase configuration](docs/MOBSTER_LOCAL_FIREBASE_CONFIG.md)
+- [Backend architecture](docs/backend-architecture.md)
+- [Endless feed implementation](docs/MOBSTER_ENDLESS_FEED.md)
+- [Music API](docs/MOBSTER_MUSIC_API.md)
+- [Global web search](docs/MOBSTER_GLOBAL_WEB_SEARCH.md)
+- [Platform extraction](docs/platform-extraction.md)
+
+Automated GitHub workflows are currently disabled. Local development/testing is permitted under the license. Official review APKs are maintainer-controlled; no APK build or production deployment is authorized by a contribution.
+
+## Build with us
+
+**Developers, designers, researchers and curious builders: we'd like to hear from you.**
+
+Whether you're learning your first Kotlin screen or experienced in distributed systems, there's meaningful work here. Help us make media discovery faster, playback more reliable, interfaces more accessible, account boundaries safer, and collaboration more useful.
+
+Explore the code, study the architecture, and discuss ideas or reproducible bugs with [@inzyhere](https://github.com/inzyhere). Start small: a clear bug report, focused design improvement, documentation correction or thoughtful architecture proposal matters more than a giant rewrite.
+
+[Browse issues](https://github.com/inzyhere/UniversalVideoExtractor/issues) · [Contribution guide](CONTRIBUTING.md) · [Contributor License Agreement](CLA.md)
+
+The source is public; formal external code acceptance remains gated until the maintainer establishes the private CLA assent process and opens intake. Do not submit private legal identity or credentials in public issues. Accepted contributions require affirmative CLA assent and maintainer review. No payment or revenue share is implied.
+
+## Privacy, safety and responsible media access
+
+- Download or import only media you own or are authorized to save, consistent with applicable law and provider terms.
+- No DRM, paywall, login or access-control bypass; no cross-app cookie extraction or private app-storage scraping.
+- Optional detection uses Android-exposed information with user consent. WhatsApp examples do not imply access to private messages, statuses or files.
+- Keep private account data and secrets out of public reports. Test security changes in isolated environments; see [SECURITY.md](SECURITY.md).
+- Provider support depends on current interfaces, permissions and formats. Android manages scheduling and background execution.
+
+## License
+
+Copyright © 2026 SHAIKH IJMAM SHAIKH MUKHTAR.
+
+Mobster's original covered work is licensed under the [Mobster Development License v1.0](LICENSE), a **source-available** license, not an OSI open-source license. Learning, local development and preparing contributions are permitted under its terms. Commercial exploitation and independent distribution are reserved, subject to applicable law, GitHub's terms and separate permissions. Third-party rights remain governed by their own licenses; see [third-party notices](app/src/main/assets/licenses/) and the [license audit](docs/THIRD_PARTY_LICENSE_AUDIT.md). Review these before redistribution.
+
+Maintained by [inzyhere](https://github.com/inzyhere).
+
+**Let's build something worth using.**

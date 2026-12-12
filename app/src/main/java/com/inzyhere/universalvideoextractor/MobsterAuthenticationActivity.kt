@@ -1,0 +1,415 @@
+package com.inzyhere.universalvideoextractor
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.credentials.exceptions.CreateCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.EmailAuthProvider
+import com.google.firebase.auth.FirebaseAuthMultiFactorException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import org.json.JSONObject
+
+class MobsterAuthenticationActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { MobsterAppTheme { AccountScreen(this) } }
+    }
+    companion object {
+        const val EXTRA_FIRST_LAUNCH = "mobster.auth.FIRST_LAUNCH"
+    }
+}
+
+@Composable
+private fun AccountScreen(activity: MobsterAuthenticationActivity) {
+    val client = remember(activity) { MobsterAccountClient(activity) }
+    val owner by MobsterSession.accountId.collectAsState()
+    val scope = rememberCoroutineScope()
+    val legacyAuth = remember { FirebaseAuth.getInstance() }
+    var legacy by remember { mutableStateOf(legacyAuth.currentUser?.takeUnless { it.isAnonymous }) }
+    DisposableEffect(legacyAuth) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            legacy = auth.currentUser?.takeUnless { it.isAnonymous }
+        }
+        legacyAuth.addAuthStateListener(listener)
+        onDispose { legacyAuth.removeAuthStateListener(listener) }
+    }
+    val legacyUid = legacy?.uid
+    var legacyPassword by remember(legacyUid, owner) { mutableStateOf("") }
+    var legacyNeedsProof by remember(legacyUid, owner) { mutableStateOf(false) }
+    var useLegacyPassword by remember(legacyUid, owner) { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    var passwordLogin by remember(owner) { mutableStateOf(false) }
+    var passwordSignup by remember(owner) { mutableStateOf(false) }
+    var confirmPassword by remember(owner) { mutableStateOf("") }
+    var username by remember(owner) { mutableStateOf("") }
+    var password by remember(owner) { mutableStateOf("") }
+    var newPassword by remember(owner) { mutableStateOf("") }
+    var proofPassword by remember(owner) { mutableStateOf("") }
+    var usePasswordProof by remember(owner) { mutableStateOf(false) }
+    var showPasswordEditor by remember(owner) { mutableStateOf(false) }
+    var profile by remember(owner) { mutableStateOf<JSONObject?>(null) }
+    var methods by remember(owner) { mutableStateOf<JSONObject?>(null) }
+    var profileError by remember(owner) { mutableStateOf(false) }
+    var methodsError by remember(owner) { mutableStateOf(false) }
+    var editingProfile by remember(owner) { mutableStateOf(false) }
+    var displayNameDraft by remember(owner) { mutableStateOf("") }
+    var bioDraft by remember(owner) { mutableStateOf("") }
+    var changes by remember { mutableIntStateOf(0) }
+    var suggestions by remember(username) { mutableStateOf(emptyList<String>()) }
+
+    val firstLaunch = activity.intent.getBooleanExtra(MobsterAuthenticationActivity.EXTRA_FIRST_LAUNCH, false)
+    val accountConfigured = BuildConfig.MOBSTER_ACCOUNT_API_URL.isNotBlank()
+    LaunchedEffect(owner, firstLaunch) {
+        if (firstLaunch && owner != null) activity.finish()
+    }
+
+    LaunchedEffect(owner, changes) {
+        val id = owner ?: return@LaunchedEffect
+        profileError = false
+        methodsError = false
+        try {
+            val result = MobsterSession.authenticated("GET", "/me/profile", expectedId = id)
+            if (MobsterSession.accountId.value == id) profile = result
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { if (MobsterSession.accountId.value == id) profileError = true }
+        if (MobsterSession.accountId.value != id) return@LaunchedEffect
+        try {
+            val result = MobsterSession.authenticated("GET", "/me/credentials", expectedId = id)
+            if (MobsterSession.accountId.value == id) methods = result
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { if (MobsterSession.accountId.value == id) methodsError = true }
+    }
+
+    fun runAction(requireBackend: Boolean = true, action: suspend () -> Unit) {
+        if (busy) return
+        if (requireBackend && !accountConfigured) { message = "Account service is not connected in this build."; return }
+        busy = true
+        message = ""
+        scope.launch {
+            try { action() }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: GetCredentialCancellationException) { }
+            catch (_: CreateCredentialCancellationException) { }
+            catch (_: NoCredentialException) { message = "No matching credential was found on this device." }
+            catch (_: FirebaseAuthMultiFactorException) {
+                message = "Your existing account requires additional verification. Complete it using your existing account sign-in before transferring."
+            }
+            catch (error: AccountError) { message = error.message.orEmpty() }
+            catch (_: Exception) { message = "Couldn’t connect or finish sign-in. Please try again." }
+            finally { busy = false }
+        }
+    }
+
+    suspend fun legacyToken(expectedUid: String): String {
+        val current = legacyAuth.currentUser?.takeIf { !it.isAnonymous && it.uid == expectedUid }
+            ?: throw AccountError(401, "Your existing account changed. Start again.")
+        val token = current.getIdToken(true).await()
+        if (legacyAuth.currentUser?.uid != expectedUid)
+            throw AccountError(401, "Your existing account changed. Start again.")
+        // Firebase authTimestamp is the original authentication time, not
+        // the time a refreshed ID token was issued.
+        val age = System.currentTimeMillis() / 1000L - token.authTimestamp
+        if (age !in 0L..240L) {
+            legacyNeedsProof = true
+            throw AccountError(401, "Verify your existing account before transferring it.")
+        }
+        return token.token ?: throw AccountError(401, "Verify your existing account.")
+    }
+
+    suspend fun migrateExisting(expectedUid: String) {
+        val session = client.migrate { legacyToken(expectedUid) }
+        if (legacyAuth.currentUser?.uid != expectedUid || MobsterSession.accountId.value != null)
+            throw AccountError(409, "Account changed. Sign in using the Mobster passkey you just created.")
+        MobsterSession.accept(session)
+        legacyAuth.signOut()
+        legacyPassword = ""
+    }
+
+    suspend fun credentialChange(action: suspend (String) -> Unit) {
+        val id = owner ?: return
+        val proof = if (usePasswordProof) {
+            val handle = profile?.optString("username").orEmpty().ifBlank { username }
+            client.passwordSignIn(handle, proofPassword)
+        } else client.passkeySignIn()
+        proofPassword = ""
+        client.confirm(proof, id)
+        action(id)
+        MobsterSession.credentialsChanged()
+        message = "Sign-in methods updated. Sign in again to continue."
+    }
+
+    Surface(modifier = Modifier.fillMaxSize()) {
+        BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
+        val viewport = maxHeight
+        val signedOut = owner == null
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+            .heightIn(min = if (signedOut) viewport else 0.dp)
+            .padding(start = 28.dp, end = 28.dp, top = if (signedOut) 72.dp else 16.dp, bottom = 28.dp),
+            verticalArrangement = if (signedOut) Arrangement.spacedBy(14.dp, Alignment.CenterVertically)
+                else Arrangement.spacedBy(12.dp),
+            horizontalAlignment = if (signedOut) Alignment.CenterHorizontally else Alignment.Start) {
+            if (signedOut) {
+                Image(painterResource(R.drawable.ic_mobster), contentDescription = null,
+                    modifier = Modifier.size(84.dp))
+                Text("Mobster", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(16.dp))
+                Text(if (passwordSignup) "Create account" else if (passwordLogin) "Sign in" else if (legacyUid != null) "Secure your account" else "Welcome",
+                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            } else {
+                IconButton(onClick = { activity.finish() }) { Icon(Icons.Outlined.ArrowBack, "Back") }
+                Text("Your account", style = MaterialTheme.typography.headlineMedium)
+            }
+            if (owner == null) {
+                if (legacyUid != null && !passwordLogin) {
+                    Text("Verify your existing account to set up a Mobster passkey.")
+                    val hasGoogle = legacy?.providerData?.any { it.providerId == "google.com" } == true
+                    val hasPassword = legacy?.providerData?.any { it.providerId == "password" } == true
+                    if (!legacyNeedsProof) {
+                        Button(enabled = accountConfigured && !busy, onClick = { runAction { migrateExisting(legacyUid) } }) {
+                            Text("Add a passkey to my account")
+                        }
+                    } else {
+                        Text("Recent verification is required for this transfer.")
+                        if (hasPassword) {
+                            TextButton(enabled = accountConfigured && !busy, onClick = { useLegacyPassword = !useLegacyPassword }) {
+                                Text("Verify existing password")
+                            }
+                            if (useLegacyPassword) {
+                                SecretField("Existing account password", legacyPassword) { legacyPassword = it }
+                                Button(enabled = accountConfigured && !busy && legacyPassword.isNotEmpty(), onClick = { runAction {
+                                    val current = legacyAuth.currentUser?.takeIf { it.uid == legacyUid }
+                                        ?: throw AccountError(401, "Existing account changed.")
+                                    val email = current.email ?: throw AccountError(401, "Existing password sign-in is unavailable.")
+                                    val secret = legacyPassword
+                                    legacyPassword = ""
+                                    current.reauthenticate(EmailAuthProvider.getCredential(email, secret)).await()
+                                    migrateExisting(legacyUid)
+                                } }) { Text("Verify and transfer") }
+                            }
+                        }
+                        if (hasGoogle) {
+                            OutlinedButton(enabled = accountConfigured && !busy, onClick = { runAction {
+                                val current = MobsterBackend.reauthenticate(activity)
+                                if (current.uid != legacyUid || legacyAuth.currentUser?.uid != legacyUid)
+                                    throw AccountError(401, "Choose the Google account linked to your existing account.")
+                                migrateExisting(legacyUid)
+                            } }) { Text("Verify linked Google account for transfer") }
+                        }
+                        if (!hasPassword && !hasGoogle) Text("Complete verification using your existing account sign-in, then return here. We will not create a replacement account.")
+                        TextButton(enabled = accountConfigured && !busy, onClick = { runAction { migrateExisting(legacyUid) } }) {
+                            Text("Retry transfer")
+                        }
+                    }
+                    TextButton(enabled = accountConfigured && !busy, onClick = { runAction {
+                        val session = client.passkeySignIn()
+                        MobsterSession.accept(session)
+                        legacyAuth.signOut()
+                    } }) { Text("I already have a Mobster passkey") }
+                    TextButton(enabled = accountConfigured && !busy, onClick = { passwordLogin = true }) { Text("Use my Mobster password") }
+                } else if (passwordLogin) {
+                    val creating = passwordSignup && legacyUid == null
+                    val validUsername = username.trim().lowercase(java.util.Locale.ROOT).let {
+                        it.matches(Regex("[a-z0-9_]{3,32}")) && !it.startsWith("m_")
+                    }
+                    val passwordBytes = password.toByteArray(Charsets.UTF_8).size
+                    OutlinedTextField(username, { username = it }, label = { Text("Username") },
+                        singleLine = true, enabled = accountConfigured && !busy, modifier = Modifier.fillMaxWidth())
+                    SecretField("Password", password) { password = it }
+                    if (creating) {
+                        SecretField("Confirm password", confirmPassword) { confirmPassword = it }
+                        Text("Username: 3–32 letters, digits or underscores. Password: at least 12 bytes.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (confirmPassword.isNotEmpty() && confirmPassword != password)
+                            Text("Passwords do not match.", color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall)
+                    }
+                    Button(modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                        enabled = accountConfigured && !busy && (if (creating)
+                            validUsername && passwordBytes in 12..1024 && password == confirmPassword
+                            else username.isNotBlank() && password.isNotEmpty()), onClick = { runAction {
+                        val session = if (creating) client.passwordSignUp(username, password)
+                            else client.passwordSignIn(username, password)
+                        MobsterSession.accept(session)
+                        legacyAuth.signOut()
+                        password = ""
+                        confirmPassword = ""
+                    } }) { Text(if (creating) "Create account" else "Sign in") }
+                    if (legacyUid == null) TextButton(enabled = accountConfigured && !busy, onClick = {
+                        passwordSignup = !creating
+                        password = ""
+                        confirmPassword = ""
+                        message = ""
+                    }) { Text(if (creating) "Already have an account? Sign in" else "Create account with password") }
+                    TextButton(onClick = { passwordLogin = false; passwordSignup = false; password = ""; confirmPassword = ""; message = "" },
+                        enabled = accountConfigured && !busy) { Text("Use a passkey") }
+                } else {
+                    Button(modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                        shape = RoundedCornerShape(14.dp), enabled = accountConfigured && !busy,
+                        onClick = { runAction { MobsterSession.accept(client.passkeySignIn()) } }) {
+                        Text("Sign in with a passkey")
+                    }
+                    OutlinedButton(modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                        shape = RoundedCornerShape(14.dp), enabled = accountConfigured && !busy,
+                        onClick = { runAction { MobsterSession.accept(client.signUp()) } }) {
+                        Text("Create account")
+                    }
+                    TextButton(enabled = accountConfigured && !busy, onClick = { passwordSignup = false; passwordLogin = true }) { Text("Use a password") }
+                }
+            } else {
+                val handle = profile?.optString("username").orEmpty()
+                if (profile != null && handle.isBlank()) {
+                    OutlinedTextField(username, { username = it }, label = { Text("Choose a username") }, singleLine = true)
+                    Button(enabled = !busy && username.isNotBlank(), onClick = { runAction {
+                        val requestedOwner = owner ?: return@runAction
+                        val body = JSONObject().put("username", username)
+                        val check = MobsterSession.call("POST", "/auth/usernames/availability", body)
+                        if (check.getBoolean("available")) {
+                            MobsterSession.authenticated("POST", "/me/username", body, expectedId = requestedOwner)
+                            changes++
+                        } else {
+                            val options = check.getJSONArray("suggestions")
+                            suggestions = List(options.length()) { options.getString(it) }
+                            message = "That username is taken."
+                        }
+                    } }) { Text("Claim username") }
+                    for (name in suggestions) TextButton(onClick = { username = name }) { Text("@" + name) }
+                } else if (handle.isNotEmpty()) Text("@" + handle, style = MaterialTheme.typography.titleMedium)
+
+                val currentProfile = profile
+                if (profileError) {
+                    Text("Couldn’t load your profile.", color = MaterialTheme.colorScheme.error)
+                    OutlinedButton(enabled = !busy, onClick = { changes++ }) { Text("Retry profile") }
+                } else if (currentProfile == null) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                } else {
+                    Text("Profile", style = MaterialTheme.typography.titleMedium)
+                    if (editingProfile) {
+                        OutlinedTextField(displayNameDraft, { displayNameDraft = it.take(80) },
+                            label = { Text("Display name") }, singleLine = true,
+                            enabled = !busy, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(bioDraft, { bioDraft = it.take(500) },
+                            label = { Text("Bio") }, minLines = 2, maxLines = 5,
+                            enabled = !busy, modifier = Modifier.fillMaxWidth())
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(enabled = !busy, onClick = { runAction {
+                                val id = owner ?: return@runAction
+                                val body = JSONObject().put("displayName", displayNameDraft.trim())
+                                    .put("bio", bioDraft.trim())
+                                MobsterSession.authenticated("PATCH", "/me/profile", body, expectedId = id)
+                                if (MobsterSession.accountId.value == id) {
+                                    editingProfile = false
+                                    changes++
+                                    message = "Profile updated."
+                                }
+                            } }) { Text("Save profile") }
+                            TextButton(enabled = !busy, onClick = { editingProfile = false }) { Text("Cancel") }
+                        }
+                    } else {
+                        Text(currentProfile.optString("displayName"))
+                        currentProfile.optString("bio").takeIf { it.isNotBlank() }?.let { Text(it) }
+                        OutlinedButton(enabled = !busy, onClick = {
+                            displayNameDraft = currentProfile.optString("displayName")
+                            bioDraft = currentProfile.optString("bio")
+                            editingProfile = true
+                        }) { Text("Edit profile") }
+                    }
+                }
+
+                val info = methods
+                if (methodsError) {
+                    Text("Couldn’t load your sign-in methods.", color = MaterialTheme.colorScheme.error)
+                    OutlinedButton(enabled = !busy, onClick = { changes++ }) { Text("Retry sign-in methods") }
+                } else if (info == null) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                } else {
+                    Text("Sign-in methods", style = MaterialTheme.typography.titleMedium)
+                    val keys = info.getJSONArray("passkeys")
+                    val hasPassword = info.getBoolean("passwordEnabled")
+                    if (hasPassword) {
+                        TextButton(enabled = !busy, onClick = { usePasswordProof = !usePasswordProof }) {
+                            Text(if (usePasswordProof) "Confirm changes with a passkey" else "Confirm changes with your password")
+                        }
+                        if (usePasswordProof) SecretField("Current password", proofPassword) { proofPassword = it }
+                    }
+                    for (i in 0 until keys.length()) {
+                        val key = keys.getJSONObject(i)
+                        val label = key.optString("displayName").takeUnless { it.isBlank() || it == "null" }
+                            ?: ("Passkey · " + key.getString("createdAt").take(10))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(label, Modifier.weight(1f))
+                            if (keys.length() > 1 || hasPassword) TextButton(enabled = !busy, onClick = { runAction {
+                                credentialChange { id -> MobsterSession.authenticated("DELETE",
+                                    "/me/passkeys/" + key.getString("credentialId"), expectedId = id) }
+                            } }) { Text("Remove") }
+                        }
+                    }
+                    OutlinedButton(enabled = !busy, onClick = { runAction { credentialChange { id -> client.addPasskey(id) } } }) {
+                        Text("Add a passkey")
+                    }
+                    if (showPasswordEditor) {
+                        SecretField("New password", newPassword) { newPassword = it }
+                        Text("Use at least 12 characters.", style = MaterialTheme.typography.bodySmall)
+                        Button(enabled = !busy && newPassword.length >= 12, onClick = { runAction {
+                            credentialChange { id -> MobsterSession.authenticated("POST", "/auth/password",
+                                JSONObject().put("password", newPassword), id) }
+                        } }) { Text("Save password") }
+                    } else if (handle.isNotBlank()) TextButton(enabled = !busy, onClick = { showPasswordEditor = true }) {
+                        Text(if (hasPassword) "Change password" else "Add a password")
+                    }
+                    if (hasPassword && keys.length() > 0) TextButton(enabled = !busy, onClick = { runAction {
+                        credentialChange { id -> MobsterSession.authenticated("POST", "/auth/password",
+                            JSONObject().put("password", JSONObject.NULL), id) }
+                    } }) { Text("Remove password") }
+                }
+                TextButton(enabled = !busy, onClick = { runAction(requireBackend = false) { MobsterSession.signOut() } }) { Text("Sign out") }
+            }
+            if (signedOut && !accountConfigured) {
+                Text("Account service unavailable in this build.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = { activity.finish() }) { Text("Continue as guest") }
+            }
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (signedOut) {
+            IconButton(onClick = { activity.finish() },
+                modifier = Modifier.align(Alignment.TopEnd).padding(12.dp)) {
+                Icon(Icons.Outlined.Close, contentDescription = "Skip sign-in")
+            }
+        }
+        }
+    }
+}
+
+@Composable
+private fun SecretField(label: String, value: String, change: (String) -> Unit) {
+    OutlinedTextField(value, change, label = { Text(label) }, singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        visualTransformation = PasswordVisualTransformation())
+}

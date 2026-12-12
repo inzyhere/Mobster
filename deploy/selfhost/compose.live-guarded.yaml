@@ -1,0 +1,15 @@
+# Linux host-network single-room rehearsal; never use alongside static pilot.
+services:
+  guarded-live-media:
+    image: bluenviron/mediamtx:1.22.1
+    network_mode: host
+    volumes:
+      - ./live.guarded.generated.yml:/mediamtx.yml:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    cpus: 1.0
+    pids_limit: 128
+    restart: "no"

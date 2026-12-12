@@ -1,0 +1,54 @@
+[package]
+name = "mobster-search-node"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Standalone, zero-cost-first search node prototype for Mobster"
+
+[[bin]]
+name = "mobster-search"
+path = "src/main.rs"
+
+[[bin]]
+name = "mobster-directory"
+path = "src/bin/mobster-directory.rs"
+
+[dependencies]
+anyhow = "1"
+fs2 = "0.4"
+flate2 = "1"
+time = { version = "0.3", features = ["formatting"] }
+uuid = { version = "1", features = ["v4"] }
+axum = { version = "0.8", features = ["json", "query"] }
+deadpool-postgres = "0.14"
+native-tls = "0.2"
+postgres-native-tls = "0.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+aes-gcm = "0.10"
+ed25519-dalek = { version = "2.1", features = ["rand_core"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+tantivy = "0.26"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "time", "io-util", "sync"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2.5"
+psl = "2"
+rusqlite = { version = "0.32", features = ["bundled"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json"] }
+rusty-s3 = { version = "=0.8.1", default-features = false, features = ["full"] }
+tokio-util = { version = "0.7", features = ["io"] }
+html-escape = "0.2"
+httpdate = "1"
+encoding_rs = "0.8"
+
+[dev-dependencies]
+tempfile = "3"
+rcgen = "0.13"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

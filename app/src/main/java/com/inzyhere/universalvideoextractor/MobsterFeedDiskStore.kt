@@ -1,0 +1,143 @@
+package com.inzyhere.universalvideoextractor
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.compose.runtime.*
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.delay
+import org.json.JSONArray
+import org.json.JSONObject
+import java.security.MessageDigest
+
+/** Bounded, metadata-only, process-death recovery for the current account scope. */
+internal class MobsterFeedDiskStore(
+    context: Context, nativeOwner: String?, legacyOwner: String?,
+    private val stillCurrent: () -> Boolean
+) {
+    private val prefs = context.applicationContext.getSharedPreferences("mobster_feed_restore_v1", Context.MODE_PRIVATE)
+    private val owner = scope(nativeOwner, legacyOwner)
+
+    init {
+        synchronized(lock) {
+            if (stillCurrent() && prefs.getString("owner", null) != owner)
+                prefs.edit().clear().putString("owner", owner).apply()
+        }
+    }
+
+    data class Row(val key: String, val title: String, val creator: String, val platform: String,
+                   val artwork: String = "", val duration: Int = 0)
+    data class Snapshot(val rows: List<Row>, val anchor: String?, val offset: Int, val page: Int)
+
+    fun read(surface: String): Snapshot? = synchronized(lock) {
+        if (!validScope(surface)) return@synchronized null
+        val raw = prefs.getString(surface, null) ?: return@synchronized null
+        val result = runCatching {
+            require(raw.length <= MAX_CHARS)
+            val json = JSONObject(raw)
+            require(json.getInt("version") == 1)
+            require(fresh(System.currentTimeMillis(), json.getLong("writtenAt"), surface))
+            val array = json.getJSONArray("rows")
+            require(array.length() in 1..MAX_ROWS)
+            val rows = (0 until array.length()).mapNotNull { i ->
+                val row = array.getJSONObject(i)
+                sanitize(surface, Row(row.getString("key"), row.optString("title"), row.optString("creator"),
+                    row.optString("platform"), row.optString("artwork"), row.optInt("duration")))
+            }.distinctBy { it.key }
+            require(rows.isNotEmpty())
+            val anchor = json.optString("anchor").takeIf { value -> rows.any { it.key == value } }
+            Snapshot(rows, anchor, if (anchor == null) 0 else json.optInt("offset").coerceIn(0, 100_000),
+                json.optInt("page").coerceIn(0, MAX_PAGE))
+        }.getOrNull()
+        if (result == null) prefs.edit().remove(surface).apply()
+        result
+    }
+
+    fun write(surface: String, snapshot: Snapshot) = synchronized(lock) {
+        if (!validScope(surface)) return@synchronized
+        val safe = snapshot.rows.mapNotNull { sanitize(surface, it) }.distinctBy { it.key }
+        val rows = window(safe, snapshot.anchor)
+        if (rows.isEmpty()) return@synchronized
+        val anchor = snapshot.anchor?.takeIf { key -> rows.any { it.key == key } }
+        val json = JSONObject().put("version", 1).put("page", snapshot.page.coerceIn(0, MAX_PAGE))
+            .put("anchor", anchor.orEmpty()).put("offset", if (anchor == null) 0 else snapshot.offset.coerceIn(0, 100_000))
+            .put("rows", JSONArray().apply { rows.forEach { row ->
+                put(JSONObject().put("key", row.key).put("title", row.title).put("creator", row.creator)
+                    .put("platform", row.platform).put("artwork", row.artwork).put("duration", row.duration))
+            } })
+        val previous = runCatching { JSONObject(prefs.getString(surface, "{}").orEmpty()) }.getOrNull()
+        val oldTime = previous?.optLong("writtenAt", 0L) ?: 0L
+        previous?.remove("writtenAt")
+        val now = System.currentTimeMillis()
+        if (previous?.toString() == json.toString() && fresh(now, oldTime, surface) && now - oldTime < 30_000L)
+            return@synchronized
+        val raw = json.put("writtenAt", now).toString()
+        if (raw.length <= MAX_CHARS) prefs.edit().putString(surface, raw).apply()
+    }
+
+    fun clear(surface: String) = synchronized(lock) {
+        if (validScope(surface)) prefs.edit().remove(surface).apply()
+    }
+
+    private fun validScope(surface: String) = surface in SURFACES && stillCurrent() && prefs.getString("owner", null) == owner
+
+    companion object {
+        private val lock = Any()
+        private val SURFACES = setOf("home", "live", "shorts", "music")
+        const val MAX_ROWS = 64
+        const val MAX_PAGE = 1_000_000
+        private const val MAX_CHARS = 240_000
+
+        internal fun scope(native: String?, legacy: String?): String {
+            val framed = listOf(native, legacy).joinToString("|") { if (it == null) "-" else "${it.length}:$it" }
+            return MessageDigest.getInstance("SHA-256").digest(framed.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+        }
+
+        internal fun fresh(now: Long, writtenAt: Long, surface: String): Boolean =
+            writtenAt > 0 && now >= writtenAt && now - writtenAt <=
+                if (surface == "live") 60_000L else 900_000L
+
+        internal fun sanitize(surface: String, row: Row): Row? {
+            val allowed = if (surface == "music") MobsterMusicFeedApi.contentId(row.key)?.let {
+                "mobster-audio:$it" == row.key
+            } == true else MobsterFeedRestore.publicPage(row.key)
+            if (!allowed) return null
+            return row.copy(title = row.title.take(300), creator = row.creator.take(160),
+                platform = if (surface == "music") "Mobster" else row.platform.take(80),
+                artwork = if (surface == "music") "" else MobsterFeedRestore.publicArtwork(row.artwork),
+                duration = row.duration.coerceIn(0, 86400))
+        }
+
+        internal fun window(rows: List<Row>, anchor: String?): List<Row> {
+            val at = rows.indexOfFirst { it.key == anchor }.coerceAtLeast(0)
+            val start = (at - 16).coerceIn(0, (rows.size - MAX_ROWS).coerceAtLeast(0))
+            return rows.drop(start).take(MAX_ROWS)
+        }
+    }
+}
+
+/** Periodic checkpoints also run at ON_STOP and composition removal. No background service. */
+@Composable
+internal fun MobsterFeedCheckpoint(generation: Any?, enabled: Boolean, save: () -> Unit) {
+    val latestSave by rememberUpdatedState(save)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(generation, enabled, lifecycle) {
+        if (!enabled) return@LaunchedEffect
+        while (true) {
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) latestSave()
+            delay(5_000L)
+        }
+    }
+    DisposableEffect(generation, enabled, lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (enabled && event == Lifecycle.Event.ON_STOP) latestSave()
+        }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            if (enabled) latestSave()
+        }
+    }
+}

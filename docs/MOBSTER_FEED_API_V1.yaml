@@ -1,0 +1,575 @@
+openapi: 3.1.0
+info:
+  title: Mobster Neon feed API
+  version: 1.0.0
+  description: Native catalogue feeds, attributed Openverse discovery, and opt-in PeerTube metadata discovery. Opt-in native Live room metadata is supported; native live streaming and external Shorts playback are not covered.
+servers:
+  - url: https://mobster-platform-api-3kk4.onrender.com
+paths:
+  /v1/live/control/rooms/{roomId}/authorize/{purpose}:
+    post:
+      summary: Trusted media-edge grant validation with separate publisher and viewer budgets
+      description: Server-to-server only. Requires the configured edge secret, not an account bearer. The body purpose must match the path. Existing unsuffixed authorization route is retained for compatibility.
+      security:
+        - liveEdgeToken: []
+      parameters:
+        - {name: roomId, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: purpose, in: path, required: true, schema: {type: string, enum: [publish, view]}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [purpose, grant]
+              properties:
+                purpose: {type: string, enum: [publish, view]}
+                grant: {type: string, minLength: 43, maxLength: 43}
+      responses:
+        "200":
+          description: Grant currently authorized
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [allowed, roomId, purpose, accountId, expiresAt]
+                properties:
+                  allowed: {const: true}
+                  roomId: {type: string, format: uuid}
+                  purpose: {type: string, enum: [publish, view]}
+                  accountId: {type: string, format: uuid}
+                  expiresAt: {type: string, format: date-time}
+        "400": {description: Invalid request or mismatched purpose}
+        "401": {description: Unauthorized edge or invalid grant}
+        "429": {description: Independent authorization rate budget exhausted}
+        "503": {description: Control or grant service unavailable}
+  /v1/live/rooms/{roomId}/chat/report:
+    post:
+      summary: Privately report another visible approved chat message
+      security: [{bearer: []}]
+      parameters:
+        - {name: roomId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [messageId, reason]
+              additionalProperties: false
+              properties:
+                messageId: {type: string, format: uuid}
+                reason: {type: string, enum: [spam, harassment, sexual_content, violence, other]}
+      responses:
+        "200": {description: Accepted or duplicate report}
+        "404": {description: Message unavailable}
+        "409": {description: Report budget reached}
+        "429": {description: Rate limit}
+        "503": {description: Chat unavailable}
+  /v1/moderation/live-chat-reports:
+    get:
+      summary: Private cross-room report queue for authorized independent reviewers
+      security: [{bearer: []}]
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 50, default: 25}}
+      responses:
+        "200": {description: Pending report items excluding reporter or author self-review}
+        "403": {description: Moderator permission required}
+        "503": {description: Chat unavailable}
+    post:
+      summary: Dismiss a report or remove the reported message
+      security: [{bearer: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reportId, decision]
+              additionalProperties: false
+              properties:
+                reportId: {type: string, format: uuid}
+                decision: {type: string, enum: [dismissed, removed]}
+      responses:
+        "200": {description: Audited report decision}
+        "403": {description: Independent moderator required}
+        "404": {description: Report unavailable}
+        "409": {description: Report already reviewed}
+  /v1/moderation/live-chat:
+    get:
+      summary: Cross-room pending Live chat moderation queue (active eligible rooms first)
+      security: [{bearer: []}]
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 50, default: 25}}
+      responses:
+        "200":
+          description: Pending messages excluding reviewer-owned messages; canApprove is advisory and rechecked on review
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    maxItems: 50
+                    items:
+                      type: object
+                      properties:
+                        messageId: {type: string, format: uuid}
+                        roomId: {type: string, format: uuid}
+                        authorId: {type: string, format: uuid}
+                        authorName: {type: string}
+                        body: {type: string}
+                        title: {type: string}
+                        createdAt: {type: string, format: date-time}
+                        canApprove: {type: boolean}
+        "403": {description: Content moderation permission required}
+        "429": {description: Rate limit}
+        "503": {description: Chat unavailable}
+    post:
+      summary: Audited independent approval or removal by message UUID
+      security: [{bearer: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [messageId, decision]
+              additionalProperties: false
+              properties:
+                messageId: {type: string, format: uuid}
+                decision: {type: string, enum: [approved, removed]}
+      responses:
+        "200": {description: Recorded decision}
+        "403": {description: Moderator permission required or self-review denied}
+        "404": {description: Message or active room unavailable}
+        "409": {description: State conflict}
+        "429": {description: Rate limit}
+        "503": {description: Chat unavailable}
+  /v1/live/rooms/{roomId}/chat:
+    parameters:
+      - {name: roomId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      summary: Latest 50 visible live chat messages, chronological order
+      security: [{bearer: []}]
+      responses:
+        "200": {description: Snapshot including own pending messages; pollAfterSeconds=5}
+        "404": {description: Active room unavailable}
+        "429": {description: Rate limit}
+        "503": {description: Chat unavailable}
+    post:
+      summary: Submit a pending message with caller-generated idempotency UUID
+      security: [{bearer: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [messageId, body]
+              additionalProperties: false
+              properties:
+                messageId: {type: string, format: uuid}
+                body: {type: string, minLength: 1, maxLength: 300}
+      responses:
+        "200": {description: Message state, initially pending}
+        "409": {description: Duplicate identifier conflict or sending budget}
+        "429": {description: Rate limit}
+        "503": {description: Chat unavailable}
+  /v1/live/rooms/{roomId}/chat/remove:
+    post:
+      summary: Author or room creator removes a message
+      security: [{bearer: []}]
+      parameters:
+        - {name: roomId, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [messageId]
+              additionalProperties: false
+              properties:
+                messageId: {type: string, format: uuid}
+      responses:
+        "200": {description: Removed}
+        "404": {description: Message unavailable}
+  /v1/live/rooms/{roomId}/chat/moderation:
+    parameters:
+      - {name: roomId, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      summary: Authorized content moderator reviews up to 50 pending messages
+      security: [{bearer: []}]
+      responses:
+        "200": {description: Pending moderation queue}
+        "403": {description: Moderator permission required}
+    post:
+      summary: Audited approval or removal, never self-approval
+      security: [{bearer: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [messageId, decision]
+              additionalProperties: false
+              properties:
+                messageId: {type: string, format: uuid}
+                decision: {type: string, enum: [approved, removed]}
+      responses:
+        "200": {description: Recorded decision}
+        "403": {description: Moderator permission required}
+        "409": {description: State conflict}
+  /v1/live/rooms/{roomId}/grants/{purpose}/{operation}:
+    post:
+      summary: Issue, renew or revoke a room-specific credential (authenticated, opt-in)
+      description: Issuance rotates the previous credential for this account, room and purpose. Publisher ownership and current room eligibility are required. Viewer grants require a fresh live room and signed-in viewer. No media URL is issued.
+      security:
+        - bearer: []
+      parameters:
+        - {name: roomId, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: purpose, in: path, required: true, schema: {type: string, enum: [publish, view]}}
+        - {name: operation, in: path, required: true, schema: {type: string, enum: [issue, revoke, renew]}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                mode: {const: native_camera, description: Only publish issue in an explicitly enabled test room}
+                grant: {type: string, minLength: 43, maxLength: 43, description: Required exact viewer credential for renew; optional exact credential on revoke}
+      responses:
+        "200":
+          description: New opaque credential and expiry, renewed viewer expiry without token rotation, or idempotent revocation
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  roomId: {type: string, format: uuid}
+                  purpose: {type: string, enum: [publish, view]}
+                  grant: {type: string, minLength: 43, maxLength: 43}
+                  expiresAt: {type: string, format: date-time}
+                  playbackPolicy: {type: string, enum: [unavailable, protected_hls]}
+                  publisherPolicy: {type: string, enum: [unavailable, native_rtmps_pilot]}
+                  revoked: {type: boolean}
+                  matched: {type: boolean, description: On exact-credential revoke, whether a matching active row was changed}
+        "401": {description: Authentication required}
+        "404": {description: Eligible room not found}
+        "429": {description: Rate limit}
+        "503": {description: Grants unavailable}
+  /v1/live/rooms:
+    get:
+      summary: Owner-only Live studio dashboard
+      description: At most 100 owned rooms (active first) and 100 eligible approved public video records without an open room. No stream credentials or URLs.
+      security:
+        - bearer: []
+      responses:
+        "200":
+          description: Bounded owner dashboard
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [rooms, eligibleVideos, roomsTruncated, videosTruncated]
+                properties:
+                  rooms: {type: array, maxItems: 100, items: {type: object}}
+                  eligibleVideos: {type: array, maxItems: 100, items: {type: object}}
+                  roomsTruncated: {type: boolean}
+                  videosTruncated: {type: boolean}
+        "401": {description: Sign-in required}
+        "429": {description: Rate limit}
+        "503": {description: Control plane unavailable}
+    post:
+      summary: Schedule a room for an eligible creator-owned video catalogue record
+      security:
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [roomId, contentId, scheduledStart, scheduledEnd]
+              properties:
+                roomId: {type: string, format: uuid}
+                contentId: {type: string, format: uuid}
+                scheduledStart: {type: string, format: date-time}
+                scheduledEnd: {type: string, format: date-time}
+      responses:
+        "200": {description: Scheduled room or exact idempotent replay; no stream grant}
+        "400": {description: Invalid schedule}
+        "401": {description: Sign-in required}
+        "404": {description: Eligible owned content not found}
+        "409": {description: Room conflict or quota}
+        "429": {description: Rate limit}
+        "503": {description: Control plane unavailable}
+  /v1/live/rooms/{roomId}/{action}:
+    post:
+      summary: Owner cancellation or end; cannot start a broadcast
+      security:
+        - bearer: []
+      parameters:
+        - {name: roomId, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: action, in: path, required: true, schema: {type: string, enum: [cancel, end]}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses:
+        "200": {description: Terminal room state or idempotent replay}
+        "401": {description: Sign-in required}
+        "404": {description: Room not found}
+        "409": {description: Invalid transition}
+        "429": {description: Rate limit}
+        "503": {description: Control plane unavailable}
+  /v1/feed:
+    get:
+      summary: Ranked native catalogue page or native Live room metadata
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - name: surface
+          in: query
+          schema: {type: string, enum: [home, music, shorts, topic, creator, live], default: home}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 50, default: 20}
+        - name: cursor
+          in: query
+          description: Opaque continuation from prior response. Requires the same feed session, account and filters.
+          schema: {type: string, maxLength: 4096}
+        - name: X-Feed-Session
+          in: header
+          description: Retain the returned feedSessionToken for subsequent requests.
+          schema: {type: string}
+        - name: q
+          in: query
+          description: Music-only search.
+          schema: {type: string, minLength: 2, maxLength: 100}
+        - name: topicId
+          in: query
+          schema: {type: string, format: uuid}
+        - name: creatorId
+          in: query
+          schema: {type: string, format: uuid}
+      responses:
+        "200":
+          description: Ranked catalogue page or creation-key-paged, interest-ranked Live room metadata; items may be empty even when another cursor exists. Live is opt-in and does not issue playback grants.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    required: [feedSessionToken]
+                    properties:
+                      feedSessionToken: {type: string}
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          required: [contentId, mediaType, sourceType]
+                          properties:
+                            contentId: {type: string, format: uuid}
+                            mediaType: {type: string}
+                            sourceType: {type: string}
+                            title: {type: string}
+                            mediaUrl: {type: [string, "null"]}
+                            thumbnailUrl: {type: [string, "null"]}
+                            roomId: {type: string, format: uuid, description: Native Live room identity}
+                            liveState: {type: string, enum: [live, upcoming]}
+                            scheduledStart: {type: string, format: date-time}
+                            scheduledEnd: {type: string, format: date-time}
+                            statusSource: {const: trusted_room_state}
+                            playbackPolicy: {const: unavailable}
+                            viewerAccess: {type: boolean, description: Configured active-room viewer grant capability; not a media URL or health check}
+        "400": {description: Invalid parameters or continuation}
+        "401": {description: Invalid account or feed session}
+        "429": {description: Native Live request budget reached}
+        "503": {description: Temporarily unavailable or native Live not enabled}
+  /v1/music/discover/openverse:
+    get:
+      summary: Discover externally indexed open music; original source pages only
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: {type: string, minLength: 2, maxLength: 100}
+        - name: cursor
+          in: query
+          description: Signed 30-minute continuation. Keep query and account unchanged.
+          schema: {type: string, maxLength: 1024}
+        - name: page
+          in: query
+          description: Legacy paging; mutually exclusive with cursor.
+          schema: {type: integer, minimum: 1, maximum: 5, default: 1}
+      responses:
+        "200":
+          description: Attributed external discovery page; indexed licence claims are not independently verified.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    properties:
+                      provider: {const: Openverse}
+                      licenseVerified: {const: false}
+                      nextPage: {type: [integer, "null"]}
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id: {type: string, format: uuid}
+                            title: {type: string}
+                            creator: {type: string}
+                            sourcePage: {type: string, format: uri}
+                            licenseUrl: {type: string, format: uri}
+                            license: {type: string}
+        "400": {description: Invalid parameters or continuation}
+        "429": {description: Shared provider quota reached}
+        "503": {description: Provider temporarily unavailable}
+  /v1/feed/providers/peertube:
+    get:
+      summary: Discover public licensed video metadata for Home or candidate Live
+      description: Opt-in source-page-only search. Live state is an unverified index observation. No native playback or download grants. Shorts classification is unsupported.
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - name: surface
+          in: query
+          schema: {type: string, enum: [home, live], default: home}
+        - name: q
+          in: query
+          required: true
+          schema: {type: string, minLength: 2, maxLength: 100}
+        - name: cursor
+          in: query
+          description: Signed deduplicating continuation bound to account, query, surface and session; expires in 30 minutes. Refresh on old or invalid cursor.
+          schema: {type: string, maxLength: 6600}
+        - name: session
+          in: query
+          description: Required alongside cursor; use returned feedSessionId.
+          schema: {type: string, format: uuid}
+      responses:
+        "200":
+          description: Up to 20 records; duplicate or filtered pages can be empty even when hasMore is true. Deduplication follows one cursor chain.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    required: [provider, surface, feedSessionId]
+                    properties:
+                      provider: {const: peertube}
+                      surface: {enum: [home, live]}
+                      feedSessionId: {type: string, format: uuid}
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          required: [id, sourcePage, title, liveState, playbackPolicy, licenseVerified]
+                          properties:
+                            id: {type: string}
+                            title: {type: string}
+                            creator: {type: string}
+                            sourcePage: {type: string, format: uri}
+                            liveState: {enum: [none, live, upcoming]}
+                            availabilityState: {const: unknown}
+                            playbackPolicy: {const: source_page_only}
+                            license: {enum: [by, by-sa, public-domain]}
+                            licenseVerified: {const: false}
+        "400": {description: Invalid query or continuation}
+        "401": {description: Invalid account}
+        "422": {description: External Shorts classification unsupported}
+        "429": {description: Shared request quota reached}
+        "503": {description: Provider disabled, rate limiter unavailable or upstream failure}
+  /v1/feed/providers/openverse:
+    get:
+      summary: Discover attributed external music through the shared provider registry
+      description: Source-page-only metadata. Session-bound deduplicating cursors are distinct from legacy Openverse cursors. Both routes share rate-limit buckets. Refresh on old or invalid cursor.
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - name: surface
+          in: query
+          schema: {type: string, const: music, default: music}
+        - name: q
+          in: query
+          required: true
+          schema: {type: string, minLength: 2, maxLength: 100}
+        - name: cursor
+          in: query
+          schema: {type: string, maxLength: 6600}
+        - name: session
+          in: query
+          description: Required alongside cursor; use returned feedSessionId.
+          schema: {type: string, format: uuid}
+      responses:
+        "200":
+          description: Up to 20 music records with namespaced IDs; empty filtered pages may continue.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    required: [provider, surface, feedSessionId]
+                    properties:
+                      provider: {const: openverse}
+                      surface: {const: music}
+                      feedSessionId: {type: string, format: uuid}
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          required: [id, title, creator, sourcePage, mediaType, playbackPolicy, licenseVerified]
+                          properties:
+                            id: {type: string, pattern: "^openverse:"}
+                            provider: {const: openverse}
+                            title: {type: string}
+                            creator: {type: string}
+                            sourcePage: {type: string, format: uri}
+                            mediaType: {const: audio}
+                            liveState: {const: none}
+                            availabilityState: {const: unknown}
+                            playbackPolicy: {const: source_page_only}
+                            licenseVerified: {const: false}
+                            licenseUrl: {type: string, format: uri}
+                            durationMs: {type: integer}
+        "400": {description: Invalid query or continuation}
+        "401": {description: Invalid account}
+        "422": {description: Unsupported provider surface}
+        "429": {description: Shared provider quota reached}
+        "503": {description: Provider or rate limiter unavailable}
+components:
+  securitySchemes:
+    liveEdgeToken: {type: apiKey, in: header, name: X-Mobster-Live-Edge-Token}
+    bearer:
+      type: http
+      scheme: bearer
+  schemas:
+    Page:
+      type: object
+      required: [items, nextCursor, hasMore]
+      properties:
+        items: {type: array, items: {type: object}}
+        nextCursor: {type: [string, "null"]}
+        hasMore: {type: boolean}

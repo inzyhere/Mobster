@@ -43,7 +43,9 @@ class SharedMediaImportWorker(
             val completed = ContentValues().apply {
                 put(MediaStore.MediaColumns.IS_PENDING, 0)
             }
-            resolver.update(uri, completed, null, null)
+            check(resolver.update(uri, completed, null, null) == 1) {
+                "Could not publish the imported media in Downloads."
+            }
             source.delete()
             Result.success()
         } catch (_: Exception) {
