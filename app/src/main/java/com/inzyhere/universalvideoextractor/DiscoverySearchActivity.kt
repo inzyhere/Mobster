@@ -1411,11 +1411,14 @@ private fun DiscoverySearchScreen(
                                             .putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, "Mobster")
                                             .putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, track.thumbnail)
                                             .putExtra(MobsterAudioPlayerActivity.EXTRA_ARTIST, track.artist)
+                                            .putExtra(MobsterAudioPlayerActivity.EXTRA_CREATOR_ID, track.channelId)
                                             .putExtra(MobsterAudioPlayerActivity.EXTRA_FEED_QUEUE,
                                                 MobsterMusicFeedApi.encodeQueue(nativeMusicTracks.drop(index + 1)))
                                     )
                                 }
-                            }, onDownload = null)
+                            }, onDownload = if (nativeMusicOwner != null && track.channelId == nativeMusicOwner) {
+                                { scope.launch { NativeMusicDownload.enqueueWithFeedback(context, track, track.channelId) } }
+                            } else null)
                         }
                         if (nativeMusicBusy || nativeMusicFailed || nativeMusicCursor != null) item(key = "native-music-tail") {
                             if (nativeMusicBusy) {

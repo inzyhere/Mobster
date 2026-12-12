@@ -41,7 +41,7 @@ object DownloadTaskManager {
             DownloadWorker.KEY_TITLE,
             DownloadWorker.KEY_JOB_DIR,
             DownloadWorker.KEY_HEADERS_FILE,
-            DownloadWorker.KEY_AUDIO_CONVERSION
+            DownloadWorker.KEY_AUDIO_CONVERSION, DownloadWorker.KEY_NATIVE_OWNER
         ).forEach { key -> data.getString(key)?.let { json.put(key, it) } }
         if (data.getBoolean(DownloadWorker.KEY_PLAYLIST_MODE, false)) {
             json.put(DownloadWorker.KEY_PLAYLIST_MODE, true)
@@ -67,7 +67,7 @@ object DownloadTaskManager {
                 DownloadWorker.KEY_TITLE,
                 DownloadWorker.KEY_JOB_DIR,
                 DownloadWorker.KEY_HEADERS_FILE,
-                DownloadWorker.KEY_AUDIO_CONVERSION
+                DownloadWorker.KEY_AUDIO_CONVERSION, DownloadWorker.KEY_NATIVE_OWNER
             ).forEach { key ->
                 if (json.has(key)) putString(key, json.optString(key).takeIf(String::isNotEmpty))
             }
@@ -196,6 +196,7 @@ object DownloadTaskManager {
         val requestData = Data.Builder()
             .putString(DownloadWorker.KEY_URL, data.getString(DownloadWorker.KEY_URL))
             .putString(DownloadWorker.KEY_FORMAT, data.getString(DownloadWorker.KEY_FORMAT))
+            .putString(DownloadWorker.KEY_NATIVE_OWNER, data.getString(DownloadWorker.KEY_NATIVE_OWNER))
             .putString(DownloadWorker.KEY_TITLE, data.getString(DownloadWorker.KEY_TITLE))
             .putString(DownloadWorker.KEY_JOB_DIR, dir.path)
             .putString(DownloadWorker.KEY_HEADERS_FILE, headerFile?.path)
@@ -231,6 +232,7 @@ object DownloadTaskManager {
         val requestData = Data.Builder()
             .putString(DownloadWorker.KEY_URL, data.getString(DownloadWorker.KEY_URL))
             .putString(DownloadWorker.KEY_FORMAT, data.getString(DownloadWorker.KEY_FORMAT))
+            .putString(DownloadWorker.KEY_NATIVE_OWNER, data.getString(DownloadWorker.KEY_NATIVE_OWNER))
             .putString(DownloadWorker.KEY_TITLE, data.getString(DownloadWorker.KEY_TITLE))
             .putString(DownloadWorker.KEY_JOB_DIR, dir.path)
             .putString(DownloadWorker.KEY_HEADERS_FILE, headerFile?.path)

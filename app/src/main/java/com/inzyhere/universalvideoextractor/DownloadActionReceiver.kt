@@ -59,6 +59,7 @@ class DownloadActionReceiver : BroadcastReceiver() {
                 val data = Data.Builder()
                     .putString(DownloadWorker.KEY_URL, url)
                     .putString(DownloadWorker.KEY_FORMAT, format)
+                    .putString(DownloadWorker.KEY_NATIVE_OWNER, intent.getStringExtra(DownloadWorker.KEY_NATIVE_OWNER))
                     .putString(DownloadWorker.KEY_TITLE, title)
                     .putString(DownloadWorker.KEY_JOB_DIR, jobDir)
                     .putString(DownloadWorker.KEY_HEADERS_FILE,

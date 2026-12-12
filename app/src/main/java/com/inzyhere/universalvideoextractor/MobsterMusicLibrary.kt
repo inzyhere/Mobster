@@ -189,6 +189,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
             .putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, track.url)
             .putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, track.title)
             .putExtra(MobsterAudioPlayerActivity.EXTRA_ARTIST, track.artist)
+            .putExtra(MobsterAudioPlayerActivity.EXTRA_CREATOR_ID, track.channelId)
             .putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, track.thumbnail)
             .putExtra(MobsterAudioPlayerActivity.EXTRA_FEED_QUEUE, MobsterMusicFeedApi.encodeQueue(recommendations.drop(index + 1))))
     }
@@ -561,6 +562,10 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         if (track.channelId.isNotBlank()) DropdownMenuItem(text = { Text("View creator") }, onClick = {
                             menu = false; creatorTitle = track.artist; collection = "creator:" + track.channelId
+                        })
+                        if (owner != null && track.channelId == owner) DropdownMenuItem(text = { Text("Download audio") }, onClick = {
+                            menu = false
+                            scope.launch { NativeMusicDownload.enqueueWithFeedback(context, track, owner) }
                         })
                         if (owner != null) DropdownMenuItem(text = { Text("Add to playlist") }, onClick = {
                             menu = false; addTrack = track

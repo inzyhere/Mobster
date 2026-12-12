@@ -141,6 +141,10 @@ internal object MobsterMusicFeedApi {
             }
         }
     }
+    suspend fun downloadGrant(key: String, owner: String): JSONObject {
+        val id = contentId(key) ?: error("Invalid music identity")
+        return request(owner, "GET", "/music/tracks/" + id + "/download")
+    }
     suspend fun resolve(key: String, owner: String?): JSONObject {
         val id = contentId(key) ?: error("Invalid music identity")
         val token = current?.takeIf { it.owner == owner }?.token ?: error("Open the Music feed again")
@@ -163,7 +167,7 @@ internal object MobsterMusicFeedApi {
     }
     fun encodeQueue(tracks: List<PlayerQueueItem>): String = JSONArray().apply {
         tracks.filter { contentId(it.url) != null }.take(30).forEach {
-            put(JSONObject().put("url", it.url).put("title", it.title).put("artist", it.artist).put("thumbnail", it.thumbnail))
+            put(JSONObject().put("url", it.url).put("title", it.title).put("artist", it.artist).put("thumbnail", it.thumbnail).put("creatorId", it.channelId))
         }
     }.toString()
     fun parseQueue(raw: String): List<PlayerQueueItem> = runCatching {
@@ -173,6 +177,7 @@ internal object MobsterMusicFeedApi {
             val key = row.optString("url")
             if (contentId(key) == null) null else PlayerQueueItem(url = key, title = row.optString("title").take(300),
                 artist = row.optString("artist").take(160), platform = "Mobster",
+                channelId = row.optString("creatorId").take(36),
                 thumbnail = row.optString("thumbnail").takeIf { it.startsWith("https://") }.orEmpty())
         }
     }.getOrDefault(emptyList())

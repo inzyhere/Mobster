@@ -150,3 +150,6 @@ Native catalogue search now automatically requests its next opaque cursor when t
 
 ## Native offline audio grant checkpoint — 2026-12-12
 Added distinct owner-only native audio attachment grant with publication/immutable-object gates, authenticated uploader ownership, MIME/hash metadata and dedicated rate scope. No listener entitlement inferred from playback rights. Next: account-bound stable-ID worker integration using fresh grants, hash verification and existing download manager/library; explicit listener rights model before broader rollout. Tests added, not executed; no migration, manual deployment or APK build.
+
+## Android native offline transfer checkpoint
+Native uploader audio actions in Music feed, Music search and dedicated player enqueue the existing DownloadWorker with account and stable content identity. Fresh attachment grant at execution; direct HTTPS, no redirects, bounded transfer and SHA-256 validation before existing publication. Existing progress/notifications, pause/cancel/retry, destination and offline media scanning reused. Pause/retry restarts native transfer from zero, no range-resume claim. Native downloads remain uploader-only; downloaded files are device-local and visible to the device library, not account DRM. Tests/build/device checks and deployed backend grant still require verification.

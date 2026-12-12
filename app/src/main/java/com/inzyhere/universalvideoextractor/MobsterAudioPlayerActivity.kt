@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Independent audio UI, with the existing single foreground playback service. */
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -42,7 +43,8 @@ class MobsterAudioPlayerActivity : ComponentActivity() {
             uploader = intent.getStringExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER).orEmpty(),
             platform = intent.getStringExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM).orEmpty(),
             artist = intent.getStringExtra(EXTRA_ARTIST).orEmpty(),
-            album = intent.getStringExtra(EXTRA_ALBUM).orEmpty()
+            album = intent.getStringExtra(EXTRA_ALBUM).orEmpty(),
+            channelId = intent.getStringExtra(EXTRA_CREATOR_ID).orEmpty()
         )
         if (local == null && !attach && initial.url.isBlank()) { finish(); return }
         val initialQueue = if (MobsterMusicFeedApi.contentId(initial.url) != null)
@@ -73,6 +75,8 @@ class MobsterAudioPlayerActivity : ComponentActivity() {
     @Composable
     private fun AudioScreen(service: MobsterPlaybackService.LocalBinder, initial: PlayerQueueItem,
                             initialQueue: List<PlayerQueueItem>, local: Uri?, attach: Boolean) {
+        val scope = rememberCoroutineScope()
+        val owner by MobsterSession.accountId.collectAsState()
         val player = service.player
         val session by service.audioState.collectAsState()
         LaunchedEffect(service) { service.startAudio(initial, initialQueue, local, attach) }
@@ -148,7 +152,10 @@ class MobsterAudioPlayerActivity : ComponentActivity() {
             queueItems = current.queue, onQueueItemClick = { service.selectAudio(it) }, onSeek = { player.seekTo(it) },
             volume = volume, onVolumeChange = { volume = it; player.volume = it },
             album = localMetadata?.album?.takeIf { it.isNotBlank() } ?: track.album,
-            onDownload = if (current.localUri == null &&
+            onDownload = if (current.localUri == null && owner != null &&
+                track.channelId == owner && MobsterMusicFeedApi.contentId(track.url) != null) {
+                { scope.launch { NativeMusicDownload.enqueueWithFeedback(this@MobsterAudioPlayerActivity, track, track.channelId) } }
+            } else if (current.localUri == null &&
                 MobsterPlaybackRouter.route(track.url) !is MobsterPlaybackRouter.Route.OfficialPlayer &&
                 (track.url.startsWith("https://") || track.url.startsWith("http://"))) {
                 { downloadTrack = track }
@@ -173,6 +180,7 @@ class MobsterAudioPlayerActivity : ComponentActivity() {
     }
     companion object {
         const val EXTRA_ATTACH_ACTIVE = "mobster.audio.ATTACH_ACTIVE"
+        const val EXTRA_CREATOR_ID = "mobster.audio.CREATOR_ID"
         const val EXTRA_ARTIST = "mobster.audio.ARTIST"
         const val EXTRA_ALBUM = "mobster.audio.ALBUM"
         const val EXTRA_LOCAL_QUEUE = "mobster.audio.LOCAL_QUEUE"

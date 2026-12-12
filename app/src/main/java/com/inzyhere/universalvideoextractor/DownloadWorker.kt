@@ -152,6 +152,37 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 setProgress(jobProgress(0, "Waiting for Wi-Fi"))
                 return Result.retry()
             }
+            if (format == NATIVE_AUDIO_FORMAT || url.startsWith("mobster-audio:")) {
+                val owner = inputData.getString(KEY_NATIVE_OWNER)
+                if (format != NATIVE_AUDIO_FORMAT || owner == null ||
+                    MobsterMusicFeedApi.contentId(url) == null || MobsterSession.accountId.value != owner) {
+                    postFailureNotification(title, "Native music download requires the original account")
+                    return Result.failure(jobResult("failed", 0).putString("error", "Original account required").build())
+                }
+                val source = try {
+                    withContext(Dispatchers.IO) {
+                        NativeMusicDownload.transfer(url, owner, title, jobDir, controlFile) { percent ->
+                            progressFile.writeText(JSONObject().put("percent", percent).toString())
+                            setProgress(jobProgress(percent, "Downloading audio"))
+                            publishDownloadStatus(percent, "Downloading audio")
+                        }
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: NativeMusicDownload.Denied) {
+                    terminalControlResult()?.let { return it }
+                    postFailureNotification(title, "Native music download unavailable")
+                    return Result.failure(jobResult("failed", 0).putString("error", "Native music download unavailable").build())
+                }
+                try {
+                    terminalControlResult()?.let { return it }
+                    check(MobsterSession.accountId.value == owner) { "Original account required" }
+                    val uri = withContext(Dispatchers.IO) { publish(source, controlFile, owner) }
+                        ?: error("Could not save downloaded audio")
+                    setProgress(jobProgress(100, "Completed"))
+                    postCompletionNotification(title, uri)
+                    return Result.success(jobResult("completed", 100).putString("uri", uri.toString()).build())
+                } finally { source.delete() }
+            }
             if (!Python.isStarted()) Python.start(AndroidPlatform(applicationContext))
             val playlistMode = inputData.getBoolean(KEY_PLAYLIST_MODE, false)
             val downloader = kotlinx.coroutines.CoroutineScope(currentCoroutineContext()).async(Dispatchers.IO) {
@@ -396,6 +427,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         .putInt("percent", percent).putString("status", status)
         .putString(KEY_URL, inputData.getString(KEY_URL))
         .putString(KEY_FORMAT, inputData.getString(KEY_FORMAT))
+        .putString(KEY_NATIVE_OWNER, inputData.getString(KEY_NATIVE_OWNER))
         .putString(KEY_TITLE, inputData.getString(KEY_TITLE))
         .putString(KEY_JOB_DIR, inputData.getString(KEY_JOB_DIR))
         .putString(KEY_HEADERS_FILE, inputData.getString(KEY_HEADERS_FILE))
@@ -409,6 +441,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         .putString("status", status).putInt("percent", percent)
         .putString(KEY_URL, inputData.getString(KEY_URL))
         .putString(KEY_FORMAT, inputData.getString(KEY_FORMAT))
+        .putString(KEY_NATIVE_OWNER, inputData.getString(KEY_NATIVE_OWNER))
         .putString(KEY_TITLE, inputData.getString(KEY_TITLE))
         .putString(KEY_JOB_DIR, inputData.getString(KEY_JOB_DIR))
         .putString(KEY_HEADERS_FILE, inputData.getString(KEY_HEADERS_FILE))
@@ -550,6 +583,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             this.action = action
             putExtra(KEY_URL, inputData.getString(KEY_URL))
             putExtra(KEY_FORMAT, inputData.getString(KEY_FORMAT))
+            putExtra(KEY_NATIVE_OWNER, inputData.getString(KEY_NATIVE_OWNER))
             putExtra(KEY_TITLE, inputData.getString(KEY_TITLE))
             putExtra(KEY_JOB_DIR, inputData.getString(KEY_JOB_DIR)
                 ?: File(
@@ -590,7 +624,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             .notify(notificationId, notification(title, percent, message))
     }
 
-    private suspend fun publish(source: File, controlFile: File): android.net.Uri? {
+    private suspend fun publish(source: File, controlFile: File, nativeOwner: String? = null): android.net.Uri? {
         if (!source.isFile || source.length() <= 0L) {
             throw IllegalStateException("The downloaded media file is empty or missing.")
         }
@@ -612,6 +646,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                             if (command == "pause") "MOBSTER_PAUSE_REQUESTED" else "MOBSTER_CANCEL_REQUESTED"
                         )
                     }
+                    check(nativeOwner == null || MobsterSession.accountId.value == nativeOwner) { "Original account required" }
                     val count = input.read(buffer)
                     if (count < 0) break
                     output.write(buffer, 0, count)
@@ -623,7 +658,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }
         val mime = when (source.extension.lowercase()) {
             "mp4", "m4v" -> "video/mp4"; "webm" -> "video/webm"; "mp3" -> "audio/mpeg"
-            "m4a", "aac" -> "audio/mp4"; "mkv" -> "application/x-matroska"
+            "m4a", "aac" -> "audio/mp4"; "flac" -> "audio/flac"; "ogg" -> "audio/ogg"; "mkv" -> "application/x-matroska"
             "vtt" -> "text/vtt"; "srt" -> "application/x-subrip"
             "ass", "ssa" -> "text/x-ssa"; "ttml" -> "application/ttml+xml"
             else -> "application/octet-stream"
@@ -639,6 +674,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 val copiedBytes = applicationContext.contentResolver.openOutputStream(target.uri, "w")?.use { out ->
                     copyWithControl(out)
                 } ?: throw IllegalStateException("Could not open the selected folder for writing.")
+                if (nativeOwner != null && MobsterSession.accountId.value != nativeOwner) error("Original account required")
                 if (copiedBytes != expectedBytes) {
                     throw IllegalStateException(
                         "The selected folder received an incomplete download ($copiedBytes of $expectedBytes bytes)."
@@ -666,7 +702,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val copiedBytes = applicationContext.contentResolver.openOutputStream(uri, "w")?.use { out ->
                 copyWithControl(out)
             } ?: throw IllegalStateException("Android could not open the saved download for writing.")
-            if (copiedBytes != expectedBytes) {
+            if (nativeOwner != null && MobsterSession.accountId.value != nativeOwner) error("Original account required")
+                if (copiedBytes != expectedBytes) {
                 throw IllegalStateException(
                     "The saved download is incomplete ($copiedBytes of $expectedBytes bytes)."
                 )
@@ -839,6 +876,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     }
 
     companion object {
+        const val KEY_NATIVE_OWNER = "native_owner"
+        const val NATIVE_AUDIO_FORMAT = "native-audio"
         const val KEY_URL = "url"; const val KEY_FORMAT = "format"; const val KEY_TITLE = "title"; const val KEY_JOB_DIR = "job_dir"; const val KEY_HEADERS_FILE = "headers_file"; const val KEY_AUDIO_CONVERSION = "audio_conversion"; const val KEY_THUMBNAIL = "thumbnail"; const val KEY_PLAYLIST_MODE = "playlist_mode"; const val KEY_SCHEDULED_AT = "scheduled_at"
         const val TAG = "mobster-download"
         private const val completedChannelId = "mobster_downloads_completed"
