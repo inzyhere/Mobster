@@ -135,6 +135,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             // Honour a command sent while this job was waiting for a free slot.
             val queuedCommand = runCatching { controlFile.takeIf { it.exists() }?.readText()?.trim()?.lowercase() }.getOrNull()
             if (queuedCommand == "cancel") {
+                if (format == NATIVE_AUDIO_FORMAT) NativeMusicDownload.clearPartial(jobDir)
                 removeHeadersAfterFinish = true
                 return Result.success(jobResult("cancelled", 0).build())
             }
@@ -156,6 +157,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 val owner = inputData.getString(KEY_NATIVE_OWNER)
                 if (format != NATIVE_AUDIO_FORMAT || owner == null ||
                     MobsterMusicFeedApi.contentId(url) == null || MobsterSession.accountId.value != owner) {
+                    NativeMusicDownload.clearPartial(jobDir)
                     postFailureNotification(title, "Native music download requires the original account")
                     return Result.failure(jobResult("failed", 0).putString("error", "Original account required").build())
                 }
@@ -168,6 +170,15 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                         }
                     }
                 } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: NativeMusicDownload.Interrupted) {
+                    terminalControlResult()?.let { return it }
+                    return Result.retry()
+                }
+                catch (e: NativeMusicDownload.Temporary) {
+                    terminalControlResult()?.let { return it }
+                    updateNotification(title, readProgress(progressFile).optInt("percent", 0), "Waiting to resume audio")
+                    return Result.retry()
+                }
                 catch (e: NativeMusicDownload.Denied) {
                     terminalControlResult()?.let { return it }
                     postFailureNotification(title, "Native music download unavailable")
@@ -181,7 +192,15 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     setProgress(jobProgress(100, "Completed"))
                     postCompletionNotification(title, uri)
                     return Result.success(jobResult("completed", 100).putString("uri", uri.toString()).build())
-                } finally { source.delete() }
+                } finally {
+                    val command = runCatching { controlFile.takeIf { it.exists() }?.readText()?.trim() }.getOrNull()
+                    if (source.exists() && command != "cancel" && MobsterSession.accountId.value == owner) {
+                        NativeMusicDownload.retainVerified(jobDir, source)
+                    } else {
+                        NativeMusicDownload.clearPartial(jobDir)
+                    }
+                    source.delete()
+                }
             }
             if (!Python.isStarted()) Python.start(AndroidPlatform(applicationContext))
             val playlistMode = inputData.getBoolean(KEY_PLAYLIST_MODE, false)
@@ -338,7 +357,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             // coroutine cancellation into a destructive cancel command.
             runCatching {
                 controlFile.parentFile?.mkdirs()
-                controlFile.writeText("pause")
+                if (format != NATIVE_AUDIO_FORMAT && controlFile.takeIf { it.exists() }?.readText()?.trim() != "cancel") {
+                    controlFile.writeText("pause")
+                }
             }.onFailure {
                 android.util.Log.w("MobsterDownload", "Could not signal the extractor to checkpoint before worker cancellation.", it)
             }
@@ -348,6 +369,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         } catch (e: Exception) {
             val controlCommand = runCatching { controlFile.takeIf { it.exists() }?.readText()?.trim() }.getOrNull()
             if (controlCommand == "cancel") {
+                if (format == NATIVE_AUDIO_FORMAT) NativeMusicDownload.clearPartial(jobDir)
                 removeHeadersAfterFinish = true
                 return Result.success(jobResult("cancelled", readProgress(progressFile).optInt("percent", 0)).build())
             }

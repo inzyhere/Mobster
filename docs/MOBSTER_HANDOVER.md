@@ -159,3 +159,6 @@ Migration 040 and opt-in rights request/review/revoke API now implement explicit
 
 ## Native listener download capability checkpoint
 Bounded server eligibility lookup integrated into music feed/search and collections; player rechecks the single-track eligibility API. Android actions require account-scoped server eligibility and enqueue recheck; worker still obtains separate fresh grant. No direct URLs or offline rights cached as entitlement. Listener flag remains disabled, migration 040 unapplied. Creator request/revoke and independent reviewer UI, transfer resume and runtime tests remain pending. No manual deployment or build.
+
+## Native resumable audio checkpoint
+Implemented account/content/hash-bound partial-file checkpoints, fresh grant per retry, strict HTTP range validation, clean fallback on ignored/unsatisfiable ranges, full SHA-256 before publication, and reuse of verified bytes after publication interruption. Cancellation/denial clear partials; WorkManager automatic retry no longer writes a native pause marker. Pure range regression tests added, not executed. Migration 040 and listener rollout still staged; creator/moderator UI and actual provider/device verification remain pending. No manual deployment or APK build.
