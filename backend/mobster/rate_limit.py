@@ -54,6 +54,8 @@ class DatabaseRateLimitMiddleware:
             return ("video-provider", 6, 60)
         if path in OPENVERSE_PATHS and method == "GET":
             return ("music-open", 6, 60)
+        if method == "GET" and path.startswith("/music/tracks/") and path.endswith("/download"):
+            return ("music-download", 15, 60)
         if method == "GET" and (path.startswith("/music/") or path.startswith("/feed/music/")):
             return ("music-read", 90, 60)
         if path == "/music/playlists" and method == "POST":

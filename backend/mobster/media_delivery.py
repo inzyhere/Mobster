@@ -30,8 +30,8 @@ class NeonMediaDeliveryAdapter:
     def resolve_published_asset(
         self, connection, content_id, *, purpose: str, expires_in_seconds: int,
         feed_item=None, account_id=None,
-    ) -> str | None:
-        if purpose != "media":
+    ) -> str | dict | None:
+        if purpose not in {"media", "download"}:
             # Thumbnails are not generated yet. Never pretend the original is a thumbnail.
             return None
         try:
@@ -45,6 +45,18 @@ class NeonMediaDeliveryAdapter:
             return None
         if feed_item.get("mediaType") not in self._MEDIA_TYPES:
             return None
+
+        # Playback clearance is not a listener download entitlement.
+        download = purpose == "download"
+        if download:
+            if source_type != "catalogue_asset" or feed_item.get("mediaType") != "audio":
+                return None
+            try:
+                account_id = str(uuid.UUID(str(account_id)))
+            except (ValueError, TypeError, AttributeError):
+                return None
+            if not callable(getattr(self.storage, "create_download_url", None)):
+                return None
 
         with connection.cursor() as cur:
             cur.execute(
@@ -115,10 +127,11 @@ class NeonMediaDeliveryAdapter:
                          SELECT 1 FROM account_block b
                          WHERE (b.blocker_account_id = %s::uuid AND b.blocked_account_id = c.creator_account_id)
                             OR (b.blocked_account_id = %s::uuid AND b.blocker_account_id = c.creator_account_id)
-                     ))""",
+                     ))""" + (" AND c.creator_account_id = %s::uuid" if download else ""),
                 (asset_id, source_type, asset_id, source_type,
                  feed_item.get("contentId"), account_id, account_id,
-                 account_id, account_id, account_id, account_id, account_id, account_id),
+                 account_id, account_id, account_id, account_id, account_id, account_id)
+                + ((account_id,) if download else ()),
             )
             row = cur.fetchone()
         if not row:
@@ -136,13 +149,27 @@ class NeonMediaDeliveryAdapter:
         mime_type = (mime_type or "").lower().split(";", 1)[0].strip()
         if mime_type not in self._SAFE_MIME_TYPES:
             return None
+        if download and not mime_type.startswith("audio/") and mime_type != "application/ogg":
+            return None
         try:
             current_version = self.storage.get_object_version(object_key, verified_hash)
             if current_version != stored_version:
                 return None
-            url, _lifetime = self.storage.create_media_url(
-                object_key, mime_type, expires_in=expires_in_seconds
-            )
+            if download:
+                extension = {
+                    "audio/mpeg": "mp3", "audio/mp3": "mp3", "audio/flac": "flac",
+                    "audio/ogg": "ogg", "application/ogg": "ogg", "audio/mp4": "m4a",
+                }[mime_type]
+                file_name = asset_id + "." + extension
+                url, lifetime = self.storage.create_download_url(
+                    object_key, file_name, mime_type, expires_in=min(expires_in_seconds, 300)
+                )
+                if type(lifetime) is not int or not 1 <= lifetime <= 300:
+                    return None
+            else:
+                url, _lifetime = self.storage.create_media_url(
+                    object_key, mime_type, expires_in=expires_in_seconds
+                )
         except Exception:
             # Delivery is deliberately fail-closed; the feed item remains text-only.
             return None
@@ -154,4 +181,14 @@ class NeonMediaDeliveryAdapter:
                 return None
         except ValueError:
             return None
+        if download:
+            return {"contentId": asset_id, "downloadUrl": url, "fileName": file_name,
+                    "mimeType": mime_type, "sha256": verified_hash, "expiresInSeconds": lifetime}
         return url
+
+    def resolve_music_download(self, connection, content_id, account_id):
+        """Issue a separate attachment grant for an uploader's own published audio."""
+        return self.resolve_published_asset(
+            connection, content_id, purpose="download", expires_in_seconds=300,
+            feed_item={"contentId": content_id, "sourceType": "catalogue_asset", "mediaType": "audio"},
+            account_id=account_id)
