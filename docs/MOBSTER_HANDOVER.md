@@ -168,3 +168,6 @@ Owner policy read endpoint, My uploads request/status/revoke dialog, existing mo
 
 ## Unified feed stabilization checkpoint
 Fixed Home/Live actual-growth accounting, canonical YouTube dedup, auxiliary lane cursor ownership, Shorts page-cache/enrichment bottleneck, foreground delayed retries, and bounded no-growth continuation on native Music/Live and open video. Existing engine, provider contracts, no autoplay change. Next: provider fan-out and cursor integration without source-page/stream conflation; global web provider remains unconfigured. No build, migration or deployment; tests unexecuted.
+
+## Independent provider continuation checkpoint
+Home/external Live/Shorts now consume independent local provider positions, bounded in-flight reuse, rotated admission, and fresh-generation in-memory continuation. No new backend deployment or provider; global ranker remains shared. Legacy search/music provider calls unchanged. Regression source added (not executed); next integrate backend provider aggregation and external search continuation. No build/migration/deploy.

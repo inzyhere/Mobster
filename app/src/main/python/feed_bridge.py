@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 import threading
 import yt_dlp
 import recommendation_engine
+from feed_provider_lanes import LaneState, LaneBroker
 
 _PIPED_INSTANCE_CACHE = {"expires_at": 0.0, "urls": []}
 _PIPED_INSTANCE_LOCK = threading.Lock()
@@ -134,6 +135,7 @@ _THUMBNAIL_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="mobster-
 _PIPED_POOL = ThreadPoolExecutor(max_workers=3, thread_name_prefix="mobster-piped")
 _SHORTS_FALLBACK_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="mobster-shorts-fallback")
 _DISCOVERY_ADMISSION = threading.BoundedSemaphore(2)
+_LANE_BROKER = LaneBroker(workers=8, capacity=32)
 
 # Short-lived metadata cache accelerates repeat searches without storing media
 # bytes or signed playback URLs. Profile digest is part of the key so cached
@@ -1709,7 +1711,7 @@ def _personalized_discovery_lanes(profile, surface, fallback_lanes):
     return topics or list(fallback_lanes)
 
 
-def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='home'):
+def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='home', lane_state=None):
     """Build one mixed feed from provider candidates, then rank the combined pool."""
     query = (query or "").strip()
     limit = max(1, min(int(limit or 24), 32))
@@ -1782,7 +1784,8 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         (limit + max(1, len(search_sources)) - 1) // max(1, len(search_sources))
     )
     offset = page * per_source
-    rotation_epoch = int(time.time() // 1800)
+    lanes = LaneState(lane_state, surface, query, page) if lane_state is not None else None
+    rotation_epoch = lanes.epoch if lanes is not None else int(time.time() // 1800)
 
     # Return a useful first batch on a bounded deadline. The previous
     # executor context manager waited for every provider (up to 9 seconds),
@@ -1791,33 +1794,55 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
     futures = {}
     playlists = []
     cooling_providers = []
-    for source_index, (prefix, label, domain) in enumerate(search_sources):
+    lane_tasks = {}
+    deferred_lanes = False
+    indexed_sources = list(enumerate(search_sources))
+    # Rotate admission order, without changing the provider's own topic index.
+    if lanes is not None and indexed_sources:
+        shift = (page * 5) % len(indexed_sources)
+        indexed_sources = indexed_sources[shift:] + indexed_sources[:shift]
+
+    def schedule(prefix, label, domain, term, source_surface, position, count, live_lane):
+        nonlocal deferred_lanes
+        args = (prefix, label, domain, term, source_surface, position, count)
+        if lanes is None:
+            future = pool.submit(_fetch_platform_page, *args)
+        else:
+            lane = label + (":live" if live_lane else ":main")
+            index = lanes.position(lane)
+            key = (lanes.session, lane, index, term, source_surface, position, count)
+            future = _LANE_BROKER.submit(key, _fetch_platform_page, *args)
+            if future is None:
+                deferred_lanes = True
+                return
+            lane_tasks[future] = (key, lane, index)
+        futures[future] = (label, domain, prefix, live_lane)
+
+    for source_index, (prefix, label, domain) in indexed_sources:
         if _provider_is_cooling_down(label, domain):
             cooling_providers.append(label)
             continue
+        lane_page = lanes.position(label + ":main") if lanes is not None else page
         effective_query = query
-        effective_offset = offset
+        effective_offset = lane_page * per_source
         if surface == "live":
             effective_query = (query + " live stream").strip()
         if generic_home:
             # Three pages rotate through all 12 topic lanes before advancing
             # the per-lane offset, so a sparse provider cannot strand Home at
             # its first eight results.
-            lane_index = (rotation_epoch + (page % 3) * 4 + source_index * 3) % len(home_lanes)
+            lane_index = (rotation_epoch + (lane_page % 3) * 4 + source_index * 3) % len(home_lanes)
             effective_query = home_lanes[lane_index] + ((" in " + home_region) if home_region else "")
-            effective_offset = (page // 3) * per_source
+            effective_offset = (lane_page // 3) * per_source
         elif generic_shorts:
             # Rotate each platform through distinct short-form topics. Web
             # providers use public-index results; YouTube uses its own Shorts
             # search plus the HTML/index fallback when yt-dlp returns empty.
-            lane_index = (rotation_epoch + (page % len(shorts_lanes))
+            lane_index = (rotation_epoch + (lane_page % len(shorts_lanes))
                           + source_index * 5) % len(shorts_lanes)
             effective_query = shorts_lanes[lane_index]
-            effective_offset = (page // len(shorts_lanes)) * per_source
-        futures[pool.submit(
-            _fetch_platform_page, prefix, label, domain, effective_query,
-            surface, effective_offset, per_source
-        )] = (label, domain, prefix, False)
+            effective_offset = (lane_page // len(shorts_lanes)) * per_source
+        schedule(prefix, label, domain, effective_query, surface, effective_offset, per_source, False)
     # Home gets a separate, provider-confirmed live discovery lane. These
     # entries are merged into the same ranked feed, but only if the source
     # explicitly marks them as currently live.
@@ -1825,11 +1850,9 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         for live_prefix, live_label, live_domain in LIVE_PLATFORM_SEARCHES:
             if _provider_is_cooling_down(live_label, live_domain):
                 continue
-            live_future = pool.submit(
-                _fetch_platform_page, live_prefix, live_label, live_domain,
-                "live streams", "live", offset, max(2, per_source // 2)
-            )
-            futures[live_future] = (live_label, live_domain, live_prefix, True)
+            live_offset = lanes.position(live_label + ":live") * per_source if lanes is not None else offset
+            schedule(live_prefix, live_label, live_domain, "live streams", "live",
+                     live_offset, max(2, per_source // 2), True)
     pending = set(futures)
     # Cold-start discovery is deliberately bounded; cached results render
     # immediately while this request replenishes the next batch.
@@ -1868,6 +1891,9 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
                 label, domain, prefix, is_live_lane = futures[future]
                 try:
                     entries = future.result()
+                    if lanes is not None:
+                        key, lane, index = lane_tasks[future]
+                        lanes.advance(lane, index)
                     _record_provider_result(label, domain, True)
                     if len(entries) >= per_source:
                         source_has_more = True
@@ -1927,12 +1953,16 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
                 except Exception as exc:
                     _record_provider_result(label, domain, False)
                     errors.append("%s: %s" % (label, str(exc)[:140]))
+                finally:
+                    if lanes is not None:
+                        _LANE_BROKER.consume(lane_tasks[future][0], future)
             if videos and first_result_at is None:
                 first_result_at = time.monotonic()
     finally:
         # Do not block this request while slow providers finish in the background.
-        for future in pending:
-            future.cancel()
+        if lanes is None:
+            for future in pending:
+                future.cancel()
     if pending:
         # A timed-out provider is not evidence that another page exists.
         # Keep the timeout visible, but only a full result page or a rotating
@@ -1962,7 +1992,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         # Refill sparse Shorts pages as well as completely empty ones. A single
         # fast provider must not monopolize the surface while other platforms
         # have not yet contributed. Eight items is the minimum useful first batch.
-        if len(videos) < min(8, limit):
+        if lanes is None and len(videos) < min(8, limit):
             fallback_queries = ("viral short videos", "trending reels",
                                 "popular creator clips")
             # Refill Shorts from every eligible video platform, not just YouTube.
@@ -2085,13 +2115,16 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
     # Resolve public poster metadata concurrently when search indexes omit images.
     mixed = _enrich_missing_thumbnails(mixed, maximum=min(16, limit))
 
+    continuation_fields = {"providerContinuation": lanes.export()} if lanes is not None else {}
+    if lanes is not None and (pending or deferred_lanes or cooling_providers):
+        source_has_more = True
     if not mixed and not playlists:
         detail = " | ".join(errors[:3]) if errors else "No source returned a playable public video."
         return json.dumps({"ok": False, "query": query,
                            "error": "Video sources are temporarily unavailable. " + detail,
                            "videos": [], "has_more": _discovery_has_more(
                                source_has_more, generic_home or generic_shorts
-                           )})
+                           ), **continuation_fields})
     return json.dumps({
         "ok": True, "query": query, "videos": mixed[:limit],
         "playlists": playlists[:8],
@@ -2107,14 +2140,15 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         "has_more": _discovery_has_more(
             source_has_more, generic_home or generic_shorts
         ),
+        **continuation_fields,
     })
 
 
 
-def search_videos(query="", limit=24, page=0, profile_json='{}', surface='home'):
+def search_videos(query="", limit=24, page=0, profile_json='{}', surface='home', lane_state=None):
     """Serve warm metadata instantly, then bound cold discovery under load."""
     cache_key = _search_cache_key(query, limit, page, profile_json, surface)
-    cached = _get_search_cache(cache_key)
+    cached = _get_search_cache(cache_key) if lane_state is None else None
     if cached is not None:
         return cached
     if not _DISCOVERY_ADMISSION.acquire(timeout=1.5):
@@ -2129,11 +2163,12 @@ def search_videos(query="", limit=24, page=0, profile_json='{}', surface='home')
     try:
         # Recheck after admission: another in-flight request may have populated
         # the same key while this caller waited for a worker slot.
-        cached = _get_search_cache(cache_key)
+        cached = _get_search_cache(cache_key) if lane_state is None else None
         if cached is not None:
             return cached
-        payload = _search_videos_impl(query, limit, page, profile_json, surface)
-        _put_search_cache(cache_key, payload, surface)
+        payload = _search_videos_impl(query, limit, page, profile_json, surface, lane_state)
+        if lane_state is None:
+            _put_search_cache(cache_key, payload, surface)
         return payload
     finally:
         _DISCOVERY_ADMISSION.release()

@@ -206,6 +206,7 @@ internal fun ShortsFeedScreen(
     var loading by remember(initialVideos) { mutableStateOf(initialVideos.isEmpty() && (navigationSnapshot == null || diskSnapshot != null)) }
     // Ignore stale network completions after a refresh or a newer feed request.
     var requestGeneration by remember { mutableIntStateOf(0) }
+    var providerContinuation by remember { mutableStateOf("{}") }
     var page by remember { mutableIntStateOf(navigationSnapshot?.page ?: 0) }
     var hasMore by remember(initialVideos) { mutableStateOf(navigationSnapshot?.hasMore ?: initialVideos.isEmpty()) }
     var consecutiveEmptyPages by remember { mutableIntStateOf(0) }
@@ -269,6 +270,7 @@ internal fun ShortsFeedScreen(
         if (loading && append) return
         val requestId = if (append) requestGeneration else ++requestGeneration
         if (!append) {
+            providerContinuation = "{}"
             consecutiveEmptyPages = 0
             initialPagePrefetchStarted = false
         }
@@ -280,6 +282,7 @@ internal fun ShortsFeedScreen(
         error = ""
         val metricStart = MobsterFeedMetrics.now()
         val metricSurface = MobsterFeedMetrics.Surface.SHORTS
+        val laneState = providerContinuation
         try {
             val prefs = mobsterAccountPreferences(context, "mobster_shorts")
             val cacheKey = "shorts_page_$nextPage"
@@ -351,10 +354,12 @@ internal fun ShortsFeedScreen(
                 FeedEngagement.addSeenCandidates(profile, videos.map { it.url })
                 Python.getInstance().getModule("feed_bridge")
                     .callAttr("search_videos", "", 12, nextPage,
-                        profile.toString(), "shorts").toString()
+                        profile.toString(), "shorts", laneState).toString()
             }
             if (requestId != requestGeneration) return
             val json = JSONObject(raw)
+            json.optJSONObject("providerContinuation")?.let { providerContinuation = it.toString() }
+            json.remove("providerContinuation")
             if (!json.optBoolean("ok")) MobsterFeedMetrics.record(metricSurface, MobsterFeedMetrics.Metric.PAGE_ERROR, 1)
             json.optJSONObject("adaptive_ranker")?.let { model ->
                 FeedEngagement.saveAdaptiveRankerModel(context, model)
@@ -434,7 +439,7 @@ internal fun ShortsFeedScreen(
                     }
                     prefs.edit().putInt("last_page", nextPage)
                         .putString("shorts_items", durableItems.toString())
-                        .putString(cacheKey, raw)
+                        .putString(cacheKey, json.toString())
                         .putLong(cacheKey + "_at", System.currentTimeMillis()).apply()
                     if (videos.isEmpty()) error = "No short videos are available right now. Pull to refresh."
                     if (addedCount <= 0 && canRotateDiscovery &&

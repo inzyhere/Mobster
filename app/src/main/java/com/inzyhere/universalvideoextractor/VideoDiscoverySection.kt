@@ -312,6 +312,7 @@ fun VideoDiscoverySection(
     // A newer refresh/search invalidates older in-flight results so slow providers
     // cannot overwrite the feed the user most recently requested.
     var requestGeneration by remember { mutableIntStateOf(0) }
+    var providerContinuation by remember { mutableStateOf("{}") }
     var page by remember { mutableIntStateOf(navigationSnapshot?.page ?: 0) }
     var hasMore by remember { mutableStateOf(navigationSnapshot?.hasMore ?: true) }
     var consecutiveEmptyPages by remember { mutableIntStateOf(0) }
@@ -474,6 +475,7 @@ fun VideoDiscoverySection(
         loading = true
         val requestId = if (append) requestGeneration else ++requestGeneration
         if (!append) {
+            providerContinuation = "{}"
             retryScheduled = false
             initialPagePrefetchStarted = false
             if (!refreshMode) refreshing = false
@@ -548,6 +550,7 @@ fun VideoDiscoverySection(
         message = if (videos.isEmpty()) "Finding videos across platforms…" else "Updating your feed…"
         val metricSurface = MobsterFeedMetrics.surface(navigationKey)
         val metricStart = MobsterFeedMetrics.now()
+        val laneState = providerContinuation
         try {
             val raw = withContext(Dispatchers.IO) {
                 ensureVidzapPython(context)
@@ -586,10 +589,12 @@ fun VideoDiscoverySection(
                     else -> "home"
                 }
                 Python.getInstance().getModule("feed_bridge")
-                    .callAttr("search_videos", search, 10, requestedPage, profile.toString(), discoverySurface).toString()
+                    .callAttr("search_videos", search, 10, requestedPage, profile.toString(), discoverySurface, laneState).toString()
             }
             if (requestId != requestGeneration) return
             val json = JSONObject(raw)
+            json.optJSONObject("providerContinuation")?.let { providerContinuation = it.toString() }
+            json.remove("providerContinuation")
             if (!json.optBoolean("ok")) MobsterFeedMetrics.record(metricSurface, MobsterFeedMetrics.Metric.PAGE_ERROR, 1)
             val creatorVideos = if (!append && search.isBlank()) {
                 withContext(Dispatchers.IO) {
@@ -744,7 +749,7 @@ fun VideoDiscoverySection(
                     }
                     prefs.edit().putString("last_query", search).putInt("last_page", requestedPage)
                         .putString("feed_items", durableItems.toString())
-                        .putString(cacheKey, raw).putLong(cacheKey + "_at", System.currentTimeMillis()).apply()
+                        .putString(cacheKey, json.toString()).putLong(cacheKey + "_at", System.currentTimeMillis()).apply()
                     message = if (videos.isEmpty()) {
                         "No recommendations available right now. Pull to retry."
                     } else {
