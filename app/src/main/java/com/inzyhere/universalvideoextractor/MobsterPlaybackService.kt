@@ -315,7 +315,8 @@ class MobsterPlaybackService : MediaSessionService() {
         audioLoadJob = restoreScope.launch {
             try {
                 val track = session.track
-                val offlineUri = session.localUri ?: withContext(Dispatchers.IO) {
+                val explicitLocal = session.localUri?.takeIf { localAudioUri(track) != null }
+                val offlineUri = explicitLocal ?: withContext(Dispatchers.IO) {
                     MobsterOfflineAudioIndex.find(this@MobsterPlaybackService, track.url, session.feedOwner)
                 }
                 coroutineContext.ensureActive()
@@ -330,6 +331,8 @@ class MobsterPlaybackService : MediaSessionService() {
                     audioUiSession.value = session.copy(localUri = offlineUri, loading = false, error = "")
                     android.util.Log.d("MobsterPlaybackMetrics", "surface=music offline_download_hit")
                 } else {
+                    // A deleted indexed file must not suppress online playback or downloads.
+                    audioUiSession.value = session.copy(localUri = null, loading = true, error = "")
                     val result = if (warmed != null) warmed.payload
                     else if (MobsterMusicFeedApi.contentId(track.url) != null)
                         MobsterMusicFeedApi.resolve(track.url, session.feedOwner)
