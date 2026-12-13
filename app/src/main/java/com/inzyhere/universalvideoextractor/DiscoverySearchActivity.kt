@@ -1705,8 +1705,7 @@ private fun SearchResultCard(
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onPlay),
         shape = RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = MobsterCorners.card, bottomEnd = MobsterCorners.card),
-        colors = CardDefaults.cardColors(containerColor = if (MaterialTheme.colorScheme.surface.luminance() < 0.4f)
-            MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface)
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.background)
     ) {
         Column(Modifier.fillMaxWidth()) {
             Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(MaterialTheme.colorScheme.surfaceVariant)) {

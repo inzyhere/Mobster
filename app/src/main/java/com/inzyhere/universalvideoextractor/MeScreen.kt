@@ -427,7 +427,7 @@ fun MeScreen(
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(MobsterCorners.card),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                color = MaterialTheme.colorScheme.background,
                                 onClick = {
                                     context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
                                         putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, entry.url)
@@ -2158,7 +2158,7 @@ private fun FeedPersonalizationCard() {
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = MaterialTheme.colorScheme.background,
         shape = RoundedCornerShape(MobsterCorners.panel)
     ) {
         Row(
@@ -2227,7 +2227,7 @@ private fun StatTile(label: String, value: String, modifier: Modifier = Modifier
     Card(
         modifier = modifier.then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         shape = RoundedCornerShape(MobsterCorners.card),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.background)
     ) {
         Column(Modifier.padding(vertical = 14.dp, horizontal = 12.dp)) {
             Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -2469,7 +2469,7 @@ private fun YouTubeAccountSection() {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(MobsterCorners.panel),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.background)
     ) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -3289,7 +3289,7 @@ private fun MobsterDiscoverUsersScreen(
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(MobsterCorners.control),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow
+                        color = MaterialTheme.colorScheme.background
                     ) {
                         Row(
                             Modifier.fillMaxWidth().clickable { onOpenProfile(person.username) }

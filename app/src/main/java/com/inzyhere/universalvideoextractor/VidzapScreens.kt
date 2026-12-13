@@ -238,7 +238,7 @@ fun DownloadsScreen() {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        IconButton(onClick = { menuExpanded = true }) { Text("⋮") }
+                        IconButton(onClick = { menuExpanded = true }) { Icon(Icons.Outlined.MoreVert, "More options", tint = MaterialTheme.colorScheme.onBackground) }
                         DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                             DropdownMenuItem(
                                 text = { Text(if (torrent.paused) "Resume" else "Pause") },
@@ -328,7 +328,7 @@ fun DownloadsScreen() {
                             Text(status, style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                         }
-                        IconButton(onClick = { menuExpanded = true }) { Text("⋮") }
+                        IconButton(onClick = { menuExpanded = true }) { Icon(Icons.Outlined.MoreVert, "More options", tint = MaterialTheme.colorScheme.onBackground) }
                         DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                             if (running) {
                                 DropdownMenuItem(text = { Text("Cancel") }, onClick = {
@@ -466,7 +466,7 @@ fun DownloadsScreen() {
                                     }
                                 }
                                 Box(Modifier.align(androidx.compose.ui.Alignment.TopEnd).padding(4.dp)) {
-                                    TextButton(onClick = { menuExpanded = true }) { Text("⋮") }
+                                    TextButton(onClick = { menuExpanded = true }) { Icon(Icons.Outlined.MoreVert, "More options", tint = MaterialTheme.colorScheme.onBackground) }
                                     DropdownMenu(
                                         expanded = menuExpanded,
                                         onDismissRequest = { menuExpanded = false }

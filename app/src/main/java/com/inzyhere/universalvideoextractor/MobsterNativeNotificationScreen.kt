@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -73,14 +75,23 @@ internal fun MobsterNativeNotificationScreen(owner: String, onBack: () -> Unit) 
                 MobsterGlassSurface(modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         val actorName = entry.optString("actorName", "Mobster member")
-                        Text(when (entry.optString("kind")) {
-                            "new_follower" -> actorName + " followed you."
-                            "post_like" -> actorName + " liked your post."
-                            "post_comment" -> actorName + " commented on your post."
-                            else -> "New account activity."
-                        },
-                            style = if (read) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleSmall)
-                        Text(entry.optString("createdAt").take(10), style = MaterialTheme.typography.labelSmall)
+                        val kind = entry.optString("kind")
+                        MobsterListRow(
+                            icon = when (kind) {
+                                "new_follower" -> Icons.Outlined.PersonAdd
+                                "post_like" -> Icons.Outlined.ThumbUp
+                                "post_comment" -> Icons.Outlined.ChatBubbleOutline
+                                else -> Icons.Outlined.Notifications
+                            },
+                            title = when (kind) {
+                                "new_follower" -> actorName + " followed you."
+                                "post_like" -> actorName + " liked your post."
+                                "post_comment" -> actorName + " commented on your post."
+                                else -> "New account activity."
+                            },
+                            subtitle = entry.optString("createdAt").take(10),
+                            highlighted = !read
+                        )
                         Row {
                             TextButton(enabled = !busy, onClick = {
                                 update(entry.getString("id"), if (read) "unread" else "read")

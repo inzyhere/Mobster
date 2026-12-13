@@ -540,7 +540,8 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                     }) { Text("Search") }
                 }
             } else Surface(onClick = { showSearch = true }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant) {
+                color = MaterialTheme.colorScheme.background,
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .24f))) {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Icon(Icons.Outlined.Search, null)
