@@ -1,7 +1,7 @@
 import io
 import json
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 from urllib.parse import urlencode
 
 from mobster.remote_creator_verification import (
@@ -71,7 +71,7 @@ class RemoteVerificationTests(unittest.TestCase):
         self.assertNotIn(b"scanner offline",body)
 
     def test_response_tampering_is_detected(self):
-        post=Mock()
+        post=MagicMock()
         response=post.return_value.__enter__.return_value
         response.status_code=200
         response.headers={"X-Mobster-Timestamp":str(self.NOW),"X-Mobster-Signature":"0"*64}
