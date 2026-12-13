@@ -14,6 +14,18 @@ internal fun mobsterAccountPreferences(
     "${namespace}_${accountUid?.takeIf { it.isNotBlank() } ?: "anonymous"}",
     Context.MODE_PRIVATE
 )
+/** Capture once before I/O. Never persist a response into a newly selected account. */
+internal data class MobsterFeedOwner(val native: String?, val legacy: String?) {
+    companion object {
+        fun capture() = MobsterFeedOwner(
+            MobsterSession.accountId.value, FirebaseAuth.getInstance().currentUser?.uid
+        )
+    }
+    fun matchesCurrent(): Boolean = this == capture()
+    fun preferences(context: Context, namespace: String) =
+        mobsterAccountPreferences(context, namespace, native?.let { "native_$it" } ?: legacy)
+}
+
 object FeedEngagement {
     private const val PREFS = "mobster_engagement"
     private const val FOLLOWED_CREATORS_CACHE = "followed_creators_cache"
