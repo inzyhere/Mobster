@@ -1,7 +1,7 @@
 """Version-pinned delivery for published creator-owned catalogue assets.
 
 This adapter is opt-in via backend injection, not environment configuration.
-It serves only native public catalogue items, not social attachments or downloads.
+It serves native public catalogue items and eligible social attachments, not downloads.
 """
 import re
 from urllib.parse import urlsplit
@@ -51,9 +51,39 @@ class CreatorCatalogueDelivery:
                     return None
                 return self.existing.resolve_published_asset(connection,content_id,purpose=purpose,
                     expires_in_seconds=expires_in_seconds,feed_item=feed_item,account_id=account_id)
-            if (purpose!="media" or not isinstance(feed_item,dict)
-                    or feed_item.get("sourceType")!="catalogue_asset"
-                    or feed_item.get("contentId")!=asset):
+            if purpose!="media" or not isinstance(feed_item,dict):
+                return None
+            source = feed_item.get("sourceType")
+            if source == "catalogue_asset":
+                if feed_item.get("contentId") != asset:
+                    return None
+            elif source == "social_post":
+                post_id = _owner(feed_item.get("contentId"))
+                with connection.cursor() as cur:
+                    cur.execute("""SELECT 1 FROM social_post sp
+                        JOIN content_item p ON p.content_id=sp.post_id
+                        JOIN content_item c ON c.content_id=sp.attachment_content_id
+                        JOIN fluxhub_account a ON a.account_id=p.creator_account_id
+                        WHERE sp.post_id=%s AND sp.attachment_content_id=%s
+                          AND sp.creator_account_id=c.creator_account_id
+                          AND p.creator_account_id=sp.creator_account_id
+                          AND p.source_type='social_post' AND p.media_type=c.media_type
+                          AND sp.post_type=c.media_type
+                          AND p.publication_state='published' AND sp.publication_state='published'
+                          AND p.rights_state='cleared' AND p.moderation_state='approved'
+                          AND p.safety_state IN ('clean','unscanned')
+                          AND p.availability_state='available' AND p.deleted_at IS NULL
+                          AND a.account_status='active'
+                          AND ((sp.visibility='public' AND p.visibility='public')
+                            OR (sp.visibility='followers' AND p.visibility='unlisted'
+                                AND %s::uuid IS NOT NULL AND EXISTS
+                                (SELECT 1 FROM account_follow f WHERE
+                                 f.follower_account_id=%s::uuid
+                                 AND f.followed_account_id=p.creator_account_id)))""",
+                        (post_id,asset,viewer,viewer))
+                    if cur.fetchone() is None:
+                        return None
+            else:
                 return None
             with connection.cursor() as cur:
                 cur.execute("""SELECT s.owner_account_id,s.upload_id,p.version_id,c.mime_type,c.media_type

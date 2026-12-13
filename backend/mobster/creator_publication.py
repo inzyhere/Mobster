@@ -17,14 +17,10 @@ from .storage_location_service import register_pending_location, mark_location_v
 
 
 class CreatorPublicationService:
-    def __init__(self, multipart, repository_factory, scanner, extractor, delivery_ready, *, remote_verifier=None):
+    def __init__(self, multipart, repository_factory, delivery_ready):
         self.multipart = multipart
         self.repository_factory = repository_factory
         self.delivery_ready = delivery_ready
-
-    def verification_ready(self):
-        # Retained method name for existing policy callers. No scanner required.
-        return True
 
     def publish(self, owner, upload_id, payload):
         owner, upload_id = _owner(owner), _owner(upload_id)
