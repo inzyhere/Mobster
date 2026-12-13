@@ -162,7 +162,7 @@ def archive_page(opener,query,page,count):
     title_query=" AND ".join('title:"'+term+'"' for term in terms)
     params=[("q",'mediatype:movies AND ('+title_query+') AND NOT access-restricted-item:true'),
         ("fl[]","identifier"),("fl[]","title"),("fl[]","creator"),("fl[]","date"),
-        ("fl[]","mediatype"),("fl[]","runtime"),("rows",count),("page",page+1),("output","json")]
+        ("fl[]","mediatype"),("fl[]","runtime"),("sort[]","identifier asc"),("rows",count),("page",page+1),("output","json")]
     data=read_json(opener,ARCHIVE+"?"+urlencode(params))
     result=data["response"]; docs=result["docs"]; total=result["numFound"]
     if not isinstance(docs,list) or len(docs)>count or type(total) is not int: raise ValueError("invalid Archive page")
