@@ -14,6 +14,7 @@ import multitask_ranker
 import temporal_interests
 import diversity_policy
 import contextual_exploration
+import session_sequence
 import semantic_vectors
 import two_tower
 from collections import Counter, defaultdict
@@ -1000,6 +1001,7 @@ def rank_candidates(videos, profile=None, surface="home", *, use_neural=True, of
     exposure_state = _recent_exposure_state(profile, surface)
     outcome_stats = multitask_ranker.build_outcomes(profile, surface, _tokens) if personalization_strength > 0 else {}
     temporal = temporal_interests.interest_signals(profile, surface, _tokens, now=now.timestamp()) if personalization_strength > 0 else ({}, {})
+    sequence = session_sequence.build(profile, surface, _tokens, now=now.timestamp()) if personalization_strength > 0 and surface in {"home", "shorts", "music"} and not query.strip() else ((), {}, {})
 
     # Explicit feedback should affect the next ranking immediately, without
     # fitting or applying an unvalidated challenger model in the scoring path.
@@ -1139,7 +1141,8 @@ def rank_candidates(videos, profile=None, surface="home", *, use_neural=True, of
         # An accepted tiny local model is a bounded residual, not a replacement
         # for explicit feedback, eligibility, diversity, or the champion ranker.
         temporal_score = temporal_interests.score(item, temporal, _tokens)
-        score = ((positive - negative + outcome + 1.5 * semantic_score + .35 * neural_score + 2.0 * temporal_score) * personalization_strength
+        sequence_score = session_sequence.score(item, sequence, _tokens)
+        score = ((positive - negative + outcome + 1.5 * semantic_score + .35 * neural_score + 2.0 * temporal_score + sequence_score) * personalization_strength
                  + novelty + freshness + popularity + exploration + surface_bias
                  + learned_score * learned_scale * personalization_strength
                  + 0.18 * content_quality + 0.22 * playability
