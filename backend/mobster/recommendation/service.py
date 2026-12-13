@@ -192,6 +192,16 @@ def adapt_profile(profile, interaction_catalogue=None):
     return result
 
 
+RANKING_SERVING_VERSION = "mobster-server-multitask-v1"
+
+
+def ranking_context(surface):
+    """Public, versioned diagnostics only; never expose user features or scores."""
+    if surface not in {"home", "shorts", "topic", "search", "creator", "music", "live"}:
+        raise ValueError("unsupported feed surface")
+    return {"rankerVersion": RANKING_SERVING_VERSION, "surface": surface}
+
+
 def rank_feed_candidates(candidates, profile=None, surface="home", *, eligibility_filtered=False,
                          interaction_catalogue=None, community_neighbors=None, current_public_ids=None):
     """Rank a pre-filtered catalogue page; eligibility must be asserted by the caller.
