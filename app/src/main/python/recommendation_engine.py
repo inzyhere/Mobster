@@ -99,7 +99,9 @@ def _feature_vector(item, profile=None, surface="home", query="", now=None):
     now = now or datetime.now(timezone.utc)
     title_tokens = set(_tokens(item.get("title", "")))
     creator_tokens = set(_tokens(item.get("uploader", "")))
-    query_tokens = set(_tokens(query))
+    query_tokens = profile.get("_query_tokens")
+    if not isinstance(query_tokens, set):
+        query_tokens = set(_tokens(query))
     positive_interest_tokens = profile.get("_positive_interest_tokens")
     if not isinstance(positive_interest_tokens, set):
         positive_interest_tokens = set()
@@ -163,7 +165,9 @@ def _feature_vector(item, profile=None, surface="home", query="", now=None):
     features["freshness"] = freshness
     views = max(0, _safe_int(item.get("view_count")))
     features["popularity"] = min(1.0, math.log1p(views) / 32.0)
-    seen = set(profile.get("seen_urls", []) or [])
+    seen = profile.get("_seen_url_set")
+    if not isinstance(seen, set):
+        seen = set(profile.get("seen_urls", []) or [])
     features["novelty"] = 0.0 if str(item.get("url") or "") in seen else 1.0
 
     # Social and content-understanding signals are optional and evidence-based.
@@ -204,10 +208,12 @@ def _feature_vector(item, profile=None, surface="home", query="", now=None):
         _safe_float(item.get("content_quality_score"), 0.0)))
     features["playability"] = max(0.0, min(1.0,
         _safe_float(item.get("playability_score"), 0.0)))
-    preferred_languages = {
-        str(value).strip().lower().split("-", 1)[0]
-        for value in (profile.get("preferred_languages") or []) if str(value or "").strip()
-    }
+    preferred_languages = profile.get("_preferred_language_set")
+    if not isinstance(preferred_languages, set):
+        preferred_languages = {
+            str(value).strip().lower().split("-", 1)[0]
+            for value in (profile.get("preferred_languages") or []) if str(value or "").strip()
+        }
     item_language = str(item.get("language") or item.get("audio_language") or "").strip().lower().split("-", 1)[0]
     features["language_match"] = 1.0 if (
         item_language and preferred_languages and item_language in preferred_languages
@@ -913,14 +919,14 @@ def semantic_topic_candidates(profile, surface="home", limit=5):
                                                home_topics._match, limit)
     # Neural scoring can reorder already relevant public topics, never export
     # history or allow an unvalidated model to invent retrieval keywords.
-    model = two_tower.prepare(examples, _tokens, home_topics._match)
+    model = two_tower.prepare_background(examples, _tokens, home_topics._match)
     if model is not None:
         recalled.sort(key=lambda label: two_tower.score(
             {"title": label}, model, _tokens, home_topics._match), reverse=True)
     return recalled
 
 
-def rank_candidates(videos, profile=None, surface="home", *, use_neural=True):
+def rank_candidates(videos, profile=None, surface="home", *, use_neural=True, offline_neural=False):
     """Rank candidates using local feedback plus optional VidMate reference weights.
 
     The runtime learns from recent impressions and outcomes. If a calibrated
@@ -962,6 +968,14 @@ def rank_candidates(videos, profile=None, surface="home", *, use_neural=True):
     # Build reusable feature context once per request instead of rescanning
     # the user's interest and follow lists for every candidate.
     feature_profile = dict(profile)
+    feature_profile["_seen_url_set"] = seen_urls
+    feature_profile["_query_tokens"] = set(_tokens(query))
+    feature_profile["_preferred_language_set"] = {
+        str(value).strip().lower().split("-", 1)[0]
+        for value in (profile.get("preferred_languages") or []) if str(value or "").strip()
+    }
+    topic_weights = [(set(_tokens(name)), max(-3, min(4, _safe_int(weight))))
+                     for name, weight in topic_affinity.items()]
     positive_interest_tokens = set()
     for key in ("watched_titles", "searched_queries", "liked_titles",
                 "saved_titles", "youtube_liked_titles"):
@@ -988,7 +1002,8 @@ def rank_candidates(videos, profile=None, surface="home", *, use_neural=True):
     examples = _event_examples(profile, surface, now)
     import home_topics
     interests = semantic_vectors.build_interest(examples, _tokens, home_topics._match) if personalization_strength > 0 else ([], [])
-    neural_model = two_tower.prepare(examples, _tokens, home_topics._match) if use_neural and personalization_strength > 0 else None
+    prepare_neural = two_tower.prepare if offline_neural else two_tower.prepare_background
+    neural_model = prepare_neural(examples, _tokens, home_topics._match) if use_neural and personalization_strength > 0 else None
     for feedback_item, label, weight in examples:
         title_terms = _tokens(feedback_item.get("title"))
         creator_terms = _tokens(feedback_item.get("uploader"))
@@ -1065,8 +1080,7 @@ def rank_candidates(videos, profile=None, surface="home", *, use_neural=True):
         ):
             # One follow relationship earns one boost even if name and ID both match.
             positive += 3.5
-        positive += sum(max(-3, min(4, _safe_int(weight))) for name, weight in topic_affinity.items()
-                        if set(_tokens(name)) & title_tokens)
+        positive += sum(weight for terms, weight in topic_weights if terms & title_tokens)
         negative = sum(disliked[t] * 2.8 + skipped[t] * 1.1
                        for t in title_tokens)
         negative += sum(event_negative[t] * 1.4 for t in title_tokens)
@@ -1194,7 +1208,7 @@ def evaluate_neural_ranking(cases, k=10):
     def baseline(items, profile, surface):
         return rank_candidates(items, profile, surface, use_neural=False)
     def challenger(items, profile, surface):
-        return rank_candidates(items, profile, surface, use_neural=True)
+        return rank_candidates(items, profile, surface, use_neural=True, offline_neural=True)
     report = recommendation_evaluation.evaluate(cases, baseline, challenger, k=k)
     report["review"] = recommendation_evaluation.promotion_review(report)
     return report
