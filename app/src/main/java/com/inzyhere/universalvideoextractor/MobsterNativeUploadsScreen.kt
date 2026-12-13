@@ -48,6 +48,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
     var job by remember(owner) { mutableStateOf<Job?>(null) }
     var declaration by remember(owner) { mutableStateOf<String?>(null) }
     var publish by remember(owner) { mutableStateOf<String?>(null) }
+    var withdrawAsset by remember(owner) { mutableStateOf<String?>(null) }
     var offlineAsset by remember(owner) { mutableStateOf<String?>(null) }
     var rights by remember(owner) { mutableStateOf("owns") }
     var attested by remember(owner) { mutableStateOf(false) }
@@ -343,6 +344,9 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
                                 }) { Text("Submit rights declaration") }
                             }
                             if (ready) Button(enabled = !busy, onClick = { publish = id }) { Text("Publish asset") }
+                            if (asset.optString("publicationState") == "published") {
+                                TextButton(enabled = !busy, onClick = { withdrawAsset = id }) { Text("Withdraw") }
+                            }
                             if (!asset.optBoolean("creatorCloud") && asset.optString("mediaType") == "audio" &&
                                 asset.optString("publicationState") == "published" &&
                                 asset.optString("visibility") == "public") {
@@ -353,6 +357,20 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
                 }
             }
         }
+    }
+    withdrawAsset?.let { id ->
+        AlertDialog(onDismissRequest = { withdrawAsset = null }, title = { Text("Withdraw media?") },
+            text = { Text("Remove this media from public listings. The stored file is retained.") },
+            confirmButton = { TextButton(onClick = {
+                withdrawAsset = null
+                runOperation {
+                    MobsterSession.authenticated("POST", "/me/posts/withdraw",
+                        JSONObject().put("assetId", id), expectedId = owner)
+                    MobsterHomePublication.published()
+                    load()
+                }
+            }) { Text("Withdraw") } },
+            dismissButton = { TextButton(onClick = { withdrawAsset = null }) { Text("Cancel") } })
     }
     offlineAsset?.let { id ->
         MobsterMusicOfflinePolicyDialog(owner, id, onDismiss = { offlineAsset = null })

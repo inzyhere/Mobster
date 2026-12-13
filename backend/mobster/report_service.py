@@ -19,7 +19,27 @@ def submit_report(connection, account_id, payload):
         raise ValueError("invalid report reason")
     comment = _id(payload["commentId"]) if "commentId" in payload else None
     with connection.cursor() as cur:
-        author = _eligible(cur, owner, post)
+        try:
+            author = _eligible(cur, owner, post)
+        except ValueError:
+            if comment:
+                raise
+            cur.execute("""SELECT ci.creator_account_id FROM content_item ci
+                JOIN fluxhub_account a ON a.account_id=ci.creator_account_id
+                WHERE ci.content_id=%s AND ci.source_type='catalogue_asset'
+                  AND ci.publication_state='published' AND ci.visibility='public'
+                  AND ci.rights_state='cleared' AND ci.moderation_state='approved'
+                  AND ci.safety_state IN ('clean','unscanned')
+                  AND ci.availability_state='available' AND ci.deleted_at IS NULL
+                  AND a.account_status='active'
+                  AND NOT EXISTS (SELECT 1 FROM account_block b
+                    WHERE (b.blocker_account_id=%s AND b.blocked_account_id=ci.creator_account_id)
+                       OR (b.blocked_account_id=ci.creator_account_id AND b.blocker_account_id=%s))""",
+                (post,owner,owner))
+            row = cur.fetchone()
+            if not row:
+                raise ValueError("content unavailable")
+            author = str(row[0])
         if comment:
             cur.execute("""SELECT c.author_id FROM mobster_post_comment c
                 JOIN fluxhub_account a ON a.account_id = c.author_id
@@ -44,8 +64,18 @@ def submit_report(connection, account_id, payload):
 
 def withdraw_post(connection, account_id, payload):
     owner = _id(account_id)
-    if not isinstance(payload, dict) or set(payload) != {"postId"}:
-        raise ValueError("postId required")
+    if not isinstance(payload, dict) or set(payload) not in ({"postId"},{"assetId"}):
+        raise ValueError("postId or assetId required")
+    if "assetId" in payload:
+        asset = _id(payload["assetId"])
+        with connection.cursor() as cur:
+            cur.execute("""UPDATE content_item SET publication_state='removed',updated_at=now()
+                WHERE content_id=%s AND creator_account_id=%s AND source_type='catalogue_asset'
+                  AND publication_state IN ('published','removed') AND deleted_at IS NULL
+                RETURNING content_id""",(asset,owner))
+            if cur.fetchone() is None:
+                raise ValueError("asset unavailable")
+        return {"assetId":asset,"withdrawn":True}
     post = _id(payload["postId"])
     with connection.cursor() as cur:
         cur.execute("""SELECT publication_state FROM social_post
@@ -68,13 +98,14 @@ def report_queue(connection, account_id, *, limit=25):
     with connection.cursor() as cur:
         _moderator(cur,reviewer)
         cur.execute("""SELECT r.report_id,r.post_id,r.comment_id,r.reason,r.created_at,
-            CASE WHEN r.comment_id IS NULL THEN sp.body_text ELSE c.body END,
-            CASE WHEN r.comment_id IS NULL THEN sp.publication_state ELSE c.state END,
-            sp.post_type
-            FROM mobster_content_report r JOIN social_post sp ON sp.post_id = r.post_id
+            CASE WHEN r.comment_id IS NULL THEN COALESCE(sp.body_text,ci.title) ELSE c.body END,
+            CASE WHEN r.comment_id IS NULL THEN COALESCE(sp.publication_state,ci.publication_state) ELSE c.state END,
+            COALESCE(sp.post_type,ci.media_type)
+            FROM mobster_content_report r JOIN content_item ci ON ci.content_id=r.post_id
+            LEFT JOIN social_post sp ON sp.post_id = r.post_id
             LEFT JOIN mobster_post_comment c ON c.comment_id = r.comment_id
             WHERE r.state = 'pending' AND r.reporter_id <> %s
-              AND COALESCE(c.author_id,sp.creator_account_id) <> %s
+              AND COALESCE(c.author_id,ci.creator_account_id) <> %s
             ORDER BY r.created_at,r.report_id LIMIT %s""", (reviewer,reviewer,limit))
         rows = cur.fetchall()
     return {"items":[{"reportId":str(r[0]),"postId":str(r[1]),
@@ -93,8 +124,8 @@ def review_report(connection, account_id, payload):
     with connection.cursor() as cur:
         _moderator(cur,reviewer)
         cur.execute("""SELECT r.reporter_id,r.post_id,r.comment_id,r.state,
-            COALESCE(c.author_id,sp.creator_account_id)
-            FROM mobster_content_report r JOIN social_post sp ON sp.post_id = r.post_id
+            COALESCE(c.author_id,ci.creator_account_id)
+            FROM mobster_content_report r JOIN content_item ci ON ci.content_id=r.post_id
             LEFT JOIN mobster_post_comment c ON c.comment_id = r.comment_id
             WHERE r.report_id = %s FOR UPDATE OF r""", (identifier,))
         row = cur.fetchone()

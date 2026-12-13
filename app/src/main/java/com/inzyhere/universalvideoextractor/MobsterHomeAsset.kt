@@ -47,6 +47,8 @@ internal fun MobsterHomeAssetCard(owner: String, asset: MobsterHomeAsset) {
     val context = LocalContext.current
     val reference = remember(asset.id) { MobsterCommunityMedia.reference(asset.id, asset = true) }
     var image by remember(owner, asset.id) { mutableStateOf<String?>(null) }
+    var report by remember(owner, asset.id) { mutableStateOf(false) }
+    if (report) MobsterReportDialog(owner, asset.id, null, onDismiss = { report = false })
     LaunchedEffect(owner, asset.id, asset.kind) {
         if (asset.kind == "image") {
             try {
@@ -85,6 +87,7 @@ internal fun MobsterHomeAssetCard(owner: String, asset: MobsterHomeAsset) {
                     }
                 })
             )
+            TextButton(onClick = { report = true }) { Text("Report") }
         }
     }
 }

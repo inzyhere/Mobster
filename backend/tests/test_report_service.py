@@ -44,3 +44,23 @@ class ReportTests(unittest.TestCase):
         self.cur.fetchone.return_value=("published",)
         self.assertTrue(withdraw_post(self.conn,OWNER,{"postId":POST})["withdrawn"])
         self.assertIn("UPDATE content_item",self.cur.execute.call_args.args[0])
+
+    @patch("backend.mobster.report_service._eligible",side_effect=ValueError("not social"))
+    def test_public_catalogue_report_uses_same_queue(self,eligible):
+        self.cur.fetchone.return_value=(OTHER,)
+        self.assertTrue(submit_report(self.conn,OWNER,{"postId":POST,"reason":"rights"})["accepted"])
+        self.assertIn("source_type='catalogue_asset'",self.cur.execute.call_args_list[0].args[0])
+        self.assertIn("INSERT INTO mobster_content_report",self.cur.execute.call_args.args[0])
+
+    @patch("backend.mobster.report_service._eligible",side_effect=ValueError("not social"))
+    def test_unavailable_catalogue_not_reported(self,eligible):
+        self.cur.fetchone.return_value=None
+        with self.assertRaises(ValueError):
+            submit_report(self.conn,OWNER,{"postId":POST,"reason":"rights"})
+        self.assertEqual(self.cur.execute.call_count,1)
+
+    def test_catalogue_withdrawal_owner_scoped(self):
+        self.cur.fetchone.return_value=(POST,)
+        self.assertTrue(withdraw_post(self.conn,OWNER,{"assetId":POST})["withdrawn"])
+        self.assertIn("source_type='catalogue_asset'",self.cur.execute.call_args.args[0])
+        self.assertEqual(self.cur.execute.call_args.args[1],(POST,OWNER))
