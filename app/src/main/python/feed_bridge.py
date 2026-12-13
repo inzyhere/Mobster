@@ -1856,11 +1856,15 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         "food shorts", "satisfying videos shorts", "pet videos shorts",
         "movie scene shorts", "travel shorts", "tech shorts",
     )
-    learned_topics = home_topics.interest_topics(profile, limit=8)
+    learned_topics = home_topics.interest_topics(profile, limit=8, surface="home")
     home_lanes = list(dict.fromkeys(
         [topic.lower() + " videos" for topic in learned_topics] +
         _personalized_discovery_lanes(profile, "home", home_lanes)))
-    shorts_lanes = _personalized_discovery_lanes(profile, "shorts", shorts_lanes)
+    # Share the local semantic interest model with Shorts while keeping
+    # format-specific retrieval terms and the Shorts-specific final ranker.
+    shorts_lanes = list(dict.fromkeys(
+        [topic.lower() + " shorts" for topic in home_topics.interest_topics(profile, limit=5, surface="shorts")] +
+        _personalized_discovery_lanes(profile, "shorts", shorts_lanes)))
     # Home discovery fans out across independent video platforms. YouTube uses
     # yt-dlp's native search; other providers use domain-targeted public-index
     # searches. Unavailable providers are allowed to fail independently.
@@ -2191,6 +2195,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         # Topic pages must not backfill with unrelated general recommendations.
         videos = [item for item in videos if home_topics.matches_topic(item, topic_filter)]
         playlists = []
+        source_counts = dict(Counter(item.get("platform", "Video") for item in videos))
     mixed = recommendation_engine.rank_candidates(videos, profile, surface)
     if surface == "home":
         # Keep Home genuinely mixed when providers return these content types.
