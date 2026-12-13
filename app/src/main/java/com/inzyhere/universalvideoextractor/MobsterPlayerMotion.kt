@@ -73,7 +73,11 @@ internal class MobsterPlayerMotion(initiallyExpanded: Boolean, private val scope
             return
         }
         val expanded = mobsterExpandedAfterDrag(origin, progress)
-        settle(expanded, if (!expanded) onCollapsed ?: {} else {})
+        if (expanded) {
+            settle(true)
+        } else {
+            settle(false, onCollapsed ?: {})
+        }
     }
     fun cancel() = settle(origin >= .5f)
 }
