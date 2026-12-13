@@ -1475,7 +1475,7 @@ internal fun YouTubeCustomPlayer(
         }
 
         }
-        if (!providerControls && !playerReady && embedFailure.isBlank()) {
+        if (!playerReady && embedFailure.isBlank()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 androidx.compose.material3.CircularProgressIndicator(
                     modifier = Modifier.size(34.dp),

@@ -1794,8 +1794,6 @@ private fun MusicSearchTrackRow(item: DiscoverySearchResult, onPlay: () -> Unit,
         if (MobsterMusicFeedApi.contentId(item.url) != null) {
             Text("Mobster", style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else if (MobsterPlaybackRouter.route(item.url) is MobsterPlaybackRouter.Route.OfficialPlayer) {
-            TextButton(onClick = onPlay) { Text("Watch") }
         } else if (onDownload != null) IconButton(onClick = onDownload) { Icon(Icons.Outlined.Download, contentDescription = "Download track") }
     }
 }

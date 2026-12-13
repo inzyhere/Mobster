@@ -447,13 +447,12 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
                         keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = {
                             val term = musicQuery.trim()
-                            if (term.length >= 2) { collection = "search:" + term; feedRefresh++ }
+                            if (term.length >= 2) search()
                         }))
                     TextButton(enabled = musicQuery.trim().length >= 2, onClick = {
-                        collection = "search:" + musicQuery.trim(); feedRefresh++
+                        search()
                     }) { Text("Search") }
                 }
-                TextButton(onClick = ::search) { Text("Search external audio") }
             } else Surface(onClick = { showSearch = true }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant) {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically,
@@ -571,7 +570,14 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                 TextButton(onClick = { context.startActivity(Intent(context, MobsterAuthenticationActivity::class.java)) }) { Text("Sign in to your music library") }
             } else if (!feedBusy && recommendations.isEmpty()) {
                 Text(if (collection == "feed") "No published tracks yet" else if (collection.startsWith("search:")) "No matching Mobster tracks" else "No tracks yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (collection.startsWith("search:") || collection == "feed") TextButton(onClick = ::search) { Text("Search external audio") }
+                if (collection.startsWith("search:") || collection == "feed") {
+                    TextButton(onClick = ::search) { Text("Find music") }
+                    TextButton(onClick = {
+                        openQuery = musicQuery.trim()
+                        openSubmitted = openQuery
+                        collection = "open"
+                    }) { Text("Browse open music sources") }
+                }
             }
         }
         itemsIndexed(recommendations, key = { _, track -> track.url }) { index, track ->
