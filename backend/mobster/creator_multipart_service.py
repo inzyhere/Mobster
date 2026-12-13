@@ -4,7 +4,6 @@ The verifier is injected by the backend, never selected by a request or an
 environment flag. Completed transfers are private staging objects, not posts.
 """
 from datetime import datetime, timedelta, timezone
-import re
 
 from .creator_cloud_onboarding import CloudConsentError, _owner
 from .creator_multipart import MAX_SIZE
@@ -86,8 +85,14 @@ class CreatorMultipartService:
                         (upload_id,bucket_name,provider_bucket_id,mime_type,expires_at)
                         VALUES (%s,%s,%s,%s,%s)""",(upload_id,bucket,bucket_id,mime,expires))
         if not created:
-            # Concurrent replay: repeat the comparison and never initiate twice.
-            return self.create(owner,payload)
+            # A concurrent intent or orphan reservation must be inspected, never retried.
+            with self.connect() as db, db.cursor() as cur:
+                cur.execute("""SELECT mime_type FROM mobster_creator_multipart_intent
+                    WHERE upload_id=%s""", (upload_id,))
+                concurrent = cur.fetchone()
+            if not concurrent or concurrent[0] != mime:
+                raise MultipartConflict("upload reservation requires recovery")
+            return self.status(owner,upload_id)
         try:
             target = transfer.initiate(upload_id,size,mime,reserved_limit_bytes=size,
                                        spending_control_verified=True)
