@@ -11,7 +11,7 @@ import uuid
 from .creator_cloud_onboarding import CloudConsentError, _owner
 from .creator_multipart_service import MultipartConflict, MultipartUnavailable
 from .creator_multipart_store import load_multipart_target
-from .creator_version_verification import verify_creator_version
+from .creator_version_verification import verify_creator_version, CreatorMediaRejected
 from .remote_creator_verification import RemoteVerificationUnavailable
 from .immediate_publication import STATEMENT
 from .storage_location_service import register_pending_location, mark_location_verified
@@ -80,7 +80,7 @@ class CreatorPublicationService:
                                                       self.scanner,self.extractor)
             except RemoteVerificationUnavailable:
                 raise MultipartUnavailable("remote verification unavailable; retry later") from None
-            except Exception:
+            except CreatorMediaRejected:
                 with db.cursor() as cur:
                     cur.execute("""INSERT INTO mobster_creator_upload_publication
                         (upload_id,request_sha256,media_sha256,version_id,state,failure_code)
@@ -88,6 +88,8 @@ class CreatorPublicationService:
                         (upload_id,request_hash,digest,version))
                 return {"uploadId":upload_id,"state":"rejected","reason":"verification_failed",
                         "publicationState":"not_published","replayed":False}
+            except Exception:
+                raise MultipartUnavailable("media verification unavailable; retry later") from None
             detected = verified["detectedMimeType"]
             media_type = detected.split("/",1)[0]
             content_id = str(uuid.uuid4())
