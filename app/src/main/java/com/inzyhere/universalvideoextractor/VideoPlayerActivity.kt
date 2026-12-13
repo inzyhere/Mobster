@@ -786,6 +786,7 @@ private fun PlayerScreen(
                         mediaTitle = title,
                         thumbnailUrl = thumbnail,
                         attachActiveVideo = attachActiveVideo,
+                        initialPositionMs = startPositionMs,
                         requestHeadersJson = requestHeadersJson,
                         contentContext = contentContext,
                         modifier = Modifier.fillMaxSize(),
@@ -1133,7 +1134,7 @@ internal fun YouTubeCustomPlayer(
             if (!playerReady && embedFailure.isBlank()) embedFailure = "Video player did not respond."
         }
     }
-    var currentPositionMs by remember(videoId) { mutableStateOf(0L) }
+    var currentPositionMs by remember(videoId) { mutableStateOf(resumePosition) }
     var totalDurationMs by remember(videoId) { mutableStateOf(0L) }
     var initialSeekApplied by remember(videoId, resumePosition, embedAttempt) { mutableStateOf(false) }
     var playbackObserved by remember(videoId) { mutableStateOf(false) }
@@ -1169,7 +1170,9 @@ internal fun YouTubeCustomPlayer(
         val activeWebView = webView
         if (activeWebView != null && playerReady && !initialSeekApplied) {
             val target = if (embedAttempt > 0 && playbackObserved) currentPositionMs else resumePosition
-            if (target > 0L) activeWebView.evaluateJavascript("mobsterSeek(" + (target / 1000f) + ")", null)
+            if (target > 0L) {
+                activeWebView.evaluateJavascript("mobsterSeek(" + (target / 1000f) + ")", null)
+            }
             initialSeekApplied = true
         }
     }
@@ -1184,9 +1187,9 @@ internal fun YouTubeCustomPlayer(
         }
     }
 
-    LaunchedEffect(webView, playerReady, shouldPlay) {
+    LaunchedEffect(webView, playerReady, initialSeekApplied, shouldPlay) {
         val activeWebView = webView
-        if (activeWebView != null && playerReady && shouldPlay != null &&
+        if (activeWebView != null && playerReady && initialSeekApplied && shouldPlay != null &&
             lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
             activeWebView.evaluateJavascript(
                 if (shouldPlay) "mobsterPlay()" else "mobsterPause()",
@@ -1211,15 +1214,17 @@ internal fun YouTubeCustomPlayer(
                         val values = payload?.let {
                             runCatching { org.json.JSONArray(it) }.getOrNull()
                         }
-                        if (values != null && values.length() >= 2 && playerReady && initialSeekApplied) {
+                        if (values != null && values.length() >= 2 && playerReady && initialSeekApplied && playbackObserved) {
                             val position = (values.optDouble(0, 0.0) * 1000.0)
                                 .toLong().coerceAtLeast(0L)
                             val duration = (values.optDouble(1, 0.0) * 1000.0)
                                 .toLong().coerceAtLeast(0L)
-                            currentPositionMs = position
-                            totalDurationMs = duration
-                            onProgress?.invoke(position, duration)
-                            checkpoint()
+                            if (duration > 0L) {
+                                currentPositionMs = position
+                                totalDurationMs = duration
+                                onProgress?.invoke(position, duration)
+                                checkpoint()
+                            }
                         }
                         // Keep the JavaScript callback's return type explicitly Unit.
                         Unit
@@ -1693,7 +1698,8 @@ internal fun ResolvedMediaPlayer(
     onProgress: ((positionMs: Long, durationMs: Long) -> Unit)? = null,
     onPlayingChanged: (Boolean) -> Unit = {},
     onUserInteraction: () -> Unit = {},
-    attachActiveVideo: Boolean = false
+    attachActiveVideo: Boolean = false,
+    initialPositionMs: Long = 0L
 ) {
     val context = LocalContext.current
     val localProgressKey = remember(pageUrl, contentContext) {
@@ -1734,11 +1740,11 @@ internal fun ResolvedMediaPlayer(
     var resolvedMimeType by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var resolvedHeight by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
     var preferredMaxVideoHeight by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
-    var pendingQualitySeekPositionMs by remember(pageUrl, requestHeadersJson, localProgressKey) {
+    var pendingQualitySeekPositionMs by remember(pageUrl, requestHeadersJson, localProgressKey, initialPositionMs) {
         val saved = LocalPlaybackProgressStore.get(context, localProgressKey)
-        mutableStateOf(saved?.takeIf {
-            !it.completed && it.positionMs >= 5_000L &&
-                (it.durationMs <= 0L || it.positionMs < it.durationMs - 15_000L)
+        mutableStateOf(initialPositionMs.takeIf { it > 0L } ?: saved?.takeIf {
+            !it.completed && it.positionMs > 0L &&
+                (it.durationMs <= 0L || it.positionMs < it.durationMs)
         }?.positionMs)
     }
     var resolvedIsLive by remember(pageUrl, requestHeadersJson) { mutableStateOf(false) }
@@ -2026,7 +2032,11 @@ internal fun ResolvedMediaPlayer(
                     firstFrameRendered = true
                     playbackBuffering = false
                     pendingQualitySeekPositionMs?.let { savedPosition ->
-                        player.seekTo(savedPosition.coerceAtLeast(0L))
+                        if (!player.isCurrentMediaItemLive) {
+                            val target = if (player.duration > 0L) savedPosition.coerceIn(0L, player.duration)
+                                else savedPosition.coerceAtLeast(0L)
+                            player.seekTo(target)
+                        }
                         pendingQualitySeekPositionMs = null
                     }
                     val now = SystemClock.elapsedRealtime()
@@ -2251,8 +2261,7 @@ internal fun ResolvedMediaPlayer(
                         localProgressKey,
                         player.currentPosition,
                         player.duration,
-                        completed = player.duration > 0L &&
-                            player.currentPosition >= (player.duration - 15_000L).coerceAtLeast(0L)
+                        completed = player.playbackState == Player.STATE_ENDED
                     )
                 }
                 player.removeListener(listener)
