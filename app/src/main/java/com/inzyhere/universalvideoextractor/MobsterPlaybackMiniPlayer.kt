@@ -132,7 +132,7 @@ internal fun MobsterPlaybackMiniPlayer(
             val uri = local.player.currentMediaItem?.localConfiguration?.uri
             context.startActivity(Intent(context, MobsterAudioPlayerActivity::class.java)
                 .apply {
-                    if (uri?.scheme in setOf("content", "file")) {
+                    if (mediaUrl.startsWith("local-media:") && uri?.scheme in setOf("content", "file")) {
                         data = uri
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
