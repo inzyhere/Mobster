@@ -1287,7 +1287,7 @@ private fun DiscoverySearchScreen(
                                 putExtra(BrowserActivity.EXTRA_START_URL, item.url)
                             })
                         }, shape = RoundedCornerShape(MobsterCorners.card),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.background)) {
                             Column(Modifier.fillMaxWidth().padding(MobsterSpacing.md),
                                 verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
                                 Row(
@@ -1494,7 +1494,7 @@ private fun DiscoverySearchScreen(
                                 })
                             },
                             shape = RoundedCornerShape(MobsterCorners.card),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.background)
                         ) {
                             Row(Modifier.fillMaxWidth().padding(MobsterSpacing.sm),
                                 horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
@@ -1622,7 +1622,7 @@ private fun ShortsSearchGridCard(
         Card(
             modifier = Modifier.fillMaxWidth().clickable(onClick = onPlay),
             shape = RoundedCornerShape(MobsterCorners.card),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.background)
         ) {
             Box(Modifier.fillMaxWidth().aspectRatio(0.58f)) {
                 if (item.thumbnail.isNotBlank()) {

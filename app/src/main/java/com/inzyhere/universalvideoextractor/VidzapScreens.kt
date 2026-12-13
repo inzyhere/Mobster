@@ -14,6 +14,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.runtime.*
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -216,7 +218,8 @@ fun DownloadsScreen() {
             Surface(
                 Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(MobsterCorners.card),
-                color = MaterialTheme.colorScheme.surfaceContainerLow
+                color = MaterialTheme.colorScheme.background,
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .24f))
             ) {
                 Column(
                     Modifier.fillMaxWidth().padding(MobsterSpacing.md),
@@ -312,7 +315,8 @@ fun DownloadsScreen() {
             Surface(
                 Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(MobsterCorners.card),
-                color = MaterialTheme.colorScheme.surfaceContainerLow
+                color = MaterialTheme.colorScheme.background,
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .24f))
             ) {
                 Column(
                     Modifier.fillMaxWidth().padding(MobsterSpacing.md),
@@ -413,7 +417,8 @@ fun DownloadsScreen() {
                     Surface(
                         modifier = Modifier.fillMaxWidth(.48f),
                         shape = RoundedCornerShape(MobsterCorners.control),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow
+                        color = MaterialTheme.colorScheme.background,
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .24f))
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
                             Box(Modifier.fillMaxWidth()) {
@@ -717,7 +722,7 @@ fun SettingsScreen(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = MobsterSpacing.lg, vertical = MobsterSpacing.md),
         verticalArrangement = Arrangement.spacedBy(MobsterSpacing.lg)
     ) {
-        TextButton(onClick = onBack) { Text("Back to Me") }
+        MobsterBackAction(onBack)
         MobsterPageHeading(title = "Settings")
 
         SettingsGroup("APPEARANCE") {
@@ -885,19 +890,19 @@ private fun SettingsGroup(title: String, content: @Composable androidx.compose.f
 private fun SettingsPreferenceRow(
     title: String,
     summary: String? = null,
-    trailing: @Composable () -> Unit = { Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant) },
-    onClick: () -> Unit = {}
+    trailing: (@Composable () -> Unit)? = null,
+    onClick: (() -> Unit)? = null
 ) {
-    Surface(onClick = onClick, color = androidx.compose.ui.graphics.Color.Transparent) {
-        Row(Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xxs)) {
-                Text(title, style = MaterialTheme.typography.bodyLarge)
-                if (!summary.isNullOrBlank()) Text(summary, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            trailing()
-        }
+    val icon = when (title) {
+        "Smart download suggestions" -> Icons.Outlined.Download
+        "App notifications" -> Icons.Outlined.Notifications
+        "Media session access" -> Icons.Outlined.MusicNote
+        "Download on Wi-Fi only" -> Icons.Outlined.Wifi
+        "Detect media in other apps" -> Icons.Outlined.Search
+        "About Mobster" -> Icons.Outlined.Info
+        else -> Icons.Outlined.Settings
     }
+    MobsterListRow(icon, title, subtitle = summary, onClick = onClick, trailing = trailing)
 }
 
 @Composable
@@ -914,7 +919,7 @@ fun AboutScreen(onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         TextButton(onClick = onBack) { Text("Back") }
         MobsterPageHeading(title = "About Mobster")
-        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(MobsterCorners.panel), color = MaterialTheme.colorScheme.surfaceVariant) {
+        MobsterSectionCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("Developer", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 Text("inzyhere", style = MaterialTheme.typography.titleLarge)

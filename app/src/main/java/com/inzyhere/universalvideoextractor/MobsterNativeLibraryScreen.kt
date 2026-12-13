@@ -65,7 +65,7 @@ internal fun MobsterNativeLibraryScreen(
 
     Column(modifier.fillMaxSize().padding(MobsterSpacing.md),
         verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
-        if (onBack != null) TextButton(onClick = onBack) { Text("Back") }
+        if (onBack != null) MobsterBackAction(onBack)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(title, style = MaterialTheme.typography.headlineSmall)
             if (kind == "history" && entries.isNotEmpty()) {

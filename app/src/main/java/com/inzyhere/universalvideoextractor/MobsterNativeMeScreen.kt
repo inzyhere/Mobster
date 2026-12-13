@@ -9,9 +9,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -160,27 +159,27 @@ internal fun MobsterNativeMeScreen(
         Text("Library", style = MaterialTheme.typography.titleLarge)
         MobsterGlassSurface(Modifier.fillMaxWidth()) {
             Column {
-                NativeMeDestination("Watch history", onOpenHistory)
-                NativeMeDestination("Downloads", onOpenDownloads)
-                NativeMeDestination("Watch later") { collection = "saved" }
-        NativeMeDestination("Saved playlists") { collection = "saved-playlists" }
-                NativeMeDestination("Saved music") { collection = "saved-music" }
-                NativeMeDestination("Liked videos") { collection = "liked" }
-                NativeMeDestination("Disliked videos") { collection = "disliked" }
-                NativeMeDestination("My uploads") { collection = "uploads" }
+                NativeMeDestination(Icons.Outlined.History, "Watch history", onOpenHistory)
+                NativeMeDestination(Icons.Outlined.Download, "Downloads", onOpenDownloads)
+                NativeMeDestination(Icons.Outlined.BookmarkBorder, "Watch later") { collection = "saved" }
+        NativeMeDestination(Icons.Outlined.PlaylistPlay, "Saved playlists") { collection = "saved-playlists" }
+                NativeMeDestination(Icons.Outlined.MusicNote, "Saved music") { collection = "saved-music" }
+                NativeMeDestination(Icons.Outlined.ThumbUp, "Liked videos") { collection = "liked" }
+                NativeMeDestination(Icons.Outlined.ThumbDown, "Disliked videos") { collection = "disliked" }
+                NativeMeDestination(Icons.Outlined.CloudUpload, "My uploads") { collection = "uploads" }
             }
         }
         Text("Community", style = MaterialTheme.typography.titleLarge)
         MobsterGlassSurface(Modifier.fillMaxWidth()) {
             Column {
-                NativeMeDestination("View public profile") { collection = "public-profile" }
-                NativeMeDestination("Followers") { collection = "followers" }
-                NativeMeDestination("Following") { collection = "following" }
-                NativeMeDestination("Find people") { collection = "account-search" }
-                NativeMeDestination("Notifications") { collection = "notifications" }
-                NativeMeDestination("Community & posts") { collection = "community" }
-                NativeMeDestination("Blocked accounts") { collection = "blocked" }
-                if (canModerate) NativeMeDestination("Moderation") { collection = "moderation" }
+                NativeMeDestination(Icons.Outlined.Person, "View public profile") { collection = "public-profile" }
+                NativeMeDestination(Icons.Outlined.Groups, "Followers") { collection = "followers" }
+                NativeMeDestination(Icons.Outlined.Person, "Following") { collection = "following" }
+                NativeMeDestination(Icons.Outlined.PersonSearch, "Find people") { collection = "account-search" }
+                NativeMeDestination(Icons.Outlined.Notifications, "Notifications") { collection = "notifications" }
+                NativeMeDestination(Icons.Outlined.Forum, "Community & posts") { collection = "community" }
+                NativeMeDestination(Icons.Outlined.Block, "Blocked accounts") { collection = "blocked" }
+                if (canModerate) NativeMeDestination(Icons.Outlined.Security, "Moderation") { collection = "moderation" }
             }
         }
         MobsterGlassSurface(modifier = Modifier.fillMaxWidth()) {
@@ -224,21 +223,13 @@ internal fun MobsterNativeMeScreen(
             }
         }
         key(accountId) { MobsterEngagementSyncControls(accountId) }
-        OutlinedButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.Outlined.Settings, contentDescription = null)
-            Spacer(Modifier.width(8.dp))
-            Text("Settings")
+        MobsterSectionCard(Modifier.fillMaxWidth()) {
+            MobsterListRow(Icons.Outlined.Settings, "Settings", onClick = onOpenSettings)
         }
     }
 }
 
 @Composable
-private fun NativeMeDestination(label: String, onClick: () -> Unit) {
-    Surface(onClick = onClick, modifier = Modifier.fillMaxWidth(), color = androidx.compose.ui.graphics.Color.Transparent) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-            Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
+private fun NativeMeDestination(icon: ImageVector, label: String, onClick: () -> Unit) {
+    MobsterListRow(icon, label, onClick = onClick)
 }

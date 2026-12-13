@@ -1359,7 +1359,7 @@ fun VideoDiscoverySection(
                         })
                     },
                 shape = RoundedCornerShape(MobsterCorners.card),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.background)
             ) {
                 Row(Modifier.fillMaxWidth().padding(MobsterSpacing.sm),
                     horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),

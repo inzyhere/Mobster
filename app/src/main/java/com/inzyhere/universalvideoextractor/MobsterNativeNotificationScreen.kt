@@ -60,7 +60,7 @@ internal fun MobsterNativeNotificationScreen(owner: String, onBack: () -> Unit) 
     Column(Modifier.fillMaxSize().padding(MobsterSpacing.md),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(onClick = onBack) { Text("Back") }
+            MobsterBackAction(onBack)
             TextButton(enabled = !busy, onClick = { run { load() } }) { Text("Refresh") }
         }
         Text("Notifications", style = MaterialTheme.typography.headlineSmall)

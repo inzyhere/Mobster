@@ -605,7 +605,8 @@ fun MeScreen(
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
+                MobsterSectionCard(Modifier.fillMaxWidth()) {
+                Column {
                     if (signedInUid != null) {
                         MeQuickAction(Icons.Outlined.BookmarkBorder, "Watch later", onClick = { libraryTab = "Watch later"; showLibrary = true })
                         MeQuickAction(Icons.Outlined.ThumbUp, "Liked videos", onClick = { libraryTab = "Liked videos"; showLibrary = true })
@@ -625,6 +626,7 @@ fun MeScreen(
                     }
                     MeQuickAction(Icons.Outlined.MusicNote, "Saved music") { showSavedMusic = true }
                     MeQuickAction(Icons.Outlined.Groups, "Community & posts") { showCommunity = true }
+                }
                 }
             }
         }
@@ -692,7 +694,7 @@ private fun MeStatTile(
     Surface(
         modifier = modifier.height(78.dp),
         shape = RoundedCornerShape(MobsterCorners.control),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = MaterialTheme.colorScheme.background,
     ) {
         Column(
             Modifier.fillMaxSize().padding(MobsterSpacing.sm),
@@ -715,29 +717,7 @@ private fun MeQuickAction(
     subtitle: String? = null,
     onClick: () -> Unit
 ) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(MobsterCorners.control),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        onClick = onClick
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
-        ) {
-            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(22.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
-                if (!subtitle.isNullOrBlank()) Text(subtitle, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis)
-            }
-            Icon(Icons.Outlined.ChevronRight, contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
+    MobsterListRow(icon, title, subtitle = subtitle, onClick = onClick)
 }
 
 @Composable
@@ -2258,35 +2238,8 @@ private fun StatTile(label: String, value: String, modifier: Modifier = Modifier
 
 @Composable
 private fun LibraryAction(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, subtitle: String? = null, onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum)
-                .clickable(onClick = onClick)
-                .padding(vertical = MobsterSpacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
-        ) {
-            Surface(
-                shape = RoundedCornerShape(MobsterCorners.control),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier.size(42.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(icon, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(21.dp))
-                }
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
-                if (!subtitle.isNullOrBlank()) Text(subtitle, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Icon(Icons.Outlined.ChevronRight, null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
-        }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
-    }
+    MobsterListRow(icon, title, subtitle = subtitle, onClick = onClick)
 }
-
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
