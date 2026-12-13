@@ -11,6 +11,7 @@ import re
 import time
 import unicodedata
 import multitask_ranker
+import semantic_vectors
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
@@ -899,6 +900,18 @@ def build_adaptive_model(profile):
     }
 
 
+def semantic_topic_candidates(profile, surface="home", limit=5):
+    """Retrieve approved public topic vectors; raw history stays local."""
+    if _safe_float(profile.get("personalization_strength", .65), .65) <= 0:
+        return []
+    # Lazy import avoids the home_topics -> recommendation_engine dependency cycle.
+    import home_topics
+    examples = _event_examples(profile, surface)
+    interests = semantic_vectors.build_interest(examples, _tokens, home_topics._match)
+    return semantic_vectors.retrieve_topics(home_topics.TOPICS, interests, _tokens,
+                                             home_topics._match, limit)
+
+
 def rank_candidates(videos, profile=None, surface="home"):
     """Rank candidates using local feedback plus optional VidMate reference weights.
 
@@ -964,7 +977,10 @@ def rank_candidates(videos, profile=None, surface="home"):
     event_negative = Counter()
     creator_positive = Counter()
     creator_negative = Counter()
-    for feedback_item, label, weight in _event_examples(profile, surface, now):
+    examples = _event_examples(profile, surface, now)
+    import home_topics
+    interests = semantic_vectors.build_interest(examples, _tokens, home_topics._match) if personalization_strength > 0 else ([], [])
+    for feedback_item, label, weight in examples:
         title_terms = _tokens(feedback_item.get("title"))
         creator_terms = _tokens(feedback_item.get("uploader"))
         bounded_signal = min(4.0, max(0.0, _safe_float(weight)))
@@ -1085,7 +1101,10 @@ def rank_candidates(videos, profile=None, surface="home"):
         )
         language_fit = 0.18 * features.get("language_match", 0.0)
         outcome = multitask_ranker.outcome_score(item, outcome_stats, _tokens)
-        score = ((positive - negative + outcome) * personalization_strength
+        semantic_score = semantic_vectors.affinity(
+            semantic_vectors.item_vector(item, _tokens, home_topics._match), interests
+        ) if interests[0] or interests[1] else 0.0
+        score = ((positive - negative + outcome + 1.5 * semantic_score) * personalization_strength
                  + novelty + freshness + popularity + exploration + surface_bias
                  + learned_score * learned_scale * personalization_strength
                  + 0.18 * content_quality + 0.22 * playability
