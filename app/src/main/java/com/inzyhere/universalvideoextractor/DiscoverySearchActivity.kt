@@ -366,6 +366,7 @@ private data class DiscoveryPlaylistResult(
 class DiscoverySearchActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) MobsterPlaybackService.stopForSurfaceChange()
         // This is a full-screen destination, not a transparent overlay on MainActivity.
         // Give the window an opaque theme background so the Home bottom bar cannot
         // bleed through the gesture/navigation area behind the search screen.
