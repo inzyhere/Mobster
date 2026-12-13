@@ -148,7 +148,7 @@ private data class MobsterVideoPage(val results: List<MobsterIndexedVideo>, val 
 
 /** Device-local account-scoped engagement. Explicit query relevance always wins. */
 private fun personalizeIndexedVideos(rows: List<MobsterIndexedVideo>, query: String, profile: JSONObject): List<MobsterIndexedVideo> {
-    fun words(s: String): Set<String> = Regex("[\\p{L}\\p{N}]+").findAll(s.lowercase(java.util.Locale.ROOT))
+    fun words(s: String): Set<String> = Regex("[\\p{L}\\p{M}\\p{N}]+").findAll(s.lowercase(java.util.Locale.ROOT))
         .map { it.value }.filter { it.length >= 2 }.toSet()
     fun recent(key: String): List<String> {
         val a = profile.optJSONArray(key) ?: return emptyList()
@@ -160,17 +160,22 @@ private fun personalizeIndexedVideos(rows: List<MobsterIndexedVideo>, query: Str
     val blocked = if (blockedArray == null) emptySet() else
         (0 until blockedArray.length()).map { blockedArray.optString(it) }.toSet()
     val queryWords = words(query)
-    val positive = listOf("watched_titles","liked_titles","saved_titles","searched_queries")
-        .flatMap { key -> recent(key).filterNot { it.equals(query, ignoreCase = true) } }
-        .flatMap { words(it) }.toSet() - queryWords
-    val negative = listOf("disliked_titles","skipped_titles").flatMap { recent(it) }
-        .flatMap { words(it) }.toSet() - queryWords
+    val interests = mutableMapOf<String,Double>()
+    val weights = mapOf("watched_titles" to 2.0, "liked_titles" to 4.0, "saved_titles" to 4.0,
+        "searched_queries" to 2.0, "disliked_titles" to -5.0, "skipped_titles" to -2.0)
+    for ((key,weight) in weights) {
+        val values = recent(key).filterNot { it.equals(query, ignoreCase = true) }
+        values.forEachIndexed { index,value ->
+            val decay = 0.5 + 0.5 * (index + 1).toDouble() / values.size
+            for (word in words(value) - queryWords)
+                interests[word] = ((interests[word] ?: 0.0) + weight * decay).coerceIn(-12.0,12.0)
+        }
+    }
     val strength = profile.optDouble("personalization_strength", 0.65).coerceIn(0.0,1.0)
     return rows.filterNot { it.url in blocked }.sortedWith(compareByDescending<MobsterIndexedVideo> { it.relevance }
         .thenByDescending { item ->
             val candidate = words(item.title + " " + item.creator)
-            strength * ((candidate intersect positive).size.coerceAtMost(8) -
-                2 * (candidate intersect negative).size.coerceAtMost(8))
+            strength * candidate.sumOf { interests[it] ?: 0.0 }.coerceIn(-24.0,24.0)
         })
 }
 
@@ -326,17 +331,18 @@ private fun DiscoverySearchScreen(
         )
     }
     var results by remember { mutableStateOf(emptyList<DiscoverySearchResult>()) }
-    var directoryResults by remember { mutableStateOf(emptyList<MobsterIndexedVideo>()) }
-    var directoryPage by remember { mutableStateOf(0) }
-    var directoryCursor by remember { mutableStateOf<String?>(null) }
-    var directoryHasMore by remember { mutableStateOf(false) }
-    var directoryError by remember { mutableStateOf("") }
+    val videoSearchOwner by MobsterSession.accountId.collectAsState()
+    var directoryResults by remember(videoSearchOwner) { mutableStateOf(emptyList<MobsterIndexedVideo>()) }
+    var directoryPage by remember(videoSearchOwner) { mutableStateOf(0) }
+    var directoryCursor by remember(videoSearchOwner) { mutableStateOf<String?>(null) }
+    var directoryHasMore by remember(videoSearchOwner) { mutableStateOf(false) }
+    var directoryError by remember(videoSearchOwner) { mutableStateOf("") }
     var globalResults by remember { mutableStateOf(emptyList<DiscoverySearchResult>()) }
     var musicContinuation by remember { mutableStateOf("{}") }
     var playlists by remember { mutableStateOf(emptyList<DiscoveryPlaylistResult>()) }
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
     // Bounded, screen-local cache of actual returned titles, isolated by tab.
-    var suggestionTitles by remember { mutableStateOf(emptyMap<String, List<String>>()) }
+    var suggestionTitles by remember(videoSearchOwner) { mutableStateOf(emptyMap<String, List<String>>()) }
     val auth = remember { FirebaseAuth.getInstance() }
     var signedInUid by remember { mutableStateOf(auth.currentUser?.takeUnless { it.isAnonymous }?.uid) }
     DisposableEffect(auth) {
@@ -887,6 +893,12 @@ private fun DiscoverySearchScreen(
                 if (requestId == searchGeneration) loading = false
             }
         }
+    }
+
+    LaunchedEffect(videoSearchOwner) {
+        history = FeedEngagement.searchHistory(context)
+        suggestions = emptyList()
+        if (hasSearched && selectedTab == "Web" && query.isNotBlank()) runSearch(query,"Web")
     }
 
     // Use already displayed public results and recent queries immediately,

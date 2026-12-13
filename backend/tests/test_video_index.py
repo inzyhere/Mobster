@@ -28,6 +28,7 @@ class VideoIndexTests(unittest.TestCase):
         cur.fetchall.return_value=[("Suits S01E06","https://example.org/watch/1","https://example.org/img.jpg",2418,None)]
         result,more=search_index(db,"Suits season 1 episode 6",0,10)
         self.assertEqual(len(result),1)
+        self.assertIn("admission_kind='primary_watch'",cur.execute.call_args.args[0])
         self.assertFalse(more)
         self.assertEqual(cur.execute.call_args.args[1],("suits",1,1,6,1,6,"suits",11,0))
 
