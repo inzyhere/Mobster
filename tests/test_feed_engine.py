@@ -3511,6 +3511,21 @@ if __name__ == "__main__":
     unittest.main()
 
 class PrivacyPreservingDiscoveryLaneTests(unittest.TestCase):
+    def test_music_discovery_uses_only_public_genres_and_rotates(self):
+        lanes = feed_bridge._music_discovery_lanes({
+            "topic_affinity": {"private artist name jazz": 12, "rock": 4}
+        })
+        self.assertEqual(lanes[:2], ("jazz music", "rock music"))
+        self.assertEqual(len(lanes), len(set(lanes)))
+        self.assertNotIn("private", " ".join(lanes))
+        self.assertGreater(len(lanes), 2)
+
+    def test_music_discovery_cold_start_has_distinct_genres(self):
+        lanes = feed_bridge._music_discovery_lanes({})
+        self.assertIn("classical music", lanes)
+        self.assertIn("bollywood music", lanes)
+        self.assertEqual(len(lanes), len(set(lanes)))
+
     def test_provider_lanes_use_only_whitelisted_coarse_topic_affinity(self):
         profile = {
             "topic_affinity": {
