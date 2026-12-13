@@ -87,6 +87,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -98,6 +99,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalContext
@@ -409,6 +411,10 @@ private fun PlayerScreen(
     var recommendationCursor by remember(url) { mutableStateOf<String?>(null) }
     var recommendationsLoading by remember(url) { mutableStateOf(false) }
     var recommendationsExhausted by remember(url) { mutableStateOf(false) }
+    var minimizeDrag by remember(url) { mutableFloatStateOf(0f) }
+    val minimizeProgress by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = minimizeDrag, label = "Video minimization"
+    )
     var officialPosition by remember(url) { mutableLongStateOf(startPositionMs) }
     var officialPlaying by remember(url) { mutableStateOf(false) }
     val recommendationScrollState = rememberScrollState()
@@ -773,7 +779,10 @@ private fun PlayerScreen(
         Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             if (!fullscreen) {
                 Row(
-                    Modifier.fillMaxWidth().statusBarsPadding().mobsterMinimizeDrag { minimizeVideo() }
+                    Modifier.fillMaxWidth().statusBarsPadding().mobsterMinimizeDrag(
+                        onProgress = { if (youtubeId == null) minimizeDrag = it },
+                        onMinimize = { minimizeVideo() }
+                    )
                         .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -788,8 +797,15 @@ private fun PlayerScreen(
 
             // A single stable player instance serves compact and fullscreen layouts.
             Box(
-                modifier = if (fullscreen) Modifier.fillMaxSize()
-                    else Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                modifier = (if (fullscreen) Modifier.fillMaxSize()
+                    else Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                    .graphicsLayer {
+                        // Native content follows the finger; the playback engine
+                        // remains service-owned throughout the visual transition.
+                        scaleX = 1f - .10f * minimizeProgress
+                        scaleY = scaleX
+                        translationY = size.height * .12f * minimizeProgress
+                    }
             ) {
                 if (youtubeId != null) {
                     // Music routes to the dedicated audio activity; official-only
@@ -849,6 +865,7 @@ private fun PlayerScreen(
                         onToggleFullscreen = { fullscreen = !fullscreen },
                         onDownload = { showDownloadOptions = true },
                         onMinimize = { minimizeVideo() },
+                        onMinimizeProgress = { minimizeDrag = it },
                         onMetadata = { description = it },
                         onEnded = { advanceQueue() }
                     )
@@ -1740,7 +1757,8 @@ internal fun ResolvedMediaPlayer(
     onUserInteraction: () -> Unit = {},
     attachActiveVideo: Boolean = false,
     initialPositionMs: Long = 0L,
-    onMinimize: (() -> Unit)? = null
+    onMinimize: (() -> Unit)? = null,
+    onMinimizeProgress: (Float) -> Unit = {}
 ) {
     val context = LocalContext.current
     val localProgressKey = remember(pageUrl, contentContext) {
@@ -2518,6 +2536,9 @@ internal fun ResolvedMediaPlayer(
                 // transparent Compose layer, so the native PlayerView cannot swallow it.
                 Box(
                     Modifier.align(Alignment.TopCenter).fillMaxWidth().fillMaxHeight(.78f)
+                        .then(if (onMinimize != null) Modifier.mobsterMinimizeDrag(
+                            onProgress = onMinimizeProgress, onMinimize = onMinimize
+                        ) else Modifier)
                         .pointerInput(player, onDoubleTapLike, isFullscreen) {
                             detectTapGestures(
                                 onTap = {
