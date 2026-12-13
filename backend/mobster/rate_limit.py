@@ -59,6 +59,8 @@ class DatabaseRateLimitMiddleware:
             if path.startswith("/live/control/"):
                 return ("native-live-ingest", 120, 60)
             return ("native-live-owner-control", 20, 60)
+        if path == "/search/history" and method in {"GET","POST"}:
+            return ("search-history", 30, 60)
         if path == "/search" and method == "GET":
             return ("search", 30, 60)
         if path == BATCH_PATH and method == "POST":
@@ -210,7 +212,7 @@ class DatabaseRateLimitMiddleware:
             key = self._bucket_key(scope, identity)
             try:
                 allowed, retry_after = self._consume(key, limit, window_seconds)
-                if allowed and path == "/search":
+                if allowed and path in {"/search","/search/history"}:
                     # Shared across processes; per-client addresses are not a
                     # sufficient protection against distributed traffic.
                     allowed, retry_after = self._consume(
@@ -252,7 +254,7 @@ class DatabaseRateLimitMiddleware:
                         "API rate limiting unavailable; apply migration 013 and verify database connectivity"
                     )
                     self._warned_unavailable = True
-                if path.startswith("/auth/") or path == "/search" or protected_music or live_feed or live_control or creator_storage or path in {"/feed/providers/peertube", BATCH_PATH}:
+                if path.startswith("/auth/") or path in {"/search","/search/history"} or protected_music or live_feed or live_control or creator_storage or path in {"/feed/providers/peertube", BATCH_PATH}:
                     body = (b'{"code":"search_unavailable","status":503}' if path == "/search"
                             else b'{"code":"provider_batch_unavailable","status":503}' if path == BATCH_PATH
                             else b'{"code":"video_provider_unavailable","status":503}' if path == "/feed/providers/peertube"

@@ -208,7 +208,11 @@ def load_search_profile(account_id):
         with db.cursor() as cur:
             cur.execute("SET TRANSACTION READ ONLY")
             cur.execute("SET LOCAL statement_timeout='1500ms'")
-        return PostgresFeedRepository(db,CURSOR_SECRET).provider_ranking_profile(account_id)
+        profile,catalogue=PostgresFeedRepository(db,CURSOR_SECRET).provider_ranking_profile(account_id)
+        from mobster.video_search_history import read_history
+        history=read_history(db,account_id)
+        profile["searched_queries"]=history["queries"]
+        return profile,catalogue
 
 
 search_api = SearchGateway(api, authenticate_bearer=authenticate_bearer,

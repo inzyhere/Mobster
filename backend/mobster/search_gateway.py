@@ -116,7 +116,46 @@ class SearchGateway:
             ("Content-Length",str(len(body))),*extra])
         return [body]
 
+    def _history(self, environ, start_response):
+        if not self.enabled or not self.index_connection_factory or not self.authenticate_bearer:
+            return self.reply(start_response,"503 Service Unavailable",{"code":"history_unavailable"})
+        method=environ.get("REQUEST_METHOD")
+        if method not in ("GET","POST"):
+            return self.reply(start_response,"405 Method Not Allowed",{"code":"method_not_allowed"},[("Allow","GET, POST")])
+        auth=environ.get("HTTP_AUTHORIZATION","")
+        match=re.fullmatch(r"Bearer\s+([^\s]+)",auth,flags=re.IGNORECASE) if len(auth)<=8192 else None
+        try:
+            if not match: raise ValueError()
+            owner=str(uuid.UUID(str(self.authenticate_bearer(match.group(1)))))
+        except Exception:
+            return self.reply(start_response,"401 Unauthorized",{"code":"invalid_authorization"})
+        from .video_search_history import MAX_BODY,parse_action,read_history,change_history
+        if environ.get("QUERY_STRING",""):
+            return self.reply(start_response,"400 Bad Request",{"code":"invalid_history_request"})
+        if method=="POST":
+            try:
+                if environ.get("CONTENT_TYPE","").split(";")[0].strip().lower()!="application/json":
+                    raise ValueError()
+                size=int(environ.get("CONTENT_LENGTH",""))
+                if not 1<=size<=MAX_BODY: raise ValueError()
+                raw=environ["wsgi.input"].read(size)
+                if len(raw)!=size: raise ValueError()
+                action,query=parse_action(raw)
+            except (ValueError,KeyError,TypeError,UnicodeError):
+                return self.reply(start_response,"400 Bad Request",{"code":"invalid_history_request"})
+        try:
+            with self.index_connection_factory() as db:
+                with db.cursor() as cur:
+                    if method=="GET": cur.execute("SET TRANSACTION READ ONLY")
+                    cur.execute("SET LOCAL statement_timeout='1500ms'")
+                result=read_history(db,owner) if method=="GET" else change_history(db,owner,action,query)
+            return self.reply(start_response,"200 OK",result)
+        except Exception:
+            return self.reply(start_response,"503 Service Unavailable",{"code":"history_unavailable"})
+
     def __call__(self, environ, start_response):
+        if environ.get("PATH_INFO")=="/search/history":
+            return self._history(environ,start_response)
         if environ.get("PATH_INFO") != "/search":
             return self.application(environ,start_response)
         if environ.get("REQUEST_METHOD") != "GET":
