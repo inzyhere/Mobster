@@ -65,3 +65,17 @@ session interests from timestamps; it is not a dedicated session sequence model.
 Existing ranking features remain active, so the entire engine is not governed
 solely by these half-lives. Initial coefficients are heuristic and need
 replay evaluation and real-device validation before release.
+
+## Controlled exploration
+
+The portable re-ranker penalizes recent title/topic redundancy over the last
+eight selected items. On generic Home, Shorts and Music, every fifth position
+is an opportunity to choose a fresh, less familiar candidate within two score
+units of the baseline choice, looking ahead at most 24 candidates. This is an
+opportunity, not a mandatory quota. Seen items, negative-interest terms and
+recently repeated creators/topics cannot win the exploration slot. Explicit
+queries and non-discovery surfaces do not use the new policy; disabling
+personalization disables exploration. The original eligibility and block checks
+remain in place. This is a deterministic diversity heuristic, not a learned
+bandit, and applies per ranking batch rather than across an entire session.
+Initial coefficients require offline evaluation and device validation.
