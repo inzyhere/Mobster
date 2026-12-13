@@ -494,8 +494,7 @@ fun VideoDiscoverySection(
                             .put("width", item.width).put("height", item.height))
                     }
                 }
-                mobsterAccountPreferences(context, "mobster_discovery",
-                    MobsterSession.accountId.value?.let { "native_$it" } ?: FirebaseAuth.getInstance().currentUser?.uid).edit()
+                MobsterFeedOwner.capture().preferences(context, "mobster_discovery").edit()
                     .putString("last_query", feedQuery).putInt("last_page", 0)
                     .putString("feed_items", saved.toString()).apply()
                 scope.launch { listState.scrollToItem(0) }
@@ -514,10 +513,8 @@ fun VideoDiscoverySection(
         // cannot start duplicate requests for the same page.
         loading = true
         val requestId = if (append) requestGeneration else ++requestGeneration
-        val requestNativeOwner = MobsterSession.accountId.value
-        val requestLegacyOwner = FirebaseAuth.getInstance().currentUser?.uid
-        fun ownerMatches(): Boolean = requestNativeOwner == MobsterSession.accountId.value &&
-            requestLegacyOwner == FirebaseAuth.getInstance().currentUser?.uid
+        val requestOwner = MobsterFeedOwner.capture()
+        fun ownerMatches(): Boolean = requestOwner.matchesCurrent()
         fun currentRequest(): Boolean = requestId == requestGeneration && ownerMatches()
         if (!append) {
             providerContinuation = "{}"
@@ -534,8 +531,7 @@ fun VideoDiscoverySection(
             if (!refreshMode) playlists = emptyList()
         }
         var retryPage: Int? = null
-        val prefs = mobsterAccountPreferences(context, if (navigationKey == "live") "mobster_live_discovery" else "mobster_discovery",
-            requestNativeOwner?.let { "native_$it" } ?: requestLegacyOwner)
+        val prefs = requestOwner.preferences(context, if (navigationKey == "live") "mobster_live_discovery" else "mobster_discovery")
         val cacheKey = "feed_cache_" + (search.trim().lowercase() + ":" + requestedPage).hashCode()
         // Render the last successful page immediately, then revalidate it from the network.
         // A short TTL avoids treating cached discovery results as permanently fresh.
@@ -929,8 +925,7 @@ fun VideoDiscoverySection(
             load(initialFeedQuery, 0, append = false, force = true)
             return@LaunchedEffect
         }
-        val prefs = mobsterAccountPreferences(context, "mobster_discovery",
-                    MobsterSession.accountId.value?.let { "native_$it" } ?: FirebaseAuth.getInstance().currentUser?.uid)
+        val prefs = MobsterFeedOwner.capture().preferences(context, "mobster_discovery")
         val restored = withContext(Dispatchers.IO) {
             runCatching {
                 val array = org.json.JSONArray(prefs.getString("feed_items", "[]"))
@@ -2202,8 +2197,7 @@ private fun homeFeedCategories(): List<String> = listOf(
 )
 
 private fun rememberWatched(context: Context, title: String) {
-    val prefs = mobsterAccountPreferences(context, "mobster_discovery",
-                    MobsterSession.accountId.value?.let { "native_$it" } ?: FirebaseAuth.getInstance().currentUser?.uid)
+    val prefs = MobsterFeedOwner.capture().preferences(context, "mobster_discovery")
     val history = prefs.getString("watched_titles", "").orEmpty().split("\n")
         .filter { it.isNotBlank() }.toMutableList()
     history.remove(title)
