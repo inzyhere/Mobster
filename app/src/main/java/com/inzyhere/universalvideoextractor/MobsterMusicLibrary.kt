@@ -338,7 +338,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
             } }, confirmButton = { TextButton(enabled = !playlistBusy, onClick = { addTrack = null }) { Text("Close") } })
     }
     val musicAnchorIndex = navigationSnapshot?.let {
-        MobsterFeedRestore.index(it.rows, it.anchor) { row -> row.url } + if (it.anchor == null) 0 else 3
+        MobsterFeedRestore.index(it.rows, it.anchor) { row -> row.url } + if (it.anchor == null) 0 else 4
     } ?: 0
     val feedListState = key(owner, collection) {
         rememberLazyListState(musicAnchorIndex, navigationSnapshot?.offset ?: 0)

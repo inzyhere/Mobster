@@ -49,7 +49,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.Switch
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
@@ -425,7 +428,7 @@ private fun PlayerScreen(
     )
     var officialPosition by remember(url) { mutableLongStateOf(startPositionMs) }
     var officialPlaying by remember(url) { mutableStateOf(initiallyPlaying) }
-    val recommendationScrollState = rememberScrollState()
+    val recommendationScrollState = androidx.compose.runtime.key(url) { rememberLazyListState() }
     var description by remember(url) { mutableStateOf("") }
     var descriptionExpanded by remember(url) { mutableStateOf(false) }
     val nativeLibraryOwner by MobsterSession.accountId.collectAsState()
@@ -692,11 +695,12 @@ private fun PlayerScreen(
     // Keep one in-flight request. A completed empty page can advance the lane
     // even when the list size and scroll extent have not changed.
     LaunchedEffect(url, title, fullscreen) {
-        if (fullscreen) return@LaunchedEffect
+        if (fullscreen || !liveStreamId.isNullOrBlank()) return@LaunchedEffect
         while (true) {
-            val extent = recommendationScrollState.maxValue
-            val nearEnd = extent != Int.MAX_VALUE &&
-                (extent == 0 || recommendationScrollState.value >= extent - 1000)
+            val layout = recommendationScrollState.layoutInfo
+            val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+            val nearEnd = layout.totalItemsCount > 0 &&
+                lastVisible >= (layout.totalItemsCount - 7).coerceAtLeast(0)
             if (!recommendationsExhausted && !recommendationsLoading &&
                 (recommendationItems.isEmpty() || nearEnd)) {
                 loadMoreRecommendations()
@@ -930,12 +934,15 @@ private fun PlayerScreen(
             }
 
             if (!fullscreen) {
-                Column(
-                    Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()
-                        .mobsterAmbientThumbnail(thumbnail)
-                        .verticalScroll(recommendationScrollState).padding(MobsterSpacing.md),
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()
+                        .mobsterAmbientThumbnail(thumbnail),
+                    state = recommendationScrollState,
+                    contentPadding = PaddingValues(MobsterSpacing.md),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    item(key = "video-details") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         title,
                         modifier = Modifier.fillMaxWidth().padding(top = MobsterSpacing.xs),
@@ -1105,7 +1112,12 @@ private fun PlayerScreen(
                                     }
                                 )
                             }
-                            recommendationItems.forEachIndexed { index, item ->
+                        }
+                    }
+                    }
+                    }
+                    if (liveStreamId.isNullOrBlank()) {
+                        itemsIndexed(recommendationItems, key = { _, item -> MobsterFeedIdentity.key(item.url) }) { index, item ->
                                 Surface(
                                     onClick = { launchQueuedVideo(item, recommendationItems.drop(index + 1)) },
                                     modifier = Modifier.fillMaxWidth(),
@@ -1145,18 +1157,21 @@ private fun PlayerScreen(
                                         }
                                     }
                                 }
-                            }
                         }
                     }
                     if (recommendationsLoading) {
+                        item(key = "recommendations-loading") {
                         Box(Modifier.fillMaxWidth().padding(vertical = 18.dp), contentAlignment = Alignment.Center) {
                             androidx.compose.material3.CircularProgressIndicator(
                                 modifier = Modifier.size(22.dp),
                                 strokeWidth = 2.dp
                             )
                         }
+                        }
                     }
-                    if (!fullscreen && recommendationsExhausted && !recommendationsLoading) {
+                    if (recommendationsExhausted && !recommendationsLoading) {
+                        item(key = "recommendations-retry") {
+                        Column {
                         Text(if (recommendationFailure) "Sources temporarily unavailable" else "Finding more videos is taking longer",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         TextButton(onClick = {
@@ -1166,8 +1181,10 @@ private fun PlayerScreen(
                             recommendationContinuation = "{}"
                             localRecommendationPage++
                         }) { Text("Retry") }
+                        }
+                        }
                     }
-                    Spacer(Modifier.height(MobsterSpacing.sm))
+                    item(key = "recommendations-bottom") { Spacer(Modifier.height(MobsterSpacing.sm)) }
                 }
             }
         }
