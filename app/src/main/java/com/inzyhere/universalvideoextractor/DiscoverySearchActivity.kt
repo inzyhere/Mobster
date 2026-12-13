@@ -382,9 +382,6 @@ class DiscoverySearchActivity : ComponentActivity() {
         val initialTab = intent.getStringExtra(EXTRA_INITIAL_TAB).orEmpty()
         setContent {
             MobsterAppTheme {
-                val musicActive by MobsterPlaybackService.musicSessionActive.collectAsState()
-                Box(Modifier.fillMaxSize()) {
-                Box(Modifier.fillMaxSize().padding(bottom = if (musicActive) 64.dp else 0.dp)) {
                 DiscoverySearchScreen(
                     initialQuery = initialQuery,
                     initialTab = initialTab,
@@ -404,11 +401,6 @@ class DiscoverySearchActivity : ComponentActivity() {
                         finish()
                     }
                 )
-                }
-                MobsterPlaybackMiniPlayer(onOpen = { _, _, _, _ -> },
-                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding(),
-                    audioOnlySurface = true)
-                }
             }
         }
     }
@@ -573,7 +565,7 @@ private fun DiscoverySearchScreen(
             })
             return
         }
-        context.startActivity(Intent(context, if (selectedTab == "Music") MobsterAudioPlayerActivity::class.java else VideoPlayerActivity::class.java).apply {
+        launchMobsterAudioOrActivity(context, Intent(context, if (selectedTab == "Music") MobsterAudioPlayerActivity::class.java else VideoPlayerActivity::class.java).apply {
             putExtra(VideoPlayerActivity.EXTRA_PLAYER_SURFACE, surfaceFor(selectedTab))
             if (selectedTab == "Music") {
                 putExtra(MobsterAudioPlayerActivity.EXTRA_ARTIST, item.artist)
@@ -1424,7 +1416,7 @@ private fun DiscoverySearchScreen(
                             MusicSearchTrackRow(item, onPlay = {
                                 if (MobsterSession.accountId.value == nativeMusicOwner) {
                                     val index = nativeMusicTracks.indexOfFirst { it.url == track.url }
-                                    if (index >= 0) context.startActivity(
+                                    if (index >= 0) launchMobsterAudioOrActivity(context,
                                         Intent(context, MobsterAudioPlayerActivity::class.java)
                                             .putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, track.url)
                                             .putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, track.title)

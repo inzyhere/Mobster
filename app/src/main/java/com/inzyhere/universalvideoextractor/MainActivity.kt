@@ -754,9 +754,10 @@ private fun ExtractorScreen(
                         onClose = { officialVideo = null; officialResume = null })
                 }
             }
-        } else {
+        }
+        run {
             MobsterPlaybackMiniPlayer(
-                audioOnlySurface = activeTab == 2,
+                audioOnlySurface = activeTab == 2 || officialVideo != null,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(padding),
                 onOpen = { mediaUrl, title, artwork, _ ->
                     context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {

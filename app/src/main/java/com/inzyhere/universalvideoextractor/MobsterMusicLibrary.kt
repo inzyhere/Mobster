@@ -262,7 +262,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
     }
     fun playExternal(index: Int) {
         val track = externalTracks.getOrNull(index) ?: return
-        context.startActivity(Intent(context, MobsterAudioPlayerActivity::class.java)
+        launchMobsterAudioOrActivity(context, Intent(context, MobsterAudioPlayerActivity::class.java)
             .putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, track.url)
             .putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, track.title)
             .putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, track.thumbnail)
@@ -275,7 +275,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
     fun playRecommended(index: Int) {
         if (cachedPreview) return
         val track = recommendations.getOrNull(index) ?: return
-        context.startActivity(Intent(context, MobsterAudioPlayerActivity::class.java)
+        launchMobsterAudioOrActivity(context, Intent(context, MobsterAudioPlayerActivity::class.java)
             .putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, track.url)
             .putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, track.title)
             .putExtra(MobsterAudioPlayerActivity.EXTRA_ARTIST, track.artist)
@@ -297,7 +297,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
     }
     fun play(index: Int, list: List<SavedMediaItem> = tracks) {
         val track = list.getOrNull(index) ?: return
-        context.startActivity(mobsterLocalAudioIntent(context, track, list.drop(index + 1)))
+        launchMobsterAudioOrActivity(context, mobsterLocalAudioIntent(context, track, list.drop(index + 1)))
     }
     fun mutatePlaylist(action: String, id: String, name: String? = null, track: String? = null) {
         val account = owner ?: return

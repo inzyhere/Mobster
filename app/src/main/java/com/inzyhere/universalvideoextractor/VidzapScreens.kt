@@ -439,7 +439,7 @@ fun DownloadsScreen() {
                                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                             }
                                         }
-                                        runCatching { context.startActivity(intent) }
+                                        runCatching { launchMobsterAudioOrActivity(context, intent) }
                                             .onFailure { Toast.makeText(context, "Can't open this downloaded file.", Toast.LENGTH_SHORT).show() }
                                     },
                                     modifier = Modifier.fillMaxWidth(),
@@ -490,7 +490,7 @@ fun DownloadsScreen() {
                                                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                                     }
                                                 }
-                                                runCatching { context.startActivity(intent) }
+                                                runCatching { launchMobsterAudioOrActivity(context, intent) }
                                                     .onFailure { Toast.makeText(context, "Can't open this downloaded file.", Toast.LENGTH_SHORT).show() }
                                             }
                                         )

@@ -1474,7 +1474,7 @@ fun VideoDiscoverySection(
                                 .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
                             activePlayer = null
                         }
-                        context.startActivity(Intent(context, MobsterAudioPlayerActivity::class.java).apply {
+                        launchMobsterAudioOrActivity(context, Intent(context, MobsterAudioPlayerActivity::class.java).apply {
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, video.url)
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, video.title)
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, video.thumbnail)

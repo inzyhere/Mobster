@@ -1,9 +1,7 @@
 package com.inzyhere.universalvideoextractor
 
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -14,7 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -29,10 +27,9 @@ internal fun MobsterOfficialVideoHost(item: PlayerQueueItem, modifier: Modifier,
                                       initiallyExpanded: Boolean = false, onClose: () -> Unit) {
     val id = youtubeVideoId(item.url) ?: return
     val context = LocalContext.current
-    var expanded by remember(id) { mutableStateOf(initiallyExpanded) }
-    var dragY by remember(id) { mutableFloatStateOf(0f) }
+    val motion = rememberMobsterPlayerMotion(id, initiallyExpanded)
     val density = androidx.compose.ui.platform.LocalDensity.current
-    androidx.activity.compose.BackHandler(enabled = expanded) { expanded = false }
+    androidx.activity.compose.BackHandler(enabled = motion.progress > .05f) { motion.settle(false) }
     BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
         if (maxWidth < 200.dp || maxHeight < 256.dp) {
             // Never render an undersized iframe in split screen or short windows.
@@ -49,40 +46,26 @@ internal fun MobsterOfficialVideoHost(item: PlayerQueueItem, modifier: Modifier,
         } else {
             val compactWidth = minOf(320.dp, maxWidth)
             val maximumHeight = maxHeight - 56.dp
-            val drag = with(density) { dragY.toDp() }
-            val targetWidth = ((if (expanded) maxWidth else compactWidth) - drag)
-                .coerceIn(compactWidth, maxWidth)
-            val animatedWidth by animateDpAsState(targetWidth,
-                spring(dampingRatio = 0.85f), label = "Official player width")
-            val expandedHeight = (maxWidth * (9f / 16f)).coerceIn(200.dp, maximumHeight)
-            val compactHeight = (compactWidth * (9f / 16f)).coerceIn(200.dp, maximumHeight)
-            val targetHeight = ((if (expanded) expandedHeight else compactHeight) - drag)
-                .coerceIn(200.dp, expandedHeight)
-            val animatedHeight by animateDpAsState(targetHeight,
-                spring(dampingRatio = 0.85f), label = "Official player height")
-            val width = if (dragY != 0f) targetWidth else animatedWidth
-            val height = if (dragY != 0f) targetHeight else animatedHeight
-            Surface(Modifier.align(Alignment.CenterEnd).width(width.coerceIn(200.dp, maxWidth)),
-                shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 4.dp) {
+            val compactVideoHeight = (compactWidth * (9f / 16f)).coerceIn(200.dp, maximumHeight)
+            val expandedVideoHeight = (maxWidth * (9f / 16f)).coerceIn(200.dp, maximumHeight)
+            val p = motion.progress
+            val travel = with(density) { (maxHeight - compactVideoHeight - 48.dp).toPx() }.coerceAtLeast(1f)
+            val width = compactWidth + (maxWidth - compactWidth) * p
+            val height = compactVideoHeight + (expandedVideoHeight - compactVideoHeight) * p
+            val panelHeight = (compactVideoHeight + 48.dp) + (maxHeight - compactVideoHeight - 48.dp) * p
+            Surface(Modifier.align(Alignment.BottomEnd).width(width.coerceIn(200.dp, maxWidth))
+                .height(panelHeight).graphicsLayer { translationY = motion.downwardOverdrag }, shape = RoundedCornerShape(12.dp * (1f - p)),
+                color = MaterialTheme.colorScheme.background) {
                 Column {
-                    Row(Modifier.fillMaxWidth().height(48.dp).pointerInput(id) {
-                        detectVerticalDragGestures(
-                            onDragStart = { dragY = 0f },
-                            onVerticalDrag = { change, amount -> change.consume(); dragY += amount },
-                            onDragEnd = {
-                                if (dragY < -36.dp.toPx()) expanded = true
-                                else if (dragY > 36.dp.toPx()) expanded = false
-                                dragY = 0f
-                            },
-                            onDragCancel = { dragY = 0f }
-                        )
-                    }, verticalAlignment = Alignment.CenterVertically) {
-                        Text(item.title, Modifier.weight(1f).padding(start = 12.dp),
+                    Row(Modifier.fillMaxWidth().height(48.dp).mobsterPlayerDrag(motion, travel, onDismiss = onClose),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(item.title, Modifier.weight(1f).padding(start = 12.dp)
+                            .clickable { motion.settle(p < .5f) },
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.titleSmall)
-                        IconButton(onClick = { expanded = !expanded }) {
-                            Icon(if (expanded) Icons.Outlined.KeyboardArrowDown else Icons.Outlined.KeyboardArrowUp,
-                                if (expanded) "Minimize" else "Expand")
+                        IconButton(onClick = { motion.settle(p < .5f) }) {
+                            Icon(if (p >= .5f) Icons.Outlined.KeyboardArrowDown else Icons.Outlined.KeyboardArrowUp,
+                                if (p >= .5f) "Minimize" else "Expand")
                         }
                         IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, "Close player") }
                     }
@@ -94,6 +77,9 @@ internal fun MobsterOfficialVideoHost(item: PlayerQueueItem, modifier: Modifier,
                         shouldPlay = initialPlaying, initialPositionMs = initialPositionMs,
                         resumeProgress = true, providerControls = true
                     )
+                    if (p > .70f) Box(Modifier.fillMaxWidth().weight(1f)) {
+                        MobsterHostedVideoDetails(item)
+                    }
                 }
             }
         }
