@@ -1493,6 +1493,11 @@ private fun DiscoverySearchScreen(
                                     Text(track.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                         style = MaterialTheme.typography.bodySmall)
+                                    TextButton(onClick = {
+                                        MobsterInnerTubeSeeds.add(context, nativeMusicOwner, track.url)
+                                        android.widget.Toast.makeText(context, "Added to your music picks",
+                                            android.widget.Toast.LENGTH_SHORT).show()
+                                    }) { Text("More like this") }
                                 }
                                 TextButton(onClick = {
                                     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(track.url))) }
