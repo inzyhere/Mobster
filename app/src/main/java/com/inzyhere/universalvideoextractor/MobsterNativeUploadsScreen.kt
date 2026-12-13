@@ -38,6 +38,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
     var creatorChoices by remember(owner) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var platformLimit by remember(owner) { mutableLongStateOf(0L) }
     var selectedConnection by remember(owner) { mutableStateOf<String?>(null) }
+    var storageChosen by remember(owner) { mutableStateOf(false) }
     var recoveryEntries by remember(owner) { mutableStateOf<List<MobsterCreatorUploadRecovery.Entry>>(emptyList()) }
     var activeRecovery by remember(owner) { mutableStateOf<String?>(null) }
     var recoveryAttempted by remember(owner) { mutableStateOf(false) }
@@ -84,11 +85,14 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
                 val choices = policy.optJSONArray("creatorConnections")
                 creatorChoices = if (choices == null) emptyList() else
                     (0 until choices.length()).map { choices.getJSONObject(it) }
-                val previous = selectedConnection
-                val choice = creatorChoices.firstOrNull { it.optString("connectionId") == previous }
-                    ?: creatorChoices.firstOrNull { it.optLong("maxUploadBytes") > 0L }
-                selectedConnection = choice?.optString("connectionId")
-                maxUploadBytes = choice?.optLong("maxUploadBytes")?.coerceAtLeast(0L) ?: platformLimit
+                if (!storageChosen && selectedConnection == null && selected == null) {
+                    selectedConnection = creatorChoices.firstOrNull { it.optLong("maxUploadBytes") > 0L }
+                        ?.optString("connectionId")
+                }
+                val destination = selectedConnection
+                maxUploadBytes = if (destination == null) platformLimit else
+                    creatorChoices.firstOrNull { it.optString("connectionId") == destination }
+                        ?.optLong("maxUploadBytes")?.coerceAtLeast(0L) ?: 0L
             }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { /* Keep upload disabled if the server policy is unavailable. */ }
@@ -201,7 +205,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
         }
         Text("My uploads", style = MaterialTheme.typography.headlineSmall)
         TextButton(enabled = !busy, onClick = { showCreatorStorage = true }) { Text("Connect storage") }
-        if (creatorChoices.isNotEmpty()) {
+        if (creatorChoices.isNotEmpty() || selectedConnection != null) {
             var storageMenu by remember { mutableStateOf(false) }
             Box {
                 TextButton(enabled = !busy, onClick = { storageMenu = true }) {
@@ -211,6 +215,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
                     creatorChoices.forEachIndexed { index, choice ->
                         DropdownMenuItem(text = { Text("Backblaze B2 " + (index + 1)) },
                             onClick = {
+                                storageChosen = true
                                 selectedConnection = choice.getString("connectionId")
                                 maxUploadBytes = choice.optLong("maxUploadBytes").coerceAtLeast(0L)
                                 selected = null
@@ -219,6 +224,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
                     }
                     if (platformLimit > 0L) DropdownMenuItem(text = { Text("Mobster storage") },
                         onClick = {
+                            storageChosen = true
                             selectedConnection = null; maxUploadBytes = platformLimit
                             selected = null; storageMenu = false
                         })
@@ -250,6 +256,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
                 runOperation {
                     uploading = true
                     progress = 0f
+                    storageChosen = true
                     val connection = selectedConnection
                     if (connection != null) {
                         val entry = MobsterCreatorUploadRecovery.prepare(context, owner, connection,
