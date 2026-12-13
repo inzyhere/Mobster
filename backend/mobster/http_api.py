@@ -1334,11 +1334,12 @@ class FeedHttpApi:
                     if "publishImmediately" in payload:
                         if payload["publishImmediately"] is not True:
                             raise ValueError("publishImmediately must be true")
-                        from .immediate_publication import MEDIA, LIMIT, immediate_tools
+                        from .immediate_publication import MEDIA, immediate_tools
+                        from .upload_policy import processing_limit
                         if (payload.get("visibility") != "public" or
                             payload.get("declaredMimeType") not in MEDIA or
                             type(payload.get("sizeBytes")) is not int or
-                            not 1 <= payload["sizeBytes"] <= LIMIT):
+                            not 1 <= payload["sizeBytes"] <= processing_limit()):
                             raise ValueError("unsupported public media")
                         immediate_tools(self.upload_storage)
                     result = upload_coordinator.create_session(
