@@ -38,6 +38,13 @@ Sources:
 - Provider source: https://developers.cloudflare.com/fundamentals/oauth/create-an-oauth-client/ and https://developers.cloudflare.com/fundamentals/oauth/integrate-with-cloudflare/.
 - Regression tests added; execution and Android compilation remain pending.
 
+## Persistence checkpoint
+- Migration 042 adds separate creator cloud connections and one-use authorization attempts. It is not applied to any database yet.
+- `creator_cloud_store.py` encrypts credentials and PKCE verifiers using AES-256-GCM with account/provider/record-bound associated data. Configure a dedicated 32-byte URL-safe base64 `MOBSTER_CREATOR_CLOUD_KEY` in the backend secret store, never in source or Android. Key rotation and recovery must be established before production activation.
+- State is hashed, expires in ten minutes, and is deleted atomically before code exchange. Only one current attempt per creator/provider. The database methods use dedicated psycopg connections and committed operations.
+- Authorized is not storage-ready. Listing returns no credentials; local disconnect erases stored ciphertext but provider-side revocation and in-flight callback cancellation still require integration. Do not expose disconnect or callback routes until those lifecycle checks are implemented.
+- Six additional unit tests added. SQL/concurrency integration tests, test execution and migration rehearsal remain pending. No billing or deployment changes.
+
 ## Acceptance gates
 - Account isolation, OAuth state replay, credential leakage, provider capability, unknown quotas, reservation concurrency, expiry/retry, revocation and byte mutation regression tests.
 - Real free-account onboarding, upload >100 MiB within verified limits, interrupted/resumed upload, range playback, safe rejection, deletion, and Home indexing on an eligible public provider.
