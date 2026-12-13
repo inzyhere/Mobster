@@ -20,12 +20,15 @@ import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.OpenInFull
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -204,19 +207,37 @@ internal fun MobsterPlaybackMiniPlayer(
     if (!visible || !resumed || (audioOnlySurface && !audioOnly) || (!audioOnly && inlineOwner == mediaUrl)) return
 
     if (audioOnly) {
-        Surface(modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
-            .pointerInput(mediaUrl) {
-                var total = 0f
-                detectVerticalDragGestures(onDragStart = { total = 0f },
-                    onVerticalDrag = { change, amount -> change.consume(); total += amount },
-                    onDragEnd = {
-                        if (total >= 32.dp.toPx()) close()
-                        else if (total <= -32.dp.toPx()) open()
-                    })
-            },
-            shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+        val local = binder ?: return
+        val session = local.audioState.value ?: return
+        val motion = rememberMobsterPlayerMotion("audio:" + mediaUrl)
+        androidx.activity.compose.BackHandler(enabled = motion.progress > .05f) { motion.settle(false) }
+        BoxWithConstraints(modifier.fillMaxWidth()) {
+            val compactHeight = minOf(64.dp, maxHeight)
+            val fullHeight = maxHeight
+            val travel = with(density) { (fullHeight - compactHeight).toPx() }.coerceAtLeast(1f)
+            val p = motion.progress
+            val height = compactHeight + (fullHeight - compactHeight) * p
+            Surface(Modifier.fillMaxWidth().padding(horizontal = 8.dp * (1f - p))
+                .height(height).clipToBounds(),
+                shape = RoundedCornerShape(12.dp * (1f - p)),
+                color = MaterialTheme.colorScheme.background,
+                border = androidx.compose.foundation.BorderStroke(1.dp,
+                    MaterialTheme.colorScheme.outline.copy(alpha = .2f * (1f - p)))) {
+                Box(Modifier.fillMaxSize().clipToBounds()) {
+                    if (p > .01f) {
+                        Box(Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                            .wrapContentHeight(Alignment.Top, unbounded = true).height(fullHeight)
+                            .graphicsLayer { alpha = ((p - .12f) / .50f).coerceIn(0f, 1f) }) {
+                            MobsterAudioContent(local, session.track, local = session.localUri, startSession = false,
+                                onMinimize = { motion.settle(false) },
+                                headerDrag = Modifier.mobsterPlayerDrag(motion, travel))
+                        }
+                    }
+                    if (p < .99f) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .graphicsLayer { alpha = (1f - p / .52f).coerceIn(0f, 1f) }
+                        .mobsterPlayerDrag(motion, travel, onDismiss = { close() })) {
             Column {
-                Row(Modifier.fillMaxWidth().clickable { open() }.padding(horizontal = 8.dp),
+                Row(Modifier.fillMaxWidth().clickable { motion.settle(true) }.padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
                         if (artwork.isNotBlank()) AsyncImage(artwork, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -238,30 +259,29 @@ internal fun MobsterPlaybackMiniPlayer(
                 }
                 LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(2.dp))
             }
+
+                    }
+                }
+            }
         }
         return
     }
 
+    val motion = rememberMobsterPlayerMotion("video:" + mediaUrl)
+    androidx.activity.compose.BackHandler(enabled = motion.progress > .05f) { motion.settle(false) }
     BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
         val compactWidth = minOf(if (aspect < 1f) 138.dp else 210.dp, maxWidth)
-        val expandedWidth = minOf(maxWidth, if (aspect < 1f) 230.dp else maxWidth)
-        val dragDistance = with(density) { dragY.toDp() }
-        val targetWidth = if (dragging) {
-            (if (expanded) expandedWidth - dragDistance else compactWidth - dragDistance)
-                .coerceIn(compactWidth, expandedWidth)
-        } else if (expanded) expandedWidth else compactWidth
-        val animatedWidth by animateDpAsState(
-            targetValue = targetWidth, animationSpec = spring(dampingRatio = 0.85f), label = "mini player width"
-        )
-        val width = if (dragging) targetWidth else animatedWidth
-        val offsetX by animateDpAsState(
-            targetValue = if (dragging && !expanded) with(density) { dragX.toDp() }.coerceIn((-90).dp, 90.dp) else 0.dp,
-            animationSpec = spring(dampingRatio = 0.85f), label = "mini player horizontal offset"
-        )
-        Surface(Modifier.align(Alignment.CenterEnd).offset(x = offsetX).width(width),
-            shape = RoundedCornerShape(12.dp), color = Color.Black, shadowElevation = 4.dp) {
-            Column {
-                Box(Modifier.fillMaxWidth().aspectRatio(aspect)) {
+        val compactHeight = minOf(compactWidth / aspect, maxHeight)
+        val expandedVideoHeight = minOf(maxWidth / aspect, maxHeight * .65f)
+        val travel = with(density) { (maxHeight - compactHeight).toPx() }.coerceAtLeast(1f)
+        val p = motion.progress
+        val width = compactWidth + (maxWidth - compactWidth) * p
+        val height = compactHeight + (maxHeight - compactHeight) * p
+        val videoHeight = compactHeight + (expandedVideoHeight - compactHeight) * p
+        Surface(Modifier.align(Alignment.BottomEnd).width(width).height(height),
+            shape = RoundedCornerShape(12.dp * (1f - p)), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxWidth().height(videoHeight).background(Color.Black)) {
                     AndroidView(
                         modifier = Modifier.fillMaxSize(),
                         factory = { ctx -> PlayerView(ctx).apply {
@@ -274,46 +294,31 @@ internal fun MobsterPlaybackMiniPlayer(
                         update = { view -> view.player = binder?.player },
                         onRelease = { view -> view.player = null }
                     )
-                    Box(Modifier.matchParentSize().clickable { open() }
-                        .pointerInput(mediaUrl) {
-                            detectDragGestures(
-                                onDragStart = { dragX = 0f; dragY = 0f; dragging = true },
-                                onDrag = { change, amount ->
-                                    change.consume()
-                                    dragX += amount.x
-                                    dragY += amount.y
-                                },
-                                onDragCancel = { dragging = false; dragX = 0f; dragY = 0f },
-                                onDragEnd = {
-                                    if (!expanded && kotlin.math.abs(dragX) > kotlin.math.abs(dragY) &&
-                                        kotlin.math.abs(dragX) >= 72.dp.toPx()) {
-                                        close()
-                                    } else if (kotlin.math.abs(dragY) >= kotlin.math.abs(dragX)) {
-                                        if (dragY < -64.dp.toPx()) {
-                                            open()
-                                        } else if (dragY < -24.dp.toPx()) expanded = true
-                                        else if (dragY > 24.dp.toPx()) expanded = false
-                                    }
-                                    dragging = false
-                                    dragX = 0f
-                                    dragY = 0f
-                                }
-                            )
-                        })
-                    Row(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.30f)),
+                    Box(Modifier.matchParentSize()
+                        .clickable { motion.settle(p < .5f) }
+                        .mobsterPlayerDrag(motion, travel, onDismiss = { close() }))
+                    Row(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = .25f)),
                         horizontalArrangement = Arrangement.SpaceBetween) {
                         IconButton(onClick = { toggle() }) {
-                            Icon(if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, if (isPlaying) "Pause" else "Play", tint = Color.White)
+                            Icon(if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                                if (isPlaying) "Pause" else "Play", tint = Color.White)
                         }
                         Row {
-                            IconButton(onClick = { open() }) { Icon(Icons.Outlined.OpenInFull, "Open full player", tint = Color.White) }
+                            IconButton(onClick = { motion.settle(p < .5f) }) {
+                                Icon(if (p < .5f) Icons.Outlined.OpenInFull else Icons.Outlined.KeyboardArrowDown,
+                                    if (p < .5f) "Expand player" else "Minimize", tint = Color.White)
+                            }
                             IconButton(onClick = { close() }) { Icon(Icons.Outlined.Close, "Close player", tint = Color.White) }
                         }
                     }
                 }
                 LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(2.dp))
-                if (expanded) Text(title.ifBlank { "Now playing" }, Modifier.padding(10.dp), color = Color.White,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (p > .15f) Column(Modifier.fillMaxWidth().padding(16.dp)
+                    .graphicsLayer { alpha = ((p - .15f) / .45f).coerceIn(0f, 1f) }) {
+                    Text(title.ifBlank { "Now playing" }, style = MaterialTheme.typography.titleLarge,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    TextButton(onClick = { open() }) { Text("Video details & recommendations") }
+                }
             }
         }
     }

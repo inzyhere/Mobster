@@ -66,9 +66,12 @@ internal fun MusicNowPlayingScreen(
     saved: Boolean = false,
     onLike: (() -> Unit)? = null,
     onDislike: (() -> Unit)? = null,
-    onSave: (() -> Unit)? = null
+    onSave: (() -> Unit)? = null,
+    onMinimize: (() -> Unit)? = null,
+    headerDrag: Modifier? = null
 ) {
     val activity = LocalContext.current as? Activity
+    val minimize = onMinimize ?: { activity?.finish(); Unit }
     val colors = MaterialTheme.colorScheme
     val foreground = colors.onBackground
     val secondary = colors.onSurfaceVariant
@@ -96,13 +99,13 @@ internal fun MusicNowPlayingScreen(
         val artworkSize = minOf(maxWidth - 48.dp, maxHeight * .46f, 420.dp).coerceAtLeast(100.dp)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.fillMaxWidth().height(48.dp).pointerInput(activity) {
+            Box(Modifier.fillMaxWidth().height(48.dp).then(headerDrag ?: Modifier.pointerInput(activity) {
                 var total = 0f
                 detectVerticalDragGestures(onDragStart = { total = 0f },
                     onVerticalDrag = { change, amount -> change.consume(); total += amount },
-                    onDragEnd = { if (total > 48.dp.toPx()) activity?.finish() })
-            }) {
-                IconButton(onClick = { activity?.finish() }, modifier = Modifier.align(Alignment.CenterStart)) {
+                    onDragEnd = { if (total > 48.dp.toPx()) minimize() })
+            })) {
+                IconButton(onClick = minimize, modifier = Modifier.align(Alignment.CenterStart)) {
                     Icon(Icons.Outlined.KeyboardArrowDown, "Minimize music player", Modifier.size(30.dp), tint = foreground)
                 }
                 Box(Modifier.align(Alignment.Center).size(36.dp, 5.dp)
@@ -150,7 +153,8 @@ internal fun MusicNowPlayingScreen(
                             if (latestReady) latestVolumeChange?.invoke((latestVolume - .1f).coerceAtLeast(0f)); latestReady
                         })
                 }, shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant, shadowElevation = 8.dp) {
+                color = MaterialTheme.colorScheme.background,
+                border = androidx.compose.foundation.BorderStroke(1.dp, colors.outline.copy(alpha = .24f))) {
                 if (localArtwork != null) AsyncImage(localArtwork, "Artwork for $title",
                     Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 else if (artworkUrl.isNotBlank()) AsyncImage(artworkUrl, "Artwork for $title",
@@ -164,7 +168,7 @@ internal fun MusicNowPlayingScreen(
                 Column(Modifier.weight(1f)) {
                     Text(title.ifBlank { "Unknown track" }, color = foreground,
                         style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
-                        maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (artist.isNotBlank()) Text(artist, color = secondary,
                         style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }

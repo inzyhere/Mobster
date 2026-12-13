@@ -469,9 +469,7 @@ private fun PlayerScreen(
     var recommendationEmptyPages by remember(url) { mutableIntStateOf(0) }
     var recommendationFailure by remember(url) { mutableStateOf(false) }
     var minimizeDrag by remember(url) { mutableFloatStateOf(0f) }
-    val minimizeProgress by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = minimizeDrag, label = "Video minimization"
-    )
+    val minimizeProgress = minimizeDrag
     var officialPosition by remember(url) { mutableLongStateOf(startPositionMs) }
     var officialPlaying by remember(url) { mutableStateOf(initiallyPlaying) }
     val recommendationScrollState = androidx.compose.runtime.key(url) { rememberLazyListState() }
@@ -881,11 +879,13 @@ private fun PlayerScreen(
     }
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).graphicsLayer {
+            translationY = size.height * .62f * minimizeProgress
+        }) {
             if (!fullscreen) {
                 Row(
                     Modifier.fillMaxWidth().statusBarsPadding().mobsterMinimizeDrag(
-                        onProgress = { if (youtubeId == null) minimizeDrag = it },
+                        onProgress = { minimizeDrag = it },
                         onMinimize = { minimizeVideo() }
                     )
                         .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
@@ -905,11 +905,8 @@ private fun PlayerScreen(
                 modifier = (if (fullscreen) Modifier.fillMaxSize()
                     else Modifier.fillMaxWidth().aspectRatio(16f / 9f))
                     .graphicsLayer {
-                        // Native content follows the finger; the playback engine
-                        // remains service-owned throughout the visual transition.
-                        scaleX = 1f - .10f * minimizeProgress
+                        scaleX = 1f - .12f * minimizeProgress
                         scaleY = scaleX
-                        translationY = size.height * .12f * minimizeProgress
                     }
             ) {
                 if (youtubeId != null) {
