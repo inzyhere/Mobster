@@ -240,8 +240,8 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
             externalTracks = (existing + found).distinctBy { MobsterFeedIdentity.key(it.url) }
             externalEmpty = if (externalTracks.size == existing.size) externalEmpty + 1 else 0
             externalPage = position + 1
-            externalMore = json.optBoolean("has_more") && externalEmpty < 3
-            externalError = externalTracks.isEmpty() && !json.optBoolean("ok")
+            externalMore = (json.optBoolean("has_more") || (externalTracks.isEmpty() && externalEmpty < 3)) && externalEmpty < 3
+            externalError = externalTracks.isEmpty() && !externalMore
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { externalError = true }
         finally { externalBusy = false }

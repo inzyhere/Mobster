@@ -854,7 +854,7 @@ private fun DiscoverySearchScreen(
             try {
                 val raw = withContext(Dispatchers.IO) {
                     ensureVidzapPython(context)
-                    MobsterCloudInteractions.awaitEngagementEvents()
+                    // Discovery must not wait for optional cloud engagement delivery.
                 val profile = FeedEngagement.profile(context)
                     profile.put("seen_urls", JSONArray(results.map { it.url }))
                     Python.getInstance().getModule("feed_bridge")

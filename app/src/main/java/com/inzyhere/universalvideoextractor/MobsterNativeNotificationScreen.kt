@@ -28,7 +28,7 @@ internal fun MobsterNativeNotificationScreen(owner: String, onBack: () -> Unit) 
         if (MobsterSession.accountId.value != owner) return
         val incoming = List(rows.length()) { rows.getJSONObject(it) }
         items = if (next == null) incoming else (items + incoming).distinctBy { it.getString("id") }
-        cursor = if (result.isNull("nextCursor")) null else result.getString("nextCursor")
+        cursor = result.optString("nextCursor").takeIf { !result.isNull("nextCursor") && it.isNotBlank() && it != next }
         loaded = true
     }
 

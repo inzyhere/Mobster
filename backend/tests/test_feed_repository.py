@@ -502,14 +502,15 @@ class FeedRepositoryTests(unittest.TestCase):
                 decision="accepted",
             )
 
-    def test_text_post_creates_pending_rights_projection(self):
+    def test_text_post_is_visible_without_manual_preapproval(self):
         account_id = "11111111-1111-4111-8111-111111111111"
         result = self.repo.create_social_post(
             account_id, idempotency_key="text-post-create-0002", post_type="text", body="A test post", visibility="public"
         )
         self.assertEqual(result["postType"], "text")
-        self.assertEqual(result["rightsState"], "pending")
-        self.assertEqual(result["moderationState"], "pending")
+        self.assertEqual(result["rightsState"], "cleared")
+        self.assertEqual(result["moderationState"], "approved")
+        self.assertEqual(result["publicationState"], "published")
         self.assertTrue(any("pg_advisory_xact_lock" in query for query, _ in self.connection.calls))
         self.assertTrue(any("INSERT INTO social_post_idempotency" in query for query, _ in self.connection.calls))
         post_insert = next(
@@ -521,7 +522,7 @@ class FeedRepositoryTests(unittest.TestCase):
             params for query, params in self.connection.calls
             if "INSERT INTO content_item" in query
         )
-        self.assertEqual(content_insert[8], "pending")
+        self.assertEqual(content_insert[8], "cleared")
 
     def test_image_post_requires_verified_creator_owned_asset(self):
         account_id = "11111111-1111-4111-8111-111111111111"

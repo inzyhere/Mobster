@@ -86,6 +86,12 @@ Architecture is designed for incremental scaling, not claimed to have proven mas
 
 Advertising and creator monetization are future possibilities, not current features. See [platform extensibility](docs/MOBSTER_PLATFORM_EXTENSIBILITY.md) and the [completion tracker](docs/MOBSTER_COMPLETION_TRACKER.md). Source changes are not automatically device-verified.
 
+## Downloads and release status
+
+Official APKs will be listed on [GitHub Releases](https://github.com/inzyhere/UniversalVideoExtractor/releases). Install only maintainer-published builds with a verified checksum. The current development source is not a verified release; an uploaded older debug APK is not evidence of the latest fixes being compiled. Android build and on-device verification are required before publishing a fixed beta.
+
+Recent development: artwork-led native Music, continuous recommendations using Home ranking, native-account notification routing, public audio-track discovery improvements, and publish-on-submit for new community posts with eligible attachments. Actual provider playback and passkey creation still depend on real-device verification. Uploaded media must pass storage, safety and rights checks before becoming publicly accessible; legacy drafts are not automatically exposed.
+
 ## Development
 
 Canonical branch: `feature/mobster-discovery-feed`.

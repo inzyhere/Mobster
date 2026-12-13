@@ -674,14 +674,22 @@ private fun ExtractorScreen(
                 )
             }
             7 -> Box(Modifier.fillMaxSize().padding(padding)) {
-                MobsterNotificationsSection(
-                    startExpanded = true,
-                    onOpenNotification = { notification ->
-                        selectedNotification = notification
-                        selectedNotificationSequence++
-                        activeTab = 5
+                val nativeOwner = nativeFeedOwner
+                if (nativeOwner != null) {
+                    androidx.compose.runtime.key(nativeOwner) {
+                        MobsterNativeNotificationScreen(nativeOwner, onBack = { activeTab = notificationsReturnTab })
                     }
-                )
+                } else {
+                    MobsterNotificationsSection(
+                        expectedUid = legacyFeedOwner,
+                        startExpanded = true,
+                        onOpenNotification = { notification ->
+                            selectedNotification = notification
+                            selectedNotificationSequence++
+                            activeTab = 5
+                        }
+                    )
+                }
             }
             5 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 MeScreen(
