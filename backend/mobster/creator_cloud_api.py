@@ -23,7 +23,8 @@ OPTIONS = "/me/storage/connections"
 START = "/me/storage/cloudflare/connect"
 CALLBACK = "/storage/cloudflare/callback"
 PREFLIGHT = "/me/storage/cloudflare/preflight"
-ROUTES = {OPTIONS, START, CALLBACK, PREFLIGHT}
+B2_CONNECT = "/me/storage/backblaze/connect"
+ROUTES = {OPTIONS, START, CALLBACK, PREFLIGHT, B2_CONNECT}
 CF_ACCOUNTS = "https://api.cloudflare.com/client/v4/accounts"
 _ACCOUNT = re.compile(r"^[a-f0-9]{32}$")
 
@@ -150,12 +151,26 @@ def _completion(start_response, success):
     return [body]
 
 
+def connect_backblaze(store, owner, payload):
+    from .creator_b2_onboarding import authorize_b2, b2_readiness
+    if set(payload) != {"keyId", "applicationKey"}:
+        raise CloudConsentError("invalid connection request")
+    result = authorize_b2(owner, key_id=payload["keyId"],
+                          application_key=payload["applicationKey"])
+    credentials = {"key_id": payload["keyId"], "application_key": payload["applicationKey"],
+                   "bucket_id": result.bucket_id, "bucket_name": result.bucket_name,
+                   "prefix": result.prefix, "s3_endpoint": result.s3_endpoint,
+                   "region": result.region}
+    connection = store.save_authorization(owner, "backblaze_b2", result.account_id, credentials)
+    return dict(b2_readiness(), connectionId=connection, provider="backblaze_b2")
+
+
 def dispatch(api, environ, start_response, request_id):
     path, method = environ.get("PATH_INFO"), environ.get("REQUEST_METHOD", "GET").upper()
     def respond(status, code, title):
         return api._response(start_response, status,
             api._problem(request_id, int(status[:3]), code, title))
-    if method != ("POST" if path in {START, PREFLIGHT} else "GET"):
+    if method != ("POST" if path in {START, PREFLIGHT, B2_CONNECT} else "GET"):
         return respond("405 Method Not Allowed", "method_not_allowed", "Method not allowed")
     try:
         service = CreatorCloudService.from_environment(api.connection_factory)
@@ -169,9 +184,24 @@ def dispatch(api, environ, start_response, request_id):
             raise PermissionError("sign-in required")
         if environ.get("QUERY_STRING"):
             raise CloudConsentError("unexpected query")
+        # Separate opt-in for supervised B2 linking; not public upload readiness.
+        # Leave off until safe free-tier onboarding and revocation are verified.
+        b2_store = None
+        if os.getenv("MOBSTER_CREATOR_B2_LINK_ENABLED") == "true":
+            b2_store = CreatorCloudStore(api.connection_factory, CredentialVault.from_environment())
         if path == OPTIONS:
             payload = service.options(owner) if service else {
                 "options": storage_options(), "connections": []}
+            if b2_store:
+                from .creator_b2_onboarding import creator_prefix
+                payload = {"options": storage_options(cloudflare_ready=service is not None,
+                            backblaze_ready=True),
+                           "connections": b2_store.list_connections(owner),
+                           "backblazePrefix": creator_prefix(owner)}
+        elif path == B2_CONNECT:
+            if b2_store is None:
+                return respond("503 Service Unavailable", "storage_unavailable", "Backblaze setup unavailable")
+            payload = connect_backblaze(b2_store, owner, api._read_json(environ))
         elif service is None:
             return respond("503 Service Unavailable", "storage_unavailable", "Cloud storage setup unavailable")
         elif path == PREFLIGHT:
