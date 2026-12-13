@@ -1530,12 +1530,12 @@ private fun DiscoverySearchScreen(
         MobsterPlaybackMiniPlayer(
             modifier = Modifier.align(Alignment.BottomEnd),
             onOpen = { mediaUrl, title, artwork, audioOnly ->
-                context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
+                context.startActivity(Intent(context,
+                    if (audioOnly) MobsterAudioPlayerActivity::class.java else VideoPlayerActivity::class.java).apply {
                     putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, mediaUrl)
                     putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, title)
                     putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, artwork)
                     putExtra(VideoPlayerActivity.EXTRA_PLAYER_SURFACE, if (audioOnly) "music" else "home")
-                    putExtra(VideoPlayerActivity.EXTRA_START_FULLSCREEN, audioOnly)
                 })
             }
         )

@@ -350,7 +350,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
             val anchor = navigationSnapshot?.anchor
             val found = recommendations.indexOfFirst { it.url == anchor }
             if (feedListState.firstVisibleItemIndex == musicAnchorIndex) {
-                feedListState.scrollToItem(if (found < 0) 0 else found + 3,
+                feedListState.scrollToItem(if (found < 0) 0 else found + 4,
                     if (found < 0) 0 else navigationSnapshot?.offset ?: 0)
             }
         }
@@ -512,7 +512,8 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Mobster Music", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                Text(if (collection == "feed") "Listen now" else "Mobster Music", Modifier.weight(1f),
+                    style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
                 IconButton(onClick = { showSearch = !showSearch }) { Icon(Icons.Outlined.Search, "Search music") }
                 IconButton(onClick = onDownloads) { Icon(Icons.Outlined.Download, "Downloads") }
             }
@@ -656,6 +657,55 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                 }
             }
         }
+        if (collection == "feed") {
+            item(key = "music-featured") {
+                val featured = (recommendations.mapIndexed { index, track -> Triple(track, true, index) } +
+                    externalTracks.mapIndexed { index, track -> Triple(track, false, index) })
+                    .distinctBy { MobsterFeedIdentity.key(it.first.url) }.take(10)
+                if (featured.isNotEmpty()) {
+                    Text("Top picks", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        featured.forEach { (track, native, index) ->
+                            Column(Modifier.width(180.dp).clickable(enabled = !native || !cachedPreview) {
+                                if (native) playRecommended(index) else playExternal(index)
+                            }) {
+                                Surface(Modifier.size(180.dp), shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant) {
+                                    Box {
+                                        if (track.thumbnail.isNotBlank()) coil.compose.AsyncImage(track.thumbnail, track.title,
+                                            Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                        else Icon(Icons.Outlined.MusicNote, null, Modifier.align(Alignment.Center).size(52.dp))
+                                        FilledIconButton(onClick = { if (native) playRecommended(index) else playExternal(index) },
+                                            enabled = !native || !cachedPreview,
+                                            modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)) {
+                                            Icon(Icons.Filled.PlayArrow, "Play " + track.title)
+                                        }
+                                    }
+                                }
+                                Text(track.title, Modifier.padding(top = 8.dp), maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+                                Text(track.artist.ifBlank { track.uploader }, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                } else if (feedBusy || externalBusy) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        repeat(2) {
+                            Surface(Modifier.weight(1f).aspectRatio(1f), shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant) {}
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { collection = "recent" }, modifier = Modifier.weight(1f)) { Text("Recently played") }
+                    OutlinedButton(onClick = { collection = "downloads" }, modifier = Modifier.weight(1f)) { Text("Offline music") }
+                }
+                if (recommendations.isNotEmpty()) Text("Recommended songs", Modifier.padding(top = 16.dp),
+                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            }
+        }
         itemsIndexed(recommendations, key = { _, track -> track.url }) { index, track ->
             Column {
             Row(Modifier.fillMaxWidth().clickable(enabled = !cachedPreview) { playRecommended(index) }.padding(vertical = 8.dp),
@@ -727,24 +777,6 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
         if (collection == "feed") {
             if (externalTracks.isNotEmpty()) item(key = "external-music-heading") {
                 Text("Discover music", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                val featured = externalTracks.take(8)
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    featured.forEachIndexed { index, track ->
-                        Column(Modifier.width(148.dp).clickable { playExternal(index) }) {
-                            Surface(Modifier.size(148.dp), shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant) {
-                                if (track.thumbnail.isNotBlank()) coil.compose.AsyncImage(track.thumbnail, track.title,
-                                    Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                                else Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.MusicNote, null) }
-                            }
-                            Text(track.title, Modifier.padding(top = 6.dp), maxLines = 2,
-                                overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                            Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
             }
             itemsIndexed(externalTracks, key = { _, track -> "external:" + track.url }) { index, track ->
                 Row(Modifier.fillMaxWidth().clickable { playExternal(index) }.padding(vertical = 8.dp),
@@ -815,7 +847,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                 if (MobsterFeedStaging.fresh(android.os.SystemClock.elapsedRealtime(), batch.issued, false)) {
                     val rows = MobsterFeedStaging.unseen(batch.rows, recommendations) { it.url }
                     if (rows.isNotEmpty()) {
-                        val first = recommendations.size + 3
+                        val first = recommendations.size + 4
                         recommendations = recommendations + rows
                         feedback = feedback + stagedFeedback
                         scope.launch { feedListState.scrollToItem(first) }

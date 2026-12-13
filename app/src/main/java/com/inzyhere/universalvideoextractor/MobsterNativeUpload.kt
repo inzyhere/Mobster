@@ -105,6 +105,9 @@ internal object MobsterNativeUpload {
         val sha = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
         MobsterSession.authenticated("POST", "/uploads/$uploadId/finalize",
             JSONObject().put("sha256", sha), expectedId = owner, idempotencyKey = selection.key + "-finalize")
-            .also { check(it.optString("state") == "verified") }
+            .also {
+                check(it.optString("state") == "verified")
+                if (!it.has("uploadId")) it.put("uploadId", uploadId)
+            }
     }
 }
