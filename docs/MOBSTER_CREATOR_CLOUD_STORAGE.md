@@ -1,0 +1,37 @@
+# Creator-owned cloud storage (BYOS) — corrected requirement
+Status: accepted product requirement, implementation pending. 2026-12-13.
+This supersedes interpreting user-owned storage as creator device disks, peer caching, pooled free accounts or community replication. The creator connects their own cloud account once, using provider-hosted consent with the fewest steps possible. Mobster account authentication remains independent (passkeys); viewers must not sign into the creator's cloud account. No paid subscription, billing activation or automatic paid fallback is authorized.
+
+## Current code and release blockers
+- `storage_provider.py` defines an upload provider contract; `optional_storage.py` selects only NeonObjectStorage. The location catalogue is not a cloud-account connection or credential store.
+- Upload coordinator currently uses one adapter and provider-wide/account reservation defaults (512 MiB per creator and 1 GiB total, configurable). PR #33 adds a separate 100 MiB immediate verification limit and an Android label. It uses server-owned immutable copies and downloads for scan/metadata. Raising the UI or API cap alone is not a solution.
+- PR #33 must remain gated on migration 041, real scanner availability, staging cleanup and integration verification; existing uploads are not automatically made public.
+- Earlier provider selection could not be recovered from repository docs; the options below are new research, not an assertion of an earlier selection.
+
+## Provider eligibility
+Storage and public delivery are separate capabilities. Google Drive (15 GB shared) can be evaluated for private backups/import with narrow drive.file consent; its policies expressly disallow replacing a large-scale CDN. Never use it as the public recommendation streaming origin. OneDrive (5 GB shared) and Dropbox (2 GB) are private storage candidates; public streaming is disabled unless their applicable terms and operational limits are verified for this use. Dropbox Basic shared links have a 20 GB daily bandwidth limit.
+Backblaze B2 (10 GB included, bounded free egress) and Cloudflare R2 (10 GB-month included, free egress, metered operations and R2 subscription) are creator-owned object-storage candidates for public delivery, not confirmed one-click or guaranteed zero-cost solutions. B2 uses scoped application keys; R2 needs subscription and scoped credentials. No automatic subscription creation or billing. Evaluate onboarding and hard spending controls, provider permission and delivery/immutability features before enabling either. Public origins should support exact-version reads and byte ranges, revocation and safe delivery. No circumvention of quotas or CDN restrictions.
+
+Sources:
+- https://developers.google.com/workspace/workspace-api-user-data-developer-policy
+- https://support.google.com/drive/answer/9312312
+- https://support.microsoft.com/en-us/onedrive/microsoft-storage-faqs
+- https://help.dropbox.com/plans/dropbox-basic-faq
+- https://help.dropbox.com/share/banned-links
+- https://www.backblaze.com/cloud-storage/pricing
+- https://www.backblaze.com/docs/cloud-storage-application-keys
+- https://developers.cloudflare.com/r2/pricing/
+- https://developers.cloudflare.com/r2/get-started/
+
+## Versioned implementation contract (proposed, not live)
+1. Storage connection registry keyed by Mobster account ID + provider + immutable provider account subject. Separate public capability and private backup capability. Encrypt scoped credentials server-side, never log them or return them to clients. OAuth authorization-code + PKCE, state, exact redirects, expiry, refresh/revocation; no provider passwords. A provider that needs scoped keys has an explicit guided setup, not fake one-click OAuth.
+2. Authenticated connection/list/disconnect and capacity/preflight endpoints. Only app-created files or narrowly scoped buckets. Account-scoped quota/reservation, plus separate platform safety budget. UI shows actual free capacity and effective file limit, never advertises unlimited uploads. No pooling credentials or switching accounts to bypass limits.
+3. Persist connection ID and provider upload ID on the session; use the same connection and provider on create/resume/finalize/delete. Keep existing Neon uploads readable and do not silently migrate them. Multipart/resumable transfers direct to authorized creator cloud; no whole-file buffering in Android.
+4. For public uploads, preflight provider public delivery eligibility, available quota, immutable-version support, safety runtime and resource budget before transferring. Limit = minimum(provider file limit, available/reserved creator capacity, validated scanner/processing limit, configured safety limit). A provider with unknown capability/capacity fails closed. Public publish only if independently verified bytes, rights attestation and immutable delivery reference match. Use explicit published/rejected status; do not invent scan evidence or treat disconnect as safe publication. A transport interruption can be resumed or queried idempotently.
+5. Index only public verified content in the existing ranking system. Serve through provider-authorized delivery without exposing credentials. When the owner revokes authorization, removes the file, exceeds delivery limits, or changes bytes, hide affected entries and stop serving until reverified. Do not substitute unverified data or make personal files public. Maintain moderation/reporting and account deletion behavior.
+6. Android first-upload UX: Connect cloud storage -> provider consent or guided setup -> return to Mobster -> show quota -> choose file -> upload/verify -> published or rejected. Subsequent uploads skip consent while connected. Private storage cannot be selected for public publishing. Preserve API parity for web/iOS. Keep current app UI minimal.
+
+## Acceptance gates
+- Account isolation, OAuth state replay, credential leakage, provider capability, unknown quotas, reservation concurrency, expiry/retry, revocation and byte mutation regression tests.
+- Real free-account onboarding, upload >100 MiB within verified limits, interrupted/resumed upload, range playback, safe rejection, deletion, and Home indexing on an eligible public provider.
+- No APK build/GitHub Actions, paid infrastructure changes, production DB migration or merge implied by this document.
