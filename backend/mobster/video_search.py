@@ -10,7 +10,7 @@ import json
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor, wait
-from urllib.parse import urlencode, urlsplit, urlunsplit, parse_qsl
+from urllib.parse import urlencode, urlsplit, urlunsplit, parse_qsl, unquote
 from urllib.request import Request
 
 from .video_provider_discovery import normalize_video
@@ -50,7 +50,7 @@ def public_url(value):
 
 def document_page(url):
     p=urlsplit(url); host=p.hostname or ""
-    return any(host==d or host.endswith("."+d) for d in _DOCUMENT_HOSTS) or bool(_DOCUMENT_PATH.search(p.path))
+    return any(host==d or host.endswith("."+d) for d in _DOCUMENT_HOSTS) or bool(_DOCUMENT_PATH.search(unquote(p.path)))
 
 
 def duration_seconds(value):

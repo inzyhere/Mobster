@@ -6,12 +6,13 @@ crawler/operator. Publisher claims remain source-page metadata, not availability
 or rights guarantees. This uses the existing PostgreSQL database, not new hosting.
 """
 import argparse
+import json
 from datetime import datetime,timezone
 import os
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from urllib.parse import urlsplit
-from .video_search import public_url,document_page,row,identity,episode,tokens,_EPISODE
+from .video_search import public_url,document_page,row,identity,episode,tokens,_EPISODE,_WATCH_PATH
 
 MAX_XML=10*1024*1024
 MAX_ROWS=5000
@@ -65,6 +66,47 @@ def parse_sitemap(raw,sitemap_url):
     return list(documents.values())
 
 
+def parse_publisher_catalogue(raw):
+    """Trusted operator-reviewed publisher metadata, not a public ingestion API.
+
+    The legacy publisher_sitemap column stores the actual publisher source
+    URL, which may be a sitemap or an official reviewed video catalogue.
+    Do not import arbitrary provider/user claims through this entry point.
+    """
+    if not isinstance(raw,bytes) or len(raw)>MAX_XML:
+        raise ValueError("invalid catalogue")
+    payload=json.loads(raw)
+    if not isinstance(payload,dict) or set(payload)!={"publisherSource","records"}:
+        raise ValueError("invalid catalogue shape")
+    source=public_url(payload["publisherSource"])
+    records=payload["records"]
+    if not source or not isinstance(records,list) or len(records)>MAX_ROWS:
+        raise ValueError("invalid catalogue source or size")
+    host=urlsplit(source).hostname
+    documents={}
+    for record in records:
+        if not isinstance(record,dict) or set(record)!={"url","title","thumbnail","duration","publishedAt"}:
+            raise ValueError("invalid reviewed video record")
+        url=public_url(record["url"])
+        if not url or urlsplit(url).hostname!=host or document_page(url) or not _WATCH_PATH.search(urlsplit(url).path):
+            raise ValueError("record is not a same-publisher watch page")
+        thumbnail=public_url(record["thumbnail"])
+        candidate=row(record["title"],url,thumbnail=thumbnail,duration=record["duration"],
+            published=record["publishedAt"],provider="Mobster Index")
+        if not candidate or not thumbnail:
+            raise ValueError("invalid video metadata")
+        date=None
+        if candidate["published_at"]:
+            date=datetime.fromisoformat(candidate["published_at"].replace("Z","+00:00"))
+            if date.tzinfo is None: date=date.replace(tzinfo=timezone.utc)
+        pair=episode(candidate["title"]) or (None,None)
+        key=identity(url)
+        if len(key)>2048: raise ValueError("canonical identity too long")
+        documents[key]=(key,url,source,host,candidate["title"],thumbnail,
+            int(candidate["duration"]) if candidate["duration"] else None,date,*pair)
+    return list(documents.values())
+
+
 def import_documents(connection,documents):
     if not isinstance(documents,list) or len(documents)>MAX_ROWS:
         raise ValueError("invalid import batch")
@@ -113,11 +155,15 @@ def search_index(connection,query,page,count):
 def main():
     parser=argparse.ArgumentParser(description="Import a locally acquired publisher video sitemap")
     parser.add_argument("sitemap_file",type=Path)
-    parser.add_argument("--publisher-sitemap-url",required=True)
+    parser.add_argument("--publisher-sitemap-url")
+    parser.add_argument("--publisher-catalogue",action="store_true",help="Import reviewed official watch-page metadata JSON")
     parser.add_argument("--apply",action="store_true",help="Write to the explicitly selected DATABASE_URL")
     args=parser.parse_args()
+    if args.publisher_catalogue == bool(args.publisher_sitemap_url):
+        parser.error("select exactly one of --publisher-catalogue or --publisher-sitemap-url")
     with args.sitemap_file.open("rb") as f:
-        docs=parse_sitemap(f.read(MAX_XML+1),args.publisher_sitemap_url)
+        raw=f.read(MAX_XML+1)
+    docs=parse_publisher_catalogue(raw) if args.publisher_catalogue else parse_sitemap(raw,args.publisher_sitemap_url)
     if not args.apply:
         print("Eligible metadata records:",len(docs),"(dry run; no writes)")
         return

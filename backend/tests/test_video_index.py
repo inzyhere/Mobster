@@ -1,6 +1,7 @@
+import json
 import unittest
 from unittest.mock import MagicMock
-from backend.mobster.video_index import parse_sitemap,search_index
+from backend.mobster.video_index import parse_sitemap,search_index,parse_publisher_catalogue
 
 SITEMAP=b'''<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">
 <url><loc>https://example.org/watch/1</loc><video:video><video:title>Suits S01E06</video:title><video:thumbnail_loc>https://example.org/img.jpg</video:thumbnail_loc><video:player_loc>https://example.org/player/1</video:player_loc><video:duration>2418</video:duration></video:video></url>
@@ -29,3 +30,21 @@ class VideoIndexTests(unittest.TestCase):
         self.assertEqual(len(result),1)
         self.assertFalse(more)
         self.assertEqual(cur.execute.call_args.args[1],("suits",1,1,6,1,6,"suits",11,0))
+
+    def test_reviewed_catalogue_deduplicates_and_preserves_provenance(self):
+        record={"url":"https://example.org/video/one","title":"Moon video",
+            "thumbnail":"https://example.org/img.jpg","duration":620,"publishedAt":"2026-08-04"}
+        payload={"publisherSource":"https://example.org/videos","records":[record,record]}
+        docs=parse_publisher_catalogue(json.dumps(payload).encode())
+        self.assertEqual(len(docs),1)
+        self.assertEqual(docs[0][2],"https://example.org/videos")
+        self.assertEqual(docs[0][6],620)
+
+    def test_catalogue_rejects_cross_host_and_encoded_article(self):
+        for url in ("https://other.org/video/one","https://example.org/%62log/video/one",
+                    "https://example.org/articles/video/one"):
+            payload={"publisherSource":"https://example.org/videos","records":[
+                {"url":url,"title":"Article","thumbnail":"https://example.org/img.jpg",
+                 "duration":620,"publishedAt":"2026-08-04"}]}
+            with self.assertRaises(ValueError):
+                parse_publisher_catalogue(json.dumps(payload).encode())
