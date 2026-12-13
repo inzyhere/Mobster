@@ -343,7 +343,7 @@ class PostgresUploadCoordinator:
             content_id = str(uuid.uuid4())
             media_type = _mime_media_type(detected_mime)
             if immediate is not None:
-                from .immediate_publication import MEDIA
+                from .public_media_policy import MEDIA
                 from .direct_publication import promote_direct
                 from .upload_policy import processing_limit
                 def reject(reason):
@@ -380,7 +380,7 @@ class PostgresUploadCoordinator:
                 from .storage_location_service import register_verified_upload_origin
                 register_verified_upload_origin(self.connection,upload_id,content_id,immutable,actual_hash.lower(),
                                                 allow_unscanned=True)
-                from .immediate_publication import STATEMENT
+                from .public_media_policy import STATEMENT
                 declaration = repository.submit_asset_rights_declaration(
                     creator_id,content_id,idempotency_key="self:" + upload_id,
                     rights_basis="authorized",statement_version=STATEMENT,attested=True)

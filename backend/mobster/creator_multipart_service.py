@@ -59,7 +59,7 @@ class CreatorMultipartService:
             raise CloudConsentError("invalid multipart request")
         owner, upload_id, connection_id = _owner(owner), _owner(payload["uploadId"]), _owner(payload["connectionId"])
         size, mime = payload["sizeBytes"], payload["mimeType"]
-        from .immediate_publication import MEDIA
+        from .public_media_policy import MEDIA
         if type(size) is not int or not 1 <= size <= MAX_SIZE or not isinstance(mime,str) or mime not in MEDIA:
             raise CloudConsentError("unsupported media")
         # A replay never starts a new remote operation, even if its evidence expired.

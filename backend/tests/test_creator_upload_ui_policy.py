@@ -42,8 +42,7 @@ class CreatorUploadUiPolicyTests(unittest.TestCase):
         api=SimpleNamespace(creator_multipart_service=multipart,
             creator_publication_service=SimpleNamespace(multipart=multipart,scanner=Mock(),extractor=Mock()),
             media_delivery=CreatorCatalogueDelivery(None,multipart))
-        with patch("mobster.creator_upload_policy.tools_ready",return_value=True):
-            options=creator_upload_options(api,self.OWNER)
+        options=creator_upload_options(api,self.OWNER)
         self.assertEqual(options,[{"provider":"backblaze_b2","connectionId":"connection","maxUploadBytes":800}])
 
     def test_history_merges_and_respects_limit(self):

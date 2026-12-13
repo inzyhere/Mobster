@@ -35,7 +35,7 @@ def platform_remaining(cur, owner):
 
 
 def platform_upload_policy(connection, owner, storage, configured_max):
-    from .immediate_publication import MEDIA
+    from .public_media_policy import MEDIA
     from .direct_publication import direct_storage_ready
     from .upload_service import UploadStorageUnavailable
     limit = 0

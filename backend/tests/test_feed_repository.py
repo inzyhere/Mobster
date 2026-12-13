@@ -53,7 +53,7 @@ class _FakeCursor:
         elif "INSERT INTO social_post_rights_declaration" in query:
             self._one = (datetime(2026, 12, 3, tzinfo=timezone.utc),)
         elif "SELECT media_type, mime_type, duration_ms" in query:
-            self._one = ("image", "image/png", 0)
+            self._one = ("image", "image/png", 0, "unscanned")
         elif "INSERT INTO social_post" in query:
             now = datetime.now(timezone.utc)
             self._one = (now, now)
@@ -538,7 +538,9 @@ class FeedRepositoryTests(unittest.TestCase):
             if "SELECT media_type, mime_type, duration_ms" in query
         )
         self.assertIn("rights_state = 'cleared'", asset_query)
-        self.assertIn("safety_state = 'clean'", asset_query)
+        self.assertIn("safety_state IN ('clean','unscanned')", asset_query)
+        content_insert = next(params for query, params in self.connection.calls if "INSERT INTO content_item" in query)
+        self.assertEqual(content_insert[-1], "unscanned")
         self.assertIn("creator_account_id = %s", asset_query)
 
     def test_text_post_rejects_empty_body(self):

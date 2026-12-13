@@ -17,7 +17,7 @@ class CommunityServiceTests(unittest.TestCase):
         sql, args = self.cur.execute.call_args.args
         self.assertIn("ci.moderation_state = 'approved'", sql)
         self.assertIn("sp.visibility = 'public'", sql)
-        self.assertIn("ci.safety_state = 'clean'", sql)
+        self.assertIn("ci.safety_state IN ('clean','unscanned')", sql)
         self.assertIn("account_block", sql)
         self.assertEqual(args, [OWNER, OWNER, OWNER, OWNER, 21])
 

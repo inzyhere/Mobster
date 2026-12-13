@@ -378,7 +378,7 @@ class PostgresFeedRepository:
                 }:
                     raise ValueError("social audio posts currently accept MP3 assets only")
                 mime_type, duration_ms = asset[1], int(asset[2] or 0)
-                post_safety = asset[3] if len(asset)>3 else 'clean'
+                post_safety = asset[3]
             else:
                 mime_type, duration_ms = None, 0
                 post_safety = 'clean'
@@ -1473,7 +1473,7 @@ class PostgresFeedRepository:
                        WHERE c.source_type = 'catalogue_asset' AND c.media_type = 'video'
                          AND c.visibility = 'public' AND c.publication_state = 'published'
                          AND c.rights_state = 'cleared' AND c.moderation_state = 'approved'
-                         AND c.safety_state IN ('clean','unscanned') AND c.availability_state = 'available'
+                         AND c.safety_state = 'clean' AND c.availability_state = 'available'
                          AND c.deleted_at IS NULL AND a.account_status = 'active'
                          AND r.scheduled_end > now()
                          AND (

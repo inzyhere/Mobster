@@ -12,7 +12,7 @@ from .creator_cloud_onboarding import CloudConsentError, _owner
 from .creator_multipart_service import MultipartConflict, MultipartUnavailable
 from .creator_multipart_store import load_multipart_target
 from .direct_publication import inspect_creator_direct
-from .immediate_publication import STATEMENT
+from .public_media_policy import STATEMENT
 from .storage_location_service import register_pending_location, mark_location_verified
 
 

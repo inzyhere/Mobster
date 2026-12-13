@@ -16,7 +16,7 @@ def version_media_url(transfer,target,version,mime,expires_in):
             or version == "null" or any(ord(c)<33 or ord(c)>126 for c in version)
             or type(expires_in) is not int or expires_in < 1):
         return None
-    from .immediate_publication import MEDIA
+    from .public_media_policy import MEDIA
     if mime not in MEDIA:
         return None
     params = {"Bucket":target.bucket,"Key":target.key,"VersionId":version}

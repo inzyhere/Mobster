@@ -1344,7 +1344,7 @@ class FeedHttpApi:
                     if "publishImmediately" in payload:
                         if payload["publishImmediately"] is not True:
                             raise ValueError("publishImmediately must be true")
-                        from .immediate_publication import MEDIA
+                        from .public_media_policy import MEDIA
                         from .direct_publication import direct_storage_ready
                         from .upload_policy import processing_limit
                         if (payload.get("visibility") != "public" or

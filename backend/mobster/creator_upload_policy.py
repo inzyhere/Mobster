@@ -1,7 +1,6 @@
 """Advisory creator upload choices; no provider writes or client-supplied evidence."""
 from .creator_cloud_onboarding import effective_upload_limit
 from .upload_policy import processing_limit
-from .worker_readiness import tools_ready
 from .creator_catalogue_delivery import CreatorCatalogueDelivery
 
 
@@ -10,9 +9,7 @@ def creator_upload_options(api, owner):
     publisher = getattr(api,"creator_publication_service",None)
     delivery = getattr(api,"media_delivery",None)
     if (service is None or publisher is None or publisher.multipart is not service
-            or not isinstance(delivery,CreatorCatalogueDelivery) or delivery.multipart is not service
-            or not (publisher.verification_ready() if callable(getattr(publisher,"verification_ready",None))
-                    else tools_ready(publisher.scanner,publisher.extractor))):
+            or not isinstance(delivery,CreatorCatalogueDelivery) or delivery.multipart is not service):
         return []
     choices = []
     for row in service.store.list_connections(owner)[:10]:

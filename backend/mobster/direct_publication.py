@@ -4,7 +4,7 @@ Integrity, format admission and object identity are transport checks, not a
 malware verdict. Never create a clean scan receipt for this path.
 """
 import hashlib
-from .immediate_publication import MEDIA
+from .public_media_policy import MEDIA
 from .upload_service import UploadStorageUnavailable
 
 
