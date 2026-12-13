@@ -408,8 +408,13 @@ private fun ExtractorScreen(
             officialVideo = PlayerQueueItem(url = source, title = name, thumbnail = artwork, platform = "YouTube")
         }
     }
+    var previousPlaybackTab by remember { mutableIntStateOf(activeTab) }
     LaunchedEffect(activeTab) {
-        if (activeTab !in setOf(0, 6)) officialVideo = null
+        if (previousPlaybackTab != activeTab) {
+            MobsterPlaybackService.stopForSurfaceChange()
+            officialVideo = null
+            previousPlaybackTab = activeTab
+        }
     }
     var selectedNotification by remember { mutableStateOf<MobsterNotification?>(null) }
     var selectedNotificationSequence by remember { mutableIntStateOf(0) }
