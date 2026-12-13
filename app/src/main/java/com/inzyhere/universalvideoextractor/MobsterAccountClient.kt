@@ -106,6 +106,7 @@ internal class MobsterAccountClient(private val activity: Activity) {
         Log.w("MobsterPasskey", "$operation: $code")
         val association = associationProblem(publicKey)
         val detail = when (code) {
+            "DataError" -> "The credential provider rejected the registration data. Check for a password manager update or choose another passkey provider."
             "SecurityError" -> "The credential provider rejected this app's passkey domain or signing identity."
             "InvalidStateError" -> "A matching passkey may already exist in your credential provider. Try signing in with it or choose a different provider."
             "NotAllowedError", "AbortError" -> "The credential provider cancelled or did not allow the request. Try again with the device unlocked."
@@ -116,11 +117,43 @@ internal class MobsterAccountClient(private val activity: Activity) {
         return AccountError(400, "${association ?: detail} ($code)")
     }
 
+    private fun androidRegistrationOptions(publicKey: JSONObject): JSONObject {
+        val request = JSONObject(publicKey.toString())
+        fun validateId(value: String, minimum: Int, maximum: Int, name: String) {
+            val size = if (value.matches(Regex("[A-Za-z0-9_-]+"))) runCatching {
+                android.util.Base64.decode(value, android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING).size
+            }.getOrDefault(0) else 0
+            if (size !in minimum..maximum) throw AccountError(400, "Invalid passkey registration $name.")
+        }
+        validateId(request.optString("challenge"), 16, 1024, "challenge")
+        val user = request.optJSONObject("user") ?: throw AccountError(400, "Missing passkey account data.")
+        validateId(user.optString("id"), 1, 64, "user identifier")
+        if (user.optString("name").isBlank() || user.optString("displayName").isBlank())
+            throw AccountError(400, "Missing passkey account name.")
+        val offered = request.optJSONArray("pubKeyCredParams") ?: JSONArray()
+        val compatible = JSONArray()
+        // Keep only server-offered Android-compatible algorithms, ES256 then RS256.
+        for (algorithm in listOf(-7, -257)) {
+            for (index in 0 until offered.length()) {
+                val option = offered.optJSONObject(index) ?: continue
+                if (option.optString("type") == "public-key" && option.optInt("alg") == algorithm) {
+                    compatible.put(option)
+                    break
+                }
+            }
+        }
+        if (compatible.length() == 0) throw AccountError(400, "No compatible Android passkey algorithm was offered.")
+        request.put("pubKeyCredParams", compatible)
+        val selection = request.optJSONObject("authenticatorSelection")
+        if (selection?.optString("residentKey") == "required") selection.put("requireResidentKey", true)
+        return request
+    }
+
     private suspend fun register(options: JSONObject): JSONObject {
         val publicKey = options.getJSONObject("publicKey")
         requireConfiguredRp(publicKey)
         associationProblem(publicKey)?.let { throw AccountError(400, it) }
-        val request = CreatePublicKeyCredentialRequest(publicKey.toString())
+        val request = CreatePublicKeyCredentialRequest(androidRegistrationOptions(publicKey).toString())
         val created = try {
             credentials.createCredential(activity, request) as? CreatePublicKeyCredentialResponse
         } catch (error: CreateCredentialCancellationException) { throw error }

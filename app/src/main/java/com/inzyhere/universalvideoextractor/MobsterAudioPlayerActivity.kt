@@ -127,47 +127,29 @@ class MobsterAudioPlayerActivity : ComponentActivity() {
             }
         }
         val error = current?.error.orEmpty().ifBlank { playbackError }
-        if (error.isNotBlank()) {
-            Column(Modifier.fillMaxSize().systemBarsPadding().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                TextButton(onClick = { finish() }) { Text("Back") }
-                Text(track.title, style = MaterialTheme.typography.titleLarge)
-                Text(error, color = MaterialTheme.colorScheme.error)
-                Button(onClick = { service.retryAudio() }) { Text("Retry") }
-                if (current?.queue?.isNotEmpty() == true)
-                    TextButton(onClick = { service.selectAudio(0) }) { Text("Next track") }
-                if (MobsterPlaybackRouter.route(track.url) is MobsterPlaybackRouter.Route.OfficialPlayer)
-                    OutlinedButton(onClick = {
-                        startActivity(Intent(this@MobsterAudioPlayerActivity, VideoPlayerActivity::class.java)
-                            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, track.url)
-                            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, track.title))
-                        finish()
-                    }) { Text("Watch video") }
-            }
-        } else if (current == null || current.loading) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                CircularProgressIndicator()
-                TextButton(onClick = { finish() }) { Text("Back") }
-            }
-        } else MusicNowPlayingScreen(
+        val ready = current != null && !current.loading && error.isBlank()
+        MusicNowPlayingScreen(
             modifier = Modifier.systemBarsPadding(), title = localMetadata?.title?.takeIf { it.isNotBlank() } ?: track.title,
             artist = localMetadata?.artist?.takeIf { it.isNotBlank() } ?: track.artist.ifBlank { track.uploader.ifBlank { "Mobster Music" } }, artworkUrl = track.thumbnail,
             localArtwork = localMetadata?.artwork,
-            positionMs = position, durationMs = duration, isPlaying = playing, isBuffering = buffering,
-            canGoPrevious = current.history.isNotEmpty(), canGoNext = current.queue.isNotEmpty(),
-            onPlayPause = { if (player.playWhenReady && player.playbackState != Player.STATE_ENDED) player.pause()
+            positionMs = position, durationMs = duration, isPlaying = ready && playing, isBuffering = current == null || current.loading || (ready && buffering),
+            canGoPrevious = ready && current?.history?.isNotEmpty() == true, canGoNext = current?.queue?.isNotEmpty() == true,
+            onPlayPause = { if (!ready) Unit else if (player.playWhenReady && player.playbackState != Player.STATE_ENDED) player.pause()
                 else { if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L); player.play() } },
             onPrevious = { service.previousAudio() }, onNext = { service.nextAudio() },
-            shuffleEnabled = current.shuffle, repeatMode = current.repeatMode,
+            shuffleEnabled = current?.shuffle ?: false, repeatMode = current?.repeatMode ?: 0,
             onShuffleToggle = { service.toggleAudioShuffle() }, onRepeatCycle = { service.cycleAudioRepeat() },
-            queueItems = current.queue, onQueueItemClick = { service.selectAudio(it) }, onSeek = { player.seekTo(it) },
+            queueItems = current?.queue.orEmpty(), onQueueItemClick = { service.selectAudio(it) }, onSeek = { if (ready) player.seekTo(it) },
             volume = volume, onVolumeChange = { volume = it; player.volume = it },
             album = localMetadata?.album?.takeIf { it.isNotBlank() } ?: track.album,
-            onDownload = if (current.localUri == null && owner != null &&
+            playbackReady = ready, playbackError = error,
+            onRetry = { service.retryAudio() },
+            onDownload = if (ready && current?.localUri == null && owner != null &&
                 downloadAccount == owner && MobsterMusicFeedApi.contentId(track.url) != null) {
                 { downloadAccount?.let { account ->
                     scope.launch { NativeMusicDownload.enqueueWithFeedback(this@MobsterAudioPlayerActivity, track, account) }
                 } }
-            } else if (current.localUri == null &&
+            } else if (ready && current?.localUri == null &&
                 MobsterPlaybackRouter.route(track.url) !is MobsterPlaybackRouter.Route.OfficialPlayer &&
                 (track.url.startsWith("https://") || track.url.startsWith("http://"))) {
                 { downloadTrack = track }

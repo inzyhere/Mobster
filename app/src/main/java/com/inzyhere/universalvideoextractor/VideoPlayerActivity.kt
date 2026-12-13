@@ -415,6 +415,8 @@ private fun PlayerScreen(
     var recommendationCursor by remember(url) { mutableStateOf<String?>(null) }
     var recommendationsLoading by remember(url) { mutableStateOf(false) }
     var recommendationsExhausted by remember(url) { mutableStateOf(false) }
+    var localRecommendationPage by remember(url) { mutableIntStateOf(0) }
+    var localRecommendations by remember(url) { mutableStateOf(false) }
     var minimizeDrag by remember(url) { mutableFloatStateOf(0f) }
     val minimizeProgress by androidx.compose.animation.core.animateFloatAsState(
         targetValue = minimizeDrag, label = "Video minimization"
@@ -625,32 +627,56 @@ private fun PlayerScreen(
         val requestedCursor = recommendationCursor
         recommendationsLoading = true
         try {
-            val page = MobsterApi.discoverVideos(
-                query = query,
-                cursor = requestedCursor,
-                limit = 20,
-                regionCode = "IN"
-            )
+            val remote = if (localRecommendations) null else try {
+                MobsterApi.discoverVideos(query = query, cursor = requestedCursor, limit = 20, regionCode = "IN")
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { null }
             if (!requestOwner.matchesCurrent()) return
             val knownUrls = recommendationItems.mapTo(mutableSetOf()) { MobsterFeedIdentity.key(it.url) }
-            val additions = page.items.mapNotNull { video ->
-                if (video.canonicalUrl.isBlank() || video.title.isBlank()) return@mapNotNull null
-                PlayerQueueItem(
-                    url = video.canonicalUrl,
-                    title = video.title,
-                    thumbnail = video.thumbnailUrl,
-                    uploader = video.creatorName,
-                    platform = video.providerId,
-                    channelId = video.creatorId
-                )
-            }.filter { MobsterFeedIdentity.key(it.url) != MobsterFeedIdentity.key(url) &&
-                knownUrls.add(MobsterFeedIdentity.key(it.url)) }
+            fun eligible(item: PlayerQueueItem) = isValidPlayerUrl(item.url) &&
+                MobsterFeedIdentity.key(item.url) != MobsterFeedIdentity.key(url) &&
+                knownUrls.add(MobsterFeedIdentity.key(item.url))
+            var additions = remote?.items.orEmpty().mapNotNull { video ->
+                if (video.canonicalUrl.isBlank() || video.title.isBlank()) null else PlayerQueueItem(
+                    url = video.canonicalUrl, title = video.title, thumbnail = video.thumbnailUrl,
+                    uploader = video.creatorName, platform = video.providerId, channelId = video.creatorId)
+            }.filter(::eligible)
+            if (remote == null || (recommendationItems.isEmpty() && additions.isEmpty() && remote.nextCursor.isNullOrBlank())) {
+                localRecommendations = true
+                val nextPage = localRecommendationPage
+                val previous = recommendationItems.map { it.url } + url
+                val fallback = withContext(Dispatchers.IO) {
+                    ensureVidzapPython(context)
+                    val profile = FeedEngagement.profile(context)
+                    FeedEngagement.addSeenCandidates(profile, previous)
+                    val bridge = Python.getInstance().getModule("feed_bridge")
+                    val surface = if (recommendationSurface in setOf("shorts", "live")) recommendationSurface else "home"
+                    val term = if (nextPage == 0) query.take(100) else uploader.take(100)
+                    val result = JSONObject(bridge.callAttr("search_videos", term, 20, nextPage,
+                        profile.toString(), surface).toString())
+                    if ((result.optJSONArray("videos")?.length() ?: 0) > 0) result else
+                        JSONObject(bridge.callAttr("search_videos", "", 20, nextPage, profile.toString(), surface).toString())
+                }
+                if (!requestOwner.matchesCurrent()) return
+                val rows = fallback.optJSONArray("videos") ?: JSONArray()
+                additions = buildList {
+                    for (i in 0 until rows.length()) {
+                        val row = rows.optJSONObject(i) ?: continue
+                        if (row.optBoolean("is_live") != (recommendationSurface == "live")) continue
+                        add(PlayerQueueItem(url = row.optString("url"), title = row.optString("title"),
+                            thumbnail = row.optString("thumbnail"), uploader = row.optString("uploader"),
+                            platform = row.optString("platform"), channelId = row.optString("channel_id")))
+                    }
+                }.filter(::eligible)
+                localRecommendationPage++
+                recommendationsExhausted = !fallback.optBoolean("has_more") || (additions.isEmpty() && nextPage >= 2)
+            } else {
+                recommendationCursor = remote.nextCursor
+                recommendationsExhausted = remote.nextCursor.isNullOrBlank() || remote.nextCursor == requestedCursor
+            }
             val ranked = rankPlayerRecommendations(recommendationItems + additions)
             if (!requestOwner.matchesCurrent()) return
             recommendationItems = ranked
-            recommendationCursor = page.nextCursor
-            // A sparse page is not exhaustion if the provider advances its cursor.
-            recommendationsExhausted = page.nextCursor.isNullOrBlank() || page.nextCursor == requestedCursor
         } catch (error: kotlinx.coroutines.CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -799,8 +825,8 @@ private fun PlayerScreen(
                 ) {
                     IconButton(onClick = { minimizeVideo() }) { Icon(Icons.Outlined.ArrowBack, contentDescription = "Minimize player") }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                        Text("NOW PLAYING", style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                        Text(title, style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     if (youtubeId != null) TextButton(onClick = { fullscreen = true }) { Text("Fullscreen") }
                 }
@@ -1079,6 +1105,8 @@ private fun PlayerScreen(
                                 TextButton(onClick = {
                                     recommendationsExhausted = false
                                     recommendationCursor = null
+                                    localRecommendationPage = 0
+                                    localRecommendations = false
                                     actionScope.launch { loadMoreRecommendations() }
                                 }) { Text("Retry") }
                             }
@@ -1204,6 +1232,7 @@ internal fun YouTubeCustomPlayer(
     var ended by remember(videoId) { mutableStateOf(false) }
     var playerReady by remember(videoId) { mutableStateOf(false) }
     var embedFailure by remember(videoId) { mutableStateOf("") }
+    var embedErrorCode by remember(videoId) { mutableIntStateOf(0) }
     var embedAttempt by remember(videoId) { mutableIntStateOf(0) }
     LaunchedEffect(videoId, embedAttempt, playerReady, embedFailure) {
         if (!playerReady && embedFailure.isBlank()) {
@@ -1390,7 +1419,13 @@ internal fun YouTubeCustomPlayer(
                         fun onEmbedError(code: Int) {
                             context.mainExecutor.execute {
                                 if (webView === embedView) {
-                                    embedFailure = "YouTube playback unavailable (error " + code + ")."
+                                    embedErrorCode = code
+                                    embedFailure = when (code) {
+                                        101, 150 -> "This video is not available in embedded players."
+                                        151 -> "YouTube refused playback in this player (151)."
+                                        100 -> "This video is no longer available."
+                                        else -> "YouTube playback unavailable (error $code)."
+                                    }
                                     playing = false
                                     onPlayingChanged(false)
                                 }
@@ -1720,16 +1755,22 @@ internal fun YouTubeCustomPlayer(
                 Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(embedFailure, color = Color.White)
+                    if (embedErrorCode !in setOf(100, 101, 150) && embedAttempt < 1)
+                        TextButton(onClick = {
+                            playerReady = false
+                            playing = false
+                            ended = false
+                            embedFailure = ""
+                            embedErrorCode = 0
+                            embedAttempt++
+                        }) { Text("Retry") }
                     TextButton(onClick = {
-                        playerReady = false
-                        playing = false
-                        ended = false
-                        embedFailure = ""
-                        embedAttempt++
-                    }) { Text("Retry") }
-                    TextButton(onClick = {
-                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW,
-                            Uri.parse("https://www.youtube.com/watch?v=" + videoId))) }
+                        val original = "https://www.youtube.com/watch?v=" + videoId
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(original))
+                            .setPackage("com.google.android.youtube")) }.onFailure {
+                            context.startActivity(Intent(context, BrowserActivity::class.java)
+                                .putExtra(BrowserActivity.EXTRA_START_URL, original))
+                        }
                     }) { Text("Open original") }
                 }
             }
