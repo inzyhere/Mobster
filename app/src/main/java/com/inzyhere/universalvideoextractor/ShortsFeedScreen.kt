@@ -244,9 +244,15 @@ internal fun ShortsFeedScreen(
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
     }
     DisposableEffect(lifecycleOwner) {
+        // Shorts owns its own decoder pool; the service must not keep playing
+        // a Home video or an audio queue underneath this surface.
+        if (screenResumed) MobsterPlaybackService.stopForSurfaceChange()
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> screenResumed = true
+                Lifecycle.Event.ON_RESUME -> {
+                    if (!screenResumed) MobsterPlaybackService.stopForSurfaceChange()
+                    screenResumed = true
+                }
                 Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
                     screenResumed = false
                     playbackCoordinator.pause()
