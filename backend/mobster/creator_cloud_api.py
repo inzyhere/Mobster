@@ -22,7 +22,8 @@ from .creator_cloud_store import CredentialVault, CreatorCloudStore
 OPTIONS = "/me/storage/connections"
 START = "/me/storage/cloudflare/connect"
 CALLBACK = "/storage/cloudflare/callback"
-ROUTES = {OPTIONS, START, CALLBACK}
+PREFLIGHT = "/me/storage/cloudflare/preflight"
+ROUTES = {OPTIONS, START, CALLBACK, PREFLIGHT}
 CF_ACCOUNTS = "https://api.cloudflare.com/client/v4/accounts"
 _ACCOUNT = re.compile(r"^[a-f0-9]{32}$")
 
@@ -94,6 +95,14 @@ class CreatorCloudService:
         self.store.save_attempt(attempt)
         return {"authorizationUrl": attempt.authorization_url, "expiresInSeconds": 600}
 
+    def preflight(self, owner, connection_id):
+        from .creator_r2_preflight import inspect_r2_access
+        provider, subject, credentials = self.store.read_authorization(owner, connection_id)
+        if provider != "cloudflare_r2":
+            raise CloudConsentError("cloud connection unavailable")
+        return inspect_r2_access(owner=owner, connection_id=connection_id,
+            provider_subject=subject, credentials=credentials)
+
     def callback(self, raw_query):
         if not isinstance(raw_query, str) or len(raw_query) > 8192:
             raise CloudConsentError("invalid authorization")
@@ -138,7 +147,7 @@ def dispatch(api, environ, start_response, request_id):
     def respond(status, code, title):
         return api._response(start_response, status,
             api._problem(request_id, int(status[:3]), code, title))
-    if method != ("POST" if path == START else "GET"):
+    if method != ("POST" if path in {START, PREFLIGHT} else "GET"):
         return respond("405 Method Not Allowed", "method_not_allowed", "Method not allowed")
     try:
         service = CreatorCloudService.from_environment(api.connection_factory)
@@ -157,6 +166,11 @@ def dispatch(api, environ, start_response, request_id):
                 "options": storage_options(), "connections": []}
         elif service is None:
             return respond("503 Service Unavailable", "storage_unavailable", "Cloud storage setup unavailable")
+        elif path == PREFLIGHT:
+            data = api._read_json(environ)
+            if set(data) != {"connectionId"} or not isinstance(data["connectionId"], str):
+                raise CloudConsentError("invalid connection request")
+            payload = service.preflight(owner, data["connectionId"])
         else:
             if api._read_json(environ) != {}:
                 raise CloudConsentError("unexpected request fields")
