@@ -920,7 +920,7 @@ def semantic_topic_candidates(profile, surface="home", limit=5):
     return recalled
 
 
-def rank_candidates(videos, profile=None, surface="home"):
+def rank_candidates(videos, profile=None, surface="home", *, use_neural=True):
     """Rank candidates using local feedback plus optional VidMate reference weights.
 
     The runtime learns from recent impressions and outcomes. If a calibrated
@@ -988,7 +988,7 @@ def rank_candidates(videos, profile=None, surface="home"):
     examples = _event_examples(profile, surface, now)
     import home_topics
     interests = semantic_vectors.build_interest(examples, _tokens, home_topics._match) if personalization_strength > 0 else ([], [])
-    neural_model = two_tower.prepare(examples, _tokens, home_topics._match) if personalization_strength > 0 else None
+    neural_model = two_tower.prepare(examples, _tokens, home_topics._match) if use_neural and personalization_strength > 0 else None
     for feedback_item, label, weight in examples:
         title_terms = _tokens(feedback_item.get("title"))
         creator_terms = _tokens(feedback_item.get("uploader"))
@@ -1186,3 +1186,15 @@ def rank_candidates_json(candidates_json, profile_json="{}", surface="home", exc
             item for item in fallback
             if isinstance(item, dict) and str(item.get("url") or "") != str(exclude_url or "")
         ], ensure_ascii=False, separators=(",", ":"))
+
+
+def evaluate_neural_ranking(cases, k=10):
+    """Explicit offline comparison, never called by the live feed."""
+    import recommendation_evaluation
+    def baseline(items, profile, surface):
+        return rank_candidates(items, profile, surface, use_neural=False)
+    def challenger(items, profile, surface):
+        return rank_candidates(items, profile, surface, use_neural=True)
+    report = recommendation_evaluation.evaluate(cases, baseline, challenger, k=k)
+    report["review"] = recommendation_evaluation.promotion_review(report)
+    return report
