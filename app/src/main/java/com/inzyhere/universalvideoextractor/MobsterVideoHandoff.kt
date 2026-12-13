@@ -3,6 +3,7 @@ package com.inzyhere.universalvideoextractor
 import android.app.Activity
 import android.content.Intent
 import android.os.SystemClock
+import kotlinx.coroutines.flow.asStateFlow
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
@@ -12,16 +13,17 @@ import androidx.compose.ui.unit.dp
 internal object MobsterVideoHandoff {
     data class Official(val item: PlayerQueueItem, val positionMs: Long, val playing: Boolean,
                         val owner: MobsterFeedOwner, val issued: Long = SystemClock.elapsedRealtime())
-    private var pendingOfficial: Official? = null
+    private val pending = kotlinx.coroutines.flow.MutableStateFlow<Official?>(null)
+    val official = pending.asStateFlow()
 
     fun offerOfficial(item: PlayerQueueItem, positionMs: Long, playing: Boolean) {
         if (youtubeVideoId(item.url) == null) return
-        pendingOfficial = Official(item, positionMs.coerceAtLeast(0), playing, MobsterFeedOwner.capture())
+        pending.value = Official(item, positionMs.coerceAtLeast(0), playing, MobsterFeedOwner.capture())
     }
 
     fun takeOfficial(): Official? {
-        val result = pendingOfficial
-        pendingOfficial = null
+        val result = pending.value
+        pending.value = null
         return result?.takeIf { it.owner.matchesCurrent() && SystemClock.elapsedRealtime() - it.issued in 0L..15_000L }
     }
 
