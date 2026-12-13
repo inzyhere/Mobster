@@ -343,7 +343,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
                                 }) { Text("Submit rights declaration") }
                             }
                             if (ready) Button(enabled = !busy, onClick = { publish = id }) { Text("Publish asset") }
-                            if (asset.optString("mediaType") == "audio" &&
+                            if (!asset.optBoolean("creatorCloud") && asset.optString("mediaType") == "audio" &&
                                 asset.optString("publicationState") == "published" &&
                                 asset.optString("visibility") == "public") {
                                 TextButton(enabled = !busy, onClick = { offlineAsset = id }) { Text("Listener downloads") }
