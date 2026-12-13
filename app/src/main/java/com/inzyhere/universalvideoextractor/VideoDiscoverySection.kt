@@ -1347,12 +1347,22 @@ fun VideoDiscoverySection(
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, video.platform)
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_CHANNEL_ID, video.channelId)
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_CHANNEL_URL, video.channelUrl)
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_SURFACE, if (video.isMusic) "music" else "home")
+                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_SURFACE, "home")
+                            if (video.isLive) {
+                                val provider = video.platform.trim().lowercase()
+                                val providerId = mobsterPulseProviderStreamId(provider, video.id, video.url)
+                                val streamId = providerId?.let { mobsterPulseStreamId(provider, it) }
+                                if (!streamId.isNullOrBlank()) {
+                                    putExtra(VideoPlayerActivity.EXTRA_MOBSTER_LIVE_STREAM_ID, streamId)
+                                    putExtra(VideoPlayerActivity.EXTRA_MOBSTER_LIVE_PROVIDER, provider)
+                                    putExtra(VideoPlayerActivity.EXTRA_MOBSTER_LIVE_PROVIDER_STREAM_ID, providerId)
+                                }
+                            }
                             putExtra(
                                 VideoPlayerActivity.EXTRA_PLAYER_QUEUE_JSON,
                                 encodePlayerQueue(
                                     videos.dropWhile { it.url != video.url }.drop(1)
-                                        .filter { !it.isLive && !it.isShort && (!video.isMusic || it.isMusic) }
+                                        .filter { !it.isLive && !it.isShort && (!it.isMusic || youtubeVideoId(it.url) != null) }
                                         .take(20)
                                         .map {
                                             PlayerQueueItem(
@@ -1367,7 +1377,7 @@ fun VideoDiscoverySection(
                                         }
                                 )
                             )
-                            putExtra(VideoPlayerActivity.EXTRA_START_FULLSCREEN, false)
+                            putExtra(VideoPlayerActivity.EXTRA_START_FULLSCREEN, true)
                         })
                     }
                 },
