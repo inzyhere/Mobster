@@ -153,7 +153,7 @@ def decode_xml(raw):
     return raw,ET.fromstring(decoded)
 
 
-def harvest(origin, pending=None, seen=None, *, fetcher=fetch, sleeper=time.sleep, max_maps=MAX_MAPS):
+def harvest(origin, pending=None, seen=None, *, fetcher=fetch, sleeper=time.sleep, max_maps=MAX_MAPS, on_error=None):
     if not 1<=max_maps<=MAX_MAPS: raise ValueError("invalid crawl budget")
     p=urlsplit(origin)
     if not public_url(origin) or p.path not in ("","/") or p.query:
@@ -197,6 +197,7 @@ def harvest(origin, pending=None, seen=None, *, fetcher=fetch, sleeper=time.slee
             # Preserve failure at the front for a later explicit run; do not
             # hammer a publisher or silently skip a failed sitemap.
             queue.appendleft(url)
+            if on_error is not None: on_error("sitemap_unavailable")
             break
         done.add(url)
         if len(done)>MAX_QUEUE: raise ValueError("completed frontier exceeds budget")

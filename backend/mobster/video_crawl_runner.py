@@ -1,0 +1,129 @@
+"""Run a bounded round of approved publisher jobs using durable DB leases.
+
+This CLI is invoked explicitly on an operator machine or approved scheduler.
+It does not provision hosting, keep free web services awake, or start a worker
+inside the search API. A failed or expired lease cannot overwrite new progress.
+"""
+import argparse
+import json
+import os
+import uuid
+from urllib.parse import urlsplit
+
+from .video_search import public_url
+from .video_index import import_documents
+from .video_sitemap_crawler import harvest
+
+MAX_SOURCES=5
+MAX_MAPS=3
+LEASE_SECONDS=900
+
+
+def normalize_origin(value):
+    if not public_url(value):
+        raise ValueError("invalid publisher origin")
+    p=urlsplit(value)
+    if p.path not in ("","/") or p.query or p.fragment:
+        raise ValueError("publisher origin only")
+    return "https://"+p.hostname
+
+
+def register(connection,origin):
+    # Explicit CLI operator action only. No automatic approval of crawled hosts.
+    origin=normalize_origin(origin)
+    with connection.cursor() as cur:
+        cur.execute("""INSERT INTO mobster_video_crawl_source(origin,enabled)
+            VALUES (%s,true) ON CONFLICT(origin) DO UPDATE SET enabled=true""",(origin,))
+    return origin
+
+
+def claim(connection):
+    token=str(uuid.uuid4())
+    with connection.cursor() as cur:
+        cur.execute("""WITH due AS (
+            SELECT origin FROM mobster_video_crawl_source
+            WHERE enabled AND next_due_at<=now()
+              AND (lease_until IS NULL OR lease_until<=now())
+            ORDER BY next_due_at,origin LIMIT 1 FOR UPDATE SKIP LOCKED
+        )
+        UPDATE mobster_video_crawl_source s
+        SET lease_token=%s,lease_until=now()+%s*interval '1 second'
+        FROM due WHERE s.origin=due.origin
+        RETURNING s.origin,s.pending,s.seen,s.consecutive_failures""",(token,LEASE_SECONDS))
+        value=cur.fetchone()
+    if value is None: return None
+    origin,pending,seen,failures=value
+    return origin,token,pending,seen,failures
+
+
+def finish(connection,job,documents,pending,seen,error):
+    origin,token,_,_,failures=job
+    with connection.cursor() as cur:
+        cur.execute("""SELECT origin FROM mobster_video_crawl_source
+            WHERE origin=%s AND enabled AND lease_token=%s
+              AND lease_until>now() FOR UPDATE""",(origin,token))
+        if cur.fetchone() is None:
+            return False
+        # Index writes and checkpoint updates share a transaction. If either
+        # fails the whole batch is replayable after lease expiry.
+        count=import_documents(connection,documents)
+        if error:
+            failures=min(failures+1,10)
+            delay=min(86400,300*2**min(failures-1,8))
+        else:
+            failures=0
+            delay=60 if pending else 86400
+        cur.execute("""UPDATE mobster_video_crawl_source SET
+            pending=%s::jsonb,seen=%s::jsonb,consecutive_failures=%s,
+            next_due_at=now()+%s*interval '1 second',last_finished_at=now(),
+            last_error=%s,last_record_count=%s,lease_token=NULL,lease_until=NULL
+            WHERE origin=%s AND lease_token=%s""",
+            (json.dumps(pending),json.dumps(seen),failures,delay,error,count,origin,token))
+    return True
+
+
+def run_round(connection_factory,*,max_sources=MAX_SOURCES,harvester=harvest):
+    if type(max_sources) is not int or not 1<=max_sources<=MAX_SOURCES:
+        raise ValueError("invalid source budget")
+    output=[]
+    for _ in range(max_sources):
+        with connection_factory() as db:
+            job=claim(db)
+        if job is None: break
+        origin,_,pending,seen,_=job
+        errors=[]
+        try:
+            docs,following,done,requests=harvester(origin,pending or None,seen if pending else None,
+                max_maps=MAX_MAPS,on_error=errors.append)
+            error=errors[0] if errors else None
+        except Exception:
+            # No URL, raw payload or credentials in operational output.
+            docs,following,done,requests=[],pending,seen,0
+            error="publisher_unavailable"
+        with connection_factory() as db:
+            accepted=finish(db,job,docs,following,done,error)
+        output.append({"origin":origin,"indexed":len(docs) if accepted else 0,
+            "requests":requests,"pending":len(following),"checkpointed":accepted,
+            "status":error or "ok" if accepted else "lease_lost"})
+    return output
+
+
+def main():
+    parser=argparse.ArgumentParser(description="Bounded publisher video crawl rounds")
+    sub=parser.add_subparsers(dest="command",required=True)
+    reg=sub.add_parser("register",help="Explicitly approve a publisher after reviewing its terms")
+    reg.add_argument("origin")
+    run=sub.add_parser("run")
+    run.add_argument("--max-sources",type=int,default=MAX_SOURCES)
+    args=parser.parse_args()
+    import psycopg
+    def connect():
+        return psycopg.connect(os.environ["DATABASE_URL"],connect_timeout=5)
+    if args.command=="register":
+        with connect() as db:
+            print(json.dumps({"registered":register(db,args.origin)}))
+    else:
+        print(json.dumps(run_round(connect,max_sources=args.max_sources)))
+
+if __name__=="__main__":
+    main()
