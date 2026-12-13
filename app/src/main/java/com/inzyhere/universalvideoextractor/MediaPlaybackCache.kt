@@ -227,6 +227,7 @@ private class ManifestAwareDataSource(
 @OptIn(UnstableApi::class)
 object MediaPlaybackCache {
     private const val MAX_CACHE_BYTES = 256L * 1024L * 1024L
+    private const val MAX_AUDIO_CACHE_BYTES = 128L * 1024L * 1024L
     /**
      * Default headers are configured on the upstream factory, not copied into
      * DataSpec.httpRequestHeaders. Include them here as well as per-request
@@ -256,6 +257,7 @@ object MediaPlaybackCache {
         }
     }
     @Volatile private var instance: SimpleCache? = null
+    @Volatile private var audioInstance: SimpleCache? = null
     @Volatile private var sharedCronetEngine: CronetEngine? = null
     private val cronetExecutor: ExecutorService by lazy {
         Executors.newSingleThreadExecutor { runnable ->
@@ -274,6 +276,17 @@ object MediaPlaybackCache {
                 instance = it
                 Log.i("MobsterPlaybackMetrics", "media_cache_initialized max_bytes=$MAX_CACHE_BYTES")
             }
+        }
+    }
+
+    private fun audioCache(context: Context): SimpleCache {
+        audioInstance?.let { return it }
+        return synchronized(this) {
+            audioInstance ?: SimpleCache(
+                File(context.applicationContext.cacheDir, "mobster_audio"),
+                LeastRecentlyUsedCacheEvictor(MAX_AUDIO_CACHE_BYTES),
+                StandaloneDatabaseProvider(context.applicationContext)
+            ).also { audioInstance = it }
         }
     }
 
@@ -315,14 +328,15 @@ object MediaPlaybackCache {
             .setDefaultRequestProperties(headers)
     }
 
-    fun dataSourceFactory(context: Context, headers: Map<String, String> = emptyMap()): DataSource.Factory {
+    fun dataSourceFactory(context: Context, headers: Map<String, String> = emptyMap(),
+                          publicAudio: Boolean = false): DataSource.Factory {
         val upstream = DefaultDataSource.Factory(
             context.applicationContext,
             httpFactory(context.applicationContext, headers)
         )
         val measuredUpstream = MeasuringDataSourceFactory(upstream)
         val cachedMedia = CacheDataSource.Factory()
-            .setCache(cache(context))
+            .setCache(if (publicAudio) audioCache(context) else cache(context))
             .setCacheKeyFactory(cacheKeyFactory(headers))
             .setUpstreamDataSourceFactory(measuredUpstream)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
@@ -344,4 +358,8 @@ object MediaPlaybackCache {
 
     fun mediaSourceFactory(context: Context, headers: Map<String, String> = emptyMap()) =
         DefaultMediaSourceFactory(dataSourceFactory(context, headers))
+
+    /** Keep public audio cache eviction independent from large video segments. */
+    fun publicAudioSourceFactory(context: Context, headers: Map<String, String> = emptyMap()) =
+        DefaultMediaSourceFactory(dataSourceFactory(context, headers, publicAudio = true))
 }
