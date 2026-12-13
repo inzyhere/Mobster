@@ -247,7 +247,7 @@ class MobsterPlaybackService : MediaSessionService() {
                         .setConnectTimeoutMs(5_000).setReadTimeoutMs(5_000)
                         .setAllowCrossProtocolRedirects(false)
                 ).createMediaSource(item)
-                else MediaPlaybackCache.mediaSourceFactory(this@MobsterPlaybackService,
+                else MediaPlaybackCache.publicAudioSourceFactory(this@MobsterPlaybackService,
                     resolvedAudioHeaders(payload)).createMediaSource(item)
                 val rank = if (activeWarmAudio?.rank == AUDIO_WARM_RANK) AUDIO_WARM_RANK + 1 else AUDIO_WARM_RANK
                 val entry = WarmAudio(next.url, owner, generation, SystemClock.elapsedRealtime(), payload, item, source, rank)
@@ -563,7 +563,16 @@ class MobsterPlaybackService : MediaSessionService() {
             val source = managed ?: if (audioUrl.startsWith("https://") || audioUrl.startsWith("http://")) {
                 val map = resolvedAudioHeaders(resolved)
                 val audioItem = resolvedAudioItem(resolved, playbackKey)
-                MediaPlaybackCache.mediaSourceFactory(this@MobsterPlaybackService, map).createMediaSource(audioItem)
+                if (MobsterMusicFeedApi.contentId(playbackKey) != null) {
+                    // Account-scoped grants must not populate the public disk cache.
+                    androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
+                        androidx.media3.datasource.DefaultHttpDataSource.Factory()
+                            .setDefaultRequestProperties(map)
+                            .setConnectTimeoutMs(5_000).setReadTimeoutMs(12_000)
+                            .setAllowCrossProtocolRedirects(false)
+                    ).createMediaSource(audioItem)
+                } else MediaPlaybackCache.publicAudioSourceFactory(this@MobsterPlaybackService, map)
+                    .createMediaSource(audioItem)
             } else createResolvedMediaSource(resolved)
             preloadedHomeSources.values.forEach { preloadManager.remove(it.source) }
             preloadedHomeSources.clear()
