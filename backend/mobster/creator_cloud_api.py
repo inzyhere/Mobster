@@ -1,0 +1,175 @@
+"""Feature-gated creator storage consent API.
+
+No bucket creation, billing activation or public upload authorization here.
+Provider credentials are never returned to the app. The browser callback
+returns a static completion page; authenticated clients re-fetch their status.
+"""
+from __future__ import annotations
+
+import os
+import re
+import time
+from urllib.parse import parse_qs, urlsplit
+
+import requests
+
+from .creator_cloud_onboarding import (
+    CloudConsentError, begin_cloudflare_consent, exchange_cloudflare_code,
+    storage_options,
+)
+from .creator_cloud_store import CredentialVault, CreatorCloudStore
+
+OPTIONS = "/me/storage/connections"
+START = "/me/storage/cloudflare/connect"
+CALLBACK = "/storage/cloudflare/callback"
+ROUTES = {OPTIONS, START, CALLBACK}
+CF_ACCOUNTS = "https://api.cloudflare.com/client/v4/accounts"
+_ACCOUNT = re.compile(r"^[a-f0-9]{32}$")
+
+
+def verified_single_account(access_token, *, http_get=requests.get):
+    """Never take a provider account ID from client input or a decoded JWT."""
+    try:
+        reply = http_get(CF_ACCOUNTS, headers={"Authorization": "Bearer " + access_token},
+                         params={"page": 1, "per_page": 5},
+                         timeout=(5, 15), allow_redirects=False)
+        if reply.status_code != 200:
+            raise CloudConsentError("cloud account verification unavailable")
+        data = reply.json()
+        rows = data["result"]
+        info = data["result_info"]
+        if (data.get("success") is not True or not isinstance(rows, list)
+                or len(rows) != 1 or info.get("total_count") != 1):
+            raise CloudConsentError("authorize exactly one Cloudflare account")
+        subject = rows[0]["id"]
+        if not isinstance(subject, str) or not _ACCOUNT.fullmatch(subject):
+            raise CloudConsentError("cloud account verification unavailable")
+        return subject
+    except CloudConsentError:
+        raise
+    except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError):
+        raise CloudConsentError("cloud account verification unavailable") from None
+
+
+class CreatorCloudService:
+    def __init__(self, store, *, client_id, client_secret, redirect_uri, scopes,
+                 exchange=exchange_cloudflare_code, verify_account=verified_single_account):
+        self.store = store
+        self.client_id = client_id
+        self.client_secret = client_secret
+        self.redirect_uri = redirect_uri
+        self.scopes = scopes
+        self.exchange = exchange
+        self.verify_account = verify_account
+
+    @classmethod
+    def from_environment(cls, connection_factory):
+        if os.getenv("MOBSTER_CREATOR_CLOUD_CONSENT_ENABLED") != "true":
+            return None
+        client_id = os.getenv("MOBSTER_CF_OAUTH_CLIENT_ID", "").strip()
+        secret = os.getenv("MOBSTER_CF_OAUTH_CLIENT_SECRET", "").strip()
+        redirect = os.getenv("MOBSTER_CF_OAUTH_REDIRECT_URI", "").strip()
+        scopes = os.getenv("MOBSTER_CF_OAUTH_SCOPES", "").split()
+        try:
+            parts = urlsplit(redirect)
+            if (not client_id or not secret or "account.read" not in scopes
+                    or "offline_access" not in scopes or parts.path != CALLBACK):
+                return None
+            # Validate configuration without starting a stored attempt.
+            begin_cloudflare_consent("00000000-0000-0000-0000-000000000001",
+                client_id=client_id, redirect_uri=redirect, scopes=scopes)
+            vault = CredentialVault.from_environment()
+        except (CloudConsentError, ValueError):
+            return None
+        return cls(CreatorCloudStore(connection_factory, vault), client_id=client_id,
+                   client_secret=secret, redirect_uri=redirect, scopes=scopes)
+
+    def options(self, owner):
+        return {"options": storage_options(cloudflare_ready=True),
+                "connections": self.store.list_connections(owner)}
+
+    def start(self, owner):
+        attempt = begin_cloudflare_consent(owner, client_id=self.client_id,
+            redirect_uri=self.redirect_uri, scopes=self.scopes)
+        self.store.save_attempt(attempt)
+        return {"authorizationUrl": attempt.authorization_url, "expiresInSeconds": 600}
+
+    def callback(self, raw_query):
+        if not isinstance(raw_query, str) or len(raw_query) > 8192:
+            raise CloudConsentError("invalid authorization")
+        try:
+            query = parse_qs(raw_query, keep_blank_values=True, max_num_fields=8)
+        except ValueError:
+            raise CloudConsentError("invalid authorization") from None
+        if (set(query) - {"state", "code", "error", "error_description", "error_uri", "iss"}
+                or any(len(v) != 1 for v in query.values()) or "state" not in query):
+            raise CloudConsentError("invalid authorization")
+        if "iss" in query and query["iss"][0] != "https://dash.cloudflare.com":
+            raise CloudConsentError("invalid authorization")
+        owner, verifier = self.store.consume_attempt(query["state"][0])
+        if "error" in query or not query.get("code", [""])[0]:
+            raise CloudConsentError("authorization cancelled or unavailable")
+        credentials = self.exchange(client_id=self.client_id, client_secret=self.client_secret,
+            redirect_uri=self.redirect_uri, code=query["code"][0], verifier=verifier)
+        subject = self.verify_account(credentials["access_token"])
+        credentials = dict(credentials, expires_at=int(time.time()) + credentials["expires_in"])
+        self.store.save_authorization(owner, "cloudflare_r2", subject, credentials)
+
+
+def _completion(start_response, success):
+    # No tokens, state, account identifiers, remote assets or query echoes.
+    title = "Cloud account authorized" if success else "Cloud connection not completed"
+    text = ("Return to Mobster to continue storage setup." if success
+            else "Return to Mobster and try connecting again.")
+    body = ("<!doctype html><html lang='en'><meta charset='utf-8'>"
+            "<meta name='viewport' content='width=device-width, initial-scale=1'>"
+            "<title>" + title + "</title><h1>" + title + "</h1><p>" + text + "</p></html>").encode()
+    start_response("200 OK" if success else "400 Bad Request", [
+        ("Content-Type", "text/html; charset=utf-8"), ("Content-Length", str(len(body))),
+        ("Cache-Control", "no-store"), ("Referrer-Policy", "no-referrer"),
+        ("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"),
+        ("X-Content-Type-Options", "nosniff"),
+    ])
+    return [body]
+
+
+def dispatch(api, environ, start_response, request_id):
+    path, method = environ.get("PATH_INFO"), environ.get("REQUEST_METHOD", "GET").upper()
+    def respond(status, code, title):
+        return api._response(start_response, status,
+            api._problem(request_id, int(status[:3]), code, title))
+    if method != ("POST" if path == START else "GET"):
+        return respond("405 Method Not Allowed", "method_not_allowed", "Method not allowed")
+    try:
+        service = CreatorCloudService.from_environment(api.connection_factory)
+        if path == CALLBACK:
+            if service is None:
+                return _completion(start_response, False)
+            service.callback(environ.get("QUERY_STRING", ""))
+            return _completion(start_response, True)
+        owner = api._account_id(environ)
+        if not owner:
+            raise PermissionError("sign-in required")
+        if environ.get("QUERY_STRING"):
+            raise CloudConsentError("unexpected query")
+        if path == OPTIONS:
+            payload = service.options(owner) if service else {
+                "options": storage_options(), "connections": []}
+        elif service is None:
+            return respond("503 Service Unavailable", "storage_unavailable", "Cloud storage setup unavailable")
+        else:
+            if api._read_json(environ) != {}:
+                raise CloudConsentError("unexpected request fields")
+            payload = service.start(owner)
+        return api._response(start_response, "200 OK", payload)
+    except PermissionError:
+        return respond("401 Unauthorized", "unauthorized", "Sign-in required")
+    except CloudConsentError:
+        if path == CALLBACK:
+            return _completion(start_response, False)
+        return respond("400 Bad Request", "cloud_connection_failed", "Cloud connection could not be completed")
+    except Exception:
+        # Avoid logging raw callback URLs, credentials or provider responses.
+        if path == CALLBACK:
+            return _completion(start_response, False)
+        return respond("503 Service Unavailable", "storage_unavailable", "Cloud storage setup unavailable")
