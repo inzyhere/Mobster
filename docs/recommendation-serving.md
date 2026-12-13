@@ -91,3 +91,17 @@ required. Existing query, block, novelty and relevance gates remain active.
 This is observational reward estimation, not an unbiased contextual bandit:
 actual exposure attribution and action propensities are still required for
 causal online evaluation. Coefficients are uncalibrated until replay tests.
+
+## Session-sequence ranking
+
+A portable first-order transition model learns directed lexical relationships
+between distinct, sufficiently consumed media items on each surface. It uses
+existing timestamped playback events, a 30-minute inactivity boundary, seven-day
+transition half-life and a bounded score bonus of 0.7. Repeated progress ticks
+cannot manufacture transitions; explicit negative feedback breaks the positive
+sequence. Only unfiltered Home, Shorts and Music use the new component, and
+only with personalization enabled. No new telemetry or stored session identity
+is introduced. Repeated visits to the same item collapse to its first qualified
+consumption in the bounded history, so this is not a complete session sequence
+log or a neural next-item predictor. Validate ranking quality and latency before
+release.
