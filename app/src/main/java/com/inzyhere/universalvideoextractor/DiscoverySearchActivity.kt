@@ -547,6 +547,7 @@ private fun DiscoverySearchScreen(
                     put(JSONObject().put("url", result.url).put("title", result.title)
                         .put("thumbnail", result.thumbnail).put("uploader", result.uploader)
                         .put("platform", result.platform).put("duration", result.duration)
+                        .put("width", result.width).put("height", result.height)
                         .put("channel_follower_count", result.creatorFollowers)
                         .put("channel_id", result.channelId).put("channel_url", result.channelUrl)
                         .put("creator_avatar", result.creatorAvatar).put("like_count", result.likeCount))
