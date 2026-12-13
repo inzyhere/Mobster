@@ -68,15 +68,25 @@ internal fun MobsterPlaybackMiniPlayer(
     val audioRequest by MobsterAudioLaunch.requests.collectAsState()
     var expandSerial by remember { mutableIntStateOf(0) }
     var consumedExpandSerial by remember { mutableIntStateOf(0) }
+    DisposableEffect(context, binder, resumed) {
+        MobsterAudioLaunch.registerHost(context, binder != null && resumed)
+        onDispose { MobsterAudioLaunch.registerHost(context, false) }
+    }
     LaunchedEffect(audioRequest, binder, resumed) {
         val service = binder ?: return@LaunchedEffect
         val request = audioRequest ?: return@LaunchedEffect
         if (!resumed) return@LaunchedEffect
         val start = MobsterAudioLaunch.take(context, request) ?: return@LaunchedEffect
-        context.startService(Intent(context, MobsterPlaybackService::class.java)
-            .setAction(MobsterPlaybackService.ACTION_LOCAL_BIND))
-        service.startAudio(start.initial, start.queue, start.local, start.attach)
-        expandSerial++
+        try {
+            context.startService(Intent(context, MobsterPlaybackService::class.java)
+                .setAction(MobsterPlaybackService.ACTION_LOCAL_BIND))
+            service.startAudio(start.initial, start.queue, start.local, start.attach)
+            expandSerial++
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (_: Exception) {
+            android.widget.Toast.makeText(context, "Could not start music. Try again.",
+                android.widget.Toast.LENGTH_SHORT).show()
+        }
     }
 
     DisposableEffect(lifecycle) {

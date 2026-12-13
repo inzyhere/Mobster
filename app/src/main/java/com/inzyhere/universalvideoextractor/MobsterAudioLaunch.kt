@@ -60,11 +60,17 @@ private fun audioHostActivity(context: Context): Activity? {
 internal object MobsterAudioLaunch {
     data class Request(val host: WeakReference<Activity>, val start: MobsterAudioStart,
                        val owner: MobsterFeedOwner, val issued: Long = SystemClock.elapsedRealtime())
+    private val readyHosts = java.util.WeakHashMap<Activity, Boolean>()
+    fun registerHost(context: Context, ready: Boolean) {
+        val host = audioHostActivity(context) ?: return
+        if (ready) readyHosts[host] = true else readyHosts.remove(host)
+    }
     private val pending = MutableStateFlow<Request?>(null)
     val requests = pending.asStateFlow()
     fun submit(context: Context, intent: Intent): Boolean {
         val activity = audioHostActivity(context) ?: return false
         if (activity !is MainActivity && activity !is DiscoverySearchActivity) return false
+        if (readyHosts[activity] != true) return false
         val start = parseMobsterAudioStart(intent) ?: return false
         if (start.attach) return false
         pending.value = Request(WeakReference(activity), start, MobsterFeedOwner.capture())
