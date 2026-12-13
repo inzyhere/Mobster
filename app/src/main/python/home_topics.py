@@ -1,5 +1,7 @@
 """Local topic suggestions and topic-feed relevance; never emit private titles."""
 import math
+import time
+import temporal_interests
 from collections import Counter
 from recommendation_engine import _tokens, _safe_float
 
@@ -69,11 +71,12 @@ def matches_topic(row, topic):
     return label in _match(text)
 
 
-def interest_topics(profile, candidates=(), limit=8, surface='home'):
+def interest_topics(profile, candidates=(), limit=8, surface='home', now=None):
     profile = profile if isinstance(profile, dict) else {}
     strength = _safe_float(profile.get("personalization_strength", .65), .65)
     limit = max(1, min(int(limit), 10))
     scores = Counter()
+    now = time.time() if now is None else now
     if strength > 0:
         events = profile.get("feedback_events") or []
         events = events[-500:] if isinstance(events, list) else []
@@ -100,10 +103,24 @@ def interest_topics(profile, candidates=(), limit=8, surface='home'):
                 labels = _match(str(event.get("title", "")) + " " + str(event.get("topic", "")))
                 event_surface = event.get('surface', 'home')
                 same_surface = event_surface == surface or (surface == 'home' and event_surface == 'videos')
-                signals[(url, kind)] = (weight * (1.0 if same_surface else .35), index, labels)
-        for weight, index, labels in signals.values():
+                stamp = temporal_interests.timestamp(event.get("at"), now)
+                signals[(url, kind)] = (weight * (1.0 if same_surface else .35), index, labels, stamp)
+        for weight, index, labels, stamp in signals.values():
+            # Missing timestamps retain the old bounded order-based heuristic.
+            # Dated evidence instead decays with actual elapsed time.
+            freshness = (.65 * temporal_interests.decay(stamp, now, temporal_interests.RECENT)
+                         + .35 * temporal_interests.decay(stamp, now, 30 * temporal_interests.DAY)
+                         if stamp is not None else .4 + .6 * (index + 1) / max(1, len(events)))
             for label in labels:
-                scores[label] += weight * (.4 + .6 * (index + 1) / max(1, len(events))) / max(1, math.sqrt(len(labels)))
+                scores[label] += weight * freshness / max(1, math.sqrt(len(labels)))
+        temporal = temporal_interests.interest_signals(profile, surface, _tokens, now=now)
+        # The same reversible short/long-term signals also influence labels.
+        # A modest residual preserves cold-start behavior.
+        for label, aliases in TOPICS.items():
+            texts = (label,) + aliases
+            values = [temporal_interests.score({"title": text}, temporal, _tokens) for text in texts]
+            strongest = max(values, key=abs, default=0.)
+            scores[label] += 2.0 * strongest
         affinity = profile.get("topic_affinity") or {}
         if isinstance(affinity, dict):
             for text, value in affinity.items():
