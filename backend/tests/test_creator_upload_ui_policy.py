@@ -28,7 +28,7 @@ class CreatorUploadUiPolicyTests(unittest.TestCase):
         multipart.store.list_connections.assert_not_called()
 
     def test_capacity_subtracts_reservations(self):
-        multipart=Mock()
+        multipart=MagicMock()
         db=MagicMock()
         multipart.connect.return_value.__enter__.return_value=db
         db.cursor.return_value.__enter__.return_value.fetchone.return_value=(200,)
