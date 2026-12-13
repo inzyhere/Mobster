@@ -1641,9 +1641,16 @@ class PostgresFeedRepository:
             account_id, account_id, account_id,
             account_id, account_id, (len(pending) if pending else window_limit + 1),
         )
-        if injected and not pending:
+        if injected:
+            if pending:
+                from .recommendation import vector_index
+                # Supplement candidates retain the stricter public eligibility
+                # requirement even if their publication settings change.
+                extra_condition = "AND (NOT (c.content_id = ANY(%s::uuid[])) OR (" + vector_index._PUBLIC + "))"
+            else:
+                extra_condition = "AND NOT (c.content_id = ANY(%s::uuid[]))"
             query = query.replace("GROUP BY c.content_id, a.username, sp.attachment_content_id",
-                "AND NOT (c.content_id = ANY(%s::uuid[]))\n                   GROUP BY c.content_id, a.username, sp.attachment_content_id")
+                extra_condition + "\n                   GROUP BY c.content_id, a.username, sp.attachment_content_id")
             params = (*params[:-1], injected, params[-1])
         with self.connection.cursor() as cur:
             cur.execute(query, params)
