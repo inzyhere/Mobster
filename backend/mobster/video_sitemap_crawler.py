@@ -18,14 +18,14 @@ import time
 from urllib.parse import urlsplit
 import xml.etree.ElementTree as ET
 
-from .video_index import MAX_XML, NS, parse_sitemap, import_documents
+from .video_index import MAX_XML, MAX_ROWS, NS, parse_sitemap, import_documents
 from .video_search import public_url
 
 AGENT = "MobsterVideoBot"
 MAX_ROBOTS = 512 * 1024
 MAX_QUEUE = 2000
 MAX_MAPS = 12
-MAX_ROWS_PER_RUN = 10000
+MAX_ROWS_PER_RUN = MAX_ROWS
 
 
 def same_origin(url, origin):
@@ -64,7 +64,8 @@ def fetch(url, origin, max_bytes):
     connection=PinnedHTTPS(p.hostname,public_addresses(p.hostname)[0])
     deadline=time.monotonic()+20
     try:
-        connection.request("GET",p.path or "/" if not p.query else (p.path or "/")+"?"+p.query,
+        target=(p.path or "/")+("?" + p.query if p.query else "")
+        connection.request("GET",target,
             headers={"User-Agent":AGENT+"/1.0","Accept-Encoding":"identity",
                      "Accept":"application/xml,text/xml,text/plain,application/gzip"})
         response=connection.getresponse()
@@ -134,7 +135,7 @@ def robots_policy(raw):
     def allowed(url):
         p=urlsplit(url)
         # Deny encoded paths conservatively rather than misinterpret robots rules.
-        if "%" in p.path or "%" in p.query: return False
+        if "%" in p.path or "%" in p.query or any(part in {".",".."} for part in p.path.split("/")): return False
         if any("%" in rule.pattern for rule in denies): return False
         return not any(rule.search((p.path or "/")+("?" + p.query if p.query else "")) for rule in denies)
     return allowed,maps,delay
@@ -192,7 +193,7 @@ def harvest(origin, pending=None, seen=None, *, fetcher=fetch, sleeper=time.slee
                 documents.update((d[0],d) for d in batch)
             else:
                 raise ValueError("unsupported sitemap root")
-        except (OSError,ValueError,ET.ParseError,http.client.HTTPException):
+        except (OSError,EOFError,ValueError,ET.ParseError,http.client.HTTPException):
             # Preserve failure at the front for a later explicit run; do not
             # hammer a publisher or silently skip a failed sitemap.
             queue.appendleft(url)
@@ -228,7 +229,7 @@ def main():
         import_documents(db,docs)
     # Persist only after database commit. Crash before rename safely replays upserts.
     args.checkpoint.parent.mkdir(parents=True,exist_ok=True)
-    temp=args.checkpoint.with_suffix(".tmp")
+    temp=args.checkpoint.with_name(args.checkpoint.name+".tmp")
     with temp.open("w",encoding="utf-8") as f:
         json.dump({"origin":args.origin,"pending":following,"seen":done},f)
         f.flush()
