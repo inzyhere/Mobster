@@ -1857,13 +1857,20 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         "movie scene shorts", "travel shorts", "tech shorts",
     )
     learned_topics = home_topics.interest_topics(profile, limit=8, surface="home")
+    semantic_home = recommendation_engine.semantic_topic_candidates(profile, "home") if generic_home else []
+    # Interleave semantic recall with the existing interest lanes, preserving
+    # both sources of relevance and keeping the exploration tail.
+    home_topics_order = list(dict.fromkeys(semantic_home + learned_topics))
     home_lanes = list(dict.fromkeys(
-        [topic.lower() + " videos" for topic in learned_topics] +
+        [topic.lower() + " videos" for topic in home_topics_order] +
         _personalized_discovery_lanes(profile, "home", home_lanes)))
     # Share the local semantic interest model with Shorts while keeping
     # format-specific retrieval terms and the Shorts-specific final ranker.
+    semantic_shorts = recommendation_engine.semantic_topic_candidates(profile, "shorts", 4) if generic_shorts else []
+    shorts_topics_order = list(dict.fromkeys(semantic_shorts +
+        home_topics.interest_topics(profile, limit=5, surface="shorts")))
     shorts_lanes = list(dict.fromkeys(
-        [topic.lower() + " shorts" for topic in home_topics.interest_topics(profile, limit=5, surface="shorts")] +
+        [topic.lower() + " shorts" for topic in shorts_topics_order] +
         _personalized_discovery_lanes(profile, "shorts", shorts_lanes)))
     # Home discovery fans out across independent video platforms. YouTube uses
     # yt-dlp's native search; other providers use domain-targeted public-index
