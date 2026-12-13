@@ -2875,8 +2875,22 @@ async fn run_crawl_daemon(seed: &str, data_dir: &Path) -> Result<()> {
 
 /// Export a bounded snapshot of independently indexed watch-page metadata.
  /// No external search request and no topic list: iterate the live index itself.
-fn export_video_snapshot(data_dir: &Path, output: &Path) -> Result<usize> {
+fn write_video_snapshot(output: &Path, records: &[serde_json::Value]) -> Result<()> {
+    let payload = serde_json::json!({"version":1,"kind":"crawler_video_snapshot","admission":"primary-video-v1","records":records});
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(output)?;
+    serde_json::to_writer(&mut file,&payload)?;
+    file.write_all(b"\n")?;
+    file.sync_all()?;
+    Ok(())
+}
+
+fn export_video_snapshot(data_dir: &Path, output: &Path, sharded: bool) -> Result<usize> {
     const MAX_EXPORT: usize = 5_000;
+    const SHARD_ROWS: usize = 500;
+    const MAX_SHARDS: usize = 10_000;
+    if sharded { fs::create_dir(output)?; }
+    let mut total = 0usize;
+    let mut shards = 0usize;
     let (index, fields) = open_or_create_index(data_dir)?;
     let _lock = lock_index_maintenance_shared(data_dir)?;
     let reader = index.reader()?;
@@ -2901,7 +2915,7 @@ fn export_video_snapshot(data_dir: &Path, output: &Path) -> Result<usize> {
             // Preserve fetched-page provenance rather than invent a publisher sitemap.
             if !url.starts_with("https://") || !source.starts_with("https://")
                 || !thumbnail.starts_with("https://") || title.trim().is_empty() { continue; }
-            if records.len() >= MAX_EXPORT {
+            if !sharded && records.len() >= MAX_EXPORT {
                 return Err(anyhow!("snapshot exceeds 5000 records; use the local Tantivy node for larger indexes"));
             }
             records.push(serde_json::json!({
@@ -2909,14 +2923,36 @@ fn export_video_snapshot(data_dir: &Path, output: &Path) -> Result<usize> {
                 "duration":text(fields.duration),"publishedAt":text(fields.published_at),
                 "observedAt":fetched
             }));
+            total += 1;
+            if sharded && records.len() == SHARD_ROWS {
+                if shards >= MAX_SHARDS { return Err(anyhow!("snapshot shard budget exceeded")); }
+                write_video_snapshot(&output.join(format!("part-{shards:06}.json")), &records)?;
+                shards += 1;
+                records.clear();
+            }
         }
     }
-    let payload = serde_json::json!({"version":1,"kind":"crawler_video_snapshot","admission":"primary-video-v1","records":records});
-    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(output)?;
-    serde_json::to_writer(&mut file,&payload)?;
-    file.write_all(b"\n")?;
-    file.sync_all()?;
-    Ok(records.len())
+    if sharded {
+        if !records.is_empty() {
+            if shards >= MAX_SHARDS { return Err(anyhow!("snapshot shard budget exceeded")); }
+            write_video_snapshot(&output.join(format!("part-{shards:06}.json")), &records)?;
+            shards += 1;
+        }
+        // A manifest is published only after every shard has been synced.
+        // Incomplete directories are deliberately not importable.
+        let manifest = serde_json::json!({"version":1,"kind":"crawler_video_snapshot_manifest",
+            "admission":"primary-video-v1","shards":shards,"records":total,"shardRows":SHARD_ROWS});
+        let temp = output.join("manifest.tmp");
+        let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
+        serde_json::to_writer(&mut file,&manifest)?;
+        file.write_all(b"\n")?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(temp,output.join("manifest.json"))?;
+    } else {
+        write_video_snapshot(output,&records)?;
+    }
+    Ok(total)
 }
 
 #[cfg(test)]
@@ -2938,7 +2974,7 @@ fn validate_bind(bind: SocketAddr) -> Result<()> {
     Ok(())
 }
 fn print_usage() {
-    eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  ingest-warc <file.warc.gz> [data-dir]\n  rebuild-index [data-dir] [archive.warc.gz]\n  rank-hosts [data-dir]\n  seed-file <file.txt> [data-dir]\n  common-crawl-hosts <hosts.csv> [data-dir]\n  common-crawl-import <records.csv> [data-dir] [max-records:1-1000]\n  peer-advertise <https-base-url> [data-dir] [operator-label] [ttl-seconds]\n  peer-sync <https-directory-url> [data-dir]\n  peer-import <advertisement.json> [data-dir]\n  peer-list [data-dir]\n  peer-approve <node-id> [data-dir]\n  peer-revoke <node-id> [data-dir]\n  snapshot-upload [data-dir]\n  snapshot-restore <node-id> [data-dir]\n  crawl-once <url> [data-dir]\n  crawl-run <seed-url-or-> <max-pages:1-1000> [data-dir]\n  export-video-snapshot <new.json> [data-dir]\n  crawl-daemon <seed-url> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
+    eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  ingest-warc <file.warc.gz> [data-dir]\n  rebuild-index [data-dir] [archive.warc.gz]\n  rank-hosts [data-dir]\n  seed-file <file.txt> [data-dir]\n  common-crawl-hosts <hosts.csv> [data-dir]\n  common-crawl-import <records.csv> [data-dir] [max-records:1-1000]\n  peer-advertise <https-base-url> [data-dir] [operator-label] [ttl-seconds]\n  peer-sync <https-directory-url> [data-dir]\n  peer-import <advertisement.json> [data-dir]\n  peer-list [data-dir]\n  peer-approve <node-id> [data-dir]\n  peer-revoke <node-id> [data-dir]\n  snapshot-upload [data-dir]\n  snapshot-restore <node-id> [data-dir]\n  crawl-once <url> [data-dir]\n  crawl-run <seed-url-or-> <max-pages:1-1000> [data-dir]\n  export-video-snapshot <new.json> [data-dir]\n  export-video-snapshot-dir <new-directory> [data-dir]\n  crawl-daemon <seed-url> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
 }
 
 #[tokio::main]
@@ -3147,10 +3183,10 @@ async fn main() -> Result<()> {
                 }
             }
         }
-        "export-video-snapshot" => {
+        "export-video-snapshot" | "export-video-snapshot-dir" => {
             let output = args.get(1).ok_or_else(|| anyhow!("missing output file"))?;
             let data_dir = PathBuf::from(args.get(2).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
-            let count = export_video_snapshot(&data_dir, Path::new(output))?;
+            let count = export_video_snapshot(&data_dir, Path::new(output), command == "export-video-snapshot-dir")?;
             info!(count, "independent crawler video snapshot exported");
         }
         "crawl-run" => {

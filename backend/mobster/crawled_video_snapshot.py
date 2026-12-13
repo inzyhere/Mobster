@@ -66,11 +66,56 @@ def import_snapshot(connection,docs):
             AND mobster_video_search_document.observed_at<=excluded.observed_at""",docs)
     return len(docs)
 
+SHARD_ROWS=500
+MAX_SHARDS=10000
+
+def directory_manifest(directory):
+    with (directory/"manifest.json").open("rb") as f:
+        raw=f.read(4097)
+    if len(raw)>4096: raise ValueError("oversized snapshot manifest")
+    value=json.loads(raw)
+    if not isinstance(value,dict) or value.get("version")!=1 or value.get("kind")!="crawler_video_snapshot_manifest" or value.get("admission")!="primary-video-v1":
+        raise ValueError("invalid snapshot manifest")
+    shards,total=value.get("shards"),value.get("records")
+    if type(shards) is not int or type(total) is not int or not 0<=shards<=MAX_SHARDS or not 0<=total<=MAX_SHARDS*SHARD_ROWS or value.get("shardRows")!=SHARD_ROWS:
+        raise ValueError("invalid manifest bounds")
+    if shards!=(total+SHARD_ROWS-1)//SHARD_ROWS:
+        raise ValueError("manifest count mismatch")
+    expected={"manifest.json",*(f"part-{i:06}.json" for i in range(shards))}
+    if {p.name for p in directory.iterdir()}!=expected:
+        raise ValueError("incomplete or unexpected snapshot files")
+    return shards,total
+
+def directory_batches(directory,manifest,now):
+    shards,total=manifest
+    for i in range(shards):
+        path=directory/f"part-{i:06}.json"
+        if path.is_symlink() or not path.is_file(): raise ValueError("invalid shard file")
+        with path.open("rb") as f: raw=f.read(MAX_XML+1)
+        docs=parse_snapshot(raw,now)
+        records=json.loads(raw)["records"]
+        expected=min(SHARD_ROWS,total-i*SHARD_ROWS)
+        if len(records)!=expected: raise ValueError("shard count mismatch")
+        yield docs
+
 def main():
     parser=argparse.ArgumentParser(description="Import independently crawled video metadata")
     parser.add_argument("snapshot",type=Path)
     parser.add_argument("--apply",action="store_true")
     args=parser.parse_args()
+    if args.snapshot.is_dir():
+        manifest=directory_manifest(args.snapshot)
+        now=datetime.now(timezone.utc)
+        # Validate all shards before any database write, retaining only a
+        # bounded batch in memory. Operator must keep the directory immutable.
+        eligible=sum(len(batch) for batch in directory_batches(args.snapshot,manifest,now))
+        if args.apply:
+            import psycopg
+            with psycopg.connect(os.environ["DATABASE_URL"],connect_timeout=5) as db:
+                for batch in directory_batches(args.snapshot,manifest,now):
+                    import_snapshot(db,batch)
+        print(json.dumps({"eligible":eligible,"shards":manifest[0],"records":manifest[1],"applied":args.apply}))
+        return
     with args.snapshot.open("rb") as f: docs=parse_snapshot(f.read(MAX_XML+1))
     if args.apply:
         import psycopg
