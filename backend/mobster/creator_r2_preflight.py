@@ -9,7 +9,6 @@ from __future__ import annotations
 import hashlib
 import re
 import time
-import uuid
 
 import requests
 
@@ -43,28 +42,24 @@ def inspect_r2_access(*, owner, connection_id, provider_subject, credentials,
             or any(ord(c) <= 32 or ord(c) >= 127 for c in token)
             or type(expires) is not int or expires <= now + 60):
         return dict(base, state="reauthorization_required")
-    endpoint = _API + "/" + provider_subject + "/r2/buckets"
+    endpoint = _API + "/" + provider_subject + "/r2/buckets/" + name
     try:
         headers = {"Authorization": "Bearer " + token}
-        # Listing with a name filter is a read-only subscription/permission
-        # probe. Do not return any existing bucket names to the Mobster UI.
-        response = http_get(endpoint, headers=headers, params={"name_contains": name},
+        response = http_get(endpoint, headers=headers,
                             timeout=(5, 15), allow_redirects=False)
         if response.status_code in (401, 403):
             return dict(base, state="r2_access_required")
+        if response.status_code == 404:
+            return dict(base, state="spending_control_required")
         if response.status_code != 200:
             return dict(base, state="r2_unavailable")
         payload = response.json()
         if not isinstance(payload, dict) or payload.get("success") is not True:
             return dict(base, state="r2_unavailable")
-        if not isinstance(payload.get("result"), dict) or not isinstance(payload["result"].get("buckets"), list):
+        bucket = payload.get("result")
+        if not isinstance(bucket, dict) or bucket.get("name") != name:
             return dict(base, state="r2_unavailable")
-        rows = payload["result"]["buckets"]
-        matches = [row for row in rows if isinstance(row, dict) and row.get("name") == name]
         # A matching name alone is not proof Mobster created/owns the bucket.
-        # Do not adopt an existing bucket based on its name.
-        if matches:
-            return dict(base, state="bucket_ownership_unverified")
-        return dict(base, state="spending_control_required")
+        return dict(base, state="bucket_ownership_unverified")
     except (requests.RequestException, ValueError, TypeError, AttributeError):
         return dict(base, state="r2_unavailable")
