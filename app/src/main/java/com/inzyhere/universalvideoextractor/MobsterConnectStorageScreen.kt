@@ -114,9 +114,10 @@ internal fun MobsterCreatorStorageRoute(owner: String, onBack: () -> Unit) {
             val data = MobsterSession.authenticated("GET", "/me/storage/connections", expectedId = owner)
             val rows = data.getJSONArray("options")
             val connections = data.getJSONArray("connections")
-            val authorized = (0 until connections.length()).map { connections.getJSONObject(it) }
+            val authorizedConnections = (0 until connections.length()).map { connections.getJSONObject(it) }
                 .filter { it.optString("state") == "authorized" }
-                .map { it.optString("provider") }.toSet()
+            val authorized = authorizedConnections.map { it.optString("provider") }.toSet()
+            val r2Connection = authorizedConnections.filter { it.optString("provider") == "cloudflare_r2" }.singleOrNull()
             if (MobsterSession.accountId.value == owner) {
                 options = (0 until rows.length()).map { rows.getJSONObject(it) }.map {
                     CreatorCloudOption(it.getString("id"), it.getString("name"),
@@ -124,6 +125,21 @@ internal fun MobsterCreatorStorageRoute(owner: String, onBack: () -> Unit) {
                         connected = it.getString("id") in authorized)
                 }
                 message = when {
+                    r2Connection != null -> {
+                        val status = try {
+                            MobsterSession.authenticated("POST", "/me/storage/cloudflare/preflight",
+                                JSONObject().put("connectionId", r2Connection.getString("connectionId")),
+                                expectedId = owner).optString("state")
+                        } catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { "r2_unavailable" }
+                        when (status) {
+                            "reauthorization_required" -> "Authorization expired. Reconnect to continue."
+                            "r2_access_required" -> "R2 access is not available for this account."
+                            "spending_control_required", "bucket_ownership_unverified" ->
+                                "Account authorized. Safe storage setup is not available yet."
+                            else -> "Account authorized. R2 setup could not be verified."
+                        }
+                    }
                     authorized.isNotEmpty() -> "Account authorized. Storage setup is not ready yet."
                     options.none { it.connectAvailable } -> "Cloud storage setup is not available yet."
                     else -> null
