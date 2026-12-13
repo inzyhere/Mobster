@@ -794,7 +794,7 @@ private fun ShortVideoPage(
         initiallyVisible = false
     )
     var moreExpanded by remember(video.url) { mutableStateOf(false) }
-    DisposableEffect(playbackCoordinator.player, video.url) {
+    DisposableEffect(playbackCoordinator.player, playbackCoordinator.activeMediaId, video.url, isActive) {
         val player = playbackCoordinator.player
         val listener = object : Player.Listener {
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
@@ -803,11 +803,12 @@ private fun ShortVideoPage(
                 }
             }
         }
-        val listenerAttached = runCatching {
+        val ownsPlayer = isActive && playbackCoordinator.activeMediaId == video.url
+        val listenerAttached = ownsPlayer && runCatching {
             player.addListener(listener)
             true
         }.getOrDefault(false)
-        subtitlesEnabled = runCatching {
+        subtitlesEnabled = ownsPlayer && runCatching {
             player.currentTracks.groups.any {
                 it.type == androidx.media3.common.C.TRACK_TYPE_TEXT && it.isSelected
             }
@@ -1607,8 +1608,9 @@ private fun ShortInlinePlayer(
     }
 
     val activeNativePlayer = coordinator.player
-    DisposableEffect(activeNativePlayer, pageUrl, isActive) {
-        if (youtubeId != null || !isActive) {
+    val ownsNativePlayer = coordinator.activeMediaId == pageUrl
+    DisposableEffect(activeNativePlayer, pageUrl, isActive, ownsNativePlayer) {
+        if (youtubeId != null || !isActive || !ownsNativePlayer) {
             onDispose { }
         } else {
             val player = activeNativePlayer
@@ -1749,7 +1751,11 @@ private fun ShortInlinePlayer(
                     }
                 }
             }
-        } else if (!prepared) {
+        } else if (!prepared || !ownsNativePlayer) {
+            if (thumbnail.isNotBlank()) {
+                AsyncImage(model = thumbnail, contentDescription = null,
+                    modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            }
             ShortsVideoLoader()
         } else {
             AndroidView(
@@ -1765,6 +1771,10 @@ private fun ShortInlinePlayer(
                 update = { view -> view.player = activeNativePlayer },
                 onRelease = { view -> view.player = null }
             )
+            if (!firstFrameRendered && thumbnail.isNotBlank()) {
+                AsyncImage(model = thumbnail, contentDescription = null,
+                    modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            }
             if (!firstFrameRendered || buffering) {
                 ShortsVideoLoader()
             }
