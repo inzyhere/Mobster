@@ -7,7 +7,7 @@ from .creator_cloud_onboarding import CloudConsentError, _owner
 from .creator_multipart import MultipartTarget
 
 
-def load_multipart_target(connection, owner, upload_id):
+def load_multipart_target(connection, owner, upload_id, *, lock=False):
     owner, upload_id = _owner(owner), _owner(upload_id)
     with connection.cursor() as cur:
         cur.execute("""SELECT s.connection_id,s.provider,s.provider_subject,
@@ -19,7 +19,8 @@ def load_multipart_target(connection, owner, upload_id):
             JOIN fluxhub_account a ON a.account_id=s.owner_account_id
             WHERE s.owner_account_id=%s AND s.upload_id=%s
               AND c.provider=s.provider AND c.provider_subject=s.provider_subject
-              AND c.state='authorized' AND a.account_status='active'""", (owner,upload_id))
+              AND c.state='authorized' AND a.account_status='active'"""
+            + (" FOR UPDATE OF s" if lock else ""), (owner,upload_id))
         row = cur.fetchone()
     if not row:
         raise CloudConsentError("multipart session unavailable")
