@@ -371,7 +371,11 @@ fun VideoDiscoverySection(
         }
     }
     var message by remember { mutableStateOf(if (navigationSnapshot == null) "Loading your feed…" else "Restored your feed") }
-    val feedCategories = remember { homeFeedCategories() }
+    var learnedCategories by remember(navigationCache) { mutableStateOf<List<String>>(emptyList()) }
+    val selectedCategory = feedQuery.takeIf { it.endsWith(" videos") }?.removeSuffix(" videos")
+    val feedCategories = (listOf("Home") + learnedCategories +
+        listOfNotNull(selectedCategory?.takeIf { it.isNotBlank() && it != "Home" }) +
+        homeFeedCategories()).distinct()
     // LazyColumn has a variable number of non-video rows (empty-state text,
     // loading placeholders, and playlists). Compute the true first video index
     // instead of assuming a fixed offset; the old hard-coded -4 skipped the
@@ -404,6 +408,33 @@ fun VideoDiscoverySection(
     var manuallyClosedVideo by remember { mutableStateOf("") }
     var stagedVideos by remember(requestGeneration, feedQuery) { mutableStateOf<MobsterStagedBatch<FeedVideo>?>(null) }
     var stagingBusy by remember { mutableStateOf(false) }
+    // Recompute only local category labels. Existing rows and the scroll anchor
+    // stay untouched; new pages use the current engagement profile.
+    LaunchedEffect(navigationCache, homeScreenResumed, initialFeedQuery) {
+        if (!homeScreenResumed || initialFeedQuery.isNotBlank()) return@LaunchedEffect
+        val nativeOwner = MobsterSession.accountId.value
+        val legacyOwner = FirebaseAuth.getInstance().currentUser?.uid
+        while (true) {
+            val categories = withContext(Dispatchers.IO) {
+                runCatching {
+                    ensureVidzapPython(context)
+                    val profile = FeedEngagement.profile(context)
+                    val raw = Python.getInstance().getModule("feed_bridge")
+                        .callAttr("home_interest_chips", profile.toString()).toString()
+                    val array = org.json.JSONArray(raw)
+                    (0 until minOf(array.length(), 5)).map { array.optString(it) }
+                        .filter { it in HOME_INTEREST_LABELS }.distinct()
+                }.getOrNull()
+            }
+            if (nativeOwner != MobsterSession.accountId.value ||
+                legacyOwner != FirebaseAuth.getInstance().currentUser?.uid) return@LaunchedEffect
+            if (categories != null && categories != learnedCategories) {
+                learnedCategories = categories
+                stagedVideos = null
+            }
+            delay(15_000L)
+        }
+    }
 
     val searchLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -1173,12 +1204,13 @@ fun VideoDiscoverySection(
         val term = feedQuery
         val nativeOwner = MobsterSession.accountId.value
         val legacyOwner = FirebaseAuth.getInstance().currentUser?.uid
+        val interestSnapshot = learnedCategories
         stagingBusy = true
         try {
             val response = MobsterFeedStaging.discovery(context, term, navigationKey, videos.map { it.url })
             if (response.optBoolean("ok") && generation == requestGeneration && feedQuery == term &&
                 nativeOwner == MobsterSession.accountId.value && legacyOwner == FirebaseAuth.getInstance().currentUser?.uid &&
-                homeScreenResumed && !showOpenDiscovery && !showNativeRooms) {
+                interestSnapshot == learnedCategories && homeScreenResumed && !showOpenDiscovery && !showNativeRooms) {
                 val rows = MobsterFeedStaging.unseen(parseDiscoveryVideos(response).filter {
                     MobsterFeedRestore.publicPage(it.url)
                 }, videos) { MobsterFeedIdentity.key(it.url) }
@@ -2137,11 +2169,15 @@ private fun FeedVideoOverflowMenu(
     }
 }
 
+private val HOME_INTEREST_LABELS = setOf(
+    "Gaming", "Sports", "Music", "Comedy", "Technology", "Movies",
+    "Dance", "Food", "Travel", "Science", "News", "Education",
+    "Animation", "Fitness", "Animals", "Fashion", "Documentary",
+    "Cooking", "History", "Automotive", "Business", "Art"
+)
+
 private fun homeFeedCategories(): List<String> = listOf(
-    "Home",
-    "Trending",
-    "Music",
-    "Movies & Series"
+    "Home", "Music", "Movies & Series", "Technology", "Gaming", "Sports", "Comedy"
 )
 
 private fun rememberWatched(context: Context, title: String) {
