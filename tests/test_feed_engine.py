@@ -462,16 +462,16 @@ class MusicCandidateFilterTests(unittest.TestCase):
 
 
 class ShortsCandidateFilterTests(unittest.TestCase):
-    def test_vertical_surface_requires_evidence_and_rejects_live(self):
+    def test_short_surface_accepts_any_aspect_ratio_and_rejects_live(self):
         watch = {"url": "https://www.youtube.com/watch?v=abcdefghijk", "duration": 45}
-        self.assertFalse(feed_bridge._shorts_surface_candidate(watch))
-        self.assertFalse(feed_bridge._shorts_surface_candidate(dict(watch, width=1920, height=1080)))
+        self.assertTrue(feed_bridge._shorts_surface_candidate(watch))
+        self.assertTrue(feed_bridge._shorts_surface_candidate(dict(watch, width=1920, height=1080)))
         self.assertTrue(feed_bridge._shorts_surface_candidate(dict(watch, width=1080, height=1920)))
         short = {"url": "https://www.youtube.com/shorts/abcdefghijk", "duration": 0}
         self.assertTrue(feed_bridge._shorts_surface_candidate(short))
         self.assertFalse(feed_bridge._shorts_surface_candidate(dict(short, is_live=True)))
-        self.assertFalse(feed_bridge._shorts_surface_candidate(dict(short, width=1920, height=1080)))
-        self.assertFalse(feed_bridge._shorts_surface_candidate({"url": "https://example.com/watch?next=/shorts/a", "duration": 20}))
+        self.assertTrue(feed_bridge._shorts_surface_candidate(dict(short, width=1920, height=1080)))
+        self.assertFalse(feed_bridge._shorts_surface_candidate({"url": "https://example.com/watch?next=/shorts/a", "duration": 0}))
 
     def test_explicit_shorts_and_reels_routes_are_accepted_without_duration(self):
         self.assertTrue(feed_bridge._is_short_candidate({
