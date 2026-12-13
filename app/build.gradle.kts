@@ -96,6 +96,7 @@ chaquopy {
             // ytdlp_bridge imports requests unconditionally; do not rely on
             // yt-dlp's optional extras to supply an application dependency.
             install("requests==2.32.5")
+            install("ytmusicapi==1.12.4") // Anonymous music catalogue metadata only
             install("yt-dlp==2026.10.26")
             // Python 3.14 is a compile-review compatibility target. Keep its
             // existing core-only profile because Android wheels are limited.
