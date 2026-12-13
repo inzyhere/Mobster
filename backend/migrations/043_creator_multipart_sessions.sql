@@ -9,6 +9,7 @@ CREATE TABLE mobster_creator_multipart_session (
     connection_id UUID NOT NULL,
     provider TEXT NOT NULL CHECK (provider IN ('backblaze_b2','cloudflare_r2')),
     provider_subject TEXT NOT NULL CHECK (length(provider_subject) BETWEEN 1 AND 512),
+    provider_bucket_id TEXT NOT NULL CHECK (length(provider_bucket_id) BETWEEN 1 AND 512),
     bucket_name TEXT NOT NULL CHECK (bucket_name ~ '^[A-Za-z0-9-]{3,63}$'),
     provider_upload_id TEXT NOT NULL CHECK (length(provider_upload_id) BETWEEN 1 AND 2048),
     size_bytes BIGINT NOT NULL CHECK (size_bytes BETWEEN 1 AND 5497558138880),
