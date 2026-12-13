@@ -60,14 +60,16 @@ def query_vector(examples):
     private search string or account history is written to the index.
     """
     values = [0.] * DIM
+    has_positive = False
     for title, weight in list(examples)[-30:]:
         if not isinstance(weight, (float, int)) or not math.isfinite(weight):
             continue
         vector = encode_title(title)
         if vector is not None:
+            has_positive |= weight > 0
             for index, value in enumerate(vector):
                 values[index] += max(-2., min(2., weight)) * value
-    return normalize(values)
+    return normalize(values) if has_positive else None
 
 
 # This path is intentionally stricter than the native mixed social feed.
