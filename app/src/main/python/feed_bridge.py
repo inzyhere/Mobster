@@ -1701,8 +1701,58 @@ def _personalized_discovery_lanes(profile, surface, fallback_lanes):
                 if category in allowed_topics:
                     weighted[category] += min(12.0, value)
 
+    if surface == "home":
+        # Learn coarse categories even when For You's query is blank. Only the
+        # category label leaves the device, never titles or creator names.
+        aliases = {
+            "technology": {"tech", "coding", "programming", "android", "software", "ai"},
+            "movies": {"film", "films", "cinema", "movie", "filmmaking"},
+            "sports": {"cricket", "football", "basketball", "tennis"},
+            "gaming": {"game", "games", "gameplay"},
+            "science": {"physics", "astronomy", "space", "chemistry"},
+            "fitness": {"workout", "gym", "exercise"},
+            "cooking": {"recipe", "recipes"},
+            "education": {"tutorial", "learning"},
+        }
+        for category in allowed_topics:
+            aliases.setdefault(category, set()).add(category)
+        events = profile.get("feedback_events") or []
+        if isinstance(events, list):
+            # Each video contributes its latest strongest signal rather than
+            # every progress checkpoint; decay older observations by recency.
+            by_video = {}
+            for index, event in enumerate(events[-500:]):
+                if not isinstance(event, dict) or event.get("surface", "home") not in ("home", "videos"):
+                    continue
+                kind = event.get("type")
+                weight = {"watch_complete": 3, "replay": 3, "like": 4, "save": 3,
+                          "dislike": -5, "not_interested": -6, "swipe_away": -1,
+                          "unlike": -2, "unsave": -2, "undislike": 2,
+                          "undo_not_interested": 2}.get(kind, 0)
+                if kind == "watch_duration":
+                    watched = recommendation_engine._safe_float(event.get("value"))
+                    duration = recommendation_engine._safe_float(event.get("duration"))
+                    weight = 2 if watched >= 20 or (duration > 0 and watched >= duration * .5) else 0
+                if not weight:
+                    continue
+                url = event.get("url")
+                if not isinstance(url, str) or not url:
+                    continue
+                words = set(recommendation_engine._tokens(str(event.get("title", "")) + " " + str(event.get("topic", ""))))
+                categories = [category for category, labels in aliases.items() if words & labels]
+                if categories:
+                    # Distinct feedback kinds can coexist; repeated durations cannot.
+                    by_video[(url, kind)] = (index, weight, categories)
+            for index, weight, categories in by_video.values():
+                decay = .35 + .65 * (index + 1) / max(1, min(500, len(events)))
+                for category in categories:
+                    weighted[category] += weight * decay / len(categories)
+    strength = max(0.0, min(1.0, recommendation_engine._safe_float(
+        profile.get("personalization_strength", .65), .65)))
     topics = []
     for category, _score in weighted.most_common(8):
+        if _score <= 0 or strength <= 0:
+            continue
         phrase = "%s %s" % (category, suffix)
         if phrase not in topics:
             topics.append(phrase)
@@ -1855,12 +1905,11 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         if surface == "live":
             effective_query = (query + " live stream").strip()
         if generic_home:
-            # Three pages rotate through all 12 topic lanes before advancing
-            # the per-lane offset, so a sparse provider cannot strand Home at
-            # its first eight results.
-            lane_index = (rotation_epoch + (lane_page % 3) * 4 + source_index * 3) % len(home_lanes)
+            # Lead with ranked interests and rotate through every lane before
+            # advancing its offset; do not skip topics on even-sized lists.
+            lane_index = (lane_page + source_index) % len(home_lanes)
             effective_query = home_lanes[lane_index] + ((" in " + home_region) if home_region else "")
-            effective_offset = (lane_page // 3) * per_source
+            effective_offset = (lane_page // len(home_lanes)) * per_source
         elif generic_shorts:
             # Rotate each platform through distinct short-form topics. Web
             # providers use public-index results; YouTube uses its own Shorts
