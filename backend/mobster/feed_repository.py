@@ -1713,6 +1713,9 @@ class PostgresFeedRepository:
                     logging.getLogger(__name__).warning("Optional hybrid recall failed: %s", type(error).__name__)
                 finally:
                     cur.execute("RELEASE SAVEPOINT mobster_hybrid_recall")
+        if music_query:
+            # Explicit search must not consume generic discovery exploration slots.
+            profile["active_query"] = music_query
         ranked = ranking_service.rank_feed_candidates(
             candidates, profile, surface=surface, eligibility_filtered=True,
             interaction_catalogue=catalogue,
