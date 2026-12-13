@@ -10,6 +10,7 @@ import math
 import re
 import time
 import unicodedata
+import multitask_ranker
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
@@ -955,6 +956,7 @@ def rank_candidates(videos, profile=None, surface="home"):
     feature_profile["_followed_creator_id_set"] = followed_creator_ids
     feature_profile["_followed_creator_key_set"] = followed_creator_keys
     exposure_state = _recent_exposure_state(profile, surface)
+    outcome_stats = multitask_ranker.build_outcomes(profile, surface, _tokens) if personalization_strength > 0 else {}
 
     # Explicit feedback should affect the next ranking immediately, without
     # fitting or applying an unvalidated challenger model in the scoring path.
@@ -1082,7 +1084,8 @@ def rank_candidates(videos, profile=None, surface="home"):
             + 0.12 * features.get("friend_like_signal", 0.0)
         )
         language_fit = 0.18 * features.get("language_match", 0.0)
-        score = ((positive - negative) * personalization_strength
+        outcome = multitask_ranker.outcome_score(item, outcome_stats, _tokens)
+        score = ((positive - negative + outcome) * personalization_strength
                  + novelty + freshness + popularity + exploration + surface_bias
                  + learned_score * learned_scale * personalization_strength
                  + 0.18 * content_quality + 0.22 * playability
@@ -1143,7 +1146,7 @@ def rank_candidates_json(candidates_json, profile_json="{}", surface="home", exc
             item for item in candidates
             if isinstance(item, dict) and str(item.get("url") or "") != str(exclude_url or "")
         ]
-        ranking_surface = surface if surface in ("home", "shorts") else "home"
+        ranking_surface = surface if surface in ("home", "shorts", "music", "live") else "home"
         ranked = rank_candidates(candidates, profile, ranking_surface)
         return json.dumps(ranked, ensure_ascii=False, separators=(",", ":"))
     except Exception:
