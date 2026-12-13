@@ -1011,7 +1011,8 @@ def rank_candidates(videos, profile=None, surface="home", *, community_boosts=No
     creator_positive = Counter()
     creator_negative = Counter()
     music_topic_positive, music_topic_negative = Counter(), Counter()
-    for feedback_item, label, weight in _event_examples(profile, surface, now):
+    examples = _event_examples(profile, surface, now)
+    for feedback_item, label, weight in examples:
         title_terms = _tokens(feedback_item.get("title"))
         creator_terms = _tokens(feedback_item.get("uploader"))
         bounded_signal = min(4.0, max(0.0, _safe_float(weight)))
@@ -1159,7 +1160,7 @@ def rank_candidates(videos, profile=None, surface="home", *, community_boosts=No
 
     remaining = sorted(scored, key=lambda row: row[0], reverse=True)
     exploration_arms = contextual_exploration.build(
-        _event_examples(profile, surface, now), _tokens
+        examples, _tokens
     ) if personalization_strength > 0 and not query.strip() and surface in {"home", "shorts", "music"} else {}
     policy = diversity_policy.DiversityPolicy(
         tokenize=_tokens, surface=surface, query=query,
