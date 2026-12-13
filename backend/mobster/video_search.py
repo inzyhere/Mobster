@@ -9,6 +9,7 @@ import hashlib
 import json
 import re
 import threading
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor, wait
 from urllib.parse import urlencode, urlsplit, urlunsplit, parse_qsl, unquote
 from urllib.request import Request
@@ -24,7 +25,23 @@ _EPISODE = re.compile(r"\b(?:s(?:eason|eries)?\s*0*(\d{1,3})\s*[-:,. ]*e(?:p(?:i
 _STOP = {"watch","online","full","video","the","a","an","on","in","of","and","free"}
 _DOCUMENT_HOSTS = ("wikipedia.org","wikimedia.org","blogspot.com","wordpress.com","reddit.com","quora.com","medium.com")
 _DOCUMENT_PATH = re.compile(r"/(?:wiki|blogs?|articles?|forums?|reviews?|news|posts|threads)(?:/|$)",re.I)
-_WATCH_PATH = re.compile(r"/(?:watch(?:-online)?|videos?|episodes?|on-demand|player|shorts|reel|details)(?:/|$)",re.I)
+_WATCH_PATH = re.compile(r"/(?:watch(?:-online)?|videos?|episodes?|on-demand|player|shorts|reels?|details)(?:/|$)",re.I)
+
+def watch_page(url):
+    """Conservative URL-shape evidence; never sufficient without video metadata."""
+    if not url or document_page(url):
+        return False
+    p=urlsplit(url)
+    path=unquote(p.path)
+    if _WATCH_PATH.search(path):
+        return True
+    host=p.hostname or ""
+    if host=="youtu.be":
+        return bool(re.fullmatch(r"/[A-Za-z0-9_-]{11}/?",path))
+    if host in {"vimeo.com","www.vimeo.com"}:
+        return bool(re.fullmatch(r"/[0-9]{1,20}/?",path))
+    return False
+
 
 
 def public_url(value):
@@ -92,7 +109,7 @@ def indexed_rows(payload):
         url=public_url(item.get("url"))
         # Legacy index classification also accepts embedded videos in articles.
         # Admit only watch-shaped pages with actual video metadata for now.
-        if not url or not _WATCH_PATH.search(urlsplit(url).path):
+        if not watch_page(url):
             continue
         if not (public_url(item.get("thumbnail_url")) or duration_seconds(item.get("duration"))):
             continue
@@ -164,7 +181,20 @@ def archive_page(opener,query,page,count):
 
 
 def tokens(value):
-    return [w for w in re.findall(r"[^\W_]+",value.casefold(),re.UNICODE) if w not in _STOP]
+    """Preserve combining marks in Hindi/Urdu and other scripts."""
+    out=[]; current=[]
+    for ch in unicodedata.normalize("NFKC",value).casefold():
+        category=unicodedata.category(ch)
+        if category[0] in {"L","N"} or (category[0]=="M" and current):
+            current.append(ch)
+        elif current:
+            word="".join(current)
+            if word not in _STOP: out.append(word)
+            current=[]
+    if current:
+        word="".join(current)
+        if word not in _STOP: out.append(word)
+    return out
 
 
 def episode(value):
@@ -206,7 +236,8 @@ def identity(url):
     pairs=[(k,v) for k,v in parse_qsl(p.query,keep_blank_values=True)
            if not k.lower().startswith("utm_") and k.lower() not in {"fbclid","gclid","si"}]
     if host in {"youtube.com","www.youtube.com","m.youtube.com","youtu.be"}:
-        vid=p.path.strip("/") if host=="youtu.be" else dict(pairs).get("v")
+        path=p.path.strip("/").split("/")
+        vid=path[0] if host=="youtu.be" else (path[1] if len(path)==2 and path[0] in {"shorts","live","embed"} else dict(pairs).get("v"))
         if vid and re.fullmatch(r"[A-Za-z0-9_-]{11}",vid): return "youtube:"+vid
     return urlunsplit((p.scheme,host.removeprefix("www."),p.path.rstrip("/") or "/",urlencode(sorted(pairs)),""))
 

@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from urllib.parse import urlsplit
-from .video_search import public_url,document_page,row,identity,episode,tokens,_EPISODE,_WATCH_PATH
+from .video_search import public_url,document_page,row,identity,episode,tokens,_EPISODE,watch_page
 
 MAX_XML=10*1024*1024
 MAX_ROWS=5000
@@ -36,7 +36,7 @@ def parse_sitemap(raw,sitemap_url):
     documents={}
     for node in root.findall("s:url",NS):
         watch=public_url(node.findtext("s:loc",default="",namespaces=NS))
-        if not watch or urlsplit(watch).hostname!=host or document_page(watch):
+        if not watch_page(watch) or urlsplit(watch).hostname!=host:
             continue
         videos=node.findall("v:video",NS)
         # Primary-purpose conservative admission: a single video per URL.
@@ -46,6 +46,12 @@ def parse_sitemap(raw,sitemap_url):
         if not (public_url(field("content_loc")) or public_url(field("player_loc"))):
             continue
         if field("family_friendly").lower()=="no": continue
+        # The current schema cannot represent regional/device/subscription
+        # eligibility or expiration. Do not index records with these flags
+        # until the serving layer can enforce them.
+        if any(v.find("v:"+name,NS) is not None for name in
+               ("restriction","platform","expiration_date")): continue
+        if field("requires_subscription").lower()=="yes": continue
         thumb=public_url(field("thumbnail_loc"))
         if not thumb: continue
         candidate=row(field("title"),watch,thumbnail=thumb,duration=field("duration"),
@@ -88,7 +94,7 @@ def parse_publisher_catalogue(raw):
         if not isinstance(record,dict) or set(record)!={"url","title","thumbnail","duration","publishedAt"}:
             raise ValueError("invalid reviewed video record")
         url=public_url(record["url"])
-        if not url or urlsplit(url).hostname!=host or document_page(url) or not _WATCH_PATH.search(urlsplit(url).path):
+        if not watch_page(url) or urlsplit(url).hostname!=host:
             raise ValueError("record is not a same-publisher watch page")
         thumbnail=public_url(record["thumbnail"])
         candidate=row(record["title"],url,thumbnail=thumbnail,duration=record["duration"],

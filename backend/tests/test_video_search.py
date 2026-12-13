@@ -1,7 +1,7 @@
 import json
 import unittest
 from unittest.mock import MagicMock,patch
-from backend.mobster.video_search import row,rank,indexed_rows,episode,duration_seconds,identity
+from backend.mobster.video_search import row,rank,indexed_rows,episode,duration_seconds,identity,tokens,watch_page
 from backend.mobster.search_gateway import SearchGateway
 
 class VideoSearchTests(unittest.TestCase):
@@ -48,3 +48,16 @@ class VideoSearchTests(unittest.TestCase):
     def test_dedup_keeps_video_identifier(self):
         self.assertEqual(identity("https://youtu.be/abcdefghijk"),identity("https://www.youtube.com/watch?v=abcdefghijk&utm_source=x"))
         self.assertNotEqual(identity("https://example.org/watch?id=1"),identity("https://example.org/watch?id=2"))
+
+    def test_multilingual_query_tokens_keep_combining_marks(self):
+        self.assertEqual(tokens("हिंदी कहानी"),["हिंदी","कहानी"])
+        self.assertEqual(tokens("موسیقی"),["موسیقی"])
+        item=row("हिंदी कहानी","https://example.org/watch/1",provider="Index")
+        self.assertEqual(len(rank("हिंदी कहानी",[item])),1)
+
+    def test_canonical_youtube_video_formats(self):
+        watch="https://www.youtube.com/watch?v=abcdefghijk"
+        self.assertEqual(identity(watch),identity("https://m.youtube.com/shorts/abcdefghijk"))
+        self.assertEqual(identity(watch),identity("https://www.youtube.com/live/abcdefghijk"))
+        self.assertTrue(watch_page("https://vimeo.com/123456"))
+        self.assertFalse(watch_page("https://example.org/articles/video/one"))

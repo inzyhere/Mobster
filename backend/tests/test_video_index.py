@@ -48,3 +48,11 @@ class VideoIndexTests(unittest.TestCase):
                  "duration":620,"publishedAt":"2026-08-04"}]}
             with self.assertRaises(ValueError):
                 parse_publisher_catalogue(json.dumps(payload).encode())
+
+    def test_sitemap_rejects_unenforceable_restrictions(self):
+        for tag in (b'<video:restriction relationship="allow">US</video:restriction>',
+                    b'<video:expiration_date>2027-01-01</video:expiration_date>',
+                    b'<video:requires_subscription>yes</video:requires_subscription>',
+                    b'<video:platform relationship="deny">mobile</video:platform>'):
+            xml=SITEMAP.replace(b'<video:duration>2418</video:duration>',tag)
+            self.assertEqual(parse_sitemap(xml,"https://example.org/video-sitemap.xml"),[])
