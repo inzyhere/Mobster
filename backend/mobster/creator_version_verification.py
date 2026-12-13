@@ -13,6 +13,10 @@ from .upload_policy import processing_limit
 from .worker_readiness import tools_ready
 
 
+class CreatorMediaRejected(CloudConsentError):
+    """Verified bytes failed a definitive media or malware policy."""
+
+
 class PinnedCreatorObject:
     def __init__(self, transfer, target, version_id, expected_sha256):
         transfer._check(target)
@@ -92,14 +96,16 @@ def verify_source(storage, key, size, version_id, expected_sha256, mime, scanner
         with open(source_path, "rb") as data:
             detected = NeonObjectStorage._detect_mime(data.read(8192))
         if detected not in MEDIA or detected != ("audio/mpeg" if mime == "audio/mp3" else mime):
-            raise CloudConsentError("media type mismatch")
+            raise CreatorMediaRejected("media type mismatch")
         os.chmod(source_path, 0o400)
         local = LocalVerifiedObject(source_path, key, expected_sha256, size)
         evidence = UploadOutboxWorker._validate_evidence(
             scanner.scan(storage=local, object_key=key, expected_sha256=expected_sha256),
             expected_sha256)
+        if evidence[3] == "malicious":
+            raise CreatorMediaRejected("media rejected by scanner")
         if evidence[3] != "clean":
-            raise CloudConsentError("media rejected by scanner")
+            raise CloudConsentError("media verification incomplete")
         duration = UploadOutboxWorker._validate_metadata_result(
             extractor.extract(storage=local, object_key=key,
                               expected_sha256=expected_sha256, mime_type=detected), expected_sha256)
