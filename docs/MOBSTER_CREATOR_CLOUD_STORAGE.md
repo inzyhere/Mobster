@@ -45,6 +45,12 @@ Sources:
 - Authorized is not storage-ready. Listing returns no credentials; local disconnect erases stored ciphertext but provider-side revocation and in-flight callback cancellation still require integration. Do not expose disconnect or callback routes until those lifecycle checks are implemented.
 - Six additional unit tests added. SQL/concurrency integration tests, test execution and migration rehearsal remain pending. No billing or deployment changes.
 
+## Consent API checkpoint
+- GET `/me/storage/connections` returns provider readiness and the authenticated creator's authorization status; POST `/me/storage/cloudflare/connect` returns the provider consent URL; GET `/storage/cloudflare/callback` consumes state, exchanges the code and verifies a single authorized Cloudflare account. No tokens or account IDs are returned to Android.
+- Android storage screen is reachable from My uploads and opens provider consent in a Custom Tab. On returning to Mobster it refreshes status; it displays Authorized, not storage-ready. Automatic app-link return and account selection beyond the single-account case remain pending.
+- Consent defaults off. Requires `MOBSTER_CREATOR_CLOUD_CONSENT_ENABLED=true`, `MOBSTER_CF_OAUTH_CLIENT_ID`, `MOBSTER_CF_OAUTH_CLIENT_SECRET`, `MOBSTER_CF_OAUTH_REDIRECT_URI` (registered HTTPS URL ending in `/storage/cloudflare/callback`), `MOBSTER_CF_OAUTH_SCOPES` (registered scopes including account.read and offline_access), and the vault key. These values must stay server-side. Public OAuth client registration/domain verification, migration rehearsal, callback log redaction at ingress, callback concurrency/cancellation, refresh/revocation, and real consent testing are release blockers. Do not enable in production yet.
+- Seven API regression tests added; not executed. No billing or bucket activation.
+
 ## Acceptance gates
 - Account isolation, OAuth state replay, credential leakage, provider capability, unknown quotas, reservation concurrency, expiry/retry, revocation and byte mutation regression tests.
 - Real free-account onboarding, upload >100 MiB within verified limits, interrupted/resumed upload, range playback, safe rejection, deletion, and Home indexing on an eligible public provider.
