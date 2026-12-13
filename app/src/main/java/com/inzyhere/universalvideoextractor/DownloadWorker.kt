@@ -193,7 +193,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                         ?: error("Could not save downloaded audio")
                     published = true
                     withContext(Dispatchers.IO) {
-                        MobsterOfflineAudioIndex.record(applicationContext, url, uri, owner)
+                        runCatching { MobsterOfflineAudioIndex.record(applicationContext, url, uri, owner) }
                     }
                     setProgress(jobProgress(100, "Completed"))
                     postCompletionNotification(title, uri)
@@ -340,7 +340,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val uri = withContext(Dispatchers.IO) { publish(source, controlFile) }
             if (uri == null) throw IllegalStateException("Download completed but could not be saved to the selected folder.")
             if (!playlistMode) withContext(Dispatchers.IO) {
-                MobsterOfflineAudioIndex.record(applicationContext, url, uri)
+                runCatching { MobsterOfflineAudioIndex.record(applicationContext, url, uri) }
             }
             setProgress(jobProgress(100, "Completed"))
             postCompletionNotification(title, uri)
