@@ -181,6 +181,9 @@ class FeedHttpApi:
         request_id = str(uuid.uuid4())
         method = environ.get("REQUEST_METHOD", "GET").upper()
         path = environ.get("PATH_INFO", "")
+        from .creator_multipart_api import matches as multipart_matches, dispatch as multipart_dispatch
+        if multipart_matches(path):
+            return multipart_dispatch(self, environ, start_response, request_id)
         from .creator_cloud_api import ROUTES as creator_cloud_routes, dispatch as creator_cloud_dispatch
         if path in creator_cloud_routes:
             return creator_cloud_dispatch(self, environ, start_response, request_id)
