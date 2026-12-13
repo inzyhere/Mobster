@@ -543,13 +543,22 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                         thumbnail = row.optString("thumbnail"), platform = "YouTube Music"))
                 }
             }.distinctBy { it.url }
-            if (picks.isNotEmpty()) {
+            if (picks.isNotEmpty() && picks != innerTubePicks) {
                 innerTubePicks = picks
-                innerTubeVisibleCount = 12
+                innerTubeVisibleCount = innerTubeVisibleCount.coerceIn(12, 60)
             }
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { innerTubeError = true }
         finally { innerTubeBusy = false }
+    }
+    // Refresh only while the feed is foregrounded and the user is near its
+    // start, avoiding a mid-scroll reorder or any background polling.
+    LaunchedEffect(owner, collection, resumed, feedListState) {
+        if (!resumed || collection != "feed") return@LaunchedEffect
+        while (true) {
+            delay(300_000L)
+            if (!innerTubeBusy && feedListState.firstVisibleItemIndex <= 1) innerTubeRetry++
+        }
     }
     fun seedRadio(track: PlayerQueueItem) {
         radioSeeds = MobsterInnerTubeSeeds.add(context, owner, track.url)
