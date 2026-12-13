@@ -21,6 +21,7 @@ import org.json.JSONObject
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 
 /** Provider picker. The parent must supply server-confirmed readiness and
  * launch provider-hosted consent. No local "connected" state or fake success.
@@ -102,6 +103,8 @@ internal fun MobsterCreatorStorageRoute(owner: String, onBack: () -> Unit) {
     var message by remember(owner) { mutableStateOf<String?>(null) }
     var refresh by remember(owner) { mutableIntStateOf(0) }
     var opening by remember(owner) { mutableStateOf(false) }
+    var b2Prefix by remember(owner) { mutableStateOf("") }
+    var showB2 by remember(owner) { mutableStateOf(false) }
     DisposableEffect(lifecycle, owner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) refresh++
@@ -113,6 +116,7 @@ internal fun MobsterCreatorStorageRoute(owner: String, onBack: () -> Unit) {
         try {
             val data = MobsterSession.authenticated("GET", "/me/storage/connections", expectedId = owner)
             val rows = data.getJSONArray("options")
+            b2Prefix = data.optString("backblazePrefix")
             val connections = data.getJSONArray("connections")
             val authorizedConnections = (0 until connections.length()).map { connections.getJSONObject(it) }
                 .filter { it.optString("state") == "authorized" }
@@ -158,7 +162,9 @@ internal fun MobsterCreatorStorageRoute(owner: String, onBack: () -> Unit) {
         options = options.map { it.copy(connecting = opening && it.id == "cloudflare_r2") },
         onBack = onBack, message = message,
         onConnect = { id ->
-            if (!opening && id == "cloudflare_r2" && MobsterSession.accountId.value == owner) {
+            if (!opening && id == "backblaze_b2" && b2Prefix.isNotBlank() && MobsterSession.accountId.value == owner) {
+                showB2 = true
+            } else if (!opening && id == "cloudflare_r2" && MobsterSession.accountId.value == owner) {
                 opening = true
                 scope.launch {
                     try {
@@ -177,4 +183,41 @@ internal fun MobsterCreatorStorageRoute(owner: String, onBack: () -> Unit) {
             }
         },
     )
+    if (showB2) {
+        // Non-saveable state: never put provider secrets in saved state or preferences.
+        var keyId by remember { mutableStateOf("") }
+        var key by remember { mutableStateOf("") }
+        AlertDialog(onDismissRequest = { if (!opening) showB2 = false },
+            title = { Text("Connect Backblaze") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("For now Backblaze requires a one-time restricted application key. Do not use your master key.")
+                    Text("Use a dedicated bucket with read/write access and this file prefix:")
+                    Text(b2Prefix, style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = {
+                        CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse("https://secure.backblaze.com/"))
+                    }) { Text("Open Backblaze") }
+                    OutlinedTextField(keyId, { keyId = it.take(128) }, label = { Text("Key ID") },
+                        singleLine = true, enabled = !opening)
+                    OutlinedTextField(key, { key = it.take(512) }, label = { Text("Application key") },
+                        singleLine = true, enabled = !opening, visualTransformation = PasswordVisualTransformation())
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !opening && keyId.isNotBlank() && key.isNotBlank(), onClick = {
+                    val body = JSONObject().put("keyId", keyId.trim()).put("applicationKey", key.trim())
+                    key = ""; keyId = ""; opening = true
+                    scope.launch {
+                        try {
+                            MobsterSession.authenticated("POST", "/me/storage/backblaze/connect", body, expectedId = owner)
+                            showB2 = false
+                            refresh++
+                        } catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { message = "Could not verify Backblaze key. Check its restrictions and try again."; showB2 = false }
+                        finally { opening = false }
+                    }
+                }) { Text("Connect") }
+            }, dismissButton = { TextButton(enabled = !opening, onClick = { showB2 = false }) { Text("Cancel") } })
+    }
+
 }
