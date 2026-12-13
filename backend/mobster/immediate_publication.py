@@ -31,6 +31,8 @@ def immediate_tools(storage):
 def verify_immutable(storage, tools, source, content_id, digest, version, mime):
     """Copy into a non-client-writable key, scan actual copied bytes, then parse metadata."""
     scanner, extractor = tools
+    if scanner is None or extractor is None:
+        raise UploadStorageUnavailable("Media verification unavailable")
     key = "private/fluxhub/immutable/" + content_id + "/" + digest
     try:
         promoted, observed = storage.promote_object(source, content_id, digest, version)

@@ -1360,7 +1360,12 @@ class FeedHttpApi:
                     if payload["publishImmediately"] is not True or payload["attested"] is not True:
                         raise ValueError("public publication requires explicit attestation")
                     from .immediate_publication import immediate_tools
-                    immediate = immediate_tools(self.upload_storage)
+                    try:
+                        immediate = immediate_tools(self.upload_storage)
+                    except UploadStorageUnavailable:
+                        # A transfer already occurred; reject instead of silently
+                        # leaving the new public upload in a draft queue.
+                        immediate = (None, None)
                 elif set(payload) != {"sha256"}:
                     raise ValueError("unsupported finalize fields")
                 extra = {} if immediate is None else {

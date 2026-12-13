@@ -373,6 +373,22 @@ fun VideoDiscoverySection(
     }
     var message by remember { mutableStateOf(if (navigationSnapshot == null) "Loading your feed…" else "Restored your feed") }
     val interestOwner by MobsterSession.accountId.collectAsState()
+    var nativeMedia by remember(interestOwner) { mutableStateOf<List<MobsterHomeAsset>>(emptyList()) }
+    var nativeRefresh by remember(interestOwner) { mutableIntStateOf(0) }
+    val publicationRevision by MobsterHomePublication.revision.collectAsState()
+    LaunchedEffect(interestOwner, liveSurface, feedQuery, homeScreenResumed, nativeRefresh, publicationRevision) {
+        val owner = interestOwner
+        if (owner == null || liveSurface || !isGenericHomeDiscoveryQuery(feedQuery)) {
+            nativeMedia = emptyList()
+            return@LaunchedEffect
+        }
+        if (!homeScreenResumed) return@LaunchedEffect
+        try {
+            val fresh = loadMobsterHomeAssets(owner)
+            if (MobsterSession.accountId.value == owner) nativeMedia = fresh
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (_: Exception) { nativeMedia = emptyList() }
+    }
     var learnedCategories by remember(navigationCache, interestOwner) { mutableStateOf(homeFeedCategories()) }
     val selectedCategory = feedQuery.takeIf { it.isNotBlank() && initialFeedQuery.isBlank() }
     val feedCategories = (listOf("For you") + listOfNotNull(selectedCategory) +
@@ -384,7 +400,7 @@ fun VideoDiscoverySection(
     val videoItemsStartIndex = 0 +
         (if (message.isNotBlank() && videos.isEmpty() && playlists.isEmpty()) 1 else 0) +
         (if (videos.isEmpty() && playlists.isEmpty() && loading) 1 else 0) +
-        playlists.size
+        playlists.size + nativeMedia.size
     var refreshing by remember { mutableStateOf(false) }
     var refreshMode by remember { mutableStateOf(false) }
     var downloadTarget by remember { mutableStateOf<FeedVideo?>(null) }
@@ -876,6 +892,7 @@ fun VideoDiscoverySection(
     // with a nonempty, deduplicated page of unseen media.
     fun refreshHomeFeed() {
         if (refreshing) return
+        nativeRefresh++
         refreshing = true
         refreshMode = true
         requestGeneration += 1
@@ -1373,6 +1390,9 @@ fun VideoDiscoverySection(
                     }
                 }
             }
+        }
+        items(nativeMedia, key = { "native-asset:" + it.id }) { asset ->
+            interestOwner?.let { owner -> MobsterHomeAssetCard(owner, asset) }
         }
         items(videos, key = { it.url }) { video ->
             Column {

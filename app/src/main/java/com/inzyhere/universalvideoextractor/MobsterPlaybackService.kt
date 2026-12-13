@@ -338,7 +338,7 @@ class MobsterPlaybackService : MediaSessionService() {
                 }
                 coroutineContext.ensureActive()
                 if (generation != audioGeneration) return@launch
-                if (MobsterMusicFeedApi.contentId(track.url) != null &&
+                if ((MobsterMusicFeedApi.contentId(track.url) != null || MobsterCommunityMedia.isReference(track.url)) &&
                     session.feedOwner != MobsterSession.accountId.value) {
                     audioUiSession.value = session.copy(loading = false, error = "Account changed. Reopen Music.")
                     return@launch
@@ -357,7 +357,7 @@ class MobsterPlaybackService : MediaSessionService() {
                         this@MobsterPlaybackService, track.url, "{}", forceRefresh = retry, audioOnly = true))
                     coroutineContext.ensureActive()
                     if (generation != audioGeneration) return@launch
-                    if (MobsterMusicFeedApi.contentId(track.url) != null && session.feedOwner != MobsterSession.accountId.value) {
+                    if ((MobsterMusicFeedApi.contentId(track.url) != null || MobsterCommunityMedia.isReference(track.url)) && session.feedOwner != MobsterSession.accountId.value) {
                         audioUiSession.value = session.copy(loading = false, error = "Account changed. Reopen Music.")
                         return@launch
                     }
@@ -608,7 +608,7 @@ class MobsterPlaybackService : MediaSessionService() {
             val source = managed ?: if (audioUrl.startsWith("https://") || audioUrl.startsWith("http://")) {
                 val map = resolvedAudioHeaders(resolved)
                 val audioItem = resolvedAudioItem(resolved, playbackKey)
-                if (MobsterMusicFeedApi.contentId(playbackKey) != null) {
+                if (MobsterMusicFeedApi.contentId(playbackKey) != null || MobsterCommunityMedia.isReference(playbackKey)) {
                     // Account-scoped grants must not populate the public disk cache.
                     androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
                         androidx.media3.datasource.DefaultHttpDataSource.Factory()
@@ -954,7 +954,8 @@ class MobsterPlaybackService : MediaSessionService() {
         restoreScope.launch {
             MobsterSession.accountId.collect { owner ->
                 val session = audioUiSession.value
-                if (session != null && MobsterMusicFeedApi.contentId(session.track.url) != null && session.feedOwner != owner) {
+                if (session != null && (MobsterMusicFeedApi.contentId(session.track.url) != null ||
+                    MobsterCommunityMedia.isReference(session.track.url)) && session.feedOwner != owner) {
                     localBinder.stopPlayback()
                 }
             }

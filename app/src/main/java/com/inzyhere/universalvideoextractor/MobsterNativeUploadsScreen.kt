@@ -77,7 +77,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
                 if (MobsterSession.accountId.value == owner) message = "Operation cancelled. Refresh to check server status."
                 throw cancelled
             } catch (failure: AccountError) {
-                message = if (failure.status == 503) "Upload service unavailable. No upload confirmed."
+                message = if (failure.status == 503) "Media verification unavailable. Upload not published."
                     else "Could not confirm the operation. Refresh or retry."
             } catch (_: Exception) { message = "Could not confirm the operation. Refresh or retry." }
             finally { busy = false; uploading = false }
@@ -151,7 +151,10 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
                     selected = null
                     load()
                     message = when {
-                        result.optString("publicationState") == "published" -> "Published."
+                        result.optString("publicationState") == "published" -> {
+                            MobsterHomePublication.published()
+                            "Published."
+                        }
                         result.optString("state") == "rejected" -> "Upload rejected. Media could not be verified."
                         else -> "Publication was not confirmed. Refresh to check."
                     }
