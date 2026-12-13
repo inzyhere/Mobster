@@ -31,7 +31,9 @@ class ShortsSearchPlayerActivity : ComponentActivity() {
                         channelId = item.optString("channel_id"),
                         channelUrl = item.optString("channel_url"),
                         creatorAvatar = item.optString("creator_avatar"),
-                        likeCount = item.optLong("like_count")
+                        likeCount = item.optLong("like_count"),
+                        width = item.optInt("width"),
+                        height = item.optInt("height")
                     )
                 )
             }
