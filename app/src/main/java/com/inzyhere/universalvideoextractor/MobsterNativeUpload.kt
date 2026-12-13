@@ -14,13 +14,12 @@ import java.util.UUID
 import javax.net.ssl.HttpsURLConnection
 
 internal object MobsterNativeUpload {
-    const val MAX_BYTES = 100L * 1024 * 1024
     data class Selection(val uri: Uri, val name: String, val mime: String, val bytes: Long,
                          val key: String = UUID.randomUUID().toString())
     private val supported = setOf("image/jpeg", "image/png", "image/gif", "image/webp",
         "video/mp4", "video/webm", "audio/mpeg", "audio/mp3")
 
-    suspend fun inspect(context: Context, uri: Uri): Selection = withContext(Dispatchers.IO) {
+    suspend fun inspect(context: Context, uri: Uri, maxBytes: Long): Selection = withContext(Dispatchers.IO) {
         require(uri.scheme == "content")
         val resolver = context.contentResolver
         val mime = resolver.getType(uri)?.lowercase().orEmpty()
@@ -29,7 +28,7 @@ internal object MobsterNativeUpload {
             ?.use { row ->
                 require(row.moveToFirst() && !row.isNull(1)) { "File size is unavailable." }
                 val size = row.getLong(1)
-                require(size in 1..MAX_BYTES) { "Choose a file up to 100 MiB." }
+                require(size in 1..maxBytes) { "File exceeds the available upload limit." }
                 val name = row.getString(0).orEmpty().filter { it.code >= 32 }.trim().take(255)
                 Selection(uri, name.ifBlank { "Media" }, mime, size)
             } ?: error("Could not read selected file.")
