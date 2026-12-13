@@ -26,3 +26,17 @@ dedup ledger across windows (global ANN IDs cannot simply be inserted into a
 chronological cursor without risking repeats). Recheck full feed eligibility
 before serving and preserve the baseline on failure. No production rollout,
 migration, indexing job or feed integration is performed by this change.
+
+## Hybrid recall integration (disabled by default)
+
+`MOBSTER_HYBRID_RECALL_ENABLED=true` enables first-window topic supplementation
+on unfiltered native Home, Shorts and Music. `MOBSTER_ANN_ENABLED=true` additionally
+requires the optional pgvector schema and populated index. Both default off.
+At most 12 supplemental IDs are blended into a window of at most 80 items.
+The normal repository rehydrates candidates, checks all eligibility rules and
+ranks the combined pool. A signed cursor ledger excludes injected IDs from later
+chronological windows. Pending supplements retain strict public eligibility.
+Optional retrieval failures roll back to a savepoint and leave the baseline
+transaction usable. The community lane accepts a separately consented internal
+graph but the repository does not supply one yet. No activation, schema application,
+index backfill or live benchmark has been performed.
