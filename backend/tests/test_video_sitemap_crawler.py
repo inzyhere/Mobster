@@ -1,6 +1,6 @@
 import gzip
 import unittest
-from backend.mobster.video_sitemap_crawler import harvest,robots_policy,decode_xml,public_addresses
+from backend.mobster.video_sitemap_crawler import harvest,robots_policy,decode_xml,public_addresses,PublisherHTTPError
 from unittest.mock import patch
 
 ORIGIN="https://example.org"
@@ -46,3 +46,22 @@ class CrawlTests(unittest.TestCase):
     def test_mixed_private_dns_rejected(self,dns):
         dns.return_value=[(2,1,6,"",("93.184.216.34",443)),(2,1,6,"",("127.0.0.1",443))]
         with self.assertRaises(ValueError): public_addresses("example.org")
+
+    def test_diagnostics_distinguish_http_failure_and_preserve_retry(self):
+        events=[]
+        def get(url,origin,limit):
+            if url.endswith("robots.txt"): return ROBOTS
+            raise PublisherHTTPError(301,"https://example.org/new.xml?secret=private")
+        docs,pending,seen,n=harvest(ORIGIN,fetcher=get,sleeper=lambda _:None,on_diagnostic=events.append)
+        self.assertEqual(pending,[ORIGIN+"/maps.xml"])
+        self.assertEqual(events[-1],{"host":"example.org","stage":"sitemap_fetch",
+            "error_type":"PublisherHTTPError","http_status":301,"redirect_offered":True})
+        self.assertNotIn("secret",str(events))
+
+    def test_diagnostics_distinguish_malformed_xml(self):
+        events=[]
+        def get(url,origin,limit):
+            return ROBOTS if url.endswith("robots.txt") else b"<not-closed>"
+        harvest(ORIGIN,fetcher=get,sleeper=lambda _:None,on_diagnostic=events.append)
+        self.assertEqual(events[-1]["stage"],"sitemap_xml")
+        self.assertEqual(events[-1]["error_type"],"ParseError")

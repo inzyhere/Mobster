@@ -43,6 +43,30 @@ def public_addresses(host):
     return addresses
 
 
+class PublisherHTTPError(ValueError):
+    def __init__(self,status,location=None):
+        super().__init__("publisher HTTP "+str(status))
+        self.status=status
+        self.has_redirect=bool(location) and 300<=status<400
+
+
+def diagnostic(url,stage,error=None,**fields):
+    # Do not print query strings, credentials, response bodies or raw exception
+    # messages. Even operator-supplied sitemap paths can contain private tokens.
+    p=urlsplit(url)
+    result={"host":p.hostname,"stage":stage,**fields}
+    if error is not None:
+        result["error_type"]=type(error).__name__
+        if isinstance(error,PublisherHTTPError):
+            result["http_status"]=error.status
+            result["redirect_offered"]=error.has_redirect
+        elif isinstance(error,ET.ParseError):
+            result["xml_position"]=list(error.position)
+        elif isinstance(error,socket.gaierror):
+            result["dns_errno"]=error.errno
+    return result
+
+
 class PinnedHTTPS(http.client.HTTPSConnection):
     def __init__(self, host, address):
         super().__init__(host,443,timeout=5,context=ssl.create_default_context())
@@ -70,7 +94,7 @@ def fetch(url, origin, max_bytes):
                      "Accept":"application/xml,text/xml,text/plain,application/gzip"})
         response=connection.getresponse()
         if response.status!=200:
-            raise ValueError("publisher HTTP "+str(response.status))
+            raise PublisherHTTPError(response.status,response.getheader("Location"))
         if response.getheader("Content-Encoding","identity").lower()!="identity":
             raise ValueError("unsupported HTTP encoding")
         chunks=bytearray()
@@ -153,13 +177,19 @@ def decode_xml(raw):
     return raw,ET.fromstring(decoded)
 
 
-def harvest(origin, pending=None, seen=None, *, fetcher=fetch, sleeper=time.sleep, max_maps=MAX_MAPS, on_error=None):
+def harvest(origin, pending=None, seen=None, *, fetcher=fetch, sleeper=time.sleep, max_maps=MAX_MAPS, on_error=None, on_diagnostic=None):
     if not 1<=max_maps<=MAX_MAPS: raise ValueError("invalid crawl budget")
     p=urlsplit(origin)
     if not public_url(origin) or p.path not in ("","/") or p.query:
         raise ValueError("approved publisher must be HTTPS origin")
     origin="https://"+p.hostname
-    allowed,maps,delay=robots_policy(fetcher(origin+"/robots.txt",origin,MAX_ROBOTS))
+    try:
+        allowed,maps,delay=robots_policy(fetcher(origin+"/robots.txt",origin,MAX_ROBOTS))
+    except (OSError,ValueError,http.client.HTTPException) as exc:
+        if on_diagnostic is not None: on_diagnostic(diagnostic(origin,"robots",exc))
+        raise
+    if on_diagnostic is not None:
+        on_diagnostic(diagnostic(origin,"robots_ok",advertised=len(maps)))
     if pending is not None and (not isinstance(pending,list) or len(pending)>MAX_QUEUE):
         raise ValueError("invalid pending queue")
     if seen is not None and (not isinstance(seen,list) or len(seen)>MAX_QUEUE):
@@ -176,8 +206,12 @@ def harvest(origin, pending=None, seen=None, *, fetcher=fetch, sleeper=time.slee
         if url in done or not same_origin(url,origin) or not allowed(url): continue
         sleeper(delay)
         requests+=1
+        stage="sitemap_fetch"
         try:
-            raw,root=decode_xml(fetcher(url,origin,MAX_XML))
+            response=fetcher(url,origin,MAX_XML)
+            stage="sitemap_xml"
+            raw,root=decode_xml(response)
+            stage="sitemap_parse"
             if root.tag=="{"+NS["s"]+"}sitemapindex":
                 children=[n.text.strip() for n in root.findall("s:sitemap/s:loc",NS) if n.text]
                 for child in children:
@@ -187,17 +221,20 @@ def harvest(origin, pending=None, seen=None, *, fetcher=fetch, sleeper=time.slee
             elif root.tag=="{"+NS["s"]+"}urlset":
                 batch=parse_sitemap(raw,url)
                 batch=[d for d in batch if allowed(d[1])]
+                if on_diagnostic is not None:
+                    on_diagnostic(diagnostic(url,"urlset",eligible=len(batch),xml_bytes=len(raw)))
                 if len(documents)+len(batch)>MAX_ROWS_PER_RUN:
                     queue.appendleft(url)
                     break
                 documents.update((d[0],d) for d in batch)
             else:
                 raise ValueError("unsupported sitemap root")
-        except (OSError,EOFError,ValueError,ET.ParseError,http.client.HTTPException):
+        except (OSError,EOFError,ValueError,ET.ParseError,http.client.HTTPException) as exc:
             # Preserve failure at the front for a later explicit run; do not
             # hammer a publisher or silently skip a failed sitemap.
             queue.appendleft(url)
             if on_error is not None: on_error("sitemap_unavailable")
+            if on_diagnostic is not None: on_diagnostic(diagnostic(url,stage,exc))
             break
         done.add(url)
         if len(done)>MAX_QUEUE: raise ValueError("completed frontier exceeds budget")
@@ -210,6 +247,7 @@ def main():
     parser.add_argument("--checkpoint",type=Path,required=True)
     parser.add_argument("--max-maps",type=int,default=6)
     parser.add_argument("--apply",action="store_true")
+    parser.add_argument("--diagnose",action="store_true",help="Print bounded per-stage failure categories")
     args=parser.parse_args()
     state={}
     if args.checkpoint.exists():
@@ -221,9 +259,12 @@ def main():
     # An exhausted queue starts a fresh cycle on next explicit run.
     pending=state.get("pending") or None
     seen=state.get("seen") if pending is not None else None
-    docs,following,done,requests=harvest(args.origin,pending,seen,max_maps=args.max_maps)
+    errors=[]
+    report=(lambda event: print(json.dumps(event),flush=True)) if args.diagnose else None
+    docs,following,done,requests=harvest(args.origin,pending,seen,max_maps=args.max_maps,
+        on_error=errors.append,on_diagnostic=report)
     print(json.dumps({"eligible":len(docs),"requests":requests,"pending":len(following),
-                      "applied":args.apply}))
+                      "applied":args.apply,"status":"partial_failure" if errors else "ok"}))
     if not args.apply: return
     import psycopg
     with psycopg.connect(os.environ["DATABASE_URL"],connect_timeout=5) as db:
