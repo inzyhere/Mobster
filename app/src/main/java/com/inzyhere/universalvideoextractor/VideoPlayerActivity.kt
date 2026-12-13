@@ -740,6 +740,13 @@ private fun PlayerScreen(
                     uploader = uploader, platform = platform, channelId = channelId, channelUrl = channelUrl),
                 officialPosition, officialPlaying
             )
+        } else {
+            MobsterVideoHandoff.rememberNative(
+                PlayerQueueItem(url = url, title = title, thumbnail = thumbnail,
+                    uploader = uploader, platform = platform, channelId = channelId,
+                    channelUrl = channelUrl, contentContext = contentContext),
+                recommendationSurface, recommendationItems
+            )
         }
         MobsterVideoHandoff.minimize(host)
     }
