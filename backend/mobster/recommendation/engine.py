@@ -6,6 +6,7 @@ surface-specific weights from ordered VidMate feed observations.  The latter is
 black-box imitation: it does not claim to recover VidMate's private server code.
 """
 import math
+from . import multitask_ranker
 import re
 import time
 from collections import Counter, defaultdict
@@ -996,6 +997,7 @@ def rank_candidates(videos, profile=None, surface="home", *, community_boosts=No
     feature_profile["_followed_creator_id_set"] = followed_creator_ids
     feature_profile["_followed_creator_key_set"] = followed_creator_keys
     exposure_state = _recent_exposure_state(profile, surface)
+    outcome_stats = multitask_ranker.build_outcomes(profile, surface, _tokens) if personalization_strength > 0 else {}
 
     # Explicit feedback should affect the next ranking immediately, without
     # fitting or applying an unvalidated challenger model in the scoring path.
@@ -1132,7 +1134,8 @@ def rank_candidates(videos, profile=None, surface="home", *, community_boosts=No
         )
         language_fit = 0.18 * features.get("language_match", 0.0)
         community_boost = max(0.0, min(.35, _safe_float((community_boosts or {}).get(url))))
-        score = ((positive - negative + community_boost) * personalization_strength
+        outcome = multitask_ranker.outcome_score(item, outcome_stats, _tokens)
+        score = ((positive - negative + community_boost + outcome) * personalization_strength
                  + novelty + freshness + popularity + exploration + surface_bias
                  + learned_score * learned_scale * personalization_strength
                  + 0.18 * content_quality + 0.22 * playability
