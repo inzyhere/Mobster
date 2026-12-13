@@ -315,8 +315,20 @@ class MobsterPlaybackService : MediaSessionService() {
         audioLoadJob = restoreScope.launch {
             try {
                 val track = session.track
-                if (session.localUri != null) {
-                    localBinder.playLocalMedia(session.localUri, track.title, session.playbackKey, true, managedAudio = true)
+                val offlineUri = session.localUri ?: withContext(Dispatchers.IO) {
+                    MobsterOfflineAudioIndex.find(this@MobsterPlaybackService, track.url, session.feedOwner)
+                }
+                coroutineContext.ensureActive()
+                if (generation != audioGeneration) return@launch
+                if (MobsterMusicFeedApi.contentId(track.url) != null &&
+                    session.feedOwner != MobsterSession.accountId.value) {
+                    audioUiSession.value = session.copy(loading = false, error = "Account changed. Reopen Music.")
+                    return@launch
+                }
+                if (offlineUri != null) {
+                    localBinder.playLocalMedia(offlineUri, track.title, session.playbackKey, true, managedAudio = true)
+                    audioUiSession.value = session.copy(localUri = offlineUri, loading = false, error = "")
+                    android.util.Log.d("MobsterPlaybackMetrics", "surface=music offline_download_hit")
                 } else {
                     val result = if (warmed != null) warmed.payload
                     else if (MobsterMusicFeedApi.contentId(track.url) != null)
