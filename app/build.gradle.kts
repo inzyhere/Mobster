@@ -17,7 +17,7 @@ require(mobsterAccountApi.isEmpty() || mobsterAccountApi.matches(Regex("https://
 // Passkey relying party can be hosted separately from the shared API.
 val mobsterPasskeyRpId = providers.gradleProperty("MOBSTER_PASSKEY_RP_ID")
     .orElse(mobsterAccountApi.removePrefix("https://").substringBefore(':'))
-    .get().trim().lowercase(java.util.Locale.ROOT)
+    .get().trim().lowercase()
 require(mobsterPasskeyRpId.isEmpty() || mobsterPasskeyRpId.matches(Regex("[a-z0-9.-]+")) && mobsterPasskeyRpId.contains('.')) {
     "MOBSTER_PASSKEY_RP_ID must be a DNS hostname matching the WebAuthn backend"
 }
@@ -36,7 +36,11 @@ require(!mobsterEncoderEnabled || mobsterRtmpsOrigin.matches(Regex("rtmps://[A-Z
     "Experimental publisher requires explicit RTMPS host and port"
 }
 android {
-    sourceSets.getByName("main").java.srcDir(if (mobsterEncoderEnabled) "src/livePublisher/java" else "src/noLivePublisher/java")
+    val mobsterPublisherDir = if (mobsterEncoderEnabled) "src/livePublisher/java" else "src/noLivePublisher/java"
+    sourceSets.getByName("main").apply {
+        java.srcDir(mobsterPublisherDir)
+        kotlin.srcDir(mobsterPublisherDir)
+    }
     namespace = "com.inzyhere.universalvideoextractor"
     compileSdk = 37
 
