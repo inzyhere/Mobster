@@ -6,7 +6,7 @@ surface-specific weights from ordered VidMate feed observations.  The latter is
 black-box imitation: it does not claim to recover VidMate's private server code.
 """
 import math
-from . import multitask_ranker, temporal_interests, diversity_policy
+from . import multitask_ranker, temporal_interests, diversity_policy, contextual_exploration
 import re
 import time
 from collections import Counter, defaultdict
@@ -1158,11 +1158,15 @@ def rank_candidates(videos, profile=None, surface="home", *, community_boosts=No
         scored = fresh_scored
 
     remaining = sorted(scored, key=lambda row: row[0], reverse=True)
+    exploration_arms = contextual_exploration.build(
+        _event_examples(profile, surface, now), _tokens
+    ) if personalization_strength > 0 and not query.strip() and surface in {"home", "shorts", "music"} else {}
     policy = diversity_policy.DiversityPolicy(
         tokenize=_tokens, surface=surface, query=query,
         positive=positive_interest_tokens | set(event_positive),
         negative=negative_interest_tokens | set(event_negative),
-        seen=seen_urls | recently_exposed, strength=personalization_strength)
+        seen=seen_urls | recently_exposed, strength=personalization_strength,
+        adaptive_bonus=lambda item: contextual_exploration.bonus(item, exploration_arms, _tokens))
     ranked, platform_counts, creator_counts, topic_counts = [], Counter(), Counter(), Counter()
     while remaining:
         best_position, best_value = 0, float("-inf")
