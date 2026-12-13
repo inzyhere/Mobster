@@ -24,7 +24,7 @@ class SearchGatewayTests(unittest.TestCase):
         response = gateway.opener.open.return_value.__enter__.return_value
         response.read.return_value = b'{"query":"hello","page":0,"has_more":false,"results":[]}'
         start = MagicMock()
-        body = gateway({"PATH_INFO":"/search","REQUEST_METHOD":"GET","QUERY_STRING":"q=hello",
+        body = gateway({"PATH_INFO":"/search","REQUEST_METHOD":"GET","QUERY_STRING":"q=hello&limit=1",
                         "HTTP_AUTHORIZATION":"Bearer secret"},start)
         request = gateway.opener.open.call_args.args[0]
         self.assertTrue(request.full_url.startswith("http://127.0.0.1:8787/v1/search?"))

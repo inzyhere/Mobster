@@ -10,8 +10,9 @@ class VideoSearchTests(unittest.TestCase):
         rows=[item("Suits - Season 6 Episode 2",1,2400),
               item("Suits Season 1 Episode 6 review",2,120),
               item("Suits S01E06 Tricks of the Trade",3,2400),
-              item("Unrelated series",4,2400)]
-        self.assertEqual([x["url"].split("/")[-1] for x in rank("suits season 1 episode 6",rows)],["3","2"])
+              item("Unrelated series",4,2400),
+              item("Suits LA Season 1 Episode 6",5,2400)]
+        self.assertEqual([x["url"].split("/")[-1] for x in rank("suits season 1 episode 6",rows)],["3","2","5"])
         self.assertEqual(episode("Suits Series 01: Episode 06"),(1,6))
         self.assertEqual(duration_seconds("PT40M18S"),2418)
 

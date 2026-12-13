@@ -136,8 +136,13 @@ def archive_page(opener,query,page,count):
     if not literal: return [],False
     # Archive movie items are a media catalogue, not article hits. Public
     # item pages only: no file resolution or claims about downloadable rights.
-    terms=" ".join(literal.split()[:24])
-    params=[("q",'mediatype:movies AND title:("'+terms+'") AND NOT access-restricted-item:true'),
+    # Retrieve by entity words, not an exact season spelling. Relevance then
+    # recognizes S1E6, Season 1 Episode 6 and Series 1: Episode 6 alike.
+    terms=tokens(_EPISODE.sub(" ",literal)) or tokens(literal)
+    terms=terms[:24]
+    if not terms: return [],False
+    title_query=" AND ".join('title:"'+term+'"' for term in terms)
+    params=[("q",'mediatype:movies AND ('+title_query+') AND NOT access-restricted-item:true'),
         ("fl[]","identifier"),("fl[]","title"),("fl[]","creator"),("fl[]","date"),
         ("fl[]","mediatype"),("fl[]","runtime"),("rows",count),("page",page+1),("output","json")]
     data=read_json(opener,ARCHIVE+"?"+urlencode(params))
@@ -181,6 +186,11 @@ def relevance(query,candidate):
     score=round(60*coverage)+15*int(phrase)+10*int(prefix)
     if requested:
         score+=50 if observed==requested else 0
+        if observed==requested:
+            requested_entity=tokens(query[:_EPISODE.search(query).start()])
+            observed_entity=tokens(title[:_EPISODE.search(title).start()])
+            if requested_entity and observed_entity==requested_entity: score+=30
+            elif requested_entity and observed_entity and observed_entity!=requested_entity: score-=15
         # Prefer a full episode over short clips only for explicit episode intent.
         d=duration_seconds(candidate.get("duration"))
         if observed==requested and d>=900: score+=10
@@ -209,7 +219,20 @@ def rank(query,rows):
         previous=best.get(key)
         if previous is None or score>previous["relevance_tier"]:
             best[key]=dict(item,relevance_tier=score)
-    return sorted(best.values(),key=lambda r:(-r["relevance_tier"],r["url"]))
+    ranked=sorted(best.values(),key=lambda r:(-r["relevance_tier"],r["url"]))
+    # Within equal relevance, round-robin publishers. Do not displace an
+    # exact episode with a lower-relevance result just for diversity.
+    output=[]
+    for score in sorted({r["relevance_tier"] for r in ranked},reverse=True):
+        groups={}
+        for candidate in ranked:
+            if candidate["relevance_tier"]==score:
+                groups.setdefault(candidate["domain"],[]).append(candidate)
+        while groups:
+            for domain in list(groups):
+                output.append(groups[domain].pop(0))
+                if not groups[domain]: del groups[domain]
+    return output
 
 
 def gather(lanes,deadline=6.5):

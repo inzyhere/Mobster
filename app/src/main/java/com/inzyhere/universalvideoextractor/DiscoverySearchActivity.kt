@@ -156,7 +156,9 @@ private fun personalizeIndexedVideos(rows: List<MobsterIndexedVideo>, query: Str
             a.optString(index).takeIf { it.isNotBlank() }?.take(2048)
         }
     }
-    val blocked = recent("blocked_urls").toSet()
+    val blockedArray = profile.optJSONArray("blocked_urls")
+    val blocked = if (blockedArray == null) emptySet() else
+        (0 until blockedArray.length()).map { blockedArray.optString(it) }.toSet()
     val queryWords = words(query)
     val positive = listOf("watched_titles","liked_titles","saved_titles","searched_queries")
         .flatMap { key -> recent(key).filterNot { it.equals(query, ignoreCase = true) } }
@@ -564,7 +566,8 @@ private fun DiscoverySearchScreen(
                     directoryPage = requestedPage
                     directoryHasMore = response.hasMore
                     status = if (directoryResults.isEmpty()) "No videos found" else "${directoryResults.size} videos"
-                    directoryError = ""
+                    directoryError = if (response.partial && directoryResults.isEmpty() && !directoryHasMore)
+                        "Some video sources are unavailable." else ""
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
@@ -1124,8 +1127,8 @@ private fun DiscoverySearchScreen(
                             item = DiscoverySearchResult(video.url,video.title,video.url,video.thumbnail,
                                 video.creator.ifBlank { video.domain },video.duration,video.domain),
                             onPlay = {
-                                FeedEngagement.record(context,"watch_start",video.url,video.title,
-                                    video.creator,video.domain,query)
+                                FeedEngagement.record(context,"search",video.url,query,
+                                    video.creator,video.domain,"web_video_open")
                                 context.startActivity(Intent(context,BrowserActivity::class.java).apply {
                                     putExtra(BrowserActivity.EXTRA_START_URL,video.url)
                                 })
