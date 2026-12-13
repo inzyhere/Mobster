@@ -3,6 +3,12 @@ package com.inzyhere.universalvideoextractor
 import android.app.Activity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,7 +28,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import kotlin.math.max
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -55,42 +60,55 @@ internal fun MusicNowPlayingScreen(
     localArtwork: android.graphics.Bitmap? = null,
     playbackReady: Boolean = true,
     playbackError: String = "",
-    onRetry: (() -> Unit)? = null
+    onRetry: (() -> Unit)? = null,
+    liked: Boolean = false,
+    disliked: Boolean = false,
+    saved: Boolean = false,
+    onLike: (() -> Unit)? = null,
+    onDislike: (() -> Unit)? = null,
+    onSave: (() -> Unit)? = null
 ) {
     val activity = LocalContext.current as? Activity
-    val foreground = Color.White
-    val secondary = foreground.copy(alpha = .72f)
-    val accent = Color(0xFFFF5267)
+    val colors = MaterialTheme.colorScheme
+    val foreground = colors.onBackground
+    val secondary = colors.onSurfaceVariant
+    val accent = colors.primary
     val duration = durationMs.coerceAtLeast(0L)
-    var scrub by remember(title) { mutableFloatStateOf(positionMs.toFloat()) }
-    var scrubbing by remember(title) { mutableStateOf(false) }
+    val latestSeek by rememberUpdatedState(onSeek)
+    val latestPosition by rememberUpdatedState(positionMs)
+    val latestDuration by rememberUpdatedState(duration)
+    val latestVolume by rememberUpdatedState(volume)
+    val latestVolumeChange by rememberUpdatedState(onVolumeChange)
+    val latestReady by rememberUpdatedState(playbackReady)
+    fun seekRelative(delta: Long) {
+        if (latestReady && latestDuration > 0) latestSeek((latestPosition + delta).coerceIn(0L, latestDuration))
+    }
     var showQueue by remember { mutableStateOf(false) }
     var showInfo by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
-    LaunchedEffect(positionMs, duration, scrubbing) {
-        if (!scrubbing) scrub = positionMs.coerceIn(0L, max(1L, duration)).toFloat()
-    }
-
-    MaterialTheme(colorScheme = darkColorScheme(primary = accent, surface = Color(0xFF202024),
-        background = Color(0xFF111114), onSurface = foreground, onBackground = foreground)) {
-    BoxWithConstraints(modifier.fillMaxSize().background(Color(0xFF111114))) {
+    BoxWithConstraints(modifier.fillMaxSize().background(colors.background)) {
         val artwork = localArtwork ?: artworkUrl.takeIf { it.isNotBlank() }
         if (artwork != null) AsyncImage(artwork, null,
             Modifier.matchParentSize().then(if (android.os.Build.VERSION.SDK_INT >= 31)
-                Modifier.blur(64.dp) else Modifier), contentScale = ContentScale.Crop, alpha = .42f)
+                Modifier.blur(64.dp) else Modifier), contentScale = ContentScale.Crop, alpha = .20f)
         Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(
-            listOf(Color(0xA0000000), Color(0xD9111114), Color(0xFF111114)))))
+            listOf(colors.background.copy(alpha = .60f), colors.background.copy(alpha = .92f), colors.background))))
         val artworkSize = minOf(maxWidth - 48.dp, maxHeight * .46f, 420.dp).coerceAtLeast(100.dp)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.fillMaxWidth().height(48.dp)) {
+            Box(Modifier.fillMaxWidth().height(48.dp).pointerInput(activity) {
+                var total = 0f
+                detectVerticalDragGestures(onDragStart = { total = 0f },
+                    onVerticalDrag = { change, amount -> change.consume(); total += amount },
+                    onDragEnd = { if (total > 48.dp.toPx()) activity?.finish() })
+            }) {
                 IconButton(onClick = { activity?.finish() }, modifier = Modifier.align(Alignment.CenterStart)) {
-                    Icon(Icons.Outlined.KeyboardArrowDown, "Minimize music player", Modifier.size(30.dp))
+                    Icon(Icons.Outlined.KeyboardArrowDown, "Minimize music player", Modifier.size(30.dp), tint = foreground)
                 }
                 Box(Modifier.align(Alignment.Center).size(36.dp, 5.dp)
                     .background(secondary.copy(alpha = .4f), RoundedCornerShape(4.dp)))
                 Box(Modifier.align(Alignment.CenterEnd)) {
-                    IconButton(onClick = { showMenu = true }) { Icon(Icons.Outlined.MoreHoriz, "Track actions") }
+                    IconButton(onClick = { showMenu = true }) { Icon(Icons.Outlined.MoreHoriz, "Track actions", tint = foreground) }
                     DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                         if (onDownload != null) DropdownMenuItem(text = { Text("Download audio") },
                             leadingIcon = { Icon(Icons.Outlined.Download, null) },
@@ -103,7 +121,35 @@ internal fun MusicNowPlayingScreen(
                 }
             }
             Spacer(Modifier.height(8.dp))
-            Surface(Modifier.size(artworkSize), shape = RoundedCornerShape(14.dp),
+            Surface(Modifier.size(artworkSize)
+                .pointerInput(title) {
+                    detectTapGestures(onDoubleTap = { offset ->
+                        seekRelative(if (offset.x >= size.width / 2f) 10_000L else -10_000L)
+                    })
+                }
+                .pointerInput(title) {
+                    var gestureVolume = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = { gestureVolume = latestVolume },
+                        onVerticalDrag = { change, amount ->
+                            change.consume()
+                            if (latestReady) {
+                                gestureVolume = (gestureVolume - amount / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                latestVolumeChange?.invoke(gestureVolume)
+                            }
+                        })
+                }
+                .semantics {
+                    customActions = listOf(
+                        CustomAccessibilityAction("Seek back 10 seconds") { seekRelative(-10_000L); latestReady },
+                        CustomAccessibilityAction("Seek forward 10 seconds") { seekRelative(10_000L); latestReady },
+                        CustomAccessibilityAction("Increase volume") {
+                            if (latestReady) latestVolumeChange?.invoke((latestVolume + .1f).coerceAtMost(1f)); latestReady
+                        },
+                        CustomAccessibilityAction("Decrease volume") {
+                            if (latestReady) latestVolumeChange?.invoke((latestVolume - .1f).coerceAtLeast(0f)); latestReady
+                        })
+                }, shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant, shadowElevation = 8.dp) {
                 if (localArtwork != null) AsyncImage(localArtwork, "Artwork for $title",
                     Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -131,40 +177,45 @@ internal fun MusicNowPlayingScreen(
                 if (onRetry != null) TextButton(onClick = onRetry) { Text("Retry audio") }
             }
             Spacer(Modifier.height(6.dp))
-            Slider(value = scrub.coerceIn(0f, max(1f, duration.toFloat())),
-                onValueChange = { scrubbing = true; scrub = it },
-                onValueChangeFinished = { onSeek(scrub.toLong().coerceIn(0L, duration)); scrubbing = false },
-                valueRange = 0f..max(1f, duration.toFloat()), enabled = playbackReady && duration > 0L,
-                colors = SliderDefaults.colors(thumbColor = foreground, activeTrackColor = foreground,
-                    inactiveTrackColor = foreground.copy(alpha = .15f)))
+            LinearProgressIndicator(progress = {
+                if (duration > 0) (positionMs.toDouble() / duration).toFloat().coerceIn(0f, 1f) else 0f
+            }, modifier = Modifier.fillMaxWidth().height(3.dp), color = accent,
+                trackColor = foreground.copy(alpha = .12f))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(formatMusicTime(scrub.toLong()), color = secondary, style = MaterialTheme.typography.labelSmall)
-                Text("-" + formatMusicTime((duration - scrub.toLong()).coerceAtLeast(0L)),
+                Text(formatMusicTime(positionMs), color = secondary, style = MaterialTheme.typography.labelSmall)
+                Text("-" + formatMusicTime((duration - positionMs).coerceAtLeast(0L)),
                     color = secondary, style = MaterialTheme.typography.labelSmall)
             }
             Spacer(Modifier.height(18.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onPrevious, enabled = canGoPrevious, modifier = Modifier.size(64.dp)) {
-                    Icon(Icons.Filled.SkipPrevious, "Previous track", Modifier.size(48.dp))
+                    Icon(Icons.Filled.SkipPrevious, "Previous track", Modifier.size(48.dp), tint = if (canGoPrevious) foreground else foreground.copy(alpha = .3f))
                 }
                 IconButton(onClick = onPlayPause, enabled = playbackReady, modifier = Modifier.size(76.dp)) {
                     if (isBuffering && playbackError.isBlank()) CircularProgressIndicator(Modifier.size(32.dp), color = foreground)
                     else Icon(if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        if (isPlaying) "Pause" else "Play", Modifier.size(62.dp))
+                        if (isPlaying) "Pause" else "Play", Modifier.size(62.dp), tint = if (playbackReady) foreground else foreground.copy(alpha = .3f))
                 }
                 IconButton(onClick = onNext, enabled = canGoNext, modifier = Modifier.size(64.dp)) {
-                    Icon(Icons.Filled.SkipNext, "Next track", Modifier.size(48.dp))
+                    Icon(Icons.Filled.SkipNext, "Next track", Modifier.size(48.dp), tint = if (canGoNext) foreground else foreground.copy(alpha = .3f))
                 }
             }
             Spacer(Modifier.height(16.dp))
-            if (onVolumeChange != null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Outlined.VolumeMute, null, Modifier.size(20.dp), tint = secondary)
-                Slider(value = volume.coerceIn(0f, 1f), onValueChange = onVolumeChange,
-                    modifier = Modifier.weight(1f), colors = SliderDefaults.colors(thumbColor = foreground,
-                        activeTrackColor = foreground.copy(alpha = .6f), inactiveTrackColor = foreground.copy(alpha = .12f)))
-                Icon(Icons.Outlined.VolumeUp, null, Modifier.size(20.dp), tint = secondary)
+            if (onLike != null || onDislike != null || onSave != null) Row(
+                Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                if (onLike != null) IconButton(onClick = onLike) {
+                    Icon(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
+                        if (liked) "Unlike" else "Like", tint = if (liked) accent else foreground)
+                }
+                if (onDislike != null) IconButton(onClick = onDislike) {
+                    Icon(if (disliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown,
+                        if (disliked) "Remove dislike" else "Dislike", tint = if (disliked) accent else foreground)
+                }
+                if (onSave != null) IconButton(onClick = onSave) {
+                    Icon(if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                        if (saved) "Remove from saved music" else "Save music", tint = if (saved) accent else foreground)
+                }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically) {
@@ -213,7 +264,6 @@ internal fun MusicNowPlayingScreen(
             if (album.isNotBlank()) Text(album)
             if (duration > 0L) Text(formatMusicTime(duration))
         } }, confirmButton = { TextButton(onClick = { showInfo = false }) { Text("Done") } })
-    }
 }
 
 private fun formatMusicTime(milliseconds: Long): String {

@@ -148,6 +148,10 @@ class MobsterPlaybackService : MediaSessionService() {
     }
 
     @Volatile private var activeAudioOnly: Boolean = false
+    private fun ownsMusic(): Boolean = activeAudioOnly || audioUiSession.value != null
+    private fun ensureMediaSession() {
+        if (mediaSession == null) mediaSession = MediaSession.Builder(this, player).build()
+    }
     internal data class AudioUiSession(
         val playbackKey: String,
         val track: PlayerQueueItem,
@@ -321,6 +325,8 @@ class MobsterPlaybackService : MediaSessionService() {
         }
         if (restartAtBeginning) preferences.edit().remove(positionKey(session.playbackKey)).apply()
         audioUiSession.value = session.copy(loading = true, error = "")
+        musicActive.value = true
+        ensureMediaSession()
         audioStartupStarted = MobsterFeedMetrics.now()
         audioStartupKey = session.playbackKey
         audioLoadJob = restoreScope.launch {
@@ -497,6 +503,8 @@ class MobsterPlaybackService : MediaSessionService() {
             val wasAudioOnly = activeAudioOnly
             activeAudioOnly = false
             cancelAudioQueue()
+            musicActive.value = false
+            ensureMediaSession()
             restoreJob?.cancel()
             restoreJob = null
             val requestedMediaUri = mediaItem?.localConfiguration?.uri
@@ -573,6 +581,8 @@ class MobsterPlaybackService : MediaSessionService() {
 
         fun playAudioResolved(payload: String, playbackKey: String, managedAudio: Boolean = false) {
             if (!managedAudio) cancelAudioQueue()
+            musicActive.value = true
+            ensureMediaSession()
             if (activeAudioOnly && activePlaybackKey == playbackKey &&
                 player.playerError == null &&
                 player.playbackState != Player.STATE_IDLE &&
@@ -692,6 +702,8 @@ class MobsterPlaybackService : MediaSessionService() {
 
             persistPlaybackPosition()
             activeAudioOnly = audioOnly
+            musicActive.value = audioOnly
+            ensureMediaSession()
             preloadedHomeSources.values.forEach { preloadManager.remove(it.source) }
             preloadedHomeSources.clear()
             homePreloadPolicy.currentIndex = C.INDEX_UNSET
@@ -745,6 +757,8 @@ class MobsterPlaybackService : MediaSessionService() {
             homePreloadPolicy.currentIndex = C.INDEX_UNSET
             preloadManager.invalidate()
             activePlaybackKey = null
+            activeAudioOnly = false
+            musicActive.value = false
             preferences.edit().remove(KEY_ACTIVE_PLAYBACK_KEY)
                 .remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR).remove(KEY_PLAY_WHEN_READY).apply()
             stopSelf()
@@ -1243,8 +1257,8 @@ class MobsterPlaybackService : MediaSessionService() {
     }
 
     private fun pauseForBackgroundInternal() {
-        if (!::player.isInitialized) return
-        // Keep the existing app-background policy; cancel in-flight queue
+        if (!::player.isInitialized || ownsMusic()) return
+        // Keep the video-only app-background policy; cancel in-flight queue
         // resolution so it cannot unexpectedly start after backgrounding.
         if (audioUiSession.value?.loading == true) cancelAudioQueue()
         audioGeneration++
@@ -1263,7 +1277,7 @@ class MobsterPlaybackService : MediaSessionService() {
             return START_NOT_STICKY
         }
         if (intent?.action == ACTION_PAUSE_FOR_BACKGROUND) {
-            if (::player.isInitialized) {
+            if (::player.isInitialized && !ownsMusic()) {
                 if (audioUiSession.value?.loading == true) cancelAudioQueue()
                 audioGeneration++
                 player.pause()
@@ -1298,7 +1312,7 @@ class MobsterPlaybackService : MediaSessionService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         persistPlaybackPosition()
-        if (!player.isPlaying) stopSelf()
+        if (!ownsMusic() && !player.isPlaying) stopSelf()
     }
 
     /**
@@ -1366,7 +1380,10 @@ class MobsterPlaybackService : MediaSessionService() {
         cancelAudioQueue()
         restoreScope.cancel()
         isPlaying = false
-        if (runningInstance === this) runningInstance = null
+        if (runningInstance === this) {
+            runningInstance = null
+            musicActive.value = false
+        }
         mediaSession?.release()
         mediaSession = null
         if (::player.isInitialized) {
@@ -1388,8 +1405,17 @@ class MobsterPlaybackService : MediaSessionService() {
         private const val AUDIO_WARM_RANK = 1000000
         @Volatile private var runningInstance: MobsterPlaybackService? = null
 
-        /** Called by foreground playback surfaces on the main thread. Never create a service just to stop it. */
+        private val musicActive = MutableStateFlow(false)
+        internal val musicSessionActive: StateFlow<Boolean> = musicActive
+
+        /** Browsing never stops music; an explicit replacement or close may. */
         fun stopForSurfaceChange() {
+            runningInstance?.let { service ->
+                if (service::player.isInitialized && !service.ownsMusic()) service.localBinder.stopPlayback()
+            }
+        }
+
+        internal fun stopForExplicitVideo() {
             runningInstance?.let { service ->
                 if (service::player.isInitialized) service.localBinder.stopPlayback()
             }

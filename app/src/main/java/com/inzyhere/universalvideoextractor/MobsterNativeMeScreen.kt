@@ -47,6 +47,7 @@ internal fun MobsterNativeMeScreen(
                 "notifications" -> MobsterNativeNotificationScreen(accountId, onBack = { collection = null })
                 "uploads" -> MobsterNativeUploadsScreen(accountId, onBack = { collection = null })
                 "saved-playlists" -> MobsterSavedPlaylistsScreen("native:" + accountId, onBack = { collection = null })
+                "saved-music" -> MobsterSavedMusicScreen("native:" + accountId, onBack = { collection = null })
                 "moderation" -> MobsterNativeReportQueue(accountId, onBack = { collection = null })
                 "account-search" -> MobsterNativeAccountSearch(accountId, onBack = { collection = null })
                 "public-profile" -> MobsterNativePublicProfile(accountId, accountId, onBack = { collection = null })
@@ -163,6 +164,7 @@ internal fun MobsterNativeMeScreen(
                 NativeMeDestination("Downloads", onOpenDownloads)
                 NativeMeDestination("Watch later") { collection = "saved" }
         NativeMeDestination("Saved playlists") { collection = "saved-playlists" }
+                NativeMeDestination("Saved music") { collection = "saved-music" }
                 NativeMeDestination("Liked videos") { collection = "liked" }
                 NativeMeDestination("Disliked videos") { collection = "disliked" }
                 NativeMeDestination("My uploads") { collection = "uploads" }

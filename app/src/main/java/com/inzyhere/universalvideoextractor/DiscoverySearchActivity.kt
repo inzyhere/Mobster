@@ -15,6 +15,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -381,6 +382,9 @@ class DiscoverySearchActivity : ComponentActivity() {
         val initialTab = intent.getStringExtra(EXTRA_INITIAL_TAB).orEmpty()
         setContent {
             MobsterAppTheme {
+                val musicActive by MobsterPlaybackService.musicSessionActive.collectAsState()
+                Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().padding(bottom = if (musicActive) 64.dp else 0.dp)) {
                 DiscoverySearchScreen(
                     initialQuery = initialQuery,
                     initialTab = initialTab,
@@ -400,6 +404,11 @@ class DiscoverySearchActivity : ComponentActivity() {
                         finish()
                     }
                 )
+                }
+                MobsterPlaybackMiniPlayer(onOpen = { _, _, _, _ -> },
+                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding(),
+                    audioOnlySurface = true)
+                }
             }
         }
     }

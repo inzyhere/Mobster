@@ -239,13 +239,13 @@ internal fun ShortsFeedScreen(
                 videos.getOrNull(pager.settledPage)?.url, 0, page))
         }
     }
+    val musicActive by MobsterPlaybackService.musicSessionActive.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
     var screenResumed by remember(lifecycleOwner) {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
     }
     DisposableEffect(lifecycleOwner) {
-        // Shorts owns its own decoder pool; the service must not keep playing
-        // a Home video or an audio queue underneath this surface.
+        // Stop Home video only; preserve active music.
         if (screenResumed) MobsterPlaybackService.stopForSurfaceChange()
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -616,8 +616,8 @@ internal fun ShortsFeedScreen(
                     video = video,
                     index = index,
                     playbackCoordinator = playbackCoordinator,
-                    isActive = index == pager.settledPage && screenResumed,
-                    shouldPrepare = shouldPrepare,
+                    isActive = index == pager.settledPage && screenResumed && !musicActive,
+                    shouldPrepare = shouldPrepare && !musicActive,
                     onVerticalSwipe = { delta ->
                         if (index == pager.settledPage && !pager.isScrollInProgress) {
                             val next = (index + delta).coerceIn(0, videos.lastIndex)
@@ -688,7 +688,11 @@ internal fun ShortsFeedScreen(
             Text(if (initialVideos.isNotEmpty()) "Search Shorts" else "Shorts",
                 color = chromeColor, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Spacer(Modifier.weight(1f))
-            if (initialVideos.isEmpty() && videos.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+            if (musicActive && videos.isNotEmpty()) {
+                TextButton(onClick = { MobsterPlaybackService.stopForExplicitVideo() }) {
+                    Text("Play Shorts", color = chromeColor)
+                }
+            } else if (initialVideos.isEmpty() && videos.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Auto-scroll", color = chromeColor, style = MaterialTheme.typography.labelMedium)
                 Switch(checked = autoScroll, onCheckedChange = {
                     autoScroll = it

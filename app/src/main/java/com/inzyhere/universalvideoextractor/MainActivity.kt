@@ -401,6 +401,14 @@ private fun ExtractorScreen(
     }
     var officialVideo by remember(nativeFeedOwner, legacyFeedOwner) { mutableStateOf<PlayerQueueItem?>(null) }
     var officialResume by remember(nativeFeedOwner, legacyFeedOwner) { mutableStateOf<MobsterVideoHandoff.Official?>(null) }
+    val musicSessionActive by MobsterPlaybackService.musicSessionActive.collectAsState()
+    LaunchedEffect(musicSessionActive) {
+        if (musicSessionActive) {
+            officialVideo = null
+            officialResume = null
+            MobsterVideoHandoff.takeOfficial()
+        }
+    }
     var previousPlaybackTab by remember { mutableIntStateOf(activeTab) }
     val handoffLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     var handoffResumed by remember(handoffLifecycle) {
@@ -417,7 +425,7 @@ private fun ExtractorScreen(
     LaunchedEffect(pendingOfficial, handoffResumed) {
         if (handoffResumed && pendingOfficial != null) {
             MobsterVideoHandoff.takeOfficial()?.let {
-                MobsterPlaybackService.stopForSurfaceChange()
+                MobsterPlaybackService.stopForExplicitVideo()
                 if (activeTab == 2) {
                     activeTab = 0
                     previousPlaybackTab = 0
@@ -431,8 +439,7 @@ private fun ExtractorScreen(
         officialResume = null
         if (source == null) officialVideo = null
         else {
-            context.startService(Intent(context, MobsterPlaybackService::class.java)
-                .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
+            MobsterPlaybackService.stopForExplicitVideo()
             officialVideo = PlayerQueueItem(url = source, title = name, thumbnail = artwork, platform = "YouTube")
         }
     }
@@ -737,7 +744,7 @@ private fun ExtractorScreen(
         }
         }
         }
-        if (activeTab != 2 && officialVideo != null) {
+        if (activeTab != 2 && officialVideo != null && !musicSessionActive) {
             officialVideo?.let { item ->
                 key(item.url, officialResume?.issued) {
                     MobsterOfficialVideoHost(item, Modifier.align(Alignment.BottomEnd).padding(padding),
@@ -747,8 +754,9 @@ private fun ExtractorScreen(
                         onClose = { officialVideo = null; officialResume = null })
                 }
             }
-        } else if (activeTab != 2) {
+        } else {
             MobsterPlaybackMiniPlayer(
+                audioOnlySurface = activeTab == 2,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(padding),
                 onOpen = { mediaUrl, title, artwork, _ ->
                     context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
