@@ -9,7 +9,7 @@ from .creator_cloud_onboarding import CloudConsentError
 from .creator_multipart_service import MultipartConflict, MultipartUnavailable
 
 ROOT = "/me/storage/uploads"
-_SESSION = re.compile(r"^/me/storage/uploads/([0-9a-fA-F-]{36})(?:/(part|complete|abort))?$")
+_SESSION = re.compile(r"^/me/storage/uploads/([0-9a-fA-F-]{36})(?:/(part|complete|abort|publish))?$")
 
 
 def matches(path):
@@ -48,6 +48,16 @@ def dispatch(api, environ, start_response, request_id):
                 if set(payload) != {"partNumber"} or type(payload["partNumber"]) is not int:
                     raise CloudConsentError("invalid part request")
                 result = service.part(owner, match.group(1), payload["partNumber"])
+            elif action == "publish":
+                from .creator_catalogue_delivery import CreatorCatalogueDelivery
+                publisher = getattr(api,"creator_publication_service",None)
+                delivery = getattr(api,"media_delivery",None)
+                if (publisher is None or publisher.multipart is not service
+                        or not isinstance(delivery,CreatorCatalogueDelivery)
+                        or delivery.multipart is not service):
+                    return problem("503 Service Unavailable","creator_publication_unavailable",
+                                   "Creator publication is not available")
+                result = publisher.publish(owner,match.group(1),payload)
             else:
                 if payload != {}:
                     raise CloudConsentError("unexpected request fields")
