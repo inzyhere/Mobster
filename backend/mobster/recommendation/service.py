@@ -238,7 +238,13 @@ def rank_feed_candidates(candidates, profile=None, surface="home", *, eligibilit
         raw_boosts = community_affinity.candidate_boosts(community_neighbors, seeds, eligible_ids=eligible_ids)
         boosts = {stable_identity_key(key): value for key, value in raw_boosts.items()}
     ranked = engine.rank_candidates(prepared, trusted, surface=surface, community_boosts=boosts)
-    return [originals[item["url"]] for item in ranked if item.get("url") in originals]
+    # Ranking may demote recent exposures, but must not consume their positions
+    # in a keyset window. Explicit blocks remain excluded.
+    keys = list(dict.fromkeys(item["url"] for item in ranked if item.get("url") in originals))
+    returned = set(keys)
+    blocked = set(trusted.get("blocked_urls", []))
+    keys.extend(key for key in originals if key not in returned and key not in blocked)
+    return [originals[key] for key in keys]
 
 
 def rank_live_candidates(candidates, profile=None, *, interaction_catalogue=None):
