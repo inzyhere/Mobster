@@ -20,7 +20,7 @@ _ENDPOINT = re.compile(r"https://s3\.([a-z0-9-]+)\.backblazeb2\.com")
 
 
 def resolve_creator_transfer(store, owner, connection_id, *, expected_provider,
-                             expected_subject, expected_bucket, client_factory=boto3.client):
+                             expected_subject, expected_bucket, expected_bucket_id, client_factory=boto3.client):
     """Only a trusted persisted session may supply the expected identity.
 
     Reconnecting the same provider account with a different bucket does not
@@ -32,6 +32,7 @@ def resolve_creator_transfer(store, owner, connection_id, *, expected_provider,
     if (provider != expected_provider or provider != "backblaze_b2"
             or subject != expected_subject or not isinstance(credentials, dict)
             or credentials.get("bucket_name") != expected_bucket
+            or credentials.get("bucket_id") != expected_bucket_id
             or credentials.get("prefix") != creator_prefix(owner)):
         raise CloudConsentError("original storage connection unavailable")
     endpoint = credentials.get("s3_endpoint")
