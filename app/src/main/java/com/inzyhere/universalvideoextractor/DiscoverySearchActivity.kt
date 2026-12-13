@@ -148,35 +148,34 @@ private data class MobsterVideoPage(val results: List<MobsterIndexedVideo>, val 
 
 /** Device-local account-scoped engagement. Explicit query relevance always wins. */
 private fun personalizeIndexedVideos(rows: List<MobsterIndexedVideo>, query: String, profile: JSONObject): List<MobsterIndexedVideo> {
-    fun words(s: String): Set<String> = Regex("[\\p{L}\\p{M}\\p{N}]+").findAll(s.lowercase(java.util.Locale.ROOT))
-        .map { it.value }.filter { it.length >= 2 }.toSet()
-    fun recent(key: String): List<String> {
+    fun recent(key: String, limit: Int = 30): List<String> {
         val a = profile.optJSONArray(key) ?: return emptyList()
-        return (maxOf(0, a.length()-30) until a.length()).mapNotNull { index ->
+        return (maxOf(0, a.length()-limit) until a.length()).mapNotNull { index ->
             a.optString(index).takeIf { it.isNotBlank() }?.take(2048)
         }
     }
-    val blockedArray = profile.optJSONArray("blocked_urls")
-    val blocked = if (blockedArray == null) emptySet() else
-        (0 until blockedArray.length()).map { blockedArray.optString(it) }.toSet()
-    val queryWords = words(query)
-    val interests = mutableMapOf<String,Double>()
-    val weights = mapOf("watched_titles" to 2.0, "liked_titles" to 4.0, "saved_titles" to 4.0,
-        "searched_queries" to 2.0, "disliked_titles" to -5.0, "skipped_titles" to -2.0)
-    for ((key,weight) in weights) {
-        val values = recent(key).filterNot { it.equals(query, ignoreCase = true) }
-        values.forEachIndexed { index,value ->
-            val decay = 0.5 + 0.5 * (index + 1).toDouble() / values.size
-            for (word in words(value) - queryWords)
-                interests[word] = ((interests[word] ?: 0.0) + weight * decay).coerceIn(-12.0,12.0)
+    val affinity = profile.optJSONObject("creator_affinity")
+    val creators = mutableMapOf<String, Double>()
+    affinity?.let { values ->
+        val keys = values.keys()
+        while (keys.hasNext() && creators.size < 500) {
+            val key = keys.next()
+            creators[key] = values.optDouble(key, 0.0)
         }
     }
-    val strength = profile.optDouble("personalization_strength", 0.65).coerceIn(0.0,1.0)
-    return rows.filterNot { it.url in blocked }.sortedWith(compareByDescending<MobsterIndexedVideo> { it.relevance }
-        .thenByDescending { item ->
-            val candidate = words(item.title + " " + item.creator)
-            strength * candidate.sumOf { interests[it] ?: 0.0 }.coerceIn(-24.0,24.0)
-        })
+    val blocked = profile.optJSONArray("blocked_urls")
+    val blockedUrls = if (blocked == null) emptySet() else
+        (0 until blocked.length()).map { blocked.optString(it) }.toSet()
+    val signals = IndexedVideoRanking.Signals(
+        history = listOf("watched_titles", "liked_titles", "saved_titles", "searched_queries",
+            "disliked_titles", "skipped_titles").associateWith { recent(it) },
+        creators = creators,
+        followed = recent("followed_creators", 500).toSet(),
+        blocked = blockedUrls,
+        strength = profile.optDouble("personalization_strength", 0.65)
+    )
+    return IndexedVideoRanking.rank(rows, query, signals,
+        { it.relevance }, { it.title }, { it.creator }, { it.url })
 }
 
 private suspend fun searchMobsterVideoIndex(query: String, page: Int, suggestionsOnly: Boolean = false, cursor: String? = null): MobsterVideoPage =
