@@ -1631,16 +1631,21 @@ class PostgresFeedRepository:
         )
         # Record server-served candidates so client events cannot invent impressions
         # or submit engagement for arbitrary catalogue IDs.
-        with self.connection.cursor() as cur:
-            for item in ranked:
+        # A single bounded upsert avoids one database round trip per result.
+        # Sorting IDs gives concurrent workers a consistent lock acquisition order.
+        served_ids = sorted({item["contentId"] for item in ranked})
+        if served_ids:
+            with self.connection.cursor() as cur:
                 cur.execute(
                     """INSERT INTO feed_session_item
                        (feed_session_id, content_id, first_served_at, last_served_at, served_count)
-                       VALUES (%s, %s, now(), now(), 1)
+                       SELECT %s, ids.content_id, now(), now(), 1
+                       FROM unnest(%s::uuid[]) AS ids(content_id)
+                       ORDER BY ids.content_id
                        ON CONFLICT (feed_session_id, content_id)
                        DO UPDATE SET last_served_at = now(),
                                      served_count = feed_session_item.served_count + 1""",
-                    (session_id, item["contentId"]),
+                    (session_id, served_ids),
                 )
         next_cursor = None
         if has_more:
@@ -1671,7 +1676,7 @@ class PostgresFeedRepository:
                 "topicIds": item.get("topicIds") or [],
                 "language": item.get("language"),
                 "publishedAt": _iso(item["publishedAt"]) if item.get("publishedAt") is not None else None,
-                "rankingContext": {},
+                "rankingContext": ranking_service.ranking_context(surface),
             })
         return {"items": feed_items, "nextCursor": next_cursor, "hasMore": next_cursor is not None,
                 "feedSessionToken": feed_session_token}
