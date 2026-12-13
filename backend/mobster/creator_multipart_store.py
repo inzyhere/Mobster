@@ -12,7 +12,7 @@ def load_multipart_target(connection, owner, upload_id):
     with connection.cursor() as cur:
         cur.execute("""SELECT s.connection_id,s.provider,s.provider_subject,
                        s.bucket_name,s.provider_upload_id,s.size_bytes,s.part_size,
-                       s.state,s.expires_at
+                       s.state,s.expires_at,s.provider_bucket_id
             FROM mobster_creator_multipart_session s
             JOIN mobster_creator_cloud_connection c
                 ON c.connection_id=s.connection_id AND c.owner_account_id=s.owner_account_id
@@ -25,4 +25,4 @@ def load_multipart_target(connection, owner, upload_id):
         raise CloudConsentError("multipart session unavailable")
     target = MultipartTarget(owner,str(row[0]),upload_id,row[1],row[3],
                              row[4],int(row[5]),int(row[6]))
-    return target, row[2], row[7], row[8]
+    return target, row[2], row[7], row[8], row[9]
