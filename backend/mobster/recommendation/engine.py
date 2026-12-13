@@ -6,7 +6,7 @@ surface-specific weights from ordered VidMate feed observations.  The latter is
 black-box imitation: it does not claim to recover VidMate's private server code.
 """
 import math
-from . import multitask_ranker, temporal_interests, diversity_policy, contextual_exploration
+from . import multitask_ranker, temporal_interests, diversity_policy, contextual_exploration, session_sequence
 import re
 import time
 from collections import Counter, defaultdict
@@ -1003,6 +1003,7 @@ def rank_candidates(videos, profile=None, surface="home", *, community_boosts=No
     exposure_state = _recent_exposure_state(profile, surface)
     outcome_stats = multitask_ranker.build_outcomes(profile, surface, _tokens) if personalization_strength > 0 else {}
     temporal = temporal_interests.interest_signals(profile, surface, _tokens, now=now.timestamp()) if personalization_strength > 0 else ({}, {})
+    sequence = session_sequence.build(profile, surface, _tokens, now=now.timestamp()) if personalization_strength > 0 and surface in {"home", "shorts", "music"} and not query.strip() else ((), {}, {})
 
     # Explicit feedback should affect the next ranking immediately, without
     # fitting or applying an unvalidated challenger model in the scoring path.
@@ -1142,7 +1143,8 @@ def rank_candidates(videos, profile=None, surface="home", *, community_boosts=No
         community_boost = max(0.0, min(.35, _safe_float((community_boosts or {}).get(url))))
         outcome = multitask_ranker.outcome_score(item, outcome_stats, _tokens)
         temporal_score = temporal_interests.score(item, temporal, _tokens)
-        score = ((positive - negative + community_boost + outcome + 2.0 * temporal_score) * personalization_strength
+        sequence_score = session_sequence.score(item, sequence, _tokens)
+        score = ((positive - negative + community_boost + outcome + 2.0 * temporal_score + sequence_score) * personalization_strength
                  + novelty + freshness + popularity + exploration + surface_bias
                  + learned_score * learned_scale * personalization_strength
                  + 0.18 * content_quality + 0.22 * playability
