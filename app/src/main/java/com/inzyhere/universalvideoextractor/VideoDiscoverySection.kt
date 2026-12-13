@@ -106,6 +106,7 @@ import coil.compose.AsyncImage
 import com.google.firebase.auth.FirebaseAuth
 import com.chaquo.python.Python
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.FlowPreview
@@ -997,13 +998,16 @@ fun VideoDiscoverySection(
 
     // Resolve the active player's immediate successor only. Scrolling without
     // selecting playback never initiates speculative stream resolution.
-    LaunchedEffect(videos, activePlayer, playbackTuning.preloadDepth, homeScreenResumed, initialFeedQuery) {
+    LaunchedEffect(videos, activePlayer, playbackTuning.preloadDepth, homeScreenResumed, initialFeedQuery, requestGeneration) {
         // A live room has no future segments to warm. Let visible posters load
         // normally and resolve its stream only after the user opens it.
         if (!homeScreenResumed || initialFeedQuery.equals("Live videos", true) ||
             !MobsterArtworkBudget.allowsPrefetch(context)) return@LaunchedEffect
         val activeIndex = activePlayer?.let { active -> videos.indexOfFirst { it.url == active.url } } ?: -1
         if (activeIndex < 0) return@LaunchedEffect
+        val preloadOwner = MobsterFeedOwner.capture()
+        val preloadGeneration = requestGeneration
+        val activeUrl = videos[activeIndex].url
         val firstIndex = activeIndex + 1
         val candidates = (firstIndex until minOf(videos.size, firstIndex + 1))
             .mapNotNull { index -> videos.getOrNull(index)?.takeUnless {
@@ -1020,19 +1024,13 @@ fun VideoDiscoverySection(
                             }.getOrDefault(""))
                         }.toString()
                         val payload = PlaybackStreamResolver.resolve(context, candidate.url, headers)
-                        context.startService(
-                            Intent(context, MobsterPlaybackService::class.java).apply {
-                                action = MobsterPlaybackService.ACTION_PRELOAD_RESOLVED
-                                putExtra(MobsterPlaybackService.EXTRA_PRELOAD_URL, candidate.url)
-                                putExtra(MobsterPlaybackService.EXTRA_PRELOAD_TITLE, candidate.title)
-                                putExtra(MobsterPlaybackService.EXTRA_PRELOAD_PAYLOAD, payload)
-                                putExtra(MobsterPlaybackService.EXTRA_PRELOAD_INDEX, candidateIndex)
-                                putExtra(
-                                    MobsterPlaybackService.EXTRA_PRELOAD_CURRENT_INDEX,
-                                    if (activeIndex >= 0) activeIndex else firstIndex
-                                )
-                            }
-                        )
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                        if (preloadOwner.matchesCurrent() && preloadGeneration == requestGeneration &&
+                            homeScreenResumed && activePlayer?.url == activeUrl &&
+                            videos.getOrNull(candidateIndex)?.url == candidate.url) {
+                            MobsterPlaybackService.submitHomePreload(activeUrl, candidate.url,
+                                candidate.title, payload, candidateIndex, activeIndex)
+                        }
                     } catch (cancelled: kotlinx.coroutines.CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {
