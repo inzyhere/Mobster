@@ -1103,6 +1103,7 @@ class MobsterPlaybackService : MediaSessionService() {
      */
     private fun resetHomePreloadWindow() {
         if (!::preloadManager.isInitialized || activeAudioOnly) return
+        intentCurrentIndex = C.INDEX_UNSET
         val iterator = preloadedHomeSources.entries.iterator()
         while (iterator.hasNext()) {
             val entry = iterator.next()
@@ -1127,6 +1128,10 @@ class MobsterPlaybackService : MediaSessionService() {
         try {
             val json = JSONObject(payload)
             if (!json.optBoolean("ok")) return
+            if (PlaybackStreamResolver.cacheTtlMs(json, System.currentTimeMillis()) <= 0L) return
+            // Never replace a source currently attached to the shared player
+            // merely because a speculative resolution finished late.
+            if (pageUrl == activePlaybackKey) return
             json.put("page_url", pageUrl)
             json.put("title", title)
             val item = createResolvedMediaItem(json, title, pageUrl)
@@ -1154,7 +1159,7 @@ class MobsterPlaybackService : MediaSessionService() {
             val iterator = preloadedHomeSources.entries.iterator()
             while (iterator.hasNext()) {
                 val entry = iterator.next()
-                if (kotlin.math.abs(entry.value.index - homePreloadPolicy.currentIndex) > playbackTuning.preloadDepth &&
+                if (kotlin.math.abs(entry.value.index - homePreloadPolicy.currentIndex) > currentPlaybackTuning().preloadDepth &&
                     entry.key != activePlaybackKey
                 ) {
                     preloadManager.remove(entry.value.source)
@@ -1387,6 +1392,17 @@ class MobsterPlaybackService : MediaSessionService() {
             runningInstance?.let { service ->
                 if (service::player.isInitialized) service.localBinder.stopPlayback()
             }
+        }
+
+        /** Main-thread, best-effort warmup: never create/restart a stopped service. */
+        internal fun submitHomePreload(activeUrl: String, pageUrl: String, title: String,
+                                       payload: String, index: Int, activeIndex: Int) {
+            val service = runningInstance ?: return
+            if (!service::player.isInitialized || service.activeAudioOnly ||
+                service.activePlaybackKey != activeUrl || activeIndex < 0 ||
+                index != activeIndex + 1) return
+            service.intentCurrentIndex = activeIndex
+            service.registerHomePreload(pageUrl, title, payload, index)
         }
 
         /** Pause active video when the app leaves the foreground; never resume it automatically. */
