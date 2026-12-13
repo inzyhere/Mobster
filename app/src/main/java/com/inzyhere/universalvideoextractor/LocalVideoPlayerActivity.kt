@@ -196,7 +196,7 @@ private fun LocalPersistentMediaSurface(
         )
 
         Box(
-            Modifier.fillMaxSize().mobsterMinimizeDrag(onBack).pointerInput(player) {
+            Modifier.fillMaxSize().mobsterMinimizeDrag(onMinimize = onBack).pointerInput(player) {
                 detectTapGestures(onTap = {
                     controlsVisible = true
                     controlsRevision++
