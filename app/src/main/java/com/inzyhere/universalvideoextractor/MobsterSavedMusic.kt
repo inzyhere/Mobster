@@ -135,7 +135,7 @@ internal fun MobsterSavedMusicScreen(owner: String, onBack: () -> Unit) {
         }
     }
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        TextButton(onClick = onBack) { Text("Back") }
+        MobsterBackAction(onBack)
         Text("Saved music", style = MaterialTheme.typography.headlineSmall)
         if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
         if (opening) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -146,9 +146,9 @@ internal fun MobsterSavedMusicScreen(owner: String, onBack: () -> Unit) {
                     Row(Modifier.weight(1f).clickable(enabled = !opening) { open(track) },
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Surface(Modifier.size(56.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant) {
+                            color = MaterialTheme.colorScheme.background) {
                             if (track.thumbnail.isNotBlank()) AsyncImage(track.thumbnail, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                            else Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.MusicNote, null) }
+                            else Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.MusicNote, null, tint = MaterialTheme.colorScheme.onBackground) }
                         }
                         Column(Modifier.weight(1f)) {
                             Text(track.title, maxLines = 2, style = MaterialTheme.typography.titleSmall)

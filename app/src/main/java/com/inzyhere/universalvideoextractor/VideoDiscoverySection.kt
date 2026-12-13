@@ -1359,7 +1359,7 @@ fun VideoDiscoverySection(
                         })
                     },
                 shape = RoundedCornerShape(MobsterCorners.card),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.background)
             ) {
                 Row(Modifier.fillMaxWidth().padding(MobsterSpacing.sm),
                     horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
@@ -1817,8 +1817,7 @@ private fun FeedVideoCard(
             .fillMaxWidth()
             .clipToBounds(),
         shape = RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = MobsterCorners.card, bottomEnd = MobsterCorners.card),
-        color = if (MaterialTheme.colorScheme.surface.luminance() < 0.4f)
-            MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface
+        color = MaterialTheme.colorScheme.background
     ) {
         Column(Modifier.fillMaxWidth()) {
             if (isPlaying) {

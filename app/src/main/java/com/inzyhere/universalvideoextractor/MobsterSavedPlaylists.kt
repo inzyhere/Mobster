@@ -87,7 +87,7 @@ internal fun MobsterSavedPlaylistRows(owner: String, onOpen: (MobsterSavedPlayli
 internal fun MobsterSavedPlaylistsScreen(owner: String, onBack: () -> Unit) {
     val context = LocalContext.current
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        TextButton(onClick = onBack) { Text("Back") }
+        MobsterBackAction(onBack)
         Text("Saved playlists", style = MaterialTheme.typography.headlineSmall)
         MobsterSavedPlaylistRows(owner, onOpen = { item ->
             context.startActivity(Intent(context, SearchActivity::class.java)

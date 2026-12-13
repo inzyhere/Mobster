@@ -2,6 +2,10 @@ package com.inzyhere.universalvideoextractor
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material3.IconButton
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.Role
@@ -75,8 +79,8 @@ internal fun MobsterSectionHeading(
         verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xxs)
     ) {
         Text(
-            title.uppercase(),
-            style = MaterialTheme.typography.labelSmall,
+            title,
+            style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontWeight = FontWeight.Bold
         )
@@ -132,12 +136,14 @@ internal fun MobsterSettingsPanel(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
     ) {
-        MobsterSectionHeading(title)
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
-            content = content
-        )
+        MobsterSectionHeading(title.lowercase().replaceFirstChar { it.uppercase() })
+        MobsterSectionCard {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(MobsterSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs),
+                content = content
+            )
+        }
     }
 }
 
@@ -168,7 +174,7 @@ internal fun MobsterBottomBar(
         color = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
         tonalElevation = 0.dp,
-        shadowElevation = 2.dp
+        shadowElevation = 0.dp
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -198,7 +204,7 @@ internal fun MobsterBottomBar(
                             imageVector = if (selected) destination.selectedIcon else destination.icon,
                             contentDescription = null,
                             modifier = Modifier.size(24.dp),
-                            tint = MaterialTheme.colorScheme.onSurface
+                            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             destination.label,
@@ -215,23 +221,69 @@ internal fun MobsterBottomBar(
     }
 }
 
-/**
- * Solid, low-noise surface for identity and social context panels.
- * Keep content opaque and readable; avoid translucent glass effects.
- */
+/** Plain outlined grouping surface, without decorative gray fill. */
 @Composable
-internal fun MobsterGlassSurface(
+internal fun MobsterSectionCard(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(MobsterCorners.panel),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        contentColor = MaterialTheme.colorScheme.onSurface,
+        color = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .24f)),
         tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
         content = content
     )
+}
+
+/** Existing profile, notification and upload panels use the same standard. */
+@Composable
+internal fun MobsterGlassSurface(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) = MobsterSectionCard(modifier, content)
+
+@Composable
+internal fun MobsterListRow(
+    icon: ImageVector,
+    title: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    highlighted: Boolean = false,
+    onClick: (() -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null
+) {
+    Row(
+        modifier = modifier.fillMaxWidth()
+            .heightIn(min = MobsterTouchTarget.minimum)
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
+    ) {
+        Icon(icon, null, Modifier.size(24.dp),
+            tint = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge,
+                fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Normal,
+                color = MaterialTheme.colorScheme.onBackground)
+            if (!subtitle.isNullOrBlank()) Text(subtitle,
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (trailing != null) trailing()
+        else if (onClick != null) Icon(Icons.Outlined.ChevronRight, null,
+            Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onBackground.copy(alpha = .65f))
+    }
+}
+
+@Composable
+internal fun MobsterBackAction(onBack: () -> Unit) {
+    IconButton(onClick = onBack) {
+        Icon(Icons.Outlined.ArrowBack, "Back", tint = MaterialTheme.colorScheme.onBackground)
+    }
 }
 
 @Composable

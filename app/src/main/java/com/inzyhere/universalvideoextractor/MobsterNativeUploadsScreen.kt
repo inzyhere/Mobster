@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -129,7 +131,11 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
             style = MaterialTheme.typography.bodySmall)
         OutlinedButton(enabled = !busy, onClick = {
             picker.launch(arrayOf("image/jpeg","image/png","image/gif","image/webp","video/mp4","video/webm","audio/mpeg","audio/mp3"))
-        }) { Text("Choose file") }
+        }) {
+            Icon(Icons.Outlined.CloudUpload, null)
+            Spacer(Modifier.width(8.dp))
+            Text("Choose file")
+        }
         selected?.let { file ->
             Text(file.name + " · " + ((file.bytes + 1048575) / 1048576) + " MiB")
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -173,7 +179,15 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
                 val ready = id != null && canPublish(asset)
                 MobsterGlassSurface(modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(asset.optString("fileName"), style = MaterialTheme.typography.titleSmall)
+                        MobsterListRow(
+                            icon = when (asset.optString("mediaType")) {
+                                "image" -> Icons.Outlined.Image
+                                "video" -> Icons.Outlined.PlayCircleOutline
+                                "audio" -> Icons.Outlined.MusicNote
+                                else -> Icons.Outlined.InsertDriveFile
+                            },
+                            title = asset.optString("fileName")
+                        )
                         val status = when {
                             asset.optString("publicationState") == "published" -> "Public"
                             asset.optString("safetyState") == "quarantined" -> "Blocked by security check"
