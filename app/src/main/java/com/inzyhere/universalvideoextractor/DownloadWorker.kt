@@ -192,6 +192,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     val uri = withContext(Dispatchers.IO) { publish(source, controlFile, owner) }
                         ?: error("Could not save downloaded audio")
                     published = true
+                    withContext(Dispatchers.IO) {
+                        MobsterOfflineAudioIndex.record(applicationContext, url, uri, owner)
+                    }
                     setProgress(jobProgress(100, "Completed"))
                     postCompletionNotification(title, uri)
                     return Result.success(jobResult("completed", 100).putString("uri", uri.toString()).build())
@@ -336,6 +339,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             // Subtitles are never fetched automatically. Users can add captions later from the player.
             val uri = withContext(Dispatchers.IO) { publish(source, controlFile) }
             if (uri == null) throw IllegalStateException("Download completed but could not be saved to the selected folder.")
+            if (!playlistMode) withContext(Dispatchers.IO) {
+                MobsterOfflineAudioIndex.record(applicationContext, url, uri)
+            }
             setProgress(jobProgress(100, "Completed"))
             postCompletionNotification(title, uri)
             if (playlistMode) {
