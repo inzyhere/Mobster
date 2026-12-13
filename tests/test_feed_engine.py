@@ -3559,6 +3559,33 @@ class PrivacyPreservingDiscoveryLaneTests(unittest.TestCase):
         ):
             self.assertNotIn(private_value, joined)
 
+    def test_home_learns_from_blank_query_watch_feedback(self):
+        profile = {"feedback_events": [
+            {"type": "watch_duration", "surface": "home", "url": "one",
+             "title": "Private coding tutorial", "value": 50, "duration": 90},
+            {"type": "like", "surface": "home", "url": "two",
+             "title": "Private cinema story"},
+            {"type": "like", "surface": "music", "url": "three", "title": "jazz music"},
+        ]}
+        lanes = feed_bridge._personalized_discovery_lanes(profile, "home", ["travel videos"])
+        self.assertIn("technology videos", lanes)
+        self.assertIn("movies videos", lanes)
+        self.assertIn("travel videos", lanes)
+        self.assertNotIn("music videos", lanes)
+        self.assertNotIn("private", " ".join(lanes))
+
+    def test_home_negative_feedback_and_personalization_off(self):
+        profile = {"feedback_events": [
+            {"type": "like", "url": "one", "title": "Gaming highlights"},
+            {"type": "not_interested", "url": "one", "title": "Gaming highlights"},
+            {"type": "like", "url": "two", "title": "Science experiment"},
+        ]}
+        lanes = feed_bridge._personalized_discovery_lanes(profile, "home", ["travel videos"])
+        self.assertEqual(lanes[0], "science videos")
+        self.assertNotIn("gaming videos", lanes)
+        self.assertEqual(feed_bridge._personalized_discovery_lanes(
+            dict(profile, personalization_strength=0), "home", ["travel videos"]), ["travel videos"])
+
     def test_discovery_lane_suffix_matches_surface(self):
         lanes = feed_bridge._personalized_discovery_lanes(
             {"topic_affinity": {"Sports": 3}}, "shorts", ["gaming shorts"]
