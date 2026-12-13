@@ -132,7 +132,7 @@ internal fun MobsterPlaybackMiniPlayer(
             val uri = local.player.currentMediaItem?.localConfiguration?.uri
             context.startActivity(Intent(context, MobsterAudioPlayerActivity::class.java)
                 .apply {
-                    if (uri?.scheme in setOf("content", "file")) {
+                    if (mediaUrl.startsWith("local-media:") && uri?.scheme in setOf("content", "file")) {
                         data = uri
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
@@ -144,11 +144,20 @@ internal fun MobsterPlaybackMiniPlayer(
         } else {
             val local = binder ?: return
             if (local.currentPlaybackKey != mediaUrl) return
-            if (mediaUrl.startsWith("https://") || mediaUrl.startsWith("http://")) {
+            if (mediaUrl.startsWith("https://") || mediaUrl.startsWith("http://") ||
+                MobsterCommunityMedia.isReference(mediaUrl)) {
+                val handoff = MobsterVideoHandoff.nativeFor(mediaUrl)
+                val original = handoff?.item
                 context.startActivity(Intent(context, VideoPlayerActivity::class.java)
                     .putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, mediaUrl)
-                    .putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, title.ifBlank { "Now playing" })
-                    .putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, artwork)
+                    .putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, original?.title ?: title.ifBlank { "Now playing" })
+                    .putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, original?.thumbnail ?: artwork)
+                    .putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, original?.uploader.orEmpty())
+                    .putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, original?.platform.orEmpty())
+                    .putExtra(VideoPlayerActivity.EXTRA_PLAYER_CHANNEL_ID, original?.channelId.orEmpty())
+                    .putExtra(VideoPlayerActivity.EXTRA_PLAYER_CHANNEL_URL, original?.channelUrl.orEmpty())
+                    .putExtra(VideoPlayerActivity.EXTRA_PLAYER_SURFACE, handoff?.surface ?: "home")
+                    .putExtra(VideoPlayerActivity.EXTRA_PLAYER_QUEUE_JSON, encodePlayerQueue(handoff?.queue.orEmpty()))
                     .putExtra(VideoPlayerActivity.EXTRA_PLAYER_CONTENT_CONTEXT, local.currentCatalogContext()?.toJsonString().orEmpty())
                     .putExtra(VideoPlayerActivity.EXTRA_ATTACH_ACTIVE_VIDEO, true))
             } else {
@@ -165,7 +174,9 @@ internal fun MobsterPlaybackMiniPlayer(
     }
 
     fun toggle() {
-        val player = binder?.player ?: return
+        val local = binder ?: return
+        if (mediaUrl.isBlank() || local.currentPlaybackKey != mediaUrl) return
+        val player = local.player
         if (player.playbackState == Player.STATE_ENDED) {
             player.seekTo(0L)
             player.play()
@@ -175,7 +186,10 @@ internal fun MobsterPlaybackMiniPlayer(
 
     fun close() {
         val local = binder ?: return
-        if (local.currentPlaybackKey == mediaUrl) local.stopPlayback()
+        if (local.currentPlaybackKey == mediaUrl) {
+            MobsterVideoHandoff.clearNative()
+            local.stopPlayback()
+        }
         visible = false
         expanded = false
     }
@@ -240,7 +254,7 @@ internal fun MobsterPlaybackMiniPlayer(
                         update = { view -> view.player = binder?.player },
                         onRelease = { view -> view.player = null }
                     )
-                    Box(Modifier.matchParentSize().clickable { expanded = !expanded }
+                    Box(Modifier.matchParentSize().clickable { open() }
                         .pointerInput(mediaUrl) {
                             detectDragGestures(
                                 onDragStart = { dragX = 0f; dragY = 0f; dragging = true },
@@ -255,7 +269,9 @@ internal fun MobsterPlaybackMiniPlayer(
                                         kotlin.math.abs(dragX) >= 72.dp.toPx()) {
                                         close()
                                     } else if (kotlin.math.abs(dragY) >= kotlin.math.abs(dragX)) {
-                                        if (dragY < -24.dp.toPx()) expanded = true
+                                        if (dragY < -64.dp.toPx()) {
+                                            open()
+                                        } else if (dragY < -24.dp.toPx()) expanded = true
                                         else if (dragY > 24.dp.toPx()) expanded = false
                                     }
                                     dragging = false

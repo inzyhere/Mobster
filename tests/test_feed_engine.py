@@ -30,7 +30,7 @@ import ytdlp_bridge
 class MusicAndPlaylistDiscoveryTests(unittest.TestCase):
     def test_music_registry_includes_audio_first_providers(self):
         labels = [label for _prefix, label, _domain in feed_bridge.MUSIC_PLATFORM_SEARCHES]
-        self.assertIn("YouTube", labels)
+        self.assertNotIn("YouTube", labels)
         self.assertIn("SoundCloud", labels)
         self.assertIn("Bandcamp", labels)
 
@@ -113,6 +113,19 @@ class MultilingualAndPlayerRankingTests(unittest.TestCase):
             "https://video.example/current",
         ))
         self.assertEqual([item["url"] for item in ranked], ["https://video.example/other"])
+
+    def test_player_fallback_keeps_blocked_and_duplicate_urls_excluded(self):
+        candidates = [
+            {"url": "https://video.example/current", "title": "Current"},
+            {"url": "https://video.example/blocked", "title": "Blocked"},
+            {"url": "https://video.example/eligible", "title": "Eligible"},
+            {"url": "https://video.example/eligible", "title": "Duplicate"},
+        ]
+        profile = {"blocked_urls": ["https://video.example/blocked"]}
+        with patch.object(recommendation_engine, "rank_candidates", side_effect=RuntimeError("optional model failed")):
+            ranked = json.loads(recommendation_engine.rank_candidates_json(
+                json.dumps(candidates), json.dumps(profile), "home", candidates[0]["url"]))
+        self.assertEqual(ranked, [candidates[2]])
 
     def test_player_json_ranker_fails_open_for_malformed_profile(self):
         candidates = [{"url": "https://video.example/one", "title": "One"}]
@@ -409,9 +422,13 @@ class MusicCandidateFilterTests(unittest.TestCase):
         self.assertTrue(feed_bridge._is_music_candidate({
             "title": "Independent release", "platform": "SoundCloud"
         }))
-        self.assertTrue(feed_bridge._is_music_candidate({
+        self.assertFalse(feed_bridge._is_music_candidate({
             "title": "Artist - Song", "platform": "YouTube",
             "category": "Music",
+        }))
+        self.assertFalse(feed_bridge._is_music_candidate({
+            "title": "Official audio", "platform": "Web",
+            "url": "https://music.youtube.com/watch?v=abcdefghijk",
         }))
 
     def test_live_and_upcoming_music_broadcasts_stay_out_of_music_tracks(self):
@@ -2151,9 +2168,10 @@ class SearchSourceTests(unittest.TestCase):
         labels = {label for _, label, _ in feed_bridge.VIDEO_PLATFORM_SEARCHES}
         self.assertNotIn("SoundCloud", labels)
 
-    def test_music_search_has_youtube_soundcloud_and_bandcamp(self):
+    def test_music_search_has_audio_first_sources_not_official_video(self):
         labels = {label for _, label, _ in feed_bridge.MUSIC_PLATFORM_SEARCHES}
-        self.assertTrue({"YouTube", "SoundCloud", "Bandcamp"}.issubset(labels))
+        self.assertTrue({"SoundCloud", "Bandcamp"}.issubset(labels))
+        self.assertNotIn("YouTube", labels)
 
     def test_all_search_includes_multiple_video_sources_and_music(self):
         labels = {label for _, label, _ in feed_bridge.PLATFORM_SEARCHES}
@@ -3506,6 +3524,21 @@ if __name__ == "__main__":
     unittest.main()
 
 class PrivacyPreservingDiscoveryLaneTests(unittest.TestCase):
+    def test_music_discovery_uses_only_public_genres_and_rotates(self):
+        lanes = feed_bridge._music_discovery_lanes({
+            "topic_affinity": {"private artist name jazz": 12, "rock": 4}
+        })
+        self.assertEqual(lanes[:2], ("jazz music", "rock music"))
+        self.assertEqual(len(lanes), len(set(lanes)))
+        self.assertNotIn("private", " ".join(lanes))
+        self.assertGreater(len(lanes), 2)
+
+    def test_music_discovery_cold_start_has_distinct_genres(self):
+        lanes = feed_bridge._music_discovery_lanes({})
+        self.assertIn("classical music", lanes)
+        self.assertIn("bollywood music", lanes)
+        self.assertEqual(len(lanes), len(set(lanes)))
+
     def test_provider_lanes_use_only_whitelisted_coarse_topic_affinity(self):
         profile = {
             "topic_affinity": {
@@ -3538,6 +3571,70 @@ class PrivacyPreservingDiscoveryLaneTests(unittest.TestCase):
             "unapproved",
         ):
             self.assertNotIn(private_value, joined)
+
+    def test_home_learns_from_blank_query_watch_feedback(self):
+        profile = {"feedback_events": [
+            {"type": "watch_duration", "surface": "home", "url": "one",
+             "title": "Private coding tutorial", "value": 50, "duration": 90},
+            {"type": "like", "surface": "home", "url": "two",
+             "title": "Private cinema story"},
+            {"type": "like", "surface": "music", "url": "three", "title": "jazz music"},
+        ]}
+        lanes = feed_bridge._personalized_discovery_lanes(profile, "home", ["travel videos"])
+        self.assertIn("technology videos", lanes)
+        self.assertIn("movies videos", lanes)
+        self.assertIn("travel videos", lanes)
+        self.assertNotIn("music videos", lanes)
+        self.assertNotIn("private", " ".join(lanes))
+
+    def test_home_negative_feedback_and_personalization_off(self):
+        profile = {"feedback_events": [
+            {"type": "like", "url": "one", "title": "Gaming highlights"},
+            {"type": "not_interested", "url": "one", "title": "Gaming highlights"},
+            {"type": "like", "url": "two", "title": "Science experiment"},
+        ]}
+        lanes = feed_bridge._personalized_discovery_lanes(profile, "home", ["travel videos"])
+        self.assertEqual(lanes[0], "science videos")
+        self.assertNotIn("gaming videos", lanes)
+        self.assertEqual(feed_bridge._personalized_discovery_lanes(
+            dict(profile, personalization_strength=0), "home", ["travel videos"]), ["travel videos"])
+
+    def test_home_interest_chips_follow_profile_and_cold_start_context(self):
+        profile = {"topic_affinity": {"Science": 8, "Gaming": 2},
+                   "watched_titles": ["Private title"]}
+        labels = json.loads(feed_bridge.home_interest_chips(json.dumps(profile)))
+        self.assertEqual(labels[:2], ["Science", "Gaming"])
+        self.assertNotIn("Private title", labels)
+        cold = json.loads(feed_bridge.home_interest_chips("invalid"))
+        self.assertTrue(cold)
+        self.assertEqual(json.loads(feed_bridge.home_interest_chips(
+            json.dumps(dict(profile, personalization_strength=0)))), cold)
+
+    def test_home_topics_granular_and_relevance(self):
+        import home_topics
+        profile = {"feedback_events": [
+            {"type": "like", "surface": "home", "url": "one", "title": "Kotlin Android development"},
+            {"type": "watch_complete", "surface": "home", "url": "two", "title": "Cinematography and filmmaking"},
+            {"type": "not_interested", "surface": "home", "url": "three", "title": "Gaming highlights"},
+        ]}
+        labels = home_topics.interest_topics(profile)
+        self.assertIn("Android development", labels[:3])
+        self.assertIn("Filmmaking", labels[:3])
+        self.assertNotIn("Gaming", labels)
+        self.assertTrue(home_topics.matches_topic({"title": "Making biryani at home"}, "Indian cuisine"))
+        self.assertFalse(home_topics.matches_topic({"title": "Football highlights"}, "Indian cuisine"))
+        self.assertFalse(home_topics.matches_topic({"title": "Kotlin lesson"}, "Music"))
+
+    def test_topic_undo_and_repeated_checkpoints(self):
+        import home_topics
+        event = {"type": "watch_duration", "surface": "home", "url": "one",
+                 "title": "Cricket match", "value": 30, "duration": 60}
+        events = [event] * 20 + [
+            {"type": "not_interested", "url": "one", "title": "Cricket match"},
+            {"type": "undo_not_interested", "url": "one", "title": "Cricket match"},
+        ]
+        self.assertIn("Cricket", home_topics.interest_topics({"feedback_events": events}))
+        self.assertEqual(len(home_topics.interest_topics({"feedback_events": events})), 8)
 
     def test_discovery_lane_suffix_matches_surface(self):
         lanes = feed_bridge._personalized_discovery_lanes(

@@ -6,7 +6,7 @@ candidate/event metadata from trusted database records before calling it.
 import base64
 from datetime import datetime, timezone
 
-from . import engine
+from . import engine, community_affinity
 
 
 _EVENT_NAMES = {
@@ -192,7 +192,18 @@ def adapt_profile(profile, interaction_catalogue=None):
     return result
 
 
-def rank_feed_candidates(candidates, profile=None, surface="home", *, eligibility_filtered=False, interaction_catalogue=None):
+RANKING_SERVING_VERSION = "mobster-server-multitask-v1"
+
+
+def ranking_context(surface):
+    """Public, versioned diagnostics only; never expose user features or scores."""
+    if surface not in {"home", "shorts", "topic", "search", "creator", "music", "live"}:
+        raise ValueError("unsupported feed surface")
+    return {"rankerVersion": RANKING_SERVING_VERSION, "surface": surface}
+
+
+def rank_feed_candidates(candidates, profile=None, surface="home", *, eligibility_filtered=False,
+                         interaction_catalogue=None, community_neighbors=None, current_public_ids=None):
     """Rank a pre-filtered catalogue page; eligibility must be asserted by the caller.
 
     The database query/API layer must exclude unpublished, private, blocked,
@@ -214,8 +225,26 @@ def rank_feed_candidates(candidates, profile=None, surface="home", *, eligibilit
             continue
         prepared.append(item)
         originals[identity] = record
-    ranked = engine.rank_candidates(prepared, adapt_profile(profile, interaction_catalogue), surface=surface)
-    return [originals[item["url"]] for item in ranked if item.get("url") in originals]
+    trusted = adapt_profile(profile, interaction_catalogue)
+    boosts = {}
+    # The optional graph is an internal server argument, never a client profile field.
+    # Absent a separately consented snapshot and a current public-ID check, stay neutral.
+    if community_neighbors and current_public_ids and surface in {"home", "shorts", "music"}:
+        eligible_ids = {item["content_id"] for item in prepared} & set(current_public_ids)
+        blocked = set(trusted.get("blocked_urls", []))
+        public_keys = {stable_identity_key(key): key for key in current_public_ids}
+        seeds = [public_keys[item["url"]] for item, label, _ in reversed(engine._event_examples(trusted, surface))
+                 if label > 0 and item.get("url") in public_keys and item.get("url") not in blocked]
+        raw_boosts = community_affinity.candidate_boosts(community_neighbors, seeds, eligible_ids=eligible_ids)
+        boosts = {stable_identity_key(key): value for key, value in raw_boosts.items()}
+    ranked = engine.rank_candidates(prepared, trusted, surface=surface, community_boosts=boosts)
+    # Ranking may demote recent exposures, but must not consume their positions
+    # in a keyset window. Explicit blocks remain excluded.
+    keys = list(dict.fromkeys(item["url"] for item in ranked if item.get("url") in originals))
+    returned = set(keys)
+    blocked = set(trusted.get("blocked_urls", []))
+    keys.extend(key for key in originals if key not in returned and key not in blocked)
+    return [originals[key] for key in keys]
 
 
 def rank_live_candidates(candidates, profile=None, *, interaction_catalogue=None):

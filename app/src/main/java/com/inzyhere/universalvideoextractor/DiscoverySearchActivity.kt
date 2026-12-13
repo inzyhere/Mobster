@@ -102,6 +102,7 @@ import coil.compose.AsyncImage
 import com.google.firebase.auth.FirebaseAuth
 import com.chaquo.python.Python
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
@@ -350,10 +351,7 @@ private suspend fun searchWebDirectory(query: String, page: Int): MobsterDirecto
 
 private fun isShortSearchResult(item: DiscoverySearchResult): Boolean {
     val url = item.url.lowercase()
-    if (url.contains("/shorts/") || url.contains("/reel/")) return true
-    if (item.duration !in 1..180 || item.width !in 1..16384 || item.height !in 1..16384) return false
-    val ratio = item.width.toFloat() / item.height.toFloat()
-    return ratio.isFinite() && ratio in 0.45f..0.85f
+    return MobsterMediaSurfacePolicy.shortCandidate(url, item.duration, item.width, item.height)
 }
 
 private data class DiscoveryPlaylistResult(
@@ -369,6 +367,7 @@ private data class DiscoveryPlaylistResult(
 class DiscoverySearchActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) MobsterPlaybackService.stopForSurfaceChange()
         // This is a full-screen destination, not a transparent overlay on MainActivity.
         // Give the window an opaque theme background so the Home bottom bar cannot
         // bleed through the gesture/navigation area behind the search screen.
@@ -516,6 +515,47 @@ private fun DiscoverySearchScreen(
             nativeMusicBusy = false
         }
     }
+    // InnerTube is a metadata-only discovery lane; its results must never
+    // become native audio queue entries or download targets.
+    val innerTubeEnabled = hasSearched && selectedTab == "Music" &&
+        query.trim().length in 2..100 && selectedProvider in setOf("All providers", "YouTube Music")
+    var innerTubeRows by remember(searchGeneration, selectedTab, query, selectedProvider) {
+        mutableStateOf<List<PlayerQueueItem>>(emptyList())
+    }
+    var innerTubeBusy by remember(searchGeneration, selectedTab, query, selectedProvider) {
+        mutableStateOf(innerTubeEnabled)
+    }
+    LaunchedEffect(searchGeneration, selectedTab, query, selectedProvider, innerTubeEnabled) {
+        if (!innerTubeEnabled) return@LaunchedEffect
+        val generation = searchGeneration
+        val term = query.trim()
+        try {
+            kotlinx.coroutines.delay(350)
+            val response = withContext(Dispatchers.IO) {
+                ensureVidzapPython(context)
+                Python.getInstance().getModule("innertube_music")
+                    .callAttr("search_songs", term, 12).toString()
+            }
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (generation != searchGeneration || selectedTab != "Music" || query.trim() != term)
+                return@LaunchedEffect
+            val rows = JSONObject(response).optJSONArray("items") ?: JSONArray()
+            innerTubeRows = buildList {
+                for (i in 0 until minOf(rows.length(), 12)) {
+                    val row = rows.optJSONObject(i) ?: continue
+                    val id = row.optString("id")
+                    if (!id.matches(Regex("[A-Za-z0-9_-]{11}")) ||
+                        row.optString("provider") != "youtube_music" ||
+                        row.optString("playbackPolicy") != "source_page_only") continue
+                    add(PlayerQueueItem(url = "https://music.youtube.com/watch?v=" + id,
+                        title = row.optString("title").take(300), artist = row.optString("artist").take(200),
+                        thumbnail = row.optString("thumbnail"), platform = "YouTube Music"))
+                }
+            }.distinctBy { it.url }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { /* Other search providers remain independent. */ }
+        finally { innerTubeBusy = false }
+    }
     val searchChromeScrollConnection = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -535,26 +575,22 @@ private fun DiscoverySearchScreen(
     }
 
     fun openMedia(item: DiscoverySearchResult) {
-        FeedEngagement.record(context, "watch_start", item.url, item.title, item.uploader, item.platform, query)
         if (selectedTab == "Music" && MobsterPlaybackRouter.route(item.url) is MobsterPlaybackRouter.Route.OfficialPlayer) {
-            context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
-                putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, item.url)
-                putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, item.title)
-                putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, item.thumbnail)
-                putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, item.uploader)
-                putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, item.platform)
-            })
+            android.widget.Toast.makeText(context, "This source provides video playback only. Choose an audio track.", android.widget.Toast.LENGTH_SHORT).show()
             return
         }
+        FeedEngagement.record(context, "watch_start", item.url, item.title, item.uploader, item.platform, query)
         if (selectedTab == "Shorts") {
             val shortResults = results.filter {
-                selectedProvider == "All providers" || it.platform.equals(selectedProvider, ignoreCase = true)
+                !it.isLive && isShortSearchResult(it) &&
+                    (selectedProvider == "All providers" || it.platform.equals(selectedProvider, ignoreCase = true))
             }
             val session = JSONArray().apply {
                 shortResults.forEach { result ->
                     put(JSONObject().put("url", result.url).put("title", result.title)
                         .put("thumbnail", result.thumbnail).put("uploader", result.uploader)
                         .put("platform", result.platform).put("duration", result.duration)
+                        .put("width", result.width).put("height", result.height)
                         .put("channel_follower_count", result.creatorFollowers)
                         .put("channel_id", result.channelId).put("channel_url", result.channelUrl)
                         .put("creator_avatar", result.creatorAvatar).put("like_count", result.likeCount))
@@ -924,7 +960,8 @@ private fun DiscoverySearchScreen(
                             val url = item.optString("url")
                             if (!url.startsWith("https://") && !url.startsWith("http://")) continue
                             if (tab == "Music" && (!item.optBoolean("music_track") ||
-                                    item.optBoolean("is_live"))) continue
+                                    item.optBoolean("is_live") ||
+                                    MobsterPlaybackRouter.route(url) is MobsterPlaybackRouter.Route.OfficialPlayer)) continue
                             add(DiscoverySearchResult(
                                 item.optString("id", url),
                                 item.optString("title", "Video"),
@@ -1085,7 +1122,7 @@ private fun DiscoverySearchScreen(
                     focusedIndicatorColor = Color.Transparent,
                     unfocusedIndicatorColor = Color.Transparent
                 ),
-                placeholder = { Text("Search Mobster", maxLines = 1) },
+                placeholder = { Text(if (initialTab == "Music") "Search music" else "Search Mobster", maxLines = 1) },
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                 trailingIcon = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1169,8 +1206,8 @@ private fun DiscoverySearchScreen(
             }
         }
 
-        // Choose a search surface before submitting a query as well as after.
-        run {
+        // A Music-library search stays on the audio surface.
+        if (initialTab != "Music") {
             AnimatedVisibility(
                 visible = searchChromeVisible,
                 enter = slideInVertically { -it },
@@ -1216,6 +1253,7 @@ private fun DiscoverySearchScreen(
                         "Live" -> item.isLive
                         "Shorts" -> !item.isLive && isShortSearchResult(item)
                         "Playlists" -> false
+                        "Music" -> !item.isLive && MobsterPlaybackRouter.route(item.url) !is MobsterPlaybackRouter.Route.OfficialPlayer
                         else -> true
                     }
             }
@@ -1440,14 +1478,41 @@ private fun DiscoverySearchScreen(
                             else Box(Modifier.fillMaxWidth().height(1.dp))
                         }
                     }
-                    if (results.isEmpty() && loading && visibleNativeMusic.isEmpty()) {
+                    if (innerTubeEnabled && innerTubeRows.isNotEmpty()) {
+                        item(key = "innertube-heading") {
+                            Text("YouTube Music · Open source", Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                style = MaterialTheme.typography.titleSmall)
+                        }
+                        items(innerTubeRows, key = { "innertube:" + it.url }) { track ->
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                AsyncImage(model = track.thumbnail.ifBlank { null }, contentDescription = null,
+                                    modifier = Modifier.size(52.dp), contentScale = ContentScale.Crop)
+                                Column(Modifier.weight(1f)) {
+                                    Text(track.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.bodySmall)
+                                    TextButton(onClick = {
+                                        MobsterInnerTubeSeeds.add(context, nativeMusicOwner, track.url)
+                                        android.widget.Toast.makeText(context, "Added to your music picks",
+                                            android.widget.Toast.LENGTH_SHORT).show()
+                                    }) { Text("More like this") }
+                                }
+                                TextButton(onClick = {
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(track.url))) }
+                                }) { Text("Open") }
+                            }
+                        }
+                    }
+                    if (results.isEmpty() && loading && visibleNativeMusic.isEmpty() && innerTubeRows.isEmpty()) {
                         items(5) {
                             Box(Modifier.fillMaxWidth().height(112.dp).background(
                                 MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(MobsterCorners.card)))
                         }
                     }
                     if (visibleMedia.isEmpty() && visiblePlaylists.isEmpty() && visibleNativeMusic.isEmpty() &&
-                        !loading && !(nativeMusicEnabled && (nativeMusicBusy || nativeMusicFailed))) {
+                        innerTubeRows.isEmpty() && !innerTubeBusy && !loading && !(nativeMusicEnabled && (nativeMusicBusy || nativeMusicFailed))) {
                         item {
                             Surface(
                                 onClick = {
@@ -1459,7 +1524,7 @@ private fun DiscoverySearchScreen(
                                 color = MaterialTheme.colorScheme.surfaceVariant
                             ) {
                                 Column(Modifier.padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
-                                    Text("No results found", style = MaterialTheme.typography.titleMedium)
+                                    Text(if (selectedTab == "Music") "No playable audio tracks found" else "No results found", style = MaterialTheme.typography.titleMedium)
                                     Text(if (selectedProvider != "All providers") "Reset filter" else if (hasMore) "Load more results" else "Retry search",
                                         style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                                 }
@@ -1545,6 +1610,7 @@ private fun DiscoverySearchScreen(
     if (showProviderFilters) {
         val providers = (results.map { it.platform } + playlists.map { it.platform })
             .plus(if (nativeMusicEnabled) listOf("Mobster") else emptyList())
+            .plus(if (selectedTab == "Music" && hasSearched) listOf("YouTube Music") else emptyList())
             .filter { it.isNotBlank() }.distinct().sorted()
         AlertDialog(
             onDismissRequest = { showProviderFilters = false },
@@ -1800,8 +1866,6 @@ private fun MusicSearchTrackRow(item: DiscoverySearchResult, onPlay: () -> Unit,
         if (MobsterMusicFeedApi.contentId(item.url) != null) {
             Text("Mobster", style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else if (MobsterPlaybackRouter.route(item.url) is MobsterPlaybackRouter.Route.OfficialPlayer) {
-            TextButton(onClick = onPlay) { Text("Watch") }
         } else if (onDownload != null) IconButton(onClick = onDownload) { Icon(Icons.Outlined.Download, contentDescription = "Download track") }
     }
 }

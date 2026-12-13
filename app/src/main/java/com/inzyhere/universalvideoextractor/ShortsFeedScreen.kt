@@ -96,7 +96,9 @@ internal data class ShortFeedVideo(
     val likeCount: Long = 0L,
     val sourceUrl: String = "",
     val license: String = "",
-    val licenseUrl: String = ""
+    val licenseUrl: String = "",
+    val width: Int = 0,
+    val height: Int = 0
 )
 
 private fun formatShortCount(value: Long): String = when {
@@ -123,15 +125,8 @@ private fun shortsDedupKey(video: ShortFeedVideo): String {
         else video.url.substringBefore('?').trimEnd('/').lowercase()
 }
 
-private fun isShortFeedCandidate(url: String, duration: Int): Boolean {
-    val normalized = url.lowercase()
-    val explicitShortRoute = normalized.contains("/shorts/") || normalized.contains("/reel/")
-    // Never render a known long-form result in the vertical Shorts player.
-    // Unknown duration is not proof that a generic video is a Short.
-    if (duration > 180) return false
-    if (explicitShortRoute) return true
-    return duration in 1..180
-}
+private fun isShortFeedCandidate(url: String, duration: Int, width: Int = 0, height: Int = 0): Boolean =
+    MobsterMediaSurfacePolicy.shortCandidate(url, duration, width, height)
 
 private fun readSafePlaybackHeaders(json: JSONObject?): Map<String, String> {
     if (json == null) return emptyMap()
@@ -157,14 +152,15 @@ private fun parseShortDiscoveryVideos(json: JSONObject): List<ShortFeedVideo> {
             val url = item.optString("url")
             val duration = item.optInt("duration")
             if ((url.startsWith("https://") || url.startsWith("http://")) &&
-                isShortFeedCandidate(url, duration)) {
+                isShortFeedCandidate(url, duration, item.optInt("width"), item.optInt("height"))) {
                 add(ShortFeedVideo(url, item.optString("title", "Short video"),
                     item.optString("thumbnail"), item.optString("uploader"),
                     item.optString("platform", "Video"), duration,
                     item.optLong("channel_follower_count"), item.optString("channel_id"),
                     item.optString("channel_url"), item.optString("creator_avatar"),
                     item.optLong("like_count"), item.optString("source_url"),
-                            item.optString("license"), item.optString("license_url")))
+                            item.optString("license"), item.optString("license_url"),
+                            item.optInt("width"), item.optInt("height")))
             }
         }
     }
@@ -197,8 +193,9 @@ internal fun ShortsFeedScreen(
         if (memorySnapshot == null) navigationCache?.disk?.read("shorts") else null
     }
     val navigationSnapshot = memorySnapshot ?: diskSnapshot?.let { saved ->
-        val rows = saved.rows.filter { isShortFeedCandidate(it.key, it.duration) }.map {
-            ShortFeedVideo(it.key, it.title, it.artwork, it.creator, it.platform, it.duration)
+        val rows = saved.rows.filter { isShortFeedCandidate(it.key, it.duration, it.width, it.height) }.map {
+            ShortFeedVideo(it.key, it.title, it.artwork, it.creator, it.platform, it.duration,
+                width = it.width, height = it.height)
         }
         ShortsNavigationSnapshot(rows, saved.page, true, rows.firstOrNull { it.url == saved.anchor }?.let(::shortsDedupKey))
     }
@@ -216,7 +213,7 @@ internal fun ShortsFeedScreen(
     // Keep the next Shorts batch ready before the viewer reaches the end.
     var initialPagePrefetchStarted by remember { mutableStateOf(false) }
     var autoScroll by remember {
-        mutableStateOf(mobsterAccountPreferences(context, "mobster_shorts")
+        mutableStateOf(MobsterFeedOwner.capture().preferences(context, "mobster_shorts")
             .getBoolean("auto_scroll", false))
     }
     val selectedUrl = navigationSnapshot?.anchor ?: initialVideos.getOrNull(initialIndex)?.let(::shortsDedupKey)
@@ -238,7 +235,7 @@ internal fun ShortsFeedScreen(
     MobsterFeedCheckpoint("shorts", navigationCache != null) {
         if (!loading && videos.isNotEmpty()) {
             navigationCache?.disk?.write("shorts", MobsterFeedDiskStore.Snapshot(
-                videos.map { row -> MobsterFeedDiskStore.Row(row.url, row.title, row.uploader, row.platform, row.thumbnail, row.duration) },
+                videos.map { row -> MobsterFeedDiskStore.Row(row.url, row.title, row.uploader, row.platform, row.thumbnail, row.duration, row.width, row.height) },
                 videos.getOrNull(pager.settledPage)?.url, 0, page))
         }
     }
@@ -247,9 +244,15 @@ internal fun ShortsFeedScreen(
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
     }
     DisposableEffect(lifecycleOwner) {
+        // Shorts owns its own decoder pool; the service must not keep playing
+        // a Home video or an audio queue underneath this surface.
+        if (screenResumed) MobsterPlaybackService.stopForSurfaceChange()
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> screenResumed = true
+                Lifecycle.Event.ON_RESUME -> {
+                    if (!screenResumed) MobsterPlaybackService.stopForSurfaceChange()
+                    screenResumed = true
+                }
                 Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
                     screenResumed = false
                     playbackCoordinator.pause()
@@ -269,6 +272,8 @@ internal fun ShortsFeedScreen(
     suspend fun load(nextPage: Int, append: Boolean) {
         if (loading && append) return
         val requestId = if (append) requestGeneration else ++requestGeneration
+        val requestOwner = MobsterFeedOwner.capture()
+        fun currentRequest(): Boolean = requestId == requestGeneration && requestOwner.matchesCurrent()
         if (!append) {
             providerContinuation = "{}"
             consecutiveEmptyPages = 0
@@ -284,11 +289,11 @@ internal fun ShortsFeedScreen(
         val metricSurface = MobsterFeedMetrics.Surface.SHORTS
         val laneState = providerContinuation
         try {
-            val prefs = mobsterAccountPreferences(context, "mobster_shorts")
+            val prefs = requestOwner.preferences(context, "mobster_shorts")
             val cacheKey = "shorts_page_$nextPage"
             run {
                 val cached = if (append) null else withContext(Dispatchers.IO) { prefs.getString(cacheKey, null) }
-                if (requestId != requestGeneration) return
+                if (!currentRequest()) return
                 if (!cached.isNullOrBlank()) runCatching {
                     val cachedJson = JSONObject(cached)
                     // Stale-while-revalidate: show the last known Shorts page immediately,
@@ -301,14 +306,15 @@ internal fun ShortsFeedScreen(
                                 val url = item.optString("url")
                                 val duration = item.optInt("duration")
                                 if ((url.startsWith("https://") || url.startsWith("http://")) &&
-                                    isShortFeedCandidate(url, duration)) {
+                                    isShortFeedCandidate(url, duration, item.optInt("width"), item.optInt("height"))) {
                                     add(ShortFeedVideo(url, item.optString("title", "Short video"),
                                         item.optString("thumbnail"), item.optString("uploader"),
                                         item.optString("platform", "Video"), duration,
                                         item.optLong("channel_follower_count"), item.optString("channel_id"),
                                         item.optString("channel_url"), item.optString("creator_avatar"),
                                         item.optLong("like_count"), item.optString("source_url"),
-                                        item.optString("license"), item.optString("license_url")))
+                                        item.optString("license"), item.optString("license_url"),
+                            item.optInt("width"), item.optInt("height")))
                                 }
                             }
                         }
@@ -320,7 +326,7 @@ internal fun ShortsFeedScreen(
                     }
                 }.onFailure { android.util.Log.w("MobsterShorts", "Ignoring invalid Shorts cache", it) }
             }
-            if (requestId != requestGeneration) return
+            if (!currentRequest()) return
             val raw = withContext(Dispatchers.IO) {
                 ensureVidzapPython(context)
                 scope.launch(Dispatchers.IO) {
@@ -356,7 +362,7 @@ internal fun ShortsFeedScreen(
                     .callAttr("search_videos", "", 12, nextPage,
                         profile.toString(), "shorts", laneState).toString()
             }
-            if (requestId != requestGeneration) return
+            if (!currentRequest()) return
             val json = JSONObject(raw)
             json.optJSONObject("providerContinuation")?.let { providerContinuation = it.toString() }
             json.remove("providerContinuation")
@@ -365,7 +371,7 @@ internal fun ShortsFeedScreen(
                 FeedEngagement.saveAdaptiveRankerModel(context, model)
                 if (FeedEngagement.cloudLearningSyncEnabled(context)) {
                     scope.launch(Dispatchers.IO) {
-                        runCatching { MobsterApi.publishRecommendationModelIfPromoted(context, model) }
+                        runCatching { if (requestOwner.matchesCurrent()) MobsterApi.publishRecommendationModelIfPromoted(context, model) }
                             .onFailure { android.util.Log.w("MobsterShorts", "Optional recommendation upload failed", it) }
                     }
                 }
@@ -393,7 +399,7 @@ internal fun ShortsFeedScreen(
                         try {
                             val counts = YouTubeAccountClient.loadLikeCounts(enrichmentToken, youtubeItems.map { it.url })
                             val subscribers = YouTubeAccountClient.loadSubscriberCounts(enrichmentToken, youtubeItems.map { it.channelId })
-                            if (requestId == requestGeneration && accountToken == enrichmentToken) {
+                            if (currentRequest() && accountToken == enrichmentToken) {
                                 val keys = youtubeItems.mapTo(HashSet(), ::shortsDedupKey)
                                 videos = videos.map { item ->
                                     if (shortsDedupKey(item) in keys) item.copy(
@@ -430,6 +436,7 @@ internal fun ShortsFeedScreen(
                             put(JSONObject().put("url", item.url).put("title", item.title)
                                 .put("thumbnail", item.thumbnail).put("uploader", item.uploader)
                                 .put("platform", item.platform).put("duration", item.duration)
+                                .put("width", item.width).put("height", item.height)
                                 .put("channel_follower_count", item.creatorFollowers).put("channel_id", item.channelId)
                                 .put("channel_url", item.channelUrl).put("creator_avatar", item.creatorAvatar)
                                 .put("source_url", item.sourceUrl).put("license", item.license)
@@ -454,7 +461,7 @@ internal fun ShortsFeedScreen(
             throw cancelled
         } catch (t: Throwable) {
             MobsterFeedMetrics.record(metricSurface, MobsterFeedMetrics.Metric.PAGE_ERROR, 1)
-            if (requestId == requestGeneration) {
+            if (currentRequest()) {
                 if (videos.isEmpty()) {
                     error = "Shorts unavailable. Try again."
                 }
@@ -470,7 +477,7 @@ internal fun ShortsFeedScreen(
             }
             android.util.Log.e("MobsterShorts", "Short feed failed type=${t.javaClass.simpleName}")
         } finally {
-            if (requestId == requestGeneration) {
+            if (currentRequest()) {
                 loading = false
                 retryPage?.let { followingPage ->
                     retryScheduled = true
@@ -480,7 +487,7 @@ internal fun ShortsFeedScreen(
                         val backoffMs = (350L * (1L shl consecutiveEmptyPages.coerceIn(0, 4)))
                             .coerceAtMost(5_000L)
                         delay(backoffMs)
-                        if (requestId == requestGeneration) {
+                        if (currentRequest()) {
                             retryScheduled = false
                             if (!loading && screenResumed) load(followingPage, true)
                             else if (!loading) {
@@ -505,7 +512,7 @@ internal fun ShortsFeedScreen(
             return@LaunchedEffect
         }
         if (videos.isNotEmpty()) return@LaunchedEffect
-        val prefs = mobsterAccountPreferences(context, "mobster_shorts")
+        val prefs = MobsterFeedOwner.capture().preferences(context, "mobster_shorts")
         // A fresh activity/resume starts a new discovery lane instead of
         // replaying the same persisted 8–20 items from the previous session.
         val freshPage = prefs.getInt("refresh_seed", 0) + 1
@@ -664,7 +671,7 @@ internal fun ShortsFeedScreen(
                 Text("Auto-scroll", color = Color.White, style = MaterialTheme.typography.labelMedium)
                 Switch(checked = autoScroll, onCheckedChange = {
                     autoScroll = it
-                    mobsterAccountPreferences(context, "mobster_shorts")
+                    MobsterFeedOwner.capture().preferences(context, "mobster_shorts")
                         .edit().putBoolean("auto_scroll", it).apply()
                 })
             }
@@ -795,7 +802,7 @@ private fun ShortVideoPage(
         initiallyVisible = false
     )
     var moreExpanded by remember(video.url) { mutableStateOf(false) }
-    DisposableEffect(playbackCoordinator.player, video.url) {
+    DisposableEffect(playbackCoordinator.player, playbackCoordinator.activeMediaId, video.url, isActive) {
         val player = playbackCoordinator.player
         val listener = object : Player.Listener {
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
@@ -804,11 +811,12 @@ private fun ShortVideoPage(
                 }
             }
         }
-        val listenerAttached = runCatching {
+        val ownsPlayer = isActive && playbackCoordinator.activeMediaId == video.url
+        val listenerAttached = ownsPlayer && runCatching {
             player.addListener(listener)
             true
         }.getOrDefault(false)
-        subtitlesEnabled = runCatching {
+        subtitlesEnabled = ownsPlayer && runCatching {
             player.currentTracks.groups.any {
                 it.type == androidx.media3.common.C.TRACK_TYPE_TEXT && it.isSelected
             }
@@ -860,7 +868,7 @@ private fun ShortVideoPage(
     }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Box(
-            Modifier.fillMaxSize().pointerInput(video.url, liked) {
+            Modifier.fillMaxSize().then(if (usesOfficialYouTubePlayer) Modifier else Modifier.pointerInput(video.url, liked) {
                 var lastTapTime = 0L
                 var lastTapX = 0f
                 var lastTapY = 0f
@@ -921,13 +929,17 @@ private fun ShortVideoPage(
                         }
                     }
                 }
-            }
+            })
         ) {
             ShortInlinePlayer(
                 video = video,
                 index = index,
                 coordinator = playbackCoordinator,
-                modifier = Modifier.fillMaxSize(),
+                // Reserve separate space for Mobster actions. Do not cover an
+                // official embedded player's controls with our gesture layer.
+                modifier = if (usesOfficialYouTubePlayer)
+                    Modifier.fillMaxSize().padding(top = 80.dp, bottom = 208.dp, end = 76.dp)
+                else Modifier.fillMaxSize(),
                 isActive = isActive,
                 shouldPlay = isActive && !manuallyPaused,
                 shouldPrepare = shouldPrepare,
@@ -961,7 +973,7 @@ private fun ShortVideoPage(
             )
         }
         AnimatedVisibility(
-            visible = manuallyPaused || controlsVisibility.visible,
+            visible = !usesOfficialYouTubePlayer && manuallyPaused,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.Center)
@@ -1558,7 +1570,7 @@ private fun ShortInlinePlayer(
 
     LaunchedEffect(prepared, isActive, shouldPlay, muted, pageUrl, index, failure) {
         if (isActive && (youtubeId != null || !prepared || failure.isNotBlank())) {
-            coordinator.pause()
+            coordinator.awaitingSource(index)
         }
         if (prepared && failure.isBlank()) {
             if (shouldPlay) {
@@ -1604,8 +1616,9 @@ private fun ShortInlinePlayer(
     }
 
     val activeNativePlayer = coordinator.player
-    DisposableEffect(activeNativePlayer, pageUrl, isActive) {
-        if (youtubeId != null || !isActive) {
+    val ownsNativePlayer = coordinator.activeMediaId == pageUrl
+    DisposableEffect(activeNativePlayer, pageUrl, isActive, ownsNativePlayer) {
+        if (youtubeId != null || !isActive || !ownsNativePlayer) {
             onDispose { }
         } else {
             val player = activeNativePlayer
@@ -1709,7 +1722,8 @@ private fun ShortInlinePlayer(
                             lastYoutubeWatchSecond = second
                         }
                     },
-                    showFullscreenButton = false
+                    showFullscreenButton = false,
+                    providerControls = true
                 )
             } else if (thumbnail.isNotBlank()) {
                 AsyncImage(model = thumbnail, contentDescription = null,
@@ -1745,7 +1759,11 @@ private fun ShortInlinePlayer(
                     }
                 }
             }
-        } else if (!prepared) {
+        } else if (!prepared || !ownsNativePlayer) {
+            if (thumbnail.isNotBlank()) {
+                AsyncImage(model = thumbnail, contentDescription = null,
+                    modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            }
             ShortsVideoLoader()
         } else {
             AndroidView(
@@ -1761,6 +1779,10 @@ private fun ShortInlinePlayer(
                 update = { view -> view.player = activeNativePlayer },
                 onRelease = { view -> view.player = null }
             )
+            if (!firstFrameRendered && thumbnail.isNotBlank()) {
+                AsyncImage(model = thumbnail, contentDescription = null,
+                    modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            }
             if (!firstFrameRendered || buffering) {
                 ShortsVideoLoader()
             }

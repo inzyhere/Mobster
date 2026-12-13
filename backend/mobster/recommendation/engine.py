@@ -6,6 +6,7 @@ surface-specific weights from ordered VidMate feed observations.  The latter is
 black-box imitation: it does not claim to recover VidMate's private server code.
 """
 import math
+from . import multitask_ranker, temporal_interests, diversity_policy, contextual_exploration, session_sequence
 import re
 import time
 from collections import Counter, defaultdict
@@ -413,13 +414,17 @@ def _event_examples(profile, surface, now_ms=None):
             row["positive"] += 1.0
         elif watched >= 8 and ratio >= 0.30:
             row["positive"] += 0.35
-        if row["negative"] > 0 and ratio >= 0.65 and row["satisfaction"] != "negative":
+        if (row["negative"] > 0 and ratio >= 0.65 and row["satisfaction"] != "negative"
+                and row["reaction"] != "dislike" and not row["not_interested"]):
             # A long-consumed item should not be treated as a negative merely
             # because the user eventually swiped to the next clip.
             row["negative"] *= 0.2
         # Explicit satisfaction is the user's direct judgement and must
         # outrank passive watch-completion, replay, and swipe signals.
-        if row["satisfaction"] == "positive":
+        if row["not_interested"] or row["reaction"] == "dislike":
+            label = -max(3.5, row["negative"] - row["positive"])
+            target = -1
+        elif row["satisfaction"] == "positive":
             label = max(3.5, row["positive"] - row["negative"])
             target = 1
         elif row["satisfaction"] == "negative":
@@ -939,7 +944,7 @@ def build_adaptive_model(profile):
     }
 
 
-def rank_candidates(videos, profile=None, surface="home"):
+def rank_candidates(videos, profile=None, surface="home", *, community_boosts=None):
     """Rank candidates using local feedback plus optional VidMate reference weights.
 
     The runtime learns from recent impressions and outcomes. If a calibrated
@@ -996,6 +1001,9 @@ def rank_candidates(videos, profile=None, surface="home"):
     feature_profile["_followed_creator_id_set"] = followed_creator_ids
     feature_profile["_followed_creator_key_set"] = followed_creator_keys
     exposure_state = _recent_exposure_state(profile, surface)
+    outcome_stats = multitask_ranker.build_outcomes(profile, surface, _tokens) if personalization_strength > 0 else {}
+    temporal = temporal_interests.interest_signals(profile, surface, _tokens, now=now.timestamp()) if personalization_strength > 0 else ({}, {})
+    sequence = session_sequence.build(profile, surface, _tokens, now=now.timestamp()) if personalization_strength > 0 and surface in {"home", "shorts", "music"} and not query.strip() else ((), {}, {})
 
     # Explicit feedback should affect the next ranking immediately, without
     # fitting or applying an unvalidated challenger model in the scoring path.
@@ -1004,7 +1012,8 @@ def rank_candidates(videos, profile=None, surface="home"):
     creator_positive = Counter()
     creator_negative = Counter()
     music_topic_positive, music_topic_negative = Counter(), Counter()
-    for feedback_item, label, weight in _event_examples(profile, surface, now):
+    examples = _event_examples(profile, surface, now)
+    for feedback_item, label, weight in examples:
         title_terms = _tokens(feedback_item.get("title"))
         creator_terms = _tokens(feedback_item.get("uploader"))
         bounded_signal = min(4.0, max(0.0, _safe_float(weight)))
@@ -1131,7 +1140,11 @@ def rank_candidates(videos, profile=None, surface="home"):
             + 0.12 * features.get("friend_like_signal", 0.0)
         )
         language_fit = 0.18 * features.get("language_match", 0.0)
-        score = ((positive - negative) * personalization_strength
+        community_boost = max(0.0, min(.35, _safe_float((community_boosts or {}).get(url))))
+        outcome = multitask_ranker.outcome_score(item, outcome_stats, _tokens)
+        temporal_score = temporal_interests.score(item, temporal, _tokens)
+        sequence_score = session_sequence.score(item, sequence, _tokens)
+        score = ((positive - negative + community_boost + outcome + 2.0 * temporal_score + sequence_score) * personalization_strength
                  + novelty + freshness + popularity + exploration + surface_bias
                  + learned_score * learned_scale * personalization_strength
                  + 0.18 * content_quality + 0.22 * playability
@@ -1148,6 +1161,15 @@ def rank_candidates(videos, profile=None, surface="home"):
         scored = fresh_scored
 
     remaining = sorted(scored, key=lambda row: row[0], reverse=True)
+    exploration_arms = contextual_exploration.build(
+        examples, _tokens
+    ) if personalization_strength > 0 and not query.strip() and surface in {"home", "shorts", "music"} else {}
+    policy = diversity_policy.DiversityPolicy(
+        tokenize=_tokens, surface=surface, query=query,
+        positive=positive_interest_tokens | set(event_positive),
+        negative=negative_interest_tokens | set(event_negative),
+        seen=seen_urls | recently_exposed, strength=personalization_strength,
+        adaptive_bonus=lambda item: contextual_exploration.bonus(item, exploration_arms, _tokens))
     ranked, platform_counts, creator_counts, topic_counts = [], Counter(), Counter(), Counter()
     while remaining:
         best_position, best_value = 0, float("-inf")
@@ -1163,11 +1185,13 @@ def rank_candidates(videos, profile=None, surface="home"):
             ) if creator_key else 0.0
             topic_repeat_penalty = topic_counts[topic_key] * 0.12 if topic_key else 0.0
             adjusted = (score - platform_counts[platform] * 0.55
-                        - creator_repeat_penalty - topic_repeat_penalty)
+                        - creator_repeat_penalty - topic_repeat_penalty - policy.redundancy(item))
             if adjusted > best_value:
                 best_position, best_value = position, adjusted
+        best_position = policy.choose(remaining, best_position, len(ranked))
         _, _, chosen = remaining.pop(best_position)
         ranked.append(chosen)
+        policy.record(chosen)
         platform_counts[chosen.get("platform", "Web video")] += 1
         chosen_creator = _normalise_name(chosen.get("uploader") or "")
         chosen_topic = _normalise_name(chosen.get("category") or chosen.get("topic") or "")

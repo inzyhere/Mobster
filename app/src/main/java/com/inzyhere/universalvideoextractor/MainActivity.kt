@@ -399,8 +399,36 @@ private fun ExtractorScreen(
                 ?: if (initialNotificationId != null) 5 else 0
         )
     }
-    var officialVideo by remember { mutableStateOf<PlayerQueueItem?>(null) }
+    var officialVideo by remember(nativeFeedOwner, legacyFeedOwner) { mutableStateOf<PlayerQueueItem?>(null) }
+    var officialResume by remember(nativeFeedOwner, legacyFeedOwner) { mutableStateOf<MobsterVideoHandoff.Official?>(null) }
+    var previousPlaybackTab by remember { mutableIntStateOf(activeTab) }
+    val handoffLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    var handoffResumed by remember(handoffLifecycle) {
+        mutableStateOf(handoffLifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
+    }
+    DisposableEffect(handoffLifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, _ ->
+            handoffResumed = handoffLifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+        }
+        handoffLifecycle.addObserver(observer)
+        onDispose { handoffLifecycle.removeObserver(observer) }
+    }
+    val pendingOfficial by MobsterVideoHandoff.official.collectAsState()
+    LaunchedEffect(pendingOfficial, handoffResumed) {
+        if (handoffResumed && pendingOfficial != null) {
+            MobsterVideoHandoff.takeOfficial()?.let {
+                MobsterPlaybackService.stopForSurfaceChange()
+                if (activeTab == 2) {
+                    activeTab = 0
+                    previousPlaybackTab = 0
+                }
+                officialResume = it
+                officialVideo = it.item
+            }
+        }
+    }
     val onOfficialVideo: (String?, String, String) -> Unit = { source, name, artwork ->
+        officialResume = null
         if (source == null) officialVideo = null
         else {
             context.startService(Intent(context, MobsterPlaybackService::class.java)
@@ -409,7 +437,11 @@ private fun ExtractorScreen(
         }
     }
     LaunchedEffect(activeTab) {
-        if (activeTab !in setOf(0, 6)) officialVideo = null
+        if (previousPlaybackTab != activeTab) {
+            MobsterPlaybackService.stopForSurfaceChange()
+            officialVideo = null
+            previousPlaybackTab = activeTab
+        }
     }
     var selectedNotification by remember { mutableStateOf<MobsterNotification?>(null) }
     var selectedNotificationSequence by remember { mutableIntStateOf(0) }
@@ -697,11 +729,14 @@ private fun ExtractorScreen(
         }
         }
         }
-        if (activeTab in setOf(0, 6) && officialVideo != null) {
+        if (activeTab != 2 && officialVideo != null) {
             officialVideo?.let { item ->
-                key(item.url) {
+                key(item.url, officialResume?.issued) {
                     MobsterOfficialVideoHost(item, Modifier.align(Alignment.BottomEnd).padding(padding),
-                        onClose = { officialVideo = null })
+                        initiallyExpanded = officialResume?.expanded ?: false,
+                        initialPositionMs = officialResume?.takeIf { it.item.url == item.url }?.positionMs ?: 0L,
+                        initialPlaying = officialResume?.takeIf { it.item.url == item.url }?.playing ?: true,
+                        onClose = { officialVideo = null; officialResume = null })
                 }
             }
         } else if (activeTab != 2) {

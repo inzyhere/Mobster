@@ -206,8 +206,9 @@ class MobsterPlaybackService : MediaSessionService() {
             return
         }
         val next = session.queue.firstOrNull() ?: return
-        if (MobsterMusicFeedApi.contentId(session.track.url) == null ||
-            MobsterMusicFeedApi.contentId(next.url) == null) return
+        val nativeNext = MobsterMusicFeedApi.contentId(next.url) != null
+        if (!nativeNext && (localAudioUri(next) != null ||
+                MobsterPlaybackRouter.route(next.url) is MobsterPlaybackRouter.Route.OfficialPlayer)) return
         val pending = warmAudio
         if (pending != null && SystemClock.elapsedRealtime() - pending.issuedAt > MobsterAudioWarmupPolicy.MAX_AGE_MS) {
             clearAudioWarmup()
@@ -221,24 +222,39 @@ class MobsterPlaybackService : MediaSessionService() {
         attemptedAudioGeneration = generation
         audioWarmJob = restoreScope.launch {
             try {
-                val payload = MobsterMusicFeedApi.resolve(next.url, owner)
+                // Don't resolve a remote stream when the next track is already downloaded.
+                val downloaded = withContext(Dispatchers.IO) {
+                    MobsterOfflineAudioIndex.find(this@MobsterPlaybackService, next.url, owner)
+                }
+                if (downloaded != null) return@launch
+                coroutineContext.ensureActive()
+                val payload = if (nativeNext) MobsterMusicFeedApi.resolve(next.url, owner)
+                    else JSONObject(PlaybackStreamResolver.resolve(
+                        this@MobsterPlaybackService, next.url, "{}", audioOnly = true))
+                normalizeResolvedAudio(payload)
+                if (!payload.optBoolean("ok") || !payload.optString("audio_url").startsWith("https://") ||
+                    payload.optBoolean("is_live")) return@launch
                 coroutineContext.ensureActive()
                 val current = audioUiSession.value
                 if (generation != audioGeneration || owner != MobsterSession.accountId.value ||
                     current == null || current.shuffle || current.repeatMode == 1 ||
                     current.queue.firstOrNull()?.url != next.url || !player.isPlaying ||
                     !MobsterAudioWarmupPolicy.networkAllowed(this@MobsterPlaybackService)) return@launch
-                if (payload.optInt("expiresInSeconds") < 60) return@launch
+                if (nativeNext && payload.optInt("expiresInSeconds") < 60) return@launch
+                if (!nativeNext && PlaybackStreamResolver.cacheTtlMs(payload, System.currentTimeMillis()) <
+                    MobsterAudioWarmupPolicy.MAX_AGE_MS + 5_000L) return@launch
                 payload.put("title", next.title).put("artist", next.artist.ifBlank { next.uploader })
                     .put("thumbnail", next.thumbnail)
                 val item = resolvedAudioItem(payload, next.url)
                 // Native catalogue grants are short-lived; speculative bytes use
                 // the manager's bounded in-memory allocator, not the disk cache.
-                val source = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
+                val source = if (nativeNext) androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
                     androidx.media3.datasource.DefaultHttpDataSource.Factory()
                         .setConnectTimeoutMs(5_000).setReadTimeoutMs(5_000)
                         .setAllowCrossProtocolRedirects(false)
                 ).createMediaSource(item)
+                else MediaPlaybackCache.publicAudioSourceFactory(this@MobsterPlaybackService,
+                    resolvedAudioHeaders(payload)).createMediaSource(item)
                 val rank = if (activeWarmAudio?.rank == AUDIO_WARM_RANK) AUDIO_WARM_RANK + 1 else AUDIO_WARM_RANK
                 val entry = WarmAudio(next.url, owner, generation, SystemClock.elapsedRealtime(), payload, item, source, rank)
                 warmAudio = entry
@@ -277,7 +293,8 @@ class MobsterPlaybackService : MediaSessionService() {
         audioUiSession.value = null
     }
 
-    private fun loadAudio(session: AudioUiSession, retry: Boolean = false) {
+    private fun loadAudio(session: AudioUiSession, retry: Boolean = false,
+                          restartAtBeginning: Boolean = false) {
         recordMusicListening(force = true)
         val warmed = takeAudioWarmup(session, retry)
         clearAudioWarmup(preserveHandoff = warmed != null)
@@ -290,24 +307,43 @@ class MobsterPlaybackService : MediaSessionService() {
         persistPlaybackPosition()
         restoreJob?.cancel()
         restoreJob = null
-        // Detach old media before resolving the new selection. Otherwise a failed
-        // resolution leaves the previous song exposed through the mini player.
+        // A warm handoff can replace the old source directly, without an
+        // intermediate stop/clear/prepare cycle. Hide the outgoing identity
+        // immediately; an unresolved or failed selection must not expose it.
         if (activePlaybackKey != session.playbackKey) {
             activePlaybackKey = null
-            player.stop()
-            player.clearMediaItems()
-            releaseActiveWarmAudio()
+            if (warmed == null) {
+                player.stop()
+                player.clearMediaItems()
+                releaseActiveWarmAudio()
+            }
             clearSavedPlayback()
         }
+        if (restartAtBeginning) preferences.edit().remove(positionKey(session.playbackKey)).apply()
         audioUiSession.value = session.copy(loading = true, error = "")
         audioStartupStarted = MobsterFeedMetrics.now()
         audioStartupKey = session.playbackKey
         audioLoadJob = restoreScope.launch {
             try {
                 val track = session.track
-                if (session.localUri != null) {
-                    localBinder.playLocalMedia(session.localUri, track.title, session.playbackKey, true, managedAudio = true)
+                val explicitLocal = session.localUri?.takeIf { localAudioUri(track) != null }
+                val offlineUri = explicitLocal ?: withContext(Dispatchers.IO) {
+                    MobsterOfflineAudioIndex.find(this@MobsterPlaybackService, track.url, session.feedOwner)
+                }
+                coroutineContext.ensureActive()
+                if (generation != audioGeneration) return@launch
+                if (MobsterMusicFeedApi.contentId(track.url) != null &&
+                    session.feedOwner != MobsterSession.accountId.value) {
+                    audioUiSession.value = session.copy(loading = false, error = "Account changed. Reopen Music.")
+                    return@launch
+                }
+                if (offlineUri != null) {
+                    localBinder.playLocalMedia(offlineUri, track.title, session.playbackKey, true, managedAudio = true)
+                    audioUiSession.value = session.copy(localUri = offlineUri, loading = false, error = "")
+                    android.util.Log.d("MobsterPlaybackMetrics", "surface=music offline_download_hit")
                 } else {
+                    // A deleted indexed file must not suppress online playback or downloads.
+                    audioUiSession.value = session.copy(localUri = null, loading = true, error = "")
                     val result = if (warmed != null) warmed.payload
                     else if (MobsterMusicFeedApi.contentId(track.url) != null)
                         MobsterMusicFeedApi.resolve(track.url, session.feedOwner)
@@ -326,6 +362,7 @@ class MobsterPlaybackService : MediaSessionService() {
                         audioUiSession.value = audioUiSession.value?.copy(loading = false, error = message)
                         return@launch
                     }
+                    normalizeResolvedAudio(result)
                     result.put("title", track.title).put("artist", track.artist.ifBlank { track.uploader })
                         .put("thumbnail", track.thumbnail)
                     localBinder.playAudioResolved(result.toString(), session.playbackKey, managedAudio = true)
@@ -342,6 +379,11 @@ class MobsterPlaybackService : MediaSessionService() {
                     warmHandoff = null
                     clearAudioWarmup()
                 }
+                if (generation == audioGeneration && activePlaybackKey == null) {
+                    player.stop()
+                    player.clearMediaItems()
+                    releaseActiveWarmAudio()
+                }
             }
         }
     }
@@ -353,12 +395,13 @@ class MobsterPlaybackService : MediaSessionService() {
         "local-media:" + it.toString().hashCode()
     } ?: track.url
 
-    private fun selectAudioTrack(session: AudioUiSession, index: Int) {
+    private fun selectAudioTrack(session: AudioUiSession, index: Int, completed: Boolean = false) {
         if (index !in session.queue.indices) return
         val track = session.queue[index]
         loadAudio(session.copy(playbackKey = audioKey(track), track = track,
             queue = session.queue.filterIndexed { i, _ -> i != index },
-            history = (session.history + session.track).takeLast(100), localUri = localAudioUri(track)))
+            history = (session.history + session.track).takeLast(100), localUri = localAudioUri(track)),
+            restartAtBeginning = completed)
     }
 
     private fun advanceAudio(completed: Boolean) {
@@ -370,11 +413,12 @@ class MobsterPlaybackService : MediaSessionService() {
             player.seekTo(0L)
             player.play()
         } else if (session.queue.isNotEmpty()) {
-            selectAudioTrack(session, if (session.shuffle) session.queue.indices.random() else 0)
+            selectAudioTrack(session, if (session.shuffle) session.queue.indices.random() else 0, completed)
         } else if (completed && session.repeatMode == 2 && session.history.isNotEmpty()) {
             val track = session.history.first()
             loadAudio(session.copy(playbackKey = audioKey(track), track = track,
-                queue = session.history.drop(1) + session.track, history = emptyList(), localUri = localAudioUri(track)))
+                queue = session.history.drop(1) + session.track, history = emptyList(), localUri = localAudioUri(track)),
+                restartAtBeginning = true)
         }
     }
 
@@ -421,10 +465,12 @@ class MobsterPlaybackService : MediaSessionService() {
         internal fun retryAudio() { audioUiSession.value?.let { loadAudio(it, retry = true) } }
         internal fun toggleAudioShuffle() {
             clearAudioWarmup()
+            attemptedAudioGeneration = -1L
             audioUiSession.value?.let { audioUiSession.value = it.copy(shuffle = !it.shuffle) }
         }
         internal fun cycleAudioRepeat() {
             clearAudioWarmup()
+            attemptedAudioGeneration = -1L
             audioUiSession.value?.let { audioUiSession.value = it.copy(repeatMode = (it.repeatMode + 1) % 3) }
         }
 
@@ -541,6 +587,7 @@ class MobsterPlaybackService : MediaSessionService() {
             restoreJob = null
             persistPlaybackPosition()
             val resolved = JSONObject(payload)
+            normalizeResolvedAudio(resolved)
             // Use a separately resolved audio rendition instead of merging and
             // downloading a video track which the user never watches.
             val audioUrl = resolved.optString("audio_url")
@@ -549,14 +596,18 @@ class MobsterPlaybackService : MediaSessionService() {
             val managed = pending?.let { preloadManager.getMediaSource(it.item) }
             if (pending != null && managed == null) preloadManager.remove(pending.source)
             val source = managed ?: if (audioUrl.startsWith("https://") || audioUrl.startsWith("http://")) {
-                val headers = resolved.optJSONObject("audio_headers")
-                    ?: resolved.optJSONObject("http_headers") ?: JSONObject()
-                val map = buildMap<String, String> {
-                    val keys = headers.keys()
-                    while (keys.hasNext()) { val key = keys.next(); put(key, headers.optString(key)) }
-                }
+                val map = resolvedAudioHeaders(resolved)
                 val audioItem = resolvedAudioItem(resolved, playbackKey)
-                MediaPlaybackCache.mediaSourceFactory(this@MobsterPlaybackService, map).createMediaSource(audioItem)
+                if (MobsterMusicFeedApi.contentId(playbackKey) != null) {
+                    // Account-scoped grants must not populate the public disk cache.
+                    androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
+                        androidx.media3.datasource.DefaultHttpDataSource.Factory()
+                            .setDefaultRequestProperties(map)
+                            .setConnectTimeoutMs(5_000).setReadTimeoutMs(12_000)
+                            .setAllowCrossProtocolRedirects(false)
+                    ).createMediaSource(audioItem)
+                } else MediaPlaybackCache.publicAudioSourceFactory(this@MobsterPlaybackService, map)
+                    .createMediaSource(audioItem)
             } else createResolvedMediaSource(resolved)
             preloadedHomeSources.values.forEach { preloadManager.remove(it.source) }
             preloadedHomeSources.clear()
@@ -678,6 +729,7 @@ class MobsterPlaybackService : MediaSessionService() {
             player.playWhenReady = true
         }
         fun stopPlayback() {
+            MobsterVideoHandoff.clearNative()
             recordMusicListening(force = true)
             cancelAudioQueue()
             // Capture the live playhead before stop()/clearMediaItems() reset it.
@@ -1052,6 +1104,7 @@ class MobsterPlaybackService : MediaSessionService() {
      */
     private fun resetHomePreloadWindow() {
         if (!::preloadManager.isInitialized || activeAudioOnly) return
+        intentCurrentIndex = C.INDEX_UNSET
         val iterator = preloadedHomeSources.entries.iterator()
         while (iterator.hasNext()) {
             val entry = iterator.next()
@@ -1076,6 +1129,10 @@ class MobsterPlaybackService : MediaSessionService() {
         try {
             val json = JSONObject(payload)
             if (!json.optBoolean("ok")) return
+            if (PlaybackStreamResolver.cacheTtlMs(json, System.currentTimeMillis()) <= 0L) return
+            // Never replace a source currently attached to the shared player
+            // merely because a speculative resolution finished late.
+            if (pageUrl == activePlaybackKey) return
             json.put("page_url", pageUrl)
             json.put("title", title)
             val item = createResolvedMediaItem(json, title, pageUrl)
@@ -1103,7 +1160,7 @@ class MobsterPlaybackService : MediaSessionService() {
             val iterator = preloadedHomeSources.entries.iterator()
             while (iterator.hasNext()) {
                 val entry = iterator.next()
-                if (kotlin.math.abs(entry.value.index - homePreloadPolicy.currentIndex) > playbackTuning.preloadDepth &&
+                if (kotlin.math.abs(entry.value.index - homePreloadPolicy.currentIndex) > currentPlaybackTuning().preloadDepth &&
                     entry.key != activePlaybackKey
                 ) {
                     preloadManager.remove(entry.value.source)
@@ -1118,6 +1175,24 @@ class MobsterPlaybackService : MediaSessionService() {
             )
         } catch (error: Exception) {
             android.util.Log.w("MobsterPreload", "Unable to register Home media source type=${error.javaClass.simpleName}")
+        }
+    }
+
+    private fun normalizeResolvedAudio(resolved: JSONObject) {
+        // The Python adapter returns audio-only tracks as url + mode=audio.
+        // Do not infer an audio rendition from a generic combined media URL.
+        if (resolved.optString("audio_url").isBlank() &&
+            (resolved.optString("mode") == "audio" || resolved.optString("mime_type").startsWith("audio/"))) {
+            val url = resolved.optString("url")
+            if (url.startsWith("https://") || url.startsWith("http://")) resolved.put("audio_url", url)
+        }
+    }
+
+    private fun resolvedAudioHeaders(resolved: JSONObject): Map<String, String> {
+        val headers = resolved.optJSONObject("audio_headers") ?: resolved.optJSONObject("http_headers") ?: JSONObject()
+        return buildMap {
+            val keys = headers.keys()
+            while (keys.hasNext()) { val key = keys.next(); put(key, headers.optString(key)) }
         }
     }
 
@@ -1312,6 +1387,24 @@ class MobsterPlaybackService : MediaSessionService() {
     companion object {
         private const val AUDIO_WARM_RANK = 1000000
         @Volatile private var runningInstance: MobsterPlaybackService? = null
+
+        /** Called by foreground playback surfaces on the main thread. Never create a service just to stop it. */
+        fun stopForSurfaceChange() {
+            runningInstance?.let { service ->
+                if (service::player.isInitialized) service.localBinder.stopPlayback()
+            }
+        }
+
+        /** Main-thread, best-effort warmup: never create/restart a stopped service. */
+        internal fun submitHomePreload(activeUrl: String, pageUrl: String, title: String,
+                                       payload: String, index: Int, activeIndex: Int) {
+            val service = runningInstance ?: return
+            if (!service::player.isInitialized || service.activeAudioOnly ||
+                service.activePlaybackKey != activeUrl || activeIndex < 0 ||
+                index != activeIndex + 1) return
+            service.intentCurrentIndex = activeIndex
+            service.registerHomePreload(pageUrl, title, payload, index)
+        }
 
         /** Pause active video when the app leaves the foreground; never resume it automatically. */
         fun pauseForBackground() {

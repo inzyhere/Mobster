@@ -86,6 +86,8 @@ import androidx.compose.material.icons.outlined.Replay10
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -97,6 +99,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalContext
@@ -149,7 +152,7 @@ class VideoPlayerActivity : ComponentActivity() {
         val mobsterLiveProviderStreamId = intent.getStringExtra(EXTRA_MOBSTER_LIVE_PROVIDER_STREAM_ID)
             ?.trim()?.takeIf { it.isNotEmpty() && it.length <= 2048 }
         val recommendationSurface = intent.getStringExtra(EXTRA_PLAYER_SURFACE)
-            ?.takeIf { it == "shorts" || it == "music" } ?: "home"
+            ?.takeIf { it in setOf("shorts", "music", "live") } ?: "home"
         if (recommendationSurface == "music") {
             startActivity(Intent(intent).setClass(this, MobsterAudioPlayerActivity::class.java))
             finish()
@@ -164,6 +167,11 @@ class VideoPlayerActivity : ComponentActivity() {
             finish()
             return
         }
+
+        // Official embeds have a separate provider-controlled engine.
+        // Prevent the native service (including pending audio resolution) from
+        // continuing underneath this player.
+        if (youtubeVideoId(url) != null) MobsterPlaybackService.stopForSurfaceChange()
 
         var historyRecorded = false
         val historyEntry = WatchHistoryEntry(
@@ -403,6 +411,12 @@ private fun PlayerScreen(
     var recommendationCursor by remember(url) { mutableStateOf<String?>(null) }
     var recommendationsLoading by remember(url) { mutableStateOf(false) }
     var recommendationsExhausted by remember(url) { mutableStateOf(false) }
+    var minimizeDrag by remember(url) { mutableFloatStateOf(0f) }
+    val minimizeProgress by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = minimizeDrag, label = "Video minimization"
+    )
+    var officialPosition by remember(url) { mutableLongStateOf(startPositionMs) }
+    var officialPlaying by remember(url) { mutableStateOf(false) }
     val recommendationScrollState = rememberScrollState()
     var description by remember(url) { mutableStateOf("") }
     var descriptionExpanded by remember(url) { mutableStateOf(false) }
@@ -545,10 +559,24 @@ private fun PlayerScreen(
 
     suspend fun rankPlayerRecommendations(items: List<PlayerQueueItem>): List<PlayerQueueItem> =
         withContext(Dispatchers.IO) {
+            val profile = FeedEngagement.profile(context).put("active_query", title)
+            val blocked = profile.optJSONArray("blocked_urls")
+            val blockedUrls = buildSet {
+                if (blocked != null) for (index in 0 until blocked.length()) {
+                    blocked.optString(index).takeIf { it.isNotBlank() }?.let { add(it) }
+                }
+            }
+            val blockedKeys = blockedUrls.mapTo(HashSet()) { MobsterFeedIdentity.key(it) }
+            val currentKey = MobsterFeedIdentity.key(url)
+            val eligible = items.filter {
+                isValidPlayerUrl(it.url) && MobsterFeedIdentity.key(it.url) != currentKey &&
+                    MobsterFeedIdentity.key(it.url) !in blockedKeys
+            }.distinctBy { MobsterFeedIdentity.key(it.url) }
+            val byUrl = eligible.associateBy { it.url }
             runCatching {
                 ensureVidzapPython(context)
                 val candidates = JSONArray().apply {
-                    items.forEach { item ->
+                    eligible.forEach { item ->
                         put(
                             JSONObject()
                                 .put("url", item.url)
@@ -562,7 +590,6 @@ private fun PlayerScreen(
                         )
                     }
                 }
-                val profile = FeedEngagement.profile(context).put("active_query", title)
                 val rankedJson = Python.getInstance().getModule("recommendation_engine")
                     .callAttr(
                         "rank_candidates_json",
@@ -574,21 +601,13 @@ private fun PlayerScreen(
                 val ranked = JSONArray(rankedJson)
                 (0 until ranked.length()).mapNotNull { index ->
                     val item = ranked.optJSONObject(index) ?: return@mapNotNull null
-                    val candidateUrl = item.optString("url").takeIf(::isValidPlayerUrl)
-                        ?: return@mapNotNull null
-                    PlayerQueueItem(
-                        url = candidateUrl,
-                        title = item.optString("title", "Video").ifBlank { "Video" }.take(300),
-                        thumbnail = item.optString("thumbnail").take(2048),
-                        uploader = item.optString("uploader").take(160),
-                        platform = item.optString("platform").take(80),
-                        channelId = item.optString("channel_id").ifBlank { item.optString("creator_id") }.take(128),
-                        channelUrl = item.optString("channel_url").take(2048)
-                    )
-                }
+                    // Ranking returns identities, not a replacement playback record.
+                    // Preserve native download rights, stream metadata and queue fields.
+                    byUrl[item.optString("url")]
+                }.distinctBy { MobsterFeedIdentity.key(it.url) }
             }.onFailure {
                 android.util.Log.w("MobsterPlayer", "Local recommendation ranking unavailable; keeping provider order", it)
-            }.getOrDefault(items.filter { it.url != url })
+            }.getOrDefault(eligible)
         }
 
     suspend fun loadMoreRecommendations() {
@@ -598,15 +617,18 @@ private fun PlayerScreen(
             recommendationsExhausted = true
             return
         }
+        val requestOwner = MobsterFeedOwner.capture()
+        val requestedCursor = recommendationCursor
         recommendationsLoading = true
         try {
             val page = MobsterApi.discoverVideos(
                 query = query,
-                cursor = recommendationCursor,
+                cursor = requestedCursor,
                 limit = 20,
                 regionCode = "IN"
             )
-            val knownUrls = recommendationItems.mapTo(mutableSetOf()) { it.url }
+            if (!requestOwner.matchesCurrent()) return
+            val knownUrls = recommendationItems.mapTo(mutableSetOf()) { MobsterFeedIdentity.key(it.url) }
             val additions = page.items.mapNotNull { video ->
                 if (video.canonicalUrl.isBlank() || video.title.isBlank()) return@mapNotNull null
                 PlayerQueueItem(
@@ -617,15 +639,19 @@ private fun PlayerScreen(
                     platform = video.providerId,
                     channelId = video.creatorId
                 )
-            }.filter { it.url != url && knownUrls.add(it.url) }
-            recommendationItems = rankPlayerRecommendations(recommendationItems + additions)
+            }.filter { MobsterFeedIdentity.key(it.url) != MobsterFeedIdentity.key(url) &&
+                knownUrls.add(MobsterFeedIdentity.key(it.url)) }
+            val ranked = rankPlayerRecommendations(recommendationItems + additions)
+            if (!requestOwner.matchesCurrent()) return
+            recommendationItems = ranked
             recommendationCursor = page.nextCursor
-            recommendationsExhausted = page.nextCursor.isNullOrBlank() || page.items.isEmpty()
+            // A sparse page is not exhaustion if the provider advances its cursor.
+            recommendationsExhausted = page.nextCursor.isNullOrBlank() || page.nextCursor == requestedCursor
         } catch (error: kotlinx.coroutines.CancellationException) {
             throw error
         } catch (error: Exception) {
             android.util.Log.w("MobsterPlayer", "Recommendation page unavailable: ${error.javaClass.simpleName}")
-            recommendationsExhausted = true
+            if (requestOwner.matchesCurrent()) recommendationsExhausted = true
         } finally {
             recommendationsLoading = false
         }
@@ -706,6 +732,27 @@ private fun PlayerScreen(
         activity?.window?.decorView?.systemUiVisibility ?: View.SYSTEM_UI_FLAG_VISIBLE
     }
 
+    fun minimizeVideo() {
+        val host = activity ?: return
+        if (youtubeId != null) {
+            MobsterVideoHandoff.offerOfficial(
+                PlayerQueueItem(url = url, title = title, thumbnail = thumbnail,
+                    uploader = uploader, platform = platform, channelId = channelId, channelUrl = channelUrl),
+                officialPosition, officialPlaying
+            )
+        } else {
+            MobsterVideoHandoff.rememberNative(
+                PlayerQueueItem(url = url, title = title, thumbnail = thumbnail,
+                    uploader = uploader, platform = platform, channelId = channelId,
+                    channelUrl = channelUrl, contentContext = contentContext),
+                recommendationSurface, recommendationItems
+            )
+        }
+        MobsterVideoHandoff.minimize(host)
+    }
+
+    androidx.activity.compose.BackHandler { minimizeVideo() }
+
     // Fullscreen is a dedicated player surface: lock to landscape, draw edge-to-edge,
     // and hide both system bars. Restore the exact prior window/orientation state on exit.
     DisposableEffect(fullscreen, activity) {
@@ -739,27 +786,37 @@ private fun PlayerScreen(
         Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             if (!fullscreen) {
                 Row(
-                    Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
+                    Modifier.fillMaxWidth().statusBarsPadding().mobsterMinimizeDrag(
+                        onProgress = { if (youtubeId == null) minimizeDrag = it },
+                        onMinimize = { minimizeVideo() }
+                    )
+                        .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = onBack) { Icon(Icons.Outlined.ArrowBack, contentDescription = "Back") }
+                    IconButton(onClick = { minimizeVideo() }) { Icon(Icons.Outlined.ArrowBack, contentDescription = "Minimize player") }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text("NOW PLAYING", style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                     }
+                    if (youtubeId != null) TextButton(onClick = { fullscreen = true }) { Text("Fullscreen") }
                 }
             }
 
             // A single stable player instance serves compact and fullscreen layouts.
             Box(
-                modifier = if (fullscreen) Modifier.fillMaxSize()
-                    else Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                modifier = (if (fullscreen) Modifier.fillMaxSize()
+                    else Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                    .graphicsLayer {
+                        // Native content follows the finger; the playback engine
+                        // remains service-owned throughout the visual transition.
+                        scaleX = 1f - .10f * minimizeProgress
+                        scaleY = scaleX
+                        translationY = size.height * .12f * minimizeProgress
+                    }
             ) {
                 if (youtubeId != null) {
-                    // YouTube playback always stays in its official embedded
-                    // player, including on the Music surface. Sending YouTube
-                    // music results through native extraction returned
-                    // official_player_required instead of starting playback.
+                    // Music routes to the dedicated audio activity; official-only
+                    // video sources never enter an audio queue.
                     //
                     // Use YouTube's official embedded player for playback. The
                     // yt-dlp resolver remains the download/metadata path, but a
@@ -773,6 +830,11 @@ private fun PlayerScreen(
                         isFullscreen = fullscreen,
                         initialPositionMs = startPositionMs,
                         resumeProgress = true,
+                        providerControls = true,
+                        shouldPlay = true,
+                        onProgress = { position, _ -> officialPosition = position },
+                        onPlayingChanged = { officialPlaying = it },
+                        onMinimize = { minimizeVideo() },
                         onToggleFullscreen = { fullscreen = !fullscreen },
                         onDownload = { showDownloadOptions = true },
                         onEnded = { advanceQueue() }
@@ -783,6 +845,7 @@ private fun PlayerScreen(
                         mediaTitle = title,
                         thumbnailUrl = thumbnail,
                         attachActiveVideo = attachActiveVideo,
+                        initialPositionMs = startPositionMs,
                         requestHeadersJson = requestHeadersJson,
                         contentContext = contentContext,
                         modifier = Modifier.fillMaxSize(),
@@ -808,6 +871,8 @@ private fun PlayerScreen(
                         isFullscreen = fullscreen,
                         onToggleFullscreen = { fullscreen = !fullscreen },
                         onDownload = { showDownloadOptions = true },
+                        onMinimize = { minimizeVideo() },
+                        onMinimizeProgress = { minimizeDrag = it },
                         onMetadata = { description = it },
                         onEnded = { advanceQueue() }
                     )
@@ -979,12 +1044,6 @@ private fun PlayerScreen(
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
-                    } else {
-                        Text(
-                            "Description isn't available from this source.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                     if (recommendationItems.isNotEmpty() || recommendationsLoading) {
                         Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
@@ -1097,7 +1156,8 @@ internal fun YouTubeCustomPlayer(
     onPlayingChanged: (Boolean) -> Unit = {},
     onUserInteraction: () -> Unit = {},
     resumeProgress: Boolean = false,
-    providerControls: Boolean = false
+    providerControls: Boolean = false,
+    onMinimize: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -1136,7 +1196,7 @@ internal fun YouTubeCustomPlayer(
             if (!playerReady && embedFailure.isBlank()) embedFailure = "Video player did not respond."
         }
     }
-    var currentPositionMs by remember(videoId) { mutableStateOf(0L) }
+    var currentPositionMs by remember(videoId) { mutableStateOf(resumePosition) }
     var totalDurationMs by remember(videoId) { mutableStateOf(0L) }
     var initialSeekApplied by remember(videoId, resumePosition, embedAttempt) { mutableStateOf(false) }
     var playbackObserved by remember(videoId) { mutableStateOf(false) }
@@ -1172,7 +1232,9 @@ internal fun YouTubeCustomPlayer(
         val activeWebView = webView
         if (activeWebView != null && playerReady && !initialSeekApplied) {
             val target = if (embedAttempt > 0 && playbackObserved) currentPositionMs else resumePosition
-            if (target > 0L) activeWebView.evaluateJavascript("mobsterSeek(" + (target / 1000f) + ")", null)
+            if (target > 0L) {
+                activeWebView.evaluateJavascript("mobsterSeek(" + (target / 1000f) + ")", null)
+            }
             initialSeekApplied = true
         }
     }
@@ -1187,9 +1249,9 @@ internal fun YouTubeCustomPlayer(
         }
     }
 
-    LaunchedEffect(webView, playerReady, shouldPlay) {
+    LaunchedEffect(webView, playerReady, initialSeekApplied, shouldPlay) {
         val activeWebView = webView
-        if (activeWebView != null && playerReady && shouldPlay != null &&
+        if (activeWebView != null && playerReady && initialSeekApplied && shouldPlay != null &&
             lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
             activeWebView.evaluateJavascript(
                 if (shouldPlay) "mobsterPlay()" else "mobsterPause()",
@@ -1214,15 +1276,17 @@ internal fun YouTubeCustomPlayer(
                         val values = payload?.let {
                             runCatching { org.json.JSONArray(it) }.getOrNull()
                         }
-                        if (values != null && values.length() >= 2 && playerReady && initialSeekApplied) {
+                        if (values != null && values.length() >= 2 && playerReady && initialSeekApplied && playbackObserved) {
                             val position = (values.optDouble(0, 0.0) * 1000.0)
                                 .toLong().coerceAtLeast(0L)
                             val duration = (values.optDouble(1, 0.0) * 1000.0)
                                 .toLong().coerceAtLeast(0L)
-                            currentPositionMs = position
-                            totalDurationMs = duration
-                            onProgress?.invoke(position, duration)
-                            checkpoint()
+                            if (duration > 0L) {
+                                currentPositionMs = position
+                                totalDurationMs = duration
+                                onProgress?.invoke(position, duration)
+                                checkpoint()
+                            }
                         }
                         // Keep the JavaScript callback's return type explicitly Unit.
                         Unit
@@ -1235,7 +1299,7 @@ internal fun YouTubeCustomPlayer(
 
     Box(
         modifier.fillMaxSize().then(
-            if (isFullscreen) Modifier.pointerInput(isFullscreen, onToggleFullscreen) {
+            if (isFullscreen || onMinimize != null) Modifier.pointerInput(isFullscreen, onToggleFullscreen, onMinimize) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     var totalX = 0f
@@ -1256,7 +1320,9 @@ internal fun YouTubeCustomPlayer(
                         if (downwardDrag) change.consume()
                         released = !change.pressed
                     } while (!released)
-                    if (downwardDrag && totalY > size.height * 0.16f) onToggleFullscreen()
+                    if (downwardDrag && totalY > size.height * 0.16f) {
+                        if (onMinimize != null) onMinimize() else onToggleFullscreen()
+                    }
                 }
             } else Modifier
         )
@@ -1478,7 +1544,7 @@ internal fun YouTubeCustomPlayer(
         }
 
         }
-        if (!providerControls && !playerReady && embedFailure.isBlank()) {
+        if (!playerReady && embedFailure.isBlank()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 androidx.compose.material3.CircularProgressIndicator(
                     modifier = Modifier.size(34.dp),
@@ -1696,7 +1762,10 @@ internal fun ResolvedMediaPlayer(
     onProgress: ((positionMs: Long, durationMs: Long) -> Unit)? = null,
     onPlayingChanged: (Boolean) -> Unit = {},
     onUserInteraction: () -> Unit = {},
-    attachActiveVideo: Boolean = false
+    attachActiveVideo: Boolean = false,
+    initialPositionMs: Long = 0L,
+    onMinimize: (() -> Unit)? = null,
+    onMinimizeProgress: (Float) -> Unit = {}
 ) {
     val context = LocalContext.current
     val localProgressKey = remember(pageUrl, contentContext) {
@@ -1737,11 +1806,11 @@ internal fun ResolvedMediaPlayer(
     var resolvedMimeType by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var resolvedHeight by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
     var preferredMaxVideoHeight by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
-    var pendingQualitySeekPositionMs by remember(pageUrl, requestHeadersJson, localProgressKey) {
+    var pendingQualitySeekPositionMs by remember(pageUrl, requestHeadersJson, localProgressKey, initialPositionMs) {
         val saved = LocalPlaybackProgressStore.get(context, localProgressKey)
-        mutableStateOf(saved?.takeIf {
-            !it.completed && it.positionMs >= 5_000L &&
-                (it.durationMs <= 0L || it.positionMs < it.durationMs - 15_000L)
+        mutableStateOf(initialPositionMs.takeIf { it > 0L } ?: saved?.takeIf {
+            !it.completed && it.positionMs > 0L &&
+                (it.durationMs <= 0L || it.positionMs < it.durationMs)
         }?.positionMs)
     }
     var resolvedIsLive by remember(pageUrl, requestHeadersJson) { mutableStateOf(false) }
@@ -2029,7 +2098,11 @@ internal fun ResolvedMediaPlayer(
                     firstFrameRendered = true
                     playbackBuffering = false
                     pendingQualitySeekPositionMs?.let { savedPosition ->
-                        player.seekTo(savedPosition.coerceAtLeast(0L))
+                        if (!player.isCurrentMediaItemLive) {
+                            val target = if (player.duration > 0L) savedPosition.coerceIn(0L, player.duration)
+                                else savedPosition.coerceAtLeast(0L)
+                            player.seekTo(target)
+                        }
                         pendingQualitySeekPositionMs = null
                     }
                     val now = SystemClock.elapsedRealtime()
@@ -2254,8 +2327,7 @@ internal fun ResolvedMediaPlayer(
                         localProgressKey,
                         player.currentPosition,
                         player.duration,
-                        completed = player.duration > 0L &&
-                            player.currentPosition >= (player.duration - 15_000L).coerceAtLeast(0L)
+                        completed = player.playbackState == Player.STATE_ENDED
                     )
                 }
                 player.removeListener(listener)
@@ -2390,7 +2462,7 @@ internal fun ResolvedMediaPlayer(
                 }
                 AndroidView(
                     modifier = Modifier.fillMaxSize()
-                        .pointerInput(player, isFullscreen, onToggleFullscreen) {
+                        .pointerInput(player, isFullscreen, onToggleFullscreen, onMinimize) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
                                 var totalX = 0f
@@ -2411,7 +2483,7 @@ internal fun ResolvedMediaPlayer(
                                         if (kotlin.math.abs(totalX) > slop || kotlin.math.abs(totalY) > slop) {
                                             if (kotlin.math.abs(totalX) > kotlin.math.abs(totalY)) {
                                                 horizontalDrag = true
-                                            } else if (isFullscreen && totalY > 0f) {
+                                            } else if ((isFullscreen || onMinimize != null) && totalY > 0f) {
                                                 fullscreenDismissDrag = true
                                             }
                                         }
@@ -2423,7 +2495,7 @@ internal fun ResolvedMediaPlayer(
                                     val seekDelta = (totalX / size.width * 120_000L).toLong()
                                     player.seekTo((player.currentPosition + seekDelta).coerceAtLeast(0L))
                                 } else if (fullscreenDismissDrag && totalY > size.height * 0.16f) {
-                                    onToggleFullscreen()
+                                    if (onMinimize != null) onMinimize() else onToggleFullscreen()
                                 }
                             }
                         },
@@ -2471,6 +2543,9 @@ internal fun ResolvedMediaPlayer(
                 // transparent Compose layer, so the native PlayerView cannot swallow it.
                 Box(
                     Modifier.align(Alignment.TopCenter).fillMaxWidth().fillMaxHeight(.78f)
+                        .then(if (onMinimize != null) Modifier.mobsterMinimizeDrag(
+                            onProgress = onMinimizeProgress, onMinimize = onMinimize
+                        ) else Modifier)
                         .pointerInput(player, onDoubleTapLike, isFullscreen) {
                             detectTapGestures(
                                 onTap = {

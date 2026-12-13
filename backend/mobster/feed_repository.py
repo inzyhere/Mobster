@@ -7,6 +7,8 @@ import base64
 import hashlib
 import hmac
 import json
+import os
+import logging
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -1078,11 +1080,25 @@ class PostgresFeedRepository:
                 and row[8] == "available",
         }
 
-    def _encode_cursor(self, surface, published_at, content_id, topic_id, creator_id):
-        payload = json.dumps({
+    def _encode_cursor(self, surface, published_at, content_id, topic_id, creator_id,
+                       *, pending=None, older=False, injected=None):
+        data = {
             "s": surface, "p": _iso(published_at), "i": str(content_id),
             "t": str(topic_id or ""), "c": str(creator_id or ""),
-        }, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        }
+        if pending:
+            # Pack UUIDs to keep the opaque cursor under the HTTP 4096-byte cap.
+            if len(pending) > 80:
+                raise ValueError("candidate window exceeds cursor capacity")
+            data["w"] = base64.urlsafe_b64encode(
+                b"".join(uuid.UUID(str(key)).bytes for key in pending)).decode("ascii")
+            data["o"] = bool(older)
+        if injected:
+            if len(injected) > 12:
+                raise ValueError("hybrid ledger exceeds cursor capacity")
+            data["x"] = base64.urlsafe_b64encode(
+                b"".join(uuid.UUID(str(key)).bytes for key in injected)).decode("ascii")
+        payload = json.dumps(data, sort_keys=True, separators=(",", ":")).encode("utf-8")
         signature = hmac.new(self.cursor_secret, payload, hashlib.sha256).digest()
         return base64.urlsafe_b64encode(payload + signature).decode("ascii").rstrip("=")
 
@@ -1099,6 +1115,20 @@ class PostgresFeedRepository:
             if (data.get("s") != surface or data.get("t") != str(topic_id or "")
                     or data.get("c") != str(creator_id or "")):
                 raise ValueError("cursor scope mismatch")
+            if "w" in data:
+                packed = base64.b64decode(data["w"], altchars=b"-_", validate=True)
+                if not packed or len(packed) % 16 or len(packed) > 80 * 16 or type(data.get("o")) is not bool:
+                    raise ValueError("invalid candidate window")
+                data["pending"] = [str(uuid.UUID(bytes=packed[i:i+16])) for i in range(0, len(packed), 16)]
+                if len(set(data["pending"])) != len(data["pending"]):
+                    raise ValueError("duplicate candidate IDs")
+            if "x" in data:
+                packed = base64.b64decode(data["x"], altchars=b"-_", validate=True)
+                if not packed or len(packed) % 16 or len(packed) > 12 * 16:
+                    raise ValueError("invalid hybrid ledger")
+                data["injected"] = [str(uuid.UUID(bytes=packed[i:i+16])) for i in range(0, len(packed), 16)]
+                if len(set(data["injected"])) != len(data["injected"]):
+                    raise ValueError("duplicate hybrid IDs")
             return data
         except (ValueError, TypeError, KeyError, json.JSONDecodeError):
             raise InvalidFeedCursor("invalid or mismatched feed cursor")
@@ -1514,6 +1544,16 @@ class PostgresFeedRepository:
         decoded = self._decode_cursor(cursor, cursor_scope, topic_id, creator_id)
         cursor_time = decoded["p"] if decoded else None
         cursor_id = decoded["i"] if decoded else None
+        pending = decoded.get("pending", []) if decoded else []
+        injected = decoded.get("injected", []) if decoded else []
+        hybrid_enabled = (not decoded and surface in {"home", "shorts", "music"}
+                          and not music_query and not creator_id
+                          and os.environ.get("MOBSTER_HYBRID_RECALL_ENABLED", "").lower() == "true")
+        # New requests rank a bounded lookahead window. Continuations revisit
+        # only signed pending IDs and recheck all current eligibility filters.
+        window_limit = min(80, limit * 3) if surface in {"home", "shorts", "music"} else limit
+        if hybrid_enabled:
+            window_limit = min(window_limit, 68)
         if surface == "topic" and not topic_id:
             raise ValueError("topic_id is required for topic feed")
         if surface != "topic" and topic_id:
@@ -1566,8 +1606,9 @@ class PostgresFeedRepository:
                      AND c.availability_state = 'available'
                      AND c.deleted_at IS NULL
                      AND a.account_status = 'active'
-                     AND (%s::timestamptz IS NULL OR c.published_at < %s
-                          OR (c.published_at = %s AND c.content_id < %s::uuid))
+                     AND ((%s::uuid[] IS NOT NULL AND c.content_id = ANY(%s::uuid[]))
+                          OR (%s::uuid[] IS NULL AND (%s::timestamptz IS NULL OR c.published_at < %s
+                          OR (c.published_at = %s AND c.content_id < %s::uuid))))
                      AND (%s <> 'shorts' OR (c.media_type = 'video' AND c.is_short))
                      AND (%s <> 'music' OR (c.media_type = 'audio' AND c.source_type = 'catalogue_asset' AND c.visibility = 'public' AND c.rights_state = 'cleared'))
                      AND (%s::text IS NULL OR
@@ -1593,27 +1634,43 @@ class PostgresFeedRepository:
                    LIMIT %s"""
         params = (
             account_id, account_id,
+            pending or None, pending or None, pending or None,
             cursor_time, cursor_time, cursor_time, cursor_id,
             surface, surface, music_query, music_query, music_query, creator_id, creator_id,
             surface, topic_id,
             account_id, account_id, account_id,
-            account_id, account_id, limit + 1,
+            account_id, account_id, (len(pending) if pending else window_limit + 1),
         )
+        if injected:
+            if pending:
+                from .recommendation import vector_index
+                # Supplement candidates retain the stricter public eligibility
+                # requirement even if their publication settings change.
+                extra_condition = "AND (NOT (c.content_id = ANY(%s::uuid[])) OR (" + vector_index._PUBLIC + "))"
+            else:
+                extra_condition = "AND NOT (c.content_id = ANY(%s::uuid[]))"
+            query = query.replace("GROUP BY c.content_id, a.username, sp.attachment_content_id",
+                extra_condition + "\n                   GROUP BY c.content_id, a.username, sp.attachment_content_id")
+            params = (*params[:-1], injected, params[-1])
         with self.connection.cursor() as cur:
             cur.execute(query, params)
             rows = cur.fetchall()
-        has_more = len(rows) > limit
-        rows = rows[:limit]
+        has_more = bool(decoded.get("o")) if pending else len(rows) > window_limit
+        rows = rows if pending else rows[:window_limit]
+        if not rows and pending and has_more:
+            # All pending items became ineligible. Continue beyond the original
+            # window boundary rather than terminating a nonempty older feed.
+            next_cursor = self._encode_cursor(cursor_scope, cursor_time, cursor_id, topic_id, creator_id, injected=injected)
+            return self.get_ranked_feed(feed_session_token, account_id=account_id,
+                surface=surface, limit=limit, cursor=next_cursor, topic_id=topic_id,
+                creator_id=creator_id, music_query=music_query)
         if not rows:
             return {"items": [], "nextCursor": None, "hasMore": False,
                     "feedSessionToken": feed_session_token}
 
-        candidates = []
-        content_ids = []
-        for row in rows:
+        def candidate_record(row):
             content_id = str(row[0])
-            content_ids.append(content_id)
-            candidates.append({
+            return {
                 "contentId": content_id, "creatorId": str(row[1]),
                 "creatorName": row[2], "sourceType": row[3], "mediaType": row[4],
                 "mediaMimeType": row[5], "title": row[6], "bodyText": row[7],
@@ -1623,29 +1680,73 @@ class PostgresFeedRepository:
                 "publishedAt": row[15], "topicNames": row[16],
                 "topicIds": [str(topic_id) for topic_id in (row[17] or [])],
                 "attachmentContentId": str(row[18]) if row[18] else None,
-            })
+            }
+        candidates = [candidate_record(row) for row in rows]
         profile, catalogue = self._ranking_profile(candidates, account_id, session_id, surface)
+        if hybrid_enabled:
+            # Optional recall must not poison the baseline transaction if the
+            # rehearsal schema or a retriever is unavailable.
+            from .recommendation import hybrid_recall, vector_index
+            with self.connection.cursor() as cur:
+                cur.execute("SAVEPOINT mobster_hybrid_recall")
+                try:
+                    extra_ids = hybrid_recall.recall(self.connection, profile, catalogue,
+                        surface=surface, account_id=account_id,
+                        excluded={item["contentId"] for item in candidates},
+                        use_ann=os.environ.get("MOBSTER_ANN_ENABLED", "").lower() == "true")
+                    if extra_ids:
+                        strict_query = query.replace(
+                            "GROUP BY c.content_id, a.username, sp.attachment_content_id",
+                            "AND " + vector_index._PUBLIC + "\n                   GROUP BY c.content_id, a.username, sp.attachment_content_id")
+                        extra_params = (*params[:2], extra_ids, extra_ids, extra_ids,
+                                        *params[5:-1], len(extra_ids))
+                        cur.execute(strict_query, extra_params)
+                        extra_rows = cur.fetchall()
+                        extras = [candidate_record(row) for row in extra_rows]
+                        # Ledger applies only when moving past the current window.
+                        # Pending IDs are still rehydrated and ranked normally.
+                        injected = [item["contentId"] for item in extras]
+                        candidates.extend(extras)
+                        catalogue.update({item["contentId"]: item for item in extras})
+                except Exception as error:
+                    cur.execute("ROLLBACK TO SAVEPOINT mobster_hybrid_recall")
+                    logging.getLogger(__name__).warning("Optional hybrid recall failed: %s", type(error).__name__)
+                finally:
+                    cur.execute("RELEASE SAVEPOINT mobster_hybrid_recall")
+        if music_query:
+            # Explicit search must not consume generic discovery exploration slots.
+            profile["active_query"] = music_query
         ranked = ranking_service.rank_feed_candidates(
             candidates, profile, surface=surface, eligibility_filtered=True,
             interaction_catalogue=catalogue,
         )
+        # Freeze the original chronological boundary while draining the ranked
+        # window. Re-ranking pending rows cannot skip or duplicate already served IDs.
+        boundary_time, boundary_id = (cursor_time, cursor_id) if pending else (rows[-1][15], rows[-1][0])
+        remaining = [item["contentId"] for item in ranked[limit:]]
+        ranked = ranked[:limit]
         # Record server-served candidates so client events cannot invent impressions
         # or submit engagement for arbitrary catalogue IDs.
-        with self.connection.cursor() as cur:
-            for item in ranked:
+        # A single bounded upsert avoids one database round trip per result.
+        # Sorting IDs gives concurrent workers a consistent lock acquisition order.
+        served_ids = sorted({item["contentId"] for item in ranked})
+        if served_ids:
+            with self.connection.cursor() as cur:
                 cur.execute(
                     """INSERT INTO feed_session_item
                        (feed_session_id, content_id, first_served_at, last_served_at, served_count)
-                       VALUES (%s, %s, now(), now(), 1)
+                       SELECT %s, ids.content_id, now(), now(), 1
+                       FROM unnest(%s::uuid[]) AS ids(content_id)
+                       ORDER BY ids.content_id
                        ON CONFLICT (feed_session_id, content_id)
                        DO UPDATE SET last_served_at = now(),
                                      served_count = feed_session_item.served_count + 1""",
-                    (session_id, item["contentId"]),
+                    (session_id, served_ids),
                 )
         next_cursor = None
-        if has_more:
-            last = rows[-1]
-            next_cursor = self._encode_cursor(cursor_scope, last[15], last[0], topic_id, creator_id)
+        if remaining or has_more:
+            next_cursor = self._encode_cursor(cursor_scope, boundary_time, boundary_id,
+                topic_id, creator_id, pending=remaining, older=has_more, injected=injected)
         feed_items = []
         for item in ranked:
             content_id = item["contentId"]
@@ -1671,7 +1772,7 @@ class PostgresFeedRepository:
                 "topicIds": item.get("topicIds") or [],
                 "language": item.get("language"),
                 "publishedAt": _iso(item["publishedAt"]) if item.get("publishedAt") is not None else None,
-                "rankingContext": {},
+                "rankingContext": ranking_service.ranking_context(surface),
             })
         return {"items": feed_items, "nextCursor": next_cursor, "hasMore": next_cursor is not None,
                 "feedSessionToken": feed_session_token}

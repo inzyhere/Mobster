@@ -10,6 +10,13 @@ import math
 import re
 import time
 import unicodedata
+import multitask_ranker
+import temporal_interests
+import diversity_policy
+import contextual_exploration
+import session_sequence
+import semantic_vectors
+import two_tower
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
@@ -96,7 +103,9 @@ def _feature_vector(item, profile=None, surface="home", query="", now=None):
     now = now or datetime.now(timezone.utc)
     title_tokens = set(_tokens(item.get("title", "")))
     creator_tokens = set(_tokens(item.get("uploader", "")))
-    query_tokens = set(_tokens(query))
+    query_tokens = profile.get("_query_tokens")
+    if not isinstance(query_tokens, set):
+        query_tokens = set(_tokens(query))
     positive_interest_tokens = profile.get("_positive_interest_tokens")
     if not isinstance(positive_interest_tokens, set):
         positive_interest_tokens = set()
@@ -160,7 +169,9 @@ def _feature_vector(item, profile=None, surface="home", query="", now=None):
     features["freshness"] = freshness
     views = max(0, _safe_int(item.get("view_count")))
     features["popularity"] = min(1.0, math.log1p(views) / 32.0)
-    seen = set(profile.get("seen_urls", []) or [])
+    seen = profile.get("_seen_url_set")
+    if not isinstance(seen, set):
+        seen = set(profile.get("seen_urls", []) or [])
     features["novelty"] = 0.0 if str(item.get("url") or "") in seen else 1.0
 
     # Social and content-understanding signals are optional and evidence-based.
@@ -201,10 +212,12 @@ def _feature_vector(item, profile=None, surface="home", query="", now=None):
         _safe_float(item.get("content_quality_score"), 0.0)))
     features["playability"] = max(0.0, min(1.0,
         _safe_float(item.get("playability_score"), 0.0)))
-    preferred_languages = {
-        str(value).strip().lower().split("-", 1)[0]
-        for value in (profile.get("preferred_languages") or []) if str(value or "").strip()
-    }
+    preferred_languages = profile.get("_preferred_language_set")
+    if not isinstance(preferred_languages, set):
+        preferred_languages = {
+            str(value).strip().lower().split("-", 1)[0]
+            for value in (profile.get("preferred_languages") or []) if str(value or "").strip()
+        }
     item_language = str(item.get("language") or item.get("audio_language") or "").strip().lower().split("-", 1)[0]
     features["language_match"] = 1.0 if (
         item_language and preferred_languages and item_language in preferred_languages
@@ -372,13 +385,17 @@ def _event_examples(profile, surface, now_ms=None):
             row["positive"] += 1.0
         elif watched >= 8 and ratio >= 0.30:
             row["positive"] += 0.35
-        if row["negative"] > 0 and ratio >= 0.65 and row["satisfaction"] != "negative":
+        if (row["negative"] > 0 and ratio >= 0.65 and row["satisfaction"] != "negative"
+                and row["reaction"] != "dislike" and not row["not_interested"]):
             # A long-consumed item should not be treated as a negative merely
             # because the user eventually swiped to the next clip.
             row["negative"] *= 0.2
         # Explicit satisfaction is the user's direct judgement and must
         # outrank passive watch-completion, replay, and swipe signals.
-        if row["satisfaction"] == "positive":
+        if row["not_interested"] or row["reaction"] == "dislike":
+            label = -max(3.5, row["negative"] - row["positive"])
+            target = -1
+        elif row["satisfaction"] == "positive":
             label = max(3.5, row["positive"] - row["negative"])
             target = 1
         elif row["satisfaction"] == "negative":
@@ -898,7 +915,26 @@ def build_adaptive_model(profile):
     }
 
 
-def rank_candidates(videos, profile=None, surface="home"):
+def semantic_topic_candidates(profile, surface="home", limit=5):
+    """Retrieve approved public topic vectors; raw history stays local."""
+    if _safe_float(profile.get("personalization_strength", .65), .65) <= 0:
+        return []
+    # Lazy import avoids the home_topics -> recommendation_engine dependency cycle.
+    import home_topics
+    examples = _event_examples(profile, surface)
+    interests = semantic_vectors.build_interest(examples, _tokens, home_topics._match)
+    recalled = semantic_vectors.retrieve_topics(home_topics.TOPICS, interests, _tokens,
+                                               home_topics._match, limit)
+    # Neural scoring can reorder already relevant public topics, never export
+    # history or allow an unvalidated model to invent retrieval keywords.
+    model = two_tower.prepare_background(examples, _tokens, home_topics._match)
+    if model is not None:
+        recalled.sort(key=lambda label: two_tower.score(
+            {"title": label}, model, _tokens, home_topics._match), reverse=True)
+    return recalled
+
+
+def rank_candidates(videos, profile=None, surface="home", *, use_neural=True, offline_neural=False):
     """Rank candidates using local feedback plus optional VidMate reference weights.
 
     The runtime learns from recent impressions and outcomes. If a calibrated
@@ -940,6 +976,14 @@ def rank_candidates(videos, profile=None, surface="home"):
     # Build reusable feature context once per request instead of rescanning
     # the user's interest and follow lists for every candidate.
     feature_profile = dict(profile)
+    feature_profile["_seen_url_set"] = seen_urls
+    feature_profile["_query_tokens"] = set(_tokens(query))
+    feature_profile["_preferred_language_set"] = {
+        str(value).strip().lower().split("-", 1)[0]
+        for value in (profile.get("preferred_languages") or []) if str(value or "").strip()
+    }
+    topic_weights = [(set(_tokens(name)), max(-3, min(4, _safe_int(weight))))
+                     for name, weight in topic_affinity.items()]
     positive_interest_tokens = set()
     for key in ("watched_titles", "searched_queries", "liked_titles",
                 "saved_titles", "youtube_liked_titles"):
@@ -955,6 +999,9 @@ def rank_candidates(videos, profile=None, surface="home"):
     feature_profile["_followed_creator_id_set"] = followed_creator_ids
     feature_profile["_followed_creator_key_set"] = followed_creator_keys
     exposure_state = _recent_exposure_state(profile, surface)
+    outcome_stats = multitask_ranker.build_outcomes(profile, surface, _tokens) if personalization_strength > 0 else {}
+    temporal = temporal_interests.interest_signals(profile, surface, _tokens, now=now.timestamp()) if personalization_strength > 0 else ({}, {})
+    sequence = session_sequence.build(profile, surface, _tokens, now=now.timestamp()) if personalization_strength > 0 and surface in {"home", "shorts", "music"} and not query.strip() else ((), {}, {})
 
     # Explicit feedback should affect the next ranking immediately, without
     # fitting or applying an unvalidated challenger model in the scoring path.
@@ -962,7 +1009,12 @@ def rank_candidates(videos, profile=None, surface="home"):
     event_negative = Counter()
     creator_positive = Counter()
     creator_negative = Counter()
-    for feedback_item, label, weight in _event_examples(profile, surface, now):
+    examples = _event_examples(profile, surface, now)
+    import home_topics
+    interests = semantic_vectors.build_interest(examples, _tokens, home_topics._match) if personalization_strength > 0 else ([], [])
+    prepare_neural = two_tower.prepare if offline_neural else two_tower.prepare_background
+    neural_model = prepare_neural(examples, _tokens, home_topics._match) if use_neural and personalization_strength > 0 else None
+    for feedback_item, label, weight in examples:
         title_terms = _tokens(feedback_item.get("title"))
         creator_terms = _tokens(feedback_item.get("uploader"))
         bounded_signal = min(4.0, max(0.0, _safe_float(weight)))
@@ -1038,8 +1090,7 @@ def rank_candidates(videos, profile=None, surface="home"):
         ):
             # One follow relationship earns one boost even if name and ID both match.
             positive += 3.5
-        positive += sum(max(-3, min(4, _safe_int(weight))) for name, weight in topic_affinity.items()
-                        if set(_tokens(name)) & title_tokens)
+        positive += sum(weight for terms, weight in topic_weights if terms & title_tokens)
         negative = sum(disliked[t] * 2.8 + skipped[t] * 1.1
                        for t in title_tokens)
         negative += sum(event_negative[t] * 1.4 for t in title_tokens)
@@ -1082,7 +1133,16 @@ def rank_candidates(videos, profile=None, surface="home"):
             + 0.12 * features.get("friend_like_signal", 0.0)
         )
         language_fit = 0.18 * features.get("language_match", 0.0)
-        score = ((positive - negative) * personalization_strength
+        outcome = multitask_ranker.outcome_score(item, outcome_stats, _tokens)
+        semantic_score = semantic_vectors.affinity(
+            semantic_vectors.item_vector(item, _tokens, home_topics._match), interests
+        ) if interests[0] or interests[1] else 0.0
+        neural_score = two_tower.score(item, neural_model, _tokens, home_topics._match)
+        # An accepted tiny local model is a bounded residual, not a replacement
+        # for explicit feedback, eligibility, diversity, or the champion ranker.
+        temporal_score = temporal_interests.score(item, temporal, _tokens)
+        sequence_score = session_sequence.score(item, sequence, _tokens)
+        score = ((positive - negative + outcome + 1.5 * semantic_score + .35 * neural_score + 2.0 * temporal_score + sequence_score) * personalization_strength
                  + novelty + freshness + popularity + exploration + surface_bias
                  + learned_score * learned_scale * personalization_strength
                  + 0.18 * content_quality + 0.22 * playability
@@ -1099,6 +1159,15 @@ def rank_candidates(videos, profile=None, surface="home"):
         scored = fresh_scored
 
     remaining = sorted(scored, key=lambda row: row[0], reverse=True)
+    exploration_arms = contextual_exploration.build(
+        examples, _tokens
+    ) if personalization_strength > 0 and not query.strip() and surface in {"home", "shorts", "music"} else {}
+    policy = diversity_policy.DiversityPolicy(
+        tokenize=_tokens, surface=surface, query=query,
+        positive=positive_interest_tokens | set(event_positive),
+        negative=negative_interest_tokens | set(event_negative),
+        seen=seen_urls | recently_exposed, strength=personalization_strength,
+        adaptive_bonus=lambda item: contextual_exploration.bonus(item, exploration_arms, _tokens))
     ranked, platform_counts, creator_counts, topic_counts = [], Counter(), Counter(), Counter()
     while remaining:
         best_position, best_value = 0, float("-inf")
@@ -1114,11 +1183,13 @@ def rank_candidates(videos, profile=None, surface="home"):
             ) if creator_key else 0.0
             topic_repeat_penalty = topic_counts[topic_key] * 0.12 if topic_key else 0.0
             adjusted = (score - platform_counts[platform] * 0.55
-                        - creator_repeat_penalty - topic_repeat_penalty)
+                        - creator_repeat_penalty - topic_repeat_penalty - policy.redundancy(item))
             if adjusted > best_value:
                 best_position, best_value = position, adjusted
+        best_position = policy.choose(remaining, best_position, len(ranked))
         _, _, chosen = remaining.pop(best_position)
         ranked.append(chosen)
+        policy.record(chosen)
         platform_counts[chosen.get("platform", "Web video")] += 1
         chosen_creator = _normalise_name(chosen.get("uploader") or "")
         chosen_topic = _normalise_name(chosen.get("category") or chosen.get("topic") or "")
@@ -1130,25 +1201,48 @@ def rank_candidates(videos, profile=None, surface="home"):
 
 
 def rank_candidates_json(candidates_json, profile_json="{}", surface="home", exclude_url=""):
-    """JSON bridge for Android player suggestions; uses the same local feed ranker."""
-    candidates = []
+    """JSON bridge: enforce known exclusions before ranking or fallback."""
     try:
         candidates = json.loads(candidates_json) if isinstance(candidates_json, str) else candidates_json
+    except (TypeError, ValueError):
+        candidates = []
+    try:
         profile = json.loads(profile_json) if isinstance(profile_json, str) else profile_json
-        if not isinstance(candidates, list):
-            candidates = []
-        if not isinstance(profile, dict):
-            profile = {}
-        candidates = [
-            item for item in candidates
-            if isinstance(item, dict) and str(item.get("url") or "") != str(exclude_url or "")
-        ]
-        ranking_surface = surface if surface in ("home", "shorts") else "home"
-        ranked = rank_candidates(candidates, profile, ranking_surface)
+    except (TypeError, ValueError):
+        profile = {}
+    if not isinstance(profile, dict):
+        profile = {}
+    blocked = profile.get("blocked_urls") or []
+    if not isinstance(blocked, (list, tuple, set)):
+        blocked = []
+    blocked = {value for value in blocked if isinstance(value, str)}
+    blocked.add(str(exclude_url or ""))
+    eligible = []
+    seen = set()
+    for item in candidates if isinstance(candidates, list) else []:
+        if not isinstance(item, dict):
+            continue
+        url = str(item.get("url") or "")
+        if url in blocked or url in seen:
+            continue
+        seen.add(url)
+        eligible.append(item)
+    try:
+        ranking_surface = surface if surface in ("home", "shorts", "music", "live") else "home"
+        ranked = rank_candidates(eligible, profile, ranking_surface)
         return json.dumps(ranked, ensure_ascii=False, separators=(",", ":"))
     except Exception:
-        fallback = candidates if isinstance(candidates, list) else []
-        return json.dumps([
-            item for item in fallback
-            if isinstance(item, dict) and str(item.get("url") or "") != str(exclude_url or "")
-        ], ensure_ascii=False, separators=(",", ":"))
+        # Preserve explicit exclusions even when an optional model fails.
+        return json.dumps(eligible, ensure_ascii=False, separators=(",", ":"))
+
+
+def evaluate_neural_ranking(cases, k=10):
+    """Explicit offline comparison, never called by the live feed."""
+    import recommendation_evaluation
+    def baseline(items, profile, surface):
+        return rank_candidates(items, profile, surface, use_neural=False)
+    def challenger(items, profile, surface):
+        return rank_candidates(items, profile, surface, use_neural=True, offline_neural=True)
+    report = recommendation_evaluation.evaluate(cases, baseline, challenger, k=k)
+    report["review"] = recommendation_evaluation.promotion_review(report)
+    return report

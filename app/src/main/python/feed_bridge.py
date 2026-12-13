@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 import threading
 import yt_dlp
 import recommendation_engine
+import home_topics
 from feed_provider_lanes import LaneState, LaneBroker
 
 _PIPED_INSTANCE_CACHE = {"expires_at": 0.0, "urls": []}
@@ -59,8 +60,8 @@ PLATFORM_SEARCHES = VIDEO_PLATFORM_SEARCHES + [
     ("websearch", "Bandcamp", "bandcamp.com"),
 ]
 
+# Official-video-only sources remain discoverable in the video surface.
 MUSIC_PLATFORM_SEARCHES = [
-    ("ytsearch", "YouTube", None),
     ("scsearch", "SoundCloud", "soundcloud.com"),
     ("websearch", "Bandcamp", "bandcamp.com"),
 ]
@@ -81,6 +82,11 @@ def _is_music_candidate(item):
     title = str(item.get("title") or "").strip().lower()
     category = str(item.get("category") or "").strip().lower()
     platform = str(item.get("platform") or "").strip().lower()
+    host = (urlparse(str(item.get("url") or "")).hostname or "").lower()
+    if (platform == "youtube" or host == "youtu.be" or
+            host == "youtube.com" or host.endswith(".youtube.com") or
+            host == "youtube-nocookie.com" or host.endswith(".youtube-nocookie.com")):
+        return False
     # Live and scheduled broadcasts have their own dedicated surface. Do not
     # let them enter the Music track queue just because their title/tags match.
     live_status = str(item.get("live_status") or "").strip().lower()
@@ -1696,8 +1702,58 @@ def _personalized_discovery_lanes(profile, surface, fallback_lanes):
                 if category in allowed_topics:
                     weighted[category] += min(12.0, value)
 
+    if surface == "home":
+        # Learn coarse categories even when For You's query is blank. Only the
+        # category label leaves the device, never titles or creator names.
+        aliases = {
+            "technology": {"tech", "coding", "programming", "android", "software", "ai"},
+            "movies": {"film", "films", "cinema", "movie", "filmmaking"},
+            "sports": {"cricket", "football", "basketball", "tennis"},
+            "gaming": {"game", "games", "gameplay"},
+            "science": {"physics", "astronomy", "space", "chemistry"},
+            "fitness": {"workout", "gym", "exercise"},
+            "cooking": {"recipe", "recipes"},
+            "education": {"tutorial", "learning"},
+        }
+        for category in allowed_topics:
+            aliases.setdefault(category, set()).add(category)
+        events = profile.get("feedback_events") or []
+        if isinstance(events, list):
+            # Each video contributes its latest strongest signal rather than
+            # every progress checkpoint; decay older observations by recency.
+            by_video = {}
+            for index, event in enumerate(events[-500:]):
+                if not isinstance(event, dict) or event.get("surface", "home") not in ("home", "videos"):
+                    continue
+                kind = event.get("type")
+                weight = {"watch_complete": 3, "replay": 3, "like": 4, "save": 3,
+                          "dislike": -5, "not_interested": -6, "swipe_away": -1,
+                          "unlike": -2, "unsave": -2, "undislike": 2,
+                          "undo_not_interested": 2}.get(kind, 0)
+                if kind == "watch_duration":
+                    watched = recommendation_engine._safe_float(event.get("value"))
+                    duration = recommendation_engine._safe_float(event.get("duration"))
+                    weight = 2 if watched >= 20 or (duration > 0 and watched >= duration * .5) else 0
+                if not weight:
+                    continue
+                url = event.get("url")
+                if not isinstance(url, str) or not url:
+                    continue
+                words = set(recommendation_engine._tokens(str(event.get("title", "")) + " " + str(event.get("topic", ""))))
+                categories = [category for category, labels in aliases.items() if words & labels]
+                if categories:
+                    # Distinct feedback kinds can coexist; repeated durations cannot.
+                    by_video[(url, kind)] = (index, weight, categories)
+            for index, weight, categories in by_video.values():
+                decay = .35 + .65 * (index + 1) / max(1, min(500, len(events)))
+                for category in categories:
+                    weighted[category] += weight * decay / len(categories)
+    strength = max(0.0, min(1.0, recommendation_engine._safe_float(
+        profile.get("personalization_strength", .65), .65)))
     topics = []
     for category, _score in weighted.most_common(8):
+        if _score <= 0 or strength <= 0:
+            continue
         phrase = "%s %s" % (category, suffix)
         if phrase not in topics:
             topics.append(phrase)
@@ -1709,6 +1765,35 @@ def _personalized_discovery_lanes(profile, surface, fallback_lanes):
         if lane not in topics:
             topics.append(lane)
     return topics or list(fallback_lanes)
+
+
+def home_interest_chips(profile_json="{}", candidates_json="[]"):
+    try:
+        profile = json.loads(profile_json)
+        candidates = json.loads(candidates_json)
+    except (TypeError, ValueError):
+        profile, candidates = {}, []
+    return json.dumps(home_topics.interest_topics(profile, candidates if isinstance(candidates, list) else []))
+
+
+def _music_discovery_lanes(profile):
+    """Only coarse public genres leave the device; never send private history."""
+    genres = ("pop", "hip hop", "rock", "classical", "jazz", "electronic",
+              "indie", "folk", "ambient", "lofi", "instrumental", "bollywood")
+    affinity = profile.get("topic_affinity") or {}
+    weighted = Counter()
+    if isinstance(affinity, dict):
+        for topic, score in affinity.items():
+            words = set(recommendation_engine._tokens(topic))
+            value = recommendation_engine._safe_float(score)
+            if value <= 0:
+                continue
+            for genre in genres:
+                if set(genre.split()).issubset(words):
+                    weighted[genre] += min(12.0, value)
+    ranked = [genre for genre, _ in weighted.most_common()]
+    ranked.extend(genre for genre in genres if genre not in ranked)
+    return tuple(genre + " music" for genre in ranked)
 
 
 def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='home', lane_state=None):
@@ -1740,6 +1825,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         profile.pop("active_query", None)
     seen_urls = set(profile.get("seen_urls", []) or [])
     normalized_query = query.lower()
+    topic_filter = home_topics.canonical_topic(query) if surface == "home" else None
     home_region = ""
     for regional_prefix in ("trending videos in ", "popular entertainment videos in "):
         if normalized_query.startswith(regional_prefix):
@@ -1753,6 +1839,8 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
             "popular short videos reels shorts", "popular shorts", "trending shorts"
         }
     )
+    generic_music = surface == "music" and not normalized_query
+    music_lanes = _music_discovery_lanes(profile) if generic_music else ()
     home_lanes = (
         "music performances", "gaming highlights", "sports highlights",
         "comedy clips", "technology videos", "movie trailers",
@@ -1768,8 +1856,22 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         "food shorts", "satisfying videos shorts", "pet videos shorts",
         "movie scene shorts", "travel shorts", "tech shorts",
     )
-    home_lanes = _personalized_discovery_lanes(profile, "home", home_lanes)
-    shorts_lanes = _personalized_discovery_lanes(profile, "shorts", shorts_lanes)
+    learned_topics = home_topics.interest_topics(profile, limit=8, surface="home")
+    semantic_home = recommendation_engine.semantic_topic_candidates(profile, "home") if generic_home else []
+    # Interleave semantic recall with the existing interest lanes, preserving
+    # both sources of relevance and keeping the exploration tail.
+    home_topics_order = list(dict.fromkeys(semantic_home + learned_topics))
+    home_lanes = list(dict.fromkeys(
+        [topic.lower() + " videos" for topic in home_topics_order] +
+        _personalized_discovery_lanes(profile, "home", home_lanes)))
+    # Share the local semantic interest model with Shorts while keeping
+    # format-specific retrieval terms and the Shorts-specific final ranker.
+    semantic_shorts = recommendation_engine.semantic_topic_candidates(profile, "shorts", 4) if generic_shorts else []
+    shorts_topics_order = list(dict.fromkeys(semantic_shorts +
+        home_topics.interest_topics(profile, limit=5, surface="shorts")))
+    shorts_lanes = list(dict.fromkeys(
+        [topic.lower() + " shorts" for topic in shorts_topics_order] +
+        _personalized_discovery_lanes(profile, "shorts", shorts_lanes)))
     # Home discovery fans out across independent video platforms. YouTube uses
     # yt-dlp's native search; other providers use domain-targeted public-index
     # searches. Unavailable providers are allowed to fail independently.
@@ -1828,12 +1930,11 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         if surface == "live":
             effective_query = (query + " live stream").strip()
         if generic_home:
-            # Three pages rotate through all 12 topic lanes before advancing
-            # the per-lane offset, so a sparse provider cannot strand Home at
-            # its first eight results.
-            lane_index = (rotation_epoch + (lane_page % 3) * 4 + source_index * 3) % len(home_lanes)
+            # Lead with ranked interests and rotate through every lane before
+            # advancing its offset; do not skip topics on even-sized lists.
+            lane_index = (lane_page + source_index) % len(home_lanes)
             effective_query = home_lanes[lane_index] + ((" in " + home_region) if home_region else "")
-            effective_offset = (lane_page // 3) * per_source
+            effective_offset = (lane_page // len(home_lanes)) * per_source
         elif generic_shorts:
             # Rotate each platform through distinct short-form topics. Web
             # providers use public-index results; YouTube uses its own Shorts
@@ -1842,6 +1943,11 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
                           + source_index * 5) % len(shorts_lanes)
             effective_query = shorts_lanes[lane_index]
             effective_offset = (lane_page // len(shorts_lanes)) * per_source
+        elif generic_music:
+            # Lead with learned genres when available, then rotate exploration.
+            lane_index = (lane_page + source_index * 3) % len(music_lanes)
+            effective_query = music_lanes[lane_index]
+            effective_offset = (lane_page // len(music_lanes)) * per_source
         schedule(prefix, label, domain, effective_query, surface, effective_offset, per_source, False)
     # Home gets a separate, provider-confirmed live discovery lane. These
     # entries are merged into the same ranked feed, but only if the source
@@ -2092,6 +2198,11 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
     # candidate from one source can be forced above a much better candidate
     # from another. The ranker now scores globally and applies platform,
     # creator and topic diversity as a final constrained re-rank.
+    if topic_filter:
+        # Topic pages must not backfill with unrelated general recommendations.
+        videos = [item for item in videos if home_topics.matches_topic(item, topic_filter)]
+        playlists = []
+        source_counts = dict(Counter(item.get("platform", "Video") for item in videos))
     mixed = recommendation_engine.rank_candidates(videos, profile, surface)
     if surface == "home":
         # Keep Home genuinely mixed when providers return these content types.
@@ -2123,7 +2234,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         return json.dumps({"ok": False, "query": query,
                            "error": "Video sources are temporarily unavailable. " + detail,
                            "videos": [], "has_more": _discovery_has_more(
-                               source_has_more, generic_home or generic_shorts
+                               source_has_more, generic_home or generic_shorts or generic_music
                            ), **continuation_fields})
     return json.dumps({
         "ok": True, "query": query, "videos": mixed[:limit],
@@ -2138,7 +2249,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         # or learned weights are uploaded to Mobster's backend.
         "adaptive_ranker": recommendation_engine.build_adaptive_model(profile),
         "has_more": _discovery_has_more(
-            source_has_more, generic_home or generic_shorts
+            source_has_more, generic_home or generic_shorts or generic_music
         ),
         **continuation_fields,
     })

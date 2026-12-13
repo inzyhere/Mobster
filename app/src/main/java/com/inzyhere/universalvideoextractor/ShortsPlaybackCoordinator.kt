@@ -50,13 +50,14 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         @Volatile
         var currentIndex: Int = C.INDEX_UNSET
         @Volatile var standbyIndex: Int = C.INDEX_UNSET
+        @Volatile var enabled: Boolean = false
 
         override fun getTargetPreloadStatus(
             rankingData: Int
         ): TargetPreloadStatusControl.PreloadStatus? {
             val distance = rankingData - currentIndex
             return when {
-                currentIndex == C.INDEX_UNSET || rankingData == standbyIndex -> null
+                !enabled || currentIndex == C.INDEX_UNSET || rankingData == standbyIndex -> null
                 distance == 1 -> DefaultPreloadManager.Status(
                     DefaultPreloadManager.Status.STAGE_LOADED_FOR_DURATION_MS,
                     tuning.nextPreloadMs
@@ -77,7 +78,8 @@ internal class ShortsPlaybackCoordinator(context: Context) {
     private val tuningScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val preloadPolicy = FeedPreloadPolicy(tuning)
     private val registered = LinkedHashMap<String, RegisteredSource>()
-    private var activeMediaId: String? = null
+    var activeMediaId: String? by mutableStateOf(null)
+        private set
 
     private val dynamicLoadControl = MobsterDynamicLoadControl(
         tuning.minBufferMs,
@@ -138,13 +140,18 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         ShortsPoolPolicy.eligible(appContext, tuning.fastNetwork, decoderInstances)
 
     private fun warmNext() {
-        if (released || !playbackRequested || player !== primary || !poolAllowed()) {
+        if (released || player !== primary || !poolAllowed()) {
             discardStandby()
             return
         }
+        // A pager handoff briefly clears playbackRequested before the next page
+        // activates. Explicit pause/background paths discard the standby themselves.
+        if (!playbackRequested) return
         if (primary.playbackState != Player.STATE_READY || !primary.isPlaying ||
             primary.bufferedPosition - primary.currentPosition < 5_000L) {
-            discardStandby()
+            // A ready spare is paused and already buffered. Avoid throwing it
+            // away just because the current video briefly has less buffer.
+            if (standby?.playbackState != Player.STATE_READY) discardStandby()
             return
         }
         val next = registered.entries.firstOrNull {
@@ -289,6 +296,12 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         val entry = registered[mediaId]
         if (playWhenReady && entry == null) {
             pause()
+            // Move the preload window before the newly visible page resolves.
+            // Otherwise register() can evict that page against the old center
+            // after a fast swipe spanning more than the retained distance.
+            preloadPolicy.currentIndex = index
+            preloadManager.setCurrentPlayingIndex(index)
+            trimToWindow(index)
             return false
         }
         if (playWhenReady && entry != null && activeMediaId != mediaId) {
@@ -323,7 +336,9 @@ internal class ShortsPlaybackCoordinator(context: Context) {
             activeMediaId = mediaId
             sourceChanged = true
         }
+        if (preloadPolicy.currentIndex != index) lastStandbyAttempt = null
         preloadPolicy.currentIndex = index
+        preloadPolicy.enabled = playWhenReady
         preloadManager.setCurrentPlayingIndex(index)
         preloadManager.invalidate()
         if (playWhenReady) {
@@ -338,6 +353,17 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         return sourceChanged
     }
 
+    /** Update the authoritative visible index even before its stream is ready. */
+    fun awaitingSource(index: Int) {
+        if (released) return
+        pause()
+        if (preloadPolicy.currentIndex != index) lastStandbyAttempt = null
+        preloadPolicy.currentIndex = index
+        preloadManager.setCurrentPlayingIndex(index)
+        trimToWindow(index)
+        preloadManager.invalidate()
+    }
+
     fun hasSource(mediaId: String): Boolean = registered.containsKey(mediaId)
 
     fun deactivate(mediaId: String, retainStandby: Boolean = false) {
@@ -345,7 +371,11 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         playbackRequested = false
         player.playWhenReady = false
         player.pause()
-        if (!retainStandby) discardStandby()
+        if (!retainStandby) {
+            preloadPolicy.enabled = false
+            discardStandby()
+            preloadManager.invalidate()
+        }
     }
 
     fun pause() {
@@ -353,7 +383,9 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         playbackRequested = false
         player.playWhenReady = false
         player.pause()
+        preloadPolicy.enabled = false
         discardStandby()
+        preloadManager.invalidate()
     }
 
     /**
