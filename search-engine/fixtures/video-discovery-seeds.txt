@@ -1,0 +1,10 @@
+# Discovery entry points only; never search results or proof of playback.
+# Review publisher terms and crawl scope before use. Robots rules still apply.
+https://plus.nasa.gov/
+https://video.blender.org/videos/browse
+https://www.ted.com/talks
+https://www.loc.gov/film-and-videos/collections/
+# Known watch-page examples for the initial bounded smoke crawl
+https://plus.nasa.gov/video/nasa_plus/
+https://video.blender.org/w/4zVdRZG3PTkESq1emx1Pxi
+https://video.blender.org/w/sYwP6SH3cNfivxLtWr4tjm
