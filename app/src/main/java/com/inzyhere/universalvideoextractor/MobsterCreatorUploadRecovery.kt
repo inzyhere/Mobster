@@ -97,6 +97,33 @@ internal object MobsterCreatorUploadRecovery {
         }
     }
 
+    /** One user operation: resume transfer, then verify and publish.
+     * Caller must obtain explicit rights attestation before starting.
+     */
+    suspend fun resumeAndPublish(context: Context, owner: String, uploadId: String,
+                                 title: String, attested: Boolean,
+                                 onProgress: (Float) -> Unit): JSONObject {
+        require(attested && title.isNotBlank() && title.length <= 255)
+        val entry = pending(context, owner).firstOrNull { it.uploadId == canonical(uploadId) }
+            ?: error("Upload recovery unavailable.")
+        val transferred = resume(context, owner, entry.uploadId, onProgress)
+        check(transferred.optString("state") == "completed")
+        requireOwner(owner)
+        val result = MobsterSession.authenticated("POST", "/me/storage/uploads/${entry.uploadId}/publish",
+            JSONObject().put("title", title.trim()).put("sha256", entry.sha256).put("attested", true),
+            expectedId = owner)
+        // Keep recovery journal until a final server outcome is confirmed.
+        if (result.optString("state") == "rejected" || result.optString("publicationState") == "published") {
+            withContext(Dispatchers.IO) {
+                lock.withLock {
+                    requireOwner(owner)
+                    check(prefs(context, owner).edit().remove(entry.uploadId).commit())
+                }
+            }
+        }
+        return result
+    }
+
     suspend fun cancel(context: Context, owner: String, uploadId: String): JSONObject =
         withContext(Dispatchers.IO) {
             lock.withLock {
