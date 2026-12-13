@@ -14,7 +14,7 @@ import org.json.JSONObject
 @Composable
 internal fun MobsterNativeAssetPicker(
     owner: String, onDismiss: () -> Unit, onSelect: (JSONObject) -> Unit,
-    avatarOnly: Boolean = false
+    avatarOnly: Boolean = false, onOpenUploads: (() -> Unit)? = null
 ) {
     var assets by remember(owner) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var loading by remember(owner) { mutableStateOf(true) }
@@ -51,14 +51,14 @@ internal fun MobsterNativeAssetPicker(
     AlertDialog(onDismissRequest = onDismiss, title = { Text(if (avatarOnly) "Choose profile photo" else "Attach your media") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(if (avatarOnly) "Choose an approved public JPEG, PNG or WebP up to 512 KiB from your uploads."
+                Text(if (avatarOnly) "Choose an approved profile image (up to 512 KiB)."
                     else "Choose from your latest 100 uploads. Only public, approved images, videos and MP3 audio can be attached.")
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (error) {
                     Text("Could not load your uploads.", color = MaterialTheme.colorScheme.error)
                     TextButton(onClick = { retry++ }) { Text("Retry") }
                 } else if (!loading && assets.isEmpty()) {
-                    Text("No eligible media yet. Upload and approval are required first.")
+                    Text(if (avatarOnly) "No approved profile images yet." else "No eligible media yet.")
                 }
                 LazyColumn(Modifier.heightIn(max = 260.dp)) {
                     items(assets, key = { it.getString("uploadId") }) { asset ->
@@ -70,5 +70,8 @@ internal fun MobsterNativeAssetPicker(
                     }
                 }
             }
-        }, confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } })
+        }, confirmButton = {
+            if (avatarOnly && onOpenUploads != null) TextButton(onClick = onOpenUploads) { Text("My uploads") }
+            TextButton(onClick = onDismiss) { Text("Close") }
+        })
 }

@@ -787,7 +787,7 @@ def analyze(url, qjs_path=None, source_package=None, source_kind=None, headers_j
                         str(height) + "p" if height else "Unknown"
                     ),
                     "height": height,
-                    "filesize": video_size + audio_size,
+                    "filesize": video_size + audio_size if video_size > 0 and audio_size > 0 else 0,
                     "format_note": "Best compatible audio + video · merged to " + output_ext.upper(),
                     "tbr": (video.get("tbr") or video.get("vbr") or 0) + (audio.get("abr") or 0),
                     "separate": True,
