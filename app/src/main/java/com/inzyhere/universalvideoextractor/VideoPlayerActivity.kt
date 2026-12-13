@@ -99,6 +99,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -208,6 +209,7 @@ class VideoPlayerActivity : ComponentActivity() {
                     initialMusicRepeatMode = musicRepeatMode,
                     startPositionMs = startPositionMs,
                     initiallyPlaying = intent.getBooleanExtra(EXTRA_START_PLAYING, true),
+                    returnToPlaylist = intent.getBooleanExtra(EXTRA_RETURN_TO_PLAYLIST, false),
                     attachActiveVideo = intent.getBooleanExtra(EXTRA_ATTACH_ACTIVE_VIDEO, false),
                     startFullscreen = intent.getBooleanExtra(EXTRA_START_FULLSCREEN, false) ||
                         recommendationSurface == "music",
@@ -237,6 +239,7 @@ class VideoPlayerActivity : ComponentActivity() {
         const val EXTRA_PLAYER_HEADERS = "com.inzyhere.mobster.PLAYER_HEADERS"
         const val EXTRA_PLAYER_SURFACE = "com.inzyhere.mobster.PLAYER_SURFACE"
         const val EXTRA_PLAYER_QUEUE_JSON = "com.inzyhere.mobster.PLAYER_QUEUE_JSON"
+        const val EXTRA_RETURN_TO_PLAYLIST = "com.inzyhere.mobster.RETURN_TO_PLAYLIST"
         const val EXTRA_PLAYER_HISTORY_JSON = "com.inzyhere.mobster.PLAYER_HISTORY_JSON"
         const val EXTRA_PLAYER_SHUFFLE_ENABLED = "com.inzyhere.mobster.PLAYER_SHUFFLE_ENABLED"
         const val EXTRA_PLAYER_REPEAT_MODE = "com.inzyhere.mobster.PLAYER_REPEAT_MODE"
@@ -283,8 +286,48 @@ private class SwipeAwareYouTubeWebView(context: Context) : WebView(context) {
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var downX = 0f
     private var downY = 0f
+    var onVerticalSwipe: ((Int) -> Unit)? = null
+    private var verticalSwipe = false
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        val swipe = onVerticalSwipe
+        if (swipe != null) {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.x
+                    downY = event.y
+                    verticalSwipe = false
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = kotlin.math.abs(event.x - downX)
+                    val dy = kotlin.math.abs(event.y - downY)
+                    if (!verticalSwipe && dy > touchSlop * 2 && dy > dx * 1.5f) {
+                        verticalSwipe = true
+                        val cancel = MotionEvent.obtain(event)
+                        cancel.action = MotionEvent.ACTION_CANCEL
+                        super.onTouchEvent(cancel)
+                        cancel.recycle()
+                    }
+                    if (verticalSwipe) return true
+                }
+                MotionEvent.ACTION_UP -> {
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    if (verticalSwipe) {
+                        verticalSwipe = false
+                        val distance = event.y - downY
+                        if (kotlin.math.abs(distance) >= touchSlop * 4)
+                            swipe(if (distance < 0) 1 else -1)
+                        return true
+                    }
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    verticalSwipe = false
+                }
+            }
+            return super.onTouchEvent(event)
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = event.x
@@ -406,6 +449,7 @@ private fun PlayerScreen(
     initialMusicRepeatMode: Int,
     startPositionMs: Long,
     initiallyPlaying: Boolean,
+    returnToPlaylist: Boolean,
     attachActiveVideo: Boolean,
     startFullscreen: Boolean,
     onBack: () -> Unit,
@@ -502,6 +546,7 @@ private fun PlayerScreen(
                 putExtra(VideoPlayerActivity.EXTRA_PLAYER_CONTENT_CONTEXT, it.toJson().toString())
             }
             putExtra(VideoPlayerActivity.EXTRA_PLAYER_SURFACE, recommendationSurface)
+            putExtra(VideoPlayerActivity.EXTRA_RETURN_TO_PLAYLIST, returnToPlaylist)
             putExtra(VideoPlayerActivity.EXTRA_PLAYER_QUEUE_JSON, encodePlayerQueue(remaining))
             if (recommendationSurface == "music") {
                 putExtra(VideoPlayerActivity.EXTRA_PLAYER_HISTORY_JSON, encodePlayerQueue(musicHistory))
@@ -697,7 +742,7 @@ private fun PlayerScreen(
     // Keep one in-flight request. A completed empty page can advance the lane
     // even when the list size and scroll extent have not changed.
     LaunchedEffect(url, title, fullscreen) {
-        if (fullscreen || !liveStreamId.isNullOrBlank()) return@LaunchedEffect
+        if (fullscreen || returnToPlaylist || !liveStreamId.isNullOrBlank()) return@LaunchedEffect
         while (true) {
             val layout = recommendationScrollState.layoutInfo
             val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
@@ -776,6 +821,15 @@ private fun PlayerScreen(
 
     fun minimizeVideo() {
         val host = activity ?: return
+        if (returnToPlaylist) {
+            if (fullscreen) {
+                fullscreen = false
+                return
+            }
+            MobsterPlaybackService.stopForSurfaceChange()
+            onBack()
+            return
+        }
         if (youtubeId != null) {
             MobsterVideoHandoff.offerOfficial(
                 PlayerQueueItem(url = url, title = title, thumbnail = thumbnail,
@@ -793,7 +847,9 @@ private fun PlayerScreen(
         MobsterVideoHandoff.minimize(host)
     }
 
-    androidx.activity.compose.BackHandler { minimizeVideo() }
+    androidx.activity.compose.BackHandler {
+        if (fullscreen) fullscreen = false else minimizeVideo()
+    }
 
     // Fullscreen is a dedicated player surface: lock to landscape, draw edge-to-edge,
     // and hide both system bars. Restore the exact prior window/orientation state on exit.
@@ -1097,7 +1153,7 @@ private fun PlayerScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    "Recommended videos",
+                                    if (returnToPlaylist) "Up next in playlist" else "Recommended videos",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -1225,8 +1281,10 @@ internal fun YouTubeCustomPlayer(
     onUserInteraction: () -> Unit = {},
     resumeProgress: Boolean = false,
     providerControls: Boolean = false,
-    onMinimize: (() -> Unit)? = null
+    onMinimize: (() -> Unit)? = null,
+    onVerticalSwipe: ((Int) -> Unit)? = null
 ) {
+    val latestVerticalSwipe by rememberUpdatedState(onVerticalSwipe)
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val resumeKey = remember(videoId) {
@@ -1403,6 +1461,7 @@ internal fun YouTubeCustomPlayer(
             factory = { viewContext ->
                 SwipeAwareYouTubeWebView(viewContext).apply {
                     webView = this
+                    if (latestVerticalSwipe != null) this.onVerticalSwipe = { latestVerticalSwipe?.invoke(it) }
                     // WebView can consume taps even when the custom Mobster controls
                     // have auto-hidden. Observe taps without consuming them so the
                     // Compose overlay can always be revealed again.

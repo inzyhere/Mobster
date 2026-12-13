@@ -92,6 +92,8 @@ Official APKs will be listed on [GitHub Releases](https://github.com/inzyhere/Un
 
 Recent development: artwork-led native Music, continuous recommendations using Home ranking, native-account notification routing, public audio-track discovery improvements, and publish-on-submit for new community posts with eligible attachments. Actual provider playback and passkey creation still depend on real-device verification. Uploaded media must pass storage, safety and rights checks before becoming publicly accessible; legacy drafts are not automatically exposed.
 
+Playlist browsing now includes a device-local saved playlist library, playback from track titles/artwork and a bounded next-video queue. Returning from the player keeps the playlist screen on the activity stack. Native Music discovery uses the shared provider continuation and lookahead machinery; Shorts embeds preserve official controls and forward vertical swipe gestures to the pager. These are development changes pending compilation and device verification.
+
 ## Development
 
 Canonical branch: `feature/mobster-discovery-feed`.
