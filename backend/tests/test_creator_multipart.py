@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock
 
 from mobster.creator_cloud_onboarding import CloudConsentError
-from mobster.creator_b2_onboarding import creator_prefix
+from mobster.creator_b2_onboarding import creator_prefix, B2Authorization
 from mobster.creator_multipart import CreatorMultipartTransfer, MultipartTarget, choose_part_size, MIB
 from mobster.creator_storage_router import resolve_creator_transfer
 
@@ -83,7 +83,26 @@ class MultipartTests(unittest.TestCase):
             "bucket_name":"mobster-test","bucket_id":"bucket123","prefix":creator_prefix(self.OWNER),
             "s3_endpoint":"https://s3.us-west-002.backblazeb2.com","region":"us-west-002",
             "key_id":"id","application_key":"secret"})
+        authorize=Mock(return_value=B2Authorization("subject","bucket123","mobster-test",
+            creator_prefix(self.OWNER),"https://s3.us-west-002.backblazeb2.com","us-west-002"))
         result=resolve_creator_transfer(store,self.OWNER,self.CONNECTION,expected_provider="backblaze_b2",
-            expected_subject="subject",expected_bucket="mobster-test",expected_bucket_id="bucket123",client_factory=factory)
+            expected_subject="subject",expected_bucket="mobster-test",expected_bucket_id="bucket123",
+            client_factory=factory,authorize=authorize)
+        authorize.assert_called_once_with(self.OWNER,key_id="id",application_key="secret")
         self.assertEqual(result.client,factory.return_value)
         self.assertEqual(factory.call_args.kwargs["region_name"],"us-west-002")
+
+    def test_router_denies_changed_privacy_or_identity(self):
+        store,factory=Mock(),Mock()
+        store.read_authorization.return_value=("backblaze_b2","subject",{
+            "bucket_name":"mobster-test","bucket_id":"bucket123","prefix":creator_prefix(self.OWNER),
+            "s3_endpoint":"https://s3.us-west-002.backblazeb2.com","region":"us-west-002",
+            "key_id":"id","application_key":"secret"})
+        for authorize in (Mock(side_effect=CloudConsentError("bucket now public")),
+                          Mock(return_value=B2Authorization("subject","different","mobster-test",
+                              creator_prefix(self.OWNER),"https://s3.us-west-002.backblazeb2.com","us-west-002"))):
+            with self.assertRaises(CloudConsentError):
+                resolve_creator_transfer(store,self.OWNER,self.CONNECTION,expected_provider="backblaze_b2",
+                    expected_subject="subject",expected_bucket="mobster-test",expected_bucket_id="bucket123",
+                    client_factory=factory,authorize=authorize)
+        factory.assert_not_called()
