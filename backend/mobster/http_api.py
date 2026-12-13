@@ -936,6 +936,10 @@ class FeedHttpApi:
                 if not raw_limit.isdigit():
                     raise ValueError("limit must be an integer")
                 result = list_owner_uploads(connection, account_id, limit=int(raw_limit))
+                if self.creator_multipart_service is not None:
+                    from .creator_owner_uploads import list_creator_publications, merge_owner_uploads
+                    result = merge_owner_uploads(result,list_creator_publications(
+                        connection,account_id,limit=int(raw_limit)),int(raw_limit))
                 connection.commit()
                 return self._response(start_response, "200 OK", result)
 
