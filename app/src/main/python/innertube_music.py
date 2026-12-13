@@ -101,7 +101,7 @@ def recommendation_songs(rows, excluded=(), limit=24):
 
 def recommendations(seed_json="[]", limit=24):
     """Use provider-generated radio/home order. No account credentials or playback URLs."""
-    limit = max(1, min(int(limit), 30))
+    limit = max(1, min(int(limit), 60))
     try:
         raw = json.loads(seed_json)
         seeds = list(dict.fromkeys(v for v in raw if isinstance(v, str) and _ID.fullmatch(v)))[:2] if isinstance(raw, list) else []
@@ -130,7 +130,7 @@ def recommendations(seed_json="[]", limit=24):
                 except Exception:
                     continue
             if not any(lanes):
-                home = client.get_home(limit=3)
+                home = client.get_home(limit=5)
                 for shelf in home:
                     if isinstance(shelf, dict):
                         lanes.append(recommendation_songs(shelf.get("contents") or [], seeds, limit))
