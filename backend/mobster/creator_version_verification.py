@@ -5,6 +5,7 @@ a verification primitive, not a publication or catalogue integration.
 """
 import hashlib
 import re
+import tempfile
 
 from .creator_cloud_onboarding import CloudConsentError
 from .upload_policy import processing_limit
@@ -56,6 +57,14 @@ def verify_creator_version(transfer, target, version_id, expected_sha256, mime, 
     if mime not in MEDIA or not tools_ready(scanner,extractor):
         raise CloudConsentError("media verification unavailable")
     storage = PinnedCreatorObject(transfer,target,version_id,expected_sha256)
+    # Detect from the pinned, independently hashed bytes, never from headers.
+    from .neon_object_storage import NeonObjectStorage
+    with tempfile.NamedTemporaryFile() as source:
+        storage.download_to_file(target.key, source.name)
+        with open(source.name, "rb") as data:
+            detected = NeonObjectStorage._detect_mime(data.read(8192))
+    if detected not in MEDIA or detected != ("audio/mpeg" if mime == "audio/mp3" else mime):
+        raise CloudConsentError("media type mismatch")
     evidence = UploadOutboxWorker._validate_evidence(
         scanner.scan(storage=storage,object_key=target.key,expected_sha256=expected_sha256),
         expected_sha256)
@@ -63,6 +72,6 @@ def verify_creator_version(transfer, target, version_id, expected_sha256, mime, 
         raise CloudConsentError("media rejected by scanner")
     duration = UploadOutboxWorker._validate_metadata_result(
         extractor.extract(storage=storage,object_key=target.key,
-                          expected_sha256=expected_sha256,mime_type=mime),expected_sha256)
+                          expected_sha256=expected_sha256,mime_type=detected),expected_sha256)
     return {"versionId":version_id,"sha256":expected_sha256,"scannerEvidence":evidence,
-            "durationMs":duration,"publicationState":"not_published"}
+            "durationMs":duration,"detectedMimeType":detected,"publicationState":"not_published"}
