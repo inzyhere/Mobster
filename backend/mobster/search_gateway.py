@@ -6,7 +6,7 @@ from threading import BoundedSemaphore
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Request
-from .video_search import indexed_rows, peertube_page, archive_page, rank, gather
+from .video_search import indexed_rows, rank, gather
 from .video_search_cursor import VideoSearchCursor, InvalidVideoCursor, MAX_CURSOR, MAX_PAGE
 
 MAX_RESPONSE = 2 * 1024 * 1024
@@ -152,8 +152,11 @@ class SearchGateway:
                     rows=rank(query,[r for batch,_ in completed.values() for r in batch])[:limit]
                 return self.reply(start_response,"200 OK",{"query":query,"page":page,
                     "has_more":False,"results":rows,"source_label":"Mobster Video Search"})
-            retrieval=index_lanes+[("peertube",lambda count,position:peertube_page(self.opener,query,position,count)),
-                                   ("archive",lambda count,position:archive_page(self.opener,query,position,count))]
+            # Serve our own index only. Provider APIs are offline ingestion
+            # tools, not query-time dependencies or substitutes for crawling.
+            retrieval=index_lanes
+            if not retrieval:
+                return self.reply(start_response,"503 Service Unavailable",{"code":"index_unavailable"})
             # Fixed allocation preserves lane pagination and total result bounds.
             retrieval=retrieval[:limit]
             names=[name for name,_ in retrieval]

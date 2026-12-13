@@ -40,7 +40,7 @@ class VideoSearchTests(unittest.TestCase):
         gateway=SearchGateway(MagicMock(),enabled=True)
         start=MagicMock()
         candidate=row("Suits","https://example.org/watch/1",provider="Index")
-        with patch("backend.mobster.search_gateway.gather",return_value=({"rust":([candidate],False)},["archive","peertube"])):
+        with patch("backend.mobster.search_gateway.gather",return_value=({"rust":([candidate],False)},["index"])):
             result=json.loads(gateway({"PATH_INFO":"/search","REQUEST_METHOD":"GET","QUERY_STRING":"q=suits"},start)[0])
         self.assertTrue(result["partial"])
         self.assertEqual(result["results"][0]["content_type"],"video")
@@ -61,3 +61,12 @@ class VideoSearchTests(unittest.TestCase):
         self.assertEqual(identity(watch),identity("https://www.youtube.com/live/abcdefghijk"))
         self.assertTrue(watch_page("https://vimeo.com/123456"))
         self.assertFalse(watch_page("https://example.org/articles/video/one"))
+
+    def test_interactive_search_never_queries_external_providers(self):
+        gateway=SearchGateway(MagicMock(),enabled=True,rust_enabled=False,index_connection_factory=MagicMock())
+        start=MagicMock()
+        with patch("backend.mobster.search_gateway.gather",return_value=({"index":([],False)},[])) as gather:
+            result=json.loads(gateway({"PATH_INFO":"/search","REQUEST_METHOD":"GET","QUERY_STRING":"q=unknown"},start)[0])
+        self.assertEqual([name for name,_ in gather.call_args.args[0]],["index"])
+        self.assertEqual(result["results"],[])
+        self.assertFalse(result["has_more"])

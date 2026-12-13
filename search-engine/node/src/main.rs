@@ -2831,6 +2831,51 @@ async fn run_crawl_daemon(seed: &str, data_dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Export a bounded snapshot of independently indexed watch-page metadata.
+ /// No external search request and no topic list: iterate the live index itself.
+fn export_video_snapshot(data_dir: &Path, output: &Path) -> Result<usize> {
+    const MAX_EXPORT: usize = 5_000;
+    let (index, fields) = open_or_create_index(data_dir)?;
+    let _lock = lock_index_maintenance_shared(data_dir)?;
+    let reader = index.reader()?;
+    let searcher = reader.searcher();
+    let mut records = Vec::new();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default().as_secs();
+    for (ordinal, segment) in searcher.segment_readers().iter().enumerate() {
+        for id in segment.doc_ids_alive() {
+            let doc: TantivyDocument = searcher.doc(tantivy::DocAddress::new(ordinal as u32, id))?;
+            if doc.get_first(fields.content_type).and_then(|v| v.as_str()) != Some("video") {
+                continue;
+            }
+            let text = |field| doc.get_first(field).and_then(|v| v.as_str()).unwrap_or("").to_owned();
+            let fetched = doc.get_first(fields.fetched_at).and_then(|v| v.as_u64()).unwrap_or(0);
+            if fetched == 0 || fetched > now || now-fetched > 30*86400 { continue; }
+            let url = text(fields.url);
+            let source = text(fields.source_url);
+            let title = text(fields.title);
+            let thumbnail = text(fields.thumbnail_url);
+            // Preserve fetched-page provenance rather than invent a publisher sitemap.
+            if !url.starts_with("https://") || !source.starts_with("https://")
+                || !thumbnail.starts_with("https://") || title.trim().is_empty() { continue; }
+            if records.len() >= MAX_EXPORT {
+                return Err(anyhow!("snapshot exceeds 5000 records; use the local Tantivy node for larger indexes"));
+            }
+            records.push(serde_json::json!({
+                "url":url,"fetchedUrl":source,"title":title,"thumbnail":thumbnail,
+                "duration":text(fields.duration),"publishedAt":text(fields.published_at),
+                "observedAt":fetched
+            }));
+        }
+    }
+    let payload = serde_json::json!({"version":1,"kind":"crawler_video_snapshot","records":records});
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(output)?;
+    serde_json::to_writer(&mut file,&payload)?;
+    file.write_all(b"\n")?;
+    file.sync_all()?;
+    Ok(records.len())
+}
+
 fn validate_bind(bind: SocketAddr) -> Result<()> {
     if !bind.ip().is_loopback() {
         return Err(anyhow!("public API binding is disabled until authentication, TLS, and abuse controls are implemented; use a loopback address"));
@@ -2838,7 +2883,7 @@ fn validate_bind(bind: SocketAddr) -> Result<()> {
     Ok(())
 }
 fn print_usage() {
-    eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  ingest-warc <file.warc.gz> [data-dir]\n  rebuild-index [data-dir] [archive.warc.gz]\n  rank-hosts [data-dir]\n  seed-file <file.txt> [data-dir]\n  common-crawl-hosts <hosts.csv> [data-dir]\n  common-crawl-import <records.csv> [data-dir] [max-records:1-1000]\n  peer-advertise <https-base-url> [data-dir] [operator-label] [ttl-seconds]\n  peer-sync <https-directory-url> [data-dir]\n  peer-import <advertisement.json> [data-dir]\n  peer-list [data-dir]\n  peer-approve <node-id> [data-dir]\n  peer-revoke <node-id> [data-dir]\n  snapshot-upload [data-dir]\n  snapshot-restore <node-id> [data-dir]\n  crawl-once <url> [data-dir]\n  crawl-run <seed-url> <max-pages:1-1000> [data-dir]\n  crawl-daemon <seed-url> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
+    eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  ingest-warc <file.warc.gz> [data-dir]\n  rebuild-index [data-dir] [archive.warc.gz]\n  rank-hosts [data-dir]\n  seed-file <file.txt> [data-dir]\n  common-crawl-hosts <hosts.csv> [data-dir]\n  common-crawl-import <records.csv> [data-dir] [max-records:1-1000]\n  peer-advertise <https-base-url> [data-dir] [operator-label] [ttl-seconds]\n  peer-sync <https-directory-url> [data-dir]\n  peer-import <advertisement.json> [data-dir]\n  peer-list [data-dir]\n  peer-approve <node-id> [data-dir]\n  peer-revoke <node-id> [data-dir]\n  snapshot-upload [data-dir]\n  snapshot-restore <node-id> [data-dir]\n  crawl-once <url> [data-dir]\n  crawl-run <seed-url-or-> <max-pages:1-1000> [data-dir]\n  export-video-snapshot <new.json> [data-dir]\n  crawl-daemon <seed-url> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
 }
 
 #[tokio::main]
@@ -3047,8 +3092,14 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        "export-video-snapshot" => {
+            let output = args.get(1).ok_or_else(|| anyhow!("missing output file"))?;
+            let data_dir = PathBuf::from(args.get(2).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
+            let count = export_video_snapshot(&data_dir, Path::new(output))?;
+            info!(count, "independent crawler video snapshot exported");
+        }
         "crawl-run" => {
-            let seed = args.get(1).ok_or_else(|| anyhow!("missing seed URL"))?;
+            let seed = args.get(1).ok_or_else(|| anyhow!("missing seed URL (use - for existing frontier)"))?;
             let max_pages = args.get(2).ok_or_else(|| anyhow!("missing max-pages value"))?
                 .parse::<usize>().context("max-pages must be an integer")?;
             if !(1..=1_000).contains(&max_pages) {
@@ -3056,10 +3107,12 @@ async fn main() -> Result<()> {
             }
             let data_dir = PathBuf::from(args.get(3).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
             let mut frontier = frontier::Frontier::open(&data_dir.join("frontier.sqlite"))?;
-            let (normalized_url, host) = normalize_url(seed)?;
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
-            frontier.enqueue(&normalized_url, &host, 0, now, 1_000)?;
+            if seed != "-" {
+                let (normalized_url, host) = normalize_url(seed)?;
+                frontier.enqueue(&normalized_url, &host, 0, now, 1_000)?;
+            }
             // Revisit successfully fetched pages every seven days. The batch
             // cap prevents one CLI invocation from flooding the frontier.
             let recrawled = frontier.requeue_stale_done(now, 7 * 24 * 60 * 60, max_pages)?;
