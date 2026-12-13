@@ -59,7 +59,8 @@ class FeedHttpApi:
     def __init__(self, connection_factory, cursor_secret, authenticate_bearer,
                  repository_factory=PostgresFeedRepository, upload_storage=None,
                  upload_max_size_bytes=5 * 1024**3, media_delivery=None,
-                 auth_service=None, passkey_service=None, recovery_service=None, verify_migration=None):
+                 auth_service=None, passkey_service=None, recovery_service=None, verify_migration=None,
+                 creator_multipart_service=None):
         if not callable(connection_factory):
             raise ValueError("connection_factory is required")
         if not isinstance(cursor_secret, (bytes, bytearray)) or len(cursor_secret) < 32:
@@ -77,6 +78,7 @@ class FeedHttpApi:
         self.auth_service = auth_service
         self.passkey_service = passkey_service
         self.recovery_service = recovery_service
+        self.creator_multipart_service = creator_multipart_service
 
     def _annotate_music_downloads(self, connection, result, account_id):
         rows = result.get("items", [])
@@ -1595,7 +1597,7 @@ class FeedHttpApi:
 def create_feed_app(connection_factory, cursor_secret, authenticate_bearer, *,
                     upload_storage=None, upload_max_size_bytes=5 * 1024**3,
                     media_delivery=None, auth_service=None, passkey_service=None,
-                    recovery_service=None, verify_migration=None):
+                    recovery_service=None, verify_migration=None, creator_multipart_service=None):
     """Return a WSGI app; mount it behind TLS, rate limits and request logging."""
     return FeedHttpApi(
         connection_factory, cursor_secret, authenticate_bearer,
@@ -1605,4 +1607,5 @@ def create_feed_app(connection_factory, cursor_secret, authenticate_bearer, *,
         auth_service=auth_service,
         passkey_service=passkey_service,
         recovery_service=recovery_service, verify_migration=verify_migration,
+        creator_multipart_service=creator_multipart_service,
     )
