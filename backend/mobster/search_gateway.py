@@ -126,7 +126,7 @@ class SearchGateway:
         try:
             query,page,limit=params["q"],params["page"],params["limit"]
             def local(count,position):
-                local_params={"q":query,"page":position,"kind":"video","limit":count}
+                local_params={"q":query,"page":position,"kind":"primary_video","limit":count}
                 request=Request(NODE_SEARCH+"?"+urlencode(local_params),headers={"Accept":"application/json"})
                 with self.opener.open(request,timeout=2.0) as response:
                     raw=response.read(MAX_RESPONSE+1)

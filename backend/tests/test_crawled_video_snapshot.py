@@ -12,7 +12,11 @@ class CrawlProjectionTests(unittest.TestCase):
         records=[base,dict(base,url="https://other.org/watch/one"),
                  dict(base,url="https://example.org/articles/video/one"),
                  dict(base,url="https://example.org/watch/old",observedAt=1)]
-        docs=parse_snapshot(json.dumps({"version":1,"kind":"crawler_video_snapshot","records":records}).encode(),now)
+        docs=parse_snapshot(json.dumps({"version":1,"kind":"crawler_video_snapshot","admission":"primary-video-v1","records":records}).encode(),now)
         self.assertEqual(len(docs),1)
         self.assertEqual(docs[0][-1],now-timedelta(days=1))
         self.assertEqual(docs[0][6],60)
+
+    def test_legacy_snapshot_rejected(self):
+        with self.assertRaises(ValueError):
+            parse_snapshot(json.dumps({"version":1,"kind":"crawler_video_snapshot","records":[]}).encode())

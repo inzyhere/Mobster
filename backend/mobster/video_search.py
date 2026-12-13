@@ -109,7 +109,7 @@ def indexed_rows(payload):
         url=public_url(item.get("url"))
         # Legacy index classification also accepts embedded videos in articles.
         # Admit only watch-shaped pages with actual video metadata for now.
-        if not watch_page(url):
+        if not url or document_page(url):
             continue
         if not (public_url(item.get("thumbnail_url")) or duration_seconds(item.get("duration"))):
             continue

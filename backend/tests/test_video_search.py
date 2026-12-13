@@ -34,7 +34,7 @@ class VideoSearchTests(unittest.TestCase):
         start=MagicMock()
         output=gateway({"PATH_INFO":"/search","REQUEST_METHOD":"GET","QUERY_STRING":"q=suits&kind=web&limit=1"},start)
         self.assertEqual(json.loads(output[0])["results"],[])
-        self.assertIn("kind=video",gateway.opener.open.call_args.args[0].full_url)
+        self.assertIn("kind=primary_video",gateway.opener.open.call_args.args[0].full_url)
 
     def test_partial_failure_never_falls_back_to_documents(self):
         gateway=SearchGateway(MagicMock(),enabled=True)

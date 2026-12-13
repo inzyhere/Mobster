@@ -1292,6 +1292,42 @@ fn extract_html_video_metadata_for_page(input: &str, page_url: Option<&str>) -> 
     vec![page_metadata]
 }
 
+const PRIMARY_VIDEO_MARKER: &str = "primary-video-v1";
+
+/// Only fetched, single-video watch pages qualify; generic embedded videos do not.
+fn primary_video_page(input: &str, url: &str, entries: &[(String, VideoMetadata)]) -> bool {
+    if entries.len()!=1 || !html_has_video_metadata(input) { return false; }
+    let Ok(parsed)=Url::parse(url) else { return false };
+    if parsed.scheme()!="https" { return false; }
+    let host=parsed.host_str().unwrap_or("").to_ascii_lowercase();
+    let blocked_hosts=["wikipedia.org","wikimedia.org","blogspot.com","wordpress.com","reddit.com","quora.com","medium.com"];
+    if blocked_hosts.iter().any(|h| host==*h || host.ends_with(&format!(".{h}"))) { return false; }
+    let path=parsed.path().to_ascii_lowercase();
+    let parts: Vec<&str>=path.split('/').filter(|s|!s.is_empty()).collect();
+    let blocked=["wiki","blog","blogs","article","articles","forum","forums","review","reviews","news","posts","threads"];
+    if parts.iter().any(|part|blocked.contains(part)) { return false; }
+    let mut explicit_video=false;
+    let lower=input.to_ascii_lowercase();
+    let mut cursor=0usize;
+    while let Some(relative)=lower.get(cursor..).and_then(|tail|tail.find("<meta")) {
+        let start=cursor+relative;
+        let Some(end)=find_html_tag_end(input,start) else { break };
+        let tag=&input[start..=end]; cursor=end+1;
+        let key=html_attribute(tag,"property").or_else(||html_attribute(tag,"name")).unwrap_or("").to_ascii_lowercase();
+        let value=html_attribute(tag,"content").unwrap_or("").trim().to_ascii_lowercase();
+        if key=="og:type" {
+            if value=="article" || value.starts_with("article.") { return false; }
+            explicit_video |= value=="video" || value.starts_with("video.");
+        }
+    }
+    let shaped=parts.iter().any(|p|matches!(*p,"watch"|"watch-online"|"video"|"videos"|"episode"|"episodes"|"on-demand"|"shorts"|"reel"|"reels"|"player"|"details"))
+        || parts.iter().any(|p|p.starts_with("episode-") || p.starts_with("watch-"));
+    let metadata=&entries[0].1;
+    let titled=metadata.title.as_deref().is_some_and(|v|!v.trim().is_empty());
+    let thumb=metadata.thumbnail_url.as_deref().is_some_and(|v|v.starts_with("https://"));
+    (explicit_video || shaped) && titled && thumb
+}
+
 fn html_has_video_metadata(input: &str) -> bool {
     let lower = input.to_ascii_lowercase();
     if html_has_jsonld_video_object(input) {
@@ -1674,6 +1710,9 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
             Vec::new()
         };
         if (searchable_body.is_empty() && content_type != "video") || video_entries.is_empty() { return Ok(()); }
+        let primary_video = is_html && content_type=="video"
+            && primary_video_page(&raw,&indexed_url,&video_entries)
+            && indexed_host==host;
 
         // Delete old page records once per URL, before adding any new entries.
         // Repeating this inside the write loop would delete earlier videos when
@@ -1697,7 +1736,7 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
                 searchable_text.push_str(truncate_utf8(description, MAX_BODY_BYTES));
                 if !searchable_body.is_empty() && searchable_text.len() < MAX_BODY_BYTES { searchable_text.push(' '); }
             }
-            if searchable_text.len() < MAX_BODY_BYTES {
+            if !primary_video && searchable_text.len() < MAX_BODY_BYTES {
                 let remaining = MAX_BODY_BYTES.saturating_sub(searchable_text.len());
                 searchable_text.push_str(truncate_utf8(&body, remaining));
             }
@@ -1720,6 +1759,7 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
             };
             writer.delete_term(Term::from_field_text(fields.content_hash, &fingerprint));
             record.add_text(fields.content_hash, &fingerprint);
+            if primary_video { record.add_text(fields.content_hash,PRIMARY_VIDEO_MARKER); }
             if content_type == "web" { if let Some(signature) = content_simhash(&searchable_text) { record.add_text(fields.content_hash, &format!("simhash:{signature:016x}")); } }
             record.add_u64(fields.fetched_at, response.fetched_at);
             writer.add_document(record).context("add replayed WARC video document to index")?;
@@ -2158,13 +2198,13 @@ async fn search(
     let worker_state = state.clone();
 
     let kind = params.kind.as_deref().map(str::trim).filter(|value| !value.is_empty());
-    if kind.is_some_and(|value| !matches!(value, "video" | "web")) {
-        return Err((StatusCode::BAD_REQUEST, "kind must be either 'video' or 'web'".into()));
+    if kind.is_some_and(|value| !matches!(value, "video" | "web" | "primary_video")) {
+        return Err((StatusCode::BAD_REQUEST, "kind must be 'primary_video', 'video' or 'web'".into()));
     }
     let kind = kind.map(str::to_owned);
     // Federation v1 currently merges only the first page of general/web search.
     // Do not mix video-only requests or later local pages with peer page zero.
-    let federation_enabled = page == 0 && kind.as_deref() != Some("video");
+    let federation_enabled = page == 0 && !matches!(kind.as_deref(), Some("video" | "primary_video"));
     let result = tokio::task::spawn_blocking(move || {
         search_sync(worker_state, query, page, limit, kind, permit)
     }).await
@@ -2282,12 +2322,14 @@ fn search_sync(
     let final_query: Box<dyn tantivy::query::Query> = if let Some(kind) = kind.as_deref() {
         use tantivy::query::{BooleanQuery, Occur, TermQuery};
         use tantivy::schema::IndexRecordOption;
+        let term=if kind=="primary_video" {
+            Term::from_field_text(state.fields.content_hash,PRIMARY_VIDEO_MARKER)
+        } else {
+            Term::from_field_text(state.fields.content_type,kind)
+        };
         Box::new(BooleanQuery::new(vec![
             (Occur::Must, parsed),
-            (Occur::Must, Box::new(TermQuery::new(
-                Term::from_field_text(state.fields.content_type, kind),
-                IndexRecordOption::Basic,
-            ))),
+            (Occur::Must, Box::new(TermQuery::new(term,IndexRecordOption::Basic))),
         ]))
     } else {
         parsed
@@ -2845,7 +2887,8 @@ fn export_video_snapshot(data_dir: &Path, output: &Path) -> Result<usize> {
     for (ordinal, segment) in searcher.segment_readers().iter().enumerate() {
         for id in segment.doc_ids_alive() {
             let doc: TantivyDocument = searcher.doc(tantivy::DocAddress::new(ordinal as u32, id))?;
-            if doc.get_first(fields.content_type).and_then(|v| v.as_str()) != Some("video") {
+            if doc.get_first(fields.content_type).and_then(|v| v.as_str()) != Some("video")
+                || !doc.get_all(fields.content_hash).any(|v|v.as_str()==Some(PRIMARY_VIDEO_MARKER)) {
                 continue;
             }
             let text = |field| doc.get_first(field).and_then(|v| v.as_str()).unwrap_or("").to_owned();
@@ -2868,12 +2911,24 @@ fn export_video_snapshot(data_dir: &Path, output: &Path) -> Result<usize> {
             }));
         }
     }
-    let payload = serde_json::json!({"version":1,"kind":"crawler_video_snapshot","records":records});
+    let payload = serde_json::json!({"version":1,"kind":"crawler_video_snapshot","admission":"primary-video-v1","records":records});
     let mut file = fs::OpenOptions::new().write(true).create_new(true).open(output)?;
     serde_json::to_writer(&mut file,&payload)?;
     file.write_all(b"\n")?;
     file.sync_all()?;
     Ok(records.len())
+}
+
+#[cfg(test)]
+#[test]
+fn primary_watch_admission_rejects_embedded_articles() {
+    let html=r#"<meta property="og:type" content="video.episode"><meta property="og:title" content="Example episode"><meta property="og:image" content="https://example.org/thumb.jpg"><meta property="og:video" content="https://example.org/player/1">"#;
+    let url="https://example.org/watch/one";
+    let entries=extract_html_video_metadata_for_page(html,Some(url)).into_iter().map(|m|(url.to_owned(),m)).collect::<Vec<_>>();
+    assert!(primary_video_page(html,url,&entries));
+    assert!(!primary_video_page(html,"https://example.org/articles/one",&entries));
+    assert!(!primary_video_page(&html.replace("video.episode","article"),url,&entries));
+    assert!(!primary_video_page(html,"https://en.wikipedia.org/watch/one",&entries));
 }
 
 fn validate_bind(bind: SocketAddr) -> Result<()> {

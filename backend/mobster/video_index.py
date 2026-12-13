@@ -141,7 +141,8 @@ def search_index(connection,query,page,count):
     with connection.cursor() as cur:
         cur.execute("""SELECT title,watch_url,thumbnail_url,duration_seconds,published_at
             FROM mobster_video_search_document
-            WHERE title_tokens @@ plainto_tsquery('simple',%s)
+            WHERE admission_kind='primary_watch'
+              AND title_tokens @@ plainto_tsquery('simple',%s)
               AND observed_at >= now()-interval '30 days'
               AND (%s::integer IS NULL OR season_number IS NULL
                    OR (season_number=%s AND episode_number=%s))
