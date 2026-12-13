@@ -57,6 +57,7 @@ android {
 
         buildConfigField("String", "MOBSTER_ACCOUNT_API_URL", "\"$mobsterAccountApi\"")
         resValue("string", "mobster_asset_statements", mobsterAssetStatements)
+        buildConfigField("String", "MOBSTER_PASSKEY_RP_ID", "\"$mobsterPasskeyRpId\"")
         buildConfigField("String", "MOBSTER_LIVE_HLS_ORIGIN", "\"$mobsterLiveHlsOrigin\"")
         buildConfigField("String", "MOBSTER_LIVE_RTMPS_ORIGIN", "\"$mobsterRtmpsOrigin\"")
 

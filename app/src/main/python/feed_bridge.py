@@ -517,6 +517,27 @@ def _is_short_candidate(item):
     return 0 < duration <= 180
 
 
+def _shorts_surface_candidate(item, url=None):
+    """Match the Android vertical feed policy, not duration-only discovery."""
+    url = str(url or item.get("url") or item.get("webpage_url") or "")
+    if _explicit_true(item.get("is_live")) or str(item.get("live_status") or "").lower() == "is_live":
+        return False
+    try:
+        duration = int(float(item.get("duration") or 0))
+    except (TypeError, ValueError, OverflowError):
+        duration = 0
+    if duration < 0 or duration > 180:
+        return False
+    width = _safe_nonnegative_int(item.get("width"))
+    height = _safe_nonnegative_int(item.get("height"))
+    dimensions = 1 <= width <= 16384 and 1 <= height <= 16384
+    if dimensions and width >= height:
+        return False
+    path = urlparse(url).path.lower()
+    if "/shorts/" in path or "/reel/" in path:
+        return True
+    return 0 < duration <= 180 and dimensions and 0.45 <= width / height <= 0.85
+
 
 class _PublicSearchParser(HTMLParser):
     """Collect video result links and any real preview image nested in the result."""
@@ -808,7 +829,19 @@ def _fetch_youtube_html_page(query, per_source):
     })
     with urlopen(request, timeout=4.0) as response:
         html = response.read(3 * 1024 * 1024).decode("utf-8", "replace")
-    rows = _parse_public_search_results(html, "YouTube", "youtube.com", per_source)
+    short_only = query.strip().lower().endswith("#shorts")
+    rows = _parse_public_search_results(html, "YouTube", "youtube.com", per_source * 4 if short_only else per_source)
+    if short_only:
+        rows = [row for row in rows if _shorts_surface_candidate(row)]
+        # Search pages also contain explicit Shorts navigation paths inside JSON.
+        # Never infer a Shorts route merely from a generic videoId or search term.
+        known = {_youtube_video_id(row["webpage_url"]) for row in rows}
+        for video_id in dict.fromkeys(re.findall(r'"/shorts/([A-Za-z0-9_-]{11})(?=["?])', html)):
+            if video_id not in known:
+                rows.append({"id": video_id, "webpage_url": "https://www.youtube.com/shorts/" + video_id,
+                             "title": "YouTube Short", "extractor_key": "Youtube", "duration": 0})
+                known.add(video_id)
+        return rows[:per_source]
     if rows:
         return rows
     ids = list(dict.fromkeys(re.findall(r'"videoId"\s*:\s*"([A-Za-z0-9_-]{11})"', html)))
@@ -823,6 +856,7 @@ def _fetch_youtube_html_page(query, per_source):
 
 def _fetch_youtube_discovery(query, per_source, offset=0):
     """Try public YouTube HTML and indexed results without serial timeout stacking."""
+    short_only = query.strip().lower().endswith("#shorts")
     pool = _YOUTUBE_DISCOVERY_POOL
     futures = {
         pool.submit(_fetch_youtube_html_page, query, per_source),
@@ -842,6 +876,8 @@ def _fetch_youtube_discovery(query, per_source, offset=0):
             for future in done:
                 try:
                     rows = future.result()
+                    if short_only:
+                        rows = [row for row in rows if _shorts_surface_candidate(row, _discovery_entry_url(row, "ytsearch"))]
                     if rows:
                         results.extend(rows)
                         if first_result_at is None:
@@ -1461,7 +1497,8 @@ def _fetch_platform_page(prefix, label, domain, query, surface, offset, per_sour
         # The old serial chain could take 14+ seconds, longer than either
         # Home's or Shorts' overall discovery deadline, yielding false empty feeds.
         pool = _YOUTUBE_SEARCH_POOL
-        futures = {pool.submit(native_search), pool.submit(_fetch_youtube_discovery, query, per_source, offset)}
+        discovery_query = query + " #shorts" if surface == "shorts" else query
+        futures = {pool.submit(native_search), pool.submit(_fetch_youtube_discovery, discovery_query, per_source, offset)}
         results = []
         deadline = time.monotonic() + 3.4
         first_result_at = None
@@ -1476,6 +1513,8 @@ def _fetch_platform_page(prefix, label, domain, query, surface, offset, per_sour
                 for future in done:
                     try:
                         rows = future.result()
+                        if surface == "shorts":
+                            rows = [row for row in rows if _shorts_surface_candidate(row, _discovery_entry_url(row, prefix))]
                         if rows:
                             results.extend(rows)
                             if first_result_at is None:
@@ -2013,6 +2052,8 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
                         entry_is_live = _explicit_true(entry.get("is_live")) or str(entry.get("live_status") or "").lower() == "is_live"
                         if is_live_lane and not entry_is_live:
                             continue
+                        if surface == "shorts" and not _shorts_surface_candidate(entry, url):
+                            continue
                         host_platform = _platform_name(url, entry.get("extractor_key") or entry.get("extractor"), label)
                         if domain and host_platform != label:
                             continue
@@ -2094,7 +2135,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         videos = [item for item in videos if _live_search_priority(item) == 0]
         videos.sort(key=_live_search_priority)
     if surface == "shorts":
-        videos = [item for item in videos if _is_short_candidate(item)]
+        videos = [item for item in videos if _shorts_surface_candidate(item)]
         # Refill sparse Shorts pages as well as completely empty ones. A single
         # fast provider must not monopolize the surface while other platforms
         # have not yet contributed. Eight items is the minimum useful first batch.
@@ -2158,7 +2199,10 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
                                         entry.get("extractor_key") or entry.get("extractor")),
                                     "_indexed_result": bool(entry.get("_indexed_result")),
                                     "uploader": entry.get("uploader") or entry.get("channel") or "",
-                                    "duration": int(entry.get("duration") or 0),
+                                    "duration": _safe_nonnegative_int(entry.get("duration")),
+                                    "width": _safe_nonnegative_int(entry.get("width")),
+                                    "height": _safe_nonnegative_int(entry.get("height")),
+                                    "is_live": _explicit_true(entry.get("is_live")) or str(entry.get("live_status") or "").lower() == "is_live",
                                     "upload_date": entry.get("upload_date") or "",
                                     "view_count": int(entry.get("view_count") or 0),
                                     "like_count": int(entry.get("like_count") or 0),
@@ -2166,7 +2210,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
                                     **_creator_identity(entry),
                                     "platform": detected_platform,
                                 }
-                                if _is_short_candidate(item) and not _candidate_was_seen(url, seen, seen_urls):
+                                if _shorts_surface_candidate(item) and not _candidate_was_seen(url, seen, seen_urls):
                                     videos.append(item)
                                     seen.add(url)
                         except Exception as exc:
