@@ -14,6 +14,15 @@ val mobsterAccountApi = providers.gradleProperty("MOBSTER_ACCOUNT_API_URL").orEl
 require(mobsterAccountApi.isEmpty() || mobsterAccountApi.matches(Regex("https://[A-Za-z0-9.-]+(:[0-9]+)?"))) {
     "MOBSTER_ACCOUNT_API_URL must be an HTTPS origin"
 }
+// Passkey relying party can be hosted separately from the shared API.
+val mobsterPasskeyRpId = providers.gradleProperty("MOBSTER_PASSKEY_RP_ID")
+    .orElse(mobsterAccountApi.removePrefix("https://").substringBefore(':'))
+    .get().trim().lowercase(java.util.Locale.ROOT)
+require(mobsterPasskeyRpId.isEmpty() || mobsterPasskeyRpId.matches(Regex("[a-z0-9.-]+")) && mobsterPasskeyRpId.contains('.')) {
+    "MOBSTER_PASSKEY_RP_ID must be a DNS hostname matching the WebAuthn backend"
+}
+val mobsterAssetStatements = if (mobsterPasskeyRpId.isBlank()) "[]"
+    else """[{\"include\":\"https://$mobsterPasskeyRpId/.well-known/assetlinks.json\"}]"""
 // Optional, separately hosted protected Live media edge. Never default to the account API.
 val mobsterLiveHlsOrigin = providers.gradleProperty("MOBSTER_LIVE_HLS_ORIGIN").orElse("").get().trim().trimEnd('/')
 require(mobsterLiveHlsOrigin.isEmpty() || (mobsterLiveHlsOrigin.matches(Regex("https://[A-Za-z0-9.-]+(:[0-9]+)?")) &&
@@ -43,6 +52,7 @@ android {
             (providers.gradleProperty("MOBSTER_ALLOW_EXPERIMENTAL_MWMBL").orElse("false").get() == "true").toString())
 
         buildConfigField("String", "MOBSTER_ACCOUNT_API_URL", "\"$mobsterAccountApi\"")
+        resValue("string", "mobster_asset_statements", mobsterAssetStatements)
         buildConfigField("String", "MOBSTER_LIVE_HLS_ORIGIN", "\"$mobsterLiveHlsOrigin\"")
         buildConfigField("String", "MOBSTER_LIVE_RTMPS_ORIGIN", "\"$mobsterRtmpsOrigin\"")
 
@@ -54,6 +64,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        resValues = true
     }
 
     compileOptions {

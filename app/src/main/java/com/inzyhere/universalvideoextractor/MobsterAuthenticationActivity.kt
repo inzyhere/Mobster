@@ -69,7 +69,8 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
     var password by remember(owner) { mutableStateOf("") }
     var newPassword by remember(owner) { mutableStateOf("") }
     var proofPassword by remember(owner) { mutableStateOf("") }
-    var usePasswordProof by remember(owner) { mutableStateOf(false) }
+    var preferPasswordProof by remember(owner) { mutableStateOf(true) }
+    var pendingCredentialChange by remember(owner) { mutableStateOf<(suspend (String) -> Unit)?>(null) }
     var showPasswordEditor by remember(owner) { mutableStateOf(false) }
     var profile by remember(owner) { mutableStateOf<JSONObject?>(null) }
     var methods by remember(owner) { mutableStateOf<JSONObject?>(null) }
@@ -112,14 +113,17 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
         scope.launch {
             try { action() }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: GetCredentialCancellationException) { }
-            catch (_: CreateCredentialCancellationException) { }
+            catch (_: GetCredentialCancellationException) { message = "Passkey sign-in was cancelled or interrupted. Try again." }
+            catch (_: CreateCredentialCancellationException) { message = "Passkey creation was cancelled or interrupted. Try again." }
             catch (_: NoCredentialException) { message = "No matching credential was found on this device." }
             catch (_: FirebaseAuthMultiFactorException) {
                 message = "Your existing account requires additional verification. Complete it using your existing account sign-in before transferring."
             }
             catch (error: AccountError) { message = error.message.orEmpty() }
-            catch (_: Exception) { message = "Couldn’t connect or finish sign-in. Please try again." }
+            catch (error: Exception) {
+                android.util.Log.w("MobsterPasskey", "Account action failed: ${error.javaClass.simpleName}")
+                message = "Couldn’t connect or finish the account action. Please try again."
+            }
             finally { busy = false }
         }
     }
@@ -149,17 +153,74 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
         legacyPassword = ""
     }
 
-    suspend fun credentialChange(action: suspend (String) -> Unit) {
-        val id = owner ?: return
-        val proof = if (usePasswordProof) {
-            val handle = profile?.optString("username").orEmpty().ifBlank { username }
-            client.passwordSignIn(handle, proofPassword)
-        } else client.passkeySignIn()
+    fun requestCredentialChange(action: suspend (String) -> Unit) {
+        if (busy || owner == null || methods == null) return
         proofPassword = ""
+        preferPasswordProof = true
+        message = ""
+        pendingCredentialChange = action
+    }
+
+    suspend fun credentialChange(method: MobsterCredentialProof, secret: String, action: suspend (String) -> Unit) {
+        val id = owner ?: return
+        val handle = profile?.optString("username").orEmpty()
+        val proof = when (method) {
+            MobsterCredentialProof.PASSWORD -> {
+                if (handle.isBlank()) throw AccountError(400, "Load your account profile before confirming with your password.")
+                client.passwordSignIn(handle, secret)
+            }
+            MobsterCredentialProof.PASSKEY -> client.passkeySignIn(handle.takeIf { it.isNotBlank() })
+        }
         client.confirm(proof, id)
         action(id)
+        // Credential changes deliberately revoke server sessions.
         MobsterSession.credentialsChanged()
+        newPassword = ""
         message = "Sign-in methods updated. Sign in again to continue."
+    }
+
+    val pending = pendingCredentialChange
+    if (pending != null && owner != null) {
+        val hasPassword = methods?.optBoolean("passwordEnabled") == true
+        val keyCount = methods?.optJSONArray("passkeys")?.length() ?: 0
+        val method = mobsterCredentialProof(hasPassword, keyCount, preferPasswordProof)
+        val handleReady = !profile?.optString("username").isNullOrBlank()
+        fun dismissConfirmation() {
+            pendingCredentialChange = null
+            proofPassword = ""
+        }
+        AlertDialog(
+            onDismissRequest = { dismissConfirmation() },
+            title = { Text("Confirm your identity") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Verify an existing sign-in method before changing your account security.")
+                    if (method == MobsterCredentialProof.PASSWORD) {
+                        SecretField("Current password", proofPassword) { proofPassword = it }
+                        if (!handleReady) Text("Your profile must finish loading first.")
+                    } else if (method == MobsterCredentialProof.PASSKEY) {
+                        Text("Your device will ask for your existing Mobster passkey. This is confirmation, not a new sign-in.")
+                    } else Text("No existing sign-in method is available. Reload your account.")
+                    if (hasPassword && keyCount > 0) {
+                        TextButton(onClick = {
+                            preferPasswordProof = !preferPasswordProof
+                            proofPassword = ""
+                        }) { Text(if (method == MobsterCredentialProof.PASSWORD) "Use existing passkey instead" else "Use password instead") }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !busy && method != null &&
+                    (method != MobsterCredentialProof.PASSWORD || (handleReady && proofPassword.isNotEmpty())),
+                    onClick = {
+                        val selected = method ?: return@TextButton
+                        val secret = proofPassword
+                        dismissConfirmation()
+                        runAction { credentialChange(selected, secret, pending) }
+                    }) { Text("Confirm") }
+            },
+            dismissButton = { TextButton(onClick = { dismissConfirmation() }) { Text("Cancel") } }
+        )
     }
 
     Surface(modifier = Modifier.fillMaxSize()) {
@@ -349,11 +410,9 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
                     Text("Sign-in methods", style = MaterialTheme.typography.titleMedium)
                     val keys = info.getJSONArray("passkeys")
                     val hasPassword = info.getBoolean("passwordEnabled")
-                    if (hasPassword) {
-                        TextButton(enabled = !busy, onClick = { usePasswordProof = !usePasswordProof }) {
-                            Text(if (usePasswordProof) "Confirm changes with a passkey" else "Confirm changes with your password")
-                        }
-                        if (usePasswordProof) SecretField("Current password", proofPassword) { proofPassword = it }
+                    if (keys.length() == 0 && !hasPassword) {
+                        Text("No usable sign-in method was returned. Retry loading your account before changing credentials.",
+                            color = MaterialTheme.colorScheme.error)
                     }
                     for (i in 0 until keys.length()) {
                         val key = keys.getJSONObject(i)
@@ -361,29 +420,31 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
                             ?: ("Passkey · " + key.getString("createdAt").take(10))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(label, Modifier.weight(1f))
-                            if (keys.length() > 1 || hasPassword) TextButton(enabled = !busy, onClick = { runAction {
-                                credentialChange { id -> MobsterSession.authenticated("DELETE",
+                            if (keys.length() > 1 || hasPassword) TextButton(enabled = !busy, onClick = {
+                                requestCredentialChange { id -> MobsterSession.authenticated("DELETE",
                                     "/me/passkeys/" + key.getString("credentialId"), expectedId = id) }
-                            } }) { Text("Remove") }
+                            }) { Text("Remove") }
                         }
                     }
-                    OutlinedButton(enabled = !busy, onClick = { runAction { credentialChange { id -> client.addPasskey(id) } } }) {
+                    OutlinedButton(enabled = !busy && (hasPassword || keys.length() > 0),
+                        onClick = { requestCredentialChange { id -> client.addPasskey(id) } }) {
                         Text("Add a passkey")
                     }
                     if (showPasswordEditor) {
                         SecretField("New password", newPassword) { newPassword = it }
                         Text("Use at least 12 characters.", style = MaterialTheme.typography.bodySmall)
-                        Button(enabled = !busy && newPassword.length >= 12, onClick = { runAction {
-                            credentialChange { id -> MobsterSession.authenticated("POST", "/auth/password",
+                        Button(enabled = !busy && newPassword.toByteArray(Charsets.UTF_8).size in 12..1024 &&
+                            (hasPassword || keys.length() > 0), onClick = {
+                            requestCredentialChange { id -> MobsterSession.authenticated("POST", "/auth/password",
                                 JSONObject().put("password", newPassword), id) }
-                        } }) { Text("Save password") }
+                        }) { Text("Save password") }
                     } else if (handle.isNotBlank()) TextButton(enabled = !busy, onClick = { showPasswordEditor = true }) {
                         Text(if (hasPassword) "Change password" else "Add a password")
                     }
-                    if (hasPassword && keys.length() > 0) TextButton(enabled = !busy, onClick = { runAction {
-                        credentialChange { id -> MobsterSession.authenticated("POST", "/auth/password",
+                    if (hasPassword && keys.length() > 0) TextButton(enabled = !busy, onClick = {
+                        requestCredentialChange { id -> MobsterSession.authenticated("POST", "/auth/password",
                             JSONObject().put("password", JSONObject.NULL), id) }
-                    } }) { Text("Remove password") }
+                    }) { Text("Remove password") }
                 }
                 TextButton(enabled = !busy, onClick = { runAction(requireBackend = false) { MobsterSession.signOut() } }) { Text("Sign out") }
             }
