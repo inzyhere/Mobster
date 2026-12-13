@@ -1,4 +1,4 @@
-"""A bounded public search route forwarding only to the co-located Rust node."""
+"""Bounded first-party video search with public metadata retrieval lanes."""
 from __future__ import annotations
 
 import json
@@ -7,6 +7,7 @@ from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Request
 from .video_search import indexed_rows, peertube_page, archive_page, rank, gather
+from .video_search_cursor import VideoSearchCursor, InvalidVideoCursor, MAX_CURSOR, MAX_PAGE
 
 MAX_RESPONSE = 2 * 1024 * 1024
 NODE_SEARCH = "http://127.0.0.1:8787/v1/search"
@@ -21,8 +22,8 @@ def parse_search(raw):
     if not isinstance(raw, str) or len(raw) > 8192:
         raise ValueError("invalid search parameters")
     params = parse_qs(raw, keep_blank_values=True, strict_parsing=True,
-                     max_num_fields=4, errors="strict")
-    if set(params) - {"q","page","limit","kind"} or any(len(v) != 1 for v in params.values()):
+                     max_num_fields=5, errors="strict")
+    if set(params) - {"q","page","limit","kind","cursor"} or any(len(v) != 1 for v in params.values()):
         raise ValueError("invalid search parameters")
     q = params.get("q", [""])[0]
     if not q.strip() or len(q) > 512 or any(ord(ch) < 32 for ch in q):
@@ -35,6 +36,11 @@ def parse_search(raw):
     result = {"q":q,"page":page,"limit":limit}
     if kind:
         result["kind"] = kind
+    if "cursor" in params:
+        cursor=params["cursor"][0]
+        if not 1<=len(cursor)<=MAX_CURSOR or page==0 or kind=="suggest":
+            raise ValueError("invalid search cursor")
+        result["cursor"]=cursor
     return result
 
 
@@ -84,11 +90,12 @@ def validate_response(raw, params):
 
 
 class SearchGateway:
-    def __init__(self, application, *, enabled=False, index_connection_factory=None, rust_enabled=True):
+    def __init__(self, application, *, enabled=False, index_connection_factory=None, rust_enabled=True, cursor_secret=None):
         self.application = application
         self.enabled = enabled
         self.index_connection_factory = index_connection_factory
         self.rust_enabled = rust_enabled
+        self.cursor_codec=VideoSearchCursor(cursor_secret) if cursor_secret is not None else None
         self.slots = BoundedSemaphore(4)
         # No environment proxies, redirects, credentials or caller-selected host.
         self.opener = build_opener(ProxyHandler({}), NoRedirect())
@@ -118,20 +125,20 @@ class SearchGateway:
                               [("Retry-After","2")])
         try:
             query,page,limit=params["q"],params["page"],params["limit"]
-            def local(count):
-                local_params=dict(params,kind="video",limit=count)
+            def local(count,position):
+                local_params={"q":query,"page":position,"kind":"video","limit":count}
                 request=Request(NODE_SEARCH+"?"+urlencode(local_params),headers={"Accept":"application/json"})
                 with self.opener.open(request,timeout=2.0) as response:
                     raw=response.read(MAX_RESPONSE+1)
                 if len(raw)>MAX_RESPONSE: raise ValueError("oversized index response")
                 payload=validate_response(raw,local_params)
                 return indexed_rows(payload),payload["has_more"]
-            def durable(count):
+            def durable(count,position):
                 from .video_index import search_index
                 with self.index_connection_factory() as db:
                     with db.cursor() as cur:
                         cur.execute("SET LOCAL statement_timeout='1500ms'")
-                    return search_index(db,query,page,count)
+                    return search_index(db,query,position,count)
             index_lanes=[]
             if self.index_connection_factory is not None:
                 index_lanes.append(("index",durable))
@@ -141,25 +148,41 @@ class SearchGateway:
                 # Suggestions never consume external provider requests.
                 if not index_lanes: rows=[]
                 else:
-                    completed,_=gather([(name,lambda fn=fn:fn(limit)) for name,fn in index_lanes],deadline=2.5)
-                    rows=rank(query,[r for batch,_ in completed for r in batch])[:limit]
+                    completed,_=gather([(name,lambda fn=fn:fn(limit,0)) for name,fn in index_lanes],deadline=2.5)
+                    rows=rank(query,[r for batch,_ in completed.values() for r in batch])[:limit]
                 return self.reply(start_response,"200 OK",{"query":query,"page":page,
                     "has_more":False,"results":rows,"source_label":"Mobster Video Search"})
-            retrieval=index_lanes+[("peertube",lambda count:peertube_page(self.opener,query,page,count)),
-                                   ("archive",lambda count:archive_page(self.opener,query,page,count))]
+            retrieval=index_lanes+[("peertube",lambda count,position:peertube_page(self.opener,query,position,count)),
+                                   ("archive",lambda count,position:archive_page(self.opener,query,position,count))]
             # Fixed allocation preserves lane pagination and total result bounds.
             retrieval=retrieval[:limit]
+            names=[name for name,_ in retrieval]
+            scope=self.cursor_codec.scope(query,limit,names) if self.cursor_codec else None
+            state=VideoSearchCursor.initial(names,page)
+            if "cursor" in params:
+                if not self.cursor_codec:
+                    raise InvalidVideoCursor("cursor unavailable")
+                state=self.cursor_codec.resolve(params["cursor"],scope,page,names)
             each=limit//len(retrieval); extra=limit%len(retrieval)
-            lanes=[(name,lambda fn=fn,count=each+(i<extra):fn(count))
-                   for i,(name,fn) in enumerate(retrieval)]
+            lanes=[(name,lambda fn=fn,count=each+(i<extra),pos=state[name][0]:fn(count,pos))
+                   for i,(name,fn) in enumerate(retrieval) if not state[name][2]]
+            if not lanes:
+                return self.reply(start_response,"200 OK",{"query":query,"page":page,
+                    "has_more":False,"next_cursor":None,"results":[],"partial":False,
+                    "source_label":"Mobster Video Search"})
             completed,failed=gather(lanes)
             if not completed:
                 return self.reply(start_response,"503 Service Unavailable",{"code":"search_unavailable"})
-            rows=[row for batch,_ in completed for row in batch]
+            rows=[row for batch,_ in completed.values() for row in batch]
+            following=VideoSearchCursor.advance(state,completed)
+            more=page<MAX_PAGE and any(not v[2] for v in following.values())
+            next_cursor=self.cursor_codec.issue(scope,page+1,following) if more and self.cursor_codec else None
             return self.reply(start_response,"200 OK",{"query":query,"page":page,
-                "has_more":page<100 and any(more for _,more in completed),
-                "results":rank(query,rows),"partial":bool(failed),
+                "has_more":more,"next_cursor":next_cursor,
+                "results":rank(query,rows),"partial":bool(failed) or any(v[1] for v in following.values()),
                 "source_label":"Mobster Video Search"})
+        except InvalidVideoCursor:
+            return self.reply(start_response,"400 Bad Request",{"code":"invalid_search_cursor"})
         except HTTPError as exc:
             if exc.code == 400:
                 return self.reply(start_response,"400 Bad Request",{"code":"invalid_search"})

@@ -5,6 +5,7 @@ bounded supplemental retrieval lanes, not an assertion of global coverage.
 Only source-page links are returned, never stream or download grants.
 """
 import ipaddress
+import hashlib
 import json
 import re
 import threading
@@ -218,7 +219,7 @@ def rank(query,rows):
         key=identity(item["url"])
         previous=best.get(key)
         if previous is None or score>previous["relevance_tier"]:
-            best[key]=dict(item,relevance_tier=score)
+            best[key]=dict(item,relevance_tier=score,video_id=hashlib.sha256(key.encode()).hexdigest())
     ranked=sorted(best.values(),key=lambda r:(-r["relevance_tier"],r["url"]))
     # Within equal relevance, round-robin publishers. Do not displace an
     # exact episode with a lower-relevance result just for diversity.
@@ -237,7 +238,7 @@ def rank(query,rows):
 
 def gather(lanes,deadline=6.5):
     """Bound concurrent provider calls and preserve partial failures."""
-    futures={}; failed=[]; completed=[]
+    futures={}; failed=[]; completed={}
     for name,fn in lanes:
         if not _SLOTS.acquire(blocking=False):
             failed.append(name); continue
@@ -249,7 +250,7 @@ def gather(lanes,deadline=6.5):
             _SLOTS.release(); failed.append(name)
     done,pending=wait(futures,timeout=deadline)
     for f in done:
-        try: completed.append(f.result())
+        try: completed[futures[f]]=f.result()
         except Exception: failed.append(futures[f])
     for f in pending:
         f.cancel(); failed.append(futures[f])

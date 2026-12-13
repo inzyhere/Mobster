@@ -40,7 +40,7 @@ class VideoSearchTests(unittest.TestCase):
         gateway=SearchGateway(MagicMock(),enabled=True)
         start=MagicMock()
         candidate=row("Suits","https://example.org/watch/1",provider="Index")
-        with patch("backend.mobster.search_gateway.gather",return_value=([([candidate],False)],["archive"])):
+        with patch("backend.mobster.search_gateway.gather",return_value=({"rust":([candidate],False)},["archive","peertube"])):
             result=json.loads(gateway({"PATH_INFO":"/search","REQUEST_METHOD":"GET","QUERY_STRING":"q=suits"},start)[0])
         self.assertTrue(result["partial"])
         self.assertEqual(result["results"][0]["content_type"],"video")

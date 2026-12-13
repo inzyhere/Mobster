@@ -141,10 +141,10 @@ private data class DiscoverySearchResult(
 
 
 private data class MobsterIndexedVideo(
-    val title: String, val url: String, val domain: String, val thumbnail: String,
+    val id: String, val title: String, val url: String, val domain: String, val thumbnail: String,
     val creator: String, val duration: Int, val relevance: Int
 )
-private data class MobsterVideoPage(val results: List<MobsterIndexedVideo>, val hasMore: Boolean, val partial: Boolean)
+private data class MobsterVideoPage(val results: List<MobsterIndexedVideo>, val hasMore: Boolean, val partial: Boolean, val nextCursor: String?)
 
 /** Device-local account-scoped engagement. Explicit query relevance always wins. */
 private fun personalizeIndexedVideos(rows: List<MobsterIndexedVideo>, query: String, profile: JSONObject): List<MobsterIndexedVideo> {
@@ -174,11 +174,16 @@ private fun personalizeIndexedVideos(rows: List<MobsterIndexedVideo>, query: Str
         })
 }
 
-private suspend fun searchMobsterVideoIndex(query: String, page: Int, suggestionsOnly: Boolean = false): MobsterVideoPage =
+private suspend fun searchMobsterVideoIndex(query: String, page: Int, suggestionsOnly: Boolean = false, cursor: String? = null): MobsterVideoPage =
     withContext(Dispatchers.IO) {
         val baseUrl = BuildConfig.MOBSTER_SEARCH_API_BASE_URL.trim().trimEnd('/')
         require(baseUrl.startsWith("https://"))
-        val url = URL("$baseUrl/v1/search?q=${Uri.encode(query)}&page=$page&limit=20&kind=${if (suggestionsOnly) "suggest" else "video"}")
+        val continuation = cursor?.let {
+            require(it.length in 1..2048 && it.matches(Regex("[A-Za-z0-9_-]+")))
+            "&cursor=" + Uri.encode(it)
+        }.orEmpty()
+        require(page == 0 || cursor != null)
+        val url = URL("$baseUrl/v1/search?q=${Uri.encode(query)}&page=$page&limit=20&kind=${if (suggestionsOnly) "suggest" else "video"}$continuation")
         val connection = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             instanceFollowRedirects = false
@@ -219,13 +224,20 @@ private suspend fun searchMobsterVideoIndex(query: String, page: Int, suggestion
                     val raw = safe(item.optString("url"))
                     val title = item.optString("title").trim().take(300)
                     if (raw.isBlank() || title.isBlank()) continue
-                    add(MobsterIndexedVideo(title,raw,Uri.parse(raw).host.orEmpty(),
+                    val id = item.optString("video_id")
+                    if (!id.matches(Regex("[0-9a-f]{64}"))) continue
+                    add(MobsterIndexedVideo(id,title,raw,Uri.parse(raw).host.orEmpty(),
                         safe(item.optString("thumbnail_url")),item.optString("creator").take(160),
                         item.optString("duration").toIntOrNull()?.coerceIn(0,864000) ?: 0,
                         item.optInt("relevance_tier",0).coerceIn(0,200)))
                 }
-            }.distinctBy { it.url }
-            MobsterVideoPage(parsed,payload.optBoolean("has_more"),payload.optBoolean("partial"))
+            }.distinctBy { it.id }
+            val more = payload.optBoolean("has_more")
+            val next = payload.optString("next_cursor").takeIf {
+                !payload.isNull("next_cursor") && it.length in 1..2048 && it.matches(Regex("[A-Za-z0-9_-]+"))
+            }
+            require(more == (next != null))
+            MobsterVideoPage(parsed,more,payload.optBoolean("partial"),next)
         } finally { connection.disconnect() }
     }
 
@@ -316,6 +328,7 @@ private fun DiscoverySearchScreen(
     var results by remember { mutableStateOf(emptyList<DiscoverySearchResult>()) }
     var directoryResults by remember { mutableStateOf(emptyList<MobsterIndexedVideo>()) }
     var directoryPage by remember { mutableStateOf(0) }
+    var directoryCursor by remember { mutableStateOf<String?>(null) }
     var directoryHasMore by remember { mutableStateOf(false) }
     var directoryError by remember { mutableStateOf("") }
     var globalResults by remember { mutableStateOf(emptyList<DiscoverySearchResult>()) }
@@ -540,6 +553,7 @@ private fun DiscoverySearchScreen(
                 history = FeedEngagement.searchHistory(context)
                 directoryResults = emptyList()
                 directoryPage = 0
+                directoryCursor = null
                 directoryHasMore = false
                 directoryError = ""
             }
@@ -552,18 +566,20 @@ private fun DiscoverySearchScreen(
             }
             val requestId = searchGeneration
             val requestedPage = if (append) directoryPage + 1 else 0
+            val requestedCursor = if (append) directoryCursor ?: return else null
             loading = true
             status = if (append) "Loading…" else "Searching videos…"
             scope.launch {
                 try {
                     val owner = MobsterSession.accountId.value
                     val profile = FeedEngagement.profile(context)
-                    val response = searchMobsterVideoIndex(clean, requestedPage)
+                    val response = searchMobsterVideoIndex(clean, requestedPage, cursor = requestedCursor)
                     if (MobsterSession.accountId.value != owner) return@launch
                     if (requestId != searchGeneration || query.trim() != clean || selectedTab != "Web") return@launch
                     directoryResults = (if (append) directoryResults + personalizeIndexedVideos(response.results, clean, profile)
-                        else personalizeIndexedVideos(response.results, clean, profile)).distinctBy { it.url }
+                        else personalizeIndexedVideos(response.results, clean, profile)).distinctBy { it.id }
                     directoryPage = requestedPage
+                    directoryCursor = response.nextCursor
                     directoryHasMore = response.hasMore
                     status = if (directoryResults.isEmpty()) "No videos found" else "${directoryResults.size} videos"
                     directoryError = if (response.partial && directoryResults.isEmpty() && !directoryHasMore)
@@ -1122,7 +1138,7 @@ private fun DiscoverySearchScreen(
                     if (directoryResults.isEmpty() && loading) items(3) {
                         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(MaterialTheme.colorScheme.surfaceVariant))
                     }
-                    items(directoryResults,key = { it.url }) { video ->
+                    items(directoryResults,key = { it.id }) { video ->
                         SearchResultCard(
                             item = DiscoverySearchResult(video.url,video.title,video.url,video.thumbnail,
                                 video.creator.ifBlank { video.domain },video.duration,video.domain),
