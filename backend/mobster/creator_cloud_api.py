@@ -189,6 +189,10 @@ def dispatch(api, environ, start_response, request_id):
             from .upload_policy import platform_upload_policy
             with api.connection_factory() as db:
                 payload = platform_upload_policy(db, owner, api.upload_storage, api.upload_max_size_bytes)
+            from .creator_upload_policy import creator_upload_options
+            choices = creator_upload_options(api,owner)
+            payload["creatorConnections"] = choices
+            payload["creatorCloudUploadAvailable"] = any(c["maxUploadBytes"]>0 for c in choices)
             return api._response(start_response, "200 OK", payload)
         # Separate opt-in for supervised B2 linking; not public upload readiness.
         # Leave off until safe free-tier onboarding and revocation are verified.
