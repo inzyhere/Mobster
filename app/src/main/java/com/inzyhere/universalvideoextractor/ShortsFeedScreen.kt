@@ -193,8 +193,9 @@ internal fun ShortsFeedScreen(
         if (memorySnapshot == null) navigationCache?.disk?.read("shorts") else null
     }
     val navigationSnapshot = memorySnapshot ?: diskSnapshot?.let { saved ->
-        val rows = saved.rows.filter { isShortFeedCandidate(it.key, it.duration) }.map {
-            ShortFeedVideo(it.key, it.title, it.artwork, it.creator, it.platform, it.duration)
+        val rows = saved.rows.filter { isShortFeedCandidate(it.key, it.duration, it.width, it.height) }.map {
+            ShortFeedVideo(it.key, it.title, it.artwork, it.creator, it.platform, it.duration,
+                width = it.width, height = it.height)
         }
         ShortsNavigationSnapshot(rows, saved.page, true, rows.firstOrNull { it.url == saved.anchor }?.let(::shortsDedupKey))
     }
@@ -234,7 +235,7 @@ internal fun ShortsFeedScreen(
     MobsterFeedCheckpoint("shorts", navigationCache != null) {
         if (!loading && videos.isNotEmpty()) {
             navigationCache?.disk?.write("shorts", MobsterFeedDiskStore.Snapshot(
-                videos.map { row -> MobsterFeedDiskStore.Row(row.url, row.title, row.uploader, row.platform, row.thumbnail, row.duration) },
+                videos.map { row -> MobsterFeedDiskStore.Row(row.url, row.title, row.uploader, row.platform, row.thumbnail, row.duration, row.width, row.height) },
                 videos.getOrNull(pager.settledPage)?.url, 0, page))
         }
     }
