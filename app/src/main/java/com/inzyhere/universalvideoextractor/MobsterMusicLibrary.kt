@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
@@ -499,6 +500,55 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
         candidate = { if (resumed && collection == "open" && !openBusy && !openError) openNext else null }) { cursor ->
         loadOpenContinuation(cursor)
     }
+    // Provider radio is seeded only by explicit YouTube Music selections in
+    // this account's current screen session, not by uploading listening history.
+    var radioSeeds by remember(owner) { mutableStateOf<List<String>>(emptyList()) }
+    var innerTubePicks by remember(owner) { mutableStateOf<List<PlayerQueueItem>>(emptyList()) }
+    var innerTubeBusy by remember(owner) { mutableStateOf(false) }
+    var innerTubeError by remember(owner) { mutableStateOf(false) }
+    var innerTubeRetry by remember(owner) { mutableIntStateOf(0) }
+    LaunchedEffect(owner, collection, resumed, feedRefresh, radioSeeds, innerTubeRetry) {
+        if (!resumed || collection != "feed") return@LaunchedEffect
+        val account = owner
+        val seeds = radioSeeds
+        innerTubeBusy = true
+        innerTubeError = false
+        try {
+            val raw = withContext(Dispatchers.IO) {
+                ensureVidzapPython(context)
+                com.chaquo.python.Python.getInstance().getModule("innertube_music")
+                    .callAttr("recommendations", JSONArray(seeds).toString(), 24).toString()
+            }
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (MobsterSession.accountId.value != account || collection != "feed" || radioSeeds != seeds)
+                return@LaunchedEffect
+            val result = JSONObject(raw)
+            if (!result.optBoolean("ok")) {
+                innerTubeError = true
+                return@LaunchedEffect
+            }
+            val rows = result.optJSONArray("items") ?: JSONArray()
+            val picks = buildList {
+                for (i in 0 until minOf(rows.length(), 24)) {
+                    val row = rows.optJSONObject(i) ?: continue
+                    val id = row.optString("id")
+                    if (!id.matches(Regex("[A-Za-z0-9_-]{11}")) ||
+                        row.optString("provider") != "youtube_music" ||
+                        row.optString("playbackPolicy") != "source_page_only") continue
+                    add(PlayerQueueItem(url = "https://music.youtube.com/watch?v=" + id,
+                        title = row.optString("title").take(300), artist = row.optString("artist").take(200),
+                        thumbnail = row.optString("thumbnail"), platform = "YouTube Music"))
+                }
+            }.distinctBy { it.url }
+            if (picks.isNotEmpty()) innerTubePicks = picks
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { innerTubeError = true }
+        finally { innerTubeBusy = false }
+    }
+    fun seedRadio(track: PlayerQueueItem) {
+        val id = MobsterPlaybackRouter.youtubeVideoId(track.url) ?: return
+        radioSeeds = (listOf(id) + radioSeeds).distinct().take(2)
+    }
     val primaryMusicRows = rememberPrimaryProviderRows(owner,"music",
         collection.removePrefix("search:").takeIf { collection.startsWith("search:") }.orEmpty(),
         feedRefresh,resumed && (collection == "feed" || collection.startsWith("search:")) && !feedBusy)
@@ -639,7 +689,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
             if (feedError) Text("Music feed unavailable", color = MaterialTheme.colorScheme.onSurfaceVariant)
             else if (owner == null && collection != "feed" && !collection.startsWith("creator:") && !collection.startsWith("search:")) {
                 TextButton(onClick = { context.startActivity(Intent(context, MobsterAuthenticationActivity::class.java)) }) { Text("Sign in to your music library") }
-            } else if (!feedBusy && recommendations.isEmpty() && (collection != "feed" || (!externalBusy && externalTracks.isEmpty()))) {
+            } else if (!feedBusy && recommendations.isEmpty() && (collection != "feed" || (!externalBusy && externalTracks.isEmpty() && !innerTubeBusy && innerTubePicks.isEmpty()))) {
                 Text(if (collection == "feed") "No published tracks yet" else if (collection.startsWith("search:")) "No matching Mobster tracks" else "No tracks yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (collection.startsWith("search:") || collection == "feed") {
                     TextButton(onClick = ::search) { Text("Find music") }
@@ -724,6 +774,35 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
         if (recommendations.isEmpty() && (collection == "feed" || collection.startsWith("search:")))
             item(key="primary-music-sources") { PrimaryProviderShelf(primaryMusicRows,onOpen=::openSource) }
         if (collection == "feed") {
+            if (innerTubePicks.isNotEmpty()) {
+                item(key = "innertube-radio-heading") {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (radioSeeds.isEmpty()) "YouTube Music picks" else "More like your picks",
+                            Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold)
+                        if (radioSeeds.isNotEmpty()) TextButton(onClick = { radioSeeds = emptyList() }) { Text("Reset") }
+                    }
+                }
+                itemsIndexed(innerTubePicks, key = { _, track -> "innertube-radio:" + track.url }) { _, track ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        coil.compose.AsyncImage(track.thumbnail.ifBlank { null }, null, Modifier.size(52.dp),
+                            contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                        Column(Modifier.weight(1f)) {
+                            Text(track.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.titleSmall)
+                            Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodySmall)
+                            TextButton(onClick = { seedRadio(track) }) { Text("More like this") }
+                        }
+                        TextButton(onClick = { openSource(track.url) }) { Text("Open") }
+                    }
+                }
+            }
+            if (innerTubeBusy) item(key = "innertube-radio-loading") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            if (innerTubeError) item(key = "innertube-radio-retry") {
+                TextButton(onClick = { innerTubeRetry++ }, enabled = !innerTubeBusy) { Text("Retry YouTube Music picks") }
+            }
             if (externalTracks.isNotEmpty()) item(key = "external-music-heading") {
                 Text("Discover music", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             }
