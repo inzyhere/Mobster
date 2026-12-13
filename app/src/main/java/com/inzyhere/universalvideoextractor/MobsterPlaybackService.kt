@@ -1313,6 +1313,13 @@ class MobsterPlaybackService : MediaSessionService() {
         private const val AUDIO_WARM_RANK = 1000000
         @Volatile private var runningInstance: MobsterPlaybackService? = null
 
+        /** Called by foreground playback surfaces on the main thread. Never create a service just to stop it. */
+        fun stopForSurfaceChange() {
+            runningInstance?.let { service ->
+                if (service::player.isInitialized) service.localBinder.stopPlayback()
+            }
+        }
+
         /** Pause active video when the app leaves the foreground; never resume it automatically. */
         fun pauseForBackground() {
             runningInstance?.pauseForBackgroundInternal()
