@@ -742,7 +742,7 @@ private fun PlayerScreen(
     // Keep one in-flight request. A completed empty page can advance the lane
     // even when the list size and scroll extent have not changed.
     LaunchedEffect(url, title, fullscreen) {
-        if (fullscreen || !liveStreamId.isNullOrBlank()) return@LaunchedEffect
+        if (fullscreen || returnToPlaylist || !liveStreamId.isNullOrBlank()) return@LaunchedEffect
         while (true) {
             val layout = recommendationScrollState.layoutInfo
             val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
@@ -1153,7 +1153,7 @@ private fun PlayerScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    "Recommended videos",
+                                    if (returnToPlaylist) "Up next in playlist" else "Recommended videos",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold
                                 )
