@@ -3,6 +3,7 @@ name: Mobster one-time Android beta release
 on:
   push:
     branches: [feature/mobster-discovery-feed]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -13,7 +14,7 @@ concurrency:
 
 jobs:
   build-and-publish:
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/feature/mobster-discovery-feed' && startsWith(github.event.head_commit.message, '[publish-apk-once-20261213]') }}
+    if: ${{ github.ref == 'refs/heads/feature/mobster-discovery-feed' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[publish-apk-once-20261213]'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
