@@ -213,7 +213,7 @@ internal fun ShortsFeedScreen(
     // Keep the next Shorts batch ready before the viewer reaches the end.
     var initialPagePrefetchStarted by remember { mutableStateOf(false) }
     var autoScroll by remember {
-        mutableStateOf(mobsterAccountPreferences(context, "mobster_shorts")
+        mutableStateOf(MobsterFeedOwner.capture().preferences(context, "mobster_shorts")
             .getBoolean("auto_scroll", false))
     }
     val selectedUrl = navigationSnapshot?.anchor ?: initialVideos.getOrNull(initialIndex)?.let(::shortsDedupKey)
@@ -272,6 +272,8 @@ internal fun ShortsFeedScreen(
     suspend fun load(nextPage: Int, append: Boolean) {
         if (loading && append) return
         val requestId = if (append) requestGeneration else ++requestGeneration
+        val requestOwner = MobsterFeedOwner.capture()
+        fun currentRequest(): Boolean = requestId == requestGeneration && requestOwner.matchesCurrent()
         if (!append) {
             providerContinuation = "{}"
             consecutiveEmptyPages = 0
@@ -287,11 +289,11 @@ internal fun ShortsFeedScreen(
         val metricSurface = MobsterFeedMetrics.Surface.SHORTS
         val laneState = providerContinuation
         try {
-            val prefs = mobsterAccountPreferences(context, "mobster_shorts")
+            val prefs = requestOwner.preferences(context, "mobster_shorts")
             val cacheKey = "shorts_page_$nextPage"
             run {
                 val cached = if (append) null else withContext(Dispatchers.IO) { prefs.getString(cacheKey, null) }
-                if (requestId != requestGeneration) return
+                if (!currentRequest()) return
                 if (!cached.isNullOrBlank()) runCatching {
                     val cachedJson = JSONObject(cached)
                     // Stale-while-revalidate: show the last known Shorts page immediately,
@@ -324,7 +326,7 @@ internal fun ShortsFeedScreen(
                     }
                 }.onFailure { android.util.Log.w("MobsterShorts", "Ignoring invalid Shorts cache", it) }
             }
-            if (requestId != requestGeneration) return
+            if (!currentRequest()) return
             val raw = withContext(Dispatchers.IO) {
                 ensureVidzapPython(context)
                 scope.launch(Dispatchers.IO) {
@@ -360,7 +362,7 @@ internal fun ShortsFeedScreen(
                     .callAttr("search_videos", "", 12, nextPage,
                         profile.toString(), "shorts", laneState).toString()
             }
-            if (requestId != requestGeneration) return
+            if (!currentRequest()) return
             val json = JSONObject(raw)
             json.optJSONObject("providerContinuation")?.let { providerContinuation = it.toString() }
             json.remove("providerContinuation")
@@ -369,7 +371,7 @@ internal fun ShortsFeedScreen(
                 FeedEngagement.saveAdaptiveRankerModel(context, model)
                 if (FeedEngagement.cloudLearningSyncEnabled(context)) {
                     scope.launch(Dispatchers.IO) {
-                        runCatching { MobsterApi.publishRecommendationModelIfPromoted(context, model) }
+                        runCatching { if (requestOwner.matchesCurrent()) MobsterApi.publishRecommendationModelIfPromoted(context, model) }
                             .onFailure { android.util.Log.w("MobsterShorts", "Optional recommendation upload failed", it) }
                     }
                 }
@@ -397,7 +399,7 @@ internal fun ShortsFeedScreen(
                         try {
                             val counts = YouTubeAccountClient.loadLikeCounts(enrichmentToken, youtubeItems.map { it.url })
                             val subscribers = YouTubeAccountClient.loadSubscriberCounts(enrichmentToken, youtubeItems.map { it.channelId })
-                            if (requestId == requestGeneration && accountToken == enrichmentToken) {
+                            if (currentRequest() && accountToken == enrichmentToken) {
                                 val keys = youtubeItems.mapTo(HashSet(), ::shortsDedupKey)
                                 videos = videos.map { item ->
                                     if (shortsDedupKey(item) in keys) item.copy(
@@ -459,7 +461,7 @@ internal fun ShortsFeedScreen(
             throw cancelled
         } catch (t: Throwable) {
             MobsterFeedMetrics.record(metricSurface, MobsterFeedMetrics.Metric.PAGE_ERROR, 1)
-            if (requestId == requestGeneration) {
+            if (currentRequest()) {
                 if (videos.isEmpty()) {
                     error = "Shorts unavailable. Try again."
                 }
@@ -475,7 +477,7 @@ internal fun ShortsFeedScreen(
             }
             android.util.Log.e("MobsterShorts", "Short feed failed type=${t.javaClass.simpleName}")
         } finally {
-            if (requestId == requestGeneration) {
+            if (currentRequest()) {
                 loading = false
                 retryPage?.let { followingPage ->
                     retryScheduled = true
@@ -485,7 +487,7 @@ internal fun ShortsFeedScreen(
                         val backoffMs = (350L * (1L shl consecutiveEmptyPages.coerceIn(0, 4)))
                             .coerceAtMost(5_000L)
                         delay(backoffMs)
-                        if (requestId == requestGeneration) {
+                        if (currentRequest()) {
                             retryScheduled = false
                             if (!loading && screenResumed) load(followingPage, true)
                             else if (!loading) {
@@ -510,7 +512,7 @@ internal fun ShortsFeedScreen(
             return@LaunchedEffect
         }
         if (videos.isNotEmpty()) return@LaunchedEffect
-        val prefs = mobsterAccountPreferences(context, "mobster_shorts")
+        val prefs = MobsterFeedOwner.capture().preferences(context, "mobster_shorts")
         // A fresh activity/resume starts a new discovery lane instead of
         // replaying the same persisted 8–20 items from the previous session.
         val freshPage = prefs.getInt("refresh_seed", 0) + 1
@@ -669,7 +671,7 @@ internal fun ShortsFeedScreen(
                 Text("Auto-scroll", color = Color.White, style = MaterialTheme.typography.labelMedium)
                 Switch(checked = autoScroll, onCheckedChange = {
                     autoScroll = it
-                    mobsterAccountPreferences(context, "mobster_shorts")
+                    MobsterFeedOwner.capture().preferences(context, "mobster_shorts")
                         .edit().putBoolean("auto_scroll", it).apply()
                 })
             }
