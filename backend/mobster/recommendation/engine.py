@@ -939,7 +939,7 @@ def build_adaptive_model(profile):
     }
 
 
-def rank_candidates(videos, profile=None, surface="home"):
+def rank_candidates(videos, profile=None, surface="home", *, community_boosts=None):
     """Rank candidates using local feedback plus optional VidMate reference weights.
 
     The runtime learns from recent impressions and outcomes. If a calibrated
@@ -1131,7 +1131,8 @@ def rank_candidates(videos, profile=None, surface="home"):
             + 0.12 * features.get("friend_like_signal", 0.0)
         )
         language_fit = 0.18 * features.get("language_match", 0.0)
-        score = ((positive - negative) * personalization_strength
+        community_boost = max(0.0, min(.35, _safe_float((community_boosts or {}).get(url))))
+        score = ((positive - negative + community_boost) * personalization_strength
                  + novelty + freshness + popularity + exploration + surface_bias
                  + learned_score * learned_scale * personalization_strength
                  + 0.18 * content_quality + 0.22 * playability
