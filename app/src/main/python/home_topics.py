@@ -69,7 +69,7 @@ def matches_topic(row, topic):
     return label in _match(text)
 
 
-def interest_topics(profile, candidates=(), limit=8):
+def interest_topics(profile, candidates=(), limit=8, surface='home'):
     profile = profile if isinstance(profile, dict) else {}
     strength = _safe_float(profile.get("personalization_strength", .65), .65)
     limit = max(1, min(int(limit), 10))
@@ -98,7 +98,9 @@ def interest_topics(profile, candidates=(), limit=8):
                 weight = 3 if watched >= 20 or (duration > 0 and watched >= duration * .5) else 0
             if weight:
                 labels = _match(str(event.get("title", "")) + " " + str(event.get("topic", "")))
-                signals[(url, kind)] = (weight, index, labels)
+                event_surface = event.get('surface', 'home')
+                same_surface = event_surface == surface or (surface == 'home' and event_surface == 'videos')
+                signals[(url, kind)] = (weight * (1.0 if same_surface else .35), index, labels)
         for weight, index, labels in signals.values():
             for label in labels:
                 scores[label] += weight * (.4 + .6 * (index + 1) / max(1, len(events))) / max(1, math.sqrt(len(labels)))
