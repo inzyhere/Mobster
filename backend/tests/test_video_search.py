@@ -75,3 +75,35 @@ class VideoSearchTests(unittest.TestCase):
         a=row("Moon phases","https://example.org/watch/z",provider="Index")
         b=row("Moon phases","https://example.org/watch/a",provider="Index")
         self.assertEqual([v["url"] for v in rank("moon phases",[a,b])],[a["url"],b["url"]])
+
+    def test_phrase_bonus_requires_whole_consecutive_tokens(self):
+        from backend.mobster.video_search import relevance
+        exact=row("Red car driving", "https://example.org/watch/one", provider="Index")
+        misleading=row("Red carpet car", "https://example.org/watch/two", provider="Index")
+        separated=row("Red blue car", "https://example.org/watch/three", provider="Index")
+        self.assertEqual(relevance("red car", misleading), relevance("red car", separated))
+        self.assertGreater(relevance("red car", exact), relevance("red car", misleading))
+
+    def test_concurrent_retrieval_preserves_declared_lane_order(self):
+        from concurrent.futures import Future
+        from backend.mobster.video_search import gather
+        first, second = Future(), Future()
+        first.set_result((["index"], False))
+        second.set_result((["rust"], False))
+        with patch("backend.mobster.video_search._POOL.submit", side_effect=[first, second]), \
+             patch("backend.mobster.video_search.wait", return_value=([second, first], [])):
+            completed, failed = gather([("index", lambda: None), ("rust", lambda: None)])
+        self.assertEqual(list(completed), ["index", "rust"])
+        self.assertEqual(failed, [])
+
+    def test_concurrent_retrieval_preserves_success_with_failed_lane(self):
+        from concurrent.futures import Future
+        from backend.mobster.video_search import gather
+        first, second = Future(), Future()
+        first.set_exception(RuntimeError("unavailable"))
+        second.set_result((["rust"], False))
+        with patch("backend.mobster.video_search._POOL.submit", side_effect=[first, second]), \
+             patch("backend.mobster.video_search.wait", return_value=([second, first], [])):
+            completed, failed = gather([("index", lambda: None), ("rust", lambda: None)])
+        self.assertEqual(list(completed), ["rust"])
+        self.assertEqual(failed, ["index"])

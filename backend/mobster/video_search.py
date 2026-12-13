@@ -213,7 +213,8 @@ def relevance(query,candidate):
     coverage=len(common)/len(set(q))
     if not common or coverage<0.6: return None
     prefix=t[:len(q)]==q
-    phrase=" ".join(q) in " ".join(t)
+    # Match whole consecutive tokens, not substrings such as 'car' in 'carpet'.
+    phrase=any(t[i:i+len(q)]==q for i in range(len(t)-len(q)+1))
     score=round(60*coverage)+15*int(phrase)+10*int(prefix)
     if requested:
         score+=50 if observed==requested else 0
@@ -287,4 +288,7 @@ def gather(lanes,deadline=6.5):
         except Exception: failed.append(futures[f])
     for f in pending:
         f.cancel(); failed.append(futures[f])
-    return completed,failed
+    # wait() returns a set: completion order must never decide equal-tier
+    # ranking or which copy of a canonical video survives deduplication.
+    return ({name:completed[name] for name,_ in lanes if name in completed},
+            [name for name,_ in lanes if name in failed])
