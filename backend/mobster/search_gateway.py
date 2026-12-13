@@ -84,9 +84,11 @@ def validate_response(raw, params):
 
 
 class SearchGateway:
-    def __init__(self, application, *, enabled=False):
+    def __init__(self, application, *, enabled=False, index_connection_factory=None, rust_enabled=True):
         self.application = application
         self.enabled = enabled
+        self.index_connection_factory = index_connection_factory
+        self.rust_enabled = rust_enabled
         self.slots = BoundedSemaphore(4)
         # No environment proxies, redirects, credentials or caller-selected host.
         self.opener = build_opener(ProxyHandler({}), NoRedirect())
@@ -124,21 +126,32 @@ class SearchGateway:
                 if len(raw)>MAX_RESPONSE: raise ValueError("oversized index response")
                 payload=validate_response(raw,local_params)
                 return indexed_rows(payload),payload["has_more"]
+            def durable(count):
+                from .video_index import search_index
+                with self.index_connection_factory() as db:
+                    with db.cursor() as cur:
+                        cur.execute("SET LOCAL statement_timeout='1500ms'")
+                    return search_index(db,query,page,count)
+            index_lanes=[]
+            if self.index_connection_factory is not None:
+                index_lanes.append(("index",durable))
+            if self.rust_enabled:
+                index_lanes.append(("rust",local))
             if params.get("kind")=="suggest":
                 # Suggestions never consume external provider requests.
-                try: rows,_=local(limit)
-                except Exception: rows=[]
+                if not index_lanes: rows=[]
+                else:
+                    completed,_=gather([(name,lambda fn=fn:fn(limit)) for name,fn in index_lanes],deadline=2.5)
+                    rows=rank(query,[r for batch,_ in completed for r in batch])[:limit]
                 return self.reply(start_response,"200 OK",{"query":query,"page":page,
-                    "has_more":False,"results":rank(query,rows),"source_label":"Mobster Video Search"})
-            # Fixed allocation preserves every lane's page boundary: no ranked
-            # overflow is silently discarded. Low limits use the index alone.
-            if limit<3:
-                lanes=[("index",lambda:local(limit))]
-            else:
-                each=limit//3
-                lanes=[("index",lambda:local(limit-2*each)),
-                    ("peertube",lambda:peertube_page(self.opener,query,page,each)),
-                    ("archive",lambda:archive_page(self.opener,query,page,each))]
+                    "has_more":False,"results":rows,"source_label":"Mobster Video Search"})
+            retrieval=index_lanes+[("peertube",lambda count:peertube_page(self.opener,query,page,count)),
+                                   ("archive",lambda count:archive_page(self.opener,query,page,count))]
+            # Fixed allocation preserves lane pagination and total result bounds.
+            retrieval=retrieval[:limit]
+            each=limit//len(retrieval); extra=limit%len(retrieval)
+            lanes=[(name,lambda fn=fn,count=each+(i<extra):fn(count))
+                   for i,(name,fn) in enumerate(retrieval)]
             completed,failed=gather(lanes)
             if not completed:
                 return self.reply(start_response,"503 Service Unavailable",{"code":"search_unavailable"})
