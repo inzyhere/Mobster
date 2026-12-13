@@ -156,7 +156,17 @@ internal fun MobsterSavedMusicScreen(owner: String, onBack: () -> Unit) {
                                 style = MaterialTheme.typography.bodySmall)
                         }
                     }
-                    IconButton(onClick = { if (actualOwner == owner) MobsterSavedMusic.toggle(context, owner, track, "save") }) {
+                    IconButton(onClick = {
+                        if (actualOwner == owner) {
+                            MobsterSavedMusic.toggle(context, owner, track, "save")
+                            if (MobsterMusicFeedApi.contentId(track.url) != null) scope.launch {
+                                val account = MobsterSession.accountId.value
+                                try { MobsterMusicFeedApi.event(track.url, "unsave", owner = account) }
+                                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                                catch (_: Exception) { }
+                            }
+                        }
+                    }) {
                         Icon(Icons.Outlined.Bookmark, "Remove saved track", tint = MaterialTheme.colorScheme.primary)
                     }
                 }

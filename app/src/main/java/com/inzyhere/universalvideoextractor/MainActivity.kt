@@ -401,6 +401,14 @@ private fun ExtractorScreen(
     }
     var officialVideo by remember(nativeFeedOwner, legacyFeedOwner) { mutableStateOf<PlayerQueueItem?>(null) }
     var officialResume by remember(nativeFeedOwner, legacyFeedOwner) { mutableStateOf<MobsterVideoHandoff.Official?>(null) }
+    val musicSessionActive by MobsterPlaybackService.musicSessionActive.collectAsState()
+    LaunchedEffect(musicSessionActive) {
+        if (musicSessionActive) {
+            officialVideo = null
+            officialResume = null
+            MobsterVideoHandoff.takeOfficial()
+        }
+    }
     var previousPlaybackTab by remember { mutableIntStateOf(activeTab) }
     val handoffLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     var handoffResumed by remember(handoffLifecycle) {
@@ -736,7 +744,7 @@ private fun ExtractorScreen(
         }
         }
         }
-        if (activeTab != 2 && officialVideo != null) {
+        if (activeTab != 2 && officialVideo != null && !musicSessionActive) {
             officialVideo?.let { item ->
                 key(item.url, officialResume?.issued) {
                     MobsterOfficialVideoHost(item, Modifier.align(Alignment.BottomEnd).padding(padding),

@@ -176,7 +176,13 @@ internal fun MobsterPlaybackMiniPlayer(
 
     fun toggle() {
         val local = binder ?: return
-        if (mediaUrl.isBlank() || local.currentPlaybackKey != mediaUrl) return
+        if (mediaUrl.isBlank()) return
+        val session = local.audioState.value
+        if (audioOnly && session?.playbackKey == mediaUrl && session.error.isNotBlank()) {
+            local.retryAudio()
+            return
+        }
+        if (local.currentPlaybackKey != mediaUrl) return
         val player = local.player
         if (player.playbackState == Player.STATE_ENDED) {
             player.seekTo(0L)
@@ -219,7 +225,9 @@ internal fun MobsterPlaybackMiniPlayer(
                     Column(Modifier.weight(1f)) {
                         Text(title.ifBlank { "Now playing" }, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.titleSmall)
-                        val artist = binder?.player?.currentMediaItem?.mediaMetadata?.artist?.toString().orEmpty()
+                        val artist = binder?.audioState?.value?.track?.let { it.artist.ifBlank { it.uploader } }
+                            ?.takeIf { it.isNotBlank() }
+                            ?: binder?.player?.currentMediaItem?.mediaMetadata?.artist?.toString().orEmpty()
                         if (artist.isNotBlank()) Text(artist, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }

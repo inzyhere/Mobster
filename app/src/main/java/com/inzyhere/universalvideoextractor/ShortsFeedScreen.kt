@@ -688,7 +688,11 @@ internal fun ShortsFeedScreen(
             Text(if (initialVideos.isNotEmpty()) "Search Shorts" else "Shorts",
                 color = chromeColor, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Spacer(Modifier.weight(1f))
-            if (initialVideos.isEmpty() && videos.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+            if (musicActive && videos.isNotEmpty()) {
+                TextButton(onClick = { MobsterPlaybackService.stopForExplicitVideo() }) {
+                    Text("Play Shorts", color = chromeColor)
+                }
+            } else if (initialVideos.isEmpty() && videos.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Auto-scroll", color = chromeColor, style = MaterialTheme.typography.labelMedium)
                 Switch(checked = autoScroll, onCheckedChange = {
                     autoScroll = it
