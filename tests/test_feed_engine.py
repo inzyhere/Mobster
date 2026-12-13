@@ -3586,14 +3586,42 @@ class PrivacyPreservingDiscoveryLaneTests(unittest.TestCase):
         self.assertEqual(feed_bridge._personalized_discovery_lanes(
             dict(profile, personalization_strength=0), "home", ["travel videos"]), ["travel videos"])
 
-    def test_home_interest_chips_share_ranked_discovery_categories(self):
-        profile = {"topic_affinity": {"Science": 8, "Gaming": 4},
+    def test_home_interest_chips_follow_profile_and_cold_start_context(self):
+        profile = {"topic_affinity": {"Science": 8, "Gaming": 2},
                    "watched_titles": ["Private title"]}
-        self.assertEqual(json.loads(feed_bridge.home_interest_chips(json.dumps(profile))),
-                         ["Science", "Gaming"])
+        labels = json.loads(feed_bridge.home_interest_chips(json.dumps(profile)))
+        self.assertEqual(labels[:2], ["Science", "Gaming"])
+        self.assertNotIn("Private title", labels)
+        cold = json.loads(feed_bridge.home_interest_chips("invalid"))
+        self.assertTrue(cold)
         self.assertEqual(json.loads(feed_bridge.home_interest_chips(
-            json.dumps(dict(profile, personalization_strength=0)))), [])
-        self.assertEqual(json.loads(feed_bridge.home_interest_chips("invalid")), [])
+            json.dumps(dict(profile, personalization_strength=0)))), cold)
+
+    def test_home_topics_granular_and_relevance(self):
+        import home_topics
+        profile = {"feedback_events": [
+            {"type": "like", "surface": "home", "url": "one", "title": "Kotlin Android development"},
+            {"type": "watch_complete", "surface": "home", "url": "two", "title": "Cinematography and filmmaking"},
+            {"type": "not_interested", "surface": "home", "url": "three", "title": "Gaming highlights"},
+        ]}
+        labels = home_topics.interest_topics(profile)
+        self.assertIn("Android development", labels[:3])
+        self.assertIn("Filmmaking", labels[:3])
+        self.assertNotIn("Gaming", labels)
+        self.assertTrue(home_topics.matches_topic({"title": "Making biryani at home"}, "Indian cuisine"))
+        self.assertFalse(home_topics.matches_topic({"title": "Football highlights"}, "Indian cuisine"))
+        self.assertFalse(home_topics.matches_topic({"title": "Kotlin lesson"}, "Music"))
+
+    def test_topic_undo_and_repeated_checkpoints(self):
+        import home_topics
+        event = {"type": "watch_duration", "surface": "home", "url": "one",
+                 "title": "Cricket match", "value": 30, "duration": 60}
+        events = [event] * 20 + [
+            {"type": "not_interested", "url": "one", "title": "Cricket match"},
+            {"type": "undo_not_interested", "url": "one", "title": "Cricket match"},
+        ]
+        self.assertIn("Cricket", home_topics.interest_topics({"feedback_events": events}))
+        self.assertEqual(len(home_topics.interest_topics({"feedback_events": events})), 8)
 
     def test_discovery_lane_suffix_matches_surface(self):
         lanes = feed_bridge._personalized_discovery_lanes(
