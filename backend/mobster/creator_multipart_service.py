@@ -74,6 +74,9 @@ class CreatorMultipartService:
             return self.status(owner,upload_id)
         provider, subject, credentials = self.store.read_authorization(owner, connection_id)
         evidence = self._verified(owner, connection_id, provider, subject)
+        from .upload_policy import processing_limit
+        if size > processing_limit():
+            raise MultipartUnavailable("media exceeds server verification capacity")
         bucket, bucket_id = credentials.get("bucket_name"), credentials.get("bucket_id")
         transfer = self._transfer(owner,connection_id,provider,subject,bucket,bucket_id)
         expires = datetime.now(timezone.utc) + timedelta(hours=24)
