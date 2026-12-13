@@ -135,3 +135,39 @@ def effective_upload_limit(*, available_bytes, reserved_bytes, file_limit,
         return 0
     return min(max(0, available_bytes - reserved_bytes), file_limit,
                processing_limit, platform_limit)
+
+class CloudReauthorizationRequired(CloudConsentError):
+    """Provider explicitly rejected the refresh grant."""
+
+
+def refresh_cloudflare_credentials(*, client_id, client_secret, refresh_token,
+                                   http_post=requests.post):
+    """Rotate tokens server-side. Do not retry ambiguous network failures."""
+    if any(not isinstance(v, str) or not v.strip()
+           for v in (client_id, client_secret, refresh_token)):
+        raise CloudReauthorizationRequired("cloud authorization expired")
+    try:
+        response = http_post(CF_TOKEN, auth=(client_id, client_secret),
+            data={"grant_type": "refresh_token", "refresh_token": refresh_token},
+            timeout=(5, 15), allow_redirects=False)
+        if response.status_code == 400:
+            payload = response.json()
+            if isinstance(payload, dict) and payload.get("error") == "invalid_grant":
+                raise CloudReauthorizationRequired("cloud authorization expired")
+        if response.status_code != 200:
+            raise CloudConsentError("cloud refresh unavailable")
+        payload = response.json()
+        if not isinstance(payload, dict):
+            raise CloudConsentError("cloud refresh unavailable")
+        access, refresh, expires = (payload.get("access_token"),
+            payload.get("refresh_token", refresh_token), payload.get("expires_in"))
+        if (not isinstance(access, str) or not access
+                or not isinstance(refresh, str) or not refresh
+                or type(expires) is not int or expires <= 0
+                or str(payload.get("token_type", "")).lower() != "bearer"):
+            raise CloudConsentError("cloud refresh unavailable")
+        return {"access_token": access, "refresh_token": refresh, "expires_in": expires}
+    except CloudConsentError:
+        raise
+    except (requests.RequestException, ValueError, TypeError, AttributeError):
+        raise CloudConsentError("cloud refresh unavailable") from None
