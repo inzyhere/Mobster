@@ -202,6 +202,5 @@ class PrefixAndHealthMiddleware:
         return self.application(environ, start_response)
 
 
-search_api = SearchGateway(api, enabled=os.environ.get("MOBSTER_SEARCH_GATEWAY_ENABLED", "false").strip().lower() == "true",
-                           global_key=os.environ.get("MOBSTER_TAVILY_API_KEY", ""))
+search_api = SearchGateway(api, enabled=os.environ.get("MOBSTER_SEARCH_GATEWAY_ENABLED", "false").strip().lower() == "true")
 app = PrefixAndHealthMiddleware(DatabaseRateLimitMiddleware(search_api, connect_database, CURSOR_SECRET))

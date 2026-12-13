@@ -1,0 +1,49 @@
+import json
+import unittest
+from unittest.mock import MagicMock,patch
+from backend.mobster.video_search import row,rank,indexed_rows,episode,duration_seconds,identity
+from backend.mobster.search_gateway import SearchGateway
+
+class VideoSearchTests(unittest.TestCase):
+    def test_episode_exactness_and_clips(self):
+        def item(title,n,d=0): return row(title,"https://example.org/watch/"+str(n),duration=d,provider="Index")
+        rows=[item("Suits - Season 6 Episode 2",1,2400),
+              item("Suits Season 1 Episode 6 review",2,120),
+              item("Suits S01E06 Tricks of the Trade",3,2400),
+              item("Unrelated series",4,2400)]
+        self.assertEqual([x["url"].split("/")[-1] for x in rank("suits season 1 episode 6",rows)],["3","2"])
+        self.assertEqual(episode("Suits Series 01: Episode 06"),(1,6))
+        self.assertEqual(duration_seconds("PT40M18S"),2418)
+
+    def test_index_rejects_documents_and_unknown_video_evidence(self):
+        payload={"results":[
+          {"title":"Suits","url":"https://en.wikipedia.org/wiki/Suits","content_type":"web"},
+          {"title":"Suits","url":"https://foo.blogspot.com/watch/1","content_type":"video","duration":"PT1M"},
+          {"title":"Suits","url":"https://example.org/articles/suits","content_type":"video","duration":"PT1M"},
+          {"title":"Suits","url":"https://example.org/watch/2","content_type":"video"},
+          {"title":"Suits","url":"https://example.org/watch/3","content_type":"video","duration":"PT1M"}]}
+        self.assertEqual([r["url"] for r in indexed_rows(payload)],["https://example.org/watch/3"])
+        self.assertIsNone(row("x","https://127.0.0.1/watch/1",provider="Index"))
+
+    def test_legacy_web_kind_is_video_only(self):
+        gateway=SearchGateway(MagicMock(),enabled=True)
+        gateway.opener=MagicMock()
+        response=gateway.opener.open.return_value.__enter__.return_value
+        response.read.return_value=b'{"query":"suits","page":0,"has_more":false,"results":[{"title":"Suits","url":"https://example.org/wiki/Suits","content_type":"web"}]}'
+        start=MagicMock()
+        output=gateway({"PATH_INFO":"/search","REQUEST_METHOD":"GET","QUERY_STRING":"q=suits&kind=web&limit=1"},start)
+        self.assertEqual(json.loads(output[0])["results"],[])
+        self.assertIn("kind=video",gateway.opener.open.call_args.args[0].full_url)
+
+    def test_partial_failure_never_falls_back_to_documents(self):
+        gateway=SearchGateway(MagicMock(),enabled=True)
+        start=MagicMock()
+        candidate=row("Suits","https://example.org/watch/1",provider="Index")
+        with patch("backend.mobster.search_gateway.gather",return_value=([([candidate],False)],["archive"])):
+            result=json.loads(gateway({"PATH_INFO":"/search","REQUEST_METHOD":"GET","QUERY_STRING":"q=suits"},start)[0])
+        self.assertTrue(result["partial"])
+        self.assertEqual(result["results"][0]["content_type"],"video")
+
+    def test_dedup_keeps_video_identifier(self):
+        self.assertEqual(identity("https://youtu.be/abcdefghijk"),identity("https://www.youtube.com/watch?v=abcdefghijk&utm_source=x"))
+        self.assertNotEqual(identity("https://example.org/watch?id=1"),identity("https://example.org/watch?id=2"))

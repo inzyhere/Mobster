@@ -8,7 +8,6 @@ from urllib.parse import parse_qs
 
 from .provider_gateway import OPENVERSE_PATHS
 from .provider_batch import BATCH_PATH, QUOTA_KEY
-from .global_web_search import QUOTA_KEY as GLOBAL_SEARCH_QUOTA_KEY
 
 
 class DatabaseRateLimitMiddleware:
@@ -244,11 +243,6 @@ class DatabaseRateLimitMiddleware:
                         ("Retry-After", str(retry_after)),
                     ])
                     return [body]
-                if path == "/search":
-                    # 30/day <= 930 per 31-day month; shared across workers.
-                    # Count attempts rather than successful results.
-                    environ[GLOBAL_SEARCH_QUOTA_KEY] = lambda: self._consume(
-                        self._bucket_key("global-web-free-daily","all"),30,86400)
                 if path == BATCH_PATH:
                     # Trusted WSGI environment callback, never an HTTP header.
                     environ[QUOTA_KEY] = lambda provider: self._reserve_batch_provider(provider, identity)

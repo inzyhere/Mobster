@@ -1,6 +1,6 @@
 import json
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 from backend.mobster.search_gateway import SearchGateway, parse_search, validate_response
 
 

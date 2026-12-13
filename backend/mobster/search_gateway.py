@@ -6,7 +6,7 @@ from threading import BoundedSemaphore
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Request
-from .global_web_search import search as global_search, QUOTA_KEY, GlobalSearchUnavailable
+from .video_search import indexed_rows, peertube_page, archive_page, rank, gather
 
 MAX_RESPONSE = 2 * 1024 * 1024
 NODE_SEARCH = "http://127.0.0.1:8787/v1/search"
@@ -84,10 +84,9 @@ def validate_response(raw, params):
 
 
 class SearchGateway:
-    def __init__(self, application, *, enabled=False, global_key=""):
+    def __init__(self, application, *, enabled=False):
         self.application = application
         self.enabled = enabled
-        self.global_key = global_key.strip()
         self.slots = BoundedSemaphore(4)
         # No environment proxies, redirects, credentials or caller-selected host.
         self.opener = build_opener(ProxyHandler({}), NoRedirect())
@@ -116,36 +115,38 @@ class SearchGateway:
             return self.reply(start_response,"503 Service Unavailable",{"code":"search_busy"},
                               [("Retry-After","2")])
         try:
-            # Suggestions are local-only and never consume global free credits.
-            if self.global_key and params.get("kind") in (None,"web") and params["page"] == 0:
-                reserve = environ.get(QUOTA_KEY)
-                if not callable(reserve):
-                    return self.reply(start_response,"503 Service Unavailable",{"code":"search_unavailable"})
-                try:
-                    allowed, retry_after = reserve()
-                except Exception:
-                    return self.reply(start_response,"503 Service Unavailable",{"code":"search_unavailable"})
-                if allowed:
-                    try:
-                        result = global_search(self.opener,self.global_key,params)
-                        return self.reply(start_response,"200 OK",result)
-                    except GlobalSearchUnavailable:
-                        # Local index is a legitimate fallback, not fabricated global results.
-                        pass
-                else:
-                    return self.reply(start_response,"429 Too Many Requests",{"code":"global_search_quota"},
-                        [("Retry-After",str(retry_after))])
-            local_params = dict(params)
-            if local_params.get("kind") == "suggest":
-                local_params["kind"] = "web"
-            request = Request(NODE_SEARCH + "?" + urlencode(local_params),
-                              headers={"Accept":"application/json"})
-            with self.opener.open(request,timeout=8) as response:
-                raw = response.read(MAX_RESPONSE + 1)
-            if len(raw) > MAX_RESPONSE:
-                raise ValueError("search response too large")
-            result = validate_response(raw,params)
-            return self.reply(start_response,"200 OK",result)
+            query,page,limit=params["q"],params["page"],params["limit"]
+            def local(count):
+                local_params=dict(params,kind="video",limit=count)
+                request=Request(NODE_SEARCH+"?"+urlencode(local_params),headers={"Accept":"application/json"})
+                with self.opener.open(request,timeout=2.0) as response:
+                    raw=response.read(MAX_RESPONSE+1)
+                if len(raw)>MAX_RESPONSE: raise ValueError("oversized index response")
+                payload=validate_response(raw,local_params)
+                return indexed_rows(payload),payload["has_more"]
+            if params.get("kind")=="suggest":
+                # Suggestions never consume external provider requests.
+                try: rows,_=local(limit)
+                except Exception: rows=[]
+                return self.reply(start_response,"200 OK",{"query":query,"page":page,
+                    "has_more":False,"results":rank(query,rows),"source_label":"Mobster Video Search"})
+            # Fixed allocation preserves every lane's page boundary: no ranked
+            # overflow is silently discarded. Low limits use the index alone.
+            if limit<3:
+                lanes=[("index",lambda:local(limit))]
+            else:
+                each=limit//3
+                lanes=[("index",lambda:local(limit-2*each)),
+                    ("peertube",lambda:peertube_page(self.opener,query,page,each)),
+                    ("archive",lambda:archive_page(self.opener,query,page,each))]
+            completed,failed=gather(lanes)
+            if not completed:
+                return self.reply(start_response,"503 Service Unavailable",{"code":"search_unavailable"})
+            rows=[row for batch,_ in completed for row in batch]
+            return self.reply(start_response,"200 OK",{"query":query,"page":page,
+                "has_more":page<100 and any(more for _,more in completed),
+                "results":rank(query,rows),"partial":bool(failed),
+                "source_label":"Mobster Video Search"})
         except HTTPError as exc:
             if exc.code == 400:
                 return self.reply(start_response,"400 Bad Request",{"code":"invalid_search"})
