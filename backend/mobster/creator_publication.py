@@ -12,16 +12,24 @@ from .creator_cloud_onboarding import CloudConsentError, _owner
 from .creator_multipart_service import MultipartConflict, MultipartUnavailable
 from .creator_multipart_store import load_multipart_target
 from .creator_version_verification import verify_creator_version
+from .remote_creator_verification import RemoteVerificationUnavailable
 from .immediate_publication import STATEMENT
 from .storage_location_service import register_pending_location, mark_location_verified
 
 
 class CreatorPublicationService:
-    def __init__(self, multipart, repository_factory, scanner, extractor, delivery_ready):
+    def __init__(self, multipart, repository_factory, scanner, extractor, delivery_ready, *, remote_verifier=None):
         self.multipart = multipart
         self.repository_factory = repository_factory
         self.scanner, self.extractor = scanner, extractor
         self.delivery_ready = delivery_ready
+        self.remote_verifier = remote_verifier
+
+    def verification_ready(self):
+        from .worker_readiness import tools_ready
+        if self.remote_verifier is not None:
+            return self.remote_verifier.preflight()
+        return tools_ready(self.scanner,self.extractor)
 
     def publish(self, owner, upload_id, payload):
         owner, upload_id = _owner(owner), _owner(upload_id)
@@ -65,8 +73,13 @@ class CreatorPublicationService:
             if self.delivery_ready(transfer,target,version) is not True:
                 raise MultipartUnavailable("version-specific delivery unavailable")
             try:
-                verified = verify_creator_version(transfer,target,version,digest,mime,
-                                                  self.scanner,self.extractor)
+                if self.remote_verifier is not None:
+                    verified = self.remote_verifier.verify(transfer,target,version,digest,mime)
+                else:
+                    verified = verify_creator_version(transfer,target,version,digest,mime,
+                                                      self.scanner,self.extractor)
+            except RemoteVerificationUnavailable:
+                raise MultipartUnavailable("remote verification unavailable; retry later") from None
             except Exception:
                 with db.cursor() as cur:
                     cur.execute("""INSERT INTO mobster_creator_upload_publication
