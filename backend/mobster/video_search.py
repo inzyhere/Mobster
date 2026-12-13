@@ -251,7 +251,9 @@ def rank(query,rows):
         previous=best.get(key)
         if previous is None or score>previous["relevance_tier"]:
             best[key]=dict(item,relevance_tier=score,video_id=hashlib.sha256(key.encode()).hexdigest())
-    ranked=sorted(best.values(),key=lambda r:(-r["relevance_tier"],r["url"]))
+    # Python sort is stable: preserve the upstream index ranking (BM25,
+    # authority, freshness) within equal query-intent relevance tiers.
+    ranked=sorted(best.values(),key=lambda r:-r["relevance_tier"])
     # Within equal relevance, round-robin publishers. Do not displace an
     # exact episode with a lower-relevance result just for diversity.
     output=[]

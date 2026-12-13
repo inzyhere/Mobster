@@ -70,3 +70,8 @@ class VideoSearchTests(unittest.TestCase):
         self.assertEqual([name for name,_ in gather.call_args.args[0]],["index"])
         self.assertEqual(result["results"],[])
         self.assertFalse(result["has_more"])
+
+    def test_tied_query_relevance_preserves_index_order(self):
+        a=row("Moon phases","https://example.org/watch/z",provider="Index")
+        b=row("Moon phases","https://example.org/watch/a",provider="Index")
+        self.assertEqual([v["url"] for v in rank("moon phases",[a,b])],[a["url"],b["url"]])
