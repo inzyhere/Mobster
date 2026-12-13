@@ -538,7 +538,7 @@ fun VideoDiscoverySection(
                         if (cachedVideos.isNotEmpty() || cachedPlaylists.isNotEmpty()) {
                             videos = (if (append) {
                                 if (refreshMode) cachedVideos + videos else videos + cachedVideos
-                            } else cachedVideos).distinctBy { it.url }
+                            } else cachedVideos).distinctBy { MobsterFeedIdentity.key(it.url) }
                             // Cached entries improve perceived speed but are not proof
                             // that the network refresh found new content.
                             page = requestedPage
@@ -621,6 +621,8 @@ fun VideoDiscoverySection(
                     }.getOrDefault(emptyList())
                 }
             } else emptyList()
+            // Creator discovery suspends too; a new feed generation may have started.
+            if (requestId != requestGeneration) return
             json.optJSONObject("adaptive_ranker")?.let { model ->
                 FeedEngagement.saveAdaptiveRankerModel(context, model)
                 if (FeedEngagement.cloudLearningSyncEnabled(context)) {
@@ -745,7 +747,7 @@ fun VideoDiscoverySection(
                     }
                     page = requestedPage
                     val durableItems = org.json.JSONArray().apply {
-                        (if (refreshMode && addedCount <= 0) videos else merged).filter {
+                        videos.filter {
                             MobsterFeedRestore.publicPage(it.url)
                         }.takeLast(400).forEach { item ->
                             put(JSONObject().put("id", item.id).put("title", item.title)
@@ -820,6 +822,9 @@ fun VideoDiscoverySection(
                                 // Restore the exact retry boundary when this surface resumes.
                                 page = nextPage - 1
                                 initialPagePrefetchStarted = false
+                                // Do not leave pull-to-refresh active while the surface is hidden.
+                                refreshing = false
+                                refreshMode = false
                             }
                         }
                     }
