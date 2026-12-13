@@ -27,7 +27,7 @@ internal class MobsterFeedDiskStore(
     }
 
     data class Row(val key: String, val title: String, val creator: String, val platform: String,
-                   val artwork: String = "", val duration: Int = 0)
+                   val artwork: String = "", val duration: Int = 0, val width: Int = 0, val height: Int = 0)
     data class Snapshot(val rows: List<Row>, val anchor: String?, val offset: Int, val page: Int)
 
     fun read(surface: String): Snapshot? = synchronized(lock) {
@@ -43,7 +43,8 @@ internal class MobsterFeedDiskStore(
             val rows = (0 until array.length()).mapNotNull { i ->
                 val row = array.getJSONObject(i)
                 sanitize(surface, Row(row.getString("key"), row.optString("title"), row.optString("creator"),
-                    row.optString("platform"), row.optString("artwork"), row.optInt("duration")))
+                    row.optString("platform"), row.optString("artwork"), row.optInt("duration"),
+                    row.optInt("width"), row.optInt("height")))
             }.distinctBy { it.key }
             require(rows.isNotEmpty())
             val anchor = json.optString("anchor").takeIf { value -> rows.any { it.key == value } }
@@ -64,7 +65,8 @@ internal class MobsterFeedDiskStore(
             .put("anchor", anchor.orEmpty()).put("offset", if (anchor == null) 0 else snapshot.offset.coerceIn(0, 100_000))
             .put("rows", JSONArray().apply { rows.forEach { row ->
                 put(JSONObject().put("key", row.key).put("title", row.title).put("creator", row.creator)
-                    .put("platform", row.platform).put("artwork", row.artwork).put("duration", row.duration))
+                    .put("platform", row.platform).put("artwork", row.artwork).put("duration", row.duration)
+                    .put("width", row.width).put("height", row.height))
             } })
         val previous = runCatching { JSONObject(prefs.getString(surface, "{}").orEmpty()) }.getOrNull()
         val oldTime = previous?.optLong("writtenAt", 0L) ?: 0L
@@ -107,7 +109,9 @@ internal class MobsterFeedDiskStore(
             return row.copy(title = row.title.take(300), creator = row.creator.take(160),
                 platform = if (surface == "music") "Mobster" else row.platform.take(80),
                 artwork = if (surface == "music") "" else MobsterFeedRestore.publicArtwork(row.artwork),
-                duration = row.duration.coerceIn(0, 86400))
+                duration = row.duration.coerceIn(0, 86400),
+                width = row.width.takeIf { it in 1..16384 } ?: 0,
+                height = row.height.takeIf { it in 1..16384 } ?: 0)
         }
 
         internal fun window(rows: List<Row>, anchor: String?): List<Row> {
