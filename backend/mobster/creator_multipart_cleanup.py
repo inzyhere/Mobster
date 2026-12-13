@@ -95,3 +95,28 @@ def cleanup_one(connection_factory, store, owner, upload_id, authorize_cleanup,
             if cur.rowcount != 1:
                 raise RuntimeError("cleanup reservation changed")
         return True
+
+def cleanup_batch(connection_factory, store, authorize_cleanup, *, limit=10, now=None,
+                  resolver=resolve_creator_transfer):
+    """Bounded job entry point; scheduler must be configured separately."""
+    if type(limit) is not int or not 1 <= limit <= 50:
+        raise ValueError("cleanup limit must be 1 to 50")
+    now = now or datetime.now(timezone.utc)
+    with connection_factory() as db, db.cursor() as cur:
+        cur.execute("""SELECT s.owner_account_id,s.upload_id FROM mobster_creator_multipart_session s
+            JOIN mobster_creator_storage_reservation r USING(upload_id)
+            WHERE r.released_at IS NULL AND s.state IN ('uploading','aborting','aborted')
+            AND s.expires_at<=%s AND s.updated_at<=%s
+            ORDER BY s.expires_at,s.upload_id LIMIT %s""",
+            (now-timedelta(hours=24),now-timedelta(hours=24),limit))
+        rows = cur.fetchall()
+    result = {"cleaned":0,"deferred":0}
+    for owner, upload in rows:
+        try:
+            cleaned = cleanup_one(connection_factory,store,owner,upload,authorize_cleanup,
+                                  resolver=resolver,now=now)
+        except Exception:
+            # No provider secrets or signed URL errors in logs. Retain hold.
+            cleaned = False
+        result["cleaned" if cleaned else "deferred"] += 1
+    return result
