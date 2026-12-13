@@ -1386,12 +1386,22 @@ fun VideoDiscoverySection(
                 video = video,
                 isPlaying = activePlayer?.url == video.url,
                 isFullscreen = false,
-                onFullscreenChange = { enterFullscreen, positionMs ->
+                onFullscreenChange = { enterFullscreen, positionMs, wasPlaying ->
                     if (enterFullscreen) {
                         // Release the card surface while preserving its native service
                         // session. Official embeds save their playhead before reopening.
                         activePlayer = null
-                        context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
+                        if (youtubeVideoId(video.url) != null && onOfficialVideo != null && !video.isLive) {
+                            // The expanded official host and its mini mode share
+                            // one iframe; do not launch a second player Activity.
+                            MobsterVideoHandoff.offerOfficial(
+                                PlayerQueueItem(url = video.url, title = video.title,
+                                    thumbnail = video.thumbnail, uploader = video.uploader,
+                                    platform = video.platform, channelId = video.channelId,
+                                    channelUrl = video.channelUrl),
+                                positionMs, wasPlaying, expanded = true
+                            )
+                        } else context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
                             putExtra(VideoPlayerActivity.EXTRA_START_POSITION_MS, positionMs)
                             putExtra(VideoPlayerActivity.EXTRA_ATTACH_ACTIVE_VIDEO, youtubeVideoId(video.url) == null)
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, video.url)
@@ -1684,7 +1694,7 @@ private fun FeedVideoCard(
     video: FeedVideo,
     isPlaying: Boolean,
     isFullscreen: Boolean,
-    onFullscreenChange: (Boolean, Long) -> Unit,
+    onFullscreenChange: (Boolean, Long, Boolean) -> Unit,
     onClosePlayer: () -> Unit,
     onPlay: () -> Unit,
     onLike: () -> Unit,
@@ -1839,7 +1849,7 @@ private fun FeedVideoCard(
                 }
                 val downloadAction = {
                     revealPlayerOverlay()
-                    onFullscreenChange(false, currentPositionMs)
+                    onFullscreenChange(false, currentPositionMs, playerIsActuallyPlaying)
                     onDownload()
                 }
                 val pulseProvider = when (video.platform.trim().lowercase()) {
@@ -1866,7 +1876,7 @@ private fun FeedVideoCard(
                             modifier = Modifier.fillMaxSize(),
                             onPlaybackStarted = playbackStarted,
                             isFullscreen = isFullscreen,
-                            onToggleFullscreen = { revealPlayerOverlay(); onFullscreenChange(!isFullscreen, currentPositionMs) },
+                            onToggleFullscreen = { revealPlayerOverlay(); onFullscreenChange(!isFullscreen, currentPositionMs, playerIsActuallyPlaying) },
                             onDownload = downloadAction,
                             onDoubleTapLike = { if (!video.isLive) setLiked(true) },
                             autoplayMuted = false,
@@ -1890,7 +1900,7 @@ private fun FeedVideoCard(
                             recommendationSurface = when { video.isMusic -> "music"; video.isLive -> "live"; else -> "home" },
                             showPlayerMenu = false,
                             isFullscreen = isFullscreen,
-                            onToggleFullscreen = { revealPlayerOverlay(); onFullscreenChange(!isFullscreen, currentPositionMs) },
+                            onToggleFullscreen = { revealPlayerOverlay(); onFullscreenChange(!isFullscreen, currentPositionMs, playerIsActuallyPlaying) },
                             onDoubleTapLike = { if (!video.isLive) setLiked(true) },
                             onDownload = downloadAction,
                             onPlaybackStarted = playbackStarted,
@@ -1960,7 +1970,7 @@ private fun FeedVideoCard(
                 }
                 if (officialYouTubeId != null) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = { onFullscreenChange(true, currentPositionMs) }) { Text("Open player") }
+                        TextButton(onClick = { onFullscreenChange(true, currentPositionMs, playerIsActuallyPlaying) }) { Text("Open player") }
                         TextButton(onClick = onClosePlayer) { Text("Close") }
                     }
                 }
