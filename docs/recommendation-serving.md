@@ -79,3 +79,15 @@ personalization disables exploration. The original eligibility and block checks
 remain in place. This is a deterministic diversity heuristic, not a learned
 bandit, and applies per ranking batch rather than across an entire session.
 Initial coefficients require offline evaluation and device validation.
+
+## Adaptive exploration
+
+A per-surface beta-UCB-style reward estimate uses the existing bounded,
+recency-weighted collapsed examples. Lexical topic arms have a neutral prior;
+positive/negative weak labels update separate counts. The mean and uncertainty
+produce a residual capped at ±0.6 score units, used only in guarded exploration
+slots. No extra telemetry, persistent user-arm table or production schema is
+required. Existing query, block, novelty and relevance gates remain active.
+This is observational reward estimation, not an unbiased contextual bandit:
+actual exposure attribution and action propensities are still required for
+causal online evaluation. Coefficients are uncalibrated until replay tests.
