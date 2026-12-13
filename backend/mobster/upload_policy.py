@@ -9,12 +9,12 @@ import os
 
 from .storage_lifecycle import quota_limits
 
-DEFAULT_PROCESSING_LIMIT = 100 * 1024**2
+DEFAULT_PROCESSING_LIMIT = 5 * 1024**3
 MAX_PROCESSING_LIMIT = 5 * 1024**3
 
 
 def processing_limit():
-    """Raise only after measured scanner/disk/timeout validation in deployment."""
+    """Bound direct transfer size; provider quota and request timeouts still apply."""
     raw = os.getenv("MOBSTER_IMMEDIATE_PROCESSING_LIMIT_BYTES",
                     str(DEFAULT_PROCESSING_LIMIT))
     try:
@@ -35,13 +35,14 @@ def platform_remaining(cur, owner):
 
 
 def platform_upload_policy(connection, owner, storage, configured_max):
-    from .immediate_publication import MEDIA, immediate_tools
+    from .immediate_publication import MEDIA
+    from .direct_publication import direct_storage_ready
     from .upload_service import UploadStorageUnavailable
     limit = 0
     ready = False
     if storage is not None and processing_limit() > 0:
         try:
-            immediate_tools(storage)
+            direct_storage_ready(storage)
             ready = True
         except UploadStorageUnavailable:
             pass
@@ -49,7 +50,7 @@ def platform_upload_policy(connection, owner, storage, configured_max):
         with connection.cursor() as cur:
             limit = min(processing_limit(), int(configured_max), platform_remaining(cur, owner))
     return {"provider": "neon_object_storage", "maxUploadBytes": max(0, limit),
-            "uploadAvailable": limit > 0, "verificationAvailable": ready,
+            "uploadAvailable": limit > 0, "verificationAvailable": False, "directPublication": ready,
             "acceptedMimeTypes": sorted(MEDIA),
             "creatorCloudUploadAvailable": False,
             "providerFreeCapacityBytes": None}

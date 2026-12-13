@@ -67,7 +67,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
         asset.optString("publicationState") == "draft" &&
         asset.optString("rightsState") == "cleared" &&
         asset.optString("moderationState") == "approved" &&
-        asset.optString("safetyState") == "clean" &&
+        asset.optString("safetyState") in setOf("clean","unscanned") &&
         asset.optString("availabilityState") == "available"
     fun assetId(asset: JSONObject): String? = asset.optString("contentId")
         .takeIf { !asset.isNull("contentId") && it.isNotBlank() }
@@ -113,7 +113,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
                 if (MobsterSession.accountId.value == owner) message = "Operation cancelled. Refresh to check server status."
                 throw cancelled
             } catch (failure: AccountError) {
-                message = if (failure.status == 503) "Media verification unavailable. Upload not published."
+                message = if (failure.status == 503) "Storage unavailable. Upload not published."
                     else "Could not confirm the operation. Refresh or retry."
             } catch (_: Exception) { message = "Could not confirm the operation. Refresh or retry." }
             finally { busy = false; uploading = false; activeRecovery = null }
@@ -136,7 +136,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
             if (result.optString("publicationState") == "published") MobsterHomePublication.published()
             message = when {
                 result.optString("publicationState") == "published" -> "Published."
-                result.optString("state") == "rejected" -> "Upload rejected. Media could not be verified."
+                result.optString("state") == "rejected" -> "Upload rejected."
                 else -> "Publication was not confirmed."
             }
             selected = null
@@ -273,7 +273,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
                             MobsterHomePublication.published()
                             "Published."
                         }
-                        result.optString("state") == "rejected" -> "Upload rejected. Media could not be verified."
+                        result.optString("state") == "rejected" -> "Upload rejected."
                         else -> "Publication was not confirmed. Refresh to check."
                     }
                 }
@@ -281,7 +281,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
         }
         if (uploading) {
             LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-            Text(if (progress >= 1f) "Verifying and publishing…" else "Uploading " + (progress * 100).toInt().coerceAtMost(99) + "%")
+            Text(if (progress >= 1f) "Publishing…" else "Uploading " + (progress * 100).toInt().coerceAtMost(99) + "%")
             TextButton(onClick = { pauseUpload() }) { Text(if (activeRecovery != null) "Pause upload" else "Cancel upload") }
         } else if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
@@ -319,14 +319,14 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
                         )
                         val status = when {
                             asset.optString("publicationState") == "published" -> "Public"
-                            asset.optString("uploadState") == "rejected" -> "Rejected · media could not be verified"
+                            asset.optString("uploadState") == "rejected" -> "Rejected"
                             asset.optString("publicationState") == "removed" -> "Not published"
                             asset.optString("safetyState") == "quarantined" -> "Blocked by security check"
                             asset.optString("uploadState") != "verified" -> "Upload incomplete"
                             !eligibleAsset(asset) -> "Private · unsupported media type"
                             ready -> "Ready to publish"
                             asset.optString("rightsReviewState") == "not_submitted" -> "Rights confirmation required"
-                            asset.optString("safetyState") != "clean" -> "Waiting for safety verification"
+                            asset.optString("safetyState") !in setOf("clean","unscanned") -> "Waiting for safety verification"
                             else -> "Waiting for publication approval"
                         }
                         Text(status, style = MaterialTheme.typography.bodyMedium,

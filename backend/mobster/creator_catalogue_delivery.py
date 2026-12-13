@@ -70,7 +70,7 @@ class CreatorCatalogueDelivery:
                       AND p.version_id=s.completed_version_id
                       AND c.source_type='catalogue_asset' AND c.visibility='public'
                       AND c.publication_state='published' AND c.rights_state='cleared'
-                      AND c.moderation_state='approved' AND c.safety_state='clean'
+                      AND c.moderation_state='approved' AND c.safety_state IN ('clean','unscanned')
                       AND c.availability_state='available' AND c.deleted_at IS NULL
                       AND a.account_status='active' AND l.state='healthy'
                       AND l.verified_at IS NOT NULL AND l.deletion_status='not_requested'

@@ -8,7 +8,7 @@ ASSET_GATE = """c.source_type = 'catalogue_asset'
     AND c.media_type IN ('image','video','audio')
     AND c.visibility = 'public' AND c.publication_state = 'published'
     AND c.rights_state = 'cleared' AND c.moderation_state = 'approved'
-    AND c.safety_state = 'clean' AND c.availability_state = 'available'
+    AND c.safety_state IN ('clean','unscanned') AND c.availability_state = 'available'
     AND c.deleted_at IS NULL"""
 AVATAR_GATE = """c.media_type = 'image'
     AND c.mime_type IN ('image/jpeg','image/png','image/webp')

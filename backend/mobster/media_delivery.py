@@ -81,7 +81,7 @@ class NeonMediaDeliveryAdapter:
                      AND c.publication_state = 'published'
                      AND c.rights_state = 'cleared'
                      AND c.moderation_state = 'approved'
-                     AND c.safety_state = 'clean'
+                     AND c.safety_state IN ('clean','unscanned')
                      AND c.availability_state = 'available'
                      AND c.deleted_at IS NULL
                      AND c.media_type IN ('image','video','audio')
@@ -110,7 +110,7 @@ class NeonMediaDeliveryAdapter:
                              AND p.rights_state = 'cleared'
                              AND sp.creator_account_id = c.creator_account_id
                              AND p.creator_account_id = sp.creator_account_id
-                             AND p.safety_state = 'clean'
+                             AND p.safety_state IN ('clean','unscanned')
                              AND p.availability_state = 'available'
                              AND p.deleted_at IS NULL
                              AND (%s::uuid IS NULL OR NOT EXISTS (

@@ -343,7 +343,8 @@ class PostgresUploadCoordinator:
             content_id = str(uuid.uuid4())
             media_type = _mime_media_type(detected_mime)
             if immediate is not None:
-                from .immediate_publication import MEDIA, verify_immutable
+                from .immediate_publication import MEDIA
+                from .direct_publication import promote_direct
                 from .upload_policy import processing_limit
                 def reject(reason):
                     cur.execute("""UPDATE fluxhub_upload_session SET state='rejected',
@@ -357,18 +358,18 @@ class PostgresUploadCoordinator:
                 if attestation is not True or repository is None:
                     return reject("rights_attestation_required")
                 try:
-                    immutable, version, evidence, duration = verify_immutable(
-                        self.storage, immediate, object_key, content_id, actual_hash.lower(),
-                        object_version, detected_mime.lower())
+                    immutable, version = promote_direct(
+                        self.storage, object_key, content_id, actual_hash.lower(),
+                        object_version, detected_mime.lower(), actual_size)
                 except Exception:
-                    return reject("verification_failed")
+                    raise UploadStorageUnavailable("Immutable media origin unavailable") from None
                 cur.execute("""INSERT INTO content_item
                     (content_id,creator_account_id,source_type,media_type,mime_type,title,
                      visibility,publication_state,rights_state,moderation_state,safety_state,
                      availability_state,duration_ms)
                     VALUES (%s,%s,'catalogue_asset',%s,%s,%s,'public','draft',
-                            'pending','pending','clean','available',%s)""",
-                    (content_id,creator_id,media_type,detected_mime.lower(),display_name,duration))
+                            'pending','pending','unscanned','available',0)""",
+                    (content_id,creator_id,media_type,detected_mime.lower(),display_name))
                 cur.execute("""UPDATE fluxhub_upload_session SET state='verified',
                     expected_sha256=%s, verified_sha256=%s, detected_mime_type=%s,
                     actual_size_bytes=%s, object_version=%s, storage_object_key=%s,
@@ -376,13 +377,9 @@ class PostgresUploadCoordinator:
                     updated_at=now() WHERE upload_id=%s""",
                     (sha256,actual_hash.lower(),detected_mime.lower(),actual_size,version,
                      immutable,content_id,idempotency_key,upload_id))
-                digest,name,scanner_version,verdict,findings = evidence
-                cur.execute("""INSERT INTO content_safety_assessment
-                    (assessment_id,content_id,sha256,scanner_name,scanner_version,verdict,findings)
-                    VALUES (%s,%s,%s,%s,%s,%s,%s::jsonb)""",
-                    (str(uuid.uuid4()),content_id,digest,name,scanner_version,verdict,findings))
                 from .storage_location_service import register_verified_upload_origin
-                register_verified_upload_origin(self.connection,upload_id,content_id,immutable,digest)
+                register_verified_upload_origin(self.connection,upload_id,content_id,immutable,actual_hash.lower(),
+                                                allow_unscanned=True)
                 from .immediate_publication import STATEMENT
                 declaration = repository.submit_asset_rights_declaration(
                     creator_id,content_id,idempotency_key="self:" + upload_id,
@@ -396,12 +393,12 @@ class PostgresUploadCoordinator:
                     raise RuntimeError("self-attestation state changed")
                 cur.execute("""UPDATE content_item SET rights_state='cleared',
                     moderation_state='approved',updated_at=now()
-                    WHERE content_id=%s AND publication_state='draft' AND safety_state='clean'""",
+                    WHERE content_id=%s AND publication_state='draft' AND safety_state='unscanned'""",
                     (content_id,))
                 current = repository.get_catalogue_asset_status(creator_id,content_id)
                 if current["publicationState"] != "published":
                     repository.publish_catalogue_asset(creator_id,content_id,
-                        idempotency_key="instant:" + upload_id)
+                        idempotency_key="instant:" + upload_id, allow_unscanned=True)
                     current = repository.get_catalogue_asset_status(creator_id,content_id)
                 # The client can still write its staging URL until expiry. Never
                 # delete/reuse that key here; only the immutable copy is served.

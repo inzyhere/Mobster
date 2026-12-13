@@ -1344,14 +1344,15 @@ class FeedHttpApi:
                     if "publishImmediately" in payload:
                         if payload["publishImmediately"] is not True:
                             raise ValueError("publishImmediately must be true")
-                        from .immediate_publication import MEDIA, immediate_tools
+                        from .immediate_publication import MEDIA
+                        from .direct_publication import direct_storage_ready
                         from .upload_policy import processing_limit
                         if (payload.get("visibility") != "public" or
                             payload.get("declaredMimeType") not in MEDIA or
                             type(payload.get("sizeBytes")) is not int or
                             not 1 <= payload["sizeBytes"] <= processing_limit()):
                             raise ValueError("unsupported public media")
-                        immediate_tools(self.upload_storage)
+                        direct_storage_ready(self.upload_storage)
                     result = upload_coordinator.create_session(
                         account_id,
                         idempotency_key=self._header(environ, "Idempotency-Key"),
@@ -1373,13 +1374,8 @@ class FeedHttpApi:
                 if set(payload) == {"sha256", "publishImmediately", "attested"}:
                     if payload["publishImmediately"] is not True or payload["attested"] is not True:
                         raise ValueError("public publication requires explicit attestation")
-                    from .immediate_publication import immediate_tools
-                    try:
-                        immediate = immediate_tools(self.upload_storage)
-                    except UploadStorageUnavailable:
-                        # A transfer already occurred; reject instead of silently
-                        # leaving the new public upload in a draft queue.
-                        immediate = (None, None)
+                    from .direct_publication import direct_storage_ready
+                    immediate = direct_storage_ready(self.upload_storage)
                 elif set(payload) != {"sha256"}:
                     raise ValueError("unsupported finalize fields")
                 extra = {} if immediate is None else {
