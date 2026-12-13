@@ -453,7 +453,8 @@ private fun PlayerScreen(
     attachActiveVideo: Boolean,
     startFullscreen: Boolean,
     onBack: () -> Unit,
-    onPlaybackStarted: () -> Unit
+    onPlaybackStarted: () -> Unit,
+    hostedDetails: Boolean = false
 ) {
     val context = LocalContext.current
     var showDownloadOptions by remember(url) { mutableStateOf(false) }
@@ -554,7 +555,7 @@ private fun PlayerScreen(
         }
         runCatching {
             context.startActivity(nextIntent)
-            (context as? Activity)?.finish()
+            if (!hostedDetails) (context as? Activity)?.finish()
         }.onFailure {
             nextNavigationStarted = false
             Toast.makeText(context, "Couldn't open the next video.", Toast.LENGTH_SHORT).show()
@@ -845,13 +846,13 @@ private fun PlayerScreen(
         MobsterVideoHandoff.minimize(host)
     }
 
-    androidx.activity.compose.BackHandler {
+    if (!hostedDetails) androidx.activity.compose.BackHandler {
         if (fullscreen) fullscreen = false else minimizeVideo()
     }
 
     // Fullscreen is a dedicated player surface: lock to landscape, draw edge-to-edge,
     // and hide both system bars. Restore the exact prior window/orientation state on exit.
-    DisposableEffect(fullscreen, activity) {
+    if (!hostedDetails) DisposableEffect(fullscreen, activity) {
         val window = activity?.window
         val decor = window?.decorView
         if (fullscreen) {
@@ -882,6 +883,7 @@ private fun PlayerScreen(
         Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).graphicsLayer {
             translationY = size.height * .62f * minimizeProgress
         }) {
+            if (!hostedDetails) {
             if (!fullscreen) {
                 Row(
                     Modifier.fillMaxWidth().statusBarsPadding().mobsterMinimizeDrag(
@@ -988,6 +990,7 @@ private fun PlayerScreen(
                 }
             }
 
+            }
             if (!fullscreen) {
                 LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()
@@ -1155,6 +1158,7 @@ private fun PlayerScreen(
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Spacer(Modifier.weight(1f))
+                                if (!hostedDetails) {
                                 Text("Autoplay", style = MaterialTheme.typography.labelMedium,
                                     modifier = Modifier.padding(end = 8.dp),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1166,6 +1170,7 @@ private fun PlayerScreen(
                                         playerPreferences.edit().putBoolean("autoplay_next", it).apply()
                                     }
                                 )
+                                }
                             }
                         }
                     }
@@ -1253,6 +1258,24 @@ private fun PlayerScreen(
             headersJson = requestHeadersJson
         )
     }
+}
+
+/** Reuse the existing reaction, creator and recommendation UI without mounting a
+ * second video renderer or changing the host activity's window orientation. */
+@Composable
+internal fun MobsterHostedVideoDetails(item: PlayerQueueItem, queue: List<PlayerQueueItem> = emptyList(),
+                                      surface: String = "home") {
+    PlayerScreen(
+        url = item.url, title = item.title, thumbnail = item.thumbnail,
+        youtubeId = youtubeVideoId(item.url), requestHeadersJson = "",
+        contentContext = item.contentContext, uploader = item.uploader, platform = item.platform,
+        channelId = item.channelId, channelUrl = item.channelUrl, recommendationSurface = surface,
+        liveStreamId = null, liveProvider = null, liveProviderStreamId = null,
+        upNext = queue, initialMusicHistory = emptyList(), initialMusicShuffleEnabled = false,
+        initialMusicRepeatMode = 0, startPositionMs = 0L, initiallyPlaying = false,
+        returnToPlaylist = false, attachActiveVideo = false, startFullscreen = false,
+        onBack = {}, onPlaybackStarted = {}, hostedDetails = true
+    )
 }
 
 @SuppressLint("SetJavaScriptEnabled")

@@ -304,11 +304,17 @@ internal fun MobsterPlaybackMiniPlayer(
                     }
                 }
                 LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(2.dp))
-                if (p > .15f) Column(Modifier.fillMaxWidth().padding(16.dp)
-                    .graphicsLayer { alpha = ((p - .15f) / .45f).coerceIn(0f, 1f) }) {
-                    Text(title.ifBlank { "Now playing" }, style = MaterialTheme.typography.titleLarge,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    TextButton(onClick = { open() }) { Text("Video details & recommendations") }
+                if (p > .70f) Column(Modifier.fillMaxWidth().weight(1f)) {
+                    TextButton(onClick = { open() }) { Text("Open full video controls") }
+                    val handoff = MobsterVideoHandoff.nativeFor(mediaUrl)
+                    if (mediaUrl.startsWith("http") || MobsterCommunityMedia.isReference(mediaUrl)) {
+                        val item = handoff?.item ?: PlayerQueueItem(
+                            url = mediaUrl, title = title, thumbnail = artwork)
+                        Box(Modifier.fillMaxWidth().weight(1f)) {
+                            MobsterHostedVideoDetails(item, handoff?.queue.orEmpty(), handoff?.surface ?: "home")
+                        }
+                    } else Text(title.ifBlank { "Now playing" }, Modifier.padding(16.dp),
+                        style = MaterialTheme.typography.titleMedium)
                 }
             }
         }

@@ -382,9 +382,6 @@ class DiscoverySearchActivity : ComponentActivity() {
         val initialTab = intent.getStringExtra(EXTRA_INITIAL_TAB).orEmpty()
         setContent {
             MobsterAppTheme {
-                val musicActive by MobsterPlaybackService.musicSessionActive.collectAsState()
-                Box(Modifier.fillMaxSize()) {
-                Box(Modifier.fillMaxSize().padding(bottom = if (musicActive) 64.dp else 0.dp)) {
                 DiscoverySearchScreen(
                     initialQuery = initialQuery,
                     initialTab = initialTab,
@@ -404,11 +401,6 @@ class DiscoverySearchActivity : ComponentActivity() {
                         finish()
                     }
                 )
-                }
-                MobsterPlaybackMiniPlayer(onOpen = { _, _, _, _ -> },
-                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding(),
-                    audioOnlySurface = true)
-                }
             }
         }
     }

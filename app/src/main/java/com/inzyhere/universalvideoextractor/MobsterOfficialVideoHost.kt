@@ -77,8 +77,9 @@ internal fun MobsterOfficialVideoHost(item: PlayerQueueItem, modifier: Modifier,
                         shouldPlay = initialPlaying, initialPositionMs = initialPositionMs,
                         resumeProgress = true, providerControls = true
                     )
-                    if (p > .5f) Text(item.title, Modifier.padding(16.dp),
-                        style = MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    if (p > .70f) Box(Modifier.fillMaxWidth().weight(1f)) {
+                        MobsterHostedVideoDetails(item)
+                    }
                 }
             }
         }
