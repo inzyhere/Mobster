@@ -108,6 +108,7 @@ class LocalVideoPlayerActivity : ComponentActivity() {
         setContent {
             MobsterAppTheme {
                 val binder by playbackBinder
+                androidx.activity.compose.BackHandler { MobsterVideoHandoff.minimize(this@LocalVideoPlayerActivity) }
                 if (binder == null) {
                     Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
                         androidx.compose.material3.CircularProgressIndicator(color = Color.White)
@@ -116,7 +117,7 @@ class LocalVideoPlayerActivity : ComponentActivity() {
                     LocalPersistentMediaSurface(
                         binder = binder!!,
                         title = activeMediaTitle,
-                        onBack = { finish() }
+                        onBack = { MobsterVideoHandoff.minimize(this@LocalVideoPlayerActivity) }
                     )
                 }
             }
@@ -190,11 +191,12 @@ private fun LocalPersistentMediaSurface(
             update = { view ->
                 view.setPlayer(player)
                 view.useController = false
-            }
+            },
+            onRelease = { view -> view.player = null }
         )
 
         Box(
-            Modifier.fillMaxSize().pointerInput(player) {
+            Modifier.fillMaxSize().mobsterMinimizeDrag(onBack).pointerInput(player) {
                 detectTapGestures(onTap = {
                     controlsVisible = true
                     controlsRevision++
