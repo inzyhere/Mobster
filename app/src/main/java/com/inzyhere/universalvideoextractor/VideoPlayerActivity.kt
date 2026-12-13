@@ -1423,7 +1423,7 @@ internal fun YouTubeCustomPlayer(
 
     Box(
         modifier.fillMaxSize().then(
-            if (isFullscreen || onMinimize != null) Modifier.pointerInput(isFullscreen, onToggleFullscreen, onMinimize) {
+            if (!providerControls && (isFullscreen || onMinimize != null)) Modifier.pointerInput(isFullscreen, onToggleFullscreen, onMinimize) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     var totalX = 0f

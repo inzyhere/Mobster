@@ -19,41 +19,67 @@ internal class MobsterPlayerMotion(initiallyExpanded: Boolean, private val scope
     var progress by mutableFloatStateOf(if (initiallyExpanded) 1f else 0f)
         private set
     private var origin = progress
+    var dragging by mutableStateOf(false)
+        private set
+    val dragStartedExpanded: Boolean get() = origin >= .5f
     private var animation: Job? = null
-    private var downwardOverdrag = 0f
+    var downwardOverdrag by mutableFloatStateOf(0f)
+        private set
 
     fun begin() {
         animation?.cancel()
         origin = progress
+        dragging = true
         downwardOverdrag = 0f
     }
     fun drag(deltaY: Float, travelPx: Float) {
         if (travelPx <= 0f) return
         val next = progress - deltaY / travelPx
-        downwardOverdrag = if (next < 0f) (downwardOverdrag + deltaY).coerceAtLeast(0f) else 0f
+        downwardOverdrag = if (next < 0f)
+            (downwardOverdrag - next * travelPx).coerceAtMost(travelPx * .2f)
+        else if (next == 0f) downwardOverdrag else 0f
         progress = next.coerceIn(0f, 1f)
     }
     fun settle(expanded: Boolean, after: () -> Unit = {}) {
         animation?.cancel()
+        dragging = false
         animation = scope.launch {
             val target = if (expanded) 1f else 0f
-            animate(progress, target, animationSpec = spring(dampingRatio = 0.9f, stiffness = 420f)) { value, _ ->
-                progress = value.coerceIn(0f, 1f)
+            val start = progress
+            val overdrag = downwardOverdrag
+            animate(0f, 1f, animationSpec = spring(dampingRatio = 0.9f, stiffness = 420f)) { fraction, _ ->
+                val f = fraction.coerceIn(0f, 1f)
+                progress = start + (target - start) * f
+                downwardOverdrag = overdrag * (1f - f)
             }
             progress = target
+            downwardOverdrag = 0f
             after()
         }
     }
     fun end(dismissDistancePx: Float, onDismiss: (() -> Unit)? = null, onCollapsed: (() -> Unit)? = null) {
         if (origin < .05f && downwardOverdrag >= dismissDistancePx && onDismiss != null) {
-            settle(false, onDismiss)
+            animation?.cancel()
+            dragging = false
+            animation = scope.launch {
+                val start = downwardOverdrag
+                animate(start, start + dismissDistancePx * 1.5f,
+                    animationSpec = spring(dampingRatio = 1f, stiffness = 500f)) { value, _ ->
+                    downwardOverdrag = value
+                }
+                onDismiss()
+                downwardOverdrag = 0f
+            }
             return
         }
-        val expanded = if (origin >= .5f) progress > .72f else progress >= .28f
+        val expanded = mobsterExpandedAfterDrag(origin, progress)
         settle(expanded, if (!expanded && origin >= .5f) onCollapsed ?: {} else {})
     }
     fun cancel() = settle(origin >= .5f)
 }
+
+internal fun mobsterExpandedAfterDrag(origin: Float, progress: Float): Boolean =
+    if (origin >= .5f) progress > .72f else progress >= .28f
 
 @Composable
 internal fun rememberMobsterPlayerMotion(key: Any?, initiallyExpanded: Boolean = false): MobsterPlayerMotion {

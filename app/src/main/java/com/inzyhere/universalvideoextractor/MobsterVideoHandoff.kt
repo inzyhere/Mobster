@@ -4,9 +4,8 @@ import android.app.Activity
 import android.content.Intent
 import android.os.SystemClock
 import kotlinx.coroutines.flow.asStateFlow
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import kotlinx.coroutines.flow.collect
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 
 /** In-process, short-lived handoff. Never put a provider playback grant in an exported intent. */
@@ -63,22 +62,13 @@ internal fun Modifier.mobsterMinimizeDrag(
     onProgress: (Float) -> Unit = {},
     onMinimize: () -> Unit
 ): Modifier {
-    val currentMinimize = androidx.compose.runtime.rememberUpdatedState(onMinimize)
     val currentProgress = androidx.compose.runtime.rememberUpdatedState(onProgress)
-    return pointerInput(Unit) {
-        var dy = 0f
-        detectVerticalDragGestures(
-            onDragStart = { dy = 0f; currentProgress.value(0f) },
-            onVerticalDrag = { change, amount ->
-                change.consume()
-                dy += amount
-                currentProgress.value((dy / 120.dp.toPx()).coerceIn(0f, 1f))
-            },
-            onDragEnd = {
-                if (dy >= 48.dp.toPx()) currentMinimize.value()
-                else currentProgress.value(0f)
-            },
-            onDragCancel = { dy = 0f; currentProgress.value(0f) }
-        )
+    val motion = rememberMobsterPlayerMotion(Unit, initiallyExpanded = true)
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val screenHeight = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
+    val travel = with(density) { (screenHeight * .62f).toPx() }.coerceAtLeast(1f)
+    androidx.compose.runtime.LaunchedEffect(motion) {
+        androidx.compose.runtime.snapshotFlow { 1f - motion.progress }.collect { currentProgress.value(it) }
     }
+    return mobsterPlayerDrag(motion, travel, onCollapsed = onMinimize)
 }

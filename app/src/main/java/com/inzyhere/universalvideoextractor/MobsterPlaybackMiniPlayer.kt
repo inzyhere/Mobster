@@ -5,12 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,7 +25,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,11 +63,7 @@ internal fun MobsterPlaybackMiniPlayer(
     var isPlaying by remember { mutableStateOf(false) }
     var visible by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
-    var expanded by remember(mediaUrl) { mutableStateOf(false) }
     var aspect by remember(mediaUrl) { mutableFloatStateOf(16f / 9f) }
-    var dragX by remember(mediaUrl) { mutableFloatStateOf(0f) }
-    var dragY by remember(mediaUrl) { mutableFloatStateOf(0f) }
-    var dragging by remember(mediaUrl) { mutableStateOf(false) }
     val density = LocalDensity.current
 
     DisposableEffect(lifecycle) {
@@ -201,7 +192,6 @@ internal fun MobsterPlaybackMiniPlayer(
             local.stopPlayback()
         }
         visible = false
-        expanded = false
     }
 
     if (!visible || !resumed || (audioOnlySurface && !audioOnly) || (!audioOnly && inlineOwner == mediaUrl)) return
@@ -209,7 +199,7 @@ internal fun MobsterPlaybackMiniPlayer(
     if (audioOnly) {
         val local = binder ?: return
         val session = local.audioState.value ?: return
-        val motion = rememberMobsterPlayerMotion("audio:" + mediaUrl)
+        val motion = rememberMobsterPlayerMotion(local)
         androidx.activity.compose.BackHandler(enabled = motion.progress > .05f) { motion.settle(false) }
         BoxWithConstraints(modifier.fillMaxWidth()) {
             val compactHeight = minOf(64.dp, maxHeight)
@@ -218,13 +208,13 @@ internal fun MobsterPlaybackMiniPlayer(
             val p = motion.progress
             val height = compactHeight + (fullHeight - compactHeight) * p
             Surface(Modifier.fillMaxWidth().padding(horizontal = 8.dp * (1f - p))
-                .height(height).clipToBounds(),
+                .height(height).graphicsLayer { translationY = motion.downwardOverdrag }.clipToBounds(),
                 shape = RoundedCornerShape(12.dp * (1f - p)),
                 color = MaterialTheme.colorScheme.background,
                 border = androidx.compose.foundation.BorderStroke(1.dp,
                     MaterialTheme.colorScheme.outline.copy(alpha = .2f * (1f - p)))) {
                 Box(Modifier.fillMaxSize().clipToBounds()) {
-                    if (p > .01f) {
+                    if (p > .01f || (motion.dragging && motion.dragStartedExpanded)) {
                         Box(Modifier.align(Alignment.TopCenter).fillMaxWidth()
                             .wrapContentHeight(Alignment.Top, unbounded = true).height(fullHeight)
                             .graphicsLayer { alpha = ((p - .12f) / .50f).coerceIn(0f, 1f) }) {
@@ -233,7 +223,7 @@ internal fun MobsterPlaybackMiniPlayer(
                                 headerDrag = Modifier.mobsterPlayerDrag(motion, travel))
                         }
                     }
-                    if (p < .99f) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    if (p < .52f || (motion.dragging && !motion.dragStartedExpanded)) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                         .graphicsLayer { alpha = (1f - p / .52f).coerceIn(0f, 1f) }
                         .mobsterPlayerDrag(motion, travel, onDismiss = { close() })) {
             Column {
@@ -270,7 +260,7 @@ internal fun MobsterPlaybackMiniPlayer(
     val motion = rememberMobsterPlayerMotion("video:" + mediaUrl)
     androidx.activity.compose.BackHandler(enabled = motion.progress > .05f) { motion.settle(false) }
     BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
-        val compactWidth = minOf(if (aspect < 1f) 138.dp else 210.dp, maxWidth)
+        val compactWidth = minOf(if (aspect < 1f) 160.dp else 210.dp, maxWidth)
         val compactHeight = minOf(compactWidth / aspect, maxHeight)
         val expandedVideoHeight = minOf(maxWidth / aspect, maxHeight * .65f)
         val travel = with(density) { (maxHeight - compactHeight).toPx() }.coerceAtLeast(1f)
@@ -278,7 +268,8 @@ internal fun MobsterPlaybackMiniPlayer(
         val width = compactWidth + (maxWidth - compactWidth) * p
         val height = compactHeight + (maxHeight - compactHeight) * p
         val videoHeight = compactHeight + (expandedVideoHeight - compactHeight) * p
-        Surface(Modifier.align(Alignment.BottomEnd).width(width).height(height),
+        Surface(Modifier.align(Alignment.BottomEnd).width(width).height(height)
+            .graphicsLayer { translationY = motion.downwardOverdrag },
             shape = RoundedCornerShape(12.dp * (1f - p)), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxWidth().height(videoHeight).background(Color.Black)) {
