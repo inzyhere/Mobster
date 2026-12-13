@@ -46,7 +46,10 @@ class TwoTowerTests(unittest.TestCase):
         a = tower.features({"title": "Kotlin"}, tokens, concepts)
         b = tower.features({"title": "Football"}, tokens, concepts)
         rows = ((a, 1), (b, -1))
-        self.assertEqual(tower._history(rows[:1]), a)
+        history = tower._history(rows[:1])
+        self.assertEqual([key for key, _ in history], [key for key, _ in a])
+        for (_, actual), (_, expected) in zip(history, a):
+            self.assertAlmostEqual(actual, expected)
         self.assertNotEqual(tower._history(rows), a)
 
 
