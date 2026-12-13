@@ -16,7 +16,7 @@ class CreatorCloudApiTests(unittest.TestCase):
         self.exchange = Mock(return_value={"access_token":"access","refresh_token":"refresh","expires_in":600})
         self.verify = Mock(return_value=self.SUBJECT)
         self.service = CreatorCloudService(self.store, client_id="id", client_secret="secret",
-            redirect_uri="https://example.com/storage/cloudflare/callback",
+            redirect_uri="https://example.com/v1/storage/cloudflare/callback",
             scopes=["account.read","offline_access"], exchange=self.exchange, verify_account=self.verify)
 
     def test_start_persists_before_return(self):
@@ -71,3 +71,16 @@ class CreatorCloudApiTests(unittest.TestCase):
         payload = api._response.call_args.args[2]
         self.assertTrue(all(not p["connectAvailable"] for p in payload["options"]))
         self.assertEqual(payload["connections"], [])
+
+    def test_configuration_requires_public_versioned_callback(self):
+        config = {"MOBSTER_CREATOR_CLOUD_CONSENT_ENABLED":"true",
+                  "MOBSTER_CF_OAUTH_CLIENT_ID":"id",
+                  "MOBSTER_CF_OAUTH_CLIENT_SECRET":"secret",
+                  "MOBSTER_CF_OAUTH_SCOPES":"account.read offline_access",
+                  "MOBSTER_CF_OAUTH_REDIRECT_URI":"https://example.com/v1/storage/cloudflare/callback"}
+        with patch.dict("os.environ",config,clear=True), patch(
+                "mobster.creator_cloud_api.CredentialVault.from_environment",return_value=Mock()):
+            self.assertIsNotNone(CreatorCloudService.from_environment(Mock()))
+            with patch.dict("os.environ",{"MOBSTER_CF_OAUTH_REDIRECT_URI":
+                                          "https://example.com/storage/cloudflare/callback"}):
+                self.assertIsNone(CreatorCloudService.from_environment(Mock()))
