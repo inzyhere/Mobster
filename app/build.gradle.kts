@@ -52,8 +52,6 @@ android {
         versionName = "0.6.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "MOBSTER_SEARCH_API_BASE_URL", "\"$mobsterSearchApiBaseUrl\"")
-        buildConfigField("boolean", "MOBSTER_ALLOW_EXPERIMENTAL_MWMBL",
-            (providers.gradleProperty("MOBSTER_ALLOW_EXPERIMENTAL_MWMBL").orElse("false").get() == "true").toString())
 
         buildConfigField("String", "MOBSTER_ACCOUNT_API_URL", "\"$mobsterAccountApi\"")
         resValue("string", "mobster_asset_statements", mobsterAssetStatements)
