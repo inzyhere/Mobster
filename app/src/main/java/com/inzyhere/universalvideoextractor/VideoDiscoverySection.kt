@@ -494,7 +494,8 @@ fun VideoDiscoverySection(
                             .put("width", item.width).put("height", item.height))
                     }
                 }
-                mobsterAccountPreferences(context, "mobster_discovery").edit()
+                mobsterAccountPreferences(context, "mobster_discovery",
+                    MobsterSession.accountId.value?.let { "native_$it" } ?: FirebaseAuth.getInstance().currentUser?.uid).edit()
                     .putString("last_query", feedQuery).putInt("last_page", 0)
                     .putString("feed_items", saved.toString()).apply()
                 scope.launch { listState.scrollToItem(0) }
@@ -513,6 +514,11 @@ fun VideoDiscoverySection(
         // cannot start duplicate requests for the same page.
         loading = true
         val requestId = if (append) requestGeneration else ++requestGeneration
+        val requestNativeOwner = MobsterSession.accountId.value
+        val requestLegacyOwner = FirebaseAuth.getInstance().currentUser?.uid
+        fun ownerMatches(): Boolean = requestNativeOwner == MobsterSession.accountId.value &&
+            requestLegacyOwner == FirebaseAuth.getInstance().currentUser?.uid
+        fun currentRequest(): Boolean = requestId == requestGeneration && ownerMatches()
         if (!append) {
             providerContinuation = "{}"
             retryScheduled = false
@@ -528,7 +534,8 @@ fun VideoDiscoverySection(
             if (!refreshMode) playlists = emptyList()
         }
         var retryPage: Int? = null
-        val prefs = mobsterAccountPreferences(context, if (navigationKey == "live") "mobster_live_discovery" else "mobster_discovery")
+        val prefs = mobsterAccountPreferences(context, if (navigationKey == "live") "mobster_live_discovery" else "mobster_discovery",
+            requestNativeOwner?.let { "native_$it" } ?: requestLegacyOwner)
         val cacheKey = "feed_cache_" + (search.trim().lowercase() + ":" + requestedPage).hashCode()
         // Render the last successful page immediately, then revalidate it from the network.
         // A short TTL avoids treating cached discovery results as permanently fresh.
@@ -536,7 +543,7 @@ fun VideoDiscoverySection(
             val cached = if (force || append) null else withContext(Dispatchers.IO) {
                 prefs.getString(cacheKey, null)
             }
-            if (requestId != requestGeneration) return
+            if (!currentRequest()) return
             if (!cached.isNullOrBlank()) {
                 runCatching {
                     val cachedJson = JSONObject(cached)
@@ -585,7 +592,7 @@ fun VideoDiscoverySection(
                 }.onFailure { android.util.Log.w("MobsterFeed", "Ignoring invalid feed cache", it) }
             }
         }
-        if (requestId != requestGeneration) return
+        if (!currentRequest()) return
         message = if (videos.isEmpty()) "Finding videos across platforms…" else "Updating your feed…"
         val metricSurface = MobsterFeedMetrics.surface(navigationKey)
         val metricStart = MobsterFeedMetrics.now()
@@ -626,7 +633,7 @@ fun VideoDiscoverySection(
                 Python.getInstance().getModule("feed_bridge")
                     .callAttr("search_videos", search, 10, requestedPage, profile.toString(), discoverySurface, laneState).toString()
             }
-            if (requestId != requestGeneration) return
+            if (!currentRequest()) return
             val json = JSONObject(raw)
             json.optJSONObject("providerContinuation")?.let { providerContinuation = it.toString() }
             json.remove("providerContinuation")
@@ -654,12 +661,12 @@ fun VideoDiscoverySection(
                 }
             } else emptyList()
             // Creator discovery suspends too; a new feed generation may have started.
-            if (requestId != requestGeneration) return
+            if (!currentRequest()) return
             json.optJSONObject("adaptive_ranker")?.let { model ->
                 FeedEngagement.saveAdaptiveRankerModel(context, model)
                 if (FeedEngagement.cloudLearningSyncEnabled(context)) {
                     scope.launch(Dispatchers.IO) {
-                        runCatching { MobsterApi.publishRecommendationModelIfPromoted(context, model) }
+                        runCatching { if (ownerMatches()) MobsterApi.publishRecommendationModelIfPromoted(context, model) }
                             .onFailure { android.util.Log.w("MobsterFeed", "Optional recommendation upload failed", it) }
                     }
                 }
@@ -761,7 +768,7 @@ fun VideoDiscoverySection(
                             }.onFailure {
                                 android.util.Log.w("MobsterFeed", "Unable to refresh YouTube subscriber counts", it)
                             }.getOrDefault(emptyMap())
-                            if (requestId == requestGeneration && accountToken == enrichmentToken) {
+                            if (currentRequest() && accountToken == enrichmentToken) {
                                 val enrichedByUrl = youtubeItems.associate { item ->
                                     val id = YouTubeAccountClient.videoIdFromUrl(item.url)
                                     item.url to item.copy(
@@ -810,7 +817,7 @@ fun VideoDiscoverySection(
             throw cancelled
         } catch (error: Exception) {
             MobsterFeedMetrics.record(metricSurface, MobsterFeedMetrics.Metric.PAGE_ERROR, 1)
-            if (requestId == requestGeneration) {
+            if (currentRequest()) {
                 if ((isGenericHomeDiscoveryQuery(search) || liveSurface) && isTransientHomeDiscoveryFailure(error)) {
                     consecutiveEmptyPages = (consecutiveEmptyPages + 1).coerceAtMost(10)
                     if (consecutiveEmptyPages < 3) {
@@ -838,7 +845,7 @@ fun VideoDiscoverySection(
         } finally {
             // Music discovery belongs to the dedicated music surface. Do not inject a
             // fixed "music performances" query into every Home refresh.
-            if (requestId == requestGeneration) {
+            if (currentRequest()) {
                 loading = false
                 if (retryPage != null) {
                     val nextPage = retryPage
@@ -847,7 +854,7 @@ fun VideoDiscoverySection(
                         .coerceAtMost(30_000L)
                     scope.launch {
                         delay(backoffMs)
-                        if (requestId == requestGeneration) {
+                        if (currentRequest()) {
                             retryScheduled = false
                             if (!loading && homeScreenResumed && !showNativeRooms && !showOpenDiscovery) load(search, nextPage, true)
                             else if (!loading) {
@@ -922,7 +929,8 @@ fun VideoDiscoverySection(
             load(initialFeedQuery, 0, append = false, force = true)
             return@LaunchedEffect
         }
-        val prefs = mobsterAccountPreferences(context, "mobster_discovery")
+        val prefs = mobsterAccountPreferences(context, "mobster_discovery",
+                    MobsterSession.accountId.value?.let { "native_$it" } ?: FirebaseAuth.getInstance().currentUser?.uid)
         val restored = withContext(Dispatchers.IO) {
             runCatching {
                 val array = org.json.JSONArray(prefs.getString("feed_items", "[]"))
@@ -1886,7 +1894,7 @@ private fun FeedVideoCard(
                             autoplayMuted = false,
                             uploader = video.uploader,
                             platform = video.platform,
-                            recommendationSurface = if (video.isMusic) "music" else "home",
+                            recommendationSurface = when { video.isMusic -> "music"; video.isLive -> "live"; else -> "home" },
                             showPlayerMenu = false,
                             isFullscreen = isFullscreen,
                             onToggleFullscreen = { revealPlayerOverlay(); onFullscreenChange(!isFullscreen, currentPositionMs) },
@@ -2194,7 +2202,8 @@ private fun homeFeedCategories(): List<String> = listOf(
 )
 
 private fun rememberWatched(context: Context, title: String) {
-    val prefs = mobsterAccountPreferences(context, "mobster_discovery")
+    val prefs = mobsterAccountPreferences(context, "mobster_discovery",
+                    MobsterSession.accountId.value?.let { "native_$it" } ?: FirebaseAuth.getInstance().currentUser?.uid)
     val history = prefs.getString("watched_titles", "").orEmpty().split("\n")
         .filter { it.isNotBlank() }.toMutableList()
     history.remove(title)
