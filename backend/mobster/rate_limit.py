@@ -30,6 +30,16 @@ class DatabaseRateLimitMiddleware:
 
     @staticmethod
     def _policy(path, method):
+        if path == "/storage/cloudflare/callback" and method == "GET":
+            return ("creator-consent-callback", 20, 60)
+        if path in {"/me/storage/connections", "/me/uploads/policy"} and method == "GET":
+            return ("creator-storage-read", 30, 60)
+        if path.startswith("/me/storage/") and method in {"GET", "POST"}:
+            if path.endswith("/publish") and method == "POST":
+                return ("creator-publication", 6, 60)
+            if path.endswith("/part") and method == "POST":
+                return ("creator-upload-part", 120, 60)
+            return ("creator-storage-control", 30, 60)
         if path in {"/moderation/live-chat","/moderation/live-chat-reports"} and method in {"GET","POST"}:
             return ("native-live-chat-review-read" if method == "GET" else "native-live-chat-review-write", 30, 60)
         if path.startswith("/live/rooms/") and "/chat" in path and method in {"GET","POST"}:
@@ -182,6 +192,8 @@ class DatabaseRateLimitMiddleware:
         path = environ.get("PATH_INFO", "")
         method = environ.get("REQUEST_METHOD", "GET").upper()
         policy = self._policy(path, method)
+        creator_storage = (path.startswith("/me/storage/") or
+            path in {"/me/uploads/policy", "/storage/cloudflare/callback"})
         music_feed = path == "/feed" and method == "GET" and "music" in parse_qs(
             environ.get("QUERY_STRING", "")).get("surface", [])
         if music_feed:
@@ -217,6 +229,8 @@ class DatabaseRateLimitMiddleware:
                     if allowed:
                         allowed, retry_after = self._consume(
                             self._bucket_key("music-open-global-day", "all"), 60, 86400)
+                if allowed and path.startswith("/me/storage/uploads/") and path.endswith("/publish") and method == "POST":
+                    allowed, retry_after = self._consume(self._bucket_key("creator-publication-global", "all"), 6, 60)
                 if not allowed:
                     body = (
                         '{"type":"about:blank","title":"Too Many Requests",'
@@ -244,12 +258,13 @@ class DatabaseRateLimitMiddleware:
                         "API rate limiting unavailable; apply migration 013 and verify database connectivity"
                     )
                     self._warned_unavailable = True
-                if path.startswith("/auth/") or path == "/search" or protected_music or live_feed or live_control or path in {"/feed/providers/peertube", BATCH_PATH}:
+                if path.startswith("/auth/") or path == "/search" or protected_music or live_feed or live_control or creator_storage or path in {"/feed/providers/peertube", BATCH_PATH}:
                     body = (b'{"code":"search_unavailable","status":503}' if path == "/search"
                             else b'{"code":"provider_batch_unavailable","status":503}' if path == BATCH_PATH
                             else b'{"code":"video_provider_unavailable","status":503}' if path == "/feed/providers/peertube"
                             else b'{"code":"native_live_unavailable","status":503}' if live_feed or live_control
                             else b'{"code":"music_unavailable","status":503}' if protected_music
+                            else b'{"code":"creator_storage_unavailable","status":503}' if creator_storage
                             else b'{"code":"identity_unavailable","status":503}')
                     start_response("503 Service Unavailable", [("Content-Type", "application/problem+json"),
                                    ("Cache-Control", "no-store"), ("Content-Length", str(len(body)))])
