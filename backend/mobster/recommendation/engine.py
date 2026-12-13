@@ -6,7 +6,7 @@ surface-specific weights from ordered VidMate feed observations.  The latter is
 black-box imitation: it does not claim to recover VidMate's private server code.
 """
 import math
-from . import multitask_ranker
+from . import multitask_ranker, temporal_interests
 import re
 import time
 from collections import Counter, defaultdict
@@ -414,13 +414,17 @@ def _event_examples(profile, surface, now_ms=None):
             row["positive"] += 1.0
         elif watched >= 8 and ratio >= 0.30:
             row["positive"] += 0.35
-        if row["negative"] > 0 and ratio >= 0.65 and row["satisfaction"] != "negative":
+        if (row["negative"] > 0 and ratio >= 0.65 and row["satisfaction"] != "negative"
+                and row["reaction"] != "dislike" and not row["not_interested"]):
             # A long-consumed item should not be treated as a negative merely
             # because the user eventually swiped to the next clip.
             row["negative"] *= 0.2
         # Explicit satisfaction is the user's direct judgement and must
         # outrank passive watch-completion, replay, and swipe signals.
-        if row["satisfaction"] == "positive":
+        if row["not_interested"] or row["reaction"] == "dislike":
+            label = -max(3.5, row["negative"] - row["positive"])
+            target = -1
+        elif row["satisfaction"] == "positive":
             label = max(3.5, row["positive"] - row["negative"])
             target = 1
         elif row["satisfaction"] == "negative":
@@ -998,6 +1002,7 @@ def rank_candidates(videos, profile=None, surface="home", *, community_boosts=No
     feature_profile["_followed_creator_key_set"] = followed_creator_keys
     exposure_state = _recent_exposure_state(profile, surface)
     outcome_stats = multitask_ranker.build_outcomes(profile, surface, _tokens) if personalization_strength > 0 else {}
+    temporal = temporal_interests.interest_signals(profile, surface, _tokens, now=now.timestamp()) if personalization_strength > 0 else ({}, {})
 
     # Explicit feedback should affect the next ranking immediately, without
     # fitting or applying an unvalidated challenger model in the scoring path.
@@ -1135,7 +1140,8 @@ def rank_candidates(videos, profile=None, surface="home", *, community_boosts=No
         language_fit = 0.18 * features.get("language_match", 0.0)
         community_boost = max(0.0, min(.35, _safe_float((community_boosts or {}).get(url))))
         outcome = multitask_ranker.outcome_score(item, outcome_stats, _tokens)
-        score = ((positive - negative + community_boost + outcome) * personalization_strength
+        temporal_score = temporal_interests.score(item, temporal, _tokens)
+        score = ((positive - negative + community_boost + outcome + 2.0 * temporal_score) * personalization_strength
                  + novelty + freshness + popularity + exploration + surface_bias
                  + learned_score * learned_scale * personalization_strength
                  + 0.18 * content_quality + 0.22 * playability
