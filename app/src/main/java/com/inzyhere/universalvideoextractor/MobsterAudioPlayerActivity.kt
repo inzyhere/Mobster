@@ -39,31 +39,11 @@ class MobsterAudioPlayerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val local = intent.data?.takeIf { it.scheme in setOf("content", "file") }
-        val attach = intent.getBooleanExtra(EXTRA_ATTACH_ACTIVE, false)
-        val initial = PlayerQueueItem(
-            url = local?.toString() ?: intent.getStringExtra(VideoPlayerActivity.EXTRA_PLAYER_URL).orEmpty(),
-            title = intent.getStringExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE).orEmpty().ifBlank { "Now playing" },
-            thumbnail = intent.getStringExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL).orEmpty(),
-            uploader = intent.getStringExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER).orEmpty(),
-            platform = intent.getStringExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM).orEmpty(),
-            artist = intent.getStringExtra(EXTRA_ARTIST).orEmpty(),
-            album = intent.getStringExtra(EXTRA_ALBUM).orEmpty(),
-            channelId = intent.getStringExtra(EXTRA_CREATOR_ID).orEmpty()
-        )
-        if (local == null && !attach && initial.url.isBlank()) { finish(); return }
-        val initialQueue = if (MobsterMusicFeedApi.contentId(initial.url) != null)
-            MobsterMusicFeedApi.parseQueue(intent.getStringExtra(EXTRA_FEED_QUEUE).orEmpty())
-        else if (local == null) parsePlayerQueue(intent.getStringExtra(VideoPlayerActivity.EXTRA_PLAYER_QUEUE_JSON).orEmpty())
-            else runCatching {
-                val items = org.json.JSONArray(intent.getStringExtra(EXTRA_LOCAL_QUEUE).orEmpty())
-                (0 until minOf(items.length(), 100)).mapNotNull { index ->
-                    val item = items.optJSONObject(index) ?: return@mapNotNull null
-                    val uri = Uri.parse(item.optString("uri"))
-                    if (uri.scheme != "content") null else PlayerQueueItem(url = uri.toString(),
-                        title = item.optString("title").take(300), platform = "Local")
-                }
-            }.getOrDefault(emptyList())
+        val request = parseMobsterAudioStart(intent) ?: run { finish(); return }
+        val initial = request.initial
+        val initialQueue = request.queue
+        val local = request.local
+        val attach = request.attach
         val service = Intent(this, MobsterPlaybackService::class.java).setAction(MobsterPlaybackService.ACTION_LOCAL_BIND)
         startService(service)
         bound = bindService(service, connection, Context.BIND_AUTO_CREATE)

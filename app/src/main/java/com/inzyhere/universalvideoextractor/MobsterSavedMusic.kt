@@ -128,7 +128,7 @@ internal fun MobsterSavedMusicScreen(owner: String, onBack: () -> Unit) {
                     }.toString())
                 } else intent.putExtra(VideoPlayerActivity.EXTRA_PLAYER_QUEUE_JSON,
                     encodePlayerQueue(queue.filter { it.url.startsWith("http") }))
-                context.startActivity(intent)
+                launchMobsterAudioOrActivity(context, intent)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) { error = "Could not open this track. Try again." }
             finally { opening = false }

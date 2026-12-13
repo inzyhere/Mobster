@@ -556,6 +556,7 @@ private fun PlayerScreen(
         runCatching {
             context.startActivity(nextIntent)
             if (!hostedDetails) (context as? Activity)?.finish()
+            else nextNavigationStarted = false
         }.onFailure {
             nextNavigationStarted = false
             Toast.makeText(context, "Couldn't open the next video.", Toast.LENGTH_SHORT).show()

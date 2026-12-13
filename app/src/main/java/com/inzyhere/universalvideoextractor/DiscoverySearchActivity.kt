@@ -565,7 +565,7 @@ private fun DiscoverySearchScreen(
             })
             return
         }
-        context.startActivity(Intent(context, if (selectedTab == "Music") MobsterAudioPlayerActivity::class.java else VideoPlayerActivity::class.java).apply {
+        launchMobsterAudioOrActivity(context, Intent(context, if (selectedTab == "Music") MobsterAudioPlayerActivity::class.java else VideoPlayerActivity::class.java).apply {
             putExtra(VideoPlayerActivity.EXTRA_PLAYER_SURFACE, surfaceFor(selectedTab))
             if (selectedTab == "Music") {
                 putExtra(MobsterAudioPlayerActivity.EXTRA_ARTIST, item.artist)
@@ -1416,7 +1416,7 @@ private fun DiscoverySearchScreen(
                             MusicSearchTrackRow(item, onPlay = {
                                 if (MobsterSession.accountId.value == nativeMusicOwner) {
                                     val index = nativeMusicTracks.indexOfFirst { it.url == track.url }
-                                    if (index >= 0) context.startActivity(
+                                    if (index >= 0) launchMobsterAudioOrActivity(context,
                                         Intent(context, MobsterAudioPlayerActivity::class.java)
                                             .putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, track.url)
                                             .putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, track.title)

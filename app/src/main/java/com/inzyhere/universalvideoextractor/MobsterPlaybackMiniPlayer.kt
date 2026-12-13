@@ -65,6 +65,19 @@ internal fun MobsterPlaybackMiniPlayer(
     var progress by remember { mutableFloatStateOf(0f) }
     var aspect by remember(mediaUrl) { mutableFloatStateOf(16f / 9f) }
     val density = LocalDensity.current
+    val audioRequest by MobsterAudioLaunch.requests.collectAsState()
+    var expandSerial by remember { mutableIntStateOf(0) }
+    var consumedExpandSerial by remember { mutableIntStateOf(0) }
+    LaunchedEffect(audioRequest, binder, resumed) {
+        val service = binder ?: return@LaunchedEffect
+        val request = audioRequest ?: return@LaunchedEffect
+        if (!resumed) return@LaunchedEffect
+        val start = MobsterAudioLaunch.take(context, request) ?: return@LaunchedEffect
+        context.startService(Intent(context, MobsterPlaybackService::class.java)
+            .setAction(MobsterPlaybackService.ACTION_LOCAL_BIND))
+        service.startAudio(start.initial, start.queue, start.local, start.attach)
+        expandSerial++
+    }
 
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, _ ->
@@ -200,6 +213,12 @@ internal fun MobsterPlaybackMiniPlayer(
         val local = binder ?: return
         val session = local.audioState.value ?: return
         val motion = rememberMobsterPlayerMotion(local)
+        LaunchedEffect(motion, expandSerial) {
+            if (expandSerial != consumedExpandSerial) {
+                consumedExpandSerial = expandSerial
+                motion.settle(true)
+            }
+        }
         androidx.activity.compose.BackHandler(enabled = motion.progress > .05f) { motion.settle(false) }
         BoxWithConstraints(modifier.fillMaxWidth()) {
             val compactHeight = minOf(64.dp, maxHeight)
