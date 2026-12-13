@@ -74,16 +74,16 @@ class MultipartTests(unittest.TestCase):
             "bucket_name":"other-bucket","prefix":creator_prefix(self.OWNER)})
         with self.assertRaises(CloudConsentError):
             resolve_creator_transfer(store,self.OWNER,self.CONNECTION,expected_provider="backblaze_b2",
-                expected_subject="subject",expected_bucket="mobster-test",client_factory=factory)
+                expected_subject="subject",expected_bucket="mobster-test",expected_bucket_id="bucket123",client_factory=factory)
         factory.assert_not_called()
 
     def test_router_uses_verified_endpoint(self):
         store,factory=Mock(),Mock()
         store.read_authorization.return_value=("backblaze_b2","subject",{
-            "bucket_name":"mobster-test","prefix":creator_prefix(self.OWNER),
+            "bucket_name":"mobster-test","bucket_id":"bucket123","prefix":creator_prefix(self.OWNER),
             "s3_endpoint":"https://s3.us-west-002.backblazeb2.com","region":"us-west-002",
             "key_id":"id","application_key":"secret"})
         result=resolve_creator_transfer(store,self.OWNER,self.CONNECTION,expected_provider="backblaze_b2",
-            expected_subject="subject",expected_bucket="mobster-test",client_factory=factory)
+            expected_subject="subject",expected_bucket="mobster-test",expected_bucket_id="bucket123",client_factory=factory)
         self.assertEqual(result.client,factory.return_value)
         self.assertEqual(factory.call_args.kwargs["region_name"],"us-west-002")
