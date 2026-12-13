@@ -17,10 +17,14 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 internal data class MobsterSavedPlaylist(val url: String, val title: String, val thumbnail: String)
 
 internal object MobsterSavedPlaylists {
+    private val revision = MutableStateFlow(0L)
+    val changes = revision.asStateFlow()
     private fun prefs(context: Context) = context.getSharedPreferences("mobster_saved_video_playlists", Context.MODE_PRIVATE)
     private fun valid(url: String): Boolean {
         val uri = Uri.parse(url)
@@ -51,6 +55,7 @@ internal object MobsterSavedPlaylists {
                 .put("thumbnail", it.thumbnail.take(2048)))
         }
         prefs(context).edit().putString(owner, data.toString()).apply()
+        revision.value += 1
         return rows
     }
 }
@@ -59,7 +64,8 @@ internal object MobsterSavedPlaylists {
 internal fun MobsterSavedPlaylistRows(owner: String, onOpen: (MobsterSavedPlaylist) -> Unit,
                                     onChanged: (List<MobsterSavedPlaylist>) -> Unit = {}) {
     val context = LocalContext.current
-    var rows by remember(owner) { mutableStateOf(MobsterSavedPlaylists.read(context, owner)) }
+    val revision by MobsterSavedPlaylists.changes.collectAsState()
+    val rows = remember(owner, revision) { MobsterSavedPlaylists.read(context, owner) }
     if (rows.isEmpty()) Text("No saved playlists yet.")
     else LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(rows, key = { it.url }) { item ->
@@ -70,8 +76,7 @@ internal fun MobsterSavedPlaylistRows(owner: String, onOpen: (MobsterSavedPlayli
                     Text(item.title, style = MaterialTheme.typography.titleSmall, maxLines = 2)
                 }
                 TextButton(onClick = {
-                    rows = MobsterSavedPlaylists.toggle(context, owner, item)
-                    onChanged(rows)
+                    onChanged(MobsterSavedPlaylists.toggle(context, owner, item))
                 }) { Text("Remove") }
             }
         }

@@ -103,8 +103,18 @@ class SearchActivity : ComponentActivity() {
                 var requestHeaders by remember { mutableStateOf(incomingRequestHeaders) }
                 var playlistEntries by remember { mutableStateOf(emptyList<PlaylistMediaEntry>()) }
                 val nativeOwner by MobsterSession.accountId.collectAsState()
-                val playlistOwner = nativeOwner?.let { "native:" + it } ?: "guest"
-                var savedPlaylists by remember(playlistOwner) {
+                val legacyAuth = remember { com.google.firebase.auth.FirebaseAuth.getInstance() }
+                var legacyOwner by remember { mutableStateOf(legacyAuth.currentUser?.takeUnless { it.isAnonymous }?.uid) }
+                DisposableEffect(legacyAuth) {
+                    val listener = com.google.firebase.auth.FirebaseAuth.AuthStateListener {
+                        legacyOwner = it.currentUser?.takeUnless { user -> user.isAnonymous }?.uid
+                    }
+                    legacyAuth.addAuthStateListener(listener)
+                    onDispose { legacyAuth.removeAuthStateListener(listener) }
+                }
+                val playlistOwner = nativeOwner?.let { "native:" + it } ?: legacyOwner?.let { "legacy:" + it } ?: "guest"
+                val savedRevision by MobsterSavedPlaylists.changes.collectAsState()
+                var savedPlaylists by remember(playlistOwner, savedRevision) {
                     mutableStateOf(MobsterSavedPlaylists.read(this@SearchActivity, playlistOwner))
                 }
                 var showSavedPlaylists by remember { mutableStateOf(false) }
@@ -766,6 +776,7 @@ class SearchActivity : ComponentActivity() {
                                         putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, item.title)
                                         putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, item.thumbnail)
                                         putExtra(VideoPlayerActivity.EXTRA_PLAYER_SURFACE, "home")
+                                        putExtra(VideoPlayerActivity.EXTRA_RETURN_TO_PLAYLIST, true)
                                         putExtra(VideoPlayerActivity.EXTRA_PLAYER_QUEUE_JSON,
                                             encodePlayerQueue(playlistEntries.drop(index + 1).map {
                                                 PlayerQueueItem(it.url, it.title, it.thumbnail)
