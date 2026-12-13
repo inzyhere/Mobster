@@ -118,6 +118,14 @@ fn enqueue_robots_sitemaps(frontier: &mut Frontier, body: &str, depth: u32) -> R
         if raw.is_empty() || raw.len() > 2_048 { continue; }
         let Ok(parsed) = crate::url_safety::canonicalize_discovery_url(raw) else { continue };
         let Some(host) = parsed.host_str() else { continue };
+        let path = parsed.path().to_ascii_lowercase();
+        if [".m3u8", ".mpd", ".mp4", ".webm", ".mp3", ".m4a", ".jpg", ".png", ".pdf", ".zip"]
+            .iter().any(|suffix| path.ends_with(*suffix))
+            || path.split('/').any(|part| matches!(part,
+                "signup" | "sign-up" | "login" | "logout" | "subscribe" | "unsubscribe" | "optin"))
+        {
+            continue;
+        }
         if frontier.enqueue(
             parsed.as_str(),
             &host.to_ascii_lowercase(),
@@ -344,6 +352,8 @@ fn enqueue_discovered_links(
         }
     }
 
+    // Do not spend frontier space on direct media payloads or account/
+    // subscription actions. Watch pages and sitemaps remain discoverable.
     let mut accepted = 0usize;
     let now = unix_now();
     for link in links {

@@ -359,9 +359,8 @@ impl Frontier {
 
     /// Atomically lease due URLs, choosing at most one queue head per host so a
     /// single busy domain cannot crowd other domains out of a bounded claim batch.
-    /// Across ready hosts, prefer the oldest origin schedule (never-fetched
-    /// origins first). Within a host prefer fresh attempts, video-shaped URL
-    /// hints and sitemaps, then depth. General links remain discoverable.
+    /// Prefer video-shaped URLs globally; rotate ready hosts within the same
+    /// discovery tier. General links remain discoverable when higher tiers drain.
     /// Expired leases are recoverable after a crash.
     pub fn claim_due(&mut self, now: i64, lease_seconds: i64, limit: usize) -> Result<Vec<CrawlJob>> {
         if lease_seconds <= 0 || lease_seconds > MAX_LEASE_SECONDS {
@@ -374,57 +373,54 @@ impl Frontier {
         let lease_until = now.saturating_add(lease_seconds);
         let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
-        // Rank URL shapes as discovery hints, never as video admission evidence.
-        // Apply to existing queued URLs as well as new discoveries.
+        // Rank all ready URLs before rotating hosts. Generic navigation must
+        // not outrank a known watch candidate simply because its host is new.
+        // URL hints guide discovery only; they never authorize index admission.
         let mut statement = tx.prepare(
-            "SELECT f.url, f.host, f.depth, f.attempts
-             FROM frontier f
-             LEFT JOIN origin_schedule o ON o.host = f.host
-             WHERE ((f.state = 'queued' AND f.next_fetch_at <= ?1)
-                 OR (f.state = 'leased' AND f.lease_until <= ?1))
-               AND COALESCE(o.next_allowed_at, 0) <= ?1
-               AND NOT EXISTS (
-                   SELECT 1 FROM frontier active
-                   WHERE active.host = f.host AND active.state = 'leased'
-                     AND active.lease_until > ?1 AND active.url <> f.url
-               )
-               AND f.url = (
-                   SELECT candidate.url
-                   FROM frontier candidate
-                   WHERE candidate.host = f.host
-                     AND ((candidate.state = 'queued' AND candidate.next_fetch_at <= ?1)
-                       OR (candidate.state = 'leased' AND candidate.lease_until <= ?1))
-                   ORDER BY candidate.attempts ASC,
-                     CASE
-                       WHEN lower(candidate.url) LIKE '%?search=%'
-                         OR lower(candidate.url) LIKE '%?s=%'
-                         OR lower(candidate.url) LIKE '%/news/%'
-                         OR lower(candidate.url) LIKE '%/blogs/%'
-                         OR lower(candidate.url) LIKE '%/articles/%'
-                         OR lower(candidate.url) LIKE '%/forums/%'
-                         OR lower(candidate.url) LIKE '%/newsletters/%'
-                         OR lower(candidate.url) LIKE '%/podcasts/%' THEN 3
-                       WHEN lower(candidate.url) LIKE '%/watch/%'
-                         OR lower(candidate.url) LIKE '%/watch?v=%'
-                         OR lower(candidate.url) LIKE '%/video/%'
-                         OR lower(candidate.url) LIKE '%/videos/watch/%'
-                         OR lower(candidate.url) LIKE '%/w/%'
-                         OR lower(candidate.url) LIKE '%/talks/%'
-                         OR lower(candidate.url) LIKE '%/episodes/%'
-                         OR lower(candidate.url) LIKE '%/shorts/%' THEN 0
-                       WHEN lower(candidate.url) LIKE '%sitemap%'
-                         OR lower(candidate.url) LIKE '%/videos/%'
-                         OR lower(candidate.url) LIKE '%/video%'
-                         OR lower(candidate.url) LIKE '%/talks%'
-                         OR lower(candidate.url) LIKE '%/film-and-videos/%' THEN 1
-                       ELSE 2 END ASC,
-                     candidate.depth ASC, candidate.next_fetch_at ASC,
-                     candidate.discovered_at ASC, candidate.url ASC
-                   LIMIT 1
-               )
-             ORDER BY COALESCE(o.next_allowed_at, 0) ASC,
-                      f.attempts ASC, f.depth ASC, f.next_fetch_at ASC,
-                      f.discovered_at ASC, f.url ASC
+            "WITH ready AS (
+                 SELECT f.url, f.host, f.depth, f.attempts, f.next_fetch_at, f.discovered_at,
+                        COALESCE(o.next_allowed_at, 0) AS host_ready,
+                        CASE
+                          WHEN lower(f.url) LIKE '%?search=%'
+                            OR lower(f.url) LIKE '%/news/%'
+                            OR lower(f.url) LIKE '%/blogs/%'
+                            OR lower(f.url) LIKE '%/articles/%'
+                            OR lower(f.url) LIKE '%/forums/%'
+                            OR lower(f.url) LIKE '%newsletter%'
+                            OR lower(f.url) LIKE '%/signup%'
+                            OR lower(f.url) LIKE '%/subscribe%'
+                            OR lower(f.url) LIKE '%/store/apps/%'
+                            OR lower(f.url) LIKE '%/issues/%'
+                            OR lower(f.url) LIKE '%.m3u8%'
+                            OR lower(f.url) LIKE '%.mpd%' THEN 3
+                          WHEN lower(f.url) LIKE '%/watch/%'
+                            OR lower(f.url) LIKE '%/watch?v=%'
+                            OR lower(f.url) LIKE '%/video/%'
+                            OR lower(f.url) LIKE '%/videos/watch/%'
+                            OR lower(f.url) LIKE '%/w/%'
+                            OR lower(f.url) LIKE '%/talks/%'
+                            OR lower(f.url) LIKE '%/episodes/%'
+                            OR lower(f.url) LIKE '%/shorts/%' THEN 0
+                          WHEN lower(f.url) LIKE '%sitemap%'
+                            OR lower(f.url) LIKE '%/videos%'
+                            OR lower(f.url) LIKE '%/talks%'
+                            OR lower(f.url) LIKE '%/film-and-videos/%' THEN 1
+                          ELSE 2 END AS focus
+                 FROM frontier f LEFT JOIN origin_schedule o ON o.host=f.host
+                 WHERE ((f.state='queued' AND f.next_fetch_at<=?1)
+                     OR (f.state='leased' AND f.lease_until<=?1))
+                   AND COALESCE(o.next_allowed_at,0)<=?1
+                   AND NOT EXISTS (
+                     SELECT 1 FROM frontier active WHERE active.host=f.host
+                       AND active.state='leased' AND active.lease_until>?1 AND active.url<>f.url
+                   )
+             ), heads AS (
+                 SELECT *, ROW_NUMBER() OVER (PARTITION BY host
+                     ORDER BY focus, attempts, depth, next_fetch_at, discovered_at, url) AS position
+                 FROM ready
+             )
+             SELECT url, host, depth, attempts FROM heads WHERE position=1
+             ORDER BY focus, host_ready, attempts, depth, next_fetch_at, discovered_at, url
              LIMIT ?2"
         )?;
         let selected = statement.query_map(params![now, limit as i64], |row| {
@@ -958,6 +954,17 @@ mod tests {
         frontier.set_origin_schedule("one.example", 9, 1000).unwrap();
         let jobs = frontier.claim_due(10, 30, 1).unwrap();
         assert_eq!(jobs[0].host, "two.example");
+    }
+
+    #[test]
+    fn known_video_beats_unvisited_generic_host() {
+        let dir = tempdir().unwrap();
+        let mut frontier = Frontier::open(&dir.path().join("frontier.sqlite")).unwrap();
+        frontier.enqueue("https://one.example/video/a", "one.example", 3, 1, 10).unwrap();
+        frontier.enqueue("https://two.example/about", "two.example", 0, 2, 10).unwrap();
+        frontier.set_origin_schedule("one.example", 9, 1000).unwrap();
+        let jobs = frontier.claim_due(10, 30, 1).unwrap();
+        assert_eq!(jobs[0].url, "https://one.example/video/a");
     }
 
     #[test]
