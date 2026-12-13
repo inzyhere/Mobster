@@ -76,7 +76,7 @@ class CreatorCloudService:
         try:
             parts = urlsplit(redirect)
             if (not client_id or not secret or "account.read" not in scopes
-                    or "offline_access" not in scopes or parts.path != CALLBACK):
+                    or "offline_access" not in scopes or parts.path != "/v1" + CALLBACK):
                 return None
             # Validate configuration without starting a stored attempt.
             begin_cloudflare_consent("00000000-0000-0000-0000-000000000001",
