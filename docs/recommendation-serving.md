@@ -32,3 +32,21 @@ Client discovery, neural retrieval and live ranking retain their existing paths.
 Before enabling distributed vector retrieval, measure candidate recall, database
 cost and latency; preserve the zero-budget baseline and avoid adding paid
 infrastructure or schema changes without approval.
+
+## Android ranking hot-path optimization
+
+The experimental two-tower fit is no longer synchronous in live topic retrieval
+or ranking. A single daemon worker accepts one bounded snapshot at a time;
+there is no training queue. The live request immediately falls back to the
+existing ranker when the matching model is unavailable. Four exact hashed
+feature snapshots, including rejected fits, can be cached in memory. Different
+feedback snapshots do not reuse each other's models. Explicit offline evaluation
+continues to train synchronously for reproducibility. The cache invalidation
+primitive discards completed results and rejects results from in-flight work
+started before invalidation; it is not yet wired to every account/history action.
+
+The ranking request now precomputes seen IDs, query terms, preferred languages
+and topic weights. The older adaptive pairwise fit remains synchronous when
+new feedback warrants a rebuild. Provider/network latency, CPU contention,
+model latency and end-to-end feed performance still need device benchmarks.
+No worker service, database migration or production change is required.
