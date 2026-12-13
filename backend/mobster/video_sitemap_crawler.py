@@ -1,0 +1,239 @@
+"""Operator-approved, bounded publisher video sitemap harvesting.
+
+No search-request-driven crawling, HTML execution, video downloads or redirects.
+Run in a network-capable operator environment, separate from the serving API.
+"""
+import argparse
+from collections import deque
+import gzip
+import http.client
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import ssl
+import time
+from urllib.parse import urlsplit
+import xml.etree.ElementTree as ET
+
+from .video_index import MAX_XML, NS, parse_sitemap, import_documents
+from .video_search import public_url
+
+AGENT = "MobsterVideoBot"
+MAX_ROBOTS = 512 * 1024
+MAX_QUEUE = 2000
+MAX_MAPS = 12
+MAX_ROWS_PER_RUN = 10000
+
+
+def same_origin(url, origin):
+    safe = public_url(url)
+    if not safe:
+        return False
+    a,b = urlsplit(safe),urlsplit(origin)
+    return a.hostname == b.hostname and a.port in (None,443)
+
+
+def public_addresses(host):
+    addresses = sorted({info[4][0] for info in socket.getaddrinfo(host,443,type=socket.SOCK_STREAM)})
+    if not addresses or any(not ipaddress.ip_address(ip).is_global for ip in addresses):
+        raise ValueError("non-public publisher address")
+    return addresses
+
+
+class PinnedHTTPS(http.client.HTTPSConnection):
+    def __init__(self, host, address):
+        super().__init__(host,443,timeout=5,context=ssl.create_default_context())
+        self.address = address
+
+    def connect(self):
+        raw = socket.create_connection((self.address,443),timeout=5)
+        try:
+            self.sock = self._context.wrap_socket(raw,server_hostname=self.host)
+        except Exception:
+            raw.close()
+            raise
+
+
+def fetch(url, origin, max_bytes):
+    if not same_origin(url,origin):
+        raise ValueError("outside approved publisher")
+    p=urlsplit(url)
+    connection=PinnedHTTPS(p.hostname,public_addresses(p.hostname)[0])
+    deadline=time.monotonic()+20
+    try:
+        connection.request("GET",p.path or "/" if not p.query else (p.path or "/")+"?"+p.query,
+            headers={"User-Agent":AGENT+"/1.0","Accept-Encoding":"identity",
+                     "Accept":"application/xml,text/xml,text/plain,application/gzip"})
+        response=connection.getresponse()
+        if response.status!=200:
+            raise ValueError("publisher HTTP "+str(response.status))
+        if response.getheader("Content-Encoding","identity").lower()!="identity":
+            raise ValueError("unsupported HTTP encoding")
+        chunks=bytearray()
+        while True:
+            if time.monotonic()>deadline:
+                raise TimeoutError("publisher fetch deadline")
+            block=response.read1(min(65536,max_bytes+1-len(chunks)))
+            if not block:
+                break
+            chunks.extend(block)
+            if len(chunks)>max_bytes:
+                raise ValueError("publisher response too large")
+        return bytes(chunks)
+    finally:
+        connection.close()
+
+
+def robots_policy(raw):
+    """Conservative policy: honour every applicable denial, including wildcard
+    and end anchors. Allow rules never override denials in this crawler.
+    Unsupported encoding or unavailable robots stops the source."""
+    if not isinstance(raw,bytes) or len(raw)>MAX_ROBOTS:
+        raise ValueError("invalid robots")
+    body=raw.decode("utf-8-sig")
+    if "\x00" in body or body.lstrip().startswith("<"):
+        raise ValueError("not robots text")
+    groups=[]; agents=[]; rules=[]; maps=[]; delay=2.0
+    def flush():
+        if agents: groups.append((list(agents),list(rules)))
+    for line in body.splitlines():
+        line=line.split("#",1)[0].strip()
+        if ":" not in line: continue
+        key,value=line.split(":",1)
+        key,value=key.strip().lower(),value.strip()
+        if key=="sitemap":
+            if len(maps)<MAX_QUEUE: maps.append(value)
+        elif key=="user-agent":
+            if rules:
+                flush(); agents=[]; rules=[]
+            agents.append(value.lower())
+        elif key in ("allow","disallow") and agents:
+            if value:
+                rules.append((key,value))
+        elif key=="crawl-delay" and agents:
+            try:
+                seconds=float(value)
+                if not 0<=seconds<=60: raise ValueError()
+                delay=max(delay,seconds)
+            except ValueError:
+                raise ValueError("unsupported crawl delay") from None
+    flush()
+    denies=[]
+    for names,entries in groups:
+        if any(name=="*" or AGENT.lower().startswith(name) for name in names if name):
+            for kind,pattern in entries:
+                if kind=="disallow":
+                    if len(pattern)>2048: raise ValueError("unsupported robots rule")
+                    anchored=pattern.endswith("$")
+                    expr=re.escape(pattern[:-1] if anchored else pattern).replace(r"\*",".*")
+                    denies.append(re.compile("^"+expr+("$" if anchored else "")))
+                    if len(denies)>5000: raise ValueError("too many robots rules")
+    def allowed(url):
+        p=urlsplit(url)
+        # Deny encoded paths conservatively rather than misinterpret robots rules.
+        if "%" in p.path or "%" in p.query: return False
+        if any("%" in rule.pattern for rule in denies): return False
+        return not any(rule.search((p.path or "/")+("?" + p.query if p.query else "")) for rule in denies)
+    return allowed,maps,delay
+
+
+def decode_xml(raw):
+    if raw.startswith(b"\x1f\x8b"):
+        import io
+        with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
+            raw=stream.read(MAX_XML+1)
+    if len(raw)>MAX_XML: raise ValueError("expanded sitemap too large")
+    decoded=raw.decode("utf-8-sig")
+    if "\x00" in decoded or "<!DOCTYPE" in decoded.upper() or "<!ENTITY" in decoded.upper():
+        raise ValueError("unsupported sitemap XML")
+    return raw,ET.fromstring(decoded)
+
+
+def harvest(origin, pending=None, seen=None, *, fetcher=fetch, sleeper=time.sleep, max_maps=MAX_MAPS):
+    if not 1<=max_maps<=MAX_MAPS: raise ValueError("invalid crawl budget")
+    p=urlsplit(origin)
+    if not public_url(origin) or p.path not in ("","/") or p.query:
+        raise ValueError("approved publisher must be HTTPS origin")
+    origin="https://"+p.hostname
+    allowed,maps,delay=robots_policy(fetcher(origin+"/robots.txt",origin,MAX_ROBOTS))
+    if pending is not None and (not isinstance(pending,list) or len(pending)>MAX_QUEUE):
+        raise ValueError("invalid pending queue")
+    if seen is not None and (not isinstance(seen,list) or len(seen)>MAX_QUEUE):
+        raise ValueError("invalid seen queue")
+    done=set(seen or [])
+    if any(not isinstance(x,str) or not same_origin(x,origin) for x in done):
+        raise ValueError("invalid seen origin")
+    queue=deque(dict.fromkeys(maps if pending is None else pending))
+    if len(queue)>MAX_QUEUE: raise ValueError("too many sitemap URLs")
+    documents={}
+    requests=0
+    while queue and requests<max_maps:
+        url=queue.popleft()
+        if url in done or not same_origin(url,origin) or not allowed(url): continue
+        sleeper(delay)
+        requests+=1
+        try:
+            raw,root=decode_xml(fetcher(url,origin,MAX_XML))
+            if root.tag=="{"+NS["s"]+"}sitemapindex":
+                children=[n.text.strip() for n in root.findall("s:sitemap/s:loc",NS) if n.text]
+                for child in children:
+                    if same_origin(child,origin) and child not in done and child not in queue and allowed(child):
+                        if len(queue)>=MAX_QUEUE: raise ValueError("sitemap frontier exceeds budget")
+                        queue.append(child)
+            elif root.tag=="{"+NS["s"]+"}urlset":
+                batch=parse_sitemap(raw,url)
+                batch=[d for d in batch if allowed(d[1])]
+                if len(documents)+len(batch)>MAX_ROWS_PER_RUN:
+                    queue.appendleft(url)
+                    break
+                documents.update((d[0],d) for d in batch)
+            else:
+                raise ValueError("unsupported sitemap root")
+        except (OSError,ValueError,ET.ParseError,http.client.HTTPException):
+            # Preserve failure at the front for a later explicit run; do not
+            # hammer a publisher or silently skip a failed sitemap.
+            queue.appendleft(url)
+            break
+        done.add(url)
+        if len(done)>MAX_QUEUE: raise ValueError("completed frontier exceeds budget")
+    return list(documents.values()),list(queue),sorted(done),requests
+
+
+def main():
+    parser=argparse.ArgumentParser(description="Harvest approved publisher video sitemaps")
+    parser.add_argument("--origin",required=True)
+    parser.add_argument("--checkpoint",type=Path,required=True)
+    parser.add_argument("--max-maps",type=int,default=6)
+    parser.add_argument("--apply",action="store_true")
+    args=parser.parse_args()
+    state={}
+    if args.checkpoint.exists():
+        with args.checkpoint.open("rb") as f:
+            raw=f.read(10*1024*1024+1)
+        if len(raw)>10*1024*1024: raise ValueError("checkpoint too large")
+        state=json.loads(raw)
+        if state.get("origin")!=args.origin: raise ValueError("checkpoint source mismatch")
+    # An exhausted queue starts a fresh cycle on next explicit run.
+    pending=state.get("pending") or None
+    seen=state.get("seen") if pending is not None else None
+    docs,following,done,requests=harvest(args.origin,pending,seen,max_maps=args.max_maps)
+    print(json.dumps({"eligible":len(docs),"requests":requests,"pending":len(following),
+                      "applied":args.apply}))
+    if not args.apply: return
+    import psycopg
+    with psycopg.connect(os.environ["DATABASE_URL"],connect_timeout=5) as db:
+        import_documents(db,docs)
+    # Persist only after database commit. Crash before rename safely replays upserts.
+    args.checkpoint.parent.mkdir(parents=True,exist_ok=True)
+    temp=args.checkpoint.with_suffix(".tmp")
+    with temp.open("w",encoding="utf-8") as f:
+        json.dump({"origin":args.origin,"pending":following,"seen":done},f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(temp,args.checkpoint)
+
+if __name__=="__main__":
+    main()
