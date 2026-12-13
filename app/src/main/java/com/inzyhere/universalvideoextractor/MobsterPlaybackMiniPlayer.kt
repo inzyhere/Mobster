@@ -144,7 +144,8 @@ internal fun MobsterPlaybackMiniPlayer(
         } else {
             val local = binder ?: return
             if (local.currentPlaybackKey != mediaUrl) return
-            if (mediaUrl.startsWith("https://") || mediaUrl.startsWith("http://")) {
+            if (mediaUrl.startsWith("https://") || mediaUrl.startsWith("http://") ||
+                MobsterCommunityMedia.isReference(mediaUrl)) {
                 context.startActivity(Intent(context, VideoPlayerActivity::class.java)
                     .putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, mediaUrl)
                     .putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, title.ifBlank { "Now playing" })
@@ -242,7 +243,7 @@ internal fun MobsterPlaybackMiniPlayer(
                         update = { view -> view.player = binder?.player },
                         onRelease = { view -> view.player = null }
                     )
-                    Box(Modifier.matchParentSize().clickable { expanded = !expanded }
+                    Box(Modifier.matchParentSize().clickable { open() }
                         .pointerInput(mediaUrl) {
                             detectDragGestures(
                                 onDragStart = { dragX = 0f; dragY = 0f; dragging = true },
@@ -257,7 +258,9 @@ internal fun MobsterPlaybackMiniPlayer(
                                         kotlin.math.abs(dragX) >= 72.dp.toPx()) {
                                         close()
                                     } else if (kotlin.math.abs(dragY) >= kotlin.math.abs(dragX)) {
-                                        if (dragY < -24.dp.toPx()) expanded = true
+                                        if (dragY < -64.dp.toPx()) {
+                                            open()
+                                        } else if (dragY < -24.dp.toPx()) expanded = true
                                         else if (dragY > 24.dp.toPx()) expanded = false
                                     }
                                     dragging = false
