@@ -24,10 +24,15 @@ import androidx.compose.ui.unit.dp
  * https://developers.google.com/youtube/terms/required-minimum-functionality
  */
 @Composable
-internal fun MobsterOfficialVideoHost(item: PlayerQueueItem, modifier: Modifier, onClose: () -> Unit) {
+internal fun MobsterOfficialVideoHost(item: PlayerQueueItem, modifier: Modifier,
+                                      initialPositionMs: Long = 0L, initialPlaying: Boolean = true,
+                                      onClose: () -> Unit) {
     val id = youtubeVideoId(item.url) ?: return
     val context = LocalContext.current
     var expanded by remember(id) { mutableStateOf(false) }
+    var dragY by remember(id) { mutableFloatStateOf(0f) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    androidx.activity.compose.BackHandler(enabled = expanded) { expanded = false }
     BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
         if (maxWidth < 200.dp || maxHeight < 256.dp) {
             // Never render an undersized iframe in split screen or short windows.
@@ -44,23 +49,27 @@ internal fun MobsterOfficialVideoHost(item: PlayerQueueItem, modifier: Modifier,
         } else {
             val compactWidth = minOf(320.dp, maxWidth)
             val maximumHeight = maxHeight - 56.dp
-            val width by animateDpAsState(if (expanded) maxWidth else compactWidth,
+            val drag = with(density) { dragY.toDp() }
+            val targetWidth = ((if (expanded) maxWidth else compactWidth) - drag)
+                .coerceIn(compactWidth, maxWidth)
+            val width by animateDpAsState(targetWidth,
                 spring(dampingRatio = 0.85f), label = "Official player width")
             val height by animateDpAsState(
-                if (expanded) minOf(maximumHeight, maxOf(200.dp, maxWidth * 0.8f)) else 200.dp,
+                ((if (expanded) maximumHeight else 200.dp) - drag).coerceIn(200.dp, maximumHeight),
                 spring(dampingRatio = 0.85f), label = "Official player height")
             Surface(Modifier.align(Alignment.CenterEnd).width(width.coerceIn(200.dp, maxWidth)),
                 shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 4.dp) {
                 Column {
                     Row(Modifier.fillMaxWidth().height(48.dp).pointerInput(id) {
-                        var dy = 0f
                         detectVerticalDragGestures(
-                            onDragStart = { dy = 0f },
-                            onVerticalDrag = { change, amount -> change.consume(); dy += amount },
+                            onDragStart = { dragY = 0f },
+                            onVerticalDrag = { change, amount -> change.consume(); dragY += amount },
                             onDragEnd = {
-                                if (dy < -24.dp.toPx()) expanded = true
-                                else if (dy > 24.dp.toPx()) expanded = false
-                            }
+                                if (dragY < -36.dp.toPx()) expanded = true
+                                else if (dragY > 36.dp.toPx()) expanded = false
+                                dragY = 0f
+                            },
+                            onDragCancel = { dragY = 0f }
                         )
                     }, verticalAlignment = Alignment.CenterVertically) {
                         Text(item.title, Modifier.weight(1f).padding(start = 12.dp),
@@ -77,8 +86,8 @@ internal fun MobsterOfficialVideoHost(item: PlayerQueueItem, modifier: Modifier,
                         modifier = Modifier.fillMaxWidth().height(height.coerceIn(200.dp, maximumHeight)),
                         isFullscreen = false, onToggleFullscreen = {},
                         onDownload = {}, onPlaybackStarted = {},
-                        shouldPlay = true, resumeProgress = true,
-                        providerControls = true
+                        shouldPlay = initialPlaying, initialPositionMs = initialPositionMs,
+                        resumeProgress = true, providerControls = true
                     )
                 }
             }
