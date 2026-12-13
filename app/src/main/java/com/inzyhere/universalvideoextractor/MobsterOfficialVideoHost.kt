@@ -26,10 +26,10 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun MobsterOfficialVideoHost(item: PlayerQueueItem, modifier: Modifier,
                                       initialPositionMs: Long = 0L, initialPlaying: Boolean = true,
-                                      onClose: () -> Unit) {
+                                      initiallyExpanded: Boolean = false, onClose: () -> Unit) {
     val id = youtubeVideoId(item.url) ?: return
     val context = LocalContext.current
-    var expanded by remember(id) { mutableStateOf(false) }
+    var expanded by remember(id) { mutableStateOf(initiallyExpanded) }
     var dragY by remember(id) { mutableFloatStateOf(0f) }
     val density = androidx.compose.ui.platform.LocalDensity.current
     androidx.activity.compose.BackHandler(enabled = expanded) { expanded = false }
@@ -52,11 +52,13 @@ internal fun MobsterOfficialVideoHost(item: PlayerQueueItem, modifier: Modifier,
             val drag = with(density) { dragY.toDp() }
             val targetWidth = ((if (expanded) maxWidth else compactWidth) - drag)
                 .coerceIn(compactWidth, maxWidth)
-            val width by animateDpAsState(targetWidth,
+            val animatedWidth by animateDpAsState(targetWidth,
                 spring(dampingRatio = 0.85f), label = "Official player width")
-            val height by animateDpAsState(
-                ((if (expanded) maximumHeight else 200.dp) - drag).coerceIn(200.dp, maximumHeight),
+            val targetHeight = ((if (expanded) maximumHeight else 200.dp) - drag).coerceIn(200.dp, maximumHeight)
+            val animatedHeight by animateDpAsState(targetHeight,
                 spring(dampingRatio = 0.85f), label = "Official player height")
+            val width = if (dragY != 0f) targetWidth else animatedWidth
+            val height = if (dragY != 0f) targetHeight else animatedHeight
             Surface(Modifier.align(Alignment.CenterEnd).width(width.coerceIn(200.dp, maxWidth)),
                 shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 4.dp) {
                 Column {
