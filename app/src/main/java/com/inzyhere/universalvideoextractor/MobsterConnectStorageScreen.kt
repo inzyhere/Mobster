@@ -192,7 +192,7 @@ internal fun MobsterCreatorStorageRoute(owner: String, onBack: () -> Unit) {
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("For now Backblaze requires a one-time restricted application key. Do not use your master key.")
-                    Text("Use a dedicated bucket with read/write access and this file prefix:")
+                    Text("Use a private bucket. Enable bucket listing and file read, write and delete permissions. Restrict the key to this file prefix:")
                     Text(b2Prefix, style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = {
                         CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse("https://secure.backblaze.com/"))
