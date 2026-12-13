@@ -1766,6 +1766,16 @@ def _personalized_discovery_lanes(profile, surface, fallback_lanes):
     return topics or list(fallback_lanes)
 
 
+def home_interest_chips(profile_json="{}"):
+    """Expose the same coarse ranked categories as discovery, not private titles."""
+    try:
+        profile = json.loads(profile_json)
+    except (TypeError, ValueError):
+        profile = {}
+    lanes = _personalized_discovery_lanes(profile, "home", [])
+    return json.dumps([lane.removesuffix(" videos").title() for lane in lanes[:5]])
+
+
 def _music_discovery_lanes(profile):
     """Only coarse public genres leave the device; never send private history."""
     genres = ("pop", "hip hop", "rock", "classical", "jazz", "electronic",
