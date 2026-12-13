@@ -22,6 +22,12 @@ import java.util.UUID
 
 @Composable
 internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
+    var showCreatorStorage by remember(owner) { mutableStateOf(false) }
+    if (showCreatorStorage) {
+        BackHandler { showCreatorStorage = false }
+        MobsterCreatorStorageRoute(owner, onBack = { showCreatorStorage = false })
+        return
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var rows by remember(owner) { mutableStateOf<List<JSONObject>>(emptyList()) }
@@ -127,6 +133,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
             TextButton(onClick = { runOperation { load() } }, enabled = !busy) { Text("Refresh") }
         }
         Text("My uploads", style = MaterialTheme.typography.headlineSmall)
+        TextButton(enabled = !busy, onClick = { showCreatorStorage = true }) { Text("Connect storage") }
         Text("Photos, videos and MP3 · up to 100 MiB",
             style = MaterialTheme.typography.bodySmall)
         OutlinedButton(enabled = !busy, onClick = {
