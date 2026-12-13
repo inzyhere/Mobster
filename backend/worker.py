@@ -10,6 +10,7 @@ ClamAV and FFprobe are the built-in defaults. ClamAV signatures refresh on start
 """
 from __future__ import annotations
 
+import argparse
 import getpass
 import importlib
 import logging
@@ -98,6 +99,14 @@ def _signature_refresh_loop():
             _refresh_clamav_signatures()
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Mobster upload verification worker")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="Check dependencies without claiming jobs")
+    mode.add_argument("--drain", action="store_true", help="Process ready jobs and exit on idle")
+    parser.add_argument("--max-cycles", type=int, default=100, help="Maximum drain cycles")
+    args = parser.parse_args()
+    if not 1 <= args.max_cycles <= 1000:
+        parser.error("--max-cycles must be between 1 and 1000")
     database_url = os.environ.get("DATABASE_URL", "").strip()
     if not database_url:
         raise RuntimeError("DATABASE_URL is required")
@@ -112,15 +121,24 @@ def main() -> None:
     if not dependencies["ready"]:
         raise RuntimeError("Upload worker schema or storage preflight failed")
 
-    # Built-in open-source adapters are the secure default.
-    _refresh_clamav_signatures()
+    # Check mode is read-only and does not download signatures.
+    if not args.check:
+        _refresh_clamav_signatures()
     scanner = (_adapter_from_environment('MOBSTER_UPLOAD_SCANNER_FACTORY', 'scan')
                if os.environ.get('MOBSTER_UPLOAD_SCANNER_FACTORY', '').strip()
                else create_clamav_scanner())
     extractor = (_adapter_from_environment('MOBSTER_METADATA_EXTRACTOR_FACTORY', 'extract')
                  if os.environ.get('MOBSTER_METADATA_EXTRACTOR_FACTORY', '').strip()
                  else create_ffprobe_extractor())
-    Thread(target=_signature_refresh_loop, name='clamav-signature-refresh', daemon=True).start()
+    if args.check:
+        if not tools_ready(scanner, extractor):
+            raise RuntimeError("Upload tools or fresh ClamAV signatures unavailable")
+        logger.info("Upload worker preflight passed; no jobs claimed")
+        return
+    if args.drain and not tools_ready(scanner, extractor):
+        raise RuntimeError("Upload tools or fresh ClamAV signatures unavailable")
+    if not args.drain:
+        Thread(target=_signature_refresh_loop, name='clamav-signature-refresh', daemon=True).start()
 
     worker = UploadOutboxWorker(
         connection_factory=lambda: psycopg.connect(database_url, connect_timeout=10),
@@ -150,8 +168,9 @@ def main() -> None:
     chat_cleanup_enabled = os.environ.get("MOBSTER_ENABLE_LIVE_CHAT_CLEANUP", "false").lower() == "true"
     next_chat_cleanup = 0.0
     last_tool_warning = -3600.0
+    drain_cycles = 0
     while not shutdown.is_set():
-        if chat_cleanup_enabled and time.monotonic() >= next_chat_cleanup:
+        if not args.drain and chat_cleanup_enabled and time.monotonic() >= next_chat_cleanup:
             next_chat_cleanup = time.monotonic() + 600
             try:
                 with psycopg.connect(database_url, connect_timeout=10) as chat_connection:
@@ -164,9 +183,11 @@ def main() -> None:
             if time.monotonic() - last_tool_warning >= 300:
                 logger.warning("Upload tools unavailable; waiting without claiming jobs")
                 last_tool_warning = time.monotonic()
+            if args.drain:
+                raise RuntimeError("Upload tools became unavailable during drain")
             shutdown.wait(60)
             continue
-        if cleanup_enabled and time.monotonic() >= next_cleanup:
+        if not args.drain and cleanup_enabled and time.monotonic() >= next_cleanup:
             next_cleanup = time.monotonic() + 3600
             try:
                 with psycopg.connect(database_url, connect_timeout=10) as cleanup_connection:
@@ -182,10 +203,17 @@ def main() -> None:
             )
             if did_work:
                 logger.info("Processed upload outbox work: %s", result)
-            else:
+            if args.drain:
+                drain_cycles += 1
+                if not did_work or drain_cycles >= args.max_cycles:
+                    logger.info("Drain finished: cycles=%s ready_work=%s", drain_cycles, did_work)
+                    break
+            elif not did_work:
                 shutdown.wait(10)
         except Exception:
             logger.exception("Upload outbox cycle failed")
+            if args.drain:
+                raise
             shutdown.wait(5)
 
     logger.info("Upload worker stopped")

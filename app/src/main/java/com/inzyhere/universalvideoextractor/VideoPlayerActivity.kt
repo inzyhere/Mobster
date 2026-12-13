@@ -414,7 +414,9 @@ private fun PlayerScreen(
     val context = LocalContext.current
     var showDownloadOptions by remember(url) { mutableStateOf(false) }
     var fullscreen by remember(url) { mutableStateOf(startFullscreen) }
-    var recommendationItems by remember(url) { mutableStateOf(upNext) }
+    var recommendationItems by remember(url) { mutableStateOf(upNext.filter {
+        isValidPlayerUrl(it.url) && MobsterFeedIdentity.key(it.url) != MobsterFeedIdentity.key(url)
+    }.distinctBy { MobsterFeedIdentity.key(it.url) }) }
     var recommendationsLoading by remember(url) { mutableStateOf(false) }
     var recommendationsExhausted by remember(url) { mutableStateOf(false) }
     var localRecommendationPage by remember(url) { mutableIntStateOf(0) }
@@ -1430,6 +1432,8 @@ internal fun YouTubeCustomPlayer(
                         }
                     }
                     val embedView = this
+                    // Identify this APK, not YouTube itself, in the IFrame origin and Referer.
+                    val embedOrigin = "https://" + viewContext.packageName.lowercase(java.util.Locale.ROOT)
                     addJavascriptInterface(object {
                         @android.webkit.JavascriptInterface
                         fun onPlayerReady() {
@@ -1446,6 +1450,7 @@ internal fun YouTubeCustomPlayer(
                                     embedFailure = when (code) {
                                         101, 150 -> "This video is not available in embedded players."
                                         151 -> "YouTube refused playback in this player (151)."
+                                        153 -> "YouTube could not identify this app (153). Update Mobster and retry."
                                         100 -> "This video is no longer available."
                                         else -> "YouTube playback unavailable (error $code)."
                                     }
@@ -1498,7 +1503,7 @@ internal fun YouTubeCustomPlayer(
                             mobsterPlayer=new YT.Player('player',{
                               width:'100%',height:'100%',videoId:'$videoId',
                               playerVars:{playsinline:1,controls:${if (providerControls) 1 else 0},disablekb:0,rel:0,enablejsapi:1,
-                                origin:'https://www.youtube-nocookie.com'},
+                                origin:'$embedOrigin',widget_referrer:'$embedOrigin'},
                               events:{
                                 onReady:function(){
                                   window.mobsterReady=true;
@@ -1600,7 +1605,7 @@ internal fun YouTubeCustomPlayer(
                           document.head.appendChild(tag);
                         </script></body></html>
                     """.trimIndent()
-                    loadDataWithBaseURL("https://www.youtube-nocookie.com", html, "text/html", "UTF-8", null)
+                    loadDataWithBaseURL("$embedOrigin/", html, "text/html", "UTF-8", null)
                 }
             },
             update = { webView = it },

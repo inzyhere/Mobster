@@ -392,7 +392,9 @@ internal fun ShortsFeedScreen(
                 }
             } else {
                 val incoming = parseShortDiscoveryVideos(json)
-                val merged = MobsterFeedIdentity.merge(if (append) videos else emptyList(), incoming, ::shortsDedupKey)
+                // A failed refresh must not discard a valid cached feed.
+                val merged = MobsterFeedIdentity.merge(if (append || incoming.isEmpty()) videos else emptyList(),
+                    incoming, ::shortsDedupKey)
                 val enrichmentToken = accountToken
                 val youtubeItems = incoming.filter { it.platform.contains("youtube", true) }
                 if (enrichmentToken != null && youtubeItems.isNotEmpty()) {
@@ -413,11 +415,11 @@ internal fun ShortsFeedScreen(
                         catch (_: Exception) { /* Optional enrichment cannot block page delivery. */ }
                     }
                 }
-                val addedCount = if (append) (merged.size - videos.size).coerceAtLeast(0) else merged.size
+                val addedCount = if (append) (merged.size - videos.size).coerceAtLeast(0) else incoming.size
                 MobsterFeedMetrics.page(metricSurface, append, metricStart, addedCount)
                 MobsterFeedMetrics.heap(metricSurface)
                 val canRotateDiscovery = json.optBoolean("has_more", false)
-                if (addedCount <= 0 && canRotateDiscovery &&
+                if (addedCount <= 0 && (canRotateDiscovery || videos.isEmpty()) &&
                     consecutiveEmptyPages < 3) {
                     // An exhausted/duplicate Shorts lane is not the end of the feed.
                     // Advance through the next topic/offset lanes automatically.
