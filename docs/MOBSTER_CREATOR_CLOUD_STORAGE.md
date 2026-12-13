@@ -132,6 +132,13 @@ Sources:
 - The default Gunicorn request/worker timeout is not a verified fit for the remote scanner's 180-second client read budget. Do not enable synchronous publication until measured latency, server/client timeouts, bounded resource use and availability have been validated together. Do not merely increase timeouts or remove verification.
 - Full clone still fails DNS in the assistant test environment. Run the complete backend test suite from the existing PR checkout on a connected development host. No merge, migration, deployment, VM provisioning, GitHub Actions or paid activation occurred.
 
+## Private storage validation checkpoint
+- The official Backblaze v4 authorization and list-buckets contracts were checked. Scoped-key onboarding now requires listBuckets permission and verifies the exact provider account, bucket ID, bucket name and allPrivate bucket type via the Native API. Public, missing or unverifiable buckets are rejected. Authorization tokens go only to an allowlisted HTTPS Backblaze Native API host with redirects disabled. Android setup guidance reflects the private bucket requirement.
+- Nine isolated provider tests passed with mocked HTTP and minimal dependency stubs; the provider module and test file Git blob hashes matched GitHub. The API integration test was excluded. Three new regression cases cover public/unverifiable buckets, mismatched bucket identity and substituted API endpoints.
+- This is a point-in-time onboarding check, not permanent privacy enforcement: the creator can later change bucket settings. Revalidation before transfer/publication and a safe handling policy for changed bucket privacy remain mandatory, as do independent spending controls. No claim of verified free capacity.
+- Read-only Neon rehearsal schema inspection confirmed existing catalogue and storage-location check constraints allow the intended content and origin values. No migration executed. Full clone remains unavailable in the local execution environment; no production deployment, VM creation or billing activation.
+- References: https://www.backblaze.com/apidocs/b2-authorize-account and https://www.backblaze.com/apidocs/b2-list-buckets.
+
 ## Acceptance gates
 - Account isolation, OAuth state replay, credential leakage, provider capability, unknown quotas, reservation concurrency, expiry/retry, revocation and byte mutation regression tests.
 - Real free-account onboarding, upload >100 MiB within verified limits, interrupted/resumed upload, range playback, safe rejection, deletion, and Home indexing on an eligible public provider.
