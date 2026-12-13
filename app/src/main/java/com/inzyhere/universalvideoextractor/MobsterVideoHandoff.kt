@@ -12,7 +12,8 @@ import androidx.compose.ui.unit.dp
 /** In-process, short-lived handoff. Never put a provider playback grant in an exported intent. */
 internal object MobsterVideoHandoff {
     data class Official(val item: PlayerQueueItem, val positionMs: Long, val playing: Boolean,
-                        val owner: MobsterFeedOwner, val issued: Long = SystemClock.elapsedRealtime())
+                        val owner: MobsterFeedOwner, val issued: Long = SystemClock.elapsedRealtime(),
+                        val expanded: Boolean = false)
     data class Native(val item: PlayerQueueItem, val surface: String,
                       val queue: List<PlayerQueueItem>, val owner: MobsterFeedOwner)
     // Metadata only; the service remains the authority on the live media and playhead.
@@ -33,9 +34,11 @@ internal object MobsterVideoHandoff {
     private val pending = kotlinx.coroutines.flow.MutableStateFlow<Official?>(null)
     val official = pending.asStateFlow()
 
-    fun offerOfficial(item: PlayerQueueItem, positionMs: Long, playing: Boolean) {
+    fun offerOfficial(item: PlayerQueueItem, positionMs: Long, playing: Boolean,
+                      expanded: Boolean = false) {
         if (youtubeVideoId(item.url) == null) return
-        pending.value = Official(item, positionMs.coerceAtLeast(0), playing, MobsterFeedOwner.capture())
+        pending.value = Official(item, positionMs.coerceAtLeast(0), playing,
+            MobsterFeedOwner.capture(), expanded = expanded)
     }
 
     fun takeOfficial(): Official? {
