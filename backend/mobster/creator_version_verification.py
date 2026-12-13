@@ -6,6 +6,7 @@ a verification primitive, not a publication or catalogue integration.
 import hashlib
 import re
 import tempfile
+import os
 
 from .creator_cloud_onboarding import CloudConsentError
 from .upload_policy import processing_limit
@@ -51,27 +52,58 @@ class PinnedCreatorObject:
             body.close()
 
 
+class LocalVerifiedObject:
+    """Private worker spool. Existing scanner/extractor adapters consume the
+    same verified bytes without another creator-provider GET.
+    """
+    def __init__(self, source_path, key, digest, size):
+        self.source_path, self.key, self.digest, self.size = source_path, key, digest, size
+
+    def download_to_file(self, object_key, destination):
+        if object_key != self.key:
+            raise CloudConsentError("object identity mismatch")
+        digest = hashlib.sha256()
+        total = 0
+        with open(self.source_path, "rb") as source, open(destination, "wb") as output:
+            while True:
+                chunk = source.read(1024**2)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > self.size:
+                    raise CloudConsentError("local spool size mismatch")
+                digest.update(chunk)
+                output.write(chunk)
+        if total != self.size or digest.hexdigest() != self.digest:
+            raise CloudConsentError("local spool fingerprint mismatch")
+        return {"sha256": self.digest, "sizeBytes": total}
+
+
 def verify_creator_version(transfer, target, version_id, expected_sha256, mime, scanner, extractor):
     from .immediate_publication import MEDIA
     from .upload_outbox_worker import UploadOutboxWorker
-    if mime not in MEDIA or not tools_ready(scanner,extractor):
-        raise CloudConsentError("media verification unavailable")
-    storage = PinnedCreatorObject(transfer,target,version_id,expected_sha256)
-    # Detect from the pinned, independently hashed bytes, never from headers.
     from .neon_object_storage import NeonObjectStorage
-    with tempfile.NamedTemporaryFile() as source:
-        storage.download_to_file(target.key, source.name)
-        with open(source.name, "rb") as data:
+    if mime not in MEDIA or not tools_ready(scanner, extractor):
+        raise CloudConsentError("media verification unavailable")
+    storage = PinnedCreatorObject(transfer, target, version_id, expected_sha256)
+    # Private scratch survives only this request. At most one provider GET;
+    # the existing tools receive separately hash-checked local copies.
+    with tempfile.TemporaryDirectory(prefix="mobster-creator-verify-") as scratch:
+        source_path = os.path.join(scratch, "media")
+        storage.download_to_file(target.key, source_path)
+        with open(source_path, "rb") as data:
             detected = NeonObjectStorage._detect_mime(data.read(8192))
-    if detected not in MEDIA or detected != ("audio/mpeg" if mime == "audio/mp3" else mime):
-        raise CloudConsentError("media type mismatch")
-    evidence = UploadOutboxWorker._validate_evidence(
-        scanner.scan(storage=storage,object_key=target.key,expected_sha256=expected_sha256),
-        expected_sha256)
-    if evidence[3] != "clean":
-        raise CloudConsentError("media rejected by scanner")
-    duration = UploadOutboxWorker._validate_metadata_result(
-        extractor.extract(storage=storage,object_key=target.key,
-                          expected_sha256=expected_sha256,mime_type=detected),expected_sha256)
-    return {"versionId":version_id,"sha256":expected_sha256,"scannerEvidence":evidence,
-            "durationMs":duration,"detectedMimeType":detected,"publicationState":"not_published"}
+        if detected not in MEDIA or detected != ("audio/mpeg" if mime == "audio/mp3" else mime):
+            raise CloudConsentError("media type mismatch")
+        os.chmod(source_path, 0o400)
+        local = LocalVerifiedObject(source_path, target.key, expected_sha256, target.size_bytes)
+        evidence = UploadOutboxWorker._validate_evidence(
+            scanner.scan(storage=local, object_key=target.key, expected_sha256=expected_sha256),
+            expected_sha256)
+        if evidence[3] != "clean":
+            raise CloudConsentError("media rejected by scanner")
+        duration = UploadOutboxWorker._validate_metadata_result(
+            extractor.extract(storage=local, object_key=target.key,
+                              expected_sha256=expected_sha256, mime_type=detected), expected_sha256)
+    return {"versionId": version_id, "sha256": expected_sha256, "scannerEvidence": evidence,
+            "durationMs": duration, "detectedMimeType": detected, "publicationState": "not_published"}
