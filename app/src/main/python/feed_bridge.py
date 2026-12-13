@@ -1716,6 +1716,26 @@ def _personalized_discovery_lanes(profile, surface, fallback_lanes):
     return topics or list(fallback_lanes)
 
 
+def _music_discovery_lanes(profile):
+    """Only coarse public genres leave the device; never send private history."""
+    genres = ("pop", "hip hop", "rock", "classical", "jazz", "electronic",
+              "indie", "folk", "ambient", "lofi", "instrumental", "bollywood")
+    affinity = profile.get("topic_affinity") or {}
+    weighted = Counter()
+    if isinstance(affinity, dict):
+        for topic, score in affinity.items():
+            words = set(recommendation_engine._tokens(topic))
+            value = recommendation_engine._safe_float(score)
+            if value <= 0:
+                continue
+            for genre in genres:
+                if set(genre.split()).issubset(words):
+                    weighted[genre] += min(12.0, value)
+    ranked = [genre for genre, _ in weighted.most_common()]
+    ranked.extend(genre for genre in genres if genre not in ranked)
+    return tuple(genre + " music" for genre in ranked)
+
+
 def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='home', lane_state=None):
     """Build one mixed feed from provider candidates, then rank the combined pool."""
     query = (query or "").strip()
@@ -1758,6 +1778,8 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
             "popular short videos reels shorts", "popular shorts", "trending shorts"
         }
     )
+    generic_music = surface == "music" and not normalized_query
+    music_lanes = _music_discovery_lanes(profile) if generic_music else ()
     home_lanes = (
         "music performances", "gaming highlights", "sports highlights",
         "comedy clips", "technology videos", "movie trailers",
@@ -1847,6 +1869,11 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
                           + source_index * 5) % len(shorts_lanes)
             effective_query = shorts_lanes[lane_index]
             effective_offset = (lane_page // len(shorts_lanes)) * per_source
+        elif generic_music:
+            # Lead with learned genres when available, then rotate exploration.
+            lane_index = (lane_page + source_index * 3) % len(music_lanes)
+            effective_query = music_lanes[lane_index]
+            effective_offset = (lane_page // len(music_lanes)) * per_source
         schedule(prefix, label, domain, effective_query, surface, effective_offset, per_source, False)
     # Home gets a separate, provider-confirmed live discovery lane. These
     # entries are merged into the same ranked feed, but only if the source
@@ -2128,7 +2155,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         return json.dumps({"ok": False, "query": query,
                            "error": "Video sources are temporarily unavailable. " + detail,
                            "videos": [], "has_more": _discovery_has_more(
-                               source_has_more, generic_home or generic_shorts
+                               source_has_more, generic_home or generic_shorts or generic_music
                            ), **continuation_fields})
     return json.dumps({
         "ok": True, "query": query, "videos": mixed[:limit],
@@ -2143,7 +2170,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         # or learned weights are uploaded to Mobster's backend.
         "adaptive_ranker": recommendation_engine.build_adaptive_model(profile),
         "has_more": _discovery_has_more(
-            source_has_more, generic_home or generic_shorts
+            source_has_more, generic_home or generic_shorts or generic_music
         ),
         **continuation_fields,
     })
