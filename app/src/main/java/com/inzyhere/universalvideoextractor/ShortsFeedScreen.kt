@@ -1570,7 +1570,7 @@ private fun ShortInlinePlayer(
 
     LaunchedEffect(prepared, isActive, shouldPlay, muted, pageUrl, index, failure) {
         if (isActive && (youtubeId != null || !prepared || failure.isNotBlank())) {
-            coordinator.pause()
+            coordinator.awaitingSource(index)
         }
         if (prepared && failure.isBlank()) {
             if (shouldPlay) {
