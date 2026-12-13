@@ -165,7 +165,9 @@ internal fun MobsterPlaybackMiniPlayer(
     }
 
     fun toggle() {
-        val player = binder?.player ?: return
+        val local = binder ?: return
+        if (mediaUrl.isBlank() || local.currentPlaybackKey != mediaUrl) return
+        val player = local.player
         if (player.playbackState == Player.STATE_ENDED) {
             player.seekTo(0L)
             player.play()
