@@ -6,7 +6,7 @@ surface-specific weights from ordered VidMate feed observations.  The latter is
 black-box imitation: it does not claim to recover VidMate's private server code.
 """
 import math
-from . import multitask_ranker, temporal_interests
+from . import multitask_ranker, temporal_interests, diversity_policy
 import re
 import time
 from collections import Counter, defaultdict
@@ -1158,6 +1158,11 @@ def rank_candidates(videos, profile=None, surface="home", *, community_boosts=No
         scored = fresh_scored
 
     remaining = sorted(scored, key=lambda row: row[0], reverse=True)
+    policy = diversity_policy.DiversityPolicy(
+        tokenize=_tokens, surface=surface, query=query,
+        positive=positive_interest_tokens | set(event_positive),
+        negative=negative_interest_tokens | set(event_negative),
+        seen=seen_urls | recently_exposed, strength=personalization_strength)
     ranked, platform_counts, creator_counts, topic_counts = [], Counter(), Counter(), Counter()
     while remaining:
         best_position, best_value = 0, float("-inf")
@@ -1173,11 +1178,13 @@ def rank_candidates(videos, profile=None, surface="home", *, community_boosts=No
             ) if creator_key else 0.0
             topic_repeat_penalty = topic_counts[topic_key] * 0.12 if topic_key else 0.0
             adjusted = (score - platform_counts[platform] * 0.55
-                        - creator_repeat_penalty - topic_repeat_penalty)
+                        - creator_repeat_penalty - topic_repeat_penalty - policy.redundancy(item))
             if adjusted > best_value:
                 best_position, best_value = position, adjusted
+        best_position = policy.choose(remaining, best_position, len(ranked))
         _, _, chosen = remaining.pop(best_position)
         ranked.append(chosen)
+        policy.record(chosen)
         platform_counts[chosen.get("platform", "Web video")] += 1
         chosen_creator = _normalise_name(chosen.get("uploader") or "")
         chosen_topic = _normalise_name(chosen.get("category") or chosen.get("topic") or "")
