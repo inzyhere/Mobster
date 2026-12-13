@@ -189,6 +189,72 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
         }
         finally { feedBusy = false }
     }
+    // External audio is a separate lane: native feedback, cursors and download grants
+    // are never applied to third-party tracks.
+    var externalTracks by remember(owner, feedRefresh) { mutableStateOf<List<PlayerQueueItem>>(emptyList()) }
+    var externalPage by remember(owner, feedRefresh) { mutableIntStateOf(0) }
+    var externalBusy by remember(owner, feedRefresh) { mutableStateOf(false) }
+    var externalMore by remember(owner, feedRefresh) { mutableStateOf(true) }
+    var externalError by remember(owner, feedRefresh) { mutableStateOf(false) }
+    var externalEmpty by remember(owner, feedRefresh) { mutableIntStateOf(0) }
+    suspend fun loadExternalMusic() {
+        if (externalBusy || !externalMore || collection != "feed") return
+        externalBusy = true
+        externalError = false
+        val account = owner
+        val generation = feedRefresh
+        val position = externalPage
+        val existing = externalTracks
+        try {
+            val raw = withContext(Dispatchers.IO) {
+                ensureVidzapPython(context)
+                val profile = FeedEngagement.profile(context)
+                profile.put("seen_urls", JSONArray(existing.map { it.url }))
+                com.chaquo.python.Python.getInstance().getModule("feed_bridge")
+                    .callAttr("search_videos", "", 24, position, profile.toString(), "music").toString()
+            }
+            if (MobsterSession.accountId.value != account || collection != "feed" || feedRefresh != generation) return
+            val json = JSONObject(raw)
+            val rows = json.optJSONArray("videos") ?: JSONArray()
+            val found = buildList {
+                for (i in 0 until rows.length()) {
+                    val item = rows.optJSONObject(i) ?: continue
+                    val url = item.optString("url")
+                    if (!url.startsWith("https://") || !item.optBoolean("music_track") ||
+                        item.optBoolean("is_live") ||
+                        MobsterPlaybackRouter.route(url) is MobsterPlaybackRouter.Route.OfficialPlayer) continue
+                    add(PlayerQueueItem(url = url, title = item.optString("title", "Track"),
+                        artist = item.optString("artist").ifBlank { item.optString("uploader") },
+                        thumbnail = item.optString("thumbnail"), platform = item.optString("platform"),
+                        album = item.optString("album"), genre = item.optString("genre")))
+                }
+            }
+            externalTracks = (existing + found).distinctBy { MobsterFeedIdentity.key(it.url) }
+            externalEmpty = if (externalTracks.size == existing.size) externalEmpty + 1 else 0
+            externalPage = position + 1
+            externalMore = json.optBoolean("has_more") && externalEmpty < 3
+            externalError = externalTracks.isEmpty() && !json.optBoolean("ok")
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { externalError = true }
+        finally { externalBusy = false }
+    }
+    LaunchedEffect(owner, collection, feedRefresh) {
+        if (collection == "feed" && externalTracks.isEmpty() && !externalError) {
+            loadExternalMusic()
+        }
+    }
+    fun playExternal(index: Int) {
+        val track = externalTracks.getOrNull(index) ?: return
+        context.startActivity(Intent(context, MobsterAudioPlayerActivity::class.java)
+            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, track.url)
+            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, track.title)
+            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, track.thumbnail)
+            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, track.platform)
+            .putExtra(MobsterAudioPlayerActivity.EXTRA_ARTIST, track.artist)
+            .putExtra(MobsterAudioPlayerActivity.EXTRA_ALBUM, track.album)
+            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_QUEUE_JSON,
+                encodePlayerQueue(externalTracks.drop(index + 1).take(20))))
+    }
     fun playRecommended(index: Int) {
         if (cachedPreview) return
         val track = recommendations.getOrNull(index) ?: return
@@ -381,6 +447,11 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
         }
         finally { feedBusy = false }
     }
+    MobsterAutomaticTail(feedListState, Triple(owner, collection, feedRefresh), MobsterFeedLookahead.MUSIC,
+        candidate = {
+            if (resumed && collection == "feed" && !externalBusy && !externalError &&
+                externalMore && !feedBusy && nextCursor == null) externalPage else null
+        }) { loadExternalMusic() }
     MobsterAutomaticTail(feedListState, Triple(owner, submittedCreatorQuery, creatorRefresh), 6,
         candidate = { if (resumed && collection == "creators" && !creatorBusy && !creatorError) creatorCursor else null }) { cursor ->
         val account = owner
@@ -568,7 +639,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
             if (feedError) Text("Music feed unavailable", color = MaterialTheme.colorScheme.onSurfaceVariant)
             else if (owner == null && collection != "feed" && !collection.startsWith("creator:") && !collection.startsWith("search:")) {
                 TextButton(onClick = { context.startActivity(Intent(context, MobsterAuthenticationActivity::class.java)) }) { Text("Sign in to your music library") }
-            } else if (!feedBusy && recommendations.isEmpty()) {
+            } else if (!feedBusy && recommendations.isEmpty() && (collection != "feed" || (!externalBusy && externalTracks.isEmpty()))) {
                 Text(if (collection == "feed") "No published tracks yet" else if (collection.startsWith("search:")) "No matching Mobster tracks" else "No tracks yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (collection.startsWith("search:") || collection == "feed") {
                     TextButton(onClick = ::search) { Text("Find music") }
@@ -652,6 +723,36 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
         }
         if (recommendations.isEmpty() && (collection == "feed" || collection.startsWith("search:")))
             item(key="primary-music-sources") { PrimaryProviderShelf(primaryMusicRows,onOpen=::openSource) }
+        if (collection == "feed") {
+            if (externalTracks.isNotEmpty()) item(key = "external-music-heading") {
+                Text("Discover music", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            }
+            itemsIndexed(externalTracks, key = { _, track -> "external:" + track.url }) { index, track ->
+                Row(Modifier.fillMaxWidth().clickable { playExternal(index) }.padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Surface(Modifier.size(54.dp), shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant) {
+                        if (track.thumbnail.isNotBlank()) coil.compose.AsyncImage(track.thumbnail, null,
+                            Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                        else Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.MusicNote, null) }
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(track.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.titleSmall)
+                        Text(listOf(track.artist, track.platform).filter { it.isNotBlank() }.joinToString(" · "),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                    }
+                    IconButton(onClick = { playExternal(index) }) { Icon(Icons.Filled.PlayArrow, "Play track") }
+                }
+            }
+            if (externalBusy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            if (externalError || (!externalMore && externalTracks.isEmpty())) item {
+                TextButton(enabled = !externalBusy, onClick = {
+                    externalMore = true; externalEmpty = 0; externalError = false
+                    scope.launch { loadExternalMusic() }
+                }) { Text("Retry music discovery") }
+            }
+        }
         if (feedBusy && recommendations.isNotEmpty()) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         }
         if (collection == "downloads") {
