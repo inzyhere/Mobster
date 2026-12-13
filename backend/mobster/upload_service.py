@@ -343,14 +343,15 @@ class PostgresUploadCoordinator:
             content_id = str(uuid.uuid4())
             media_type = _mime_media_type(detected_mime)
             if immediate is not None:
-                from .immediate_publication import MEDIA, LIMIT, verify_immutable
+                from .immediate_publication import MEDIA, verify_immutable
+                from .upload_policy import processing_limit
                 def reject(reason):
                     cur.execute("""UPDATE fluxhub_upload_session SET state='rejected',
                         finalize_idempotency_key=%s, failure_code=%s, finalized_at=now(),
                         updated_at=now() WHERE upload_id=%s""", (idempotency_key, reason, upload_id))
                     return {"uploadId": upload_id, "state": "rejected", "reason": reason,
                             "publicationState": "removed", "replayed": False}
-                if (visibility != "public" or actual_size > LIMIT or
+                if (visibility != "public" or actual_size > min(self.max_size_bytes, processing_limit()) or
                         detected_mime.lower() not in MEDIA or media_type not in {"image","video","audio"}):
                     return reject("unsupported_public_media")
                 if attestation is not True or repository is None:
