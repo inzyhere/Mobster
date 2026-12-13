@@ -79,31 +79,35 @@ class LocalVerifiedObject:
         return {"sha256": self.digest, "sizeBytes": total}
 
 
-def verify_creator_version(transfer, target, version_id, expected_sha256, mime, scanner, extractor):
+def verify_source(storage, key, size, version_id, expected_sha256, mime, scanner, extractor):
+    """Shared local and remote scanner path; caller supplies a pinned source."""
     from .immediate_publication import MEDIA
     from .upload_outbox_worker import UploadOutboxWorker
     from .neon_object_storage import NeonObjectStorage
     if mime not in MEDIA or not tools_ready(scanner, extractor):
         raise CloudConsentError("media verification unavailable")
-    storage = PinnedCreatorObject(transfer, target, version_id, expected_sha256)
-    # Private scratch survives only this request. At most one provider GET;
-    # the existing tools receive separately hash-checked local copies.
     with tempfile.TemporaryDirectory(prefix="mobster-creator-verify-") as scratch:
         source_path = os.path.join(scratch, "media")
-        storage.download_to_file(target.key, source_path)
+        storage.download_to_file(key, source_path)
         with open(source_path, "rb") as data:
             detected = NeonObjectStorage._detect_mime(data.read(8192))
         if detected not in MEDIA or detected != ("audio/mpeg" if mime == "audio/mp3" else mime):
             raise CloudConsentError("media type mismatch")
         os.chmod(source_path, 0o400)
-        local = LocalVerifiedObject(source_path, target.key, expected_sha256, target.size_bytes)
+        local = LocalVerifiedObject(source_path, key, expected_sha256, size)
         evidence = UploadOutboxWorker._validate_evidence(
-            scanner.scan(storage=local, object_key=target.key, expected_sha256=expected_sha256),
+            scanner.scan(storage=local, object_key=key, expected_sha256=expected_sha256),
             expected_sha256)
         if evidence[3] != "clean":
             raise CloudConsentError("media rejected by scanner")
         duration = UploadOutboxWorker._validate_metadata_result(
-            extractor.extract(storage=local, object_key=target.key,
+            extractor.extract(storage=local, object_key=key,
                               expected_sha256=expected_sha256, mime_type=detected), expected_sha256)
     return {"versionId": version_id, "sha256": expected_sha256, "scannerEvidence": evidence,
             "durationMs": duration, "detectedMimeType": detected, "publicationState": "not_published"}
+
+
+def verify_creator_version(transfer, target, version_id, expected_sha256, mime, scanner, extractor):
+    storage = PinnedCreatorObject(transfer, target, version_id, expected_sha256)
+    return verify_source(storage, target.key, target.size_bytes, version_id,
+                         expected_sha256, mime, scanner, extractor)
