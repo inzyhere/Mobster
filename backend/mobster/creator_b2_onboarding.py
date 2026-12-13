@@ -13,11 +13,12 @@ import requests
 from .creator_cloud_onboarding import CloudConsentError, _owner
 
 AUTHORIZE = "https://api.backblazeb2.com/b2api/v4/b2_authorize_account"
-_REQUIRED = {"listFiles", "readFiles", "writeFiles", "deleteFiles"}
+_REQUIRED = {"listBuckets", "listFiles", "readFiles", "writeFiles", "deleteFiles"}
 _ALLOWED = _REQUIRED | {"listBuckets", "readBuckets", "readBucketEncryption", "shareFiles"}
 _ID = re.compile(r"^[A-Za-z0-9]{1,128}$")
 _BUCKET = re.compile(r"^[A-Za-z0-9-]{6,63}$")
 _S3 = re.compile(r"https://s3\.([a-z0-9-]+)\.backblazeb2\.com")
+_API = re.compile(r"https://api[0-9]+\.backblazeb2\.com")
 
 
 @dataclass(frozen=True)
@@ -34,7 +35,7 @@ def creator_prefix(owner):
     return "mobster/" + _owner(owner) + "/"
 
 
-def authorize_b2(owner, *, key_id, application_key, http_get=requests.get):
+def authorize_b2(owner, *, key_id, application_key, http_get=requests.get, http_post=requests.post):
     """Accept only a restricted single-bucket key scoped to this creator.
     No master key, bucket-management permissions or arbitrary endpoints.
     """
@@ -68,6 +69,22 @@ def authorize_b2(owner, *, key_id, application_key, http_get=requests.get):
         match = _S3.fullmatch(endpoint) if isinstance(endpoint, str) else None
         if match is None:
             raise CloudConsentError("Backblaze endpoint unavailable")
+        api_url, token = storage["apiUrl"], data["authorizationToken"]
+        if (not isinstance(api_url, str) or not _API.fullmatch(api_url)
+                or not isinstance(token, str) or not 1 <= len(token) <= 8192
+                or any(ord(ch) < 33 or ord(ch) > 126 for ch in token)):
+            raise CloudConsentError("Backblaze bucket inspection unavailable")
+        inspection = http_post(api_url + "/b2api/v4/b2_list_buckets",
+            headers={"Authorization": token},
+            json={"accountId": account, "bucketId": bucket_id},
+            timeout=(5, 15), allow_redirects=False)
+        if inspection.status_code != 200:
+            raise CloudConsentError("Backblaze bucket inspection unavailable")
+        rows = inspection.json()["buckets"]
+        if (not isinstance(rows, list) or len(rows) != 1
+                or rows[0]["accountId"] != account or rows[0]["bucketId"] != bucket_id
+                or rows[0]["bucketName"] != name or rows[0]["bucketType"] != "allPrivate"):
+            raise CloudConsentError("a private Backblaze bucket is required")
         return B2Authorization(account, bucket_id, name, prefix, endpoint, match.group(1))
     except CloudConsentError:
         raise
