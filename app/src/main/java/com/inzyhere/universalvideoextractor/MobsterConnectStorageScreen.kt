@@ -133,7 +133,10 @@ internal fun MobsterCreatorStorageRoute(owner: String, onBack: () -> Unit) {
                         } catch (cancelled: CancellationException) { throw cancelled }
                         catch (_: Exception) { "r2_unavailable" }
                         when (status) {
-                            "reauthorization_required" -> "Authorization expired. Reconnect to continue."
+                            "reauthorization_required" -> {
+                                options = options.map { if (it.id == "cloudflare_r2") it.copy(connected = false) else it }
+                                "Authorization expired. Reconnect to continue."
+                            }
                             "r2_access_required" -> "R2 access is not available for this account."
                             "spending_control_required", "bucket_ownership_unverified" ->
                                 "Account authorized. Safe storage setup is not available yet."
