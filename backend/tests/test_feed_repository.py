@@ -121,6 +121,59 @@ class FeedRepositoryTests(unittest.TestCase):
         with self.assertRaises(InvalidFeedCursor):
             self.repo._decode_cursor(token, "shorts", None, None)
 
+    def test_ranked_window_cursor_is_compact_and_scoped(self):
+        import uuid
+        pending = [str(uuid.UUID(int=i)) for i in range(1, 81)]
+        token = self.repo._encode_cursor("home", datetime(2026, 12, 3, tzinfo=timezone.utc),
+            pending[-1], None, None, pending=pending, older=True)
+        self.assertLess(len(token), 4096)
+        decoded = self.repo._decode_cursor(token, "home", None, None)
+        self.assertEqual(decoded["pending"], pending)
+        self.assertTrue(decoded["o"])
+        with self.assertRaises(InvalidFeedCursor):
+            self.repo._decode_cursor(token, "shorts", None, None)
+
+    def test_ranked_window_drains_before_advancing_boundary(self):
+        import uuid
+        from unittest.mock import patch
+        ids = [str(uuid.UUID(int=i)) for i in range(9, 0, -1)]
+        published = datetime(2026, 12, 3, tzinfo=timezone.utc)
+        creator = str(uuid.UUID(int=99))
+        rows = [(key, creator, "creator", "catalogue_asset", "video", "video/mp4",
+                 key, "", "en", 60000, True, 0, 0., 0., False, published, [], [], None)
+                for key in ids]
+        connection = self.connection
+
+        class WindowCursor(_FakeCursor):
+            def execute(self, query, params=None):
+                if "LEFT JOIN social_post sp" in query and "SELECT c.content_id" in query:
+                    self.connection.calls.append((query, params))
+                    pending = params[2]
+                    boundary = params[8]
+                    available = [row for row in rows if
+                                 (row[0] in pending if pending else not boundary or row[0] < boundary)]
+                    self._all = available[:params[-1]]
+                else:
+                    super().execute(query, params)
+
+        with patch.object(connection, "cursor", side_effect=lambda: WindowCursor(connection)), \
+             patch("backend.mobster.feed_repository.ranking_service.rank_feed_candidates",
+                   side_effect=lambda candidates, *args, **kwargs: list(reversed(candidates))):
+            cursor = None
+            served = []
+            token = None
+            for _ in range(6):
+                page = self.repo.get_ranked_feed(token, limit=2, cursor=cursor)
+                token = page["feedSessionToken"]
+                served.extend(item["contentId"] for item in page["items"])
+                cursor = page["nextCursor"]
+                if not cursor:
+                    break
+        self.assertEqual(len(served), len(ids))
+        self.assertEqual(set(served), set(ids))
+        self.assertEqual(served[:2], [ids[5], ids[4]])
+        self.assertIsNone(cursor)
+
     def test_cursor_signature_detects_tampering(self):
         token = self.repo._encode_cursor(
             "home", datetime(2026, 12, 3, tzinfo=timezone.utc),
