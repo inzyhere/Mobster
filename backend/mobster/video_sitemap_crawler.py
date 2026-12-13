@@ -200,6 +200,7 @@ def harvest(origin, pending=None, seen=None, *, fetcher=fetch, sleeper=time.slee
     queue=deque(dict.fromkeys(maps if pending is None else pending))
     if len(queue)>MAX_QUEUE: raise ValueError("too many sitemap URLs")
     documents={}
+    retry=[]
     requests=0
     while queue and requests<max_maps:
         url=queue.popleft()
@@ -215,7 +216,7 @@ def harvest(origin, pending=None, seen=None, *, fetcher=fetch, sleeper=time.slee
             if root.tag=="{"+NS["s"]+"}sitemapindex":
                 children=[n.text.strip() for n in root.findall("s:sitemap/s:loc",NS) if n.text]
                 for child in children:
-                    if same_origin(child,origin) and child not in done and child not in queue and allowed(child):
+                    if same_origin(child,origin) and child not in done and child not in queue and child not in retry and allowed(child):
                         if len(queue)>=MAX_QUEUE: raise ValueError("sitemap frontier exceeds budget")
                         queue.append(child)
             elif root.tag=="{"+NS["s"]+"}urlset":
@@ -230,15 +231,25 @@ def harvest(origin, pending=None, seen=None, *, fetcher=fetch, sleeper=time.slee
             else:
                 raise ValueError("unsupported sitemap root")
         except (OSError,EOFError,ValueError,ET.ParseError,http.client.HTTPException) as exc:
-            # Preserve failure at the front for a later explicit run; do not
-            # hammer a publisher or silently skip a failed sitemap.
-            queue.appendleft(url)
+            # Missing resources are terminal for this crawl cycle. Other
+            # failures are deferred until the next round, not retried in-loop.
+            missing=isinstance(exc,PublisherHTTPError) and exc.status in (404,410)
+            if missing:
+                done.add(url)
+            else:
+                retry.append(url)
             if on_error is not None: on_error("sitemap_unavailable")
             if on_diagnostic is not None: on_diagnostic(diagnostic(url,stage,exc))
-            break
+            # Respect upstream throttling or access denial for the whole host.
+            if isinstance(exc,PublisherHTTPError) and exc.status in (401,403,429,503):
+                break
+            if len(done)>MAX_QUEUE: raise ValueError("completed frontier exceeds budget")
+            continue
         done.add(url)
         if len(done)>MAX_QUEUE: raise ValueError("completed frontier exceeds budget")
-    return list(documents.values()),list(queue),sorted(done),requests
+    following=list(dict.fromkeys([*queue,*retry]))
+    if len(following)>MAX_QUEUE: raise ValueError("retry frontier exceeds budget")
+    return list(documents.values()),following,sorted(done),requests
 
 
 def main():

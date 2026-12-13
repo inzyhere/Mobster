@@ -69,7 +69,7 @@ def finish(connection,job,documents,pending,seen,error):
         count=import_documents(connection,documents)
         if error:
             failures=min(failures+1,10)
-            delay=min(86400,300*2**min(failures-1,8))
+            delay=min(86400,300*2**min(failures-1,8)) if pending else 86400
         else:
             failures=0
             delay=60 if pending else 86400

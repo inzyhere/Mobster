@@ -65,3 +65,17 @@ class CrawlTests(unittest.TestCase):
         harvest(ORIGIN,fetcher=get,sleeper=lambda _:None,on_diagnostic=events.append)
         self.assertEqual(events[-1]["stage"],"sitemap_xml")
         self.assertEqual(events[-1]["error_type"],"ParseError")
+
+    def test_missing_sitemap_does_not_block_other_sitemaps(self):
+        events=[]
+        robots=ROBOTS+b"Sitemap: https://example.org/videos.xml\n"
+        def get(url,origin,limit):
+            if url.endswith("robots.txt"): return robots
+            if url.endswith("maps.xml"): raise PublisherHTTPError(404)
+            return VIDEO
+        docs,pending,seen,n=harvest(ORIGIN,fetcher=get,sleeper=lambda _:None,on_diagnostic=events.append)
+        self.assertEqual([d[4] for d in docs],["Moon"])
+        self.assertEqual(n,2)
+        self.assertEqual(pending,[])
+        self.assertIn(ORIGIN+"/maps.xml",seen)
+        self.assertTrue(any(e.get("http_status")==404 for e in events))
