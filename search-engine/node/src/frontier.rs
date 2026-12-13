@@ -359,8 +359,9 @@ impl Frontier {
 
     /// Atomically lease due URLs, choosing at most one queue head per host so a
     /// single busy domain cannot crowd other domains out of a bounded claim batch.
-    /// Lower-attempt fresh work precedes repeatedly retried URLs; depth remains
-    /// the next priority so new discovery still expands breadth-first.
+    /// Across ready hosts, prefer the oldest origin schedule (never-fetched
+    /// origins first). Within a host prefer fresh attempts, video-shaped URL
+    /// hints and sitemaps, then depth. General links remain discoverable.
     /// Expired leases are recoverable after a crash.
     pub fn claim_due(&mut self, now: i64, lease_seconds: i64, limit: usize) -> Result<Vec<CrawlJob>> {
         if lease_seconds <= 0 || lease_seconds > MAX_LEASE_SECONDS {
@@ -373,6 +374,8 @@ impl Frontier {
         let lease_until = now.saturating_add(lease_seconds);
         let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
+        // Rank URL shapes as discovery hints, never as video admission evidence.
+        // Apply to existing queued URLs as well as new discoveries.
         let mut statement = tx.prepare(
             "SELECT f.url, f.host, f.depth, f.attempts
              FROM frontier f
@@ -391,10 +394,37 @@ impl Frontier {
                    WHERE candidate.host = f.host
                      AND ((candidate.state = 'queued' AND candidate.next_fetch_at <= ?1)
                        OR (candidate.state = 'leased' AND candidate.lease_until <= ?1))
-                   ORDER BY candidate.attempts ASC, candidate.depth ASC, candidate.next_fetch_at ASC, candidate.discovered_at ASC
+                   ORDER BY candidate.attempts ASC,
+                     CASE
+                       WHEN lower(candidate.url) LIKE '%?search=%'
+                         OR lower(candidate.url) LIKE '%?s=%'
+                         OR lower(candidate.url) LIKE '%/news/%'
+                         OR lower(candidate.url) LIKE '%/blogs/%'
+                         OR lower(candidate.url) LIKE '%/articles/%'
+                         OR lower(candidate.url) LIKE '%/forums/%'
+                         OR lower(candidate.url) LIKE '%/newsletters/%'
+                         OR lower(candidate.url) LIKE '%/podcasts/%' THEN 3
+                       WHEN lower(candidate.url) LIKE '%/watch/%'
+                         OR lower(candidate.url) LIKE '%/watch?v=%'
+                         OR lower(candidate.url) LIKE '%/video/%'
+                         OR lower(candidate.url) LIKE '%/videos/watch/%'
+                         OR lower(candidate.url) LIKE '%/w/%'
+                         OR lower(candidate.url) LIKE '%/talks/%'
+                         OR lower(candidate.url) LIKE '%/episodes/%'
+                         OR lower(candidate.url) LIKE '%/shorts/%' THEN 0
+                       WHEN lower(candidate.url) LIKE '%sitemap%'
+                         OR lower(candidate.url) LIKE '%/videos/%'
+                         OR lower(candidate.url) LIKE '%/video%'
+                         OR lower(candidate.url) LIKE '%/talks%'
+                         OR lower(candidate.url) LIKE '%/film-and-videos/%' THEN 1
+                       ELSE 2 END ASC,
+                     candidate.depth ASC, candidate.next_fetch_at ASC,
+                     candidate.discovered_at ASC, candidate.url ASC
                    LIMIT 1
                )
-             ORDER BY f.attempts ASC, f.depth ASC, f.next_fetch_at ASC, f.discovered_at ASC
+             ORDER BY COALESCE(o.next_allowed_at, 0) ASC,
+                      f.attempts ASC, f.depth ASC, f.next_fetch_at ASC,
+                      f.discovered_at ASC, f.url ASC
              LIMIT ?2"
         )?;
         let selected = statement.query_map(params![now, limit as i64], |row| {
@@ -898,6 +928,36 @@ mod tests {
         assert_eq!(jobs.len(), 2);
         assert_ne!(jobs[0].host, jobs[1].host);
         assert!(frontier.claim_due(2, 30, 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn video_discovery_hints_prioritize_existing_watch_pages() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("frontier.sqlite");
+        {
+            let mut frontier = Frontier::open(&path).unwrap();
+            for (path, depth) in [("news/latest", 1), ("about", 1), ("sitemap.xml", 2), ("video/episode", 3)] {
+                frontier.enqueue(&format!("https://example.org/{path}"), "example.org", depth, 1, 10).unwrap();
+            }
+        }
+        let mut frontier = Frontier::open(&path).unwrap();
+        for (i, expected) in ["video/episode", "sitemap.xml", "about", "news/latest"].iter().enumerate() {
+            let now = 10 + i as i64 * 10;
+            let jobs = frontier.claim_due(now, 30, 1).unwrap();
+            assert_eq!(jobs[0].url, format!("https://example.org/{expected}"));
+            assert!(frontier.mark_done(&jobs[0].url, jobs[0].lease_until, now + 1).unwrap());
+        }
+    }
+
+    #[test]
+    fn single_claim_prefers_least_recently_scheduled_ready_host() {
+        let dir = tempdir().unwrap();
+        let mut frontier = Frontier::open(&dir.path().join("frontier.sqlite")).unwrap();
+        frontier.enqueue("https://one.example/video/a", "one.example", 0, 1, 10).unwrap();
+        frontier.enqueue("https://two.example/talks/b", "two.example", 3, 2, 10).unwrap();
+        frontier.set_origin_schedule("one.example", 9, 1000).unwrap();
+        let jobs = frontier.claim_due(10, 30, 1).unwrap();
+        assert_eq!(jobs[0].host, "two.example");
     }
 
     #[test]
