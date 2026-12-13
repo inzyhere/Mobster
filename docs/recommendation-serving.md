@@ -50,3 +50,18 @@ and topic weights. The older adaptive pairwise fit remains synchronous when
 new feedback warrants a rebuild. Provider/network latency, CPU contention,
 model latency and end-to-end feed performance still need device benchmarks.
 No worker service, database migration or production change is required.
+
+## Time-aware personalization
+
+Android and backend share a temporal interest residual: two-hour recent and
+30-day enduring half-lives, weighted 65/35 and bounded by saturation. It uses
+existing feedback timestamps; no new session identifiers, telemetry or storage.
+Home and Shorts transfer evidence at 25% weight in this component; Music and
+other surfaces remain separate in the temporal component. Explicit rejection
+and dislike override passive consumption in the collapsed training examples.
+Undo events reverse their respective feedback slots. Dynamic Android topic
+chips use elapsed-time decay and a bounded temporal residual. This approximates
+session interests from timestamps; it is not a dedicated session sequence model.
+Existing ranking features remain active, so the entire engine is not governed
+solely by these half-lives. Initial coefficients are heuristic and need
+replay evaluation and real-device validation before release.
