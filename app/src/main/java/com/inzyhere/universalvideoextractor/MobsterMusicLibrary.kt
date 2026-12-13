@@ -201,6 +201,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
     // are never applied to third-party tracks.
     var externalTracks by remember(owner, feedRefresh) { mutableStateOf<List<PlayerQueueItem>>(emptyList()) }
     var externalPage by remember(owner, feedRefresh) { mutableIntStateOf(0) }
+    var externalContinuation by remember(owner, feedRefresh) { mutableStateOf("{}") }
     var externalBusy by remember(owner, feedRefresh) { mutableStateOf(false) }
     var externalMore by remember(owner, feedRefresh) { mutableStateOf(true) }
     var externalError by remember(owner, feedRefresh) { mutableStateOf(false) }
@@ -212,6 +213,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
         val account = owner
         val generation = feedRefresh
         val position = externalPage
+        val continuation = externalContinuation
         val existing = externalTracks
         try {
             val raw = withContext(Dispatchers.IO) {
@@ -219,7 +221,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                 val profile = FeedEngagement.profile(context)
                 profile.put("seen_urls", JSONArray(existing.map { it.url }))
                 com.chaquo.python.Python.getInstance().getModule("feed_bridge")
-                    .callAttr("search_videos", "", 24, position, profile.toString(), "music").toString()
+                    .callAttr("search_videos", "", 24, position, profile.toString(), "music", continuation).toString()
             }
             if (MobsterSession.accountId.value != account || collection != "feed" || feedRefresh != generation) return
             val json = JSONObject(raw)
@@ -239,6 +241,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
             }
             externalTracks = (existing + found).distinctBy { MobsterFeedIdentity.key(it.url) }
             externalEmpty = if (externalTracks.size == existing.size) externalEmpty + 1 else 0
+            externalContinuation = json.optJSONObject("providerContinuation")?.toString() ?: continuation
             externalPage = position + 1
             externalMore = (json.optBoolean("has_more") || (externalTracks.isEmpty() && externalEmpty < 3)) && externalEmpty < 3
             externalError = externalTracks.isEmpty() && !externalMore
@@ -248,7 +251,13 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
     }
     LaunchedEffect(owner, collection, feedRefresh) {
         if (collection == "feed" && externalTracks.isEmpty() && !externalError) {
-            loadExternalMusic()
+            // A virtualized list with no rows has no visible lookahead sentinel.
+            // Explicitly replenish a cold pool until the first batch or bounded failure.
+            repeat(3) {
+                if (externalTracks.isNotEmpty() || !externalMore || externalError) return@repeat
+                loadExternalMusic()
+                if (externalTracks.isEmpty() && externalMore) kotlinx.coroutines.delay(700L * (it + 1))
+            }
         }
     }
     fun playExternal(index: Int) {

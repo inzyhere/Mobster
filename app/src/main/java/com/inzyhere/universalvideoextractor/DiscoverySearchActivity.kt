@@ -438,6 +438,7 @@ private fun DiscoverySearchScreen(
     var directoryHasMore by remember { mutableStateOf(false) }
     var directoryError by remember { mutableStateOf("") }
     var globalResults by remember { mutableStateOf(emptyList<DiscoverySearchResult>()) }
+    var musicContinuation by remember { mutableStateOf("{}") }
     var playlists by remember { mutableStateOf(emptyList<DiscoveryPlaylistResult>()) }
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
     // Bounded, screen-local cache of actual returned titles, isolated by tab.
@@ -739,6 +740,7 @@ private fun DiscoverySearchScreen(
             page = 0
             globalCursor = null
             globalResults = emptyList()
+            musicContinuation = "{}"
             hasMore = false
             consecutiveEmptyPages = 0
             results = emptyList()
@@ -857,13 +859,16 @@ private fun DiscoverySearchScreen(
                     // Discovery must not wait for optional cloud engagement delivery.
                 val profile = FeedEngagement.profile(context)
                     profile.put("seen_urls", JSONArray(results.map { it.url }))
-                    Python.getInstance().getModule("feed_bridge")
-                        .callAttr("search_videos", clean, 24, if (append) page + 1 else 0,
-                            profile.toString(), surfaceFor(tab)).toString()
+                    val bridge = Python.getInstance().getModule("feed_bridge")
+                    if (tab == "Music") bridge.callAttr("search_videos", clean, 24, if (append) page + 1 else 0,
+                        profile.toString(), "music", musicContinuation).toString()
+                    else bridge.callAttr("search_videos", clean, 24, if (append) page + 1 else 0,
+                        profile.toString(), surfaceFor(tab)).toString()
                 }
                 if (requestId != searchGeneration) return@launch
                 val json = JSONObject(raw)
                 page = if (append) page + 1 else 0
+                if (tab == "Music") musicContinuation = json.optJSONObject("providerContinuation")?.toString() ?: musicContinuation
                 if (!json.optBoolean("ok")) {
                     val combined = (if (append) results else emptyList()) + globalResults
                     results = combined.distinctBy { it.url }
@@ -1368,6 +1373,10 @@ private fun DiscoverySearchScreen(
                 }
             } else {
                 val resultListState = key(searchGeneration, selectedTab, nativeMusicOwner) { rememberLazyListState() }
+                MobsterAutomaticTail(resultListState, searchGeneration, MobsterFeedLookahead.MUSIC,
+                    candidate = { if (selectedTab == "Music" && hasMore && !loading) page else null }) {
+                    runSearch(query, "Music", append = true)
+                }
                 // Native rows precede external results. Prefetch relative to their own boundary,
                 // rather than waiting for the end of the mixed-provider result list.
                 LaunchedEffect(resultListState, nativeMusicEnabled, selectedProvider) {
@@ -1511,7 +1520,7 @@ private fun DiscoverySearchScreen(
                             Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.Center) {
                                 CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
                             }
-                        } else if (hasMore) {
+                        } else if (hasMore && selectedTab != "Music") {
                             Surface(
                                 onClick = { runSearch(query, selectedTab, append = true) },
                                 modifier = Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum),

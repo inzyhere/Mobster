@@ -618,6 +618,12 @@ internal fun ShortsFeedScreen(
                     playbackCoordinator = playbackCoordinator,
                     isActive = index == pager.settledPage && screenResumed,
                     shouldPrepare = shouldPrepare,
+                    onVerticalSwipe = { delta ->
+                        if (index == pager.settledPage && !pager.isScrollInProgress) {
+                            val next = (index + delta).coerceIn(0, videos.lastIndex)
+                            if (next != index) scope.launch { pager.animateScrollToPage(next) }
+                        }
+                    },
                     onEnded = {
                         FeedEngagement.record(context, "watch_complete", video.url, video.title,
                             video.uploader, video.platform, value = video.duration.toLong(),
@@ -735,7 +741,8 @@ private fun shortsCreatorKey(video: ShortFeedVideo): String =
 @Composable
 private fun ShortVideoPage(
     video: ShortFeedVideo, index: Int, playbackCoordinator: ShortsPlaybackCoordinator,
-    isActive: Boolean, shouldPrepare: Boolean, onEnded: () -> Unit, onLike: () -> Unit, onDislike: () -> Unit,
+    isActive: Boolean, shouldPrepare: Boolean, onVerticalSwipe: (Int) -> Unit,
+    onEnded: () -> Unit, onLike: () -> Unit, onDislike: () -> Unit,
     onSave: () -> Unit, onNotInterested: () -> Unit, onDownload: () -> Unit, onOpen: () -> Unit
 ) {
     val context = LocalContext.current
@@ -953,12 +960,13 @@ private fun ShortVideoPage(
                 // Reserve separate space for Mobster actions. Do not cover an
                 // official embedded player's controls with our gesture layer.
                 modifier = if (usesOfficialYouTubePlayer)
-                    Modifier.fillMaxSize().padding(top = 80.dp, bottom = 208.dp, end = 76.dp)
+                    Modifier.fillMaxSize().padding(top = 64.dp, bottom = 144.dp, end = 56.dp)
                 else Modifier.fillMaxSize(),
                 isActive = isActive,
                 shouldPlay = isActive && !manuallyPaused,
                 shouldPrepare = shouldPrepare,
                 muted = muted,
+                onVerticalSwipe = onVerticalSwipe,
                 onEnded = onEnded,
                 onDoubleTapLike = {
                     if (nativeLibraryOwner != null) {
@@ -1009,7 +1017,7 @@ private fun ShortVideoPage(
                 listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)))))
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = MobsterSpacing.md, end = 82.dp, bottom = MobsterSpacing.xxl),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(video.title, color = Color.White, style = MaterialTheme.typography.titleMedium,
+            Text(video.title.removeSuffix(" - YouTube"), color = Color.White, style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             // Keep required license attribution, but never expose the provider/source
             // name in the user-facing Shorts overlay.
@@ -1394,6 +1402,7 @@ private fun ShortInlinePlayer(
     shouldPlay: Boolean,
     shouldPrepare: Boolean,
     muted: Boolean,
+    onVerticalSwipe: (Int) -> Unit,
     onEnded: () -> Unit,
     onDoubleTapLike: (() -> Unit)? = null
 ) {
@@ -1738,7 +1747,8 @@ private fun ShortInlinePlayer(
                         }
                     },
                     showFullscreenButton = false,
-                    providerControls = true
+                    providerControls = true,
+                    onVerticalSwipe = onVerticalSwipe
                 )
             } else if (thumbnail.isNotBlank()) {
                 AsyncImage(model = thumbnail, contentDescription = null,

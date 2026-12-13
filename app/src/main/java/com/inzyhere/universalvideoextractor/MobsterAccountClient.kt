@@ -117,6 +117,18 @@ internal class MobsterAccountClient(private val activity: Activity) {
         return AccountError(400, "${association ?: detail} ($code)")
     }
 
+    private fun omitOptionalNulls(value: JSONObject) {
+        for (name in value.keys().asSequence().toList()) {
+            if (value.isNull(name)) value.remove(name)
+            else {
+                value.optJSONObject(name)?.let(::omitOptionalNulls)
+                value.optJSONArray(name)?.let { array ->
+                    for (i in 0 until array.length()) array.optJSONObject(i)?.let(::omitOptionalNulls)
+                }
+            }
+        }
+    }
+
     private fun androidRegistrationOptions(publicKey: JSONObject): JSONObject {
         val request = JSONObject(publicKey.toString())
         fun validateId(value: String, minimum: Int, maximum: Int, name: String) {
@@ -132,14 +144,8 @@ internal class MobsterAccountClient(private val activity: Activity) {
             throw AccountError(400, "Missing passkey account name.")
         // Optional JSON nulls are not valid WebAuthn dictionary members on
         // some Android providers. Keep the actual challenge, RP and identity.
-        fun omitNulls(value: JSONObject) {
-            val names = value.keys().asSequence().toList()
-            for (name in names) {
-                if (value.isNull(name)) value.remove(name)
-                else value.optJSONObject(name)?.let(::omitNulls)
-            }
-        }
-        omitNulls(request)
+        omitOptionalNulls(request)
+        if (!request.has("attestation")) request.put("attestation", "none")
         val offered = request.optJSONArray("pubKeyCredParams") ?: JSONArray()
         val compatible = JSONArray()
         // Keep only server-offered Android-compatible algorithms, ES256 then RS256.
@@ -200,7 +206,11 @@ internal class MobsterAccountClient(private val activity: Activity) {
         val options = MobsterSession.call("POST", "/auth/passkeys/authentication/options", requestBody)
         val publicKey = options.getJSONObject("publicKey")
         requireConfiguredRp(publicKey)
-        val option = GetPublicKeyCredentialOption(publicKey.toString())
+        associationProblem(publicKey)?.let { throw AccountError(400, it) }
+        val normalized = JSONObject(publicKey.toString())
+        omitOptionalNulls(normalized)
+        if (normalized.optJSONArray("allowCredentials")?.length() == 0) normalized.remove("allowCredentials")
+        val option = GetPublicKeyCredentialOption(normalized.toString())
         val reply = try {
             credentials.getCredential(activity, GetCredentialRequest(listOf(option))).credential as? PublicKeyCredential
         } catch (error: GetCredentialCancellationException) { throw error }

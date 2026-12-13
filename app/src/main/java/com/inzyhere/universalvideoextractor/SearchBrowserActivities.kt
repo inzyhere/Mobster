@@ -10,6 +10,7 @@ import android.webkit.CookieManager
 import android.webkit.WebSettings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -101,6 +102,12 @@ class SearchActivity : ComponentActivity() {
                 var title by remember { mutableStateOf(incomingTitle) }
                 var requestHeaders by remember { mutableStateOf(incomingRequestHeaders) }
                 var playlistEntries by remember { mutableStateOf(emptyList<PlaylistMediaEntry>()) }
+                val nativeOwner by MobsterSession.accountId.collectAsState()
+                val playlistOwner = nativeOwner?.let { "native:" + it } ?: "guest"
+                var savedPlaylists by remember(playlistOwner) {
+                    mutableStateOf(MobsterSavedPlaylists.read(this@SearchActivity, playlistOwner))
+                }
+                var showSavedPlaylists by remember { mutableStateOf(false) }
                 var playlistTotalCount by remember { mutableIntStateOf(0) }
                 var selectedPlaylistUrls by remember { mutableStateOf(emptySet<String>()) }
                 var playlistQueueing by remember { mutableStateOf(false) }
@@ -535,6 +542,16 @@ class SearchActivity : ComponentActivity() {
                     }
                 }
 
+                if (showSavedPlaylists) {
+                    androidx.compose.material3.AlertDialog(onDismissRequest = { showSavedPlaylists = false },
+                        title = { Text("Saved playlists") },
+                        text = { MobsterSavedPlaylistRows(playlistOwner, onOpen = { entry ->
+                            showSavedPlaylists = false
+                            startActivity(Intent(this@SearchActivity, SearchActivity::class.java)
+                                .putExtra(EXTRA_ANALYZE_URL, entry.url).putExtra(EXTRA_TITLE, entry.title))
+                        }, onChanged = { savedPlaylists = it }) },
+                        confirmButton = { androidx.compose.material3.TextButton(onClick = { showSavedPlaylists = false }) { Text("Close") } })
+                }
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     Column(
                         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -544,7 +561,9 @@ class SearchActivity : ComponentActivity() {
                             IconButton(onClick = { finish() }) {
                                 Icon(Icons.Outlined.ArrowBack, "Back")
                             }
-                            Text(if (openingPlaylist) "Playlist" else "Search & download", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                            Text(if (openingPlaylist) "Playlist" else "Search & download", modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                            androidx.compose.material3.TextButton(onClick = { showSavedPlaylists = true }) { Text("Saved") }
                         }
                         if (!openingPlaylist) {
                         TextField(
@@ -729,7 +748,30 @@ class SearchActivity : ComponentActivity() {
                                     enabled = selectedPlaylistUrls.isNotEmpty()
                                 ) { Text("Clear") }
                             }
-                            playlistEntries.forEach { item ->
+                            if (isProbablePlaylistUrl(resolvedUrl)) {
+                                val alreadySaved = savedPlaylists.any { it.url == resolvedUrl }
+                                OutlinedButton(onClick = {
+                                    savedPlaylists = MobsterSavedPlaylists.toggle(this@SearchActivity, playlistOwner,
+                                        MobsterSavedPlaylist(resolvedUrl, title.ifBlank { "Playlist" },
+                                            playlistEntries.firstOrNull()?.thumbnail.orEmpty()))
+                                }, modifier = Modifier.fillMaxWidth()) {
+                                    Text(if (alreadySaved) "Remove saved playlist" else "Save playlist")
+                                }
+                            }
+                            playlistEntries.forEachIndexed { index, item ->
+                                fun playEntry() {
+                                    if (playlistQueueing || analyzing) return
+                                    startActivity(Intent(this@SearchActivity, VideoPlayerActivity::class.java).apply {
+                                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, item.url)
+                                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, item.title)
+                                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, item.thumbnail)
+                                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_SURFACE, "home")
+                                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_QUEUE_JSON,
+                                            encodePlayerQueue(playlistEntries.drop(index + 1).map {
+                                                PlayerQueueItem(it.url, it.title, it.thumbnail)
+                                            }))
+                                    })
+                                }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically
@@ -748,11 +790,11 @@ class SearchActivity : ComponentActivity() {
                                         AsyncImage(
                                             model = item.thumbnail,
                                             contentDescription = null,
-                                            modifier = Modifier.size(68.dp),
+                                            modifier = Modifier.size(width = 108.dp, height = 64.dp).clickable { playEntry() },
                                             contentScale = ContentScale.Crop
                                         )
                                     }
-                                    Column(Modifier.weight(1f)) {
+                                    Column(Modifier.weight(1f).padding(start = 10.dp).clickable { playEntry() }) {
                                         Text(item.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2)
                                         if (item.durationSeconds > 0) {
                                             Text(

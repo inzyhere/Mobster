@@ -283,8 +283,48 @@ private class SwipeAwareYouTubeWebView(context: Context) : WebView(context) {
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var downX = 0f
     private var downY = 0f
+    var onVerticalSwipe: ((Int) -> Unit)? = null
+    private var verticalSwipe = false
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        val swipe = onVerticalSwipe
+        if (swipe != null) {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.x
+                    downY = event.y
+                    verticalSwipe = false
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = kotlin.math.abs(event.x - downX)
+                    val dy = kotlin.math.abs(event.y - downY)
+                    if (!verticalSwipe && dy > touchSlop * 2 && dy > dx * 1.5f) {
+                        verticalSwipe = true
+                        val cancel = MotionEvent.obtain(event)
+                        cancel.action = MotionEvent.ACTION_CANCEL
+                        super.onTouchEvent(cancel)
+                        cancel.recycle()
+                    }
+                    if (verticalSwipe) return true
+                }
+                MotionEvent.ACTION_UP -> {
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    if (verticalSwipe) {
+                        verticalSwipe = false
+                        val distance = event.y - downY
+                        if (kotlin.math.abs(distance) >= touchSlop * 4)
+                            swipe(if (distance < 0) 1 else -1)
+                        return true
+                    }
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    verticalSwipe = false
+                }
+            }
+            return super.onTouchEvent(event)
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = event.x
@@ -1225,8 +1265,10 @@ internal fun YouTubeCustomPlayer(
     onUserInteraction: () -> Unit = {},
     resumeProgress: Boolean = false,
     providerControls: Boolean = false,
-    onMinimize: (() -> Unit)? = null
+    onMinimize: (() -> Unit)? = null,
+    onVerticalSwipe: ((Int) -> Unit)? = null
 ) {
+    val latestVerticalSwipe by rememberUpdatedState(onVerticalSwipe)
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val resumeKey = remember(videoId) {
@@ -1403,6 +1445,7 @@ internal fun YouTubeCustomPlayer(
             factory = { viewContext ->
                 SwipeAwareYouTubeWebView(viewContext).apply {
                     webView = this
+                    if (onVerticalSwipe != null) this.onVerticalSwipe = { latestVerticalSwipe?.invoke(it) }
                     // WebView can consume taps even when the custom Mobster controls
                     // have auto-hidden. Observe taps without consuming them so the
                     // Compose overlay can always be revealed again.

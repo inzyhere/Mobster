@@ -906,6 +906,7 @@ def _fetch_youtube_discovery(query, per_source, offset=0):
 def _fetch_indexed_platform_page(label, domain, query, per_source, offset=0):
     """Query public indexes concurrently, returning concrete video routes only."""
     short_only = domain == "youtube.com" and query.strip().lower().endswith("#shorts")
+    audio_index = domain in ("soundcloud.com", "bandcamp.com")
     search_query = "site:%s %s" % (domain + "/shorts" if short_only else domain, query)
     # Search engines expose different page-offset parameters. Without these,
     # every indexed platform returned its first page forever, even while the
@@ -914,7 +915,7 @@ def _fetch_indexed_platform_page(label, domain, query, per_source, offset=0):
     endpoints = (
         ("rss", "https://www.bing.com/search?" + urlencode({"format": "rss", "q": search_query, "first": offset + 1})),
         ("html", "https://html.duckduckgo.com/html/?" + urlencode({"q": search_query, "s": offset})),
-        ("html", "https://www.google.com/search?" + urlencode({"tbm": "vid", "q": search_query, "start": offset})),
+        ("html", "https://www.google.com/search?" + urlencode(dict({"q": search_query, "start": offset}, **({} if audio_index else {"tbm": "vid"})))),
     )
 
     def fetch(kind, endpoint):
@@ -2025,7 +2026,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
     # Keep first paint inside a mobile-friendly budget. Slow providers are
     # abandoned for this batch and can compete again on the next page.
     deadline = time.monotonic() + (
-        4.2 if surface == "music" else
+        7.0 if surface == "music" else
         (2.8 if surface == "home" else (5.0 if surface == "shorts" else (3.0 if surface == "search" else 3.0)))
     )
     # Music search gets a slightly longer aggregation window so SoundCloud can
