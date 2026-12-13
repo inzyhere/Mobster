@@ -11,7 +11,8 @@ def creator_upload_options(api, owner):
     delivery = getattr(api,"media_delivery",None)
     if (service is None or publisher is None or publisher.multipart is not service
             or not isinstance(delivery,CreatorCatalogueDelivery) or delivery.multipart is not service
-            or not tools_ready(publisher.scanner,publisher.extractor)):
+            or not (publisher.verification_ready() if callable(getattr(publisher,"verification_ready",None))
+                    else tools_ready(publisher.scanner,publisher.extractor))):
         return []
     choices = []
     for row in service.store.list_connections(owner)[:10]:
