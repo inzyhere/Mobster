@@ -1078,11 +1078,20 @@ class PostgresFeedRepository:
                 and row[8] == "available",
         }
 
-    def _encode_cursor(self, surface, published_at, content_id, topic_id, creator_id):
-        payload = json.dumps({
+    def _encode_cursor(self, surface, published_at, content_id, topic_id, creator_id,
+                       *, pending=None, older=False):
+        data = {
             "s": surface, "p": _iso(published_at), "i": str(content_id),
             "t": str(topic_id or ""), "c": str(creator_id or ""),
-        }, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        }
+        if pending:
+            # Pack UUIDs to keep the opaque cursor under the HTTP 4096-byte cap.
+            if len(pending) > 80:
+                raise ValueError("candidate window exceeds cursor capacity")
+            data["w"] = base64.urlsafe_b64encode(
+                b"".join(uuid.UUID(str(key)).bytes for key in pending)).decode("ascii")
+            data["o"] = bool(older)
+        payload = json.dumps(data, sort_keys=True, separators=(",", ":")).encode("utf-8")
         signature = hmac.new(self.cursor_secret, payload, hashlib.sha256).digest()
         return base64.urlsafe_b64encode(payload + signature).decode("ascii").rstrip("=")
 
@@ -1099,6 +1108,13 @@ class PostgresFeedRepository:
             if (data.get("s") != surface or data.get("t") != str(topic_id or "")
                     or data.get("c") != str(creator_id or "")):
                 raise ValueError("cursor scope mismatch")
+            if "w" in data:
+                packed = base64.b64decode(data["w"], altchars=b"-_", validate=True)
+                if not packed or len(packed) % 16 or len(packed) > 80 * 16 or type(data.get("o")) is not bool:
+                    raise ValueError("invalid candidate window")
+                data["pending"] = [str(uuid.UUID(bytes=packed[i:i+16])) for i in range(0, len(packed), 16)]
+                if len(set(data["pending"])) != len(data["pending"]):
+                    raise ValueError("duplicate candidate IDs")
             return data
         except (ValueError, TypeError, KeyError, json.JSONDecodeError):
             raise InvalidFeedCursor("invalid or mismatched feed cursor")
@@ -1514,6 +1530,10 @@ class PostgresFeedRepository:
         decoded = self._decode_cursor(cursor, cursor_scope, topic_id, creator_id)
         cursor_time = decoded["p"] if decoded else None
         cursor_id = decoded["i"] if decoded else None
+        pending = decoded.get("pending", []) if decoded else []
+        # New requests rank a bounded lookahead window. Continuations revisit
+        # only signed pending IDs and recheck all current eligibility filters.
+        window_limit = min(80, limit * 3) if surface in {"home", "shorts", "music"} else limit
         if surface == "topic" and not topic_id:
             raise ValueError("topic_id is required for topic feed")
         if surface != "topic" and topic_id:
@@ -1566,8 +1586,9 @@ class PostgresFeedRepository:
                      AND c.availability_state = 'available'
                      AND c.deleted_at IS NULL
                      AND a.account_status = 'active'
-                     AND (%s::timestamptz IS NULL OR c.published_at < %s
-                          OR (c.published_at = %s AND c.content_id < %s::uuid))
+                     AND ((%s::uuid[] IS NOT NULL AND c.content_id = ANY(%s::uuid[]))
+                          OR (%s::uuid[] IS NULL AND (%s::timestamptz IS NULL OR c.published_at < %s
+                          OR (c.published_at = %s AND c.content_id < %s::uuid))))
                      AND (%s <> 'shorts' OR (c.media_type = 'video' AND c.is_short))
                      AND (%s <> 'music' OR (c.media_type = 'audio' AND c.source_type = 'catalogue_asset' AND c.visibility = 'public' AND c.rights_state = 'cleared'))
                      AND (%s::text IS NULL OR
@@ -1593,17 +1614,25 @@ class PostgresFeedRepository:
                    LIMIT %s"""
         params = (
             account_id, account_id,
+            pending or None, pending or None, pending or None,
             cursor_time, cursor_time, cursor_time, cursor_id,
             surface, surface, music_query, music_query, music_query, creator_id, creator_id,
             surface, topic_id,
             account_id, account_id, account_id,
-            account_id, account_id, limit + 1,
+            account_id, account_id, (len(pending) if pending else window_limit + 1),
         )
         with self.connection.cursor() as cur:
             cur.execute(query, params)
             rows = cur.fetchall()
-        has_more = len(rows) > limit
-        rows = rows[:limit]
+        has_more = bool(decoded.get("o")) if pending else len(rows) > window_limit
+        rows = rows if pending else rows[:window_limit]
+        if not rows and pending and has_more:
+            # All pending items became ineligible. Continue beyond the original
+            # window boundary rather than terminating a nonempty older feed.
+            next_cursor = self._encode_cursor(cursor_scope, cursor_time, cursor_id, topic_id, creator_id)
+            return self.get_ranked_feed(feed_session_token, account_id=account_id,
+                surface=surface, limit=limit, cursor=next_cursor, topic_id=topic_id,
+                creator_id=creator_id, music_query=music_query)
         if not rows:
             return {"items": [], "nextCursor": None, "hasMore": False,
                     "feedSessionToken": feed_session_token}
@@ -1629,6 +1658,11 @@ class PostgresFeedRepository:
             candidates, profile, surface=surface, eligibility_filtered=True,
             interaction_catalogue=catalogue,
         )
+        # Freeze the original chronological boundary while draining the ranked
+        # window. Re-ranking pending rows cannot skip or duplicate already served IDs.
+        boundary_time, boundary_id = (cursor_time, cursor_id) if pending else (rows[-1][15], rows[-1][0])
+        remaining = [item["contentId"] for item in ranked[limit:]]
+        ranked = ranked[:limit]
         # Record server-served candidates so client events cannot invent impressions
         # or submit engagement for arbitrary catalogue IDs.
         # A single bounded upsert avoids one database round trip per result.
@@ -1648,9 +1682,9 @@ class PostgresFeedRepository:
                     (session_id, served_ids),
                 )
         next_cursor = None
-        if has_more:
-            last = rows[-1]
-            next_cursor = self._encode_cursor(cursor_scope, last[15], last[0], topic_id, creator_id)
+        if remaining or has_more:
+            next_cursor = self._encode_cursor(cursor_scope, boundary_time, boundary_id,
+                topic_id, creator_id, pending=remaining, older=has_more)
         feed_items = []
         for item in ranked:
             content_id = item["contentId"]
