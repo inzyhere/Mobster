@@ -11,6 +11,7 @@ import re
 import time
 import unicodedata
 import multitask_ranker
+import temporal_interests
 import semantic_vectors
 import two_tower
 from collections import Counter, defaultdict
@@ -381,13 +382,17 @@ def _event_examples(profile, surface, now_ms=None):
             row["positive"] += 1.0
         elif watched >= 8 and ratio >= 0.30:
             row["positive"] += 0.35
-        if row["negative"] > 0 and ratio >= 0.65 and row["satisfaction"] != "negative":
+        if (row["negative"] > 0 and ratio >= 0.65 and row["satisfaction"] != "negative"
+                and row["reaction"] != "dislike" and not row["not_interested"]):
             # A long-consumed item should not be treated as a negative merely
             # because the user eventually swiped to the next clip.
             row["negative"] *= 0.2
         # Explicit satisfaction is the user's direct judgement and must
         # outrank passive watch-completion, replay, and swipe signals.
-        if row["satisfaction"] == "positive":
+        if row["not_interested"] or row["reaction"] == "dislike":
+            label = -max(3.5, row["negative"] - row["positive"])
+            target = -1
+        elif row["satisfaction"] == "positive":
             label = max(3.5, row["positive"] - row["negative"])
             target = 1
         elif row["satisfaction"] == "negative":
@@ -992,6 +997,7 @@ def rank_candidates(videos, profile=None, surface="home", *, use_neural=True, of
     feature_profile["_followed_creator_key_set"] = followed_creator_keys
     exposure_state = _recent_exposure_state(profile, surface)
     outcome_stats = multitask_ranker.build_outcomes(profile, surface, _tokens) if personalization_strength > 0 else {}
+    temporal = temporal_interests.interest_signals(profile, surface, _tokens, now=now.timestamp()) if personalization_strength > 0 else ({}, {})
 
     # Explicit feedback should affect the next ranking immediately, without
     # fitting or applying an unvalidated challenger model in the scoring path.
@@ -1130,7 +1136,8 @@ def rank_candidates(videos, profile=None, surface="home", *, use_neural=True, of
         neural_score = two_tower.score(item, neural_model, _tokens, home_topics._match)
         # An accepted tiny local model is a bounded residual, not a replacement
         # for explicit feedback, eligibility, diversity, or the champion ranker.
-        score = ((positive - negative + outcome + 1.5 * semantic_score + .35 * neural_score) * personalization_strength
+        temporal_score = temporal_interests.score(item, temporal, _tokens)
+        score = ((positive - negative + outcome + 1.5 * semantic_score + .35 * neural_score + 2.0 * temporal_score) * personalization_strength
                  + novelty + freshness + popularity + exploration + surface_bias
                  + learned_score * learned_scale * personalization_strength
                  + 0.18 * content_quality + 0.22 * playability
