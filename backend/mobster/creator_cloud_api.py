@@ -15,7 +15,7 @@ import requests
 
 from .creator_cloud_onboarding import (
     CloudConsentError, begin_cloudflare_consent, exchange_cloudflare_code,
-    storage_options,
+    storage_options, refresh_cloudflare_credentials, CloudReauthorizationRequired,
 )
 from .creator_cloud_store import CredentialVault, CreatorCloudStore
 
@@ -97,9 +97,17 @@ class CreatorCloudService:
 
     def preflight(self, owner, connection_id):
         from .creator_r2_preflight import inspect_r2_access
-        provider, subject, credentials = self.store.read_authorization(owner, connection_id)
-        if provider != "cloudflare_r2":
-            raise CloudConsentError("cloud connection unavailable")
+        def refresh(token):
+            updated = refresh_cloudflare_credentials(client_id=self.client_id,
+                client_secret=self.client_secret, refresh_token=token)
+            return updated
+        try:
+            provider, subject, credentials = self.store.refresh_authorization(
+                owner, connection_id, refresh)
+        except CloudReauthorizationRequired:
+            return {"state": "reauthorization_required", "bucketConfigured": False,
+                    "publicUploadAvailable": False, "availableBytes": None,
+                    "effectiveUploadLimitBytes": 0}
         return inspect_r2_access(owner=owner, connection_id=connection_id,
             provider_subject=subject, credentials=credentials)
 
