@@ -49,7 +49,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.Switch
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
@@ -412,18 +415,20 @@ private fun PlayerScreen(
     var showDownloadOptions by remember(url) { mutableStateOf(false) }
     var fullscreen by remember(url) { mutableStateOf(startFullscreen) }
     var recommendationItems by remember(url) { mutableStateOf(upNext) }
-    var recommendationCursor by remember(url) { mutableStateOf<String?>(null) }
     var recommendationsLoading by remember(url) { mutableStateOf(false) }
     var recommendationsExhausted by remember(url) { mutableStateOf(false) }
     var localRecommendationPage by remember(url) { mutableIntStateOf(0) }
-    var localRecommendations by remember(url) { mutableStateOf(false) }
+    var recommendationContinuation by remember(url) { mutableStateOf("{}") }
+    var recommendationExplore by remember(url) { mutableStateOf(false) }
+    var recommendationEmptyPages by remember(url) { mutableIntStateOf(0) }
+    var recommendationFailure by remember(url) { mutableStateOf(false) }
     var minimizeDrag by remember(url) { mutableFloatStateOf(0f) }
     val minimizeProgress by androidx.compose.animation.core.animateFloatAsState(
         targetValue = minimizeDrag, label = "Video minimization"
     )
     var officialPosition by remember(url) { mutableLongStateOf(startPositionMs) }
     var officialPlaying by remember(url) { mutableStateOf(initiallyPlaying) }
-    val recommendationScrollState = rememberScrollState()
+    val recommendationScrollState = androidx.compose.runtime.key(url) { rememberLazyListState() }
     var description by remember(url) { mutableStateOf("") }
     var descriptionExpanded by remember(url) { mutableStateOf(false) }
     val nativeLibraryOwner by MobsterSession.accountId.collectAsState()
@@ -601,7 +606,7 @@ private fun PlayerScreen(
                         "rank_candidates_json",
                         candidates.toString(),
                         profile.toString(),
-                        recommendationSurface,
+                        if (recommendationSurface in setOf("live", "shorts")) recommendationSurface else "home",
                         url
                     ).toString()
                 val ranked = JSONArray(rankedJson)
@@ -618,85 +623,90 @@ private fun PlayerScreen(
 
     suspend fun loadMoreRecommendations() {
         if (recommendationsLoading || recommendationsExhausted) return
-        val query = title.trim().take(200).ifBlank { uploader.trim().take(200) }
-        if (query.length < 2) {
-            recommendationsExhausted = true
-            return
-        }
-        val requestOwner = MobsterFeedOwner.capture()
-        val requestedCursor = recommendationCursor
+        val owner = MobsterFeedOwner.capture()
+        val surface = if (recommendationSurface in setOf("shorts", "live")) recommendationSurface else "home"
+        val query = if (recommendationExplore) "" else title.trim().take(100).ifBlank { uploader.trim().take(100) }
+        val requestedPage = localRecommendationPage
+        val requestedLane = recommendationContinuation
+        val existing = recommendationItems
         recommendationsLoading = true
+        recommendationFailure = false
         try {
-            val remote = if (localRecommendations) null else try {
-                MobsterApi.discoverVideos(query = query, cursor = requestedCursor, limit = 20, regionCode = "IN")
-            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-            catch (_: Exception) { null }
-            if (!requestOwner.matchesCurrent()) return
-            val knownUrls = recommendationItems.mapTo(mutableSetOf()) { MobsterFeedIdentity.key(it.url) }
-            fun eligible(item: PlayerQueueItem) = isValidPlayerUrl(item.url) &&
-                MobsterFeedIdentity.key(item.url) != MobsterFeedIdentity.key(url) &&
-                knownUrls.add(MobsterFeedIdentity.key(item.url))
-            var additions = remote?.items.orEmpty().mapNotNull { video ->
-                if (video.canonicalUrl.isBlank() || video.title.isBlank()) null else PlayerQueueItem(
-                    url = video.canonicalUrl, title = video.title, thumbnail = video.thumbnailUrl,
-                    uploader = video.creatorName, platform = video.providerId, channelId = video.creatorId)
-            }.filter(::eligible)
-            if (remote == null || (recommendationItems.isEmpty() && additions.isEmpty() && remote.nextCursor.isNullOrBlank())) {
-                localRecommendations = true
-                val nextPage = localRecommendationPage
-                val previous = recommendationItems.map { it.url } + url
-                val fallback = withContext(Dispatchers.IO) {
-                    ensureVidzapPython(context)
-                    val profile = FeedEngagement.profile(context)
-                    FeedEngagement.addSeenCandidates(profile, previous)
-                    val bridge = Python.getInstance().getModule("feed_bridge")
-                    val surface = if (recommendationSurface in setOf("shorts", "live")) recommendationSurface else "home"
-                    val term = if (nextPage == 0) query.take(100) else uploader.take(100)
-                    val result = JSONObject(bridge.callAttr("search_videos", term, 20, nextPage,
-                        profile.toString(), surface).toString())
-                    if ((result.optJSONArray("videos")?.length() ?: 0) > 0) result else
-                        JSONObject(bridge.callAttr("search_videos", "", 20, nextPage, profile.toString(), surface).toString())
-                }
-                if (!requestOwner.matchesCurrent()) return
-                val rows = fallback.optJSONArray("videos") ?: JSONArray()
-                additions = buildList {
-                    for (i in 0 until rows.length()) {
-                        val row = rows.optJSONObject(i) ?: continue
-                        if (row.optBoolean("is_live") != (recommendationSurface == "live")) continue
-                        add(PlayerQueueItem(url = row.optString("url"), title = row.optString("title"),
-                            thumbnail = row.optString("thumbnail"), uploader = row.optString("uploader"),
-                            platform = row.optString("platform"), channelId = row.optString("channel_id")))
-                    }
-                }.filter(::eligible)
-                localRecommendationPage++
-                recommendationsExhausted = !fallback.optBoolean("has_more") || (additions.isEmpty() && nextPage >= 2)
-            } else {
-                recommendationCursor = remote.nextCursor
-                recommendationsExhausted = remote.nextCursor.isNullOrBlank() || remote.nextCursor == requestedCursor
+            val result = withContext(Dispatchers.IO) {
+                ensureVidzapPython(context)
+                val profile = FeedEngagement.profile(context)
+                FeedEngagement.addSeenCandidates(profile, existing.map { it.url } + url)
+                JSONObject(Python.getInstance().getModule("feed_bridge")
+                    .callAttr("search_videos", query, 16, requestedPage, profile.toString(),
+                        surface, requestedLane).toString())
             }
-            val ranked = rankPlayerRecommendations(recommendationItems + additions)
-            if (!requestOwner.matchesCurrent()) return
-            recommendationItems = ranked
-        } catch (error: kotlinx.coroutines.CancellationException) {
-            throw error
+            if (!owner.matchesCurrent()) return
+            val known = existing.mapTo(mutableSetOf()) { MobsterFeedIdentity.key(it.url) }
+            known.add(MobsterFeedIdentity.key(url))
+            val rows = result.optJSONArray("videos") ?: JSONArray()
+            val candidates = buildList {
+                for (i in 0 until rows.length()) {
+                    val row = rows.optJSONObject(i) ?: continue
+                    val candidate = row.optString("url")
+                    val candidateTitle = row.optString("title")
+                    if (!isValidPlayerUrl(candidate) || candidateTitle.isBlank() ||
+                        row.optBoolean("is_live") != (surface == "live") ||
+                        !known.add(MobsterFeedIdentity.key(candidate))) continue
+                    if (surface != "shorts" && MobsterMediaSurfacePolicy.shortCandidate(candidate,
+                            row.optInt("duration"), row.optInt("width"), row.optInt("height"))) continue
+                    add(PlayerQueueItem(url = candidate, title = candidateTitle,
+                        thumbnail = row.optString("thumbnail"), uploader = row.optString("uploader"),
+                        platform = row.optString("platform"), channelId = row.optString("channel_id"),
+                        channelUrl = row.optString("channel_url")))
+                }
+            }
+            val ranked = rankPlayerRecommendations(candidates)
+            if (!owner.matchesCurrent()) return
+            // Preserve the visible prefix; rank only the newly fetched batch.
+            recommendationItems = (existing + ranked).distinctBy { MobsterFeedIdentity.key(it.url) }
+            recommendationEmptyPages = if (ranked.isEmpty()) recommendationEmptyPages + 1 else 0
+            recommendationFailure = !result.optBoolean("ok") && ranked.isEmpty()
+            result.optJSONObject("adaptive_ranker")?.let { FeedEngagement.saveAdaptiveRankerModel(context, it) }
+            val nextLane = result.optJSONObject("providerContinuation")?.toString()
+            if (!recommendationExplore && (ranked.isEmpty() || !result.optBoolean("has_more") || requestedPage >= 2)) {
+                // Related candidates are finite. Continue into the personalized Home lanes.
+                recommendationExplore = true
+                localRecommendationPage = 0
+                recommendationContinuation = "{}"
+                recommendationEmptyPages = 0
+            } else {
+                localRecommendationPage = requestedPage + 1
+                recommendationContinuation = nextLane ?: requestedLane
+                if (recommendationExplore && recommendationEmptyPages >= 4) recommendationsExhausted = true
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
-            android.util.Log.w("MobsterPlayer", "Recommendation page unavailable: ${error.javaClass.simpleName}")
-            if (requestOwner.matchesCurrent()) recommendationsExhausted = true
+            if (owner.matchesCurrent()) {
+                recommendationFailure = true
+                recommendationEmptyPages++
+                if (recommendationEmptyPages >= 4) recommendationsExhausted = true
+            }
         } finally {
             recommendationsLoading = false
         }
     }
 
-    LaunchedEffect(url, title) { loadMoreRecommendations() }
-    LaunchedEffect(
-        recommendationScrollState.value,
-        recommendationScrollState.maxValue,
-        recommendationItems.size,
-        recommendationCursor
-    ) {
-        val nearEnd = recommendationScrollState.maxValue > 0 &&
-            recommendationScrollState.value >= recommendationScrollState.maxValue - 600
-        if (nearEnd) loadMoreRecommendations()
+    // Keep one in-flight request. A completed empty page can advance the lane
+    // even when the list size and scroll extent have not changed.
+    LaunchedEffect(url, title, fullscreen) {
+        if (fullscreen || !liveStreamId.isNullOrBlank()) return@LaunchedEffect
+        while (true) {
+            val layout = recommendationScrollState.layoutInfo
+            val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+            val nearEnd = layout.totalItemsCount > 0 &&
+                lastVisible >= (layout.totalItemsCount - 7).coerceAtLeast(0)
+            if (!recommendationsExhausted && !recommendationsLoading &&
+                (recommendationItems.isEmpty() || nearEnd)) {
+                loadMoreRecommendations()
+                delay(if (recommendationEmptyPages > 0) 1200L * recommendationEmptyPages.coerceAtMost(4) else 350L)
+            } else delay(500)
+        }
     }
 
     fun toggleCreatorFollow() {
@@ -924,12 +934,15 @@ private fun PlayerScreen(
             }
 
             if (!fullscreen) {
-                Column(
-                    Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()
-                        .mobsterAmbientThumbnail(thumbnail)
-                        .verticalScroll(recommendationScrollState).padding(MobsterSpacing.md),
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()
+                        .mobsterAmbientThumbnail(thumbnail),
+                    state = recommendationScrollState,
+                    contentPadding = PaddingValues(MobsterSpacing.md),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    item(key = "video-details") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         title,
                         modifier = Modifier.fillMaxWidth().padding(top = MobsterSpacing.xs),
@@ -1099,18 +1112,12 @@ private fun PlayerScreen(
                                     }
                                 )
                             }
-                            if (recommendationItems.isEmpty() && !recommendationsLoading) {
-                                Text("No recommendations available", style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                TextButton(onClick = {
-                                    recommendationsExhausted = false
-                                    recommendationCursor = null
-                                    localRecommendationPage = 0
-                                    localRecommendations = false
-                                    actionScope.launch { loadMoreRecommendations() }
-                                }) { Text("Retry") }
-                            }
-                            recommendationItems.forEachIndexed { index, item ->
+                        }
+                    }
+                    }
+                    }
+                    if (liveStreamId.isNullOrBlank()) {
+                        itemsIndexed(recommendationItems, key = { _, item -> MobsterFeedIdentity.key(item.url) }) { index, item ->
                                 Surface(
                                     onClick = { launchQueuedVideo(item, recommendationItems.drop(index + 1)) },
                                     modifier = Modifier.fillMaxWidth(),
@@ -1150,18 +1157,34 @@ private fun PlayerScreen(
                                         }
                                     }
                                 }
-                            }
                         }
                     }
                     if (recommendationsLoading) {
+                        item(key = "recommendations-loading") {
                         Box(Modifier.fillMaxWidth().padding(vertical = 18.dp), contentAlignment = Alignment.Center) {
                             androidx.compose.material3.CircularProgressIndicator(
                                 modifier = Modifier.size(22.dp),
                                 strokeWidth = 2.dp
                             )
                         }
+                        }
                     }
-                    Spacer(Modifier.height(MobsterSpacing.sm))
+                    if (recommendationsExhausted && !recommendationsLoading) {
+                        item(key = "recommendations-retry") {
+                        Column {
+                        Text(if (recommendationFailure) "Sources temporarily unavailable" else "Finding more videos is taking longer",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        TextButton(onClick = {
+                            recommendationEmptyPages = 0
+                            recommendationsExhausted = false
+                            recommendationFailure = false
+                            recommendationContinuation = "{}"
+                            localRecommendationPage++
+                        }) { Text("Retry") }
+                        }
+                        }
+                    }
+                    item(key = "recommendations-bottom") { Spacer(Modifier.height(MobsterSpacing.sm)) }
                 }
             }
         }
