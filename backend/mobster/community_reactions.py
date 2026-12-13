@@ -27,13 +27,13 @@ def set_post_like(connection, account_id, payload):
                                AND asset.source_type = 'catalogue_asset'
                                AND asset.visibility = 'public' AND asset.publication_state = 'published'
                                AND asset.rights_state = 'cleared' AND asset.moderation_state = 'approved'
-                               AND asset.safety_state = 'clean' AND asset.availability_state = 'available'
+                               AND asset.safety_state IN ('clean','unscanned') AND asset.availability_state = 'available'
                                AND asset.deleted_at IS NULL)))
                          AND sp.publication_state = 'published' AND sp.visibility = 'public'
                          AND ci.publication_state = 'published' AND ci.visibility = 'public'
                          AND ci.moderation_state = 'approved'
                          AND ci.rights_state IN ('pending','cleared')
-                         AND ci.safety_state = 'clean' AND ci.availability_state = 'available'
+                         AND ci.safety_state IN ('clean','unscanned') AND ci.availability_state = 'available'
                          AND ci.deleted_at IS NULL AND a.account_status = 'active'
                          AND NOT EXISTS (SELECT 1 FROM account_block b
                              WHERE (b.blocker_account_id = %s AND b.blocked_account_id = a.account_id)
