@@ -1201,28 +1201,39 @@ def rank_candidates(videos, profile=None, surface="home", *, use_neural=True, of
 
 
 def rank_candidates_json(candidates_json, profile_json="{}", surface="home", exclude_url=""):
-    """JSON bridge for Android player suggestions; uses the same local feed ranker."""
-    candidates = []
+    """JSON bridge: enforce known exclusions before ranking or fallback."""
     try:
         candidates = json.loads(candidates_json) if isinstance(candidates_json, str) else candidates_json
+    except (TypeError, ValueError):
+        candidates = []
+    try:
         profile = json.loads(profile_json) if isinstance(profile_json, str) else profile_json
-        if not isinstance(candidates, list):
-            candidates = []
-        if not isinstance(profile, dict):
-            profile = {}
-        candidates = [
-            item for item in candidates
-            if isinstance(item, dict) and str(item.get("url") or "") != str(exclude_url or "")
-        ]
+    except (TypeError, ValueError):
+        profile = {}
+    if not isinstance(profile, dict):
+        profile = {}
+    blocked = profile.get("blocked_urls") or []
+    if not isinstance(blocked, (list, tuple, set)):
+        blocked = []
+    blocked = {value for value in blocked if isinstance(value, str)}
+    blocked.add(str(exclude_url or ""))
+    eligible = []
+    seen = set()
+    for item in candidates if isinstance(candidates, list) else []:
+        if not isinstance(item, dict):
+            continue
+        url = str(item.get("url") or "")
+        if url in blocked or url in seen:
+            continue
+        seen.add(url)
+        eligible.append(item)
+    try:
         ranking_surface = surface if surface in ("home", "shorts", "music", "live") else "home"
-        ranked = rank_candidates(candidates, profile, ranking_surface)
+        ranked = rank_candidates(eligible, profile, ranking_surface)
         return json.dumps(ranked, ensure_ascii=False, separators=(",", ":"))
     except Exception:
-        fallback = candidates if isinstance(candidates, list) else []
-        return json.dumps([
-            item for item in fallback
-            if isinstance(item, dict) and str(item.get("url") or "") != str(exclude_url or "")
-        ], ensure_ascii=False, separators=(",", ":"))
+        # Preserve explicit exclusions even when an optional model fails.
+        return json.dumps(eligible, ensure_ascii=False, separators=(",", ":"))
 
 
 def evaluate_neural_ranking(cases, k=10):
