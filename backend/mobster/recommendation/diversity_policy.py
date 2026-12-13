@@ -23,10 +23,11 @@ def _jaccard(a, b):
 
 class DiversityPolicy:
     def __init__(self, *, tokenize, surface, query, positive=(), negative=(),
-                 seen=(), strength=.65):
+                 seen=(), strength=.65, adaptive_bonus=None):
         self.enabled = surface in {"home", "shorts", "music"} and not str(query or "").strip()
         self.explore = self.enabled and strength > 0
         self.tokenize = tokenize
+        self.adaptive_bonus = adaptive_bonus
         self.positive = set(positive)
         self.negative = set(negative)
         self.seen = set(seen)
@@ -83,7 +84,8 @@ class DiversityPolicy:
             if creator and creator in recent_creators:
                 continue
             familiarity = len(terms & self.positive) / len(terms)
-            value = score - familiarity - self.redundancy(item)
+            bonus = self.adaptive_bonus(item) if self.adaptive_bonus is not None else 0.
+            value = score - familiarity - self.redundancy(item) + bonus
             if best_value is None or value > best_value:
                 best_index, best_value = index, value
         return best_index
