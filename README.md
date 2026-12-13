@@ -6,11 +6,11 @@
 
 Android-first · Source-available · Actively developed
 
-[Vision](#the-vision) · [Features](#what-mobster-does) · [Showcase](#showcase) · [Architecture](#architecture) · [Contribute](#build-with-us)
+[Download APK](https://github.com/inzyhere/UniversalVideoExtractor/releases) · [Vision](#the-vision) · [Features](#what-mobster-does) · [Showcase](#showcase) · [Architecture](#architecture) · [Contribute](#build-with-us)
 
 </div>
 
-> **Development preview:** Android 0.6.0. The source is public, but this is not a production-ready app or a general APK distribution release. Provider support, playback, offline availability and cross-device synchronization vary. Web and iOS are planned.
+> **Development preview:** Android 0.6.0. The source is public, but this is not a production-ready app. Public testing builds, when available, are listed in GitHub Releases. Provider support, playback, offline availability and cross-device synchronization vary. Web and iOS are planned.
 
 ## The vision
 
@@ -36,6 +36,18 @@ Read the [product vision](docs/MOBSTER_PRODUCT_VISION.md) and [universal media p
 | Search directory | Shared general-web directory API, provider adapters and experimental Rust search infrastructure; limited upstream quotas. |
 
 Live audience expression is designed around **Pulse**: shared, voluntary feelings during a live moment, not a separate reaction counter. Full live and collaboration experiences remain evolving work.
+
+## What makes Mobster different
+
+- **Entire playlist as one video:** combine compatible, authorized playlist videos into one MP4, or download selected entries individually.
+- **Media detection outside Mobster:** receive shared links, detect clipboard links and optionally surface contextual media actions from Android-exposed information in supported apps and browsers. User permission is required.
+- **One media hub:** discover, stream and save supported public media from multiple providers, without switching between separate download and playback apps.
+- **Download your way:** choose available video/audio formats and quality, schedule downloads, manage the background queue and play offline files.
+- **Persistent playback:** native video mini-player and a dedicated artwork-led music player with queue controls; provider-controlled playback where required.
+- **Personalized discovery:** interest-ranked Home, Shorts, Live and Music feeds with predictive pagination and continuous video recommendations.
+- **Playlist library:** open videos by artwork or title, browse an ordered queue, and save playlists locally for later.
+
+These are development capabilities, not a guarantee that every provider or file is supported. Download only authorized media; protected streams and access controls are not bypassed.
 
 ## Showcase
 
@@ -88,7 +100,9 @@ Advertising and creator monetization are future possibilities, not current featu
 
 ## Downloads and release status
 
-Official APKs will be listed on [GitHub Releases](https://github.com/inzyhere/UniversalVideoExtractor/releases). Install only maintainer-published builds with a verified checksum. The current development source is not a verified release; an uploaded older debug APK is not evidence of the latest fixes being compiled. Android build and on-device verification are required before publishing a fixed beta.
+[**Download Mobster for Android**](https://github.com/inzyhere/UniversalVideoExtractor/releases)
+
+Android 10+ · ARM64-v8a. The one-time maintainer-authorized CI build publishes a debug-signed 0.6.0 testing pre-release only if compilation and APK signature verification succeed. The release includes an APK and SHA-256 checksum. It is not a stable or device-verified release. A different signing certificate may prevent updating an existing installation; back up data before changing installations.
 
 Recent development: artwork-led native Music, continuous recommendations using Home ranking, native-account notification routing, public audio-track discovery improvements, and publish-on-submit for new community posts with eligible attachments. Actual provider playback and passkey creation still depend on real-device verification. Uploaded media must pass storage, safety and rights checks before becoming publicly accessible; legacy drafts are not automatically exposed.
 
@@ -113,7 +127,7 @@ Android baseline: Android 10 (API 29) or later, target SDK 36, ARM64-v8a. Inspec
 - [Global web search](docs/MOBSTER_GLOBAL_WEB_SEARCH.md)
 - [Platform extraction](docs/platform-extraction.md)
 
-Automated GitHub workflows are currently disabled. Local development/testing is permitted under the license. Official review APKs are maintainer-controlled; no APK build or production deployment is authorized by a contribution.
+GitHub Actions APK publishing is restricted to the explicit one-time maintainer release trigger; ordinary pushes and contributions do not build APKs. Local development/testing is permitted under the license. No production deployment is authorized by a contribution.
 
 ## Build with us
 
