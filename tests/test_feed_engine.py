@@ -114,6 +114,19 @@ class MultilingualAndPlayerRankingTests(unittest.TestCase):
         ))
         self.assertEqual([item["url"] for item in ranked], ["https://video.example/other"])
 
+    def test_player_fallback_keeps_blocked_and_duplicate_urls_excluded(self):
+        candidates = [
+            {"url": "https://video.example/current", "title": "Current"},
+            {"url": "https://video.example/blocked", "title": "Blocked"},
+            {"url": "https://video.example/eligible", "title": "Eligible"},
+            {"url": "https://video.example/eligible", "title": "Duplicate"},
+        ]
+        profile = {"blocked_urls": ["https://video.example/blocked"]}
+        with patch.object(recommendation_engine, "rank_candidates", side_effect=RuntimeError("optional model failed")):
+            ranked = json.loads(recommendation_engine.rank_candidates_json(
+                json.dumps(candidates), json.dumps(profile), "home", candidates[0]["url"]))
+        self.assertEqual(ranked, [candidates[2]])
+
     def test_player_json_ranker_fails_open_for_malformed_profile(self):
         candidates = [{"url": "https://video.example/one", "title": "One"}]
         ranked = json.loads(recommendation_engine.rank_candidates_json(
