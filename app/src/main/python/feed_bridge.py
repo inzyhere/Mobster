@@ -64,6 +64,7 @@ PLATFORM_SEARCHES = VIDEO_PLATFORM_SEARCHES + [
 MUSIC_PLATFORM_SEARCHES = [
     ("scsearch", "SoundCloud", "soundcloud.com"),
     ("websearch", "Bandcamp", "bandcamp.com"),
+    ("commons_audio", "Wikimedia Commons", "commons.wikimedia.org"),
 ]
 
 _MUSIC_EXCLUDED_TERMS = (
@@ -477,14 +478,32 @@ def _creator_identity(entry):
     }
 
 
+def _public_thumbnail(value):
+    if not isinstance(value, str):
+        return ""
+    value = unescape(value.strip())
+    if value.startswith("//"):
+        value = "https:" + value
+    try:
+        parsed = urlparse(value)
+        if (parsed.scheme == "https" and parsed.hostname and not parsed.username
+                and not parsed.password and parsed.port in (None, 443)):
+            return value
+    except ValueError:
+        pass
+    return ""
+
+
 def _entry_thumbnail(entry, video_id, extractor):
-    thumbnail = entry.get("thumbnail") or ""
+    thumbnail = _public_thumbnail(entry.get("thumbnail"))
     if not thumbnail:
         thumbnails = entry.get("thumbnails") or []
-        if thumbnails:
-            thumbnail = thumbnails[-1].get("url") or thumbnails[0].get("url") or ""
-    if not thumbnail and "youtube" in str(extractor or "").lower() and video_id:
-        thumbnail = "https://i.ytimg.com/vi/%s/hqdefault.jpg" % video_id
+        if isinstance(thumbnails, list):
+            thumbnail = next((_public_thumbnail(row.get("url")) for row in reversed(thumbnails)
+                              if isinstance(row, dict) and _public_thumbnail(row.get("url"))), "")
+    if not thumbnail and "youtube" in str(extractor or "").lower():
+        if re.fullmatch(r"[A-Za-z0-9_-]{11}", str(video_id or "")):
+            thumbnail = "https://i.ytimg.com/vi/%s/hqdefault.jpg" % video_id
     return thumbnail
 
 
@@ -518,25 +537,18 @@ def _is_short_candidate(item):
 
 
 def _shorts_surface_candidate(item, url=None):
-    """Match the Android vertical feed policy, not duration-only discovery."""
+    """Short clips need a short duration or explicit route, not portrait dimensions."""
     url = str(url or item.get("url") or item.get("webpage_url") or "")
-    if _explicit_true(item.get("is_live")) or str(item.get("live_status") or "").lower() == "is_live":
+    if _explicit_true(item.get("is_live")) or str(item.get("live_status") or "").lower() in ("is_live", "is_upcoming"):
         return False
     try:
         duration = int(float(item.get("duration") or 0))
     except (TypeError, ValueError, OverflowError):
-        duration = 0
-    if duration < 0 or duration > 180:
         return False
-    width = _safe_nonnegative_int(item.get("width"))
-    height = _safe_nonnegative_int(item.get("height"))
-    dimensions = 1 <= width <= 16384 and 1 <= height <= 16384
-    if dimensions and width >= height:
+    if not 0 <= duration <= 180:
         return False
     path = urlparse(url).path.lower()
-    if "/shorts/" in path or "/reel/" in path:
-        return True
-    return 0 < duration <= 180 and dimensions and 0.45 <= width / height <= 0.85
+    return 0 < duration <= 180 or "/shorts/" in path or "/reel/" in path
 
 
 class _PublicSearchParser(HTMLParser):
@@ -798,7 +810,7 @@ def _fetch_open_graph_thumbnail(page_url):
             body = response.read(512 * 1024).decode("utf-8", "replace")
         parser = _OpenGraphImageParser()
         parser.feed(body)
-        return parser.image
+        return _public_thumbnail(parser.image)
     except Exception:
         return ""
 
@@ -1469,6 +1481,62 @@ def _fetch_youtube_live_page(query, per_source, offset=0):
     return rows
 
 
+def _fetch_wikimedia_commons_audio(query, per_source, offset=0):
+    """Find directly playable, license-identified public audio files, not playlists."""
+    count = max(1, min(16, int(per_source or 8)))
+    params = urlencode({
+        "action": "query", "generator": "search", "gsrsearch": str(query).strip() + " filetype:audio",
+        "gsrnamespace": 6, "gsrlimit": min(32, count * 2), "gsroffset": max(0, int(offset)),
+        "prop": "imageinfo", "iiprop": "url|mime|mediatype|extmetadata",
+        "iiextmetadatafilter": "LicenseShortName|LicenseUrl|Artist|ObjectName|ImageDescription",
+        "format": "json", "formatversion": 2,
+    })
+    request = Request("https://commons.wikimedia.org/w/api.php?" + params,
+                      headers={"User-Agent": "Mobster/1.0 (public music discovery)", "Accept": "application/json"})
+    with urlopen(request, timeout=4.0) as response:
+        payload = json.loads(response.read(2 * 1024 * 1024).decode("utf-8", "replace"))
+    pages = (payload.get("query") or {}).get("pages") or []
+    if isinstance(pages, dict):
+        pages = list(pages.values())
+    rows = []
+    for page in pages:
+        if not isinstance(page, dict):
+            continue
+        infos = page.get("imageinfo") or []
+        if not infos or not isinstance(infos[0], dict):
+            continue
+        info = infos[0]
+        media = _commons_https_media_url(info.get("url"))
+        if not media or not urlparse(media).path.lower().endswith((".mp3", ".ogg", ".opus", ".wav", ".flac", ".m4a", ".oga")):
+            continue
+        if not (str(info.get("mime", "")).startswith("audio/") or info.get("mediatype") == "AUDIO"):
+            continue
+        meta = info.get("extmetadata") or {}
+        def field(name):
+            value = meta.get(name) or {}
+            return value.get("value", "") if isinstance(value, dict) else value
+        license_name = _commons_plain_text(field("LicenseShortName"), 100)
+        license_url = str(field("LicenseUrl") or "").strip()
+        if not _commons_allowed_license(license_name, license_url):
+            continue
+        file_title = str(page.get("title") or "")
+        title = _commons_plain_text(field("ObjectName"), 180) or file_title.removeprefix("File:")
+        description = _commons_plain_text(field("ImageDescription"), 1200)
+        # Commons includes speech, sound effects and recordings of pronunciation.
+        # Require music evidence instead of treating every audio file as a song.
+        evidence = (title + " " + description).lower()
+        if not re.search(r"\b(music|song|songs|instrumental|orchestra|symphony|concerto|piano|guitar|jazz|folk|opera|singer|melody|composition|recording of a performance|chant|raga|raag)\b", evidence):
+            continue
+        rows.append({"id": str(page.get("pageid") or file_title), "webpage_url": media,
+                     "source_url": "https://commons.wikimedia.org/wiki/" + quote(file_title.replace(" ", "_"), safe=""),
+                     "title": title, "description": description, "extractor_key": "WikimediaCommons",
+                     "artist": _commons_plain_text(field("Artist"), 180), "category": "Music",
+                     "license": license_name, "license_url": license_url, "_indexed_result": False})
+        if len(rows) >= count:
+            break
+    return rows
+
+
 def _fetch_platform_page(prefix, label, domain, query, surface, offset, per_source):
     if prefix == "ytsearch" and surface == "live":
         return _fetch_youtube_live_page(query, per_source, offset)
@@ -1476,6 +1544,8 @@ def _fetch_platform_page(prefix, label, domain, query, surface, offset, per_sour
         return _fetch_sepia_search_videos(query, per_source, offset)
     if prefix == "commons_search":
         return _fetch_wikimedia_commons_videos(query, per_source, offset)
+    if prefix == "commons_audio":
+        return _fetch_wikimedia_commons_audio(query, per_source, offset)
     if prefix == "ia_search":
         return _fetch_internet_archive_videos(query, per_source, offset)
     if prefix == "websearch" and domain:
@@ -2125,7 +2195,8 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
                 finally:
                     if lanes is not None:
                         _LANE_BROKER.consume(lane_tasks[future][0], future)
-            if videos and first_result_at is None:
+            if first_result_at is None and (any(_is_music_candidate(item) for item in videos)
+                    if surface == "music" else bool(videos)):
                 first_result_at = time.monotonic()
     finally:
         # Do not block this request while slow providers finish in the background.
@@ -2290,6 +2361,17 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
     if live_intent:
         mixed.sort(key=_live_search_priority)
     # Resolve public poster metadata concurrently when search indexes omit images.
+    # Sanitize all artwork and recover YouTube poster URLs from canonical IDs,
+    # including provider rows whose flat extractor omitted the thumbnail.
+    for item in mixed:
+        thumb = _public_thumbnail(item.get("thumbnail"))
+        if not thumb and str(item.get("platform") or "").lower() == "youtube":
+            parsed = urlparse(str(item.get("url") or ""))
+            video_id = (parse_qs(parsed.query).get("v") or [""])[0]
+            if not video_id and (parsed.path.startswith(("/shorts/", "/embed/")) or parsed.hostname == "youtu.be"):
+                video_id = parsed.path.rstrip("/").rsplit("/", 1)[-1]
+            thumb = _entry_thumbnail({}, video_id or item.get("id"), "youtube")
+        item["thumbnail"] = thumb
     mixed = _enrich_missing_thumbnails(mixed, maximum=min(16, limit))
 
     continuation_fields = {"providerContinuation": lanes.export()} if lanes is not None else {}
