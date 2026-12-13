@@ -557,8 +557,13 @@ private fun PlayerScreen(
                     blocked.optString(index).takeIf { it.isNotBlank() }?.let { add(it) }
                 }
             }
-            val eligible = items.filter { it.url != url && it.url !in blockedUrls }
-                .distinctBy { MobsterFeedIdentity.key(it.url) }
+            val blockedKeys = blockedUrls.mapTo(HashSet()) { MobsterFeedIdentity.key(it) }
+            val currentKey = MobsterFeedIdentity.key(url)
+            val eligible = items.filter {
+                isValidPlayerUrl(it.url) && MobsterFeedIdentity.key(it.url) != currentKey &&
+                    MobsterFeedIdentity.key(it.url) !in blockedKeys
+            }.distinctBy { MobsterFeedIdentity.key(it.url) }
+            val byUrl = eligible.associateBy { it.url }
             runCatching {
                 ensureVidzapPython(context)
                 val candidates = JSONArray().apply {
@@ -587,18 +592,10 @@ private fun PlayerScreen(
                 val ranked = JSONArray(rankedJson)
                 (0 until ranked.length()).mapNotNull { index ->
                     val item = ranked.optJSONObject(index) ?: return@mapNotNull null
-                    val candidateUrl = item.optString("url").takeIf(::isValidPlayerUrl)
-                        ?: return@mapNotNull null
-                    PlayerQueueItem(
-                        url = candidateUrl,
-                        title = item.optString("title", "Video").ifBlank { "Video" }.take(300),
-                        thumbnail = item.optString("thumbnail").take(2048),
-                        uploader = item.optString("uploader").take(160),
-                        platform = item.optString("platform").take(80),
-                        channelId = item.optString("channel_id").ifBlank { item.optString("creator_id") }.take(128),
-                        channelUrl = item.optString("channel_url").take(2048)
-                    )
-                }
+                    // Ranking returns identities, not a replacement playback record.
+                    // Preserve native download rights, stream metadata and queue fields.
+                    byUrl[item.optString("url")]
+                }.distinctBy { MobsterFeedIdentity.key(it.url) }
             }.onFailure {
                 android.util.Log.w("MobsterPlayer", "Local recommendation ranking unavailable; keeping provider order", it)
             }.getOrDefault(eligible)
@@ -611,15 +608,18 @@ private fun PlayerScreen(
             recommendationsExhausted = true
             return
         }
+        val requestOwner = MobsterFeedOwner.capture()
+        val requestedCursor = recommendationCursor
         recommendationsLoading = true
         try {
             val page = MobsterApi.discoverVideos(
                 query = query,
-                cursor = recommendationCursor,
+                cursor = requestedCursor,
                 limit = 20,
                 regionCode = "IN"
             )
-            val knownUrls = recommendationItems.mapTo(mutableSetOf()) { it.url }
+            if (!requestOwner.matchesCurrent()) return
+            val knownUrls = recommendationItems.mapTo(mutableSetOf()) { MobsterFeedIdentity.key(it.url) }
             val additions = page.items.mapNotNull { video ->
                 if (video.canonicalUrl.isBlank() || video.title.isBlank()) return@mapNotNull null
                 PlayerQueueItem(
@@ -630,15 +630,19 @@ private fun PlayerScreen(
                     platform = video.providerId,
                     channelId = video.creatorId
                 )
-            }.filter { it.url != url && knownUrls.add(it.url) }
-            recommendationItems = rankPlayerRecommendations(recommendationItems + additions)
+            }.filter { MobsterFeedIdentity.key(it.url) != MobsterFeedIdentity.key(url) &&
+                knownUrls.add(MobsterFeedIdentity.key(it.url)) }
+            val ranked = rankPlayerRecommendations(recommendationItems + additions)
+            if (!requestOwner.matchesCurrent()) return
+            recommendationItems = ranked
             recommendationCursor = page.nextCursor
-            recommendationsExhausted = page.nextCursor.isNullOrBlank() || page.items.isEmpty()
+            // A sparse page is not exhaustion if the provider advances its cursor.
+            recommendationsExhausted = page.nextCursor.isNullOrBlank() || page.nextCursor == requestedCursor
         } catch (error: kotlinx.coroutines.CancellationException) {
             throw error
         } catch (error: Exception) {
             android.util.Log.w("MobsterPlayer", "Recommendation page unavailable: ${error.javaClass.simpleName}")
-            recommendationsExhausted = true
+            if (requestOwner.matchesCurrent()) recommendationsExhausted = true
         } finally {
             recommendationsLoading = false
         }
