@@ -59,19 +59,19 @@ def recall(connection, profile, catalogue, *, surface, account_id, excluded,
     blocked = set(trusted.get("blocked_urls", []))
     examples = [(item, label, weight) for item, label, weight in examples
                 if item.get("url") not in blocked]
-    by_key = {stable_identity_key(key): row for key, row in catalogue.items()}
+    by_key = {stable_identity_key(key): (str(key), row) for key, row in catalogue.items()}
     titles, topics = [], Counter()
     seeds = []
     for item, label, weight in reversed(examples):
-        record = by_key.get(item.get("url"), {})
+        content_id, record = by_key.get(item.get("url"), (None, {}))
         if record.get("mediaType") not in {"video", "audio"}:
             continue
         titles.append((record.get("title", ""), label * weight))
         for topic in (record.get("topicNames") or [])[:10]:
             if isinstance(topic, str) and topic.strip():
                 topics[topic.strip()] += label * weight
-        if label > 0 and record.get("contentId"):
-            seeds.append(str(record["contentId"]))
+        if label > 0 and content_id:
+            seeds.append(content_id)
     labels = [key for key, score in topics.most_common(5) if score > 0]
     topic_lane = topic_ids(connection, labels, surface=surface)
     ann_lane = []
