@@ -114,6 +114,7 @@ fun MeScreen(
     // Keep the opened inbox item highlighted after the parent clears its one-shot payload.
     var activeNotificationId by remember { mutableStateOf(notificationId) }
     var showLibrary by remember { mutableStateOf(false) }
+    var showSavedMusic by remember(signedInUid) { mutableStateOf(false) }
     var showOwnProfile by remember { mutableStateOf(false) }
     var libraryTab by remember { mutableStateOf("Watch later") }
     val scope = rememberCoroutineScope()
@@ -231,8 +232,9 @@ fun MeScreen(
 
     // Android system Back should unwind nested Me destinations before leaving
     // the parent tab/activity. The handler is disabled on the root profile view.
-    BackHandler(enabled = showCommunity || showDiscoverUsers || showLibrary || showAccountPrivacy || showOwnProfile) {
+    BackHandler(enabled = showSavedMusic || showCommunity || showDiscoverUsers || showLibrary || showAccountPrivacy || showOwnProfile) {
         when {
+            showSavedMusic -> showSavedMusic = false
             showOwnProfile -> showOwnProfile = false
             showDiscoverUsers -> showDiscoverUsers = false
             showLibrary -> showLibrary = false
@@ -242,6 +244,8 @@ fun MeScreen(
     }
 
     when {
+        showSavedMusic -> MobsterSavedMusicScreen(signedInUid?.let { "legacy:" + it } ?: "guest",
+            onBack = { showSavedMusic = false })
         showOwnProfile -> {
             MobsterOwnProfileScreen(
                 onBack = { showOwnProfile = false },
@@ -619,6 +623,7 @@ fun MeScreen(
                         MeQuickAction(Icons.Outlined.Settings, "Settings",
                             onClick = onOpenSettings)
                     }
+                    MeQuickAction(Icons.Outlined.MusicNote, "Saved music") { showSavedMusic = true }
                     MeQuickAction(Icons.Outlined.Groups, "Community & posts") { showCommunity = true }
                 }
             }

@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
@@ -64,10 +66,21 @@ class MobsterAudioPlayerActivity : ComponentActivity() {
         bound = bindService(service, connection, Context.BIND_AUTO_CREATE)
         setContent {
             MobsterAppTheme {
+                val colors = MaterialTheme.colorScheme
+                SideEffect {
+                    window.statusBarColor = colors.background.toArgb()
+                    window.navigationBarColor = colors.background.toArgb()
+                    val controller = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+                    val light = colors.background.luminance() > .5f
+                    controller.isAppearanceLightStatusBars = light
+                    controller.isAppearanceLightNavigationBars = light
+                }
                 val active = binder
                 if (active == null) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     if (bound) CircularProgressIndicator() else Text("Audio service unavailable.")
-                } else AudioScreen(active, initial, initialQueue, local, attach)
+                } else Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    AudioScreen(active, initial, initialQueue, local, attach)
+                }
             }
         }
     }
@@ -126,6 +139,38 @@ class MobsterAudioPlayerActivity : ComponentActivity() {
                 readLocalMusicMetadata(this@MobsterAudioPlayerActivity, uri)
             }
         }
+        val savedOwner = rememberMusicLibraryOwner()
+        val revision by MobsterSavedMusic.changes.collectAsState()
+        val libraryTrack = track.copy(
+            title = localMetadata?.title?.takeIf { it.isNotBlank() } ?: track.title,
+            artist = localMetadata?.artist?.takeIf { it.isNotBlank() } ?: track.artist)
+        val feedback = remember(savedOwner, revision, libraryTrack.url) {
+            MobsterSavedMusic.feedback(this@MobsterAudioPlayerActivity, savedOwner, libraryTrack.url)
+        }
+        fun feedbackAction(action: String) {
+            if (current == null || current.feedOwner != MobsterSession.accountId.value ||
+                !MobsterSavedMusic.canStore(libraryTrack.url)) return
+            val next = MobsterSavedMusic.toggle(this@MobsterAudioPlayerActivity, savedOwner, libraryTrack, action)
+            if (MobsterMusicFeedApi.contentId(libraryTrack.url) != null) scope.launch {
+                val events = when (action) {
+                    "like" -> listOf(if (next.liked) "like" else "unlike")
+                    "save" -> listOf(if (next.saved) "save" else "unsave")
+                    "dislike" -> if (feedback.liked) listOf("unlike") else emptyList()
+                    else -> emptyList()
+                }
+                for (event in events) {
+                    try { MobsterMusicFeedApi.event(libraryTrack.url, event, owner = owner) }
+                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (_: Exception) { /* local library remains available */ }
+                }
+            } else if (libraryTrack.url.startsWith("https://") || libraryTrack.url.startsWith("http://")) {
+                val enabled = when (action) { "like" -> next.liked; "dislike" -> next.disliked; else -> next.saved }
+                FeedEngagement.record(this@MobsterAudioPlayerActivity,
+                    if (enabled) action else "un" + action, libraryTrack.url, libraryTrack.title,
+                    libraryTrack.artist.ifBlank { libraryTrack.uploader }, libraryTrack.platform,
+                    surface = "music", thumbnail = libraryTrack.thumbnail)
+            }
+        }
         val error = current?.error.orEmpty().ifBlank { playbackError }
         val ready = current != null && !current.loading && error.isBlank()
         MusicNowPlayingScreen(
@@ -144,6 +189,10 @@ class MobsterAudioPlayerActivity : ComponentActivity() {
             album = localMetadata?.album?.takeIf { it.isNotBlank() } ?: track.album,
             playbackReady = ready, playbackError = error,
             onRetry = { service.retryAudio() },
+            liked = feedback.liked, disliked = feedback.disliked, saved = feedback.saved,
+            onLike = if (current != null && MobsterSavedMusic.canStore(libraryTrack.url)) ({ feedbackAction("like") }) else null,
+            onDislike = if (current != null && MobsterSavedMusic.canStore(libraryTrack.url)) ({ feedbackAction("dislike") }) else null,
+            onSave = if (current != null && MobsterSavedMusic.canStore(libraryTrack.url)) ({ feedbackAction("save") }) else null,
             onDownload = if (ready && current?.localUri == null && owner != null &&
                 downloadAccount == owner && MobsterMusicFeedApi.contentId(track.url) != null) {
                 { downloadAccount?.let { account ->
