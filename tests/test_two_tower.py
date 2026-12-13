@@ -42,6 +42,31 @@ class TwoTowerTests(unittest.TestCase):
         self.assertTrue(-1 <= value <= 1)
         self.assertEqual(tower.score({"title": ""}, model, tokens, concepts), 0.)
 
+    def test_background_fit_never_runs_inline_or_reuses_stale_results(self):
+        from unittest.mock import patch
+        rows = [({"title": "Kotlin" if i % 2 else "Football"},
+                 1 if i % 2 else -1, 4.) for i in range(40)]
+        changed = rows[:-1] + [({"title": "Cricket"}, 1, 4.)]
+        tower.clear_background_models()
+        try:
+            with patch.object(tower, "_fit", return_value=None) as fit, \
+                 patch.object(tower, "Thread") as thread:
+                self.assertIsNone(tower.prepare_background(rows, tokens, concepts))
+                self.assertIsNone(tower.prepare_background(changed, tokens, concepts))
+                self.assertEqual(thread.call_count, 1)
+                fit.assert_not_called()
+                args = thread.call_args.kwargs["args"]
+                tower._train_background(*args)
+                self.assertIsNone(tower.prepare_background(rows, tokens, concepts))
+                self.assertEqual(thread.call_count, 1)
+                self.assertIsNone(tower.prepare_background(changed, tokens, concepts))
+                self.assertEqual(thread.call_count, 2)
+                tower.clear_background_models()
+                tower._train_background(*thread.call_args.kwargs["args"])
+                self.assertEqual(len(tower._RESULTS), 0)
+        finally:
+            tower.clear_background_models()
+
     def test_history_uses_only_supplied_prefix(self):
         a = tower.features({"title": "Kotlin"}, tokens, concepts)
         b = tower.features({"title": "Football"}, tokens, concepts)
