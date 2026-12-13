@@ -13,6 +13,7 @@ import unicodedata
 import multitask_ranker
 import temporal_interests
 import diversity_policy
+import contextual_exploration
 import semantic_vectors
 import two_tower
 from collections import Counter, defaultdict
@@ -1155,11 +1156,15 @@ def rank_candidates(videos, profile=None, surface="home", *, use_neural=True, of
         scored = fresh_scored
 
     remaining = sorted(scored, key=lambda row: row[0], reverse=True)
+    exploration_arms = contextual_exploration.build(
+        _event_examples(profile, surface, now), _tokens
+    ) if personalization_strength > 0 and not query.strip() and surface in {"home", "shorts", "music"} else {}
     policy = diversity_policy.DiversityPolicy(
         tokenize=_tokens, surface=surface, query=query,
         positive=positive_interest_tokens | set(event_positive),
         negative=negative_interest_tokens | set(event_negative),
-        seen=seen_urls | recently_exposed, strength=personalization_strength)
+        seen=seen_urls | recently_exposed, strength=personalization_strength,
+        adaptive_bonus=lambda item: contextual_exploration.bonus(item, exploration_arms, _tokens))
     ranked, platform_counts, creator_counts, topic_counts = [], Counter(), Counter(), Counter()
     while remaining:
         best_position, best_value = 0, float("-inf")
