@@ -371,11 +371,11 @@ fun VideoDiscoverySection(
         }
     }
     var message by remember { mutableStateOf(if (navigationSnapshot == null) "Loading your feed…" else "Restored your feed") }
-    var learnedCategories by remember(navigationCache) { mutableStateOf<List<String>>(emptyList()) }
-    val selectedCategory = feedQuery.takeIf { it.endsWith(" videos") }?.removeSuffix(" videos")
-    val feedCategories = (listOf("Home") + learnedCategories +
-        listOfNotNull(selectedCategory?.takeIf { it.isNotBlank() && it != "Home" }) +
-        homeFeedCategories()).distinct()
+    val interestOwner by MobsterSession.accountId.collectAsState()
+    var learnedCategories by remember(navigationCache, interestOwner) { mutableStateOf(homeFeedCategories()) }
+    val selectedCategory = feedQuery.takeIf { it.isNotBlank() && initialFeedQuery.isBlank() }
+    val feedCategories = (listOf("For you") + listOfNotNull(selectedCategory) +
+        learnedCategories).distinctBy { it.lowercase() }.take(10)
     // LazyColumn has a variable number of non-video rows (empty-state text,
     // loading placeholders, and playlists). Compute the true first video index
     // instead of assuming a fixed offset; the old hard-coded -4 skipped the
@@ -410,7 +410,7 @@ fun VideoDiscoverySection(
     var stagingBusy by remember { mutableStateOf(false) }
     // Recompute only local category labels. Existing rows and the scroll anchor
     // stay untouched; new pages use the current engagement profile.
-    LaunchedEffect(navigationCache, homeScreenResumed, initialFeedQuery) {
+    LaunchedEffect(navigationCache, interestOwner, homeScreenResumed, initialFeedQuery) {
         if (!homeScreenResumed || initialFeedQuery.isNotBlank()) return@LaunchedEffect
         val nativeOwner = MobsterSession.accountId.value
         val legacyOwner = FirebaseAuth.getInstance().currentUser?.uid
@@ -419,11 +419,16 @@ fun VideoDiscoverySection(
                 runCatching {
                     ensureVidzapPython(context)
                     val profile = FeedEngagement.profile(context)
+                    val candidates = org.json.JSONArray().apply {
+                        if (feedQuery.isBlank()) videos.take(60).forEach { video ->
+                            put(JSONObject().put("title", video.title))
+                        }
+                    }
                     val raw = Python.getInstance().getModule("feed_bridge")
-                        .callAttr("home_interest_chips", profile.toString()).toString()
+                        .callAttr("home_interest_chips", profile.toString(), candidates.toString()).toString()
                     val array = org.json.JSONArray(raw)
-                    (0 until minOf(array.length(), 5)).map { array.optString(it) }
-                        .filter { it in HOME_INTEREST_LABELS }.distinct()
+                    (0 until minOf(array.length(), 8)).map { array.optString(it) }
+                        .filter { it.length in 2..48 && it.none { char -> char.isISOControl() } }.distinct()
                 }.getOrNull()
             }
             if (nativeOwner != MobsterSession.accountId.value ||
@@ -617,11 +622,7 @@ fun VideoDiscoverySection(
                 }
                 val profile = FeedEngagement.profile(context)
                 FeedEngagement.addSeenCandidates(profile, videos.map { it.url })
-                val discoverySurface = when (search.trim().lowercase()) {
-                    "live videos" -> "live"
-                    "music videos" -> "music"
-                    else -> "home"
-                }
+                val discoverySurface = if (liveSurface) "live" else "home"
                 Python.getInstance().getModule("feed_bridge")
                     .callAttr("search_videos", search, 10, requestedPage, profile.toString(), discoverySurface, laneState).toString()
             }
@@ -1291,23 +1292,42 @@ fun VideoDiscoverySection(
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         feedCategories.forEach { category ->
-                            val selected = (category == "Home" && feedQuery.isBlank()) ||
-                                (category != "Home" && feedQuery == "$category videos")
-                            MobsterUnderlineTab(category, selected) {
-                                if (category == "Movies & Series") {
-                                    onOpenMovies()
-                                } else if (category == "Music" && onOpenMusic != null) {
-                                    onOpenMusic()
-                                } else {
-                                    val term = if (category == "Home") "" else "$category videos"
-                                    navigationCache?.clear(navigationKey)
-                                    query = term
-                                    feedQuery = term
-                                    if (term.isNotBlank()) FeedEngagement.record(context, "search", "", term)
-                                    page = 0
-                                    hasMore = true
-                                    scope.launch { load(term, 0, false) }
-                                }
+                            val term = if (category == "For you") "" else category
+                            val selected = feedQuery.equals(term, ignoreCase = true)
+                            Surface(
+                                onClick = {
+                                    if (!selected) {
+                                        requestGeneration++
+                                        activePlayer = null
+                                        MobsterPlaybackService.stopForSurfaceChange()
+                                        navigationCache?.clear(navigationKey)
+                                        query = term
+                                        feedQuery = term
+                                        videos = emptyList()
+                                        playlists = emptyList()
+                                        page = 0
+                                        hasMore = true
+                                        loading = true
+                                        refreshing = false
+                                        refreshMode = false
+                                        message = "Finding videos…"
+                                        scope.launch {
+                                            if (feedQuery == term) {
+                                                listState.scrollToItem(0)
+                                                if (feedQuery == term) load(term, 0, false)
+                                            }
+                                        }
+                                    }
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (selected) MaterialTheme.colorScheme.onSurface
+                                    else MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Text(category, Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                    color = if (selected) MaterialTheme.colorScheme.surface
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1)
                             }
                         }
                     }
@@ -2169,15 +2189,8 @@ private fun FeedVideoOverflowMenu(
     }
 }
 
-private val HOME_INTEREST_LABELS = setOf(
-    "Gaming", "Sports", "Music", "Comedy", "Technology", "Movies",
-    "Dance", "Food", "Travel", "Science", "News", "Education",
-    "Animation", "Fitness", "Animals", "Fashion", "Documentary",
-    "Cooking", "History", "Automotive", "Business", "Art"
-)
-
 private fun homeFeedCategories(): List<String> = listOf(
-    "Home", "Music", "Movies & Series", "Technology", "Gaming", "Sports", "Comedy"
+    "Music", "Comedy", "Technology", "Sports", "Movies", "Travel", "Cooking recipes", "Gaming"
 )
 
 private fun rememberWatched(context: Context, title: String) {
