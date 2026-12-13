@@ -35,6 +35,12 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
     var busy by remember(owner) { mutableStateOf(true) }
     var uploading by remember(owner) { mutableStateOf(false) }
     var maxUploadBytes by remember(owner) { mutableLongStateOf(0L) }
+    var creatorChoices by remember(owner) { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var platformLimit by remember(owner) { mutableLongStateOf(0L) }
+    var selectedConnection by remember(owner) { mutableStateOf<String?>(null) }
+    var recoveryEntries by remember(owner) { mutableStateOf<List<MobsterCreatorUploadRecovery.Entry>>(emptyList()) }
+    var activeRecovery by remember(owner) { mutableStateOf<String?>(null) }
+    var recoveryAttempted by remember(owner) { mutableStateOf(false) }
     var progress by remember(owner) { mutableFloatStateOf(0f) }
     var message by remember(owner) { mutableStateOf("") }
     var loaded by remember(owner) { mutableStateOf(false) }
@@ -68,10 +74,21 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
 
     suspend fun load() {
         maxUploadBytes = 0L
+        platformLimit = 0L
+        creatorChoices = emptyList()
+        recoveryEntries = MobsterCreatorUploadRecovery.pending(context, owner)
         try {
             val policy = MobsterSession.authenticated("GET", "/me/uploads/policy", expectedId = owner)
-            if (MobsterSession.accountId.value == owner && policy.optBoolean("uploadAvailable")) {
-                maxUploadBytes = policy.optLong("maxUploadBytes", 0L).coerceAtLeast(0L)
+            if (MobsterSession.accountId.value == owner) {
+                platformLimit = if (policy.optBoolean("uploadAvailable")) policy.optLong("maxUploadBytes").coerceAtLeast(0L) else 0L
+                val choices = policy.optJSONArray("creatorConnections")
+                creatorChoices = if (choices == null) emptyList() else
+                    (0 until choices.length()).map { choices.getJSONObject(it) }
+                val previous = selectedConnection
+                val choice = creatorChoices.firstOrNull { it.optString("connectionId") == previous }
+                    ?: creatorChoices.firstOrNull { it.optLong("maxUploadBytes") > 0L }
+                selectedConnection = choice?.optString("connectionId")
+                maxUploadBytes = choice?.optLong("maxUploadBytes")?.coerceAtLeast(0L) ?: platformLimit
             }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { /* Keep upload disabled if the server policy is unavailable. */ }
@@ -95,7 +112,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
                 message = if (failure.status == 503) "Media verification unavailable. Upload not published."
                     else "Could not confirm the operation. Refresh or retry."
             } catch (_: Exception) { message = "Could not confirm the operation. Refresh or retry." }
-            finally { busy = false; uploading = false }
+            finally { busy = false; uploading = false; activeRecovery = null }
         }
     }
 
@@ -104,6 +121,47 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { message = "Could not load uploads." }
         finally { busy = false }
+    }
+
+    suspend fun runCreator(entry: MobsterCreatorUploadRecovery.Entry) {
+        activeRecovery = entry.uploadId
+        uploading = true
+        progress = 0f
+        try {
+            val result = MobsterCreatorUploadRecovery.resumeAndPublish(context, owner, entry.uploadId) { progress = it }
+            if (result.optString("publicationState") == "published") MobsterHomePublication.published()
+            message = when {
+                result.optString("publicationState") == "published" -> "Published."
+                result.optString("state") == "rejected" -> "Upload rejected. Media could not be verified."
+                else -> "Publication was not confirmed."
+            }
+            selected = null
+        } finally {
+            recoveryEntries = MobsterCreatorUploadRecovery.pending(context, owner)
+        }
+        load()
+    }
+
+    // One automatic recovery attempt per screen entry; never loop on failed uploads.
+    LaunchedEffect(owner, busy, loaded) {
+        if (!busy && loaded && !recoveryAttempted) {
+            recoveryAttempted = true
+            val entry = recoveryEntries.firstOrNull { it.attested && !it.paused &&
+                creatorChoices.any { choice -> choice.optString("connectionId") == it.connectionId } }
+            if (entry != null) runOperation { runCreator(entry) }
+        }
+    }
+
+    fun pauseUpload() {
+        val id = activeRecovery
+        val current = job
+        current?.cancel()
+        if (id != null) scope.launch {
+            current?.join()
+            MobsterCreatorUploadRecovery.setPaused(context, owner, id, true)
+            recoveryEntries = MobsterCreatorUploadRecovery.pending(context, owner)
+            message = "Upload paused."
+        }
     }
 
     // Refresh only while this screen is open. The server remains authoritative.
@@ -133,7 +191,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
             selected = MobsterNativeUpload.inspect(context, uri, maxUploadBytes)
         }
     }
-    BackHandler(enabled = uploading) { job?.cancel() }
+    BackHandler(enabled = uploading) { pauseUpload() }
 
     Column(Modifier.fillMaxSize().padding(MobsterSpacing.md),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -143,6 +201,32 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
         }
         Text("My uploads", style = MaterialTheme.typography.headlineSmall)
         TextButton(enabled = !busy, onClick = { showCreatorStorage = true }) { Text("Connect storage") }
+        if (creatorChoices.isNotEmpty()) {
+            var storageMenu by remember { mutableStateOf(false) }
+            Box {
+                TextButton(enabled = !busy, onClick = { storageMenu = true }) {
+                    Text(if (selectedConnection != null) "Storage: Backblaze B2" else "Storage: Mobster")
+                }
+                DropdownMenu(expanded = storageMenu, onDismissRequest = { storageMenu = false }) {
+                    creatorChoices.forEachIndexed { index, choice ->
+                        DropdownMenuItem(text = { Text("Backblaze B2 " + (index + 1)) },
+                            onClick = {
+                                selectedConnection = choice.getString("connectionId")
+                                maxUploadBytes = choice.optLong("maxUploadBytes").coerceAtLeast(0L)
+                                selected = null
+                                storageMenu = false
+                            })
+                    }
+                    if (platformLimit > 0L) DropdownMenuItem(text = { Text("Mobster storage") },
+                        onClick = {
+                            selectedConnection = null; maxUploadBytes = platformLimit
+                            selected = null; storageMenu = false
+                        })
+                }
+            }
+        } else if (platformLimit > 0L) {
+            Text("Storage: Mobster", style = MaterialTheme.typography.bodySmall)
+        }
         Text(if (maxUploadBytes > 0L) {
             val limit = if (maxUploadBytes >= 1048576L) "${maxUploadBytes / 1048576L} MiB" else "$maxUploadBytes bytes"
             "Photos, videos and MP3 · up to $limit"
@@ -166,6 +250,14 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
                 runOperation {
                     uploading = true
                     progress = 0f
+                    val connection = selectedConnection
+                    if (connection != null) {
+                        val entry = MobsterCreatorUploadRecovery.prepare(context, owner, connection,
+                            file.uri, file.bytes, file.mime, file.name, newUploadAttested)
+                        recoveryEntries = MobsterCreatorUploadRecovery.pending(context, owner)
+                        runCreator(entry)
+                        return@runOperation
+                    }
                     val result = MobsterNativeUpload.upload(context, owner, file) { progress = it }
                     selected = null
                     load()
@@ -183,11 +275,27 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
         if (uploading) {
             LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
             Text(if (progress >= 1f) "Verifying and publishing…" else "Uploading " + (progress * 100).toInt().coerceAtMost(99) + "%")
-            TextButton(onClick = { job?.cancel() }) { Text("Cancel upload") }
+            TextButton(onClick = { pauseUpload() }) { Text(if (activeRecovery != null) "Pause upload" else "Cancel upload") }
         } else if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
-        if (loaded && rows.isEmpty() && !busy) Text("No uploads yet.")
+        if (loaded && rows.isEmpty() && recoveryEntries.isEmpty() && !busy) Text("No uploads yet.")
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(recoveryEntries, key = { "recovery:" + it.uploadId }) { entry ->
+                Column(Modifier.fillMaxWidth().padding(8.dp)) {
+                    Text(entry.title.ifBlank { "Pending cloud upload" })
+                    Text(if (entry.paused) "Paused" else "Awaiting completion", style = MaterialTheme.typography.bodySmall)
+                    Row {
+                        TextButton(enabled = !busy && entry.attested &&
+                            creatorChoices.any { it.optString("connectionId") == entry.connectionId },
+                            onClick = { runOperation { runCreator(entry) } }) { Text("Resume") }
+                        TextButton(enabled = !busy, onClick = { runOperation {
+                            MobsterCreatorUploadRecovery.cancel(context, owner, entry.uploadId)
+                            recoveryEntries = MobsterCreatorUploadRecovery.pending(context, owner)
+                            load()
+                        } }) { Text("Cancel") }
+                    }
+                }
+            }
             items(rows, key = { it.getString("uploadId") }) { asset ->
                 val id = assetId(asset)
                 val ready = id != null && canPublish(asset)
