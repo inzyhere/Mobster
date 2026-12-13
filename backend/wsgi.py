@@ -17,6 +17,7 @@ from mobster.media_delivery import NeonMediaDeliveryAdapter
 from mobster.security_headers import wrap_start_response
 from mobster.rate_limit import DatabaseRateLimitMiddleware
 from mobster.search_gateway import SearchGateway
+from mobster.feed_repository import PostgresFeedRepository
 
 
 def _required_env(name: str) -> str:
@@ -202,7 +203,16 @@ class PrefixAndHealthMiddleware:
         return self.application(environ, start_response)
 
 
-search_api = SearchGateway(api, enabled=os.environ.get("MOBSTER_SEARCH_GATEWAY_ENABLED", "false").strip().lower() == "true",
+def load_search_profile(account_id):
+    with connect_database() as db:
+        with db.cursor() as cur:
+            cur.execute("SET TRANSACTION READ ONLY")
+            cur.execute("SET LOCAL statement_timeout='1500ms'")
+        return PostgresFeedRepository(db,CURSOR_SECRET).provider_ranking_profile(account_id)
+
+
+search_api = SearchGateway(api, authenticate_bearer=authenticate_bearer,
+                           profile_loader=load_search_profile, enabled=os.environ.get("MOBSTER_SEARCH_GATEWAY_ENABLED", "false").strip().lower() == "true",
                            index_connection_factory=connect_database, cursor_secret=CURSOR_SECRET,
                            rust_enabled=os.environ.get("MOBSTER_RUST_VIDEO_SEARCH_ENABLED","false").strip().lower()=="true")
 app = PrefixAndHealthMiddleware(DatabaseRateLimitMiddleware(search_api, connect_database, CURSOR_SECRET))

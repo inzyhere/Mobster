@@ -26,9 +26,12 @@ class VideoSearchCursor:
             raise ValueError("video cursor secret requires 32 bytes")
         self.secret,self.clock=secret,clock
 
-    def scope(self,query,limit,names):
-        return hashlib.sha256(json.dumps([query,limit,list(names)],separators=(",",":"),
-            ensure_ascii=False).encode()).hexdigest()
+    def scope(self,query,limit,names,owner=None):
+        raw=json.dumps([query,limit,list(names)],separators=(",",":"),
+            ensure_ascii=False).encode()
+        if owner is None:
+            return hashlib.sha256(raw).hexdigest()
+        return hmac.new(self.secret,b"mobster-search-owner-v1\0"+owner.encode()+b"\0"+raw,hashlib.sha256).hexdigest()
 
     def _mac(self,raw):
         return hmac.new(self.secret,_DOMAIN+raw,hashlib.sha256).digest()

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import re
+import uuid
 from threading import BoundedSemaphore
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -22,8 +24,8 @@ def parse_search(raw):
     if not isinstance(raw, str) or len(raw) > 8192:
         raise ValueError("invalid search parameters")
     params = parse_qs(raw, keep_blank_values=True, strict_parsing=True,
-                     max_num_fields=5, errors="strict")
-    if set(params) - {"q","page","limit","kind","cursor"} or any(len(v) != 1 for v in params.values()):
+                     max_num_fields=6, errors="strict")
+    if set(params) - {"q","page","limit","kind","cursor","personalized"} or any(len(v) != 1 for v in params.values()):
         raise ValueError("invalid search parameters")
     q = params.get("q", [""])[0]
     if not q.strip() or len(q) > 512 or any(ord(ch) < 32 for ch in q):
@@ -36,6 +38,10 @@ def parse_search(raw):
     result = {"q":q,"page":page,"limit":limit}
     if kind:
         result["kind"] = kind
+    personalized = params.get("personalized", ["0"])[0]
+    if personalized not in ("0","1") or (personalized=="1" and kind=="suggest"):
+        raise ValueError("invalid personalization mode")
+    result["personalized"] = personalized=="1"
     if "cursor" in params:
         cursor=params["cursor"][0]
         if not 1<=len(cursor)<=MAX_CURSOR or page==0 or kind=="suggest":
@@ -90,8 +96,10 @@ def validate_response(raw, params):
 
 
 class SearchGateway:
-    def __init__(self, application, *, enabled=False, index_connection_factory=None, rust_enabled=True, cursor_secret=None):
+    def __init__(self, application, *, enabled=False, index_connection_factory=None, rust_enabled=True, cursor_secret=None, authenticate_bearer=None, profile_loader=None):
         self.application = application
+        self.authenticate_bearer = authenticate_bearer
+        self.profile_loader = profile_loader
         self.enabled = enabled
         self.index_connection_factory = index_connection_factory
         self.rust_enabled = rust_enabled
@@ -125,6 +133,17 @@ class SearchGateway:
                               [("Retry-After","2")])
         try:
             query,page,limit=params["q"],params["page"],params["limit"]
+            owner = None
+            if params["personalized"]:
+                if not self.authenticate_bearer or not self.profile_loader or not self.cursor_codec:
+                    return self.reply(start_response,"503 Service Unavailable",{"code":"personalization_unavailable"})
+                auth = environ.get("HTTP_AUTHORIZATION","")
+                match = re.fullmatch(r"Bearer\s+([^\s]+)",auth,flags=re.IGNORECASE) if len(auth)<=8192 else None
+                try:
+                    if not match: raise ValueError()
+                    owner = str(uuid.UUID(str(self.authenticate_bearer(match.group(1)))))
+                except Exception:
+                    return self.reply(start_response,"401 Unauthorized",{"code":"invalid_authorization"})
             def local(count,position):
                 local_params={"q":query,"page":position,"kind":"primary_video","limit":count}
                 request=Request(NODE_SEARCH+"?"+urlencode(local_params),headers={"Accept":"application/json"})
@@ -160,7 +179,7 @@ class SearchGateway:
             # Fixed allocation preserves lane pagination and total result bounds.
             retrieval=retrieval[:limit]
             names=[name for name,_ in retrieval]
-            scope=self.cursor_codec.scope(query,limit,names) if self.cursor_codec else None
+            scope=self.cursor_codec.scope(query,limit,names,owner=owner) if self.cursor_codec else None
             state=VideoSearchCursor.initial(names,page)
             if "cursor" in params:
                 if not self.cursor_codec:
@@ -180,9 +199,21 @@ class SearchGateway:
             following=VideoSearchCursor.advance(state,completed)
             more=page<MAX_PAGE and any(not v[2] for v in following.values())
             next_cursor=self.cursor_codec.issue(scope,page+1,following) if more and self.cursor_codec else None
+            ranked = rank(query,rows)
+            personalized = False
+            if owner is not None and ranked:
+                try:
+                    from .video_search_personalization import rerank
+                    profile,catalogue = self.profile_loader(owner)
+                    ranked = rerank(ranked,query,profile,catalogue)
+                    personalized = True
+                except Exception:
+                    # A failed account profile must never break base video retrieval.
+                    personalized = False
             return self.reply(start_response,"200 OK",{"query":query,"page":page,
+                "personalized":personalized,
                 "has_more":more,"next_cursor":next_cursor,
-                "results":rank(query,rows),"partial":bool(failed) or any(v[1] for v in following.values()),
+                "results":ranked,"partial":bool(failed) or any(v[1] for v in following.values()),
                 "source_label":"Mobster Video Search"})
         except InvalidVideoCursor:
             return self.reply(start_response,"400 Bad Request",{"code":"invalid_search_cursor"})
