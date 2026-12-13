@@ -139,6 +139,11 @@ Sources:
 - Read-only Neon rehearsal schema inspection confirmed existing catalogue and storage-location check constraints allow the intended content and origin values. No migration executed. Full clone remains unavailable in the local execution environment; no production deployment, VM creation or billing activation.
 - References: https://www.backblaze.com/apidocs/b2-authorize-account and https://www.backblaze.com/apidocs/b2-list-buckets.
 
+## Final validation focus
+- Storage resolver now reauthorizes the scoped Backblaze key and verifies private bucket status and exact original account, bucket, prefix, endpoint and region before creating a transfer client. New grants, publication and playback fail closed when these checks fail. This is a point-in-time check, not a guarantee against later owner-side visibility changes or already-issued URLs. Additional Native API calls consume provider transaction budgets; benchmark and account for them before enabling this route.
+- Added a regression case for changed privacy/identity and updated the successful resolver test to inject a mocked provider authorization. These tests have not been executed.
+- Stop expanding the design until the full backend suite, Android compile, migration rehearsal, provider free-only cost controls and actual scanner-host eligibility are validated. No production activation, new branch, migration or billing change.
+
 ## Acceptance gates
 - Account isolation, OAuth state replay, credential leakage, provider capability, unknown quotas, reservation concurrency, expiry/retry, revocation and byte mutation regression tests.
 - Real free-account onboarding, upload >100 MiB within verified limits, interrupted/resumed upload, range playback, safe rejection, deletion, and Home indexing on an eligible public provider.
