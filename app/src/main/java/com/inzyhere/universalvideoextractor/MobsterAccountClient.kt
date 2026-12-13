@@ -130,6 +130,16 @@ internal class MobsterAccountClient(private val activity: Activity) {
         validateId(user.optString("id"), 1, 64, "user identifier")
         if (user.optString("name").isBlank() || user.optString("displayName").isBlank())
             throw AccountError(400, "Missing passkey account name.")
+        // Optional JSON nulls are not valid WebAuthn dictionary members on
+        // some Android providers. Keep the actual challenge, RP and identity.
+        fun omitNulls(value: JSONObject) {
+            val names = value.keys().asSequence().toList()
+            for (name in names) {
+                if (value.isNull(name)) value.remove(name)
+                else value.optJSONObject(name)?.let(::omitNulls)
+            }
+        }
+        omitNulls(request)
         val offered = request.optJSONArray("pubKeyCredParams") ?: JSONArray()
         val compatible = JSONArray()
         // Keep only server-offered Android-compatible algorithms, ES256 then RS256.
@@ -142,7 +152,8 @@ internal class MobsterAccountClient(private val activity: Activity) {
                 }
             }
         }
-        if (compatible.length() == 0) throw AccountError(400, "No compatible Android passkey algorithm was offered.")
+        if (!(0 until compatible.length()).any { compatible.optJSONObject(it)?.optInt("alg") == -7 })
+            throw AccountError(400, "The account server did not offer the required ES256 passkey algorithm.")
         request.put("pubKeyCredParams", compatible)
         val selection = request.optJSONObject("authenticatorSelection")
         if (selection?.optString("residentKey") == "required") selection.put("requireResidentKey", true)
@@ -153,7 +164,10 @@ internal class MobsterAccountClient(private val activity: Activity) {
         val publicKey = options.getJSONObject("publicKey")
         requireConfiguredRp(publicKey)
         associationProblem(publicKey)?.let { throw AccountError(400, it) }
-        val request = CreatePublicKeyCredentialRequest(androidRegistrationOptions(publicKey).toString())
+        val normalized = androidRegistrationOptions(publicKey)
+        // Log only option structure, never challenge/user IDs or credential data.
+        Log.i("MobsterPasskey", "Registration option keys: " + normalized.keys().asSequence().toList().sorted().joinToString(","))
+        val request = CreatePublicKeyCredentialRequest(normalized.toString())
         val created = try {
             credentials.createCredential(activity, request) as? CreatePublicKeyCredentialResponse
         } catch (error: CreateCredentialCancellationException) { throw error }

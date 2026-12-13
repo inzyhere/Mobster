@@ -34,6 +34,17 @@ class MusicAndPlaylistDiscoveryTests(unittest.TestCase):
         self.assertIn("SoundCloud", labels)
         self.assertIn("Bandcamp", labels)
 
+    def test_audio_index_accepts_single_tracks_only(self):
+        valid = feed_bridge._is_video_page_url
+        self.assertTrue(valid("Bandcamp", "bandcamp.com", "https://artist.bandcamp.com/track/example"))
+        self.assertFalse(valid("Bandcamp", "bandcamp.com", "https://artist.bandcamp.com/album/example"))
+        self.assertFalse(valid("Bandcamp", "bandcamp.com", "https://artist.bandcamp.com"))
+        self.assertTrue(valid("SoundCloud", "soundcloud.com", "https://soundcloud.com/artist/track"))
+        self.assertFalse(valid("SoundCloud", "soundcloud.com", "https://soundcloud.com/artist/sets"))
+        self.assertFalse(valid("SoundCloud", "soundcloud.com", "https://soundcloud.com/artist/sets/album"))
+        self.assertFalse(valid("SoundCloud", "soundcloud.com", "https://soundcloud.com/discover/sets"))
+        self.assertFalse(valid("Bandcamp", "bandcamp.com", "https://bandcamp.com.example.org/track/test"))
+
     def test_playlist_search_uses_independent_pagination(self):
         expected = [{"url": "https://www.youtube.com/playlist?list=PL123", "title": "Songs"}]
         with patch.object(feed_bridge, "_fetch_youtube_playlists", return_value=expected) as fetch:
@@ -2879,11 +2890,13 @@ class ProviderDiscoveryResilienceTests(unittest.TestCase):
                 observed.append(search_term)
                 return {"entries": []}
 
-        with patch.object(feed_bridge.yt_dlp, "YoutubeDL", CaptureYoutubeDL):
+        with patch.object(feed_bridge.yt_dlp, "YoutubeDL", CaptureYoutubeDL), \
+             patch.object(feed_bridge, "_fetch_indexed_platform_page", return_value=[]) as fallback:
             feed_bridge._fetch_platform_page(
                 "scsearch", "SoundCloud", "soundcloud.com", "lofi beats", "music", 0, 8
             )
         self.assertEqual(observed, ["scsearch8:lofi beats"])
+        fallback.assert_called_once_with("SoundCloud", "soundcloud.com", "lofi beats", 8, 0)
 
     def test_discovery_backpressure_returns_retryable_busy_result(self):
         feed_bridge._DISCOVERY_ADMISSION.acquire()

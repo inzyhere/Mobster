@@ -141,8 +141,9 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, cre
                     submission = null
                     own = true
                     revision++
-                    message = if (response.optString("moderationState") == "approved")
-                        "Post submitted." else "Post submitted for review."
+                    message = if (response.optString("moderationState") == "approved" &&
+                        response.optString("publicationState") == "published") "Post published."
+                    else "Post saved. Publication is not yet confirmed."
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { message = "Submission could not be confirmed. Retry the same text." }
@@ -263,8 +264,9 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, cre
                         }
                         if (own && author == owner) TextButton(enabled = !loading && !posting,
                             onClick = { withdrawPost = post.getString("postId") }) { Text("Withdraw post") }
-                        if (own) Text("Review: " + post.optString("moderationState") +
-                            " · " + post.optString("publicationState"), style = MaterialTheme.typography.labelSmall)
+                        if (own && (post.optString("moderationState") != "approved" ||
+                                post.optString("publicationState") != "published"))
+                            Text("Publication: " + post.optString("publicationState"), style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }

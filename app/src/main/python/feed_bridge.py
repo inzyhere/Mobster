@@ -676,6 +676,13 @@ def _is_video_page_url(label, domain, candidate):
         return len(segments) >= 2 and segments[0].startswith("@")
     if domain == "bilibili.com":
         return (host == "b23.tv" and len(segments) >= 1) or (len(segments) >= 2 and segments[0] == "video")
+    if domain == "bandcamp.com":
+        # Only single tracks, never albums, artist landing pages or purchases.
+        return host != "bandcamp.com" and len(segments) == 2 and segments[0] == "track"
+    if domain == "soundcloud.com":
+        reserved = {"discover", "search", "stream", "charts", "you", "upload", "settings", "terms", "pages", "stations"}
+        return (len(segments) == 2 and segments[0] not in reserved
+                and segments[1] not in {"tracks", "sets", "albums", "reposts", "likes", "popular-tracks", "followers", "following"})
     if domain == "vk.com":
         return any(segment.startswith("video") for segment in segments)
     if domain == "bitchute.com":
@@ -1537,6 +1544,15 @@ def _fetch_platform_page(prefix, label, domain, query, surface, offset, per_sour
                 unique.append(row)
         return unique[:per_source]
 
+    if prefix == "scsearch" and surface == "music":
+        try:
+            rows = native_search()
+            if rows:
+                return rows
+        except Exception:
+            pass
+        # Public index fallback only; never use private APIs or bypass access controls.
+        return _fetch_indexed_platform_page(label, domain, query, per_source, offset)
     return native_search()
 
 

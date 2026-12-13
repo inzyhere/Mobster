@@ -278,7 +278,12 @@ class PostgresFeedRepository:
         return {"items": list(states.values())}
 
     def create_social_post(self, creator_account_id, *, idempotency_key, post_type, body="", attachment_content_id=None, visibility="public"):
-        """Create a post projection only after its optional uploaded asset passes gates."""
+        """Publish new posts immediately; uploaded attachments must already be eligible.
+
+        New text and captions are accepted under the publish-on-submit policy.
+        Reports, moderator removal, blocks, and owner withdrawal remain available.
+        Historical pending posts are not silently approved by this operation.
+        """
         try:
             creator_id = str(uuid.UUID(str(creator_account_id)))
         except (ValueError, TypeError, AttributeError):
@@ -383,10 +388,10 @@ class PostgresFeedRepository:
                     rights_state, moderation_state, safety_state, availability_state,
                     published_at)
                    VALUES (%s, %s, 'social_post', %s, %s, %s, %s, %s, %s,
-                           'published', %s, 'pending', 'clean', 'available', now())""",
+                           'published', %s, 'approved', 'clean', 'available', now())""",
                 (post_id, creator_id, media_type, mime_type, title, body,
                  duration_ms, content_visibility,
-                 'cleared' if attachment_content_id is not None else 'pending'),
+                 'cleared'),
             )
             cur.execute(
                 """INSERT INTO social_post
@@ -414,8 +419,8 @@ class PostgresFeedRepository:
             "attachmentContentId": attachment_content_id,
             "visibility": visibility,
             "publicationState": "published",
-            "rightsState": "cleared" if attachment_content_id is not None else "pending",
-            "moderationState": "pending",
+            "rightsState": "cleared",
+            "moderationState": "approved",
             "createdAt": created_at,
             "updatedAt": updated_at,
         }
