@@ -38,13 +38,27 @@ internal object MobsterVideoHandoff {
 }
 
 /** A dedicated drag handle avoids intercepting seek bars and provider controls. */
-internal fun Modifier.mobsterMinimizeDrag(onMinimize: () -> Unit): Modifier =
-    pointerInput(onMinimize) {
+@androidx.compose.runtime.Composable
+internal fun Modifier.mobsterMinimizeDrag(
+    onProgress: (Float) -> Unit = {},
+    onMinimize: () -> Unit
+): Modifier {
+    val currentMinimize = androidx.compose.runtime.rememberUpdatedState(onMinimize)
+    val currentProgress = androidx.compose.runtime.rememberUpdatedState(onProgress)
+    return pointerInput(Unit) {
         var dy = 0f
         detectVerticalDragGestures(
-            onDragStart = { dy = 0f },
-            onVerticalDrag = { change, amount -> change.consume(); dy += amount },
-            onDragEnd = { if (dy >= 36.dp.toPx()) onMinimize() },
-            onDragCancel = { dy = 0f }
+            onDragStart = { dy = 0f; currentProgress.value(0f) },
+            onVerticalDrag = { change, amount ->
+                change.consume()
+                dy += amount
+                currentProgress.value((dy / 120.dp.toPx()).coerceIn(0f, 1f))
+            },
+            onDragEnd = {
+                if (dy >= 48.dp.toPx()) currentMinimize.value()
+                else currentProgress.value(0f)
+            },
+            onDragCancel = { dy = 0f; currentProgress.value(0f) }
         )
     }
+}
