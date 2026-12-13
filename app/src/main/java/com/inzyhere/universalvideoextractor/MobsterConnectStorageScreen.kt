@@ -8,14 +8,23 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
+import android.net.Uri
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import org.json.JSONObject
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 /** Provider picker. The parent must supply server-confirmed readiness and
  * launch provider-hosted consent. No local "connected" state or fake success.
- * Not mounted in the upload flow until the backend connection API is ready.
+ * Authorization does not indicate upload readiness.
  */
 internal data class CreatorCloudOption(
     val id: String,
@@ -63,7 +72,7 @@ internal fun MobsterConnectStorageScreen(
                     onClick = { onConnect(option.id) },
                 ) {
                     Text(when {
-                        option.connected -> "Connected"
+                        option.connected -> "Authorized"
                         option.connecting -> "Connecting…"
                         !option.connectAvailable -> "Unavailable"
                         else -> "Connect"
@@ -82,4 +91,71 @@ internal fun MobsterConnectStorageScreen(
         if (!message.isNullOrBlank()) Text(message,
             style = MaterialTheme.typography.bodySmall)
     }
+}
+
+@Composable
+internal fun MobsterCreatorStorageRoute(owner: String, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val scope = rememberCoroutineScope()
+    var options by remember(owner) { mutableStateOf<List<CreatorCloudOption>>(emptyList()) }
+    var message by remember(owner) { mutableStateOf<String?>(null) }
+    var refresh by remember(owner) { mutableIntStateOf(0) }
+    var opening by remember(owner) { mutableStateOf(false) }
+    DisposableEffect(lifecycle, owner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refresh++
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(owner, refresh) {
+        try {
+            val data = MobsterSession.authenticated("GET", "/me/storage/connections", expectedId = owner)
+            val rows = data.getJSONArray("options")
+            val connections = data.getJSONArray("connections")
+            val authorized = (0 until connections.length()).map { connections.getJSONObject(it) }
+                .filter { it.optString("state") == "authorized" }
+                .map { it.optString("provider") }.toSet()
+            if (MobsterSession.accountId.value == owner) {
+                options = (0 until rows.length()).map { rows.getJSONObject(it) }.map {
+                    CreatorCloudOption(it.getString("id"), it.getString("name"),
+                        it.getString("description"), it.optBoolean("connectAvailable"),
+                        connected = it.getString("id") in authorized)
+                }
+                message = when {
+                    authorized.isNotEmpty() -> "Account authorized. Storage setup is not ready yet."
+                    options.none { it.connectAvailable } -> "Cloud storage setup is not available yet."
+                    else -> null
+                }
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) {
+            options = emptyList()
+            message = "Could not load cloud storage. Return and try again."
+        }
+    }
+    MobsterConnectStorageScreen(
+        options = options.map { it.copy(connecting = opening && it.id == "cloudflare_r2") },
+        onBack = onBack, message = message,
+        onConnect = { id ->
+            if (!opening && id == "cloudflare_r2" && MobsterSession.accountId.value == owner) {
+                opening = true
+                scope.launch {
+                    try {
+                        val result = MobsterSession.authenticated("POST",
+                            "/me/storage/cloudflare/connect", JSONObject(), expectedId = owner)
+                        val url = Uri.parse(result.getString("authorizationUrl"))
+                        check(url.scheme == "https" && url.host == "dash.cloudflare.com" &&
+                            url.encodedAuthority == "dash.cloudflare.com" && url.path == "/oauth2/auth")
+                        if (MobsterSession.accountId.value == owner) {
+                            CustomTabsIntent.Builder().build().launchUrl(context, url)
+                        }
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { message = "Could not open authorization. Try again." }
+                    finally { opening = false }
+                }
+            }
+        },
+    )
 }
