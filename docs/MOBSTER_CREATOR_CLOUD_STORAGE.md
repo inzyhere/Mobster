@@ -51,6 +51,12 @@ Sources:
 - Consent defaults off. Requires `MOBSTER_CREATOR_CLOUD_CONSENT_ENABLED=true`, `MOBSTER_CF_OAUTH_CLIENT_ID`, `MOBSTER_CF_OAUTH_CLIENT_SECRET`, `MOBSTER_CF_OAUTH_REDIRECT_URI` (registered HTTPS URL ending in `/storage/cloudflare/callback`), `MOBSTER_CF_OAUTH_SCOPES` (registered scopes including account.read and offline_access), and the vault key. These values must stay server-side. Public OAuth client registration/domain verification, migration rehearsal, callback log redaction at ingress, callback concurrency/cancellation, refresh/revocation, and real consent testing are release blockers. Do not enable in production yet.
 - Seven API regression tests added; not executed. No billing or bucket activation.
 
+## R2 setup preflight checkpoint
+- POST `/me/storage/cloudflare/preflight` accepts only a connectionId. The server looks up the authenticated creator's provider subject and encrypted credentials together, and probes only that connection's deterministic R2 bucket metadata. Android automatically calls this check on return when exactly one R2 authorization exists.
+- No bucket creation, token provisioning or subscription activation is performed. An existing bucket is not adopted merely because its name matches. Expired credentials prompt reconnection until automatic refresh is implemented. No free capacity is fabricated: public upload stays unavailable and effective size limit stays zero until spending control and provider capability are verified.
+- Current Cloudflare docs confirm R2 subscription is usage-based, temporary S3 credentials require a parent token, and OAuth can provision account tokens only with delegated scope and permission restrictions. A provider-enforced R2 zero-spend cap has not been established. References: https://developers.cloudflare.com/r2/pricing/ ; https://developers.cloudflare.com/billing/understand/usage-based-billing/ ; https://developers.cloudflare.com/r2/api/s3/temporary-credentials/ ; https://developers.cloudflare.com/changelog/post/2026-10-01-account-api-token-provisioning/ .
+- Six further preflight regression tests added; execution, real-account validation and Android compilation pending.
+
 ## Acceptance gates
 - Account isolation, OAuth state replay, credential leakage, provider capability, unknown quotas, reservation concurrency, expiry/retry, revocation and byte mutation regression tests.
 - Real free-account onboarding, upload >100 MiB within verified limits, interrupted/resumed upload, range playback, safe rejection, deletion, and Home indexing on an eligible public provider.
