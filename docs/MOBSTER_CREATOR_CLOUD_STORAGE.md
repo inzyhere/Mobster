@@ -105,6 +105,13 @@ Sources:
 - Existing owner uploads API merges terminal cloud outcomes when the creator service is configured. Unsupported listener-download controls are hidden for cloud entries. Fixed missing publication service factory argument.
 - Five further backend regression tests added; not executed. Android compilation, production verifier, scanner capacity, provider cost controls, real transfer validation and deployment remain outstanding. UI remains gated by backend capability; no paid activation, migration or new branch.
 
+## Release validation checkpoint
+- Read-only Neon checks on 2026-12-14: production migration ledger has versions through 040; existing mobster-native-migration-rehearsal has versions through 039. Both contain the exact two named rights-declaration check constraints targeted by 041. Production has UUID account/content/storage-location identifiers referenced by 042–047. Creator multipart and publication tables are absent. This is a compatibility precheck, not execution or full migration rehearsal.
+- Full-signature ClamAV officially recommends at least 3 GiB RAM and 5 GiB free disk; the current Render free API has 512 MiB RAM and no configured scanner runtime. Resource checks now gate scanner preflight and scanning, and the server enforces its processing limit independently of the creator upload policy. The resource floor is necessary, not sufficient; measure full scan runtime, signatures, disk and concurrency before activation. Do not weaken malware verification or mark unscanned files clean.
+- Five resource-gate unit tests executed in isolation with both local Git blob hashes matching the committed source and test blobs. All passed. Full repository clone still fails DNS in the execution environment; complete test suite and APK build not run.
+- R2 and B2 public upload remain blocked: official R2 spending limits do not cover R2; B2 storage/egress caps require setup and are not established by scoped key authorization. No new storage account, billing activation, database mutation, GitHub Actions or production deployment.
+- Sources: https://docs.clamav.net/manual/Installing/Docker.html ; https://docs.clamav.net/ ; https://render.com/docs/compute-plans ; https://developers.cloudflare.com/billing/manage/spend-management/ ; https://www.backblaze.com/docs/cloud-storage-data-caps-and-alerts .
+
 ## Acceptance gates
 - Account isolation, OAuth state replay, credential leakage, provider capability, unknown quotas, reservation concurrency, expiry/retry, revocation and byte mutation regression tests.
 - Real free-account onboarding, upload >100 MiB within verified limits, interrupted/resumed upload, range playback, safe rejection, deletion, and Home indexing on an eligible public provider.
