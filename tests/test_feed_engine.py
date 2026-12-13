@@ -3586,6 +3586,15 @@ class PrivacyPreservingDiscoveryLaneTests(unittest.TestCase):
         self.assertEqual(feed_bridge._personalized_discovery_lanes(
             dict(profile, personalization_strength=0), "home", ["travel videos"]), ["travel videos"])
 
+    def test_home_interest_chips_share_ranked_discovery_categories(self):
+        profile = {"topic_affinity": {"Science": 8, "Gaming": 4},
+                   "watched_titles": ["Private title"]}
+        self.assertEqual(json.loads(feed_bridge.home_interest_chips(json.dumps(profile))),
+                         ["Science", "Gaming"])
+        self.assertEqual(json.loads(feed_bridge.home_interest_chips(
+            json.dumps(dict(profile, personalization_strength=0)))), [])
+        self.assertEqual(json.loads(feed_bridge.home_interest_chips("invalid")), [])
+
     def test_discovery_lane_suffix_matches_surface(self):
         lanes = feed_bridge._personalized_discovery_lanes(
             {"topic_affinity": {"Sports": 3}}, "shorts", ["gaming shorts"]
