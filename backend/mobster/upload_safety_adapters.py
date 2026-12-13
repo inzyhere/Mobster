@@ -61,6 +61,9 @@ class ClamAVScanner:
         except WorkerToolError:
             return False
     def _signature_database(self):
+        from .scanner_resources import scanner_resources_ready
+        if not scanner_resources_ready():
+            raise WorkerToolError("clamav_runtime_resources_insufficient")
         if not shutil.which(self.executable):
             raise WorkerToolError("clamav_binary_missing")
         databases = [

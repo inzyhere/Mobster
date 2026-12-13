@@ -10,7 +10,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 
-/** Select already verified and published media belonging to this account. */
+/** Select already uploaded and published media belonging to this account. */
 @Composable
 internal fun MobsterNativeAssetPicker(
     owner: String, onDismiss: () -> Unit, onSelect: (JSONObject) -> Unit,
@@ -34,7 +34,7 @@ internal fun MobsterNativeAssetPicker(
                         it.optString("visibility") == "public" &&
                         it.optString("rightsState") == "cleared" &&
                         it.optString("moderationState") == "approved" &&
-                        it.optString("safetyState") == "clean" &&
+                        it.optString("safetyState") in setOf("clean","unscanned") &&
                         it.optString("availabilityState") == "available" &&
                         it.optString("mediaType") in setOf("image", "video", "audio") &&
                         (!avatarOnly || (it.optString("mediaType") == "image" &&
@@ -52,7 +52,7 @@ internal fun MobsterNativeAssetPicker(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(if (avatarOnly) "Choose an approved profile image (up to 512 KiB)."
-                    else "Choose from your latest 100 uploads. Only public, approved images, videos and MP3 audio can be attached.")
+                    else "Choose from your latest 100 uploads. Only published images, videos and MP3 audio can be attached.")
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (error) {
                     Text("Could not load your uploads.", color = MaterialTheme.colorScheme.error)

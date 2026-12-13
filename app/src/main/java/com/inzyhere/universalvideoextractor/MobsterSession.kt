@@ -113,7 +113,7 @@ internal object MobsterSession {
                 http.instanceFollowRedirects = false
                 http.requestMethod = method
                 http.connectTimeout = 15000
-                http.readTimeout = 20000
+                http.readTimeout = if (method == "POST" && path.startsWith("/uploads/") && path.endsWith("/finalize")) 180000 else 20000
                 http.setRequestProperty("Accept", "application/json")
                 token?.let { http.setRequestProperty("Authorization", "Bearer " + it) }
                 idempotencyKey?.let { http.setRequestProperty("Idempotency-Key", it) }

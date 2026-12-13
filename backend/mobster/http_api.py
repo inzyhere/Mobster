@@ -59,7 +59,8 @@ class FeedHttpApi:
     def __init__(self, connection_factory, cursor_secret, authenticate_bearer,
                  repository_factory=PostgresFeedRepository, upload_storage=None,
                  upload_max_size_bytes=5 * 1024**3, media_delivery=None,
-                 auth_service=None, passkey_service=None, recovery_service=None, verify_migration=None):
+                 auth_service=None, passkey_service=None, recovery_service=None, verify_migration=None,
+                 creator_multipart_service=None, creator_publication_service=None):
         if not callable(connection_factory):
             raise ValueError("connection_factory is required")
         if not isinstance(cursor_secret, (bytes, bytearray)) or len(cursor_secret) < 32:
@@ -77,6 +78,8 @@ class FeedHttpApi:
         self.auth_service = auth_service
         self.passkey_service = passkey_service
         self.recovery_service = recovery_service
+        self.creator_multipart_service = creator_multipart_service
+        self.creator_publication_service = creator_publication_service
 
     def _annotate_music_downloads(self, connection, result, account_id):
         rows = result.get("items", [])
@@ -181,6 +184,12 @@ class FeedHttpApi:
         request_id = str(uuid.uuid4())
         method = environ.get("REQUEST_METHOD", "GET").upper()
         path = environ.get("PATH_INFO", "")
+        from .creator_multipart_api import matches as multipart_matches, dispatch as multipart_dispatch
+        if multipart_matches(path):
+            return multipart_dispatch(self, environ, start_response, request_id)
+        from .creator_cloud_api import ROUTES as creator_cloud_routes, dispatch as creator_cloud_dispatch
+        if path in creator_cloud_routes:
+            return creator_cloud_dispatch(self, environ, start_response, request_id)
         live_schedule_route = path == "/live/rooms"
         live_owner_match = re.fullmatch(r"/live/rooms/([0-9a-f-]{36})/(cancel|end)", path)
         live_ingest_match = re.fullmatch(r"/live/control/rooms/([0-9a-f-]{36})/events", path)
@@ -927,6 +936,10 @@ class FeedHttpApi:
                 if not raw_limit.isdigit():
                     raise ValueError("limit must be an integer")
                 result = list_owner_uploads(connection, account_id, limit=int(raw_limit))
+                if self.creator_multipart_service is not None:
+                    from .creator_owner_uploads import list_creator_publications, merge_owner_uploads
+                    result = merge_owner_uploads(result,list_creator_publications(
+                        connection,account_id,limit=int(raw_limit)),int(raw_limit))
                 connection.commit()
                 return self._response(start_response, "200 OK", result)
 
@@ -1326,8 +1339,20 @@ class FeedHttpApi:
                 )
                 if is_upload_create_route:
                     payload = self._read_json(environ)
-                    if set(payload) - {"displayName", "declaredMimeType", "sizeBytes", "visibility"}:
+                    if set(payload) - {"displayName", "declaredMimeType", "sizeBytes", "visibility", "publishImmediately"}:
                         raise ValueError("unsupported upload session field")
+                    if "publishImmediately" in payload:
+                        if payload["publishImmediately"] is not True:
+                            raise ValueError("publishImmediately must be true")
+                        from .public_media_policy import MEDIA
+                        from .direct_publication import direct_storage_ready
+                        from .upload_policy import processing_limit
+                        if (payload.get("visibility") != "public" or
+                            payload.get("declaredMimeType") not in MEDIA or
+                            type(payload.get("sizeBytes")) is not int or
+                            not 1 <= payload["sizeBytes"] <= processing_limit()):
+                            raise ValueError("unsupported public media")
+                        direct_storage_ready(self.upload_storage)
                     result = upload_coordinator.create_session(
                         account_id,
                         idempotency_key=self._header(environ, "Idempotency-Key"),
@@ -1345,13 +1370,21 @@ class FeedHttpApi:
                     status = "200 OK" if result.get("replayed") else "201 Created"
                     return self._response(start_response, status, result)
                 payload = self._read_json(environ)
-                if set(payload) != {"sha256"}:
-                    raise ValueError("finalize requires only sha256")
+                immediate = None
+                if set(payload) == {"sha256", "publishImmediately", "attested"}:
+                    if payload["publishImmediately"] is not True or payload["attested"] is not True:
+                        raise ValueError("public publication requires explicit attestation")
+                    from .direct_publication import direct_storage_ready
+                    immediate = direct_storage_ready(self.upload_storage)
+                elif set(payload) != {"sha256"}:
+                    raise ValueError("unsupported finalize fields")
+                extra = {} if immediate is None else {
+                    "immediate": immediate, "attestation": True, "repository": repository}
                 result = upload_coordinator.finalize(
                     account_id,
                     upload_finalize_match.group(1),
                     idempotency_key=self._header(environ, "Idempotency-Key"),
-                    sha256=payload.get("sha256"),
+                    sha256=payload.get("sha256"), **extra,
                 )
                 connection.commit()
                 if result.get("state") == "expired":
@@ -1359,7 +1392,9 @@ class FeedHttpApi:
                         start_response, "410 Gone",
                         self._problem(request_id, 410, "upload_expired", "Upload session expired"),
                     )
-                status = "202 Accepted" if result.get("state") == "verified" else "422 Unprocessable Entity"
+                status = ("200 OK" if result.get("publicationState") == "published" else
+                          "200 OK" if immediate is not None and result.get("state") == "rejected" else
+                          "202 Accepted" if result.get("state") == "verified" else "422 Unprocessable Entity")
                 return self._response(start_response, status, result)
             elif path == "/feed/feedback":
                 token = self._header(environ, "X-Feed-Session")
@@ -1563,7 +1598,8 @@ class FeedHttpApi:
 def create_feed_app(connection_factory, cursor_secret, authenticate_bearer, *,
                     upload_storage=None, upload_max_size_bytes=5 * 1024**3,
                     media_delivery=None, auth_service=None, passkey_service=None,
-                    recovery_service=None, verify_migration=None):
+                    recovery_service=None, verify_migration=None, creator_multipart_service=None,
+                    creator_publication_service=None):
     """Return a WSGI app; mount it behind TLS, rate limits and request logging."""
     return FeedHttpApi(
         connection_factory, cursor_secret, authenticate_bearer,
@@ -1573,4 +1609,6 @@ def create_feed_app(connection_factory, cursor_secret, authenticate_bearer, *,
         auth_service=auth_service,
         passkey_service=passkey_service,
         recovery_service=recovery_service, verify_migration=verify_migration,
+        creator_multipart_service=creator_multipart_service,
+        creator_publication_service=creator_publication_service,
     )

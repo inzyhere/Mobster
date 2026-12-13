@@ -206,9 +206,9 @@ class NeonObjectStorage:
     def promote_object(self, source_key, content_id, sha256, expected_object_version):
         """Copy a finalized staging object to a deterministic, non-client-writable key.
 
-        The original one-hour presigned PUT is already expired before this method
-        can be reached by the outbox worker. A source ETag condition closes the
-        check/copy race; the scanner independently verifies the copied bytes.
+        Legacy outbox jobs wait for PUT expiry. Immediate publication may copy
+        earlier: a source ETag condition plus independent hash verification of
+        the non-client-writable copy protects against staging changes.
         """
         import uuid
         content_id = str(uuid.UUID(str(content_id)))

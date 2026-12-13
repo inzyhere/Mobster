@@ -353,7 +353,7 @@ class PostgresFeedRepository:
         with self.connection.cursor() as cur:
             if attachment_content_id is not None:
                 cur.execute(
-                    """SELECT media_type, mime_type, duration_ms
+                    """SELECT media_type, mime_type, duration_ms, safety_state
                        FROM content_item
                        WHERE content_id = %s
                          AND creator_account_id = %s
@@ -361,7 +361,7 @@ class PostgresFeedRepository:
                          AND publication_state = 'published'
                          AND rights_state = 'cleared'
                          AND moderation_state = 'approved'
-                         AND safety_state = 'clean'
+                         AND safety_state IN ('clean','unscanned')
                          AND availability_state = 'available'
                          AND deleted_at IS NULL
                          AND (%s <> 'public' OR visibility = 'public')""",
@@ -378,8 +378,10 @@ class PostgresFeedRepository:
                 }:
                     raise ValueError("social audio posts currently accept MP3 assets only")
                 mime_type, duration_ms = asset[1], int(asset[2] or 0)
+                post_safety = asset[3]
             else:
                 mime_type, duration_ms = None, 0
+                post_safety = 'clean'
 
             cur.execute(
                 """INSERT INTO content_item
@@ -388,10 +390,10 @@ class PostgresFeedRepository:
                     rights_state, moderation_state, safety_state, availability_state,
                     published_at)
                    VALUES (%s, %s, 'social_post', %s, %s, %s, %s, %s, %s,
-                           'published', %s, 'approved', 'clean', 'available', now())""",
+                           'published', %s, 'approved', %s, 'available', now())""",
                 (post_id, creator_id, media_type, mime_type, title, body,
                  duration_ms, content_visibility,
-                 'cleared'),
+                 'cleared', post_safety),
             )
             cur.execute(
                 """INSERT INTO social_post
@@ -998,7 +1000,7 @@ class PostgresFeedRepository:
         return {"reviewId":review_id,"contentId":content_id,"moderationState":decision,
                 "reviewerAccountId":reviewer_id,"reviewedAt":_iso(reviewed_at)}
 
-    def publish_catalogue_asset(self, creator_account_id, content_id, *, idempotency_key):
+    def publish_catalogue_asset(self, creator_account_id, content_id, *, idempotency_key, allow_unscanned=False):
         creator_id = str(uuid.UUID(str(creator_account_id)))
         content_id = str(uuid.UUID(str(content_id)))
         if not isinstance(idempotency_key, str) or not 16 <= len(idempotency_key) <= 128:
@@ -1036,7 +1038,8 @@ class PostgresFeedRepository:
             gates = {"rights":rights,"moderation":moderation,"safety":safety,"availability":availability}
             failed = [key for key,value in gates.items() if value != (
                 "cleared" if key=="rights" else "approved" if key=="moderation" else
-                "clean" if key=="safety" else "available")]
+                "clean" if key=="safety" else "available")
+                      and not (key=="safety" and value=="unscanned" and allow_unscanned)]
             if failed:
                 raise ValueError("publication gates not satisfied: " + ",".join(failed))
             cur.execute(
@@ -1044,9 +1047,9 @@ class PostgresFeedRepository:
                        visibility=%s,published_at=now(),updated_at=now()
                    WHERE content_id=%s AND creator_account_id=%s AND publication_state='draft'
                      AND rights_state='cleared' AND moderation_state='approved'
-                     AND safety_state='clean' AND availability_state='available'
+                     AND (safety_state='clean' OR (%s AND safety_state='unscanned')) AND availability_state='available'
                      AND deleted_at IS NULL RETURNING published_at""",
-                (visibility,content_id,creator_id))
+                (visibility,content_id,creator_id,allow_unscanned))
             published = cur.fetchone()
             if not published:
                 raise ValueError("asset publication gates changed concurrently")
@@ -1081,7 +1084,7 @@ class PostgresFeedRepository:
             "availabilityState":row[8],"createdAt":_iso(row[9]),
             "publishedAt":_iso(row[10]) if row[10] else None,
             "publishable": row[4] == "draft" and row[5] == "cleared"
-                and row[6] == "approved" and row[7] == "clean"
+                and row[6] == "approved" and row[7] in {"clean","unscanned"}
                 and row[8] == "available",
         }
 
@@ -1179,7 +1182,7 @@ class PostgresFeedRepository:
                       AND c.media_type = 'audio' AND c.source_type = 'catalogue_asset'
                       AND c.visibility = 'public' AND c.publication_state = 'published'
                       AND c.rights_state = 'cleared' AND c.moderation_state = 'approved'
-                      AND c.safety_state = 'clean' AND c.availability_state = 'available'
+                      AND c.safety_state IN ('clean','unscanned') AND c.availability_state = 'available'
                       AND c.deleted_at IS NULL)
                   AND (%s::uuid IS NULL OR NOT EXISTS (SELECT 1 FROM account_block b
                     WHERE (b.blocker_account_id = %s AND b.blocked_account_id = a.account_id)
@@ -1258,7 +1261,7 @@ class PostgresFeedRepository:
                       AND c.media_type = 'audio' AND c.source_type = 'catalogue_asset'
                       AND c.visibility = 'public' AND c.publication_state = 'published'
                       AND c.rights_state = 'cleared' AND c.moderation_state = 'approved'
-                      AND c.safety_state = 'clean' AND c.availability_state = 'available'
+                      AND c.safety_state IN ('clean','unscanned') AND c.availability_state = 'available'
                       AND c.deleted_at IS NULL AND a.account_status = 'active'
                       AND NOT EXISTS (SELECT 1 FROM account_block b
                         WHERE (b.blocker_account_id = %s AND b.blocked_account_id = c.creator_account_id)
@@ -1322,7 +1325,7 @@ class PostgresFeedRepository:
               AND c.source_type = 'catalogue_asset' AND c.media_type = 'audio'
               AND c.visibility = 'public' AND c.publication_state = 'published'
               AND c.rights_state = 'cleared' AND c.moderation_state = 'approved'
-              AND c.safety_state = 'clean' AND c.availability_state = 'available'
+              AND c.safety_state IN ('clean','unscanned') AND c.availability_state = 'available'
               AND c.deleted_at IS NULL AND a.account_status = 'active'
               AND NOT EXISTS (SELECT 1 FROM account_block b
                 WHERE (b.blocker_account_id = %s AND b.blocked_account_id = c.creator_account_id)
@@ -1607,7 +1610,7 @@ class PostgresFeedRepository:
                        OR (c.source_type = 'social_post' AND c.rights_state = 'pending')
                      )
                      AND c.moderation_state = 'approved'
-                     AND c.safety_state = 'clean'
+                     AND c.safety_state IN ('clean','unscanned')
                      AND c.availability_state = 'available'
                      AND c.deleted_at IS NULL
                      AND a.account_status = 'active'

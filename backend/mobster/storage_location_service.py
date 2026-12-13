@@ -176,7 +176,7 @@ def list_healthy_locations(connection, content_id, content_sha256):
     ]
 
 
-def register_verified_upload_origin(connection, upload_id, content_id, object_key, sha256):
+def register_verified_upload_origin(connection, upload_id, content_id, object_key, sha256, *, allow_unscanned=False):
     """Trusted scan worker only: bind the verified immutable origin to the catalogue."""
     upload_id = _uuid(upload_id, "upload_id")
     content_id = _uuid(content_id, "content_id")
@@ -190,8 +190,9 @@ def register_verified_upload_origin(connection, upload_id, content_id, object_ke
                 FROM fluxhub_upload_session u JOIN content_item c ON c.content_id = u.content_id
                 WHERE u.upload_id = %s AND u.content_id = %s
                   AND u.state = 'verified' AND u.storage_object_key = %s
-                  AND u.verified_sha256 = %s AND c.safety_state = 'clean'
-                  AND c.deleted_at IS NULL""", (upload_id,content_id,object_key,sha256))
+                  AND u.verified_sha256 = %s AND (c.safety_state = 'clean'
+                    OR (%s AND c.safety_state = 'unscanned'))
+                  AND c.deleted_at IS NULL""", (upload_id,content_id,object_key,sha256,allow_unscanned))
         row = cur.fetchone()
     if not row:
         raise StorageLocationError("verified clean origin unavailable")

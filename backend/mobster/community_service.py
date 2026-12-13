@@ -25,12 +25,12 @@ def list_text_posts(connection, account_id, *, own=False, limit=20, cursor=None,
                   AND asset.media_type = sp.post_type
                   AND asset.visibility = 'public' AND asset.publication_state = 'published'
                   AND asset.rights_state = 'cleared' AND asset.moderation_state = 'approved'
-                  AND asset.safety_state = 'clean' AND asset.availability_state = 'available'
+                  AND asset.safety_state IN ('clean','unscanned') AND asset.availability_state = 'available'
                   AND asset.deleted_at IS NULL)))
             AND ci.publication_state = 'published'
             AND ci.moderation_state = 'approved'
             AND ci.rights_state IN ('pending', 'cleared')
-            AND ci.safety_state = 'clean' AND ci.availability_state = 'available'
+            AND ci.safety_state IN ('clean','unscanned') AND ci.availability_state = 'available'
             AND NOT EXISTS (SELECT 1 FROM account_block b
                 WHERE (b.blocker_account_id = %s AND b.blocked_account_id = sp.creator_account_id)
                    OR (b.blocked_account_id = %s AND b.blocker_account_id = sp.creator_account_id))"""
@@ -97,7 +97,7 @@ def resolve_post_media(connection, account_id, post_id, delivery):
               AND sp.visibility = 'public' AND sp.publication_state = 'published'
               AND p.visibility = 'public' AND p.publication_state = 'published'
               AND p.rights_state = 'cleared' AND p.moderation_state = 'approved'
-              AND p.safety_state = 'clean' AND p.availability_state = 'available'
+              AND p.safety_state IN ('clean','unscanned') AND p.availability_state = 'available'
               AND p.deleted_at IS NULL AND a.account_status = 'active'
               AND asset.creator_account_id = sp.creator_account_id
               AND asset.media_type = sp.post_type

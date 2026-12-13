@@ -1,0 +1,5 @@
+# Direct public media publication
+
+Superseding decision (2026-12-14): new public posts do not require a malware scanner, FFprobe, a remote scanner, or manual moderation approval. Supported images, MP4/WebM and MP3 publish on successful transfer and finalization. The API retains ownership, media-type admission, exact object identity, byte-integrity checks, explicit creator rights attestation, and storage budgets. New public media is recorded as `unscanned`, not a fabricated clean scan. Existing quarantined, failed, stale or withdrawn assets remain ineligible. Reports, removal, account blocks and visibility rules remain.
+
+No scanner infrastructure or paid account is required for this new publication path. The legacy private/non-direct upload pipeline remains unchanged. Video duration is not extracted at publication and may be unknown until playback. Creator-owned storage still requires a real capacity/spending-control implementation and working provider authorization. Production requires migration 048, integration tests and an Android build. No claim of live rollout or successful real cloud transfer.

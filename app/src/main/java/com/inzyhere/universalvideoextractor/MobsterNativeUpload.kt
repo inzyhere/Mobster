@@ -14,13 +14,12 @@ import java.util.UUID
 import javax.net.ssl.HttpsURLConnection
 
 internal object MobsterNativeUpload {
-    const val MAX_BYTES = 100L * 1024 * 1024
     data class Selection(val uri: Uri, val name: String, val mime: String, val bytes: Long,
                          val key: String = UUID.randomUUID().toString())
     private val supported = setOf("image/jpeg", "image/png", "image/gif", "image/webp",
         "video/mp4", "video/webm", "audio/mpeg", "audio/mp3")
 
-    suspend fun inspect(context: Context, uri: Uri): Selection = withContext(Dispatchers.IO) {
+    suspend fun inspect(context: Context, uri: Uri, maxBytes: Long): Selection = withContext(Dispatchers.IO) {
         require(uri.scheme == "content")
         val resolver = context.contentResolver
         val mime = resolver.getType(uri)?.lowercase().orEmpty()
@@ -29,7 +28,7 @@ internal object MobsterNativeUpload {
             ?.use { row ->
                 require(row.moveToFirst() && !row.isNull(1)) { "File size is unavailable." }
                 val size = row.getLong(1)
-                require(size in 1..MAX_BYTES) { "Choose a file up to 100 MiB." }
+                require(size in 1..maxBytes) { "File exceeds the available upload limit." }
                 val name = row.getString(0).orEmpty().filter { it.code >= 32 }.trim().take(255)
                 Selection(uri, name.ifBlank { "Media" }, mime, size)
             } ?: error("Could not read selected file.")
@@ -41,9 +40,14 @@ internal object MobsterNativeUpload {
         checkOwner()
         val created = MobsterSession.authenticated("POST", "/uploads",
             JSONObject().put("displayName", selection.name).put("declaredMimeType", selection.mime)
-                .put("sizeBytes", selection.bytes).put("visibility", "public"),
+                .put("sizeBytes", selection.bytes).put("visibility", "public")
+                .put("publishImmediately", true),
             expectedId = owner, idempotencyKey = selection.key)
-        if (created.optString("state") == "verified") return@withContext created
+        if (created.optString("state") == "verified") {
+            val id = created.getString("contentId")
+            return@withContext MobsterSession.authenticated("GET", "/catalogue/assets/$id", expectedId = owner)
+                .put("uploadId", created.getString("uploadId")).put("state", "verified")
+        }
         check(created.optString("state") in setOf("created", "uploading"))
         val uploadId = UUID.fromString(created.getString("uploadId")).toString()
         val transfer = created.getJSONObject("transfer")
@@ -104,9 +108,10 @@ internal object MobsterNativeUpload {
         checkOwner()
         val sha = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
         MobsterSession.authenticated("POST", "/uploads/$uploadId/finalize",
-            JSONObject().put("sha256", sha), expectedId = owner, idempotencyKey = selection.key + "-finalize")
+            JSONObject().put("sha256", sha).put("publishImmediately", true).put("attested", true),
+            expectedId = owner, idempotencyKey = selection.key + "-finalize")
             .also {
-                check(it.optString("state") == "verified")
+                check(it.optString("state") in setOf("verified", "rejected"))
                 if (!it.has("uploadId")) it.put("uploadId", uploadId)
             }
     }

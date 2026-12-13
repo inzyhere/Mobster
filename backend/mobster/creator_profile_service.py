@@ -28,7 +28,7 @@ def get_account_profile(connection, account_id):
                          AND (c.rights_state = 'cleared'
                               OR (c.source_type = 'social_post' AND c.rights_state = 'pending'))
                          AND c.moderation_state = 'approved'
-                         AND c.safety_state = 'clean'
+                         AND c.safety_state IN ('clean','unscanned')
                          AND c.availability_state = 'available'
                          AND c.deleted_at IS NULL) AS published_count
                FROM fluxhub_account a
@@ -48,7 +48,7 @@ def get_account_profile(connection, account_id):
                  AND (rights_state = 'cleared'
                       OR (source_type = 'social_post' AND rights_state = 'pending'))
                  AND moderation_state = 'approved'
-                 AND safety_state = 'clean'
+                 AND safety_state IN ('clean','unscanned')
                  AND availability_state = 'available'
                  AND deleted_at IS NULL
                ORDER BY published_at DESC, content_id DESC
