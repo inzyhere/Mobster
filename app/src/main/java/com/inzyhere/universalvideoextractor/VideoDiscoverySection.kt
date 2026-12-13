@@ -1076,9 +1076,10 @@ fun VideoDiscoverySection(
     // leaves the active position. Visibility never starts playback.
     LaunchedEffect(listState, videos, videoItemsStartIndex, homeScreenResumed) {
         if (!homeScreenResumed) {
-            // Search and other temporary Activities cover Home without ending
-            // the feed session. Keep its service-owned player and card identity
-            // alive so returning from Search resumes the same playhead.
+            // Release the inline composition, cancelling any unresolved source.
+            // A deliberate native fullscreen/mini-player handoff keeps the
+            // service session; Search explicitly stops it at its own boundary.
+            activePlayer = null
             return@LaunchedEffect
         }
         snapshotFlow {
@@ -1438,8 +1439,7 @@ fun VideoDiscoverySection(
                     } else {
                         onOfficialVideo?.invoke(null, "", "")
                         if (youtubeVideoId(video.url) != null) {
-                            context.startService(Intent(context, MobsterPlaybackService::class.java)
-                                .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
+                            MobsterPlaybackService.stopForSurfaceChange()
                         }
                         activePlayer = video
                     }
