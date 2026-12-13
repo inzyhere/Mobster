@@ -550,10 +550,19 @@ private fun PlayerScreen(
 
     suspend fun rankPlayerRecommendations(items: List<PlayerQueueItem>): List<PlayerQueueItem> =
         withContext(Dispatchers.IO) {
+            val profile = FeedEngagement.profile(context).put("active_query", title)
+            val blocked = profile.optJSONArray("blocked_urls")
+            val blockedUrls = buildSet {
+                if (blocked != null) for (index in 0 until blocked.length()) {
+                    blocked.optString(index).takeIf { it.isNotBlank() }?.let { add(it) }
+                }
+            }
+            val eligible = items.filter { it.url != url && it.url !in blockedUrls }
+                .distinctBy { MobsterFeedIdentity.key(it.url) }
             runCatching {
                 ensureVidzapPython(context)
                 val candidates = JSONArray().apply {
-                    items.forEach { item ->
+                    eligible.forEach { item ->
                         put(
                             JSONObject()
                                 .put("url", item.url)
@@ -567,7 +576,6 @@ private fun PlayerScreen(
                         )
                     }
                 }
-                val profile = FeedEngagement.profile(context).put("active_query", title)
                 val rankedJson = Python.getInstance().getModule("recommendation_engine")
                     .callAttr(
                         "rank_candidates_json",
@@ -593,7 +601,7 @@ private fun PlayerScreen(
                 }
             }.onFailure {
                 android.util.Log.w("MobsterPlayer", "Local recommendation ranking unavailable; keeping provider order", it)
-            }.getOrDefault(items.filter { it.url != url })
+            }.getOrDefault(eligible)
         }
 
     suspend fun loadMoreRecommendations() {
