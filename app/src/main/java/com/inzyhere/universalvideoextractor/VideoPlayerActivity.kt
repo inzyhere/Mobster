@@ -165,6 +165,11 @@ class VideoPlayerActivity : ComponentActivity() {
             return
         }
 
+        // Official embeds have a separate provider-controlled engine.
+        // Prevent the native service (including pending audio resolution) from
+        // continuing underneath this player.
+        if (youtubeVideoId(url) != null) MobsterPlaybackService.stopForSurfaceChange()
+
         var historyRecorded = false
         val historyEntry = WatchHistoryEntry(
             url = url,
