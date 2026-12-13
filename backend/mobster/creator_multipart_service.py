@@ -164,11 +164,18 @@ class CreatorMultipartService:
             if abort:
                 transfer.abort(target)
             else:
-                transfer.complete(target)
+                completed = transfer.complete(target)
+                version = completed.get("VersionId")
+                if (not isinstance(version, str) or not 1 <= len(version) <= 1024
+                        or version == "null" or any(ord(ch) < 33 or ord(ch) > 126 for ch in version)):
+                    raise MultipartUnavailable("exact completed version unavailable")
         except Exception:
             self._mark(owner,upload_id,transition,"recovery_required")
             raise MultipartUnavailable("storage outcome requires recovery") from None
-        self._mark(owner,upload_id,transition,done)
+        if abort:
+            self._mark(owner,upload_id,transition,done)
+        else:
+            self._mark_completed(owner,upload_id,version)
         # Even after abort, keep the reservation until provider cleanup is confirmed.
         return self._status(target,done,expires)
 
@@ -177,5 +184,14 @@ class CreatorMultipartService:
             cur.execute("""UPDATE mobster_creator_multipart_session SET state=%s,
                 updated_at=clock_timestamp() WHERE upload_id=%s AND owner_account_id=%s AND state=%s""",
                 (state,upload_id,owner,previous))
+            if cur.rowcount != 1:
+                raise MultipartConflict("multipart state changed")
+
+    def _mark_completed(self, owner, upload_id, version):
+        with self.connect() as db, db.cursor() as cur:
+            cur.execute("""UPDATE mobster_creator_multipart_session
+                SET state='completed',completed_version_id=%s,updated_at=clock_timestamp()
+                WHERE upload_id=%s AND owner_account_id=%s AND state='completing'""",
+                (version,upload_id,owner))
             if cur.rowcount != 1:
                 raise MultipartConflict("multipart state changed")
