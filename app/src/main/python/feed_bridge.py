@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 import threading
 import yt_dlp
 import recommendation_engine
+import home_topics
 from feed_provider_lanes import LaneState, LaneBroker
 
 _PIPED_INSTANCE_CACHE = {"expires_at": 0.0, "urls": []}
@@ -1766,14 +1767,13 @@ def _personalized_discovery_lanes(profile, surface, fallback_lanes):
     return topics or list(fallback_lanes)
 
 
-def home_interest_chips(profile_json="{}"):
-    """Expose the same coarse ranked categories as discovery, not private titles."""
+def home_interest_chips(profile_json="{}", candidates_json="[]"):
     try:
         profile = json.loads(profile_json)
+        candidates = json.loads(candidates_json)
     except (TypeError, ValueError):
-        profile = {}
-    lanes = _personalized_discovery_lanes(profile, "home", [])
-    return json.dumps([lane.removesuffix(" videos").title() for lane in lanes[:5]])
+        profile, candidates = {}, []
+    return json.dumps(home_topics.interest_topics(profile, candidates if isinstance(candidates, list) else []))
 
 
 def _music_discovery_lanes(profile):
@@ -1825,6 +1825,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         profile.pop("active_query", None)
     seen_urls = set(profile.get("seen_urls", []) or [])
     normalized_query = query.lower()
+    topic_filter = home_topics.canonical_topic(query) if surface == "home" else None
     home_region = ""
     for regional_prefix in ("trending videos in ", "popular entertainment videos in "):
         if normalized_query.startswith(regional_prefix):
@@ -1855,7 +1856,10 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         "food shorts", "satisfying videos shorts", "pet videos shorts",
         "movie scene shorts", "travel shorts", "tech shorts",
     )
-    home_lanes = _personalized_discovery_lanes(profile, "home", home_lanes)
+    learned_topics = home_topics.interest_topics(profile, limit=8)
+    home_lanes = list(dict.fromkeys(
+        [topic.lower() + " videos" for topic in learned_topics] +
+        _personalized_discovery_lanes(profile, "home", home_lanes)))
     shorts_lanes = _personalized_discovery_lanes(profile, "shorts", shorts_lanes)
     # Home discovery fans out across independent video platforms. YouTube uses
     # yt-dlp's native search; other providers use domain-targeted public-index
@@ -2183,6 +2187,10 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
     # candidate from one source can be forced above a much better candidate
     # from another. The ranker now scores globally and applies platform,
     # creator and topic diversity as a final constrained re-rank.
+    if topic_filter:
+        # Topic pages must not backfill with unrelated general recommendations.
+        videos = [item for item in videos if home_topics.matches_topic(item, topic_filter)]
+        playlists = []
     mixed = recommendation_engine.rank_candidates(videos, profile, surface)
     if surface == "home":
         # Keep Home genuinely mixed when providers return these content types.
