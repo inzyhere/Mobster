@@ -417,7 +417,7 @@ private fun ExtractorScreen(
     LaunchedEffect(pendingOfficial, handoffResumed) {
         if (handoffResumed && pendingOfficial != null) {
             MobsterVideoHandoff.takeOfficial()?.let {
-                MobsterPlaybackService.stopForSurfaceChange()
+                MobsterPlaybackService.stopForExplicitVideo()
                 if (activeTab == 2) {
                     activeTab = 0
                     previousPlaybackTab = 0
@@ -431,8 +431,7 @@ private fun ExtractorScreen(
         officialResume = null
         if (source == null) officialVideo = null
         else {
-            context.startService(Intent(context, MobsterPlaybackService::class.java)
-                .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
+            MobsterPlaybackService.stopForExplicitVideo()
             officialVideo = PlayerQueueItem(url = source, title = name, thumbnail = artwork, platform = "YouTube")
         }
     }
@@ -747,8 +746,9 @@ private fun ExtractorScreen(
                         onClose = { officialVideo = null; officialResume = null })
                 }
             }
-        } else if (activeTab != 2) {
+        } else {
             MobsterPlaybackMiniPlayer(
+                audioOnlySurface = activeTab == 2,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(padding),
                 onOpen = { mediaUrl, title, artwork, _ ->
                     context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {

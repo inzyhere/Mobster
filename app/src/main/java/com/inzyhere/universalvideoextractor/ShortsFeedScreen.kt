@@ -239,13 +239,13 @@ internal fun ShortsFeedScreen(
                 videos.getOrNull(pager.settledPage)?.url, 0, page))
         }
     }
+    val musicActive by MobsterPlaybackService.musicSessionActive.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
     var screenResumed by remember(lifecycleOwner) {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
     }
     DisposableEffect(lifecycleOwner) {
-        // Shorts owns its own decoder pool; the service must not keep playing
-        // a Home video or an audio queue underneath this surface.
+        // Stop Home video only; preserve active music.
         if (screenResumed) MobsterPlaybackService.stopForSurfaceChange()
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -616,8 +616,8 @@ internal fun ShortsFeedScreen(
                     video = video,
                     index = index,
                     playbackCoordinator = playbackCoordinator,
-                    isActive = index == pager.settledPage && screenResumed,
-                    shouldPrepare = shouldPrepare,
+                    isActive = index == pager.settledPage && screenResumed && !musicActive,
+                    shouldPrepare = shouldPrepare && !musicActive,
                     onVerticalSwipe = { delta ->
                         if (index == pager.settledPage && !pager.isScrollInProgress) {
                             val next = (index + delta).coerceIn(0, videos.lastIndex)

@@ -892,10 +892,7 @@ fun VideoDiscoverySection(
             message = "Refreshing your feed…"
             activePlayer = null
             onOfficialVideo?.invoke(null, "", "")
-            context.startService(
-                Intent(context, MobsterPlaybackService::class.java)
-                    .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK)
-            )
+            MobsterPlaybackService.stopForSurfaceChange()
             listState.scrollToItem(0)
             try {
                 load(feedQuery, nextLane, append = false, force = true)
@@ -1232,8 +1229,7 @@ fun VideoDiscoverySection(
     fun openPrimarySource(url: String) {
         activePlayer = null
         onOfficialVideo?.invoke(null, "", "")
-        context.startService(Intent(context,MobsterPlaybackService::class.java)
-            .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
+        MobsterPlaybackService.stopForSurfaceChange()
         openPrimaryProviderSource(context,url)
     }
 
@@ -1272,8 +1268,7 @@ fun VideoDiscoverySection(
                     }) { Text("Rooms") }
                     IconButton(onClick = {
                         activePlayer = null
-                        context.startService(Intent(context,MobsterPlaybackService::class.java)
-                            .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
+                        MobsterPlaybackService.stopForSurfaceChange()
                         showOpenDiscovery = true
                     }) {
                         Icon(Icons.Outlined.Public, contentDescription = "Discover open videos")
@@ -1438,7 +1433,7 @@ fun VideoDiscoverySection(
                     }
                 },
                 onClosePlayer = {
-                    context.startService(Intent(context, MobsterPlaybackService::class.java).setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
+                    MobsterPlaybackService.stopForSurfaceChange()
                     manuallyClosedVideo = activePlayer?.url.orEmpty()
                     activePlayer = null
                 },
@@ -1494,7 +1489,7 @@ fun VideoDiscoverySection(
                     } else {
                         onOfficialVideo?.invoke(null, "", "")
                         if (youtubeVideoId(video.url) != null) {
-                            MobsterPlaybackService.stopForSurfaceChange()
+                            MobsterPlaybackService.stopForExplicitVideo()
                         }
                         activePlayer = video
                     }
@@ -1506,8 +1501,7 @@ fun VideoDiscoverySection(
                     // automatic restart when the user returns to the feed.
                     suppressedAutoPlayUrl = video.url
                     onOfficialVideo?.invoke(null, "", "")
-                    context.startService(Intent(context, MobsterPlaybackService::class.java)
-                        .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
+                    MobsterPlaybackService.stopForSurfaceChange()
                     activePlayer = null
                     context.startActivity(Intent(context, BrowserActivity::class.java).apply {
                         putExtra(BrowserActivity.EXTRA_START_URL, video.url)

@@ -10,6 +10,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,7 +50,8 @@ internal object MobsterInlineVideoSurface {
 @Composable
 internal fun MobsterPlaybackMiniPlayer(
     onOpen: (String, String, String, Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    audioOnlySurface: Boolean = false
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -104,15 +106,14 @@ internal fun MobsterPlaybackMiniPlayer(
         while (true) {
             val player = local.player
             val item = player.currentMediaItem
-            mediaUrl = local.currentPlaybackKey
-            title = item?.mediaMetadata?.title?.toString().orEmpty()
-            artwork = item?.mediaMetadata?.artworkUri?.toString().orEmpty()
-            audioOnly = local.isAudioOnlyPlayback
-            isPlaying = player.playWhenReady && player.playbackState != Player.STATE_ENDED
             val audioSession = local.audioState.value
-            val audioReady = !audioOnly || audioSession == null ||
-                (!audioSession.loading && audioSession.error.isBlank() && audioSession.playbackKey == mediaUrl)
-            visible = audioReady && item != null && mediaUrl.isNotBlank() && player.playbackState != Player.STATE_IDLE
+            audioOnly = local.isAudioOnlyPlayback || audioSession != null
+            mediaUrl = audioSession?.playbackKey ?: local.currentPlaybackKey
+            title = audioSession?.track?.title ?: item?.mediaMetadata?.title?.toString().orEmpty()
+            artwork = audioSession?.track?.thumbnail ?: item?.mediaMetadata?.artworkUri?.toString().orEmpty()
+            isPlaying = player.playWhenReady && player.playbackState != Player.STATE_ENDED
+            visible = if (audioOnly && audioSession != null) true else
+                item != null && mediaUrl.isNotBlank() && player.playbackState != Player.STATE_IDLE
             val videoSize = player.videoSize
             if (videoSize.width > 0 && videoSize.height > 0) {
                 aspect = (videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height)
@@ -128,8 +129,8 @@ internal fun MobsterPlaybackMiniPlayer(
     fun open() {
         if (audioOnly) {
             val local = binder ?: return
-            if (local.currentPlaybackKey != mediaUrl) return
-            val uri = local.player.currentMediaItem?.localConfiguration?.uri
+            if (local.audioState.value?.playbackKey != mediaUrl && local.currentPlaybackKey != mediaUrl) return
+            val uri = local.audioState.value?.localUri ?: local.player.currentMediaItem?.localConfiguration?.uri
             context.startActivity(Intent(context, MobsterAudioPlayerActivity::class.java)
                 .apply {
                     if (mediaUrl.startsWith("local-media:") && uri?.scheme in setOf("content", "file")) {
@@ -186,7 +187,7 @@ internal fun MobsterPlaybackMiniPlayer(
 
     fun close() {
         val local = binder ?: return
-        if (local.currentPlaybackKey == mediaUrl) {
+        if (local.currentPlaybackKey == mediaUrl || local.audioState.value?.playbackKey == mediaUrl) {
             MobsterVideoHandoff.clearNative()
             local.stopPlayback()
         }
@@ -194,10 +195,19 @@ internal fun MobsterPlaybackMiniPlayer(
         expanded = false
     }
 
-    if (!visible || !resumed || (!audioOnly && inlineOwner == mediaUrl)) return
+    if (!visible || !resumed || (audioOnlySurface && !audioOnly) || (!audioOnly && inlineOwner == mediaUrl)) return
 
     if (audioOnly) {
-        Surface(modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+        Surface(modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
+            .pointerInput(mediaUrl) {
+                var total = 0f
+                detectVerticalDragGestures(onDragStart = { total = 0f },
+                    onVerticalDrag = { change, amount -> change.consume(); total += amount },
+                    onDragEnd = {
+                        if (total >= 32.dp.toPx()) close()
+                        else if (total <= -32.dp.toPx()) open()
+                    })
+            },
             shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
             Column {
                 Row(Modifier.fillMaxWidth().clickable { open() }.padding(horizontal = 8.dp),
@@ -213,7 +223,9 @@ internal fun MobsterPlaybackMiniPlayer(
                         if (artist.isNotBlank()) Text(artist, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    IconButton(onClick = { toggle() }) { Icon(if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, if (isPlaying) "Pause" else "Play") }
+                    IconButton(onClick = { toggle() }, enabled = binder?.audioState?.value?.loading != true) {
+                        Icon(if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, if (isPlaying) "Pause" else "Play")
+                    }
                     IconButton(onClick = { close() }) { Icon(Icons.Outlined.Close, "Close player") }
                 }
                 LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(2.dp))
