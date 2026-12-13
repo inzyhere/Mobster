@@ -16,10 +16,15 @@ def load_multipart_target(connection, owner, upload_id, *, lock=False):
             FROM mobster_creator_multipart_session s
             JOIN mobster_creator_cloud_connection c
                 ON c.connection_id=s.connection_id AND c.owner_account_id=s.owner_account_id
+            JOIN mobster_creator_storage_reservation r ON r.upload_id=s.upload_id
+                AND r.owner_account_id=s.owner_account_id AND r.connection_id=s.connection_id
+                AND r.provider=s.provider AND r.provider_subject=s.provider_subject
+                AND r.size_bytes=s.size_bytes
             JOIN fluxhub_account a ON a.account_id=s.owner_account_id
             WHERE s.owner_account_id=%s AND s.upload_id=%s
               AND c.provider=s.provider AND c.provider_subject=s.provider_subject
-              AND c.state='authorized' AND a.account_status='active'"""
+              AND c.state='authorized' AND a.account_status='active'
+              AND (r.released_at IS NULL OR s.state IN ('completed','aborted'))"""
             + (" FOR UPDATE OF s" if lock else ""), (owner,upload_id))
         row = cur.fetchone()
     if not row:
