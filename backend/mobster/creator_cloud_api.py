@@ -24,7 +24,8 @@ START = "/me/storage/cloudflare/connect"
 CALLBACK = "/storage/cloudflare/callback"
 PREFLIGHT = "/me/storage/cloudflare/preflight"
 B2_CONNECT = "/me/storage/backblaze/connect"
-ROUTES = {OPTIONS, START, CALLBACK, PREFLIGHT, B2_CONNECT}
+UPLOAD_POLICY = "/me/uploads/policy"
+ROUTES = {OPTIONS, START, CALLBACK, PREFLIGHT, B2_CONNECT, UPLOAD_POLICY}
 CF_ACCOUNTS = "https://api.cloudflare.com/client/v4/accounts"
 _ACCOUNT = re.compile(r"^[a-f0-9]{32}$")
 
@@ -184,6 +185,11 @@ def dispatch(api, environ, start_response, request_id):
             raise PermissionError("sign-in required")
         if environ.get("QUERY_STRING"):
             raise CloudConsentError("unexpected query")
+        if path == UPLOAD_POLICY:
+            from .upload_policy import platform_upload_policy
+            with api.connection_factory() as db:
+                payload = platform_upload_policy(db, owner, api.upload_storage, api.upload_max_size_bytes)
+            return api._response(start_response, "200 OK", payload)
         # Separate opt-in for supervised B2 linking; not public upload readiness.
         # Leave off until safe free-tier onboarding and revocation are verified.
         b2_store = None
