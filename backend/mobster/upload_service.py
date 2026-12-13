@@ -233,7 +233,8 @@ class PostgresUploadCoordinator:
             "replayed": replayed,
         }
 
-    def finalize(self, creator_account_id, upload_id, *, idempotency_key, sha256):
+    def finalize(self, creator_account_id, upload_id, *, idempotency_key, sha256,
+                 immediate=None, attestation=None, repository=None):
         creator_id = _canonical_uuid(creator_account_id, "creator account ID")
         upload_id = _canonical_uuid(upload_id, "upload ID")
         if not isinstance(idempotency_key, str) or not 16 <= len(idempotency_key) <= 128:
@@ -265,6 +266,9 @@ class PostgresUploadCoordinator:
                         "uploadId": upload_id, "state": "rejected",
                         "reason": failure_code, "replayed": True,
                     }
+                if immediate is not None:
+                    current = repository.get_catalogue_asset_status(creator_id, content_id)
+                    return {"uploadId": upload_id, "state": "verified", **current, "replayed": True}
                 return {
                     "uploadId": upload_id, "state": "verified",
                     "contentId": str(content_id), "safetyState": "pending",
@@ -338,6 +342,69 @@ class PostgresUploadCoordinator:
 
             content_id = str(uuid.uuid4())
             media_type = _mime_media_type(detected_mime)
+            if immediate is not None:
+                from .immediate_publication import MEDIA, LIMIT, verify_immutable
+                def reject(reason):
+                    cur.execute("""UPDATE fluxhub_upload_session SET state='rejected',
+                        finalize_idempotency_key=%s, failure_code=%s, finalized_at=now(),
+                        updated_at=now() WHERE upload_id=%s""", (idempotency_key, reason, upload_id))
+                    return {"uploadId": upload_id, "state": "rejected", "reason": reason,
+                            "publicationState": "removed", "replayed": False}
+                if (visibility != "public" or actual_size > LIMIT or
+                        detected_mime.lower() not in MEDIA or media_type not in {"image","video","audio"}):
+                    return reject("unsupported_public_media")
+                if attestation is not True or repository is None:
+                    return reject("rights_attestation_required")
+                try:
+                    immutable, version, evidence, duration = verify_immutable(
+                        self.storage, immediate, object_key, content_id, actual_hash.lower(),
+                        object_version, detected_mime.lower())
+                except Exception:
+                    return reject("verification_failed")
+                cur.execute("""INSERT INTO content_item
+                    (content_id,creator_account_id,source_type,media_type,mime_type,title,
+                     visibility,publication_state,rights_state,moderation_state,safety_state,
+                     availability_state,duration_ms)
+                    VALUES (%s,%s,'catalogue_asset',%s,%s,%s,'public','draft',
+                            'pending','pending','clean','available',%s)""",
+                    (content_id,creator_id,media_type,detected_mime.lower(),display_name,duration))
+                cur.execute("""UPDATE fluxhub_upload_session SET state='verified',
+                    expected_sha256=%s, verified_sha256=%s, detected_mime_type=%s,
+                    actual_size_bytes=%s, object_version=%s, storage_object_key=%s,
+                    content_id=%s, finalize_idempotency_key=%s, finalized_at=now(),
+                    updated_at=now() WHERE upload_id=%s""",
+                    (sha256,actual_hash.lower(),detected_mime.lower(),actual_size,version,
+                     immutable,content_id,idempotency_key,upload_id))
+                digest,name,scanner_version,verdict,findings = evidence
+                cur.execute("""INSERT INTO content_safety_assessment
+                    (assessment_id,content_id,sha256,scanner_name,scanner_version,verdict,findings)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s::jsonb)""",
+                    (str(uuid.uuid4()),content_id,digest,name,scanner_version,verdict,findings))
+                from .storage_location_service import register_verified_upload_origin
+                register_verified_upload_origin(self.connection,upload_id,content_id,immutable,digest)
+                from .immediate_publication import STATEMENT
+                declaration = repository.submit_asset_rights_declaration(
+                    creator_id,content_id,idempotency_key="self:" + upload_id,
+                    rights_basis="authorized",statement_version=STATEMENT,attested=True)
+                # Explicit product policy, not a fabricated human review.
+                cur.execute("""UPDATE content_asset_rights_declaration
+                    SET review_state='self_attested'
+                    WHERE declaration_id=%s AND review_state='pending'""",
+                    (declaration["declarationId"],))
+                if cur.rowcount != 1:
+                    raise RuntimeError("self-attestation state changed")
+                cur.execute("""UPDATE content_item SET rights_state='cleared',
+                    moderation_state='approved',updated_at=now()
+                    WHERE content_id=%s AND publication_state='draft' AND safety_state='clean'""",
+                    (content_id,))
+                current = repository.get_catalogue_asset_status(creator_id,content_id)
+                if current["publicationState"] != "published":
+                    repository.publish_catalogue_asset(creator_id,content_id,
+                        idempotency_key="instant:" + upload_id)
+                    current = repository.get_catalogue_asset_status(creator_id,content_id)
+                # The client can still write its staging URL until expiry. Never
+                # delete/reuse that key here; only the immutable copy is served.
+                return {"uploadId":upload_id,"state":"verified",**current,"replayed":False}
             cur.execute(
                 """INSERT INTO content_item
                    (content_id, creator_account_id, source_type, media_type, mime_type,

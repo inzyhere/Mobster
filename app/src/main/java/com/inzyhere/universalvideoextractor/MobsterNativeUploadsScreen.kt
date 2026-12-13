@@ -140,7 +140,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
             Text(file.name + " · " + ((file.bytes + 1048575) / 1048576) + " MiB")
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Checkbox(checked = newUploadAttested, onCheckedChange = { newUploadAttested = it })
-                Text("I own this media and authorize public publication after verification.", Modifier.padding(top = 12.dp),
+                Text("I own this media or have permission to publish it publicly.", Modifier.padding(top = 12.dp),
                     style = MaterialTheme.typography.bodySmall)
             }
             Button(enabled = !busy && newUploadAttested, onClick = {
@@ -150,25 +150,17 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
                     val result = MobsterNativeUpload.upload(context, owner, file) { progress = it }
                     selected = null
                     load()
-                    val id = result.optString("contentId").takeIf { it.isNotBlank() && !result.isNull("contentId") }
-                        ?: rows.firstOrNull { it.optString("uploadId") == result.optString("uploadId") }?.let(::assetId)
-                    if (id == null) {
-                        message = "Uploaded. Refresh to finish publication."
-                        return@runOperation
+                    message = when {
+                        result.optString("publicationState") == "published" -> "Published."
+                        result.optString("state") == "rejected" -> "Upload rejected. Media could not be verified."
+                        else -> "Publication was not confirmed. Refresh to check."
                     }
-                    val body = JSONObject().put("rightsBasis", "owns").put("rightsDetail", "")
-                        .put("statementVersion", "2026-12-03").put("attested", true)
-                    MobsterSession.authenticated("POST", "/catalogue/assets/$id/rights-declarations",
-                        body, expectedId = owner, idempotencyKey = file.key + "-rights")
-                    setAutoPublish(autoPublishIds + id)
-                    message = "Uploaded. Automatic publication queued."
-                    load()
                 }
             }) { Text("Upload & publish") }
         }
         if (uploading) {
             LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-            Text(if (progress >= 1f) "Verifying uploaded file…" else "Uploading " + (progress * 100).toInt() + "%")
+            Text(if (progress >= 1f) "Verifying and publishing…" else "Uploading " + (progress * 100).toInt().coerceAtMost(99) + "%")
             TextButton(onClick = { job?.cancel() }) { Text("Cancel upload") }
         } else if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
@@ -190,6 +182,8 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
                         )
                         val status = when {
                             asset.optString("publicationState") == "published" -> "Public"
+                            asset.optString("uploadState") == "rejected" -> "Rejected · media could not be verified"
+                            asset.optString("publicationState") == "removed" -> "Not published"
                             asset.optString("safetyState") == "quarantined" -> "Blocked by security check"
                             asset.optString("uploadState") != "verified" -> "Upload incomplete"
                             !eligibleAsset(asset) -> "Private · unsupported media type"

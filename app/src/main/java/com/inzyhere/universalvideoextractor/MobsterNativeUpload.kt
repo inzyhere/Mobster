@@ -41,9 +41,14 @@ internal object MobsterNativeUpload {
         checkOwner()
         val created = MobsterSession.authenticated("POST", "/uploads",
             JSONObject().put("displayName", selection.name).put("declaredMimeType", selection.mime)
-                .put("sizeBytes", selection.bytes).put("visibility", "public"),
+                .put("sizeBytes", selection.bytes).put("visibility", "public")
+                .put("publishImmediately", true),
             expectedId = owner, idempotencyKey = selection.key)
-        if (created.optString("state") == "verified") return@withContext created
+        if (created.optString("state") == "verified") {
+            val id = created.getString("contentId")
+            return@withContext MobsterSession.authenticated("GET", "/catalogue/assets/$id", expectedId = owner)
+                .put("uploadId", created.getString("uploadId")).put("state", "verified")
+        }
         check(created.optString("state") in setOf("created", "uploading"))
         val uploadId = UUID.fromString(created.getString("uploadId")).toString()
         val transfer = created.getJSONObject("transfer")
@@ -104,9 +109,10 @@ internal object MobsterNativeUpload {
         checkOwner()
         val sha = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
         MobsterSession.authenticated("POST", "/uploads/$uploadId/finalize",
-            JSONObject().put("sha256", sha), expectedId = owner, idempotencyKey = selection.key + "-finalize")
+            JSONObject().put("sha256", sha).put("publishImmediately", true).put("attested", true),
+            expectedId = owner, idempotencyKey = selection.key + "-finalize")
             .also {
-                check(it.optString("state") == "verified")
+                check(it.optString("state") in setOf("verified", "rejected"))
                 if (!it.has("uploadId")) it.put("uploadId", uploadId)
             }
     }

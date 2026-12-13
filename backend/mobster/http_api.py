@@ -1326,8 +1326,18 @@ class FeedHttpApi:
                 )
                 if is_upload_create_route:
                     payload = self._read_json(environ)
-                    if set(payload) - {"displayName", "declaredMimeType", "sizeBytes", "visibility"}:
+                    if set(payload) - {"displayName", "declaredMimeType", "sizeBytes", "visibility", "publishImmediately"}:
                         raise ValueError("unsupported upload session field")
+                    if "publishImmediately" in payload:
+                        if payload["publishImmediately"] is not True:
+                            raise ValueError("publishImmediately must be true")
+                        from .immediate_publication import MEDIA, LIMIT, immediate_tools
+                        if (payload.get("visibility") != "public" or
+                            payload.get("declaredMimeType") not in MEDIA or
+                            type(payload.get("sizeBytes")) is not int or
+                            not 1 <= payload["sizeBytes"] <= LIMIT):
+                            raise ValueError("unsupported public media")
+                        immediate_tools(self.upload_storage)
                     result = upload_coordinator.create_session(
                         account_id,
                         idempotency_key=self._header(environ, "Idempotency-Key"),
@@ -1345,13 +1355,21 @@ class FeedHttpApi:
                     status = "200 OK" if result.get("replayed") else "201 Created"
                     return self._response(start_response, status, result)
                 payload = self._read_json(environ)
-                if set(payload) != {"sha256"}:
-                    raise ValueError("finalize requires only sha256")
+                immediate = None
+                if set(payload) == {"sha256", "publishImmediately", "attested"}:
+                    if payload["publishImmediately"] is not True or payload["attested"] is not True:
+                        raise ValueError("public publication requires explicit attestation")
+                    from .immediate_publication import immediate_tools
+                    immediate = immediate_tools(self.upload_storage)
+                elif set(payload) != {"sha256"}:
+                    raise ValueError("unsupported finalize fields")
+                extra = {} if immediate is None else {
+                    "immediate": immediate, "attestation": True, "repository": repository}
                 result = upload_coordinator.finalize(
                     account_id,
                     upload_finalize_match.group(1),
                     idempotency_key=self._header(environ, "Idempotency-Key"),
-                    sha256=payload.get("sha256"),
+                    sha256=payload.get("sha256"), **extra,
                 )
                 connection.commit()
                 if result.get("state") == "expired":
@@ -1359,7 +1377,9 @@ class FeedHttpApi:
                         start_response, "410 Gone",
                         self._problem(request_id, 410, "upload_expired", "Upload session expired"),
                     )
-                status = "202 Accepted" if result.get("state") == "verified" else "422 Unprocessable Entity"
+                status = ("200 OK" if result.get("publicationState") == "published" else
+                          "200 OK" if immediate is not None and result.get("state") == "rejected" else
+                          "202 Accepted" if result.get("state") == "verified" else "422 Unprocessable Entity")
                 return self._response(start_response, status, result)
             elif path == "/feed/feedback":
                 token = self._header(environ, "X-Feed-Session")
