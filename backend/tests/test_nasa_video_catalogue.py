@@ -1,6 +1,9 @@
 import unittest
+import tempfile
+from pathlib import Path
 from unittest.mock import MagicMock,patch
-from backend.mobster.nasa_video_catalogue import catalogue,harvest
+from backend.mobster.nasa_video_catalogue import catalogue,harvest,export_catalogue
+from backend.mobster.video_index import parse_publisher_catalogue
 
 def item(key="moon_1",kind="video",thumb="https://images-assets.nasa.gov/video/moon/preview.jpg"):
     return {"data":[{"nasa_id":key,"media_type":kind,"title":"Moon video","date_created":"2025-01-01T00:00:00Z"}],
@@ -26,3 +29,12 @@ class NasaCatalogueTests(unittest.TestCase):
         self.assertIsNone(next_page)
         self.assertEqual(read.call_count,2)
         self.assertIn("media_type=video",read.call_args.args[1])
+
+    def test_export_round_trip_and_no_overwrite(self):
+        docs,_,_=catalogue(payload([item()]))
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"catalogue.json"
+            self.assertEqual(export_catalogue(docs,path),1)
+            self.assertEqual(parse_publisher_catalogue(path.read_bytes()),docs)
+            with self.assertRaises(FileExistsError):
+                export_catalogue(docs,path)

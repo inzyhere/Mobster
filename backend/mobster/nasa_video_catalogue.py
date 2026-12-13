@@ -6,6 +6,7 @@ grant. Use the provider's published API and media usage guidelines.
 import argparse
 import json
 import os
+from pathlib import Path
 import re
 import time
 from urllib.parse import urlencode,urlsplit
@@ -79,19 +80,43 @@ def harvest(query,start_page=1,pages=1,*,opener=None,sleeper=time.sleep):
     return list(documents.values()),next_page
 
 
+def export_catalogue(documents,path):
+    """Export normalized public metadata for an explicitly selected import target."""
+    records=[]
+    for _,url,source,host,title,thumbnail,duration,date,_,_ in documents:
+        if source!=SOURCE or host!="images.nasa.gov":
+            raise ValueError("unexpected catalogue provenance")
+        records.append({"url":url,"title":title,"thumbnail":thumbnail,
+                        "duration":duration or 0,"publishedAt":date.isoformat() if date else None})
+    payload={"publisherSource":SOURCE,"records":records}
+    raw=json.dumps(payload,ensure_ascii=False,indent=2).encode("utf-8")
+    # Revalidate using the same admission contract before exporting.
+    if len(parse_publisher_catalogue(raw))!=len(records):
+        raise ValueError("invalid catalogue export")
+    path=Path(path)
+    with path.open("xb") as output:
+        output.write(raw+b"\n")
+    return len(records)
+
+
 def main():
     parser=argparse.ArgumentParser(description="Import official NASA video catalogue metadata")
     parser.add_argument("--topic",required=True)
     parser.add_argument("--start-page",type=int,default=1)
     parser.add_argument("--pages",type=int,default=1)
-    parser.add_argument("--apply",action="store_true")
+    destination=parser.add_mutually_exclusive_group()
+    destination.add_argument("--apply",action="store_true")
+    destination.add_argument("--export",type=Path,help="Write public video metadata to a new JSON file; no database connection")
     args=parser.parse_args()
     docs,next_page=harvest(args.topic,args.start_page,args.pages)
     if args.apply:
         import psycopg
         with psycopg.connect(os.environ["DATABASE_URL"],connect_timeout=5) as db:
             import_documents(db,docs)
-    print(json.dumps({"eligible":len(docs),"next_page":next_page,"applied":args.apply}))
+    if args.export is not None:
+        export_catalogue(docs,args.export)
+    print(json.dumps({"eligible":len(docs),"next_page":next_page,"applied":args.apply,
+                      "exported":args.export is not None}))
 
 if __name__=="__main__":
     main()
