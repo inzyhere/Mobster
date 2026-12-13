@@ -1598,7 +1598,8 @@ class FeedHttpApi:
 def create_feed_app(connection_factory, cursor_secret, authenticate_bearer, *,
                     upload_storage=None, upload_max_size_bytes=5 * 1024**3,
                     media_delivery=None, auth_service=None, passkey_service=None,
-                    recovery_service=None, verify_migration=None, creator_multipart_service=None):
+                    recovery_service=None, verify_migration=None, creator_multipart_service=None,
+                    creator_publication_service=None):
     """Return a WSGI app; mount it behind TLS, rate limits and request logging."""
     return FeedHttpApi(
         connection_factory, cursor_secret, authenticate_bearer,
