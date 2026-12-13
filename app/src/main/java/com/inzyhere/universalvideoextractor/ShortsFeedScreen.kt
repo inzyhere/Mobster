@@ -277,6 +277,7 @@ internal fun ShortsFeedScreen(
         if (!append) {
             providerContinuation = "{}"
             consecutiveEmptyPages = 0
+            retryScheduled = false
             initialPagePrefetchStarted = false
         }
         var retryPage: Int? = null
@@ -526,7 +527,7 @@ internal fun ShortsFeedScreen(
         lastPage = -1
         error = "Finding fresh Shorts across platforms…"
         loading = false
-        scope.launch { runCatching { pager.scrollToPage(0) } }
+        // A zero-page pager cannot be scrolled; the first real item starts at zero.
         load(freshPage, false)
     }
     MobsterStagingPoll(requestGeneration, screenResumed && initialVideos.isEmpty() && onBack == null,
@@ -606,7 +607,7 @@ internal fun ShortsFeedScreen(
                 userScrollEnabled = true,
                 key = { index -> videos.getOrNull(index)?.url ?: "short-page-$index" }
             ) { index ->
-                val video = videos[index]
+                val video = videos.getOrNull(index) ?: return@VerticalPager
                 val shouldPrepare = screenResumed && (index == pager.settledPage ||
                     (index >= pager.currentPage && index <= pager.currentPage + playbackTuning.preloadDepth))
                 ShortVideoPage(
@@ -647,28 +648,40 @@ internal fun ShortsFeedScreen(
                 )
             }
         } else {
-            Column(Modifier.align(Alignment.Center).padding(MobsterSpacing.xl), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(error.ifBlank { "Shorts unavailable" }, color = Color.White)
-                IconButton(onClick = { scope.launch { load(0, false) } }) {
-                    Icon(Icons.Outlined.Refresh, contentDescription = "Retry", tint = Color.White)
+            Column(Modifier.align(Alignment.Center).padding(MobsterSpacing.xl),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (retryScheduled) CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp)
+                Text(if (retryScheduled) "Finding Shorts…" else "No Shorts available",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground)
+                Text(if (retryScheduled) "Checking more video sources." else "Try again to discover more vertical videos.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                TextButton(enabled = !retryScheduled, onClick = { scope.launch { load(0, false) } }) {
+                    Icon(Icons.Outlined.Refresh, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Retry")
                 }
             }
         }
 
+        val chromeColor = if (videos.isNotEmpty()) Color.White else MaterialTheme.colorScheme.onBackground
         Row(
             Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (onBack != null) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.Outlined.ArrowBack, contentDescription = "Back to search", tint = Color.White)
+                    Icon(Icons.Outlined.ArrowBack, contentDescription = "Back to search", tint = chromeColor)
                 }
             }
             Text(if (initialVideos.isNotEmpty()) "Search Shorts" else "Shorts",
-                color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                color = chromeColor, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Spacer(Modifier.weight(1f))
-            if (initialVideos.isEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Auto-scroll", color = Color.White, style = MaterialTheme.typography.labelMedium)
+            if (initialVideos.isEmpty() && videos.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Auto-scroll", color = chromeColor, style = MaterialTheme.typography.labelMedium)
                 Switch(checked = autoScroll, onCheckedChange = {
                     autoScroll = it
                     MobsterFeedOwner.capture().preferences(context, "mobster_shorts")

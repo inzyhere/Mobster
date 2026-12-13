@@ -451,6 +451,17 @@ class MusicCandidateFilterTests(unittest.TestCase):
 
 
 class ShortsCandidateFilterTests(unittest.TestCase):
+    def test_vertical_surface_requires_evidence_and_rejects_live(self):
+        watch = {"url": "https://www.youtube.com/watch?v=abcdefghijk", "duration": 45}
+        self.assertFalse(feed_bridge._shorts_surface_candidate(watch))
+        self.assertFalse(feed_bridge._shorts_surface_candidate(dict(watch, width=1920, height=1080)))
+        self.assertTrue(feed_bridge._shorts_surface_candidate(dict(watch, width=1080, height=1920)))
+        short = {"url": "https://www.youtube.com/shorts/abcdefghijk", "duration": 0}
+        self.assertTrue(feed_bridge._shorts_surface_candidate(short))
+        self.assertFalse(feed_bridge._shorts_surface_candidate(dict(short, is_live=True)))
+        self.assertFalse(feed_bridge._shorts_surface_candidate(dict(short, width=1920, height=1080)))
+        self.assertFalse(feed_bridge._shorts_surface_candidate({"url": "https://example.com/watch?next=/shorts/a", "duration": 20}))
+
     def test_explicit_shorts_and_reels_routes_are_accepted_without_duration(self):
         self.assertTrue(feed_bridge._is_short_candidate({
             "url": "https://www.youtube.com/shorts/abc123", "duration": 0
@@ -1900,14 +1911,14 @@ class DiscoveryFanoutTests(unittest.TestCase):
                     "id": "refill-" + label,
                     "webpage_url": "https://" + host + paths[label],
                     "title": label + " short clip",
-                    "duration": 30,
+                    "duration": 30, "width": 1080, "height": 1920,
                     "extractor_key": label,
                 }]
             if label == "YouTube":
                 return [{
                     "id": "seed-short",
                     "webpage_url": "https://www.youtube.com/watch?v=seed-short",
-                    "title": "Seed short", "duration": 30, "extractor_key": "Youtube",
+                    "title": "Seed short", "duration": 30, "width": 1080, "height": 1920, "extractor_key": "Youtube",
                 }]
             return []
 
@@ -2067,7 +2078,7 @@ class ProviderHealthTests(unittest.TestCase):
                     return [{
                         "id": "youtube-refill-%d" % i,
                         "webpage_url": "https://www.youtube.com/watch?v=youtube-refill-%d" % i,
-                        "title": "YouTube short", "duration": 25, "extractor_key": "Youtube",
+                        "title": "YouTube short", "duration": 25, "width": 1080, "height": 1920, "extractor_key": "Youtube",
                     } for i in range(8)]
                 paths = {
                     "Facebook": "/watch/clip", "Instagram": "/reel/clip/",
@@ -2079,7 +2090,7 @@ class ProviderHealthTests(unittest.TestCase):
                 return [{
                     "id": label + "-clip",
                     "webpage_url": "https://" + hosts[label] + paths[label],
-                    "title": label + " short", "duration": 25, "extractor_key": label,
+                    "title": label + " short", "duration": 25, "width": 1080, "height": 1920, "extractor_key": label,
                 }]
             return []
 

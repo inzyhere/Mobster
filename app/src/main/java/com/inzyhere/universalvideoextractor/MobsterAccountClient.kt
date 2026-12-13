@@ -8,6 +8,9 @@ import androidx.credentials.exceptions.CreateCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.NoCredentialException
+import androidx.credentials.exceptions.publickeycredential.CreatePublicKeyCredentialDomException
+import androidx.credentials.exceptions.publickeycredential.GetPublicKeyCredentialDomException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.URL
@@ -25,8 +28,8 @@ import org.json.JSONObject
 internal class MobsterAccountClient(private val activity: Activity) {
     private val credentials = CredentialManager.create(activity)
 
-    // Only diagnose the public association after a provider error. Never
-    // send credentials, tokens or challenge data to the relying-party host.
+    // Check the configured RP before credential creation. Never send
+    // credentials, tokens or challenge data to the relying-party host.
     private suspend fun associationProblem(publicKey: JSONObject): String? = withContext(Dispatchers.IO) {
         val rp = publicKey.optJSONObject("rp")?.optString("id") ?: publicKey.optString("rpId")
         if (!rp.matches(Regex("[A-Za-z0-9.-]+")) || !rp.contains('.')) return@withContext null
@@ -74,18 +77,49 @@ internal class MobsterAccountClient(private val activity: Activity) {
                 val hasInclude = (0 until payload.length()).any { payload.optJSONObject(it)?.has("include") == true }
                 if (associated || hasInclude) null else "This app signing certificate is not listed in the passkey domain's Android association."
             } finally { http.disconnect() }
-        } catch (_: Exception) { null }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { null }
+    }
+
+    private fun requireConfiguredRp(publicKey: JSONObject) {
+        val rp = publicKey.optJSONObject("rp")?.optString("id") ?: publicKey.optString("rpId")
+        val configured = BuildConfig.MOBSTER_PASSKEY_RP_ID
+        if (configured.isBlank() || !rp.equals(configured, ignoreCase = true)) {
+            throw AccountError(400, "Passkey domain mismatch. This app build must use the account server's configured relying-party domain.")
+        }
+        val statements = runCatching { JSONArray(activity.getString(R.string.mobster_asset_statements)) }.getOrNull()
+        val include = "https://$configured/.well-known/assetlinks.json"
+        if (statements == null || (0 until statements.length()).none {
+                statements.optJSONObject(it)?.optString("include") == include
+            }) {
+            throw AccountError(400, "This app build is missing its passkey domain association.")
+        }
     }
 
     private suspend fun providerError(operation: String, publicKey: JSONObject, error: Exception): AccountError {
         // Class names only: never log provider messages, responses or credentials.
-        Log.w("MobsterPasskey", "$operation: ${error.javaClass.simpleName}")
+        val code = when (error) {
+            is CreatePublicKeyCredentialDomException -> error.domError.javaClass.simpleName
+            is GetPublicKeyCredentialDomException -> error.domError.javaClass.simpleName
+            else -> error.javaClass.simpleName
+        }
+        Log.w("MobsterPasskey", "$operation: $code")
         val association = associationProblem(publicKey)
-        return AccountError(400, association ?: "Could not $operation on this device. Check your password manager and screen lock, or try another credential provider.")
+        val detail = when (code) {
+            "SecurityError" -> "The credential provider rejected this app's passkey domain or signing identity."
+            "InvalidStateError" -> "A matching passkey may already exist in your credential provider. Try signing in with it or choose a different provider."
+            "NotAllowedError", "AbortError" -> "The credential provider cancelled or did not allow the request. Try again with the device unlocked."
+            "CreateCredentialNoCreateOptionException", "CreateCredentialProviderConfigurationException",
+            "CreateCredentialUnsupportedException" -> "No compatible passkey provider is available. Enable a passkey-capable password manager in Android settings."
+            else -> "Could not $operation on this device. Try again or choose another credential provider."
+        }
+        return AccountError(400, "${association ?: detail} ($code)")
     }
 
     private suspend fun register(options: JSONObject): JSONObject {
         val publicKey = options.getJSONObject("publicKey")
+        requireConfiguredRp(publicKey)
+        associationProblem(publicKey)?.let { throw AccountError(400, it) }
         val request = CreatePublicKeyCredentialRequest(publicKey.toString())
         val created = try {
             credentials.createCredential(activity, request) as? CreatePublicKeyCredentialResponse
@@ -118,6 +152,7 @@ internal class MobsterAccountClient(private val activity: Activity) {
         val requestBody = JSONObject().apply { if (!username.isNullOrBlank()) put("username", username) }
         val options = MobsterSession.call("POST", "/auth/passkeys/authentication/options", requestBody)
         val publicKey = options.getJSONObject("publicKey")
+        requireConfiguredRp(publicKey)
         val option = GetPublicKeyCredentialOption(publicKey.toString())
         val reply = try {
             credentials.getCredential(activity, GetCredentialRequest(listOf(option))).credential as? PublicKeyCredential
