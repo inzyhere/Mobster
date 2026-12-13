@@ -59,6 +59,7 @@ class CreatorMultipartApiTests(unittest.TestCase):
 
     def test_ambiguous_intent_replay_never_starts_remote_upload(self):
         db = MagicMock()
+        db.__enter__.return_value = db
         cur = db.cursor.return_value.__enter__.return_value
         cur.fetchone.side_effect = [(self.OWNER,self.CONNECTION,100,"video/mp4"),
                                    ("recovery_required",100,datetime(2026,12,14,tzinfo=timezone.utc))]
