@@ -13,12 +13,13 @@ import json
 import os
 import re
 import secrets
+import time
 import uuid
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from .creator_cloud_onboarding import CloudConsentError, _owner
+from .creator_cloud_onboarding import CloudConsentError, CloudReauthorizationRequired, _owner
 
 _STATE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 _PROVIDERS = frozenset({"cloudflare_r2", "backblaze_b2"})
@@ -163,6 +164,53 @@ class CreatorCloudStore:
     def read_credentials(self, owner, connection_id):
         """Internal only. Never serialize its result to an HTTP client."""
         return self.read_authorization(owner, connection_id)[2]
+
+    def refresh_authorization(self, owner, connection_id, refresh, *, now=None):
+        """Serialize refreshes across workers using the connection row lock.
+
+        The network request is bounded. A successful rotation is committed
+        before releasing the lock; an explicit invalid grant erases local
+        credentials. A crash after remote rotation may require new consent.
+        """
+        owner, connection_id = _owner(owner), _owner(connection_id)
+        expired = False
+        result = None
+        with self._connect() as db, db.cursor() as cur:
+            cur.execute("""SELECT c.provider,c.provider_subject,c.sealed_credentials
+                FROM mobster_creator_cloud_connection c
+                JOIN fluxhub_account a ON a.account_id=c.owner_account_id
+                WHERE c.owner_account_id=%s AND c.connection_id=%s
+                AND c.state='authorized' AND a.account_status='active'
+                FOR UPDATE OF c""", (owner, connection_id))
+            row = cur.fetchone()
+            if not row or row[0] != "cloudflare_r2":
+                raise CloudConsentError("cloud connection unavailable")
+            provider, subject, sealed = row
+            context = _context("connection", owner, provider, subject)
+            credentials = self._vault.open(sealed, context=context)
+            current = int(time.time()) if now is None else now
+            expires = credentials.get("expires_at")
+            if type(expires) is int and expires > current + 60:
+                result = (provider, subject, credentials)
+            else:
+                try:
+                    updated = refresh(credentials.get("refresh_token"))
+                except CloudReauthorizationRequired:
+                    cur.execute("""UPDATE mobster_creator_cloud_connection
+                        SET state='revoked',sealed_credentials=NULL,updated_at=clock_timestamp()
+                        WHERE owner_account_id=%s AND connection_id=%s""", (owner, connection_id))
+                    expired = True
+                else:
+                    updated = dict(updated, expires_at=current + updated["expires_in"])
+                    sealed = self._vault.seal(updated, context=context)
+                    cur.execute("""UPDATE mobster_creator_cloud_connection
+                        SET sealed_credentials=%s,updated_at=clock_timestamp()
+                        WHERE owner_account_id=%s AND connection_id=%s""",
+                        (sealed, owner, connection_id))
+                    result = (provider, subject, updated)
+        if expired:
+            raise CloudReauthorizationRequired("cloud authorization expired")
+        return result
 
     def revoke_local(self, owner, connection_id):
         """Erase local credentials; provider-side revocation is a separate step."""
