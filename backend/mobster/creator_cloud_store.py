@@ -146,8 +146,8 @@ class CreatorCloudStore:
             return [{"connectionId":str(row[0]),"provider":row[1],"state":row[2],
                      "publicUploadAvailable":False} for row in cur.fetchall()]
 
-    def read_credentials(self, owner, connection_id):
-        """Internal only. Never serialize its result to an HTTP client."""
+    def read_authorization(self, owner, connection_id):
+        """Internal only. Resolve provider identity and credentials in one owner-scoped read."""
         owner, connection_id = _owner(owner), _owner(connection_id)
         with self._connect() as db, db.cursor() as cur:
             cur.execute("""SELECT provider,provider_subject,sealed_credentials
@@ -156,8 +156,13 @@ class CreatorCloudStore:
             row = cur.fetchone()
         if not row:
             raise CloudConsentError("cloud connection unavailable")
-        return self._vault.open(row[2],
+        credentials = self._vault.open(row[2],
             context=_context("connection", owner, row[0], row[1]))
+        return row[0], row[1], credentials
+
+    def read_credentials(self, owner, connection_id):
+        """Internal only. Never serialize its result to an HTTP client."""
+        return self.read_authorization(owner, connection_id)[2]
 
     def revoke_local(self, owner, connection_id):
         """Erase local credentials; provider-side revocation is a separate step."""
