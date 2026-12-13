@@ -86,6 +86,7 @@ import androidx.compose.material.icons.outlined.Replay10
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -149,7 +150,7 @@ class VideoPlayerActivity : ComponentActivity() {
         val mobsterLiveProviderStreamId = intent.getStringExtra(EXTRA_MOBSTER_LIVE_PROVIDER_STREAM_ID)
             ?.trim()?.takeIf { it.isNotEmpty() && it.length <= 2048 }
         val recommendationSurface = intent.getStringExtra(EXTRA_PLAYER_SURFACE)
-            ?.takeIf { it == "shorts" || it == "music" } ?: "home"
+            ?.takeIf { it in setOf("shorts", "music", "live") } ?: "home"
         if (recommendationSurface == "music") {
             startActivity(Intent(intent).setClass(this, MobsterAudioPlayerActivity::class.java))
             finish()
@@ -408,6 +409,8 @@ private fun PlayerScreen(
     var recommendationCursor by remember(url) { mutableStateOf<String?>(null) }
     var recommendationsLoading by remember(url) { mutableStateOf(false) }
     var recommendationsExhausted by remember(url) { mutableStateOf(false) }
+    var officialPosition by remember(url) { mutableLongStateOf(startPositionMs) }
+    var officialPlaying by remember(url) { mutableStateOf(false) }
     val recommendationScrollState = rememberScrollState()
     var description by remember(url) { mutableStateOf("") }
     var descriptionExpanded by remember(url) { mutableStateOf(false) }
@@ -723,7 +726,19 @@ private fun PlayerScreen(
         activity?.window?.decorView?.systemUiVisibility ?: View.SYSTEM_UI_FLAG_VISIBLE
     }
 
-    androidx.activity.compose.BackHandler(enabled = fullscreen) { fullscreen = false }
+    fun minimizeVideo() {
+        val host = activity ?: return
+        if (youtubeId != null) {
+            MobsterVideoHandoff.offerOfficial(
+                PlayerQueueItem(url = url, title = title, thumbnail = thumbnail,
+                    uploader = uploader, platform = platform, channelId = channelId, channelUrl = channelUrl),
+                officialPosition, officialPlaying
+            )
+        }
+        MobsterVideoHandoff.minimize(host)
+    }
+
+    androidx.activity.compose.BackHandler { minimizeVideo() }
 
     // Fullscreen is a dedicated player surface: lock to landscape, draw edge-to-edge,
     // and hide both system bars. Restore the exact prior window/orientation state on exit.
@@ -758,10 +773,11 @@ private fun PlayerScreen(
         Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             if (!fullscreen) {
                 Row(
-                    Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
+                    Modifier.fillMaxWidth().statusBarsPadding().mobsterMinimizeDrag { minimizeVideo() }
+                        .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = onBack) { Icon(Icons.Outlined.ArrowBack, contentDescription = "Back") }
+                    IconButton(onClick = { minimizeVideo() }) { Icon(Icons.Outlined.ArrowBack, contentDescription = "Minimize player") }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text("NOW PLAYING", style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
@@ -793,6 +809,9 @@ private fun PlayerScreen(
                         resumeProgress = true,
                         providerControls = true,
                         shouldPlay = true,
+                        onProgress = { position, _ -> officialPosition = position },
+                        onPlayingChanged = { officialPlaying = it },
+                        onMinimize = { minimizeVideo() },
                         onToggleFullscreen = { fullscreen = !fullscreen },
                         onDownload = { showDownloadOptions = true },
                         onEnded = { advanceQueue() }
@@ -829,6 +848,7 @@ private fun PlayerScreen(
                         isFullscreen = fullscreen,
                         onToggleFullscreen = { fullscreen = !fullscreen },
                         onDownload = { showDownloadOptions = true },
+                        onMinimize = { minimizeVideo() },
                         onMetadata = { description = it },
                         onEnded = { advanceQueue() }
                     )
@@ -1112,7 +1132,8 @@ internal fun YouTubeCustomPlayer(
     onPlayingChanged: (Boolean) -> Unit = {},
     onUserInteraction: () -> Unit = {},
     resumeProgress: Boolean = false,
-    providerControls: Boolean = false
+    providerControls: Boolean = false,
+    onMinimize: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -1254,7 +1275,7 @@ internal fun YouTubeCustomPlayer(
 
     Box(
         modifier.fillMaxSize().then(
-            if (isFullscreen) Modifier.pointerInput(isFullscreen, onToggleFullscreen) {
+            if (isFullscreen || onMinimize != null) Modifier.pointerInput(isFullscreen, onToggleFullscreen, onMinimize) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     var totalX = 0f
@@ -1275,7 +1296,9 @@ internal fun YouTubeCustomPlayer(
                         if (downwardDrag) change.consume()
                         released = !change.pressed
                     } while (!released)
-                    if (downwardDrag && totalY > size.height * 0.16f) onToggleFullscreen()
+                    if (downwardDrag && totalY > size.height * 0.16f) {
+                        if (onMinimize != null) onMinimize() else onToggleFullscreen()
+                    }
                 }
             } else Modifier
         )
@@ -1716,7 +1739,8 @@ internal fun ResolvedMediaPlayer(
     onPlayingChanged: (Boolean) -> Unit = {},
     onUserInteraction: () -> Unit = {},
     attachActiveVideo: Boolean = false,
-    initialPositionMs: Long = 0L
+    initialPositionMs: Long = 0L,
+    onMinimize: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val localProgressKey = remember(pageUrl, contentContext) {
@@ -2413,7 +2437,7 @@ internal fun ResolvedMediaPlayer(
                 }
                 AndroidView(
                     modifier = Modifier.fillMaxSize()
-                        .pointerInput(player, isFullscreen, onToggleFullscreen) {
+                        .pointerInput(player, isFullscreen, onToggleFullscreen, onMinimize) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
                                 var totalX = 0f
@@ -2434,7 +2458,7 @@ internal fun ResolvedMediaPlayer(
                                         if (kotlin.math.abs(totalX) > slop || kotlin.math.abs(totalY) > slop) {
                                             if (kotlin.math.abs(totalX) > kotlin.math.abs(totalY)) {
                                                 horizontalDrag = true
-                                            } else if (isFullscreen && totalY > 0f) {
+                                            } else if ((isFullscreen || onMinimize != null) && totalY > 0f) {
                                                 fullscreenDismissDrag = true
                                             }
                                         }
@@ -2446,7 +2470,7 @@ internal fun ResolvedMediaPlayer(
                                     val seekDelta = (totalX / size.width * 120_000L).toLong()
                                     player.seekTo((player.currentPosition + seekDelta).coerceAtLeast(0L))
                                 } else if (fullscreenDismissDrag && totalY > size.height * 0.16f) {
-                                    onToggleFullscreen()
+                                    if (onMinimize != null) onMinimize() else onToggleFullscreen()
                                 }
                             }
                         },
