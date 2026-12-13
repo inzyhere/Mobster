@@ -27,7 +27,8 @@ internal object PlaybackStreamResolver {
     private data class Entry(val payload: String, val expiresAtMs: Long)
 
     private const val DEFAULT_TTL_MS = 45_000L
-    private const val MAX_ENTRIES = 24
+    private const val MAX_ENTRIES = 64
+    private const val MAX_EXPLICIT_TTL_MS = 180_000L
     private const val MAX_LOCKS = 64
     private const val SIGNED_URL_SAFETY_MS = 5_000L
     private val lock = Any()
@@ -106,6 +107,13 @@ internal object PlaybackStreamResolver {
     // calling Activity so the singleton never retains an Activity context.
     @Volatile private var appContextForExtraction: Context? = null
 
+    private fun canonicalHeaders(raw: String): String {
+        val json = runCatching { JSONObject(raw) }.getOrDefault(JSONObject())
+        return JSONObject().apply {
+            json.keys().asSequence().toList().sorted().forEach { name -> put(name, json.optString(name)) }
+        }.toString()
+    }
+
     private fun keyFor(
         pageUrl: String,
         headersJson: String,
@@ -115,7 +123,7 @@ internal object PlaybackStreamResolver {
         audioOnly: Boolean = false
     ): String {
         val digest = MessageDigest.getInstance("SHA-256")
-            .digest((pageUrl + "\u0000" + headersJson + "\u0000" +
+            .digest((pageUrl + "\u0000" + canonicalHeaders(headersJson) + "\u0000" +
                 preferredVideoCodec.orEmpty() + "\u0000" + (maxVideoHeight ?: 0) + "\u0000" +
                 contentContext?.toJsonString().orEmpty() + "\u0000" + audioOnly).toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it) }
@@ -150,7 +158,7 @@ internal object PlaybackStreamResolver {
         }
     }
 
-    private fun cacheTtlMs(payload: JSONObject, nowEpochMs: Long): Long {
+    internal fun cacheTtlMs(payload: JSONObject, nowEpochMs: Long): Long {
         val urls = listOf(
             payload.optString("url"),
             payload.optString("video_url"),
@@ -185,7 +193,7 @@ internal object PlaybackStreamResolver {
         val allExpiries = expiries + listOfNotNull(descriptorExpiryMs?.div(1_000L))
         if (allExpiries.isEmpty()) return DEFAULT_TTL_MS
         val remaining = allExpiries.minOrNull()!! * 1_000L - nowEpochMs - SIGNED_URL_SAFETY_MS
-        return minOf(DEFAULT_TTL_MS, remaining).coerceAtLeast(0L)
+        return minOf(MAX_EXPLICIT_TTL_MS, remaining).coerceAtLeast(0L)
     }
 
     suspend fun resolve(
@@ -322,6 +330,7 @@ internal object PlaybackStreamResolver {
                 parsed.optBoolean("ok") && (
                     parsed.optString("url").startsWith("https://") ||
                         parsed.optString("url").startsWith("http://") ||
+                         (audioOnly && parsed.optString("audio_url").startsWith("https://")) ||
                         ((parsed.optString("video_url").startsWith("https://") ||
                             parsed.optString("video_url").startsWith("http://")) &&
                             (parsed.optString("audio_url").startsWith("https://") ||
@@ -350,8 +359,11 @@ internal object PlaybackStreamResolver {
         }
     }
 
-    fun invalidate(pageUrl: String, headersJson: String) {
-        val key = keyFor(pageUrl, headersJson)
+    fun invalidate(pageUrl: String, headersJson: String, audioOnly: Boolean = false,
+                   preferredVideoCodec: String? = null, maxVideoHeight: Int? = null,
+                   contentContext: CatalogContentContext? = null) {
+        val key = keyFor(pageUrl, MediaRequestHeaders.sanitizeJson(headersJson, pageUrl),
+            preferredVideoCodec, maxVideoHeight, contentContext, audioOnly)
         synchronized(lock) { entries.remove(key) }
     }
 }
