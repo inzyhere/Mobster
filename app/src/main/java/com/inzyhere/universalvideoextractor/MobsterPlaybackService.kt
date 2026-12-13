@@ -729,6 +729,7 @@ class MobsterPlaybackService : MediaSessionService() {
             player.playWhenReady = true
         }
         fun stopPlayback() {
+            MobsterVideoHandoff.clearNative()
             recordMusicListening(force = true)
             cancelAudioQueue()
             // Capture the live playhead before stop()/clearMediaItems() reset it.
