@@ -22,9 +22,12 @@ No in-memory worker affinity is required for this native feed.
 
 ## Scope and next steps
 This is an incremental serving improvement, not a deployed distributed
-retrieval cluster. The database still retrieves a recency-bounded page before
-ranking it. A wider candidate pool requires an explicit cursor/window design
-that preserves unserved candidates and rechecks visibility on every request.
+retrieval cluster. Home, Shorts and Music now retrieve a bounded candidate window of up to three
+requested pages, capped at 80 items. The signed cursor carries compact pending
+UUIDs and the original chronological boundary. Every continuation queries
+current eligibility again; unserved eligible candidates remain available before
+the cursor advances. Topic and creator feeds retain the normal page window.
+The initial candidate pool remains recency-bounded, not an ANN index.
 Client discovery, neural retrieval and live ranking retain their existing paths.
 Before enabling distributed vector retrieval, measure candidate recall, database
 cost and latency; preserve the zero-budget baseline and avoid adding paid
