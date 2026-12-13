@@ -350,10 +350,7 @@ private suspend fun searchWebDirectory(query: String, page: Int): MobsterDirecto
 
 private fun isShortSearchResult(item: DiscoverySearchResult): Boolean {
     val url = item.url.lowercase()
-    if (url.contains("/shorts/") || url.contains("/reel/")) return true
-    if (item.duration !in 1..180 || item.width !in 1..16384 || item.height !in 1..16384) return false
-    val ratio = item.width.toFloat() / item.height.toFloat()
-    return ratio.isFinite() && ratio in 0.45f..0.85f
+    return MobsterMediaSurfacePolicy.shortCandidate(url, item.duration, item.width, item.height)
 }
 
 private data class DiscoveryPlaylistResult(
@@ -535,20 +532,15 @@ private fun DiscoverySearchScreen(
     }
 
     fun openMedia(item: DiscoverySearchResult) {
-        FeedEngagement.record(context, "watch_start", item.url, item.title, item.uploader, item.platform, query)
         if (selectedTab == "Music" && MobsterPlaybackRouter.route(item.url) is MobsterPlaybackRouter.Route.OfficialPlayer) {
-            context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
-                putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, item.url)
-                putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, item.title)
-                putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, item.thumbnail)
-                putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, item.uploader)
-                putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, item.platform)
-            })
+            android.widget.Toast.makeText(context, "This source provides video playback only. Choose an audio track.", android.widget.Toast.LENGTH_SHORT).show()
             return
         }
+        FeedEngagement.record(context, "watch_start", item.url, item.title, item.uploader, item.platform, query)
         if (selectedTab == "Shorts") {
             val shortResults = results.filter {
-                selectedProvider == "All providers" || it.platform.equals(selectedProvider, ignoreCase = true)
+                !it.isLive && isShortSearchResult(it) &&
+                    (selectedProvider == "All providers" || it.platform.equals(selectedProvider, ignoreCase = true))
             }
             val session = JSONArray().apply {
                 shortResults.forEach { result ->
@@ -924,7 +916,8 @@ private fun DiscoverySearchScreen(
                             val url = item.optString("url")
                             if (!url.startsWith("https://") && !url.startsWith("http://")) continue
                             if (tab == "Music" && (!item.optBoolean("music_track") ||
-                                    item.optBoolean("is_live"))) continue
+                                    item.optBoolean("is_live") ||
+                                    MobsterPlaybackRouter.route(url) is MobsterPlaybackRouter.Route.OfficialPlayer)) continue
                             add(DiscoverySearchResult(
                                 item.optString("id", url),
                                 item.optString("title", "Video"),
@@ -1085,7 +1078,7 @@ private fun DiscoverySearchScreen(
                     focusedIndicatorColor = Color.Transparent,
                     unfocusedIndicatorColor = Color.Transparent
                 ),
-                placeholder = { Text("Search Mobster", maxLines = 1) },
+                placeholder = { Text(if (initialTab == "Music") "Search music" else "Search Mobster", maxLines = 1) },
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                 trailingIcon = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1169,8 +1162,8 @@ private fun DiscoverySearchScreen(
             }
         }
 
-        // Choose a search surface before submitting a query as well as after.
-        run {
+        // A Music-library search stays on the audio surface.
+        if (initialTab != "Music") {
             AnimatedVisibility(
                 visible = searchChromeVisible,
                 enter = slideInVertically { -it },
@@ -1216,6 +1209,7 @@ private fun DiscoverySearchScreen(
                         "Live" -> item.isLive
                         "Shorts" -> !item.isLive && isShortSearchResult(item)
                         "Playlists" -> false
+                        "Music" -> !item.isLive && MobsterPlaybackRouter.route(item.url) !is MobsterPlaybackRouter.Route.OfficialPlayer
                         else -> true
                     }
             }
@@ -1459,7 +1453,7 @@ private fun DiscoverySearchScreen(
                                 color = MaterialTheme.colorScheme.surfaceVariant
                             ) {
                                 Column(Modifier.padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
-                                    Text("No results found", style = MaterialTheme.typography.titleMedium)
+                                    Text(if (selectedTab == "Music") "No playable audio tracks found" else "No results found", style = MaterialTheme.typography.titleMedium)
                                     Text(if (selectedProvider != "All providers") "Reset filter" else if (hasMore) "Load more results" else "Retry search",
                                         style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                                 }

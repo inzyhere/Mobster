@@ -706,6 +706,8 @@ private fun PlayerScreen(
         activity?.window?.decorView?.systemUiVisibility ?: View.SYSTEM_UI_FLAG_VISIBLE
     }
 
+    androidx.activity.compose.BackHandler(enabled = fullscreen) { fullscreen = false }
+
     // Fullscreen is a dedicated player surface: lock to landscape, draw edge-to-edge,
     // and hide both system bars. Restore the exact prior window/orientation state on exit.
     DisposableEffect(fullscreen, activity) {
@@ -747,6 +749,7 @@ private fun PlayerScreen(
                         Text("NOW PLAYING", style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                     }
+                    if (youtubeId != null) TextButton(onClick = { fullscreen = true }) { Text("Fullscreen") }
                 }
             }
 
@@ -756,10 +759,8 @@ private fun PlayerScreen(
                     else Modifier.fillMaxWidth().aspectRatio(16f / 9f)
             ) {
                 if (youtubeId != null) {
-                    // YouTube playback always stays in its official embedded
-                    // player, including on the Music surface. Sending YouTube
-                    // music results through native extraction returned
-                    // official_player_required instead of starting playback.
+                    // Music routes to the dedicated audio activity; official-only
+                    // video sources never enter an audio queue.
                     //
                     // Use YouTube's official embedded player for playback. The
                     // yt-dlp resolver remains the download/metadata path, but a
@@ -773,6 +774,8 @@ private fun PlayerScreen(
                         isFullscreen = fullscreen,
                         initialPositionMs = startPositionMs,
                         resumeProgress = true,
+                        providerControls = true,
+                        shouldPlay = true,
                         onToggleFullscreen = { fullscreen = !fullscreen },
                         onDownload = { showDownloadOptions = true },
                         onEnded = { advanceQueue() }
@@ -979,12 +982,6 @@ private fun PlayerScreen(
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
-                    } else {
-                        Text(
-                            "Description isn't available from this source.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                     if (recommendationItems.isNotEmpty() || recommendationsLoading) {
                         Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {

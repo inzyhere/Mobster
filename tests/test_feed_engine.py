@@ -30,7 +30,7 @@ import ytdlp_bridge
 class MusicAndPlaylistDiscoveryTests(unittest.TestCase):
     def test_music_registry_includes_audio_first_providers(self):
         labels = [label for _prefix, label, _domain in feed_bridge.MUSIC_PLATFORM_SEARCHES]
-        self.assertIn("YouTube", labels)
+        self.assertNotIn("YouTube", labels)
         self.assertIn("SoundCloud", labels)
         self.assertIn("Bandcamp", labels)
 
@@ -409,9 +409,13 @@ class MusicCandidateFilterTests(unittest.TestCase):
         self.assertTrue(feed_bridge._is_music_candidate({
             "title": "Independent release", "platform": "SoundCloud"
         }))
-        self.assertTrue(feed_bridge._is_music_candidate({
+        self.assertFalse(feed_bridge._is_music_candidate({
             "title": "Artist - Song", "platform": "YouTube",
             "category": "Music",
+        }))
+        self.assertFalse(feed_bridge._is_music_candidate({
+            "title": "Official audio", "platform": "Web",
+            "url": "https://music.youtube.com/watch?v=abcdefghijk",
         }))
 
     def test_live_and_upcoming_music_broadcasts_stay_out_of_music_tracks(self):
@@ -2151,9 +2155,10 @@ class SearchSourceTests(unittest.TestCase):
         labels = {label for _, label, _ in feed_bridge.VIDEO_PLATFORM_SEARCHES}
         self.assertNotIn("SoundCloud", labels)
 
-    def test_music_search_has_youtube_soundcloud_and_bandcamp(self):
+    def test_music_search_has_audio_first_sources_not_official_video(self):
         labels = {label for _, label, _ in feed_bridge.MUSIC_PLATFORM_SEARCHES}
-        self.assertTrue({"YouTube", "SoundCloud", "Bandcamp"}.issubset(labels))
+        self.assertTrue({"SoundCloud", "Bandcamp"}.issubset(labels))
+        self.assertNotIn("YouTube", labels)
 
     def test_all_search_includes_multiple_video_sources_and_music(self):
         labels = {label for _, label, _ in feed_bridge.PLATFORM_SEARCHES}

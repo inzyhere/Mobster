@@ -307,7 +307,7 @@ fun VideoDiscoverySection(
     }
     var query by remember { mutableStateOf(navigationSnapshot?.query ?: initialFeedQuery) }
     var feedQuery by remember { mutableStateOf(navigationSnapshot?.query ?: initialFeedQuery) }
-    var videos by remember { mutableStateOf(navigationSnapshot?.rows.orEmpty()) }
+    var videos by remember { mutableStateOf(navigationSnapshot?.rows.orEmpty().distinctBy { MobsterFeedIdentity.key(it.url) }) }
     var playlists by remember { mutableStateOf(emptyList<FeedPlaylist>()) }
     var loading by remember { mutableStateOf(navigationSnapshot == null || diskSnapshot != null) }
     // A newer refresh/search invalidates older in-flight results so slow providers
@@ -489,7 +489,7 @@ fun VideoDiscoverySection(
                     .setAction(MobsterPlaybackService.ACTION_RESET_HOME_PRELOADS)
             )
             consecutiveEmptyPages = 0
-            playlists = emptyList()
+            if (!refreshMode) playlists = emptyList()
         }
         var retryPage: Int? = null
         val prefs = mobsterAccountPreferences(context, if (navigationKey == "live") "mobster_live_discovery" else "mobster_discovery")
@@ -674,13 +674,18 @@ fun VideoDiscoverySection(
                         )
                     }
                 }
-                if (!append) playlists = foundPlaylists
-                val existingRows = if (append) videos else emptyList()
-                val merged = MobsterFeedIdentity.merge(existingRows, enrichedFound) { MobsterFeedIdentity.key(it.url) }
+                if (!append && !refreshMode) playlists = foundPlaylists
+                val oldKeys = if (refreshMode) videos.mapTo(HashSet()) { MobsterFeedIdentity.key(it.url) } else emptySet()
+                val existingRows = if (append && !refreshMode) videos else emptyList()
+                val merged = MobsterFeedIdentity.merge(existingRows, enrichedFound.filterNot {
+                    MobsterFeedIdentity.key(it.url) in oldKeys
+                }) { MobsterFeedIdentity.key(it.url) }
                 // Creator uploads are added only to the live in-memory feed. Signed URLs
                 // are deliberately excluded from persistent discovery caches.
-                val renderedFeed = MobsterFeedIdentity.merge(merged, creatorVideos) { MobsterFeedIdentity.key(it.url) }
-                val addedCount = if (append) renderedFeed.size - videos.size else renderedFeed.size
+                val renderedFeed = MobsterFeedIdentity.merge(merged, creatorVideos.filterNot {
+                    MobsterFeedIdentity.key(it.url) in oldKeys
+                }) { MobsterFeedIdentity.key(it.url) }
+                val addedCount = renderedFeed.size - existingRows.size
                 MobsterFeedMetrics.page(metricSurface, append, metricStart, addedCount.coerceAtLeast(0))
                 MobsterFeedMetrics.heap(metricSurface)
                 val canRotateDiscovery = isGenericHomeDiscoveryQuery(search)
@@ -701,7 +706,11 @@ fun VideoDiscoverySection(
                 } else {
                     if (addedCount > 0) consecutiveEmptyPages = 0
                     hasMore = json.optBoolean("has_more", false) || canRotateDiscovery
-                    videos = renderedFeed
+                    // An empty refresh must never erase the last usable feed.
+                    if (!refreshMode || addedCount > 0) {
+                        videos = renderedFeed
+                        if (refreshMode) playlists = foundPlaylists
+                    }
                     val enrichmentToken = accountToken
                     val youtubeItems = found.filter { it.platform.contains("youtube", true) }
                     if (enrichmentToken != null && youtubeItems.isNotEmpty()) {
@@ -736,7 +745,9 @@ fun VideoDiscoverySection(
                     }
                     page = requestedPage
                     val durableItems = org.json.JSONArray().apply {
-                        merged.takeLast(400).forEach { item ->
+                        (if (refreshMode && addedCount <= 0) videos else merged).filter {
+                            MobsterFeedRestore.publicPage(it.url)
+                        }.takeLast(400).forEach { item ->
                             put(JSONObject().put("id", item.id).put("title", item.title)
                                 .put("url", item.url).put("thumbnail", item.thumbnail)
                                 .put("uploader", item.uploader).put("duration", item.duration)
@@ -791,66 +802,8 @@ fun VideoDiscoverySection(
             }
             android.util.Log.e("MobsterFeed", "Feed load failed", error)
         } finally {
-            // Fetch audio-first recommendations independently from the fast
-            // video feed. Music providers have a longer resolution window, so
-            // putting them in Home's first-paint fan-out made them time out or
-            // sit behind unrelated video providers.
-            if (requestId == requestGeneration && !append && isGenericHomeDiscoveryQuery(search)) {
-                val musicProfile = FeedEngagement.profile(context).toString()
-                scope.launch {
-                    val musicRaw = withContext(Dispatchers.IO) {
-                        runCatching {
-                            ensureVidzapPython(context)
-                            Python.getInstance().getModule("feed_bridge")
-                                .callAttr("search_videos", "music performances", 8, 0,
-                                    musicProfile, "music").toString()
-                        }.getOrNull()
-                    }
-                    if (requestId == requestGeneration && !musicRaw.isNullOrBlank()) {
-                        runCatching {
-                            val musicJson = JSONObject(musicRaw)
-                            val array = musicJson.optJSONArray("videos") ?: JSONArray()
-                            val musicItems = buildList {
-                                for (index in 0 until array.length()) {
-                                    val item = array.optJSONObject(index) ?: continue
-                                    val url = item.optString("url")
-                                    if (!url.startsWith("https://") && !url.startsWith("http://")) continue
-                                    add(FeedVideo(
-                                        item.optString("id", url),
-                                        item.optString("title", "Music"),
-                                        url,
-                                        item.optString("thumbnail"),
-                                        item.optString("uploader"),
-                                        item.optInt("duration"),
-                                        item.optString("platform", "Music"),
-                                        item.optLong("view_count"),
-                                        item.optLong("like_count"),
-                                        item.optLong("channel_follower_count"),
-                                        item.optString("channel_id"),
-                                        item.optString("channel_url"),
-                                        item.optString("creator_avatar"),
-                                        item.optString("source_url"),
-                                        item.optString("license"),
-                                        item.optString("license_url"),
-                                        item.optBoolean("is_live"),
-                                        item.optString("live_status"),
-                                        item.optInt("width"),
-                                        item.optInt("height")
-                                    ))
-                                }
-                            }
-                            if (musicJson.optBoolean("ok") && musicItems.isNotEmpty()) {
-                                val wasEmpty = videos.isEmpty()
-                                videos = MobsterFeedIdentity.merge(videos, musicItems) { MobsterFeedIdentity.key(it.url) }
-                                // The auxiliary music lane does not own the primary cursor.
-                                if (wasEmpty) message = "Recommended music"
-                            }
-                        }.onFailure {
-                            android.util.Log.w("MobsterFeed", "Independent music discovery response was invalid", it)
-                        }
-                    }
-                }
-            }
+            // Music discovery belongs to the dedicated music surface. Do not inject a
+            // fixed "music performances" query into every Home refresh.
             if (requestId == requestGeneration) {
                 loading = false
                 if (retryPage != null) {
@@ -878,34 +831,33 @@ fun VideoDiscoverySection(
         }
     }
 
-    // Pull-to-refresh replaces the complete Home discovery session. It must
-    // not append a newer page beneath stale videos or keep an old player alive.
+    // Keep the visible list while a new generation is fetched. Replace it only
+    // with a nonempty, deduplicated page of unseen media.
     fun refreshHomeFeed() {
+        if (refreshing) return
+        refreshing = true
+        refreshMode = true
+        requestGeneration += 1
+        val nextLane = if (isGenericHomeDiscoveryQuery(feedQuery) && videos.isNotEmpty())
+            (page.coerceIn(0, MobsterFeedDiskStore.MAX_PAGE) + 1) % (MobsterFeedDiskStore.MAX_PAGE + 1)
+        else 0
         navigationCache?.clear(navigationKey)
         scope.launch {
-            refreshing = true
-            refreshMode = true
             consecutiveEmptyPages = 0
             retryScheduled = false
             initialPagePrefetchStarted = false
             hasMore = true
             feedQuery = feedQuery.ifBlank { query }
-            videos = emptyList()
-            playlists = emptyList()
-            page = 0
             message = "Refreshing your feed…"
             activePlayer = null
+            onOfficialVideo?.invoke(null, "", "")
             context.startService(
                 Intent(context, MobsterPlaybackService::class.java)
                     .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK)
             )
-            context.startService(
-                Intent(context, MobsterPlaybackService::class.java)
-                    .setAction(MobsterPlaybackService.ACTION_RESET_HOME_PRELOADS)
-            )
             listState.scrollToItem(0)
             try {
-                load(feedQuery, 0, append = false, force = true)
+                load(feedQuery, nextLane, append = false, force = true)
             } finally {
                 if (!retryScheduled && refreshMode) {
                     refreshing = false
@@ -963,7 +915,7 @@ fun VideoDiscoverySection(
         }.orEmpty()
         val savedPage = prefs.getInt("last_page", -1)
         if (restored.isNotEmpty() && savedPage >= 0) {
-            videos = restored.distinctBy { it.url }
+            videos = restored.distinctBy { MobsterFeedIdentity.key(it.url) }
             feedQuery = savedQuery
             page = savedPage
             message = "Restored your feed · finding new videos…"
@@ -1223,7 +1175,7 @@ fun VideoDiscoverySection(
                 homeScreenResumed && !showOpenDiscovery && !showNativeRooms) {
                 val rows = MobsterFeedStaging.unseen(parseDiscoveryVideos(response).filter {
                     MobsterFeedRestore.publicPage(it.url)
-                }, videos) { it.url }
+                }, videos) { MobsterFeedIdentity.key(it.url) }
                 if (rows.isNotEmpty()) stagedVideos = MobsterStagedBatch(rows)
             }
         } finally { stagingBusy = false }
@@ -1446,10 +1398,7 @@ fun VideoDiscoverySection(
                     // Explicit user play overrides a previous "Open original" suppression.
                     suppressedAutoPlayUrl = ""
                     manuallyClosedVideo = ""
-                    if (onOfficialVideo != null && youtubeVideoId(video.url) != null && !video.isMusic) {
-                        activePlayer = null
-                        onOfficialVideo(video.url, video.title, video.thumbnail)
-                    } else if (video.isMusic) {
+                    if (video.isMusic && youtubeVideoId(video.url) == null) {
                         onOfficialVideo?.invoke(null, "", "")
                         // Hand audio-only sources to the dedicated audio UI. It owns
                         // the same playback service, so the Home card must release
@@ -1473,6 +1422,10 @@ fun VideoDiscoverySection(
                         })
                     } else {
                         onOfficialVideo?.invoke(null, "", "")
+                        if (youtubeVideoId(video.url) != null) {
+                            context.startService(Intent(context, MobsterPlaybackService::class.java)
+                                .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
+                        }
                         activePlayer = video
                     }
                 },
@@ -1497,7 +1450,7 @@ fun VideoDiscoverySection(
                 PrimaryProviderShelf(visibleProviderRows, onOpen = ::openPrimarySource)
             }
         }
-        if (videos.isNotEmpty() && loading) {
+        if (videos.isNotEmpty() && loading && !refreshMode) {
             item(key = "append-skeleton") { FeedSkeletonCard() }
         }
         item {
@@ -1551,7 +1504,7 @@ fun VideoDiscoverySection(
             onShow = {
                 stagedVideos = null
                 if (MobsterFeedStaging.fresh(android.os.SystemClock.elapsedRealtime(), batch.issued, liveSurface)) {
-                    val newRows = MobsterFeedStaging.unseen(batch.rows, videos) { it.url }
+                    val newRows = MobsterFeedStaging.unseen(batch.rows, videos) { MobsterFeedIdentity.key(it.url) }
                     if (newRows.isNotEmpty()) {
                         val first = videoItemsStartIndex + videos.size
                         videos = videos + newRows
@@ -1809,8 +1762,7 @@ private fun FeedVideoCard(
                     put("referer", video.url)
                     put("user-agent", runCatching { android.webkit.WebSettings.getDefaultUserAgent(context) }.getOrDefault(""))
                 }.toString()
-                val officialYouTubeId = if (video.platform.contains("youtube", true))
-                    youtubeVideoId(video.url) else null
+                val officialYouTubeId = youtubeVideoId(video.url)
                 val playbackStarted = {
                     WatchHistoryStore.record(context, WatchHistoryEntry(
                         url = video.url, title = video.title, thumbnail = video.thumbnail,
@@ -1836,7 +1788,8 @@ private fun FeedVideoCard(
                 // small-then-expand jump and preventing artificial digital zoom.
                 val feedAspectRatio = video.aspectRatio.takeIf { it.isFinite() && it in 0.45f..2.4f }
                     ?: (16f / 9f)
-                Box(Modifier.fillMaxWidth().aspectRatio(feedAspectRatio).clipToBounds()) {
+                Box(Modifier.fillMaxWidth().then(if (officialYouTubeId != null) Modifier.heightIn(min = 200.dp) else Modifier)
+                    .aspectRatio(feedAspectRatio).clipToBounds()) {
                     if (officialYouTubeId != null) {
                         YouTubeCustomPlayer(
                             videoId = officialYouTubeId,
@@ -1851,6 +1804,7 @@ private fun FeedVideoCard(
                             autoplayMuted = false,
                             shouldPlay = isPlaying,
                             resumeProgress = true,
+                            providerControls = true,
                             onProgress = { position, _ -> currentPositionMs = position },
                             onPlayingChanged = { playerIsActuallyPlaying = it },
                             onUserInteraction = ::revealPlayerOverlay
@@ -1885,7 +1839,7 @@ private fun FeedVideoCard(
                             modifier = Modifier.fillMaxSize()
                         )
                     }
-                    if (playerOverlayVisible) {
+                    if (playerOverlayVisible && officialYouTubeId == null) {
                         Row(
                             modifier = Modifier.align(Alignment.TopCenter)
                                 .fillMaxWidth()
@@ -1934,6 +1888,12 @@ private fun FeedVideoCard(
                         ) {
                             Icon(Icons.Outlined.Close, contentDescription = "Close player", tint = Color.White)
                         }
+                    }
+                }
+                if (officialYouTubeId != null) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { onFullscreenChange(true, currentPositionMs) }) { Text("Open player") }
+                        TextButton(onClick = onClosePlayer) { Text("Close") }
                     }
                 }
             } else {

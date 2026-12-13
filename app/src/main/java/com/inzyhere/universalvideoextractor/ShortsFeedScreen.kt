@@ -96,7 +96,9 @@ internal data class ShortFeedVideo(
     val likeCount: Long = 0L,
     val sourceUrl: String = "",
     val license: String = "",
-    val licenseUrl: String = ""
+    val licenseUrl: String = "",
+    val width: Int = 0,
+    val height: Int = 0
 )
 
 private fun formatShortCount(value: Long): String = when {
@@ -123,15 +125,8 @@ private fun shortsDedupKey(video: ShortFeedVideo): String {
         else video.url.substringBefore('?').trimEnd('/').lowercase()
 }
 
-private fun isShortFeedCandidate(url: String, duration: Int): Boolean {
-    val normalized = url.lowercase()
-    val explicitShortRoute = normalized.contains("/shorts/") || normalized.contains("/reel/")
-    // Never render a known long-form result in the vertical Shorts player.
-    // Unknown duration is not proof that a generic video is a Short.
-    if (duration > 180) return false
-    if (explicitShortRoute) return true
-    return duration in 1..180
-}
+private fun isShortFeedCandidate(url: String, duration: Int, width: Int = 0, height: Int = 0): Boolean =
+    MobsterMediaSurfacePolicy.shortCandidate(url, duration, width, height)
 
 private fun readSafePlaybackHeaders(json: JSONObject?): Map<String, String> {
     if (json == null) return emptyMap()
@@ -157,14 +152,15 @@ private fun parseShortDiscoveryVideos(json: JSONObject): List<ShortFeedVideo> {
             val url = item.optString("url")
             val duration = item.optInt("duration")
             if ((url.startsWith("https://") || url.startsWith("http://")) &&
-                isShortFeedCandidate(url, duration)) {
+                isShortFeedCandidate(url, duration, item.optInt("width"), item.optInt("height"))) {
                 add(ShortFeedVideo(url, item.optString("title", "Short video"),
                     item.optString("thumbnail"), item.optString("uploader"),
                     item.optString("platform", "Video"), duration,
                     item.optLong("channel_follower_count"), item.optString("channel_id"),
                     item.optString("channel_url"), item.optString("creator_avatar"),
                     item.optLong("like_count"), item.optString("source_url"),
-                            item.optString("license"), item.optString("license_url")))
+                            item.optString("license"), item.optString("license_url"),
+                            item.optInt("width"), item.optInt("height")))
             }
         }
     }
@@ -301,14 +297,15 @@ internal fun ShortsFeedScreen(
                                 val url = item.optString("url")
                                 val duration = item.optInt("duration")
                                 if ((url.startsWith("https://") || url.startsWith("http://")) &&
-                                    isShortFeedCandidate(url, duration)) {
+                                    isShortFeedCandidate(url, duration, item.optInt("width"), item.optInt("height"))) {
                                     add(ShortFeedVideo(url, item.optString("title", "Short video"),
                                         item.optString("thumbnail"), item.optString("uploader"),
                                         item.optString("platform", "Video"), duration,
                                         item.optLong("channel_follower_count"), item.optString("channel_id"),
                                         item.optString("channel_url"), item.optString("creator_avatar"),
                                         item.optLong("like_count"), item.optString("source_url"),
-                                        item.optString("license"), item.optString("license_url")))
+                                        item.optString("license"), item.optString("license_url"),
+                            item.optInt("width"), item.optInt("height")))
                                 }
                             }
                         }
@@ -430,6 +427,7 @@ internal fun ShortsFeedScreen(
                             put(JSONObject().put("url", item.url).put("title", item.title)
                                 .put("thumbnail", item.thumbnail).put("uploader", item.uploader)
                                 .put("platform", item.platform).put("duration", item.duration)
+                                .put("width", item.width).put("height", item.height)
                                 .put("channel_follower_count", item.creatorFollowers).put("channel_id", item.channelId)
                                 .put("channel_url", item.channelUrl).put("creator_avatar", item.creatorAvatar)
                                 .put("source_url", item.sourceUrl).put("license", item.license)
@@ -860,7 +858,7 @@ private fun ShortVideoPage(
     }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Box(
-            Modifier.fillMaxSize().pointerInput(video.url, liked) {
+            Modifier.fillMaxSize().then(if (usesOfficialYouTubePlayer) Modifier else Modifier.pointerInput(video.url, liked) {
                 var lastTapTime = 0L
                 var lastTapX = 0f
                 var lastTapY = 0f
@@ -921,13 +919,17 @@ private fun ShortVideoPage(
                         }
                     }
                 }
-            }
+            })
         ) {
             ShortInlinePlayer(
                 video = video,
                 index = index,
                 coordinator = playbackCoordinator,
-                modifier = Modifier.fillMaxSize(),
+                // Reserve separate space for Mobster actions. Do not cover an
+                // official embedded player's controls with our gesture layer.
+                modifier = if (usesOfficialYouTubePlayer)
+                    Modifier.fillMaxSize().padding(top = 80.dp, bottom = 208.dp, end = 76.dp)
+                else Modifier.fillMaxSize(),
                 isActive = isActive,
                 shouldPlay = isActive && !manuallyPaused,
                 shouldPrepare = shouldPrepare,
@@ -961,7 +963,7 @@ private fun ShortVideoPage(
             )
         }
         AnimatedVisibility(
-            visible = manuallyPaused || controlsVisibility.visible,
+            visible = !usesOfficialYouTubePlayer && manuallyPaused,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.Center)
@@ -1709,7 +1711,8 @@ private fun ShortInlinePlayer(
                             lastYoutubeWatchSecond = second
                         }
                     },
-                    showFullscreenButton = false
+                    showFullscreenButton = false,
+                    providerControls = true
                 )
             } else if (thumbnail.isNotBlank()) {
                 AsyncImage(model = thumbnail, contentDescription = null,

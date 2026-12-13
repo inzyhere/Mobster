@@ -209,7 +209,8 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
     }
     fun search() {
         context.startActivity(Intent(context, DiscoverySearchActivity::class.java)
-            .putExtra(DiscoverySearchActivity.EXTRA_INITIAL_TAB, "Music"))
+            .putExtra(DiscoverySearchActivity.EXTRA_INITIAL_TAB, "Music")
+            .putExtra(DiscoverySearchActivity.EXTRA_QUERY, musicQuery.trim()))
     }
     fun play(index: Int, list: List<SavedMediaItem> = tracks) {
         val track = list.getOrNull(index) ?: return
@@ -442,7 +443,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
             if (showSearch || collection.startsWith("search:")) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(musicQuery, { musicQuery = it.take(100) }, Modifier.weight(1f),
-                        singleLine = true, label = { Text("Search Mobster tracks") },
+                        singleLine = true, label = { Text("Search music") },
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
                         keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = {
                             val term = musicQuery.trim()
@@ -452,7 +453,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                         collection = "search:" + musicQuery.trim(); feedRefresh++
                     }) { Text("Search") }
                 }
-                TextButton(onClick = ::search) { Text("Search other music sources") }
+                TextButton(onClick = ::search) { Text("Search external audio") }
             } else Surface(onClick = { showSearch = true }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant) {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically,
@@ -570,7 +571,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                 TextButton(onClick = { context.startActivity(Intent(context, MobsterAuthenticationActivity::class.java)) }) { Text("Sign in to your music library") }
             } else if (!feedBusy && recommendations.isEmpty()) {
                 Text(if (collection == "feed") "No published tracks yet" else if (collection.startsWith("search:")) "No matching Mobster tracks" else "No tracks yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (collection.startsWith("search:") || collection == "feed") TextButton(onClick = ::search) { Text("Search other music sources") }
+                if (collection.startsWith("search:") || collection == "feed") TextButton(onClick = ::search) { Text("Search external audio") }
             }
         }
         itemsIndexed(recommendations, key = { _, track -> track.url }) { index, track ->

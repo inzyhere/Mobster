@@ -59,8 +59,8 @@ PLATFORM_SEARCHES = VIDEO_PLATFORM_SEARCHES + [
     ("websearch", "Bandcamp", "bandcamp.com"),
 ]
 
+# Official-video-only sources remain discoverable in the video surface.
 MUSIC_PLATFORM_SEARCHES = [
-    ("ytsearch", "YouTube", None),
     ("scsearch", "SoundCloud", "soundcloud.com"),
     ("websearch", "Bandcamp", "bandcamp.com"),
 ]
@@ -81,6 +81,11 @@ def _is_music_candidate(item):
     title = str(item.get("title") or "").strip().lower()
     category = str(item.get("category") or "").strip().lower()
     platform = str(item.get("platform") or "").strip().lower()
+    host = (urlparse(str(item.get("url") or "")).hostname or "").lower()
+    if (platform == "youtube" or host == "youtu.be" or
+            host == "youtube.com" or host.endswith(".youtube.com") or
+            host == "youtube-nocookie.com" or host.endswith(".youtube-nocookie.com")):
+        return False
     # Live and scheduled broadcasts have their own dedicated surface. Do not
     # let them enter the Music track queue just because their title/tags match.
     live_status = str(item.get("live_status") or "").strip().lower()
