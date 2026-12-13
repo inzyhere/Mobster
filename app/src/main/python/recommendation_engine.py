@@ -1157,7 +1157,7 @@ def rank_candidates(videos, profile=None, surface="home", *, use_neural=True, of
 
     remaining = sorted(scored, key=lambda row: row[0], reverse=True)
     exploration_arms = contextual_exploration.build(
-        _event_examples(profile, surface, now), _tokens
+        examples, _tokens
     ) if personalization_strength > 0 and not query.strip() and surface in {"home", "shorts", "music"} else {}
     policy = diversity_policy.DiversityPolicy(
         tokenize=_tokens, surface=surface, query=query,
