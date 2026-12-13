@@ -296,6 +296,12 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         val entry = registered[mediaId]
         if (playWhenReady && entry == null) {
             pause()
+            // Move the preload window before the newly visible page resolves.
+            // Otherwise register() can evict that page against the old center
+            // after a fast swipe spanning more than the retained distance.
+            preloadPolicy.currentIndex = index
+            preloadManager.setCurrentPlayingIndex(index)
+            trimToWindow(index)
             return false
         }
         if (playWhenReady && entry != null && activeMediaId != mediaId) {
@@ -345,6 +351,17 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         }
         trimToWindow(index)
         return sourceChanged
+    }
+
+    /** Update the authoritative visible index even before its stream is ready. */
+    fun awaitingSource(index: Int) {
+        if (released) return
+        pause()
+        if (preloadPolicy.currentIndex != index) lastStandbyAttempt = null
+        preloadPolicy.currentIndex = index
+        preloadManager.setCurrentPlayingIndex(index)
+        trimToWindow(index)
+        preloadManager.invalidate()
     }
 
     fun hasSource(mediaId: String): Boolean = registered.containsKey(mediaId)
