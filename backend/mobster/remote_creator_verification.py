@@ -16,7 +16,7 @@ from urllib.parse import urlsplit, parse_qs
 import requests
 
 from .creator_cloud_onboarding import CloudConsentError
-from .creator_version_verification import verify_source
+from .creator_version_verification import verify_source, CreatorMediaRejected
 from .upload_policy import processing_limit
 from .worker_readiness import tools_ready
 
@@ -163,8 +163,12 @@ class RemoteVerifierApp:
                 ready=tools_ready(self.scanner,self.extractor) and processing_limit()>0
                 return reply("200 OK",{"ready":ready,"maxBytes":processing_limit() if ready else 0},nonce)
             job=validate_job(job)
-            result=verify_source(GrantedSource(job,self.http_get),"remote-media",job["sizeBytes"],
-                job["versionId"],job["sha256"],job["mimeType"],self.scanner,self.extractor)
+            try:
+                result=verify_source(GrantedSource(job,self.http_get),"remote-media",job["sizeBytes"],
+                    job["versionId"],job["sha256"],job["mimeType"],self.scanner,self.extractor)
+            except CreatorMediaRejected:
+                return reply("200 OK",{"state":"rejected","sha256":job["sha256"],
+                    "versionId":job["versionId"]},nonce)
             return reply("200 OK",result,nonce)
         except Exception:
             # Never echo URLs, secret-bearing request data, paths or scan logs.
@@ -215,12 +219,17 @@ class RemoteVerifierClient:
         from .upload_outbox_worker import UploadOutboxWorker
         from .immediate_publication import MEDIA
         transfer._check(target)
-        url=transfer.client.generate_presigned_url("get_object",
-            Params={"Bucket":target.bucket,"Key":target.key,"VersionId":version},
-            ExpiresIn=180,HttpMethod="GET")
-        job=validate_job({"url":url,"versionId":version,"sha256":digest,
-                          "sizeBytes":target.size_bytes,"mimeType":mime})
+        try:
+            url=transfer.client.generate_presigned_url("get_object",
+                Params={"Bucket":target.bucket,"Key":target.key,"VersionId":version},
+                ExpiresIn=180,HttpMethod="GET")
+            job=validate_job({"url":url,"versionId":version,"sha256":digest,
+                              "sizeBytes":target.size_bytes,"mimeType":mime})
+        except Exception:
+            raise RemoteVerificationUnavailable("source grant unavailable") from None
         result=self._call(job,180)
+        if result == {"state":"rejected","sha256":digest,"versionId":version}:
+            raise CreatorMediaRejected("media rejected by verifier")
         try:
             if (result["versionId"]!=version or result["sha256"]!=digest
                     or result["publicationState"]!="not_published"
