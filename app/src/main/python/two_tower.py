@@ -6,7 +6,8 @@ for item features. No pretrained language model, remote training, or shared data
 import hashlib
 import math
 import random
-from functools import lru_cache
+from collections import OrderedDict
+from threading import Lock, Thread
 
 DIM = 96
 LATENT = 12
@@ -74,9 +75,8 @@ def _both_classes(rows):
     return {label for _, label in rows} == {-1, 1}
 
 
-@lru_cache(maxsize=4)
 def _fit(rows):
-    # Cache only bounded hashed features, never account IDs, URLs or titles.
+    # Training uses only bounded hashed features, never account IDs, URLs or titles.
     if len(rows) < MIN_TRAIN + HOLDOUT:
         return None
     train, validation = rows[:-HOLDOUT], rows[-HOLDOUT:]
@@ -114,7 +114,7 @@ def _fit(rows):
     return tuple(tuple(row) for row in user), tuple(tuple(row) for row in item)
 
 
-def prepare(examples, tokenize, concepts):
+def _rows(examples, tokenize, concepts):
     rows = []
     for item, label, weight in list(examples)[-MAX_EVENTS:]:
         if label not in (-1, 1) or weight < .2:
@@ -122,12 +122,74 @@ def prepare(examples, tokenize, concepts):
         vector = features(item, tokenize, concepts)
         if vector:
             rows.append((vector, label))
-    rows = tuple(rows)
-    model = _fit(rows)
+    return tuple(rows)
+
+
+def _ready(rows, model):
     if model is None:
         return None
     user, item = model
     return _project(user, _history(rows)), item
+
+
+def prepare(examples, tokenize, concepts):
+    """Synchronous path reserved for explicit offline evaluation."""
+    rows = _rows(examples, tokenize, concepts)
+    return _ready(rows, _fit(rows))
+
+
+# At most one training job, no unbounded queue, four exact-snapshot results.
+# A changed profile cannot reuse the previous model. Rejected fits are cached
+# too so repeated feed loads do not waste CPU retrying the same examples.
+_LOCK = Lock()
+_RESULTS = OrderedDict()
+_INFLIGHT = False
+_EPOCH = 0
+
+
+def clear_background_models():
+    global _EPOCH
+    with _LOCK:
+        _EPOCH += 1
+        _RESULTS.clear()
+
+
+def _train_background(rows, epoch):
+    global _INFLIGHT
+    model = None
+    try:
+        model = _fit(rows)
+    finally:
+        with _LOCK:
+            if epoch == _EPOCH:
+                _RESULTS[rows] = model
+                _RESULTS.move_to_end(rows)
+                while len(_RESULTS) > 4:
+                    _RESULTS.popitem(last=False)
+            _INFLIGHT = False
+
+
+def prepare_background(examples, tokenize, concepts):
+    """Never fit or wait on the feed request thread; fallback immediately."""
+    global _INFLIGHT
+    rows = _rows(examples, tokenize, concepts)
+    if (len(rows) < MIN_TRAIN + HOLDOUT or
+            not _both_classes(rows[:-HOLDOUT]) or not _both_classes(rows[-HOLDOUT:])):
+        return None
+    with _LOCK:
+        if rows in _RESULTS:
+            model = _RESULTS[rows]
+            _RESULTS.move_to_end(rows)
+            return _ready(rows, model)
+        if _INFLIGHT:
+            return None
+        _INFLIGHT = True
+        try:
+            Thread(target=_train_background, args=(rows, _EPOCH),
+                   name="mobster-local-neural", daemon=True).start()
+        except Exception:
+            _INFLIGHT = False
+    return None
 
 
 def score(item, model, tokenize, concepts):
