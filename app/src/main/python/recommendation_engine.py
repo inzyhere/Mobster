@@ -12,6 +12,7 @@ import time
 import unicodedata
 import multitask_ranker
 import semantic_vectors
+import two_tower
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
@@ -908,8 +909,15 @@ def semantic_topic_candidates(profile, surface="home", limit=5):
     import home_topics
     examples = _event_examples(profile, surface)
     interests = semantic_vectors.build_interest(examples, _tokens, home_topics._match)
-    return semantic_vectors.retrieve_topics(home_topics.TOPICS, interests, _tokens,
-                                             home_topics._match, limit)
+    recalled = semantic_vectors.retrieve_topics(home_topics.TOPICS, interests, _tokens,
+                                               home_topics._match, limit)
+    # Neural scoring can reorder already relevant public topics, never export
+    # history or allow an unvalidated model to invent retrieval keywords.
+    model = two_tower.prepare(examples, _tokens, home_topics._match)
+    if model is not None:
+        recalled.sort(key=lambda label: two_tower.score(
+            {"title": label}, model, _tokens, home_topics._match), reverse=True)
+    return recalled
 
 
 def rank_candidates(videos, profile=None, surface="home"):
@@ -980,6 +988,7 @@ def rank_candidates(videos, profile=None, surface="home"):
     examples = _event_examples(profile, surface, now)
     import home_topics
     interests = semantic_vectors.build_interest(examples, _tokens, home_topics._match) if personalization_strength > 0 else ([], [])
+    neural_model = two_tower.prepare(examples, _tokens, home_topics._match) if personalization_strength > 0 else None
     for feedback_item, label, weight in examples:
         title_terms = _tokens(feedback_item.get("title"))
         creator_terms = _tokens(feedback_item.get("uploader"))
@@ -1104,7 +1113,10 @@ def rank_candidates(videos, profile=None, surface="home"):
         semantic_score = semantic_vectors.affinity(
             semantic_vectors.item_vector(item, _tokens, home_topics._match), interests
         ) if interests[0] or interests[1] else 0.0
-        score = ((positive - negative + outcome + 1.5 * semantic_score) * personalization_strength
+        neural_score = two_tower.score(item, neural_model, _tokens, home_topics._match)
+        # An accepted tiny local model is a bounded residual, not a replacement
+        # for explicit feedback, eligibility, diversity, or the champion ranker.
+        score = ((positive - negative + outcome + 1.5 * semantic_score + .35 * neural_score) * personalization_strength
                  + novelty + freshness + popularity + exploration + surface_bias
                  + learned_score * learned_scale * personalization_strength
                  + 0.18 * content_quality + 0.22 * playability
