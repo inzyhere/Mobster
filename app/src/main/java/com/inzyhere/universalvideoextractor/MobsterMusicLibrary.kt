@@ -500,10 +500,13 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
         candidate = { if (resumed && collection == "open" && !openBusy && !openError) openNext else null }) { cursor ->
         loadOpenContinuation(cursor)
     }
-    // Provider radio is seeded only by explicit YouTube Music selections in
-    // this account's current screen session, not by uploading listening history.
-    var radioSeeds by remember(owner) { mutableStateOf<List<String>>(emptyList()) }
+    // Persist only explicit radio selections, never export listening history.
+    var radioSeeds by remember(owner) { mutableStateOf(MobsterInnerTubeSeeds.read(context, owner)) }
+    LaunchedEffect(owner, resumed) {
+        if (resumed) radioSeeds = MobsterInnerTubeSeeds.read(context, owner)
+    }
     var innerTubePicks by remember(owner) { mutableStateOf<List<PlayerQueueItem>>(emptyList()) }
+    var innerTubeVisibleCount by remember(owner) { mutableIntStateOf(12) }
     var innerTubeBusy by remember(owner) { mutableStateOf(false) }
     var innerTubeError by remember(owner) { mutableStateOf(false) }
     var innerTubeRetry by remember(owner) { mutableIntStateOf(0) }
@@ -517,7 +520,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
             val raw = withContext(Dispatchers.IO) {
                 ensureVidzapPython(context)
                 com.chaquo.python.Python.getInstance().getModule("innertube_music")
-                    .callAttr("recommendations", JSONArray(seeds).toString(), 24).toString()
+                    .callAttr("recommendations", JSONArray(seeds).toString(), 60).toString()
             }
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if (MobsterSession.accountId.value != account || collection != "feed" || radioSeeds != seeds)
@@ -529,7 +532,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
             }
             val rows = result.optJSONArray("items") ?: JSONArray()
             val picks = buildList {
-                for (i in 0 until minOf(rows.length(), 24)) {
+                for (i in 0 until minOf(rows.length(), 60)) {
                     val row = rows.optJSONObject(i) ?: continue
                     val id = row.optString("id")
                     if (!id.matches(Regex("[A-Za-z0-9_-]{11}")) ||
@@ -540,14 +543,28 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                         thumbnail = row.optString("thumbnail"), platform = "YouTube Music"))
                 }
             }.distinctBy { it.url }
-            if (picks.isNotEmpty()) innerTubePicks = picks
+            if (picks.isNotEmpty()) {
+                innerTubePicks = picks
+                innerTubeVisibleCount = 12
+            }
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { innerTubeError = true }
         finally { innerTubeBusy = false }
     }
     fun seedRadio(track: PlayerQueueItem) {
-        val id = MobsterPlaybackRouter.youtubeVideoId(track.url) ?: return
-        radioSeeds = (listOf(id) + radioSeeds).distinct().take(2)
+        radioSeeds = MobsterInnerTubeSeeds.add(context, owner, track.url)
+    }
+    LaunchedEffect(feedListState, resumed, collection, innerTubePicks, innerTubeVisibleCount) {
+        if (!resumed || collection != "feed" || innerTubeVisibleCount >= innerTubePicks.size)
+            return@LaunchedEffect
+        snapshotFlow {
+            val keys = feedListState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.toSet()
+            innerTubePicks.take(innerTubeVisibleCount).indexOfLast { "innertube-radio:" + it.url in keys }
+        }.collect { last ->
+            if (last >= 0 && last >= innerTubeVisibleCount - 4) {
+                innerTubeVisibleCount = minOf(innerTubePicks.size, innerTubeVisibleCount + 12)
+            }
+        }
     }
     val primaryMusicRows = rememberPrimaryProviderRows(owner,"music",
         collection.removePrefix("search:").takeIf { collection.startsWith("search:") }.orEmpty(),
@@ -780,10 +797,15 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                         Text(if (radioSeeds.isEmpty()) "YouTube Music picks" else "More like your picks",
                             Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold)
-                        if (radioSeeds.isNotEmpty()) TextButton(onClick = { radioSeeds = emptyList() }) { Text("Reset") }
+                        if (radioSeeds.isNotEmpty()) TextButton(onClick = {
+                            MobsterInnerTubeSeeds.clear(context, owner)
+                            radioSeeds = emptyList()
+                            innerTubePicks = emptyList()
+                            innerTubeVisibleCount = 12
+                        }) { Text("Reset") }
                     }
                 }
-                itemsIndexed(innerTubePicks, key = { _, track -> "innertube-radio:" + track.url }) { _, track ->
+                itemsIndexed(innerTubePicks.take(innerTubeVisibleCount), key = { _, track -> "innertube-radio:" + track.url }) { _, track ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         coil.compose.AsyncImage(track.thumbnail.ifBlank { null }, null, Modifier.size(52.dp),
