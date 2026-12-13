@@ -90,7 +90,8 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
     }
     fun openSource(url: String) {
         try {
-            context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+            context.startActivity(Intent(context, BrowserActivity::class.java)
+                .putExtra(BrowserActivity.EXTRA_START_URL, url))
         } catch (_: android.content.ActivityNotFoundException) {
             android.widget.Toast.makeText(context, "No browser available", android.widget.Toast.LENGTH_SHORT).show()
         }
@@ -809,7 +810,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
             if (innerTubePicks.isNotEmpty()) {
                 item(key = "innertube-radio-heading") {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (radioSeeds.isEmpty()) "YouTube Music picks" else "More like your picks",
+                        Text(if (radioSeeds.isEmpty()) "YouTube Music · Source only" else "More source links",
                             Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold)
                         if (radioSeeds.isNotEmpty()) TextButton(onClick = {
@@ -832,7 +833,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                                 style = MaterialTheme.typography.bodySmall)
                             TextButton(onClick = { seedRadio(track) }) { Text("More like this") }
                         }
-                        TextButton(onClick = { openSource(track.url) }) { Text("Open") }
+                        TextButton(onClick = { openSource(track.url) }) { Text("Open source") }
                     }
                 }
             }

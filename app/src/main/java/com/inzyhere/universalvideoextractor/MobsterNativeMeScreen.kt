@@ -133,7 +133,8 @@ internal fun MobsterNativeMeScreen(
                 }
                 if (avatarMessage.isNotBlank()) Text(avatarMessage, color = MaterialTheme.colorScheme.error)
                 if (chooseAvatar) MobsterNativeAssetPicker(accountId, onDismiss = { chooseAvatar = false },
-                    onSelect = { chooseAvatar = false; updateAvatar(it.getString("contentId")) }, avatarOnly = true)
+                    onSelect = { chooseAvatar = false; updateAvatar(it.getString("contentId")) }, avatarOnly = true,
+                    onOpenUploads = { chooseAvatar = false; collection = "uploads" })
                 if (loading || avatarBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (failed) {
                     Text("Couldn’t load your profile.", color = MaterialTheme.colorScheme.error)

@@ -115,7 +115,6 @@ class SearchActivity : ComponentActivity() {
                 var scheduledAtMillis by remember { mutableStateOf<Long?>(null) }
                 var status by remember { mutableStateOf("Share a public video link from Chrome or another app, or paste a link here.") }
                 var sourceLocatorStatus by remember { mutableStateOf("") }
-                val shareDiagnostics = remember { intent.getStringExtra(EXTRA_SHARE_DIAGNOSTICS).orEmpty() }
                 var analyzing by remember { mutableStateOf(false) }
                 var queueingDownload by remember { mutableStateOf(false) }
                 var attempted by remember { mutableStateOf(false) }
@@ -790,13 +789,6 @@ class SearchActivity : ComponentActivity() {
                                     else "Download selected (${selectedPlaylistUrls.size})"
                                 )
                             }
-                        }
-                        if (shareDiagnostics.isNotBlank()) {
-                            Text(
-                                "Share received · $shareDiagnostics",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                         }
                         if (formats.isNotEmpty()) {
                             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)

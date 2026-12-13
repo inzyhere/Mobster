@@ -204,6 +204,7 @@ class VideoPlayerActivity : ComponentActivity() {
                     initialMusicShuffleEnabled = musicShuffleEnabled,
                     initialMusicRepeatMode = musicRepeatMode,
                     startPositionMs = startPositionMs,
+                    initiallyPlaying = intent.getBooleanExtra(EXTRA_START_PLAYING, true),
                     attachActiveVideo = intent.getBooleanExtra(EXTRA_ATTACH_ACTIVE_VIDEO, false),
                     startFullscreen = intent.getBooleanExtra(EXTRA_START_FULLSCREEN, false) ||
                         recommendationSurface == "music",
@@ -239,6 +240,7 @@ class VideoPlayerActivity : ComponentActivity() {
         const val EXTRA_PLAYER_CONTENT_CONTEXT = "com.inzyhere.mobster.PLAYER_CONTENT_CONTEXT"
         const val EXTRA_START_FULLSCREEN = "com.inzyhere.mobster.START_FULLSCREEN"
         const val EXTRA_START_POSITION_MS = "com.inzyhere.mobster.START_POSITION_MS"
+        const val EXTRA_START_PLAYING = "mobster.video.START_PLAYING"
         const val EXTRA_ATTACH_ACTIVE_VIDEO = "com.inzyhere.mobster.ATTACH_ACTIVE_VIDEO"
         const val EXTRA_MOBSTER_LIVE_STREAM_ID = "com.inzyhere.mobster.LIVE_STREAM_ID"
         const val EXTRA_MOBSTER_LIVE_PROVIDER = "com.inzyhere.mobster.LIVE_PROVIDER"
@@ -400,6 +402,7 @@ private fun PlayerScreen(
     initialMusicShuffleEnabled: Boolean,
     initialMusicRepeatMode: Int,
     startPositionMs: Long,
+    initiallyPlaying: Boolean,
     attachActiveVideo: Boolean,
     startFullscreen: Boolean,
     onBack: () -> Unit,
@@ -417,7 +420,7 @@ private fun PlayerScreen(
         targetValue = minimizeDrag, label = "Video minimization"
     )
     var officialPosition by remember(url) { mutableLongStateOf(startPositionMs) }
-    var officialPlaying by remember(url) { mutableStateOf(false) }
+    var officialPlaying by remember(url) { mutableStateOf(initiallyPlaying) }
     val recommendationScrollState = rememberScrollState()
     var description by remember(url) { mutableStateOf("") }
     var descriptionExpanded by remember(url) { mutableStateOf(false) }
@@ -832,7 +835,7 @@ private fun PlayerScreen(
                         initialPositionMs = startPositionMs,
                         resumeProgress = true,
                         providerControls = true,
-                        shouldPlay = true,
+                        shouldPlay = initiallyPlaying,
                         onProgress = { position, _ -> officialPosition = position },
                         onPlayingChanged = { officialPlaying = it },
                         onMinimize = { minimizeVideo() },
@@ -1046,7 +1049,7 @@ private fun PlayerScreen(
                             )
                         }
                     }
-                    if (recommendationItems.isNotEmpty() || recommendationsLoading) {
+                    if (liveStreamId.isNullOrBlank()) {
                         Column(verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1059,14 +1062,25 @@ private fun PlayerScreen(
                                 )
                                 Spacer(Modifier.weight(1f))
                                 Text("Autoplay", style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.padding(end = 8.dp),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Switch(
+                                    enabled = recommendationItems.isNotEmpty(),
                                     checked = autoplayNext,
                                     onCheckedChange = {
                                         autoplayNext = it
                                         playerPreferences.edit().putBoolean("autoplay_next", it).apply()
                                     }
                                 )
+                            }
+                            if (recommendationItems.isEmpty() && !recommendationsLoading) {
+                                Text("No recommendations available", style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                TextButton(onClick = {
+                                    recommendationsExhausted = false
+                                    recommendationCursor = null
+                                    actionScope.launch { loadMoreRecommendations() }
+                                }) { Text("Retry") }
                             }
                             recommendationItems.forEachIndexed { index, item ->
                                 Surface(

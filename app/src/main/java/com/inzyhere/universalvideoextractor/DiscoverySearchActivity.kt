@@ -1481,7 +1481,7 @@ private fun DiscoverySearchScreen(
                     }
                     if (innerTubeEnabled && innerTubeRows.isNotEmpty()) {
                         item(key = "innertube-heading") {
-                            Text("YouTube Music · Open source", Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            Text("YouTube Music · Source only", Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                 style = MaterialTheme.typography.titleSmall)
                         }
                         items(innerTubeRows, key = { "innertube:" + it.url }) { track ->
@@ -1501,8 +1501,13 @@ private fun DiscoverySearchScreen(
                                     }) { Text("More like this") }
                                 }
                                 TextButton(onClick = {
-                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(track.url))) }
-                                }) { Text("Open") }
+                                    runCatching {
+                                        context.startActivity(Intent(context, BrowserActivity::class.java)
+                                            .putExtra(BrowserActivity.EXTRA_START_URL, track.url))
+                                    }.onFailure {
+                                        android.widget.Toast.makeText(context, "Could not open music source", android.widget.Toast.LENGTH_SHORT).show()
+                                    }
+                                }) { Text("Open source") }
                             }
                         }
                     }

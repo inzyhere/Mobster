@@ -54,7 +54,10 @@ internal fun MobsterOfficialVideoHost(item: PlayerQueueItem, modifier: Modifier,
                 .coerceIn(compactWidth, maxWidth)
             val animatedWidth by animateDpAsState(targetWidth,
                 spring(dampingRatio = 0.85f), label = "Official player width")
-            val targetHeight = ((if (expanded) maximumHeight else 200.dp) - drag).coerceIn(200.dp, maximumHeight)
+            val expandedHeight = (maxWidth * (9f / 16f)).coerceIn(200.dp, maximumHeight)
+            val compactHeight = (compactWidth * (9f / 16f)).coerceIn(200.dp, maximumHeight)
+            val targetHeight = ((if (expanded) expandedHeight else compactHeight) - drag)
+                .coerceIn(200.dp, expandedHeight)
             val animatedHeight by animateDpAsState(targetHeight,
                 spring(dampingRatio = 0.85f), label = "Official player height")
             val width = if (dragY != 0f) targetWidth else animatedWidth

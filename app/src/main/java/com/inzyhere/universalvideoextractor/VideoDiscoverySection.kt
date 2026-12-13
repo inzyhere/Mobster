@@ -1391,17 +1391,8 @@ fun VideoDiscoverySection(
                         // Release the card surface while preserving its native service
                         // session. Official embeds save their playhead before reopening.
                         activePlayer = null
-                        if (youtubeVideoId(video.url) != null && onOfficialVideo != null && !video.isLive) {
-                            // The expanded official host and its mini mode share
-                            // one iframe; do not launch a second player Activity.
-                            MobsterVideoHandoff.offerOfficial(
-                                PlayerQueueItem(url = video.url, title = video.title,
-                                    thumbnail = video.thumbnail, uploader = video.uploader,
-                                    platform = video.platform, channelId = video.channelId,
-                                    channelUrl = video.channelUrl),
-                                positionMs, wasPlaying, expanded = true
-                            )
-                        } else context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
+                        onOfficialVideo?.invoke(null, "", "")
+                        context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
                             putExtra(VideoPlayerActivity.EXTRA_START_POSITION_MS, positionMs)
                             putExtra(VideoPlayerActivity.EXTRA_ATTACH_ACTIVE_VIDEO, youtubeVideoId(video.url) == null)
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, video.url)
@@ -1441,7 +1432,8 @@ fun VideoDiscoverySection(
                                         }
                                 )
                             )
-                            putExtra(VideoPlayerActivity.EXTRA_START_FULLSCREEN, true)
+                            putExtra(VideoPlayerActivity.EXTRA_START_FULLSCREEN, youtubeVideoId(video.url) == null)
+                            putExtra(VideoPlayerActivity.EXTRA_START_PLAYING, wasPlaying)
                         })
                     }
                 },
