@@ -43,6 +43,31 @@ internal object MobsterOfflineAudioIndex {
         }
     }
 
+    /** Recover older completed jobs while WorkManager still retains their output.
+     * Run on IO; only verified audio files may enter the index.
+     */
+    fun backfill(context: Context, owner: String?): Boolean {
+        val jobs = runCatching {
+            androidx.work.WorkManager.getInstance(context.applicationContext)
+                .getWorkInfosByTag(DownloadWorker.TAG)
+                .get(3, java.util.concurrent.TimeUnit.SECONDS)
+        }.getOrElse { return false }
+        if (MobsterSession.accountId.value != owner) return false
+        jobs.asSequence().filter { it.state == androidx.work.WorkInfo.State.SUCCEEDED }
+            .map { it.outputData }
+            .filter { it.getString("status") == "completed" &&
+                !it.getBoolean(DownloadWorker.KEY_PLAYLIST_MODE, false) }
+            .take(MAX_ROWS).forEach { data ->
+                val source = data.getString(DownloadWorker.KEY_URL) ?: return@forEach
+                val recordedOwner = data.getString(DownloadWorker.KEY_NATIVE_OWNER)
+                if (recordedOwner != null && recordedOwner != owner) return@forEach
+                val uri = data.getString("uri")?.let(Uri::parse) ?: return@forEach
+                if (find(context, source, recordedOwner) == null)
+                    record(context, source, uri, recordedOwner)
+            }
+        return MobsterSession.accountId.value == owner
+    }
+
     fun find(context: Context, source: String, owner: String?): Uri? {
         val scope = if (MobsterMusicFeedApi.contentId(source) != null) owner else null
         if (!scopeAllowed(source, scope)) return null
