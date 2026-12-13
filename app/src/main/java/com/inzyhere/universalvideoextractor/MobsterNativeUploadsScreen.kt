@@ -34,6 +34,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
     var selected by remember(owner) { mutableStateOf<MobsterNativeUpload.Selection?>(null) }
     var busy by remember(owner) { mutableStateOf(true) }
     var uploading by remember(owner) { mutableStateOf(false) }
+    var maxUploadBytes by remember(owner) { mutableLongStateOf(0L) }
     var progress by remember(owner) { mutableFloatStateOf(0f) }
     var message by remember(owner) { mutableStateOf("") }
     var loaded by remember(owner) { mutableStateOf(false) }
@@ -66,6 +67,14 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
 
 
     suspend fun load() {
+        maxUploadBytes = 0L
+        try {
+            val policy = MobsterSession.authenticated("GET", "/me/uploads/policy", expectedId = owner)
+            if (MobsterSession.accountId.value == owner && policy.optBoolean("uploadAvailable")) {
+                maxUploadBytes = policy.optLong("maxUploadBytes", 0L).coerceAtLeast(0L)
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { /* Keep upload disabled if the server policy is unavailable. */ }
         val result = MobsterSession.authenticated("GET", "/me/uploads?limit=100", expectedId = owner)
         val array = result.getJSONArray("items")
         if (MobsterSession.accountId.value == owner) {
@@ -121,7 +130,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) runOperation {
-            selected = MobsterNativeUpload.inspect(context, uri)
+            selected = MobsterNativeUpload.inspect(context, uri, maxUploadBytes)
         }
     }
     BackHandler(enabled = uploading) { job?.cancel() }
@@ -134,9 +143,12 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
         }
         Text("My uploads", style = MaterialTheme.typography.headlineSmall)
         TextButton(enabled = !busy, onClick = { showCreatorStorage = true }) { Text("Connect storage") }
-        Text("Photos, videos and MP3 · up to 100 MiB",
+        Text(if (maxUploadBytes > 0L) {
+            val limit = if (maxUploadBytes >= 1048576L) "${maxUploadBytes / 1048576L} MiB" else "$maxUploadBytes bytes"
+            "Photos, videos and MP3 · up to $limit"
+        } else "Uploads temporarily unavailable",
             style = MaterialTheme.typography.bodySmall)
-        OutlinedButton(enabled = !busy, onClick = {
+        OutlinedButton(enabled = !busy && maxUploadBytes > 0L, onClick = {
             picker.launch(arrayOf("image/jpeg","image/png","image/gif","image/webp","video/mp4","video/webm","audio/mpeg","audio/mp3"))
         }) {
             Icon(Icons.Outlined.CloudUpload, null)
@@ -150,7 +162,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
                 Text("I own this media or have permission to publish it publicly.", Modifier.padding(top = 12.dp),
                     style = MaterialTheme.typography.bodySmall)
             }
-            Button(enabled = !busy && newUploadAttested, onClick = {
+            Button(enabled = !busy && newUploadAttested && file.bytes <= maxUploadBytes, onClick = {
                 runOperation {
                     uploading = true
                     progress = 0f
