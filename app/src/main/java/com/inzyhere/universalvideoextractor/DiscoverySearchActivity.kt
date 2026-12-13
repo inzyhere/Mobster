@@ -516,47 +516,6 @@ private fun DiscoverySearchScreen(
             nativeMusicBusy = false
         }
     }
-    // InnerTube is a metadata-only discovery lane; its results must never
-    // become native audio queue entries or download targets.
-    val innerTubeEnabled = hasSearched && selectedTab == "Music" &&
-        query.trim().length in 2..100 && selectedProvider in setOf("All providers", "YouTube Music")
-    var innerTubeRows by remember(searchGeneration, selectedTab, query, selectedProvider) {
-        mutableStateOf<List<PlayerQueueItem>>(emptyList())
-    }
-    var innerTubeBusy by remember(searchGeneration, selectedTab, query, selectedProvider) {
-        mutableStateOf(innerTubeEnabled)
-    }
-    LaunchedEffect(searchGeneration, selectedTab, query, selectedProvider, innerTubeEnabled) {
-        if (!innerTubeEnabled) return@LaunchedEffect
-        val generation = searchGeneration
-        val term = query.trim()
-        try {
-            kotlinx.coroutines.delay(350)
-            val response = withContext(Dispatchers.IO) {
-                ensureVidzapPython(context)
-                Python.getInstance().getModule("innertube_music")
-                    .callAttr("search_songs", term, 12).toString()
-            }
-            kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            if (generation != searchGeneration || selectedTab != "Music" || query.trim() != term)
-                return@LaunchedEffect
-            val rows = JSONObject(response).optJSONArray("items") ?: JSONArray()
-            innerTubeRows = buildList {
-                for (i in 0 until minOf(rows.length(), 12)) {
-                    val row = rows.optJSONObject(i) ?: continue
-                    val id = row.optString("id")
-                    if (!id.matches(Regex("[A-Za-z0-9_-]{11}")) ||
-                        row.optString("provider") != "youtube_music" ||
-                        row.optString("playbackPolicy") != "source_page_only") continue
-                    add(PlayerQueueItem(url = "https://music.youtube.com/watch?v=" + id,
-                        title = row.optString("title").take(300), artist = row.optString("artist").take(200),
-                        thumbnail = row.optString("thumbnail"), platform = "YouTube Music"))
-                }
-            }.distinctBy { it.url }
-        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-        catch (_: Exception) { /* Other search providers remain independent. */ }
-        finally { innerTubeBusy = false }
-    }
     val searchChromeScrollConnection = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -1479,46 +1438,14 @@ private fun DiscoverySearchScreen(
                             else Box(Modifier.fillMaxWidth().height(1.dp))
                         }
                     }
-                    if (innerTubeEnabled && innerTubeRows.isNotEmpty()) {
-                        item(key = "innertube-heading") {
-                            Text("YouTube Music · Source only", Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                style = MaterialTheme.typography.titleSmall)
-                        }
-                        items(innerTubeRows, key = { "innertube:" + it.url }) { track ->
-                            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                AsyncImage(model = track.thumbnail.ifBlank { null }, contentDescription = null,
-                                    modifier = Modifier.size(52.dp), contentScale = ContentScale.Crop)
-                                Column(Modifier.weight(1f)) {
-                                    Text(track.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                        style = MaterialTheme.typography.bodySmall)
-                                    TextButton(onClick = {
-                                        MobsterInnerTubeSeeds.add(context, nativeMusicOwner, track.url)
-                                        android.widget.Toast.makeText(context, "Added to your music picks",
-                                            android.widget.Toast.LENGTH_SHORT).show()
-                                    }) { Text("More like this") }
-                                }
-                                TextButton(onClick = {
-                                    runCatching {
-                                        context.startActivity(Intent(context, BrowserActivity::class.java)
-                                            .putExtra(BrowserActivity.EXTRA_START_URL, track.url))
-                                    }.onFailure {
-                                        android.widget.Toast.makeText(context, "Could not open music source", android.widget.Toast.LENGTH_SHORT).show()
-                                    }
-                                }) { Text("Open source") }
-                            }
-                        }
-                    }
-                    if (results.isEmpty() && loading && visibleNativeMusic.isEmpty() && innerTubeRows.isEmpty()) {
+                    if (results.isEmpty() && loading && visibleNativeMusic.isEmpty()) {
                         items(5) {
                             Box(Modifier.fillMaxWidth().height(112.dp).background(
                                 MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(MobsterCorners.card)))
                         }
                     }
                     if (visibleMedia.isEmpty() && visiblePlaylists.isEmpty() && visibleNativeMusic.isEmpty() &&
-                        innerTubeRows.isEmpty() && !innerTubeBusy && !loading && !(nativeMusicEnabled && (nativeMusicBusy || nativeMusicFailed))) {
+                        !loading && !(nativeMusicEnabled && (nativeMusicBusy || nativeMusicFailed))) {
                         item {
                             Surface(
                                 onClick = {
@@ -1616,7 +1543,6 @@ private fun DiscoverySearchScreen(
     if (showProviderFilters) {
         val providers = (results.map { it.platform } + playlists.map { it.platform })
             .plus(if (nativeMusicEnabled) listOf("Mobster") else emptyList())
-            .plus(if (selectedTab == "Music" && hasSearched) listOf("YouTube Music") else emptyList())
             .filter { it.isNotBlank() }.distinct().sorted()
         AlertDialog(
             onDismissRequest = { showProviderFilters = false },

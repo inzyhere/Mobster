@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -51,12 +52,15 @@ internal fun MusicNowPlayingScreen(
     onDownload: (() -> Unit)? = null,
     onOpenDownloads: (() -> Unit)? = null,
     album: String = "",
-    localArtwork: android.graphics.Bitmap? = null
+    localArtwork: android.graphics.Bitmap? = null,
+    playbackReady: Boolean = true,
+    playbackError: String = "",
+    onRetry: (() -> Unit)? = null
 ) {
     val activity = LocalContext.current as? Activity
-    val foreground = MaterialTheme.colorScheme.onSurface
-    val secondary = foreground.copy(alpha = .64f)
-    val accent = MaterialTheme.colorScheme.primary
+    val foreground = Color.White
+    val secondary = foreground.copy(alpha = .72f)
+    val accent = Color(0xFFFF5267)
     val duration = durationMs.coerceAtLeast(0L)
     var scrub by remember(title) { mutableFloatStateOf(positionMs.toFloat()) }
     var scrubbing by remember(title) { mutableStateOf(false) }
@@ -67,9 +71,16 @@ internal fun MusicNowPlayingScreen(
         if (!scrubbing) scrub = positionMs.coerceIn(0L, max(1L, duration)).toFloat()
     }
 
-    BoxWithConstraints(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
-        .mobsterAmbientThumbnail(artworkUrl, localArtwork)) {
-        val artworkSize = minOf(maxWidth - 48.dp, maxHeight * .45f, 420.dp).coerceAtLeast(100.dp)
+    MaterialTheme(colorScheme = darkColorScheme(primary = accent, surface = Color(0xFF202024),
+        background = Color(0xFF111114), onSurface = foreground, onBackground = foreground)) {
+    BoxWithConstraints(modifier.fillMaxSize().background(Color(0xFF111114))) {
+        val artwork = localArtwork ?: artworkUrl.takeIf { it.isNotBlank() }
+        if (artwork != null) AsyncImage(artwork, null,
+            Modifier.matchParentSize().then(if (android.os.Build.VERSION.SDK_INT >= 31)
+                Modifier.blur(64.dp) else Modifier), contentScale = ContentScale.Crop, alpha = .42f)
+        Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(
+            listOf(Color(0xA0000000), Color(0xD9111114), Color(0xFF111114)))))
+        val artworkSize = minOf(maxWidth - 48.dp, maxHeight * .46f, 420.dp).coerceAtLeast(100.dp)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.fillMaxWidth().height(48.dp)) {
@@ -115,11 +126,15 @@ internal fun MusicNowPlayingScreen(
                     Icon(Icons.Outlined.Download, "Download audio", tint = accent)
                 }
             }
+            if (playbackError.isNotBlank()) {
+                Text(playbackError, color = foreground, style = MaterialTheme.typography.bodyMedium)
+                if (onRetry != null) TextButton(onClick = onRetry) { Text("Retry audio") }
+            }
             Spacer(Modifier.height(6.dp))
             Slider(value = scrub.coerceIn(0f, max(1f, duration.toFloat())),
                 onValueChange = { scrubbing = true; scrub = it },
                 onValueChangeFinished = { onSeek(scrub.toLong().coerceIn(0L, duration)); scrubbing = false },
-                valueRange = 0f..max(1f, duration.toFloat()), enabled = duration > 0L,
+                valueRange = 0f..max(1f, duration.toFloat()), enabled = playbackReady && duration > 0L,
                 colors = SliderDefaults.colors(thumbColor = foreground, activeTrackColor = foreground,
                     inactiveTrackColor = foreground.copy(alpha = .15f)))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -133,8 +148,8 @@ internal fun MusicNowPlayingScreen(
                 IconButton(onClick = onPrevious, enabled = canGoPrevious, modifier = Modifier.size(64.dp)) {
                     Icon(Icons.Filled.SkipPrevious, "Previous track", Modifier.size(48.dp))
                 }
-                IconButton(onClick = onPlayPause, modifier = Modifier.size(76.dp)) {
-                    if (isBuffering && isPlaying) CircularProgressIndicator(Modifier.size(32.dp), color = foreground)
+                IconButton(onClick = onPlayPause, enabled = playbackReady, modifier = Modifier.size(76.dp)) {
+                    if (isBuffering && playbackError.isBlank()) CircularProgressIndicator(Modifier.size(32.dp), color = foreground)
                     else Icon(if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                         if (isPlaying) "Pause" else "Play", Modifier.size(62.dp))
                 }
@@ -153,11 +168,11 @@ internal fun MusicNowPlayingScreen(
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onShuffleToggle) {
+                IconButton(onClick = onShuffleToggle, enabled = playbackReady) {
                     Icon(Icons.Outlined.Shuffle, if (shuffleEnabled) "Shuffle on" else "Shuffle off",
                         tint = if (shuffleEnabled) accent else secondary)
                 }
-                IconButton(onClick = onRepeatCycle) {
+                IconButton(onClick = onRepeatCycle, enabled = playbackReady) {
                     Icon(if (repeatMode == 1) Icons.Outlined.RepeatOne else Icons.Outlined.Repeat,
                         when (repeatMode) { 1 -> "Repeat one"; 2 -> "Repeat all"; else -> "Repeat off" },
                         tint = if (repeatMode != 0) accent else secondary)
@@ -198,6 +213,7 @@ internal fun MusicNowPlayingScreen(
             if (album.isNotBlank()) Text(album)
             if (duration > 0L) Text(formatMusicTime(duration))
         } }, confirmButton = { TextButton(onClick = { showInfo = false }) { Text("Done") } })
+    }
 }
 
 private fun formatMusicTime(milliseconds: Long): String {

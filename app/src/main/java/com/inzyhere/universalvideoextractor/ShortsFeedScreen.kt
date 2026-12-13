@@ -516,7 +516,7 @@ internal fun ShortsFeedScreen(
         val prefs = MobsterFeedOwner.capture().preferences(context, "mobster_shorts")
         // A fresh activity/resume starts a new discovery lane instead of
         // replaying the same persisted 8–20 items from the previous session.
-        val freshPage = prefs.getInt("refresh_seed", 0) + 1
+        val freshPage = (prefs.getInt("refresh_seed", -1) + 1).coerceIn(0, MobsterFeedDiskStore.MAX_PAGE)
         prefs.edit().putInt("refresh_seed", freshPage).apply()
         requestGeneration += 1
         playbackCoordinator.resetFeed()
@@ -655,7 +655,7 @@ internal fun ShortsFeedScreen(
                 Text(if (retryScheduled) "Finding Shorts…" else "No Shorts available",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onBackground)
-                Text(if (retryScheduled) "Checking more video sources." else "Try again to discover more vertical videos.",
+                Text(if (retryScheduled) "Checking more video sources." else "No eligible clips returned by the providers. Try again.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center)

@@ -898,7 +898,8 @@ def _fetch_youtube_discovery(query, per_source, offset=0):
 
 def _fetch_indexed_platform_page(label, domain, query, per_source, offset=0):
     """Query public indexes concurrently, returning concrete video routes only."""
-    search_query = "site:%s %s" % (domain, query)
+    short_only = domain == "youtube.com" and query.strip().lower().endswith("#shorts")
+    search_query = "site:%s %s" % (domain + "/shorts" if short_only else domain, query)
     # Search engines expose different page-offset parameters. Without these,
     # every indexed platform returned its first page forever, even while the
     # app advanced its feed page counter.
@@ -918,9 +919,13 @@ def _fetch_indexed_platform_page(label, domain, query, per_source, offset=0):
         })
         with urlopen(request, timeout=3.2) as response:
             body = response.read(2 * 1024 * 1024).decode("utf-8", "replace")
-        return (_parse_bing_rss_results(body, label, domain, per_source)
+        count = per_source * 4 if short_only else per_source
+        rows = (_parse_bing_rss_results(body, label, domain, count)
                 if kind == "rss"
-                else _parse_public_search_results(body, label, domain, per_source))
+                else _parse_public_search_results(body, label, domain, count))
+        if short_only:
+            rows = [row for row in rows if _shorts_surface_candidate(row)]
+        return rows[:per_source]
 
     pool = _INDEX_POOL
     futures = {pool.submit(fetch, kind, endpoint) for kind, endpoint in endpoints}
@@ -1500,7 +1505,7 @@ def _fetch_platform_page(prefix, label, domain, query, surface, offset, per_sour
         discovery_query = query + " #shorts" if surface == "shorts" else query
         futures = {pool.submit(native_search), pool.submit(_fetch_youtube_discovery, discovery_query, per_source, offset)}
         results = []
-        deadline = time.monotonic() + 3.4
+        deadline = time.monotonic() + (4.5 if surface == "shorts" else 3.4)
         first_result_at = None
         try:
             while futures and time.monotonic() < deadline:
@@ -1921,7 +1926,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         # lane is requested separately so it cannot delay the first video paint.
         search_sources = VIDEO_PLATFORM_SEARCHES
     per_source = max(
-        12 if surface == "music" else (3 if surface in ("home", "shorts") else 8),
+        12 if surface == "music" else (8 if surface == "shorts" else (3 if surface == "home" else 8)),
         (limit + max(1, len(search_sources)) - 1) // max(1, len(search_sources))
     )
     offset = page * per_source
@@ -2005,7 +2010,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
     # abandoned for this batch and can compete again on the next page.
     deadline = time.monotonic() + (
         4.2 if surface == "music" else
-        (2.8 if surface == "home" else (2.6 if surface == "shorts" else (3.0 if surface == "search" else 3.0)))
+        (2.8 if surface == "home" else (5.0 if surface == "shorts" else (3.0 if surface == "search" else 3.0)))
     )
     # Music search gets a slightly longer aggregation window so SoundCloud can
     # contribute alongside faster sources without delaying the first results
