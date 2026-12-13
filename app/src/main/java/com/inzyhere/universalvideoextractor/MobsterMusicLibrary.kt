@@ -55,6 +55,12 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
     var tracks by remember { mutableStateOf<List<SavedMediaItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     val owner by MobsterSession.accountId.collectAsState()
+    LaunchedEffect(owner) {
+        val account = owner
+        withContext(Dispatchers.IO) {
+            MobsterOfflineAudioIndex.backfill(context.applicationContext, account)
+        }
+    }
     var collection by remember(owner) { mutableStateOf("feed") }
     var musicQuery by remember(owner) { mutableStateOf("") }
     var showSearch by remember(owner) { mutableStateOf(false) }
