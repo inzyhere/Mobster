@@ -42,7 +42,7 @@ def authorize_b2(owner, *, key_id, application_key, http_get=requests.get):
     if (not isinstance(key_id, str) or not _ID.fullmatch(key_id)
             or not isinstance(application_key, str)
             or not 1 <= len(application_key) <= 512
-            or not application_key.isascii() or not application_key.isalnum()):
+            or not re.fullmatch(r"[A-Za-z0-9_-]+", application_key)):
         raise CloudConsentError("invalid Backblaze application key")
     try:
         response = http_get(AUTHORIZE, auth=(key_id, application_key),
