@@ -99,6 +99,12 @@ Sources:
 - Android resumeAndPublish helper automatically requests publication after completed transfer and retains its journal until a terminal server response. The caller must provide the same title and explicit attestation after restart; durable attestation/title and production UI wiring remain pending.
 - Five more mocked tests added, not executed. Actual provider billing safety, scanner runtime, real account transfer/delivery validation, migration rehearsal, APK compile and integration are outstanding. No paid activation, provider writes, deployments or migration execution.
 
+## Native upload UI checkpoint
+- My uploads now consumes verified server destination choices, defaults to an available creator account when appropriate, labels the destination, and preserves explicit selections across refresh. No silent fallback when a selected cloud destination becomes unavailable. Legacy platform upload remains a separately labelled option.
+- Creator recovery persists title and explicit rights consent, resumes the same upload ID, attempts one unpaused recovery when the screen opens, provides Pause/Resume/Cancel, and replays completed sessions without needing the local file. Final server publication/rejection clears the journal; successful publication signals the existing Home refresh. No background service or automatic retries while the screen is closed.
+- Existing owner uploads API merges terminal cloud outcomes when the creator service is configured. Unsupported listener-download controls are hidden for cloud entries. Fixed missing publication service factory argument.
+- Five further backend regression tests added; not executed. Android compilation, production verifier, scanner capacity, provider cost controls, real transfer validation and deployment remain outstanding. UI remains gated by backend capability; no paid activation, migration or new branch.
+
 ## Acceptance gates
 - Account isolation, OAuth state replay, credential leakage, provider capability, unknown quotas, reservation concurrency, expiry/retry, revocation and byte mutation regression tests.
 - Real free-account onboarding, upload >100 MiB within verified limits, interrupted/resumed upload, range playback, safe rejection, deletion, and Home indexing on an eligible public provider.
