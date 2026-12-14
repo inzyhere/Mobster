@@ -15,6 +15,11 @@ internal object MobsterFeedLookahead {
     const val MUSIC = 10
     const val LIVE = 6
     const val SHORTS = 3
+    const val VIDEO_SEARCH = 8
+    const val MAX_EMPTY_SEARCH_PAGES = 3
+
+    fun nextEmptySearchPages(previous: Int, added: Int): Int =
+        if (added > 0) 0 else (previous + 1).coerceAtMost(MAX_EMPTY_SEARCH_PAGES)
 
     fun needsPage(total: Int, lastVisible: Int, buffer: Int): Boolean =
         total > 0 && lastVisible >= 0 && total - lastVisible - 1 <= buffer
