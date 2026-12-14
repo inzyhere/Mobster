@@ -1,0 +1,44 @@
+"""Small auditable multilingual lexical expansion, not an embedding model.
+
+Do not translate names, episode numbers, or arbitrary user text. Every
+alternative is explicit; exact query words always have higher priority.
+"""
+# Only conservative, unambiguous topic aliases. No external translation API.
+_GROUPS = (
+    ("music", "संगीत", "موسیقی"),
+    ("cricket", "क्रिकेट", "کرکٹ"),
+    ("football", "फुटबॉल", "فٹبال"),
+    ("science", "विज्ञान", "سائنس"),
+    ("mathematics", "गणित", "ریاضی"),
+    ("astronomy", "खगोलशास्त्र", "فلکیات"),
+    ("documentary", "डॉक्यूमेंट्री", "دستاویزی"),
+    ("animation", "एनिमेशन", "اینیمیشن"),
+)
+_ALIASES = {word: group for group in _GROUPS for word in group}
+MAX_VARIANTS = 8
+
+
+def variants(words):
+    """Original first, then bounded single-token and full-language variants."""
+    original = tuple(words)
+    output = [original]
+    if not original or len(original)>24:
+        return output
+    def add(candidate):
+        candidate=tuple(candidate)
+        if candidate not in output and len(output)<MAX_VARIANTS:
+            output.append(candidate)
+    # Whole-language alternatives first; mixed-script queries still retain
+    # unrecognized tokens unchanged (including names and numeric intent).
+    for language in range(3):
+        add(_ALIASES[word][language] if word in _ALIASES else word for word in original)
+    for i,word in enumerate(original):
+        for alternative in _ALIASES.get(word,()):
+            add(original[:i]+(alternative,)+original[i+1:])
+    return output
+
+
+def expanded_match(words, title_words):
+    """Require every original concept via one complete alternative."""
+    title = set(title_words)
+    return any(set(variant)<=title for variant in variants(words)[1:])
