@@ -18,11 +18,11 @@ internal fun parseMobsterAudioStart(intent: Intent): MobsterAudioStart? {
     val local = intent.data?.takeIf { it.scheme in setOf("content", "file") }
     val attach = intent.getBooleanExtra(MobsterAudioPlayerActivity.EXTRA_ATTACH_ACTIVE, false)
     val initial = PlayerQueueItem(
-        url = local?.toString() ?: intent.getStringExtra(VideoPlayerActivity.EXTRA_PLAYER_URL).orEmpty(),
-        title = intent.getStringExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE).orEmpty().ifBlank { "Now playing" },
-        thumbnail = intent.getStringExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL).orEmpty(),
-        uploader = intent.getStringExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER).orEmpty(),
-        platform = intent.getStringExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM).orEmpty(),
+        url = local?.toString() ?: intent.getStringExtra(VideoRequest.EXTRA_PLAYER_URL).orEmpty(),
+        title = intent.getStringExtra(VideoRequest.EXTRA_PLAYER_TITLE).orEmpty().ifBlank { "Now playing" },
+        thumbnail = intent.getStringExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL).orEmpty(),
+        uploader = intent.getStringExtra(VideoRequest.EXTRA_PLAYER_UPLOADER).orEmpty(),
+        platform = intent.getStringExtra(VideoRequest.EXTRA_PLAYER_PLATFORM).orEmpty(),
         artist = intent.getStringExtra(MobsterAudioPlayerActivity.EXTRA_ARTIST).orEmpty(),
         album = intent.getStringExtra(MobsterAudioPlayerActivity.EXTRA_ALBUM).orEmpty(),
         channelId = intent.getStringExtra(MobsterAudioPlayerActivity.EXTRA_CREATOR_ID).orEmpty()
@@ -30,7 +30,7 @@ internal fun parseMobsterAudioStart(intent: Intent): MobsterAudioStart? {
     if (local == null && !attach && initial.url.isBlank()) return null
     val initialQueue = if (MobsterMusicFeedApi.contentId(initial.url) != null)
         MobsterMusicFeedApi.parseQueue(intent.getStringExtra(MobsterAudioPlayerActivity.EXTRA_FEED_QUEUE).orEmpty())
-    else if (local == null) parsePlayerQueue(intent.getStringExtra(VideoPlayerActivity.EXTRA_PLAYER_QUEUE_JSON).orEmpty())
+    else if (local == null) parsePlayerQueue(intent.getStringExtra(VideoRequest.EXTRA_PLAYER_QUEUE_JSON).orEmpty())
         else runCatching {
             val items = org.json.JSONArray(intent.getStringExtra(MobsterAudioPlayerActivity.EXTRA_LOCAL_QUEUE).orEmpty())
             (0 until minOf(items.length(), 100)).mapNotNull { index ->
@@ -44,7 +44,7 @@ internal fun parseMobsterAudioStart(intent: Intent): MobsterAudioStart? {
     return MobsterAudioStart(initial, initialQueue, local, attach)
 }
 
-private fun audioHostActivity(context: Context): Activity? {
+internal fun audioHostActivity(context: Context): Activity? {
     var cursor: Context = context
     while (cursor is ContextWrapper) {
         if (cursor is Activity) return cursor
@@ -86,6 +86,15 @@ internal object MobsterAudioLaunch {
 }
 
 internal fun launchMobsterAudioOrActivity(context: Context, intent: Intent) {
+    if (intent.action == VideoRequest.ACTION) {
+        if (intent.getStringExtra(VideoRequest.EXTRA_PLAYER_SURFACE) == "music") {
+            intent.setClass(context, MobsterAudioPlayerActivity::class.java)
+            intent.action = null
+        } else {
+            VideoPresentation.open(context, intent)
+            return
+        }
+    }
     if (intent.component?.className == MobsterAudioPlayerActivity::class.java.name &&
         MobsterAudioLaunch.submit(context, intent)) return
     context.startActivity(intent)

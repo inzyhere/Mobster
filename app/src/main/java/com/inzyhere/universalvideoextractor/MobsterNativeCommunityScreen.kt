@@ -242,12 +242,12 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, cre
                                     if (MobsterSession.accountId.value == owner) {
                                         val id = post.getString("postId")
                                         if (postType == "image") imagePost = id
-                                        else context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
-                                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, MobsterCommunityMedia.reference(id))
-                                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE,
+                                        else launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
+                                            putExtra(VideoRequest.EXTRA_PLAYER_URL, MobsterCommunityMedia.reference(id))
+                                            putExtra(VideoRequest.EXTRA_PLAYER_TITLE,
                                                 post.optString("body").take(120).ifBlank { "Community media" })
-                                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, post.optString("displayName"))
-                                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, "Mobster")
+                                            putExtra(VideoRequest.EXTRA_PLAYER_UPLOADER, post.optString("displayName"))
+                                            putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, "Mobster")
                                         })
                                     }
                                 }) { Text(if (postType == "image") "View image" else "Play " + postType) }

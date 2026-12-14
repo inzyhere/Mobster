@@ -90,10 +90,10 @@ class BrowserActivity : ComponentActivity() {
                         putExtra(SearchActivity.EXTRA_SOURCE_KIND, "in_app_browser")
                     })
                 }, onPlay = { mediaUrl, headersJson ->
-                    startActivity(android.content.Intent(this, VideoPlayerActivity::class.java).apply {
-                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, mediaUrl)
-                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, "Web video")
-                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_HEADERS, headersJson)
+                    launchMobsterAudioOrActivity(this, Intent(VideoRequest.ACTION).apply {
+                        putExtra(VideoRequest.EXTRA_PLAYER_URL, mediaUrl)
+                        putExtra(VideoRequest.EXTRA_PLAYER_TITLE, "Web video")
+                        putExtra(VideoRequest.EXTRA_PLAYER_HEADERS, headersJson)
                     })
                 })
             }
@@ -249,6 +249,20 @@ private fun MobsterBrowser(
                     android.webkit.CookieManager.getInstance().setAcceptCookie(true)
                     android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                     settings.mediaPlaybackRequiresUserGesture = true
+                    // Discovery only. Apply to child frames too, before page scripts run.
+                    if (androidx.webkit.WebViewFeature.isFeatureSupported(
+                            androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                        androidx.webkit.WebViewCompat.addDocumentStartJavaScript(this, """
+                            document.addEventListener("play", event => {
+                                const media = event.target;
+                                if (media instanceof HTMLMediaElement) media.pause();
+                            }, true);
+                        """.trimIndent(), setOf("*"))
+                    }
+                    if (androidx.webkit.WebViewFeature.isFeatureSupported(
+                            androidx.webkit.WebViewFeature.MUTE_AUDIO)) {
+                        androidx.webkit.WebViewCompat.setAudioMuted(this, true)
+                    }
                     settings.loadsImagesAutomatically = true
                     webChromeClient = object : WebChromeClient() {
                         override fun onShowFileChooser(
@@ -401,6 +415,7 @@ private fun MobsterBrowser(
                                     )
                                     detectedMedia.value = raw
                                 }
+                                return BrowserRequestFilter.blockedResponse()
                             }
                             return null
                         }

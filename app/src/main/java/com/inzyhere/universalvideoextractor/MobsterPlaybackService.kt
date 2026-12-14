@@ -45,7 +45,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 
 /**
- * Owns the app's primary player independently of VideoPlayerActivity.
+ * Owns the app's primary player independently of VideoRequest.
  * The UI binds locally for rendering while MediaSession exposes system controls
  * and allows playback to survive Activity teardown.
  */
@@ -433,6 +433,23 @@ class MobsterPlaybackService : MediaSessionService() {
     inner class LocalBinder : Binder() {
         val player: ExoPlayer
             get() = this@MobsterPlaybackService.player
+        internal fun beginRestrictedMedia() {
+            stopPlayback()
+            mediaSession?.release()
+            mediaSession = null
+            player.volume = 1f
+            player.setAudioAttributes(AudioAttributes.DEFAULT, true)
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false).build()
+        }
+
+        internal fun endRestrictedMedia() {
+            if (activePlaybackKey == null && mediaSession == null) {
+                player.stop()
+                player.clearMediaItems()
+            }
+        }
+
         val currentPlaybackKey: String
             get() = activePlaybackKey.orEmpty()
         val isAudioOnlyPlayback: Boolean
@@ -560,6 +577,8 @@ class MobsterPlaybackService : MediaSessionService() {
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
                 .build()
+            player.setAudioAttributes(AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
             player.setMediaSource(managedSource ?: source)
             releaseActiveWarmAudio()
             mediaItem?.let { item ->
@@ -663,16 +682,6 @@ class MobsterPlaybackService : MediaSessionService() {
 
         fun pause() = player.pause()
         fun resume() = player.play()
-        fun setAudioOnly(enabled: Boolean) {
-            player.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(C.USAGE_MEDIA)
-                    .setContentType(if (enabled) C.AUDIO_CONTENT_TYPE_MUSIC else C.AUDIO_CONTENT_TYPE_MOVIE)
-                    .build(),
-                true
-            )
-        }
-
         /**
          * Routes downloaded/local media through the same long-lived player used
          * for streamed media. Activities only attach a PlayerView; they never
@@ -1415,6 +1424,17 @@ class MobsterPlaybackService : MediaSessionService() {
         fun stopForSurfaceChange() {
             runningInstance?.let { service ->
                 if (service::player.isInitialized && !service.ownsMusic()) service.localBinder.stopPlayback()
+            }
+        }
+
+        internal fun toggleVideo(key: String) {
+            val service = runningInstance ?: return
+            if (service.activePlaybackKey != key || service.ownsMusic()) return
+            with(service.player) {
+                if (isPlaying) pause() else {
+                    if (playbackState == Player.STATE_ENDED) seekToDefaultPosition()
+                    play()
+                }
             }
         }
 

@@ -268,7 +268,6 @@ private data class DiscoveryPlaylistResult(
 class DiscoverySearchActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) MobsterPlaybackService.stopForSurfaceChange()
         // This is a full-screen destination, not a transparent overlay on MainActivity.
         // Give the window an opaque theme background so the Home bottom bar cannot
         // bleed through the gesture/navigation area behind the search screen.
@@ -488,19 +487,19 @@ private fun DiscoverySearchScreen(
             })
             return
         }
-        launchMobsterAudioOrActivity(context, Intent(context, if (selectedTab == "Music") MobsterAudioPlayerActivity::class.java else VideoPlayerActivity::class.java).apply {
-            putExtra(VideoPlayerActivity.EXTRA_PLAYER_SURFACE, surfaceFor(selectedTab))
+        launchMobsterAudioOrActivity(context, (if (selectedTab == "Music") Intent(context, MobsterAudioPlayerActivity::class.java) else Intent(VideoRequest.ACTION)).apply {
+            putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, surfaceFor(selectedTab))
             if (selectedTab == "Music") {
                 putExtra(MobsterAudioPlayerActivity.EXTRA_ARTIST, item.artist)
                 putExtra(MobsterAudioPlayerActivity.EXTRA_ALBUM, item.album)
             }
-            putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, item.url)
-            putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, item.title)
-            putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, item.thumbnail)
-            putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, item.uploader)
-            putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, item.platform)
-            putExtra(VideoPlayerActivity.EXTRA_PLAYER_CHANNEL_ID, item.channelId)
-            putExtra(VideoPlayerActivity.EXTRA_PLAYER_CHANNEL_URL, item.channelUrl)
+            putExtra(VideoRequest.EXTRA_PLAYER_URL, item.url)
+            putExtra(VideoRequest.EXTRA_PLAYER_TITLE, item.title)
+            putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, item.thumbnail)
+            putExtra(VideoRequest.EXTRA_PLAYER_UPLOADER, item.uploader)
+            putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, item.platform)
+            putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID, item.channelId)
+            putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_URL, item.channelUrl)
             val currentIndex = results.indexOfFirst { it.url == item.url }
             val queue = if (item.isLive || currentIndex < 0) emptyList() else {
                 results.drop(currentIndex + 1)
@@ -528,16 +527,16 @@ private fun DiscoverySearchScreen(
                         )
                     }
             }
-            putExtra(VideoPlayerActivity.EXTRA_PLAYER_QUEUE_JSON, encodePlayerQueue(queue))
+            putExtra(VideoRequest.EXTRA_PLAYER_QUEUE_JSON, encodePlayerQueue(queue))
             // A provider-qualified stable key lets Mobster viewers watching the
             // same live broadcast share one Pulse audience. VOD stays untouched.
             if (item.isLive && item.id.isNotBlank()) {
                 val pulseProviderStreamId = mobsterPulseProviderStreamId(item.platform, item.id, item.url)
                 val pulseStreamId = pulseProviderStreamId?.let { mobsterPulseStreamId(item.platform, it) }
                 if (!pulseStreamId.isNullOrBlank()) {
-                    putExtra(VideoPlayerActivity.EXTRA_MOBSTER_LIVE_STREAM_ID, pulseStreamId)
-                    putExtra(VideoPlayerActivity.EXTRA_MOBSTER_LIVE_PROVIDER, item.platform.lowercase())
-                    putExtra(VideoPlayerActivity.EXTRA_MOBSTER_LIVE_PROVIDER_STREAM_ID, pulseProviderStreamId.orEmpty())
+                    putExtra(VideoRequest.EXTRA_MOBSTER_LIVE_STREAM_ID, pulseStreamId)
+                    putExtra(VideoRequest.EXTRA_MOBSTER_LIVE_PROVIDER, item.platform.lowercase())
+                    putExtra(VideoRequest.EXTRA_MOBSTER_LIVE_PROVIDER_STREAM_ID, pulseProviderStreamId.orEmpty())
                 }
             }
         })
@@ -1338,10 +1337,10 @@ private fun DiscoverySearchScreen(
                                     val index = nativeMusicTracks.indexOfFirst { it.url == track.url }
                                     if (index >= 0) launchMobsterAudioOrActivity(context,
                                         Intent(context, MobsterAudioPlayerActivity::class.java)
-                                            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, track.url)
-                                            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, track.title)
-                                            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, "Mobster")
-                                            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, track.thumbnail)
+                                            .putExtra(VideoRequest.EXTRA_PLAYER_URL, track.url)
+                                            .putExtra(VideoRequest.EXTRA_PLAYER_TITLE, track.title)
+                                            .putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, "Mobster")
+                                            .putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, track.thumbnail)
                                             .putExtra(MobsterAudioPlayerActivity.EXTRA_ARTIST, track.artist)
                                             .putExtra(MobsterAudioPlayerActivity.EXTRA_CREATOR_ID, track.channelId)
                                             .putExtra(MobsterAudioPlayerActivity.EXTRA_FEED_QUEUE,
@@ -1460,12 +1459,11 @@ private fun DiscoverySearchScreen(
         MobsterPlaybackMiniPlayer(
             modifier = Modifier.align(Alignment.BottomEnd),
             onOpen = { mediaUrl, title, artwork, audioOnly ->
-                context.startActivity(Intent(context,
-                    if (audioOnly) MobsterAudioPlayerActivity::class.java else VideoPlayerActivity::class.java).apply {
-                    putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, mediaUrl)
-                    putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, title)
-                    putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, artwork)
-                    putExtra(VideoPlayerActivity.EXTRA_PLAYER_SURFACE, if (audioOnly) "music" else "home")
+                launchMobsterAudioOrActivity(context, (if (audioOnly) Intent(context, MobsterAudioPlayerActivity::class.java) else Intent(VideoRequest.ACTION)).apply {
+                    putExtra(VideoRequest.EXTRA_PLAYER_URL, mediaUrl)
+                    putExtra(VideoRequest.EXTRA_PLAYER_TITLE, title)
+                    putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, artwork)
+                    putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, if (audioOnly) "music" else "home")
                 })
             }
         )
@@ -1690,12 +1688,12 @@ private fun SearchInlinePreview(
             ))
         },
         onToggleFullscreen = {
-            context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
-                putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, item.url)
-                putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, item.title)
-                putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, item.thumbnail)
-                putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, item.uploader)
-                putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, item.platform)
+            launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
+                putExtra(VideoRequest.EXTRA_PLAYER_URL, item.url)
+                putExtra(VideoRequest.EXTRA_PLAYER_TITLE, item.title)
+                putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, item.thumbnail)
+                putExtra(VideoRequest.EXTRA_PLAYER_UPLOADER, item.uploader)
+                putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, item.platform)
             })
         },
         onDownload = onDownload,

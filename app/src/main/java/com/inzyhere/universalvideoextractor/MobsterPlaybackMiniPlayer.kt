@@ -144,50 +144,33 @@ internal fun MobsterPlaybackMiniPlayer(
     }
 
     fun open() {
-        if (audioOnly) {
-            val local = binder ?: return
-            if (local.audioState.value?.playbackKey != mediaUrl && local.currentPlaybackKey != mediaUrl) return
-            val uri = local.audioState.value?.localUri ?: local.player.currentMediaItem?.localConfiguration?.uri
-            context.startActivity(Intent(context, MobsterAudioPlayerActivity::class.java)
-                .apply {
-                    if (mediaUrl.startsWith("local-media:") && uri?.scheme in setOf("content", "file")) {
-                        data = uri
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                }
-                .putExtra(MobsterAudioPlayerActivity.EXTRA_ATTACH_ACTIVE, true)
-                .putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, mediaUrl)
-                .putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, title.ifBlank { "Now playing" })
-                .putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, artwork))
+        val local = binder ?: return
+        if (local.currentPlaybackKey != mediaUrl) return
+        if (mediaUrl.startsWith("https://") || mediaUrl.startsWith("http://") ||
+            MobsterCommunityMedia.isReference(mediaUrl)) {
+            val handoff = MobsterVideoHandoff.nativeFor(mediaUrl)
+            val original = handoff?.item
+            launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION)
+                .putExtra(VideoRequest.EXTRA_PLAYER_URL, mediaUrl)
+                .putExtra(VideoRequest.EXTRA_PLAYER_TITLE, original?.title ?: title.ifBlank { "Now playing" })
+                .putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, original?.thumbnail ?: artwork)
+                .putExtra(VideoRequest.EXTRA_PLAYER_UPLOADER, original?.uploader.orEmpty())
+                .putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, original?.platform.orEmpty())
+                .putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID, original?.channelId.orEmpty())
+                .putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_URL, original?.channelUrl.orEmpty())
+                .putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, handoff?.surface ?: "home")
+                .putExtra(VideoRequest.EXTRA_PLAYER_QUEUE_JSON, encodePlayerQueue(handoff?.queue.orEmpty()))
+                .putExtra(VideoRequest.EXTRA_PLAYER_CONTENT_CONTEXT, local.currentCatalogContext()?.toJsonString().orEmpty())
+                .putExtra(VideoRequest.EXTRA_ATTACH_ACTIVE_VIDEO, true))
         } else {
-            val local = binder ?: return
-            if (local.currentPlaybackKey != mediaUrl) return
-            if (mediaUrl.startsWith("https://") || mediaUrl.startsWith("http://") ||
-                MobsterCommunityMedia.isReference(mediaUrl)) {
-                val handoff = MobsterVideoHandoff.nativeFor(mediaUrl)
-                val original = handoff?.item
-                context.startActivity(Intent(context, VideoPlayerActivity::class.java)
-                    .putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, mediaUrl)
-                    .putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, original?.title ?: title.ifBlank { "Now playing" })
-                    .putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, original?.thumbnail ?: artwork)
-                    .putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, original?.uploader.orEmpty())
-                    .putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, original?.platform.orEmpty())
-                    .putExtra(VideoPlayerActivity.EXTRA_PLAYER_CHANNEL_ID, original?.channelId.orEmpty())
-                    .putExtra(VideoPlayerActivity.EXTRA_PLAYER_CHANNEL_URL, original?.channelUrl.orEmpty())
-                    .putExtra(VideoPlayerActivity.EXTRA_PLAYER_SURFACE, handoff?.surface ?: "home")
-                    .putExtra(VideoPlayerActivity.EXTRA_PLAYER_QUEUE_JSON, encodePlayerQueue(handoff?.queue.orEmpty()))
-                    .putExtra(VideoPlayerActivity.EXTRA_PLAYER_CONTENT_CONTEXT, local.currentCatalogContext()?.toJsonString().orEmpty())
-                    .putExtra(VideoPlayerActivity.EXTRA_ATTACH_ACTIVE_VIDEO, true))
-            } else {
-                val uri = local.player.currentMediaItem?.localConfiguration?.uri
-                if (uri?.scheme in setOf("content", "file")) {
-                    context.startActivity(Intent(context, LocalVideoPlayerActivity::class.java)
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        .putExtra(LocalVideoPlayerActivity.EXTRA_MEDIA_URI, uri.toString())
-                        .putExtra(LocalVideoPlayerActivity.EXTRA_MEDIA_TITLE, title)
-                        .putExtra(LocalVideoPlayerActivity.EXTRA_ATTACH_ACTIVE, true))
-                } else onOpen(mediaUrl, title.ifBlank { "Now playing" }, artwork, false)
-            }
+            val uri = local.player.currentMediaItem?.localConfiguration?.uri
+            if (uri?.scheme in setOf("content", "file")) {
+                launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    .putExtra(VideoRequest.EXTRA_PLAYER_URL, uri.toString())
+                    .putExtra(VideoRequest.EXTRA_PLAYER_TITLE, title)
+                    .putExtra(VideoRequest.EXTRA_ATTACH_ACTIVE_VIDEO, true))
+            } else onOpen(mediaUrl, title.ifBlank { "Now playing" }, artwork, false)
         }
     }
 
@@ -217,7 +200,7 @@ internal fun MobsterPlaybackMiniPlayer(
         visible = false
     }
 
-    if (!visible || !resumed || (audioOnlySurface && !audioOnly) || (!audioOnly && inlineOwner == mediaUrl)) return
+    if (VideoPresentation.active || !visible || !resumed || (audioOnlySurface && !audioOnly) || (!audioOnly && inlineOwner == mediaUrl)) return
 
     if (audioOnly) {
         val local = binder ?: return
@@ -287,7 +270,9 @@ internal fun MobsterPlaybackMiniPlayer(
     }
 
     val motion = rememberMobsterPlayerMotion("video:" + mediaUrl)
-    androidx.activity.compose.BackHandler(enabled = motion.progress > .05f) { motion.settle(false) }
+    LaunchedEffect(motion.progress, motion.dragging) {
+        if (motion.progress == 1f && !motion.dragging) open()
+    }
     BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
         val compactWidth = minOf(if (aspect < 1f) 160.dp else 210.dp, maxWidth)
         val compactHeight = minOf(compactWidth / aspect, maxHeight)
@@ -295,7 +280,7 @@ internal fun MobsterPlaybackMiniPlayer(
         val travel = with(density) { (maxHeight - compactHeight).toPx() }.coerceAtLeast(1f)
         val p = motion.progress
         val width = compactWidth + (maxWidth - compactWidth) * p
-        val height = compactHeight + (maxHeight - compactHeight) * p
+        val height = compactHeight + (expandedVideoHeight - compactHeight) * p + 2.dp
         val videoHeight = compactHeight + (expandedVideoHeight - compactHeight) * p
         Surface(Modifier.align(Alignment.BottomEnd).width(width).height(height)
             .graphicsLayer { translationY = motion.downwardOverdrag },
@@ -333,18 +318,6 @@ internal fun MobsterPlaybackMiniPlayer(
                     }
                 }
                 LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(2.dp))
-                if (p > .70f) Column(Modifier.fillMaxWidth().weight(1f)) {
-                    TextButton(onClick = { open() }) { Text("Open full video controls") }
-                    val handoff = MobsterVideoHandoff.nativeFor(mediaUrl)
-                    if (mediaUrl.startsWith("http") || MobsterCommunityMedia.isReference(mediaUrl)) {
-                        val item = handoff?.item ?: PlayerQueueItem(
-                            url = mediaUrl, title = title, thumbnail = artwork)
-                        Box(Modifier.fillMaxWidth().weight(1f)) {
-                            MobsterHostedVideoDetails(item, handoff?.queue.orEmpty(), handoff?.surface ?: "home")
-                        }
-                    } else Text(title.ifBlank { "Now playing" }, Modifier.padding(16.dp),
-                        style = MaterialTheme.typography.titleMedium)
-                }
             }
         }
     }

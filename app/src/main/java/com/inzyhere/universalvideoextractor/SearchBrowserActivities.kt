@@ -771,13 +771,13 @@ class SearchActivity : ComponentActivity() {
                             playlistEntries.forEachIndexed { index, item ->
                                 fun playEntry() {
                                     if (playlistQueueing || analyzing) return
-                                    startActivity(Intent(this@SearchActivity, VideoPlayerActivity::class.java).apply {
-                                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, item.url)
-                                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, item.title)
-                                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, item.thumbnail)
-                                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_SURFACE, "home")
-                                        putExtra(VideoPlayerActivity.EXTRA_RETURN_TO_PLAYLIST, true)
-                                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_QUEUE_JSON,
+                                    launchMobsterAudioOrActivity(this@SearchActivity, Intent(VideoRequest.ACTION).apply {
+                                        putExtra(VideoRequest.EXTRA_PLAYER_URL, item.url)
+                                        putExtra(VideoRequest.EXTRA_PLAYER_TITLE, item.title)
+                                        putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, item.thumbnail)
+                                        putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, "home")
+                                        putExtra(VideoRequest.EXTRA_RETURN_TO_PLAYLIST, true)
+                                        putExtra(VideoRequest.EXTRA_PLAYER_QUEUE_JSON,
                                             encodePlayerQueue(playlistEntries.drop(index + 1).map {
                                                 PlayerQueueItem(it.url, it.title, it.thumbnail)
                                             }))
