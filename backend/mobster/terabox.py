@@ -64,7 +64,14 @@ def request(method, url, *, polling=False, **kwargs):
             raise ValueError()
         if polling and str(data.get("errno")) == "400001":
             return None
-        if str(data.get("errno")) != "0":
+        # The documented shard receipt does not include errno. Only this
+        # exact endpoint may omit it, and only for a matching typed receipt.
+        if "errno" not in data and method == "POST" and urlsplit(url).path == "/rest/2.0/pcs/superfile2":
+            params = kwargs.get("params", {})
+            require(isinstance(data.get("md5"), str) and re.fullmatch(r"[0-9a-f]{32}", data["md5"])
+                    and isinstance(data.get("uploadid"), str) and data["uploadid"] == params.get("uploadid")
+                    and type(data.get("partseq")) is int and data["partseq"] == params.get("partseq"))
+        elif str(data.get("errno")) != "0":
             raise MultipartUnavailable("TeraBox operation failed")
         return data
     except CloudReauthorizationRequired:
