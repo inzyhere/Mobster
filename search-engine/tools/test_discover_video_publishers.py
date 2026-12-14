@@ -38,3 +38,24 @@ class PublisherDiscoveryTests(unittest.TestCase):
             path=Path(tmp)/"hosts"
             path.write_text("example.org/../bad\n")
             with self.assertRaises(ValueError): approved_hosts(path)
+
+    def test_large_sitemap_drains_backlog_before_next_map(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            calls=[]
+            def fetch(origin,pending,seen,**kw):
+                calls.append(pending)
+                if len(calls)==1:
+                    docs=[(str(i),origin+"/watch/"+str(i),origin+"/map","example.org",
+                           "Video title "+str(i),origin+"/cover.jpg") for i in range(701)]
+                    return docs,[origin+"/next"],[origin+"/map"],1
+                return [],[],[],1
+            collected=[]
+            for now,size in [(100,300),(160,300),(220,101)]:
+                urls,report=discover_one("example.org",root,1,now=now,fetch=fetch)
+                self.assertEqual(len(urls),size)
+                collected.extend(urls)
+                self.assertEqual(len(calls),1)
+            self.assertEqual(len(set(collected)),701)
+            discover_one("example.org",root,1,now=280,fetch=fetch)
+            self.assertEqual(calls,[None,["https://example.org/next"]])

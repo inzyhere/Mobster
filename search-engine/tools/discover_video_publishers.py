@@ -25,7 +25,8 @@ from video_ingestion import read_lines, candidate_host, is_navigation
 MAX_HOSTS = 32
 MAX_CANDIDATES = 10000
 MAX_PER_HOST = 300
-MAX_STATE = 4 * 1024 * 1024
+MAX_BUFFER = 5000
+MAX_STATE = 16 * 1024 * 1024
 REFRESH_SECONDS = 86400
 
 
@@ -59,8 +60,11 @@ def load_state(path, origin):
     if not isinstance(state.get("urls"),list) or len(state["urls"])>MAX_PER_HOST:
         raise ValueError("invalid checkpoint URLs")
     host = urlsplit(origin).hostname
+    buffer=state.get("buffer",[])
+    if not isinstance(buffer,list) or len(buffer)>MAX_BUFFER:
+        raise ValueError("invalid checkpoint backlog")
     if any(not isinstance(u,str) or candidate_host(u)!=host or is_navigation(u)
-           for u in state["urls"]):
+           for u in [*state["urls"],*buffer]):
         raise ValueError("invalid checkpoint candidate")
     return state
 
@@ -72,6 +76,15 @@ def discover_one(host, directory, max_maps, *, now=None, fetch=harvest):
     state = load_state(path, origin)
     if now < state["next_run"]:
         return state["urls"], {"host":host,"status":"deferred","new":0,"total":len(state["urls"])}
+    # Drain an already fetched sitemap batch before making more HTTP requests.
+    # Each bounded seed batch remains persisted until its next due time.
+    buffer=state.get("buffer",[])
+    if buffer:
+        urls=buffer[:MAX_PER_HOST]
+        remaining=buffer[MAX_PER_HOST:]
+        state.update(urls=urls,buffer=remaining,next_run=now+(60 if remaining or state["pending"] else REFRESH_SECONDS))
+        atomic_write(path,json.dumps(state).encode())
+        return urls,{"host":host,"status":"backlog","new":len(urls),"total":len(urls),"remaining":len(remaining)}
     # At the start of a new cycle refresh candidates, not prior database rows.
     pending = state["pending"]
     seen = state["seen"] if pending is not None else None
@@ -90,17 +103,24 @@ def discover_one(host, directory, max_maps, *, now=None, fetch=harvest):
         if (public_url(url) and candidate_host(url)==host and not is_navigation(url)
                 and specific_video_metadata(doc[4],url,doc[5])):
             discovered.append(url)
-    urls = list(dict.fromkeys(previous + discovered))[:MAX_PER_HOST]
-    # Avoid losing previous candidates on a failed first refresh.
+    # Harvest can return up to 5000 validated rows. Never truncate its
+    # remaining rows or sitemap frontier simply because the output batch is 300.
+    combined=list(dict.fromkeys(discovered))
+    # Preserve earlier small batches while an index is being traversed.
+    if len(previous)+len(combined)<=MAX_PER_HOST:
+        combined=list(dict.fromkeys(previous+combined))
+    if len(combined)>MAX_BUFFER:
+        raise ValueError("harvest exceeds candidate backlog budget")
+    urls,buffer=combined[:MAX_PER_HOST],combined[MAX_PER_HOST:]
     if errors and not urls:
-        urls = state["urls"]
-    complete = not following or len(urls)>=MAX_PER_HOST
-    state = {"origin":origin,"pending":None if complete else following,
-             "seen":[] if complete else done,"urls":urls,
-             "next_run":now+(REFRESH_SECONDS if complete else (3600 if errors else 60))}
+        urls=state["urls"]
+    complete=not following
+    state={"origin":origin,"pending":None if complete else following,
+           "seen":[] if complete else done,"urls":urls,"buffer":buffer,
+           "next_run":now+(60 if buffer else (REFRESH_SECONDS if complete else (3600 if errors else 60)))}
     atomic_write(path,json.dumps(state).encode())
     return urls, {"host":host,"status":"partial" if errors else "ok",
-                  "maps":requests,"new":len(set(urls)-set(previous)),"total":len(urls)}
+                  "maps":requests,"new":len(set(urls)-set(previous)),"total":len(urls),"remaining":len(buffer)}
 
 
 def approved_hosts(path, *, max_hosts=MAX_HOSTS):

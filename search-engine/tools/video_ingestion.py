@@ -6,6 +6,7 @@ only. This command never applies a snapshot to a database.
 """
 import argparse
 from collections import Counter
+from contextlib import closing
 import fcntl
 import json
 from pathlib import Path
@@ -67,7 +68,7 @@ def frontier_status(data, approved, now=None):
     if not path.exists():
         return {"ready": 0, "pending": 0, "done": 0, "failed": 0}
     now = int(time.time()) if now is None else now
-    with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5) as db:
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
         hosts = {h for h, in db.execute("SELECT DISTINCT host FROM frontier WHERE depth=0")}
         if not hosts <= approved:
             raise ValueError("existing seed frontier includes unapproved hosts; use a dedicated data directory or review the full existing scope")
