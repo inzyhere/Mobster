@@ -40,12 +40,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -165,7 +170,9 @@ internal fun MobsterPlayerChrome(
     onPlayPause: () -> Unit,
     onToggleFullscreen: () -> Unit,
     onSeek: (Long) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isLive: Boolean = false,
+    seekEnabled: Boolean = true
 ) {
     Box(modifier) {
         if (isFullscreen && controlsVisible && mediaTitle.isNotBlank()) {
@@ -267,6 +274,9 @@ internal fun MobsterPlayerChrome(
                 positionMs = positionMs,
                 durationMs = durationMs,
                 onSeek = onSeek,
+                deferUntilRelease = true,
+                seekEnabled = seekEnabled,
+                isLive = isLive,
                 modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             )
@@ -303,28 +313,55 @@ internal fun MobsterSlimSeekBar(
     positionMs: Long,
     durationMs: Long,
     onSeek: (Long) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    deferUntilRelease: Boolean = false,
+    seekEnabled: Boolean = true,
+    isLive: Boolean = durationMs <= 0L
 ) {
+    val latestSeek by rememberUpdatedState(onSeek)
+    var preview by remember(durationMs, seekEnabled) { mutableStateOf<Long?>(null) }
+    val shownPosition = preview ?: positionMs
     val progress = if (durationMs > 0L) {
-        (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+        (shownPosition.toDouble() / durationMs.toDouble()).toFloat().coerceIn(0f, 1f)
     } else 0f
+    val canSeek = seekEnabled && durationMs > 0L
+    val accessibility = if (canSeek) Modifier.semantics {
+        progressBarRangeInfo = ProgressBarRangeInfo(progress, 0f..1f)
+        setProgress { fraction ->
+            latestSeek(mobsterSeekFraction(fraction, durationMs))
+            true
+        }
+    } else Modifier
     Column(
-        modifier = modifier.pointerInput(durationMs) {
-            if (durationMs > 0L) {
+        modifier = modifier.then(accessibility).pointerInput(durationMs, canSeek, deferUntilRelease) {
+            if (canSeek) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    if (size.width <= 0) return@awaitEachGesture
                     fun update(x: Float) {
-                        if (size.width > 0) {
-                            onSeek((x / size.width).coerceIn(0f, 1f).times(durationMs).toLong())
-                        }
+                        val target = mobsterSeekFraction(x / size.width, durationMs)
+                        if (deferUntilRelease) preview = target else latestSeek(target)
                     }
-                    update(down.position.x)
-                    down.consume()
-                    var change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
-                    while (change?.pressed == true) {
-                        update(change.position.x)
-                        change.consume()
-                        change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                    try {
+                        update(down.position.x)
+                        down.consume()
+                        while (true) {
+                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                                ?: break
+                            if (change.isConsumed) break
+                            if (!change.pressed) {
+                                if (deferUntilRelease) {
+                                    update(change.position.x)
+                                    preview?.let { latestSeek(it) }
+                                }
+                                change.consume()
+                                break
+                            }
+                            update(change.position.x)
+                            change.consume()
+                        }
+                    } finally {
+                        preview = null
                     }
                 }
             }
@@ -336,29 +373,29 @@ internal fun MobsterSlimSeekBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                formatPlayerTime(positionMs),
+                formatPlayerTime(shownPosition),
                 color = Color.White,
                 style = MaterialTheme.typography.labelSmall
             )
             Text(
-                if (durationMs > 0L) "-${formatPlayerTime((durationMs - positionMs).coerceAtLeast(0L))}" else "LIVE",
+                if (isLive) "LIVE" else if (durationMs > 0L) "-${formatPlayerTime((durationMs - shownPosition).coerceAtLeast(0L))}" else "—",
                 color = Color.White,
                 style = MaterialTheme.typography.labelSmall
             )
         }
-        Box(Modifier.fillMaxWidth().height(18.dp)) {
+        Box(Modifier.fillMaxWidth().height(if (deferUntilRelease) 32.dp else 18.dp)) {
             Box(
                 Modifier.align(Alignment.CenterStart).fillMaxWidth()
                     .height(2.dp).background(Color.White.copy(alpha = .32f))
             )
             Box(
                 Modifier.align(Alignment.CenterStart).fillMaxWidth(progress)
-                    .height(2.5.dp).background(Color.White)
+                    .height(2.5.dp).background(if (deferUntilRelease) MobsterPalette.BrandRed else Color.White)
             )
             Box(Modifier.align(Alignment.CenterStart).fillMaxWidth(progress).height(10.dp)) {
                 Box(
                     Modifier.align(Alignment.CenterEnd).size(5.dp)
-                        .background(Color.White, CircleShape)
+                        .background(if (deferUntilRelease) MobsterPalette.BrandRed else Color.White, CircleShape)
                 )
             }
         }
@@ -372,4 +409,17 @@ private fun formatPlayerTime(milliseconds: Long): String {
     val seconds = totalSeconds % 60L
     return if (hours > 0L) "%d:%02d:%02d".format(hours, minutes, seconds)
     else "%d:%02d".format(minutes, seconds)
+}
+
+/** Clamp seek math without treating an unknown Media3 duration as a real endpoint. */
+internal fun mobsterSeekTarget(positionMs: Long, durationMs: Long, deltaMs: Long): Long {
+    val start = positionMs.coerceAtLeast(0L)
+    val target = if (deltaMs > 0L && start > Long.MAX_VALUE - deltaMs) Long.MAX_VALUE
+        else (start + deltaMs).coerceAtLeast(0L)
+    return if (durationMs > 0L) target.coerceAtMost(durationMs) else target
+}
+
+internal fun mobsterSeekFraction(fraction: Float, durationMs: Long): Long {
+    if (!fraction.isFinite() || durationMs <= 0L) return 0L
+    return (fraction.coerceIn(0f, 1f).toDouble() * durationMs).toLong().coerceIn(0L, durationMs)
 }
