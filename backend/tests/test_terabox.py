@@ -122,6 +122,23 @@ class ProtocolTests(unittest.TestCase):
         configure_terabox(api, cloud)
         self.assertIs(api.media_delivery, delivery)
 
+    def test_social_and_legacy_grants_do_not_renew(self):
+        from mobster.terabox_delivery import CONTEXT, _claims, grant
+        cloud = Mock(vault=CredentialVault(os.urandom(32)), origin=CONFIG["PUBLIC_ORIGIN"])
+        target = Mock(upload_id="upload")
+        with patch("mobster.terabox_delivery.time.time", return_value=1000):
+            url = grant(cloud, "asset", "viewer",
+                        dict(contentId="post", sourceType="social_post", mediaType="video"), target, 300)
+        sealed = base64.urlsafe_b64decode(url.rsplit("/", 1)[-1])
+        self.assertEqual(_claims(cloud, sealed, 1299)[-2:], (1300, 1300))
+        with self.assertRaises(ValueError):
+            _claims(cloud, sealed, 1300)
+        legacy = cloud.vault.seal(["asset", None,
+            dict(contentId="asset", sourceType="catalogue_asset", mediaType="video"),
+            "upload", 1300], context=CONTEXT)
+        with self.assertRaises(ValueError):
+            _claims(cloud, legacy, 1300)
+
     def test_ranges(self):
         self.assertEqual(byte_range("bytes=-4", 10), (6, 9))
         self.assertEqual(byte_range("bytes=1-30", 10), (1, 9))
@@ -326,6 +343,33 @@ class TeraBoxFlow(unittest.TestCase):
         self.call(ROOT + "disconnect", dict(connectionId=cid))
         self.call(urlsplit(url).path[3:], status=404)
         self.assertEqual(self.call("/feed")["items"], [])
+
+    def test_public_playback_renewal_keeps_range_and_hard_deadline(self):
+        from mobster.terabox_delivery import PUBLIC_SESSION_SECONDS
+        _, path, payload = self.upload()
+        result = self.call(path + "/publish", payload)
+        issued = int(__import__("time").time())
+        with patch("mobster.terabox_delivery.time.time", return_value=issued):
+            url = self.call("/feed")["items"][0]["mediaUrl"]
+        media = urlsplit(url).path[3:]
+        env = dict(PATH_INFO=media, REQUEST_METHOD="GET",
+                   HTTP_RANGE="bytes=10-29", QUERY_STRING="")
+        start = Mock()
+        with patch("mobster.terabox_delivery.time.time", return_value=issued + 301):
+            body = b"".join(self.api(env, start))
+            self.assertEqual(body, b"")
+            self.assertEqual(start.call_args.args[0], "307 Temporary Redirect")
+            location = dict(start.call_args.args[1])["Location"]
+            self.assertTrue(location.startswith(CONFIG["PUBLIC_ORIGIN"] + "/v1/media/terabox/"))
+            self.assertNotEqual(location, url)
+            renewed = urlsplit(location).path[3:]
+            self.assertEqual(self.call(renewed, header="bytes=10-29", status=206), self.data[10:30])
+        with patch("mobster.terabox_delivery.time.time", return_value=issued + PUBLIC_SESSION_SECONDS):
+            self.call(media, status=404)
+            self.call(renewed, status=404)
+        self.call("/me/posts/withdraw", {"assetId": result["contentId"]})
+        with patch("mobster.terabox_delivery.time.time", return_value=issued + 302):
+            self.call(media, status=404)
 
     def test_upload_resume_publication_and_anonymous_seek(self):
         cid, path, payload = self.upload()
