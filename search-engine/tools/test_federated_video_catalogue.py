@@ -64,3 +64,24 @@ class FederatedDiscoveryTests(unittest.TestCase):
         with self.assertRaises(CatalogueStageError) as exc:
             public_json(DIRECTORY,"/api/v1/instances/hosts",fetcher=fetcher)
         self.assertEqual(exc.exception.stage,"robots_parse")
+
+
+    def test_bootstrap_survives_directory_parse_failure(self):
+        from contextlib import redirect_stdout
+        import io
+        import json
+        from federated_video_catalogue import CatalogueStageError
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)/"state.json"
+            def request(origin,route):
+                if origin==DIRECTORY:
+                    raise CatalogueStageError("robots_parse",ValueError("not robots text"))
+                self.assertEqual(origin,"https://example.org")
+                return {"total":1,"data":[{"isLocal":True,"privacy":{"id":1},
+                        "nsfw":False,"url":origin+"/w/abc"}]}
+            out=io.StringIO()
+            with redirect_stdout(out):
+                urls=discover_catalogue(path,now=100,request=request,bootstrap_hosts=("example.org",))
+            self.assertEqual(urls,["https://example.org/w/abc"])
+            self.assertEqual(json.loads(out.getvalue().splitlines()[0])["failure_reason"],"non_robots_body")
+            self.assertEqual(json.loads(path.read_text())["catalogue_completed"],1)
