@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 from urllib.parse import urlsplit
 from .video_index import MAX_XML,MAX_ROWS
-from .video_search import public_url,document_page,identity,episode,row
+from .video_search import public_url,document_page,identity,episode,row,specific_video_metadata
 
 def parse_snapshot(raw,now=None):
     if not isinstance(raw,bytes) or len(raw)>MAX_XML: raise ValueError("invalid snapshot size")
@@ -34,7 +34,7 @@ def parse_snapshot(raw,now=None):
         if not now-timedelta(days=30)<=observed<=now: continue
         candidate=row(record.get("title"),url,thumbnail=thumb,duration=record.get("duration"),
             published=record.get("publishedAt"),provider="Mobster Index")
-        if not candidate: continue
+        if not candidate or not specific_video_metadata(candidate['title'],url,thumb): continue
         date=None
         if candidate["published_at"]:
             try:

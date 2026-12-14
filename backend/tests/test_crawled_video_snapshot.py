@@ -46,3 +46,16 @@ class CrawlProjectionTests(unittest.TestCase):
             (path/"manifest.json").write_text(json.dumps({"version":1,"kind":"crawler_video_snapshot_manifest","admission":"primary-video-v1","shards":0,"records":0,"shardRows":500}))
             self.assertEqual(directory_manifest(path),(0,0))
             self.assertEqual(list(directory_batches(path,(0,0),datetime.now(timezone.utc))),[])
+
+    def test_branding_images_and_generic_site_title_rejected(self):
+        now=datetime(2026,12,14,tzinfo=timezone.utc)
+        base={"url":"https://example.org/watch/one","fetchedUrl":"https://example.org/watch/one",
+              "title":"Butter chicken recipe","thumbnail":"https://example.org/covers/123.jpg",
+              "observedAt":int(now.timestamp())}
+        records=[base,
+                 dict(base,url="https://example.org/watch/two",title="Example"),
+                 dict(base,url="https://example.org/watch/three",thumbnail="https://example.org/brand/company-logo.png"),
+                 dict(base,url="https://example.org/watch/four",thumbnail="https://example.org/images/banners/home/LargeDisplay.jpg")]
+        docs=parse_snapshot(json.dumps({"version":1,"kind":"crawler_video_snapshot",
+            "admission":"primary-video-v1","records":records}).encode(),now)
+        self.assertEqual([doc[4] for doc in docs],["Butter chicken recipe"])

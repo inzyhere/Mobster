@@ -102,6 +102,24 @@ def row(title,url,*,thumbnail=None,duration=0,published=None,creator=None,provid
         "source_label":provider,"playback_policy":"source_page_only"}
 
 
+def specific_video_metadata(title,url,thumbnail):
+    """Conservative branding/navigation rejection, not a playback or safety check."""
+    if not isinstance(title,str) or not title.strip():
+        return False
+    host=urlsplit(url).hostname or ""
+    title_key="".join(c for c in title.casefold() if c.isalnum())
+    # Compare a whole title with host labels, not substrings of real titles.
+    host_keys={"".join(c for c in label.casefold() if c.isalnum())
+               for label in host.split(".")[:-1] if label not in ("www","com","co","org","net")}
+    if title_key and title_key in host_keys:
+        return False
+    if thumbnail:
+        image_path=unquote(urlsplit(thumbnail).path).casefold()
+        if re.search(r"(?:^|[^a-z0-9])(?:logo|logos|banner|banners|avatar|avatars|favicon|placeholder|defaultimage|largedisplay)(?:[^a-z0-9]|$)",image_path):
+            return False
+    return True
+
+
 def indexed_rows(payload):
     out=[]
     for item in payload["results"]:
@@ -116,7 +134,8 @@ def indexed_rows(payload):
             continue
         candidate=row(item.get("title"),url,thumbnail=item.get("thumbnail_url"),
             duration=item.get("duration"),published=item.get("published_at"),provider="Mobster Index")
-        if candidate: out.append(candidate)
+        if candidate and specific_video_metadata(candidate["title"],url,candidate["thumbnail_url"]):
+            out.append(candidate)
     return out
 
 
