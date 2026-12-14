@@ -140,6 +140,10 @@ def cycle(binary,data,work,hosts,extra,*,max_maps=2,pages=100,seconds=120,rounds
         summary={"approved_hosts":len(hosts),"sitemap_candidates":len(sitemap),
                  "sitemap_acknowledged":acknowledged,"combined_seeds":len(seeds),"reviewed_link_candidates":len(observed),"new_review_candidates":len(review),
                  "latest_snapshot":result["snapshot"] if result else None,
+                 "exported_records":result.get("exported_records",0) if result else None,
+                 "exported_shards":result.get("shards",0) if result else None,
+                 "seed_acknowledgements":len(set(accepted)) if result else 0,
+                 "frontier":frontier_status(data,approved),
                  "database_applied":False}
         atomic_write(work/"last-cycle.json",json.dumps(summary,indent=2).encode())
         print(json.dumps(summary),flush=True)
