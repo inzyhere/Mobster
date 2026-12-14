@@ -190,11 +190,15 @@ object FeedEngagement {
     }
 
     internal fun hiddenCreators(context: Context): Set<String> =
-        engagementPrefs(context).getStringSet("hidden_creators", emptySet()).orEmpty()
+        MobsterSession.accountId.value?.let { MobsterCreatorSuppression.cached(context, it) }
+            ?: engagementPrefs(context).getStringSet("hidden_creators", emptySet()).orEmpty().toSet()
 
     internal fun hideCreator(context: Context, platform: String, name: String) {
+        if (platform.isBlank() || name.isBlank()) return
         val key = creatorFilterKey(platform, name)
-        engagementPrefs(context).edit().putStringSet("hidden_creators", hiddenCreators(context) + key).apply()
+        val owner = MobsterSession.accountId.value
+        if (owner != null) MobsterCreatorSuppression.hide(context, owner, key)
+        else engagementPrefs(context).edit().putStringSet("hidden_creators", hiddenCreators(context) + key).apply()
     }
 
     internal fun creatorFilterKey(platform: String, name: String) =
