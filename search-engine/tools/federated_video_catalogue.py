@@ -1,5 +1,6 @@
 """Bounded public PeerTube publisher discovery; candidates, never index admission."""
 import json
+from http.client import HTTPException
 from pathlib import Path
 import time
 from urllib.parse import urlencode, urlsplit
@@ -13,7 +14,7 @@ DIRECTORY="https://instances.joinpeertube.org"
 HOSTS_PER_ROUND=4
 PAGE=30
 MAX_JSON=2*1024*1024
-MAX_HOSTS=256
+MAX_STATE_BYTES=16*1024*1024
 MAX_PENDING=HOSTS_PER_ROUND*PAGE
 
 
@@ -58,10 +59,10 @@ def local_urls(host,items):
 def load(path):
     if not path.exists():
         return {"directory_offset":0,"publishers":{},"pending":[],"next_due":0}
-    if path.stat().st_size>1024*1024:
+    if path.stat().st_size>MAX_STATE_BYTES:
         raise ValueError("oversized federation checkpoint")
     state=json.loads(path.read_text())
-    if (not isinstance(state.get("publishers"),dict) or len(state["publishers"])>MAX_HOSTS
+    if (not isinstance(state.get("publishers"),dict)
             or not isinstance(state.get("pending"),list) or len(state["pending"])>MAX_PENDING
             or any(not isinstance(u,str) or not public_url(u) for u in state["pending"])):
         raise ValueError("invalid federation checkpoint")
@@ -79,7 +80,7 @@ def discover_catalogue(path,*,now=None,request=public_json):
         directory=request(DIRECTORY,"/api/v1/instances?"+urlencode({"start":offset,"count":HOSTS_PER_ROUND}))
         if len(directory["data"])>HOSTS_PER_ROUND:
             raise ValueError("directory page exceeds budget")
-    except (OSError,ValueError,EOFError):
+    except (OSError,ValueError,EOFError,HTTPException):
         state["next_due"]=now+3600
         atomic_write(path,json.dumps(state).encode())
         return []
@@ -87,8 +88,6 @@ def discover_catalogue(path,*,now=None,request=public_json):
                              and (h:=host_name(item.get("host")))))
     state["directory_offset"]=offset+len(directory["data"]) if directory["data"] and offset+len(directory["data"])<directory["total"] else 0
     for host in hosts:
-        if host not in state["publishers"] and len(state["publishers"])>=MAX_HOSTS:
-            continue
         publisher=state["publishers"].setdefault(host,{"offset":0,"next_due":0})
         if now<publisher["next_due"]:
             continue
@@ -101,7 +100,7 @@ def discover_catalogue(path,*,now=None,request=public_json):
             more=bool(page["data"]) and start+len(page["data"])<page["total"]
             publisher.update(offset=start+len(page["data"]) if more else 0,
                              next_due=now+(1800 if more else 86400))
-        except (OSError,ValueError,EOFError):
+        except (OSError,ValueError,EOFError,HTTPException):
             publisher["next_due"]=now+3600
     state["pending"]=list(dict.fromkeys(state["pending"]))
     state["next_due"]=now+1800

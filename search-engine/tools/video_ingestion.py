@@ -98,13 +98,13 @@ def ingest(binary, data, exports, lines, approved, *, rounds=3, pages=100, secon
     if exports == data or data in exports.parents:
         raise ValueError("exports must be outside crawler data")
     seeds = select(lines, approved)
-    if not seeds:
-        raise ValueError("no candidates in reviewed host scope")
     data.mkdir(parents=True, exist_ok=True)
     exports.mkdir(parents=True, exist_ok=True)
     with (data / ".video-ingestion.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        frontier_status(data, approved)
+        status=frontier_status(data, approved)
+        if not seeds and not status["ready"]:
+            raise ValueError("no candidates or due frontier work in reviewed scope")
         with tempfile.TemporaryDirectory(prefix="ingestion-", dir=exports) as temp:
             seed_file = Path(temp) / "seeds.txt"
             seed_file.write_text("\n".join(seeds) + "\n", encoding="utf-8")

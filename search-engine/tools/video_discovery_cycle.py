@@ -11,7 +11,7 @@ import sqlite3
 import time
 
 from discover_video_publishers import approved_hosts, atomic_write, discover, acknowledge
-from video_ingestion import candidate_host, is_navigation, read_lines, ingest
+from video_ingestion import candidate_host, is_navigation, read_lines, ingest, frontier_status
 from mobster.video_search import public_url, document_page
 from federated_video_catalogue import acknowledge_catalogue
 
@@ -117,12 +117,15 @@ def cycle(binary,data,work,hosts,extra,*,max_maps=2,pages=100,seconds=120,rounds
         approved=set(hosts)
         sitemap=run_discovery(hosts if sitemap_hosts is None else sitemap_hosts,work/"publisher-state",work/"sitemap-seeds.txt",
                               max_maps=max_maps,require_ack=True)
-        observed=reviewed_frontier_candidates(data,approved)
+        # Only scan the bounded active discovery batch for new link promotions.
+        active=approved if sitemap_hosts is None else set(sitemap_hosts)
+        observed=reviewed_frontier_candidates(data,active)
         seeds=merge_seeds([observed,extra],approved,metadata_candidates=[*catalogue_candidates,*archive_candidates,*sitemap])
         atomic_write(work/"combined-seeds.txt",("".join(u+"\n" for u in seeds)).encode())
         result=None
         acknowledged=0
-        if seeds:
+        # A persisted frontier is independent of fresh discovery output.
+        if seeds or frontier_status(data,approved)["ready"]:
             result=run_ingestion(binary,data,work/"exports",seeds,approved,
                                  rounds=rounds,pages=pages,seconds=seconds)
             accepted=result.get("acknowledged_seeds",[])

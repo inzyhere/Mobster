@@ -4,6 +4,8 @@
 No scheduler is installed by this command. Default: one cycle, local files only.
 """
 import argparse
+from contextlib import closing
+import sqlite3
 from datetime import datetime, timezone
 import fcntl
 import json
@@ -16,7 +18,7 @@ from urllib.parse import urlsplit, parse_qsl
 from discover_video_publishers import approved_hosts, atomic_write
 from video_discovery_cycle import cycle, publisher_inventory, group
 from mobster.video_search import public_url, document_page
-from video_ingestion import read_lines
+from video_ingestion import read_lines, candidate_host
 from video_dataset_rotation import rotate
 from common_crawl_cdx_manifest import latest_collection
 from bulk_video_archive import bootstrap
@@ -24,48 +26,65 @@ from federated_video_catalogue import discover_catalogue
 from mobster.crawled_video_snapshot import directory_manifest, directory_batches, import_snapshot
 
 
-MAX_SCOPE=256
+LEGACY_SCOPE=256
 NEW_HOSTS_PER_CYCLE=12
+ACTIVE_SITEMAP_HOSTS=32
 
 
 def expand_scope(data,work,base,extra,archive_urls=()):
-    """Persist provisional crawl scope, not a content trust/approval list.
+    """Grow a durable registry; rotate bounded active sitemap batches.
 
-    All fetches still require Rust/Python public DNS, robots and redirect
-    policy; only the existing strict live video marker can enter the index.
+    Historical hosts remain eligible for frontier recovery and snapshot checks.
+    New hosts receive only provisional crawl scope, not index admission.
     """
-    path=work/"automatic-crawl-hosts.txt"
-    previous=approved_hosts(path,max_hosts=MAX_SCOPE) if path.exists() else []
-    hosts=list(dict.fromkeys(base+previous))
-    if len(hosts)>MAX_SCOPE:
-        raise ValueError("automatic crawl scope exceeds limit")
-    seen={group(h) for h in hosts}
-    added=[]
-    # Archive metadata is stronger discovery evidence than a URL shape alone,
-    # but never proof of current playback or permission to bypass policy.
-    archive_hosts={urlsplit(u).hostname for u in archive_urls if public_url(u) and not document_page(u)}
-    hints=[{'host':urlsplit(u).hostname,'example_url':u,'candidate_observations':1,
-            'observed_linking_publishers':0} for u in archive_urls if public_url(u)]
-    for item in [*hints,*publisher_inventory(data,set(hosts),extra)]:
-        host=item["host"]
-        url=item["example_url"]
-        if group(host) in seen or not public_url(url) or document_page(url):
-            continue
-        if host not in archive_hosts and item["candidate_observations"]<2 and not item["observed_linking_publishers"]:
-            continue
-        if len(hosts)>=MAX_SCOPE or len(added)>=NEW_HOSTS_PER_CYCLE:
-            break
-        hosts.append(host)
-        added.append(host)
-        seen.add(group(host))
-    atomic_write(path,("".join(h+"\n" for h in hosts)).encode())
-    # Rotate persisted batches of at most 32 origins; new additions get
-    # discovery priority without losing the historical crawl/import scope.
-    cursor_path=work/"automatic-sitemap-cursor.txt"
-    offset=int(cursor_path.read_text())%len(hosts) if cursor_path.exists() else 0
-    rotation=hosts[offset:]+hosts[:offset]
-    selected=list(dict.fromkeys(added+rotation))[:32]
-    atomic_write(cursor_path,str((offset+32-len(added))%len(hosts)).encode())
+    work=Path(work)
+    work.mkdir(parents=True,exist_ok=True)
+    legacy=work/"automatic-crawl-hosts.txt"
+    with closing(sqlite3.connect(work/"publisher-registry.sqlite",timeout=5)) as db, db:
+        db.execute("""CREATE TABLE IF NOT EXISTS publisher(
+            id INTEGER PRIMARY KEY,host TEXT UNIQUE NOT NULL,
+            last_selected INTEGER NOT NULL DEFAULT 0)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS registry_meta(
+            key TEXT PRIMARY KEY,value INTEGER NOT NULL)""")
+        db.execute("CREATE INDEX IF NOT EXISTS publisher_rotation ON publisher(last_selected,id)")
+        if not db.execute("SELECT 1 FROM registry_meta WHERE key='cycle'").fetchone():
+            previous=approved_hosts(legacy,max_hosts=LEGACY_SCOPE) if legacy.exists() else []
+            db.executemany("INSERT OR IGNORE INTO publisher(host) VALUES(?)",
+                           [(h,) for h in dict.fromkeys(base+previous)])
+            db.execute("INSERT INTO registry_meta VALUES('cycle',0)")
+        db.executemany("INSERT OR IGNORE INTO publisher(host) VALUES(?)",[(h,) for h in base])
+        hosts=[h for h, in db.execute("SELECT host FROM publisher ORDER BY id")]
+        exact=set(hosts)
+        groups={group(h) for h in hosts}
+        added=[]
+        strong={candidate_host(u) for u in archive_urls if public_url(u) and not document_page(u)}
+        hints=[{"host":candidate_host(u),"example_url":u,"candidate_observations":1,
+                "observed_linking_publishers":0} for u in archive_urls if public_url(u)]
+        for item in [*hints,*publisher_inventory(data,exact,extra)]:
+            host,url=item["host"],item["example_url"]
+            if (not host or host in exact or candidate_host(url)!=host
+                    or not public_url(url) or document_page(url)):
+                continue
+            if host not in strong and (group(host) in groups or
+                    (item["candidate_observations"]<2 and not item["observed_linking_publishers"])):
+                continue
+            if len(added)>=NEW_HOSTS_PER_CYCLE:
+                break
+            db.execute("INSERT INTO publisher(host) VALUES(?)",(host,))
+            hosts.append(host)
+            added.append(host)
+            exact.add(host)
+            groups.add(group(host))
+        # Reserve the remaining slots for the least recently selected existing
+        # hosts. Sequence numbers persist even if the clock moves backwards.
+        oldest=[h for h, in db.execute(
+            "SELECT host FROM publisher ORDER BY last_selected,id LIMIT ?",
+            (ACTIVE_SITEMAP_HOSTS+len(added),))]
+        selected=list(dict.fromkeys(added+oldest))[:ACTIVE_SITEMAP_HOSTS]
+        db.execute("UPDATE registry_meta SET value=value+1 WHERE key='cycle'")
+        sequence=db.execute("SELECT value FROM registry_meta WHERE key='cycle'").fetchone()[0]
+        db.executemany("UPDATE publisher SET last_selected=? WHERE host=?",
+                       [(sequence,h) for h in selected])
     return hosts,selected,added
 
 

@@ -62,3 +62,21 @@ class LifecycleTests(unittest.TestCase):
         with patch.dict("os.environ",{"MOBSTER_REHEARSAL_DATABASE_URL":"postgresql://a:b@rehearsal.neon.tech/db"},clear=True):
             with self.assertRaises(ValueError): checked_database_url("production.neon.tech")
             self.assertTrue(checked_database_url("rehearsal.neon.tech").endswith("/db"))
+
+    def test_registry_grows_past_legacy_cap_and_rotates_old_hosts(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            legacy=[f"p{i}.org" for i in range(256)]
+            (root/"automatic-crawl-hosts.txt").write_text("\n".join(legacy)+"\n")
+            new="https://new.org/watch/a"
+            hosts,batch,added=expand_scope(root,root,[legacy[0]],[],[new])
+            self.assertEqual(len(hosts),257)
+            self.assertIn("new.org",added)
+            self.assertIn("new.org",batch)
+            visited=set(batch)
+            for _ in range(10):
+                hosts,batch,_=expand_scope(root,root,[legacy[0]],[],[new])
+                self.assertLessEqual(len(batch),32)
+                visited.update(batch)
+            self.assertEqual(set(hosts),visited)
+            self.assertEqual(len(hosts),257)

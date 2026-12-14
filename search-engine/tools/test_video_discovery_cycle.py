@@ -52,3 +52,17 @@ class DiscoveryCycleTests(unittest.TestCase):
             self.assertEqual(seen,["https://a.org/watch/1"])
             self.assertEqual(out["new_review_candidates"],1)
             self.assertFalse(out["database_applied"])
+
+    def test_existing_frontier_drains_without_new_seeds(self):
+        from unittest.mock import patch
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            calls=[]
+            def ingest(binary,data,exports,seeds,approved,**kw):
+                calls.append(seeds)
+                return {"snapshot":"example-snapshot"}
+            with patch("video_discovery_cycle.frontier_status",return_value={"ready":1}):
+                out=cycle(root/"node",root/"data",root/"work",["a.org"],[],
+                          run_discovery=lambda *a,**k:[],run_ingestion=ingest)
+            self.assertEqual(calls,[[]])
+            self.assertEqual(out["latest_snapshot"],"example-snapshot")
