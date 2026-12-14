@@ -107,3 +107,11 @@ class VideoSearchTests(unittest.TestCase):
             completed, failed = gather([("index", lambda: None), ("rust", lambda: None)])
         self.assertEqual(list(completed), ["rust"])
         self.assertEqual(failed, ["index"])
+
+    def test_cjk_query_matches_inside_title_without_latin_substring_relaxation(self):
+        from backend.mobster.video_search import relevance
+        candidate=row("絶対！バターチキンカレー", "https://example.org/watch/1", provider="Index")
+        self.assertIsNotNone(relevance("カレー",candidate))
+        self.assertIsNone(relevance("料理",candidate))
+        english=row("Carpet", "https://example.org/watch/2",provider="Index")
+        self.assertIsNone(relevance("car",english))

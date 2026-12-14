@@ -1746,6 +1746,10 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
             record.add_text(fields.source_url, &normalized_url);
             record.add_text(fields.host, &entry_host);
             record.add_text(fields.body, &searchable_text);
+            if primary_video {
+                let cjk = cjk_title_terms(indexed_title);
+                if !cjk.is_empty() { record.add_text(fields.body, &cjk); }
+            }
             record.add_text(fields.snippet, &searchable_text.chars().take(600).collect::<String>());
             record.add_text(fields.content_type, content_type);
             if let Some(value) = metadata.description.as_deref() { record.add_text(fields.video_description, value); }
@@ -2291,6 +2295,47 @@ async fn search(
     Ok(Json(local))
 }
 
+// CJK titles often have no spaces between words. Index bounded character
+// grams in the existing body field without altering stored display metadata.
+// ASCII-encoded terms survive Tantivy's default word tokenizer.
+fn is_cjk(ch: char) -> bool {
+    matches!(ch as u32, 0x3041..=0x309f | 0x30a1..=0x30ff | 0x3400..=0x4dbf |
+        0x4e00..=0x9fff | 0xf900..=0xfaff | 0xac00..=0xd7a3 | 0x20000..=0x2fa1f)
+}
+
+fn cjk_term(a: char, b: Option<char>) -> String {
+    match b {
+        Some(b) => format!("mobstercjk{:06x}{:06x}", a as u32, b as u32),
+        None => format!("mobstercjk{:06x}", a as u32),
+    }
+}
+
+fn cjk_title_terms(title: &str) -> String {
+    let mut terms = Vec::new();
+    for run in title.split(|ch: char| !is_cjk(ch)).filter(|s| !s.is_empty()) {
+        let chars: Vec<char> = run.chars().collect();
+        terms.extend(chars.iter().map(|&ch| cjk_term(ch, None)));
+        terms.extend(chars.windows(2).map(|w| cjk_term(w[0], Some(w[1]))));
+    }
+    terms.join(" ")
+}
+
+fn cjk_query_terms(query: &str) -> Option<Vec<String>> {
+    // Limit the specialized query to short CJK-only phrases. Mixed-language
+    // queries continue through the normal parser.
+    if !query.chars().all(|ch| is_cjk(ch) || ch.is_whitespace()) ||
+        query.chars().filter(|&ch| is_cjk(ch)).count() > 32 {
+        return None;
+    }
+    let mut terms = Vec::new();
+    for run in query.split_whitespace() {
+        let chars: Vec<char> = run.chars().collect();
+        if chars.len() == 1 { terms.push(cjk_term(chars[0], None)); }
+        else { terms.extend(chars.windows(2).map(|w| cjk_term(w[0], Some(w[1])))); }
+    }
+    if terms.is_empty() { None } else { Some(terms) }
+}
+
 fn search_sync(
     state: Arc<AppState>,
     query: String,
@@ -2317,8 +2362,24 @@ fn search_sync(
         vec![state.fields.title, state.fields.body],
     );
     parser.set_field_boost(state.fields.title, 2.0);
-    let parsed = parser.parse_query(&query)
-        .map_err(|error| (StatusCode::BAD_REQUEST, format!("invalid query: {error}")))?;
+    let parsed: Box<dyn tantivy::query::Query> = if kind.as_deref() == Some("primary_video") {
+        if let Some(terms) = cjk_query_terms(&query) {
+            use tantivy::query::{BooleanQuery, Occur, TermQuery, Query};
+            use tantivy::schema::IndexRecordOption;
+            let clauses = terms.iter().map(|term| {
+                let q: Box<dyn Query> = Box::new(TermQuery::new(
+                    Term::from_field_text(state.fields.body, term), IndexRecordOption::Basic));
+                (Occur::Must, q)
+            }).collect();
+            Box::new(BooleanQuery::new(clauses))
+        } else {
+            parser.parse_query(&query)
+                .map_err(|error| (StatusCode::BAD_REQUEST, format!("invalid query: {error}")))?
+        }
+    } else {
+        parser.parse_query(&query)
+            .map_err(|error| (StatusCode::BAD_REQUEST, format!("invalid query: {error}")))?
+    };
     let final_query: Box<dyn tantivy::query::Query> = if let Some(kind) = kind.as_deref() {
         use tantivy::query::{BooleanQuery, Occur, TermQuery};
         use tantivy::schema::IndexRecordOption;
@@ -3441,6 +3502,17 @@ mod tests {
     use super::*;
 
 
+
+    #[test]
+    fn cjk_title_grams_match_inner_words_without_spaces() {
+        let terms = cjk_title_terms("絶対！バターチキンカレー");
+        let indexed: std::collections::HashSet<&str> = terms.split_whitespace().collect();
+        let query = cjk_query_terms("カレー").unwrap();
+        assert!(query.iter().all(|term| indexed.contains(term.as_str())));
+        assert!(!cjk_query_terms("料理").unwrap().iter().all(|term| indexed.contains(term.as_str())));
+        assert!(cjk_query_terms("butter chicken").is_none());
+        assert!(cjk_query_terms("カレー recipe").is_none());
+    }
 
     #[test]
     fn html_content_type_recognizes_html_and_xhtml_with_parameters() {

@@ -222,10 +222,29 @@ def episode(value):
     return tuple(int(v) for v in m.groups()) if m else None
 
 
+def _is_cjk(ch):
+    cp=ord(ch)
+    return any(lo<=cp<=hi for lo,hi in ((0x3041,0x309f),(0x30a1,0x30ff),
+        (0x3400,0x4dbf),(0x4e00,0x9fff),(0xf900,0xfaff),(0xac00,0xd7a3),(0x20000,0x2fa1f)))
+
+
+def _cjk_title_match(query,title):
+    query=unicodedata.normalize("NFKC",query).casefold().strip()
+    if not query or not all(_is_cjk(ch) or ch.isspace() for ch in query):
+        return None
+    parts=query.split()
+    if sum(map(len,parts))>32: return None
+    title=unicodedata.normalize("NFKC",title).casefold()
+    return all(part in title for part in parts)
+
+
 def relevance(query,candidate):
     title=candidate["title"]
     requested=episode(query); observed=episode(title)
     if requested and observed and observed!=requested: return None
+    if not requested:
+        cjk=_cjk_title_match(query,title)
+        if cjk is not None: return 75 if cjk else None
     q=tokens(_EPISODE.sub(" ",query)); t=tokens(_EPISODE.sub(" ",title))
     if not q: q=tokens(query)
     if not q: return None
