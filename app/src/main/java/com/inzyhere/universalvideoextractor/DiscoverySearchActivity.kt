@@ -339,6 +339,7 @@ private fun DiscoverySearchScreen(
     var directoryCursor by remember(videoSearchOwner) { mutableStateOf<String?>(null) }
     var directoryHasMore by remember(videoSearchOwner) { mutableStateOf(false) }
     var directoryError by remember(videoSearchOwner) { mutableStateOf("") }
+    var directoryEmptyPages by remember(videoSearchOwner) { mutableStateOf(0) }
     var directoryPersonalizedOwner by remember(videoSearchOwner) { mutableStateOf<String?>(null) }
     var syncedHistory by remember(videoSearchOwner) { mutableStateOf<MobsterSearchAccountApi.History?>(null) }
     var historyBusy by remember(videoSearchOwner) { mutableStateOf(false) }
@@ -604,6 +605,7 @@ private fun DiscoverySearchScreen(
                 directoryCursor = null
                 directoryHasMore = false
                 directoryError = ""
+                directoryEmptyPages = 0
             }
             if (!webSearchConfigured()) {
                 loading = false
@@ -640,13 +642,22 @@ private fun DiscoverySearchScreen(
                             (0 until blocks.length()).map { blocks.optString(it) }.toSet()
                         response.results.filterNot { it.url in blocked }
                     } else personalizeIndexedVideos(response.results,clean,profile)
+                    require(response.nextCursor == null || response.nextCursor != requestedCursor)
+                    val previousCount = if (append) directoryResults.size else 0
                     directoryResults = (if (append) directoryResults + ordered else ordered).distinctBy { it.id }
+                    directoryEmptyPages = MobsterFeedLookahead.nextEmptySearchPages(
+                        directoryEmptyPages, directoryResults.size - previousCount)
                     directoryPage = requestedPage
                     directoryCursor = response.nextCursor
                     directoryHasMore = response.hasMore
                     status = if (directoryResults.isEmpty()) "No videos found" else "${directoryResults.size} videos"
-                    directoryError = if (response.partial && directoryResults.isEmpty() && !directoryHasMore)
-                        "Some video sources are unavailable." else ""
+                    directoryError = when {
+                        directoryHasMore && directoryEmptyPages >= MobsterFeedLookahead.MAX_EMPTY_SEARCH_PAGES ->
+                            "No new videos in recent batches."
+                        response.partial && directoryResults.isEmpty() && !directoryHasMore ->
+                            "Some video sources are unavailable."
+                        else -> ""
+                    }
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
@@ -1220,12 +1231,18 @@ private fun DiscoverySearchScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (selectedTab == "Web") {
-                val webListState = androidx.compose.foundation.lazy.rememberLazyListState()
-                MobsterAutomaticTail(webListState,searchGeneration,3,candidate = {
-                    if (!loading && directoryError.isBlank() && directoryHasMore && directoryPage < 100)
-                        directoryPage + 1 else null
-                }) { next ->
-                    if (!loading && directoryPage + 1 == next) runSearch(query,"Web",append=true)
+                val webListState = key(searchGeneration, videoSearchOwner) { rememberLazyListState() }
+                MobsterAutomaticTail(webListState,searchGeneration,MobsterFeedLookahead.VIDEO_SEARCH,candidate = {
+                    directoryCursor?.takeIf { !loading && directoryError.isBlank() &&
+                        directoryHasMore && directoryPage < 100 }
+                }) { cursor ->
+                    if (!loading && directoryCursor == cursor && directoryError.isBlank() &&
+                        directoryHasMore && directoryPage < 100) runSearch(query,"Web",append=true)
+                }
+                MobsterArtworkLookahead(!loading, searchGeneration, 640, 360) {
+                    val last = webListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                    if (last < 0) emptyList() else MobsterArtworkBudget.upcoming(last, directoryResults.size, 4)
+                        .map { directoryResults[it].thumbnail }
                 }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = webListState,
                     verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
@@ -1248,13 +1265,17 @@ private fun DiscoverySearchScreen(
                     if (loading && directoryResults.isNotEmpty()) item {
                         LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
-                    if (!loading && (directoryError.isNotBlank() || directoryResults.isEmpty())) item {
+                    if (!loading && directoryError.isBlank() && directoryHasMore) item(key = "indexed-video-tail") {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
+                    if (!loading && (directoryError.isNotBlank() || (directoryResults.isEmpty() && !directoryHasMore))) item {
                         Column(Modifier.fillMaxWidth().padding(MobsterSpacing.md)) {
-                            Text(directoryError.ifBlank { if (directoryHasMore) "Checking more videos" else "No matching videos found" },
+                            Text(directoryError.ifBlank { "No matching videos found" },
                                 style = MaterialTheme.typography.bodyMedium)
                             TextButton(onClick = {
-                                runSearch(query,"Web",append = directoryHasMore && directoryError.isBlank() ||
-                                    directoryResults.isNotEmpty() && directoryHasMore)
+                                directoryEmptyPages = 0
+                                directoryError = ""
+                                runSearch(query,"Web",append = directoryHasMore && directoryCursor != null)
                             }) { Text("Retry") }
                         }
                     }
