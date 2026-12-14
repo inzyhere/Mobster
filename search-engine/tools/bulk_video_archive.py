@@ -130,6 +130,42 @@ def archive_candidates(snapshot):
     return list(found)
 
 
+def bootstrap(paths,work,binary,*,limit=120,per_domain=8,max_mib=24,manifest_only=False):
+    """Reuse one immutable archive manifest; never write the live node."""
+    import fcntl
+    work=Path(work).resolve()
+    work.mkdir(parents=True,exist_ok=True)
+    if shutil.disk_usage(work).free<512*MIB:
+        raise RuntimeError("512 MiB disk reserve required")
+    with (work/".archive.lock").open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        manifest=work/"records.csv"
+        seeds=work/"archive-video-seeds.txt"
+        if not manifest.exists():
+            report=build_manifest(paths,manifest,limit=limit,
+                per_domain=per_domain,max_mib=max_mib)
+            print(json.dumps(report),flush=True)
+        if manifest_only:
+            return []
+        # A completed immutable manifest and atomic export can be reused.
+        if seeds.is_file():
+            from video_ingestion import read_lines
+            return read_lines(seeds)
+        data=work/"archive-node"
+        subprocess.run([str(binary),"common-crawl-import",str(manifest),str(data),"1000"],check=True)
+        # The CSV header counts toward the Rust batch size. A second
+        # bounded pass is needed only for manifests containing 1000 records.
+        if limit==1000:
+            subprocess.run([str(binary),"common-crawl-import",str(manifest),str(data),"1000"],check=True)
+        snapshot=work/f"snapshot-{time.time_ns()}"
+        subprocess.run([str(binary),"export-video-snapshot-dir",str(snapshot),str(data)],check=True)
+        urls=archive_candidates(snapshot)
+        atomic_write(seeds,("".join(u+"\n" for u in urls)).encode())
+        print(json.dumps({"archive_video_candidates":len(urls),"candidate_file":str(seeds),
+            "database_applied":False,"live_validation_required":True}),flush=True)
+        return urls
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("parquet",nargs="+",type=Path)
@@ -140,30 +176,8 @@ def main():
     parser.add_argument("--max-mib",type=int,default=64)
     parser.add_argument("--manifest-only",action="store_true")
     args=parser.parse_args()
-    work=args.work.resolve()
-    work.mkdir(parents=True,exist_ok=True)
-    if shutil.disk_usage(work).free<512*MIB:
-        parser.error("512 MiB disk reserve required")
-    import fcntl
-    with (work/".archive.lock").open("a") as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        manifest=work/"records.csv"
-        if not manifest.exists():
-            report=build_manifest(args.parquet,manifest,limit=args.limit,
-                per_domain=args.per_domain,max_mib=args.max_mib)
-            print(json.dumps(report),flush=True)
-        else:
-            print("Resuming existing immutable manifest; new input flags do not replace it.",flush=True)
-        if args.manifest_only:
-            return
-        data=work/"archive-node"
-        subprocess.run([str(args.binary),"common-crawl-import",str(manifest),str(data),"1000"],check=True)
-        snapshot=work/f"snapshot-{time.time_ns()}"
-        subprocess.run([str(args.binary),"export-video-snapshot-dir",str(snapshot),str(data)],check=True)
-        urls=archive_candidates(snapshot)
-        atomic_write(work/"archive-video-seeds.txt",("".join(u+"\n" for u in urls)).encode())
-        print(json.dumps({"archive_video_candidates":len(urls),"candidate_file":str(work/"archive-video-seeds.txt"),
-            "database_applied":False,"live_validation_required":True}),flush=True)
+    bootstrap(args.parquet,args.work,args.binary,limit=args.limit,per_domain=args.per_domain,
+              max_mib=args.max_mib,manifest_only=args.manifest_only)
 
 
 if __name__=="__main__":

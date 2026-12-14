@@ -11,6 +11,7 @@ import time
 
 from discover_video_publishers import approved_hosts, atomic_write, discover
 from video_ingestion import candidate_host, is_navigation, read_lines, ingest
+from mobster.video_search import public_url, document_page
 
 WATCH = re.compile(r"/(?:watch|watch-online|video|videos|episode|episodes|shorts|reels|talks|w)/[^/?]+", re.I)
 MAX_INVENTORY = 200
@@ -77,13 +78,17 @@ def reviewed_frontier_candidates(data, approved):
     return found
 
 
-def merge_seeds(sources, approved):
+def merge_seeds(sources, approved, *, metadata_candidates=()):
     lanes=defaultdict(list)
     seen=set()
-    for source in sources:
+    # The sitemap harvester already checked video metadata; archive hints
+    # are independently discovered video candidates. Neither grants admission.
+    metadata=set(metadata_candidates)
+    for source in [metadata_candidates,*sources]:
         for url in source:
             host=candidate_host(url)
-            if host in approved and is_watch(url) and url not in seen:
+            if (host in approved and url not in seen and public_url(url) and not document_page(url)
+                    and not is_navigation(url) and (url in metadata or is_watch(url))):
                 seen.add(url)
                 lanes[host].append(url)
     # Balanced, deterministic host ordering rather than a single big sitemap.
@@ -97,7 +102,7 @@ def merge_seeds(sources, approved):
 
 
 def cycle(binary,data,work,hosts,extra,*,max_maps=2,pages=100,seconds=120,rounds=1,
-          run_discovery=discover,run_ingestion=ingest,sitemap_hosts=None):
+          run_discovery=discover,run_ingestion=ingest,sitemap_hosts=None,archive_candidates=()):
     data,work=Path(data).resolve(),Path(work).resolve()
     if data==work or data in work.parents:
         raise ValueError("work directory must be outside crawler data")
@@ -110,7 +115,7 @@ def cycle(binary,data,work,hosts,extra,*,max_maps=2,pages=100,seconds=120,rounds
         sitemap=run_discovery(hosts if sitemap_hosts is None else sitemap_hosts,work/"publisher-state",work/"sitemap-seeds.txt",
                               max_maps=max_maps)
         observed=reviewed_frontier_candidates(data,approved)
-        seeds=merge_seeds([observed,sitemap,extra],approved)
+        seeds=merge_seeds([observed,extra],approved,metadata_candidates=[*archive_candidates,*sitemap])
         atomic_write(work/"combined-seeds.txt",("".join(u+"\n" for u in seeds)).encode())
         result=None
         if seeds:

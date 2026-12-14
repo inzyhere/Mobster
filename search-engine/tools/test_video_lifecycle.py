@@ -35,6 +35,27 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(len(second),25)
             self.assertLessEqual(len(batch),32)
 
+    def test_archive_bootstrap_feeds_live_discovery_not_database(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            host=root/"hosts"
+            host.write_text("base.org\n")
+            source=root/"local.parquet"
+            source.touch()
+            url="https://new.org/watch/single"
+            def archive(paths,work,binary,**kw):
+                self.assertEqual(paths,[source])
+                return [url]
+            def crawl(binary,data,work,hosts,extra,**kw):
+                self.assertIn("new.org",hosts)
+                self.assertIn(url,extra)
+                self.assertEqual(kw["archive_candidates"],[url])
+                return {"latest_snapshot":None,"database_applied":False}
+            out=lifecycle(root/"binary",root/"data",root/"work",host,[],
+                          auto_discover=True,archive_parquet=[source],
+                          run_archive=archive,run_cycle=crawl)
+            self.assertFalse(out["database_applied"])
+
     def test_endpoint_mismatch_and_default_environment(self):
         with patch.dict("os.environ",{"DATABASE_URL":"postgresql://a:b@production.neon.tech/db"},clear=True):
             with self.assertRaises(ValueError): checked_database_url("production.neon.tech")

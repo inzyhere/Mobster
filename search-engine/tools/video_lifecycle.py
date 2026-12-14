@@ -18,6 +18,8 @@ from video_discovery_cycle import cycle, publisher_inventory, group
 from mobster.video_search import public_url, document_page
 from video_ingestion import read_lines
 from video_dataset_rotation import rotate
+from common_crawl_cdx_manifest import latest_collection
+from bulk_video_archive import bootstrap
 from mobster.crawled_video_snapshot import directory_manifest, directory_batches, import_snapshot
 
 
@@ -25,7 +27,7 @@ MAX_SCOPE=256
 NEW_HOSTS_PER_CYCLE=12
 
 
-def expand_scope(data,work,base,extra):
+def expand_scope(data,work,base,extra,archive_urls=()):
     """Persist provisional crawl scope, not a content trust/approval list.
 
     All fetches still require Rust/Python public DNS, robots and redirect
@@ -38,12 +40,17 @@ def expand_scope(data,work,base,extra):
         raise ValueError("automatic crawl scope exceeds limit")
     seen={group(h) for h in hosts}
     added=[]
-    for item in publisher_inventory(data,set(hosts),extra):
+    # Archive metadata is stronger discovery evidence than a URL shape alone,
+    # but never proof of current playback or permission to bypass policy.
+    archive_hosts={urlsplit(u).hostname for u in archive_urls if public_url(u) and not document_page(u)}
+    hints=[{'host':urlsplit(u).hostname,'example_url':u,'candidate_observations':1,
+            'observed_linking_publishers':0} for u in archive_urls if public_url(u)]
+    for item in [*hints,*publisher_inventory(data,set(hosts),extra)]:
         host=item["host"]
         url=item["example_url"]
         if group(host) in seen or not public_url(url) or document_page(url):
             continue
-        if item["candidate_observations"]<2 and not item["observed_linking_publishers"]:
+        if host not in archive_hosts and item["candidate_observations"]<2 and not item["observed_linking_publishers"]:
             continue
         if len(hosts)>=MAX_SCOPE or len(added)>=NEW_HOSTS_PER_CYCLE:
             break
@@ -109,7 +116,8 @@ def publish(snapshot, approved, dsn, *, encoder=None, batches=2):
 def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900,
               pages=100,seconds=120,max_maps=2,dsn=None,encoder=None,
               run_cycle=cycle,run_publish=publish,sleep=time.sleep,auto_discover=False,
-              dataset_crawl=None,dataset_mib=768,dataset_partitions=4,existing_samples=()):
+              dataset_crawl=None,dataset_mib=768,dataset_partitions=4,existing_samples=(),
+              archive_parquet=(),archive_limit=120,archive_mib=24,run_archive=bootstrap):
     if not 1<=cycles<=96 or not 300<=interval<=86400:
         raise ValueError("invalid cycle/interval bounds")
     if encoder is not None and not dsn:
@@ -122,6 +130,13 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
     with (work/".lifecycle.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         last=None
+        if archive_parquet and not auto_discover:
+            raise ValueError("archive bootstrap requires automatic discovery")
+        if not 1<=archive_limit<=999 or not 1<=archive_mib<=256 or len(archive_parquet)>16:
+            raise ValueError("invalid archive bootstrap budget")
+        if dataset_crawl=='latest':
+            dataset_crawl=latest_collection()
+            print(json.dumps({'selected_collection':dataset_crawl}),flush=True)
         for n in range(cycles):
             if min(shutil.disk_usage(data).free,shutil.disk_usage(work).free)<512*1024**2:
                 raise RuntimeError("disk reserve reached")
@@ -131,13 +146,27 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
             try:
                 if dataset_crawl:
                     stage="dataset"
-                    paths=rotate(work/"datasets",dataset_crawl,max_mib=dataset_mib,
+                    paths=rotate(work/"datasets"/dataset_crawl,dataset_crawl,max_mib=dataset_mib,
                                  max_partitions=dataset_partitions,existing=existing_samples)
                     extra.extend(u for path in paths for u in read_lines(path))
                     stage="discovery"
                 options=dict(max_maps=max_maps,pages=pages,seconds=seconds)
+                archive_urls=[]
+                if archive_parquet:
+                    stage="archive"
+                    # Each configured local partition gets an isolated immutable
+                    # archive checkpoint. Process one per cycle, round robin.
+                    import hashlib
+                    source=Path(archive_parquet[n%len(archive_parquet)]).resolve()
+                    info=source.stat()
+                    key=hashlib.sha256(f"{source}:{info.st_size}:{info.st_mtime_ns}".encode()).hexdigest()[:24]
+                    archive_urls=run_archive([source],work/"archive-bootstrap"/key,binary,
+                                             limit=archive_limit,max_mib=archive_mib)
+                    options["archive_candidates"]=archive_urls
+                    extra.extend(archive_urls)
+                    stage="discovery"
                 if auto_discover:
-                    hosts,selected,added=expand_scope(data,work,hosts,extra)
+                    hosts,selected,added=expand_scope(data,work,hosts,extra,archive_urls)
                     options["sitemap_hosts"]=selected
                     print(json.dumps({"automatic_scope":len(hosts),"new_hosts":added,
                                       "sitemap_hosts":len(selected)}),flush=True)
@@ -182,7 +211,11 @@ def main():
     p.add_argument("--dataset-mib",type=int,default=768)
     p.add_argument("--dataset-partitions",type=int,default=4)
     p.add_argument("--existing-sample",type=Path,action="append",default=[])
+    p.add_argument("--archive-parquet",type=Path,action="append",default=[])
+    p.add_argument("--archive-limit",type=int,default=120)
+    p.add_argument("--archive-mib",type=int,default=24)
     args=p.parse_args()
+    if args.archive_parquet and not args.auto_discover: p.error("archive bootstrap requires --auto-discover")
     if args.dataset_crawl and not args.auto_discover: p.error("dataset rotation requires --auto-discover")
     if len(args.candidates)>8: p.error("at most eight candidate files")
     if args.embeddings and not args.apply_rehearsal: p.error("embeddings require rehearsal publication")
@@ -195,7 +228,8 @@ def main():
               cycles=args.cycles,interval=args.interval,pages=args.pages,seconds=args.seconds,
               max_maps=args.max_maps,dsn=dsn,encoder=encoder,auto_discover=args.auto_discover,
               dataset_crawl=args.dataset_crawl,dataset_mib=args.dataset_mib,
-              dataset_partitions=args.dataset_partitions,existing_samples=args.existing_sample)
+              dataset_partitions=args.dataset_partitions,existing_samples=args.existing_sample,
+              archive_parquet=args.archive_parquet,archive_limit=args.archive_limit,archive_mib=args.archive_mib)
 
 
 if __name__=="__main__":
