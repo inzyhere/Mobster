@@ -14,6 +14,8 @@ from urllib.error import HTTPError
 from email.utils import parsedate_to_datetime
 
 from common_crawl_index_sample import BASE, CRAWL, NoRedirect
+from common_crawl_cdx_manifest import INDEX_BASE
+from urllib.parse import urlencode
 from discover_video_publishers import atomic_write
 from open_web_video_seeds import WATCH, DOCUMENT
 from mobster.video_search import public_url, document_page
@@ -76,15 +78,19 @@ def balanced(lanes):
 def extract_block(raw,*,metrics=None):
     if metrics is None:
         metrics={}
-    def count(key):
-        metrics[key]=metrics.get(key,0)+1
     with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
         expanded=stream.read(EXPANDED_MAX+1)
     if len(expanded)>EXPANDED_MAX:
         raise ValueError("expanded CDX block exceeds limit")
+    return extract_records(expanded.splitlines(),metrics=metrics)
+
+
+def extract_records(lines,*,metrics,expected_host=None):
+    def count(key):
+        metrics[key]=metrics.get(key,0)+1
     lanes=defaultdict(list)
     seen=set()
-    for line in expanded.splitlines():
+    for line in lines:
         count('raw_records')
         try:
             _,_,payload=line.split(b" ",2)
@@ -103,12 +109,22 @@ def extract_block(raw,*,metrics=None):
         url=public_url(item.get("url"))
         if url:
             count("public_urls")
-        if not url or url in seen or document_page(url) or is_navigation(url):
+        if not url:
+            continue
+        if expected_host and candidate_host(url)!=expected_host:
+            count("wrong_host")
+            continue
+        if url in seen:
+            count("duplicate")
+            continue
+        if document_page(url) or is_navigation(url):
+            count("document_or_navigation")
             continue
         p=urlsplit(url)
         path=unquote(p.path).lower()
         if re.search(DOCUMENT,path) or not (re.search(WATCH,path) or
                (path=="/watch" and re.search(r"(^|&)v=[\w-]+(&|$)",p.query))):
+            count("not_watch_shaped")
             continue
         if path.endswith((".mp4",".m3u8",".mpd",".pdf",".webm")):
             continue
@@ -189,6 +205,62 @@ def sample(work,crawl,*,now=None,client=None,read_range=request_range,sleep=time
         state["next_due"]=failed_at+retry_delay(exc,failed_at)
         print(json.dumps({"lightweight_cdx":"deferred","error_type":type(exc).__name__,
                           "http_status":getattr(exc,"code",None),"candidates":len(state["pending"])}),flush=True)
+    atomic_write(path,json.dumps(state).encode())
+    return state["pending"]
+
+
+# A separate, explicit discovery probe. The global byte-range sampler is
+# unchanged; these fixed prefixes are not an allowlist or an index admission.
+TARGET_PREFIXES=(("framatube.org","/w/*"),("tilvids.com","/w/*"),
+                 ("www.youtube.com","/watch*"),("peer.tube","/videos/watch/*"))
+TARGET_MAX_BYTES=2*1024*1024
+
+def targeted_sample(work,crawl,*,client=None,sleep=time.sleep,now=None):
+    if not CRAWL.fullmatch(crawl):
+        raise ValueError("invalid Common Crawl collection")
+    work=Path(work)
+    work.mkdir(parents=True,exist_ok=True)
+    path=work/"cdx-sampling.json"
+    now=int(time.time()) if now is None else now
+    client=client or build_opener(ProxyHandler({}),NoRedirect())
+    state={"crawl":crawl,"mode":"targeted_prefix","status":"sampling",
+           "queries_attempted":0,"queries_completed":0,"record_metrics":{},"pending":[]}
+    lanes=defaultdict(list)
+    for host,prefix in TARGET_PREFIXES:
+        if state["queries_attempted"]:
+            sleep(2)
+        state["queries_attempted"]+=1
+        query=urlencode({"url":host+prefix,"output":"json","filter":"status:200",
+                         "limit":300,"fl":"url,status,mime"})
+        req=Request(f"{INDEX_BASE}/{crawl}-index?{query}",
+                    headers={"User-Agent":"MobsterIndexSample/1.0","Accept-Encoding":"identity"})
+        try:
+            with client.open(req,timeout=30) as response:
+                raw=response.read(TARGET_MAX_BYTES+1)
+            if len(raw)>TARGET_MAX_BYTES:
+                raise ValueError("CDX prefix response exceeds budget")
+            records=[b"key timestamp "+line for line in raw.splitlines() if line.strip()]
+            if len(records)>300:
+                raise ValueError("CDX prefix record limit exceeded")
+            for url in extract_records(records,metrics=state["record_metrics"],expected_host=host):
+                if url not in lanes[host] and len(lanes[host])<PER_HOST:
+                    lanes[host].append(url)
+            state["queries_completed"]+=1
+        except HTTPError as exc:
+            if exc.code==404:
+                state["queries_completed"]+=1
+                continue
+            state.update(status="deferred",next_due=now+retry_delay(exc,now))
+            print(json.dumps({"lightweight_cdx":"deferred","http_status":exc.code,
+                              "error_type":type(exc).__name__}),flush=True)
+            break
+        except (OSError,ValueError,EOFError,HTTPException) as exc:
+            state.update(status="deferred",next_due=now+3600)
+            print(json.dumps({"lightweight_cdx":"deferred","error_type":type(exc).__name__}),flush=True)
+            break
+    state["pending"]=balanced(lanes)
+    if state["status"]=="sampling":
+        state.update(status="ok",next_due=now+1800)
     atomic_write(path,json.dumps(state).encode())
     return state["pending"]
 
