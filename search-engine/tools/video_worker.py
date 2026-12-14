@@ -88,7 +88,10 @@ def supervise(binary, data, work, hosts, candidates, dsn_file, *,
                 prior=previous.get("frontier") or {}
                 progress=(frontier.get("done",0)>prior.get("done",0) or
                           frontier.get("failed",0)>prior.get("failed",0) or
-                          (record["seed_acknowledgements"] or 0)>0)
+                          frontier.get("pending",0)<prior.get("pending",0) or
+                          (not prior and (record["seed_acknowledgements"] or 0)>0))
+                # Repeated acknowledgements can refer to already known seeds;
+                # they alone must not keep a stalled worker in fast mode.
                 if frontier.get("ready",0)>0 and progress:
                     delay=backlog_delay
                 record["next_reason"]="ready_backlog" if delay==backlog_delay else "normal_interval"
