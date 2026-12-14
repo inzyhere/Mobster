@@ -163,6 +163,55 @@ def publish(snapshot, approved, dsn, *, encoder=None, batches=2):
     return {"eligible":eligible,"database_applied":True,"embeddings_written":written}
 
 
+def publication_target(dsn):
+    """Bind a retry checkpoint to the selected database, without credentials."""
+    import hashlib
+    p=urlsplit(dsn)
+    return hashlib.sha256(json.dumps([p.hostname,p.port or 5432,p.path,p.username],
+                                      separators=(",",":")).encode()).hexdigest()
+
+
+def checked_snapshot(work,value):
+    root=(work/"exports").resolve()
+    candidate=Path(value)
+    snapshot=candidate.resolve()
+    if candidate.is_symlink() or snapshot.parent!=root or not snapshot.is_dir():
+        raise ValueError("unexpected snapshot location")
+    return snapshot
+
+
+def pending_publication(work,dsn):
+    path=work/"pending-publication.json"
+    if not path.exists():
+        return None
+    with path.open("rb") as stream:
+        raw=stream.read(8193)
+    if len(raw)>8192:
+        raise ValueError("oversized publication checkpoint")
+    state=json.loads(raw)
+    if (not isinstance(state,dict) or state.get("version")!=1 or
+            state.get("target")!=publication_target(dsn) or
+            not isinstance(state.get("snapshot"),str)):
+        raise ValueError("publication checkpoint target mismatch")
+    return checked_snapshot(work,state["snapshot"])
+
+
+def save_pending_publication(work,dsn,snapshot):
+    atomic_write(work/"pending-publication.json",json.dumps({
+        "version":1,"target":publication_target(dsn),"snapshot":str(snapshot)
+    }).encode())
+
+
+def clear_pending_publication(work):
+    # A crash before clearing is safe: projection upserts are idempotent.
+    (work/"pending-publication.json").unlink(missing_ok=True)
+    fd=os.open(work,os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900,
               pages=100,seconds=120,max_maps=2,dsn=None,encoder=None,
               run_cycle=cycle,run_publish=publish,sleep=time.sleep,auto_discover=False,
@@ -256,16 +305,37 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
                     options["sitemap_hosts"]=selected
                     print(json.dumps({"automatic_scope":len(hosts),"new_hosts":added,
                                       "sitemap_hosts":len(selected)}),flush=True)
-                result=run_cycle(binary,data,work,hosts,extra,**options)
-                if auto_discover:
-                    update_discovery_schedule(work,selected)
                 publication={"database_applied":False,"embeddings_written":0}
+                # Retry an already validated export before starting another
+                # crawl. A failed DB connection must not lose an idle frontier's
+                # last export or trigger unnecessary repeated crawling.
+                if dsn:
+                    stage="publication"
+                    retry=pending_publication(work,dsn)
+                    if retry is not None:
+                        publication=run_publish(retry,set(hosts),dsn,encoder=encoder)
+                        clear_pending_publication(work)
+                        last={"cycle":n+1,"status":"ok","latest_snapshot":str(retry),
+                              "publication_recovered":True,**publication,
+                              "cdx_collection_status":cdx_selection_status}
+                        atomic_write(work/"lifecycle-status.json",json.dumps(last).encode())
+                        print(json.dumps(last),flush=True)
+                        if n+1<cycles: sleep(interval)
+                        continue
+                stage="discovery"
+                result=run_cycle(binary,data,work,hosts,extra,**options)
+                snapshot=None
                 if dsn and result["latest_snapshot"]:
                     stage="publication"
-                    snapshot=Path(result["latest_snapshot"]).resolve()
-                    if snapshot.parent!=(work/"exports").resolve():
-                        raise ValueError("unexpected snapshot location")
+                    snapshot=checked_snapshot(work,result["latest_snapshot"])
+                    save_pending_publication(work,dsn,snapshot)
+                if auto_discover:
+                    stage="discovery"
+                    update_discovery_schedule(work,selected)
+                if snapshot is not None:
+                    stage="publication"
                     publication=run_publish(snapshot,set(hosts),dsn,encoder=encoder)
+                    clear_pending_publication(work)
                 last={"cycle":n+1,"status":"ok",**result,**publication,"archive_status":archive_status,
                       "cdx_collection_status":cdx_selection_status}
             except Exception as exc:
