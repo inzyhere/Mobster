@@ -419,6 +419,21 @@ fun VideoDiscoverySection(
     var manuallyClosedVideo by remember { mutableStateOf("") }
     var stagedVideos by remember(requestGeneration, feedQuery) { mutableStateOf<MobsterStagedBatch<FeedVideo>?>(null) }
     var stagingBusy by remember { mutableStateOf(false) }
+    val suppressionRevision by MobsterCreatorSuppression.changes.collectAsState()
+    LaunchedEffect(interestOwner, suppressionRevision, videos, feedQuery) {
+        // Suppression is a recommendation preference, not a ban on explicit searches.
+        if (feedQuery.isNotBlank()) return@LaunchedEffect
+        val hidden = FeedEngagement.hiddenCreators(context)
+        val filtered = videos.filterNot { FeedEngagement.creatorFilterKey(it.platform, it.uploader) in hidden }
+        if (filtered.size != videos.size) {
+            if (activePlayer?.let { FeedEngagement.creatorFilterKey(it.platform, it.uploader) in hidden } == true) {
+                activePlayer = null
+                if (!VideoPresentation.active) MobsterPlaybackService.stopForSurfaceChange()
+            }
+            videos = filtered
+            stagedVideos = null
+        }
+    }
     // Recompute only local category labels. Existing rows and the scroll anchor
     // stay untouched; new pages use the current engagement profile.
     LaunchedEffect(navigationCache, interestOwner, homeScreenResumed, initialFeedQuery) {
