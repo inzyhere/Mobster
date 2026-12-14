@@ -39,7 +39,12 @@ internal fun MobsterHiddenCreatorsScreen(owner: String, onBack: () -> Unit) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(key.substringAfter(':'))
+                        val raw = key.substringAfter(':')
+                        val label = if (raw.startsWith("@id:")) runCatching {
+                            raw.removePrefix("@id:").chunked(2).map { it.toInt(16).toByte() }
+                                .toByteArray().toString(Charsets.UTF_8)
+                        }.getOrDefault(raw) else raw
+                        Text(label)
                         Text(key.substringBefore(':'), style = MaterialTheme.typography.bodySmall)
                     }
                     TextButton(onClick = { MobsterCreatorSuppression.restore(context, owner, key) }) {
