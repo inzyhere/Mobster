@@ -59,11 +59,22 @@ class LocalE5:
             self._lock.release()
 
 
+def make_encoder(path,revision):
+    backend=os.environ.get("MOBSTER_E5_BACKEND","sentence-transformers")
+    if backend=="onnx":
+        from .video_e5_onnx import OnnxE5
+        return OnnxE5(path,revision,os.environ["MOBSTER_E5_MODEL_SHA256"],
+                      os.environ["MOBSTER_E5_TOKENIZER_SHA256"],
+                      int(os.environ.get("MOBSTER_E5_CPU_THREADS","1")))
+    if backend!="sentence-transformers": raise ValueError("unknown semantic backend")
+    return LocalE5(path,revision)
+
+
 def configured():
     # No implicit model loading during application startup.
     if os.environ.get("MOBSTER_SEMANTIC_SEARCH_ENABLED","false").lower()!="true":
         return None
-    encoder=LocalE5(os.environ["MOBSTER_E5_LOCAL_PATH"],os.environ["MOBSTER_E5_REVISION"])
+    encoder=make_encoder(os.environ["MOBSTER_E5_LOCAL_PATH"],os.environ["MOBSTER_E5_REVISION"])
     threshold=float(os.environ["MOBSTER_E5_MIN_SIMILARITY"])
     if not 0.0<threshold<1.0:
         raise ValueError("explicit calibrated similarity threshold required")
@@ -131,16 +142,39 @@ def main():
     p.add_argument("--revision",required=True)
     p.add_argument("--batches",type=int,default=1)
     p.add_argument("--apply",action="store_true")
+    p.add_argument("--batch-size",type=int,default=8)
+    p.add_argument("--max-seconds",type=int,default=120)
+    p.add_argument("--probe",action="store_true",help="Measure local model without database access")
     args=p.parse_args()
-    if not args.apply or not 1<=args.batches<=100:
-        p.error("explicit --apply and 1..100 batches required; use rehearsal database only")
-    encoder=LocalE5(args.model,args.revision)
-    import psycopg
+    import time
     import json
+    if not 1<=args.batch_size<=MAX_BATCH or not 1<=args.max_seconds<=3600:
+        p.error("invalid batch/time budget")
+    if args.probe and args.apply: p.error("probe must not write")
+    if not args.probe and (not args.apply or not 1<=args.batches<=100):
+        p.error("explicit --apply and 1..100 batches required; use rehearsal database only")
+    encoder=make_encoder(args.model,args.revision)
+    if args.probe:
+        import resource
+        started=time.monotonic()
+        encoder.encode(["butter chicken"],query=True)
+        cold=time.monotonic()-started
+        started=time.monotonic()
+        vectors=encoder.encode(["バターチキンカレー","football highlights"])
+        query=encoder.encode(["butter chicken"],query=True)[0]
+        q=json.loads(query)
+        similarities=[sum(a*b for a,b in zip(q,json.loads(v))) for v in vectors]
+        print(json.dumps({"cold_seconds":cold,"warm_probe_seconds":time.monotonic()-started,
+                          "max_rss_platform_units":resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+                          "similarities":similarities,"database_applied":False}))
+        return
+    import psycopg
     after=None
+    started=time.monotonic()
     for _ in range(args.batches):
+        if time.monotonic()-started>=args.max_seconds: break
         with psycopg.connect(os.environ["DATABASE_URL"],connect_timeout=5) as db:
-            result=refresh_batch(db,encoder,after_key=after)
+            result=refresh_batch(db,encoder,after_key=after,limit=args.batch_size)
         print(json.dumps(result),flush=True)
         after=result["next_after_key"]
         if after is None: break
