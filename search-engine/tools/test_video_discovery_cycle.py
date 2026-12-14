@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from video_discovery_cycle import merge_seeds, publisher_inventory, cycle
+from video_discovery_cycle import merge_seeds, publisher_inventory, cycle, reviewed_frontier_candidates
 
 
 class DiscoveryCycleTests(unittest.TestCase):
@@ -26,6 +26,17 @@ class DiscoveryCycleTests(unittest.TestCase):
             rows=publisher_inventory(path,{"a.org"},[],now=101)
             self.assertEqual([r["host"] for r in rows],["new.org"])
             self.assertEqual(rows[0]["status"],"review_required")
+
+    def test_reviewed_links_feed_the_seed_lane(self):
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)
+            with sqlite3.connect(path/"frontier.sqlite") as db:
+                db.execute("CREATE TABLE frontier(url,host,depth,state,discovered_at)")
+                db.executemany("INSERT INTO frontier VALUES(?,?,?,?,?)",[
+                    ("https://new.org/watch/one","new.org",1,"queued",100),
+                    ("https://new.org/search/videos/x","new.org",1,"queued",101),
+                    ("https://unknown.org/watch/one","unknown.org",1,"queued",102)])
+            self.assertEqual(reviewed_frontier_candidates(path,{"new.org"}),["https://new.org/watch/one"])
 
     def test_cycle_reuses_ingestion_without_database_application(self):
         with TemporaryDirectory() as tmp:

@@ -5,7 +5,7 @@ model. Vector candidates remain subject to the existing query relevance gate.
 No external model service, user profile or private query vector is persisted.
 """
 from .recommendation.vector_index import encode_title, vector_literal
-from .video_search import episode, row, relevance
+from .video_search import episode, row, relevance, specific_video_metadata
 
 MAX_BATCH=200
 MAX_PAGE=100
@@ -78,6 +78,6 @@ def recall(connection,query,page,count):
     for title,url,thumb,duration,date in records[:count]:
         candidate=row(title,url,thumbnail=thumb,duration=duration,
                       published=date.isoformat() if date else None,provider="Mobster Index")
-        if candidate and relevance(query,candidate) is not None:
+        if candidate and specific_video_metadata(candidate['title'],candidate['url'],candidate['thumbnail_url']) and relevance(query,candidate) is not None:
             output.append(candidate)
     return output,len(records)>count

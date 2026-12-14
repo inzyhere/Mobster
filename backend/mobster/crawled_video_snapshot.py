@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 from urllib.parse import urlsplit
 from .video_index import MAX_XML,MAX_ROWS
-from .video_search import public_url,document_page,identity,episode,row,specific_video_metadata
+from .video_search import public_url,document_page,identity,episode,row,specific_video_metadata,video_navigation_url
 
 def parse_snapshot(raw,now=None):
     if not isinstance(raw,bytes) or len(raw)>MAX_XML: raise ValueError("invalid snapshot size")
@@ -24,7 +24,7 @@ def parse_snapshot(raw,now=None):
     for record in records:
         if not isinstance(record,dict): continue
         url=public_url(record.get("url")); source=public_url(record.get("fetchedUrl"))
-        if not url or document_page(url) or not source or urlsplit(url).hostname!=urlsplit(source).hostname: continue
+        if not url or document_page(url) or not source or urlsplit(url).hostname!=urlsplit(source).hostname or document_page(source) or video_navigation_url(source): continue
         thumb=public_url(record.get("thumbnail"))
         stamp=record.get("observedAt")
         if not thumb or type(stamp) is not int: continue

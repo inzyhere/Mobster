@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from urllib.parse import urlsplit
-from .video_search import public_url,document_page,row,identity,episode,tokens,_EPISODE,watch_page
+from .video_search import public_url,document_page,row,identity,episode,tokens,_EPISODE,watch_page,specific_video_metadata
 from .video_query_expansion import variants
 
 MAX_XML=10*1024*1024
@@ -172,7 +172,7 @@ def search_index(connection,query,page,count):
     for title,url,thumb,duration,date in records[:count]:
         item=row(title,url,thumbnail=thumb,duration=duration,
             published=date.isoformat() if date else None,provider="Mobster Index")
-        if item: out.append(item)
+        if item and specific_video_metadata(item['title'],item['url'],item['thumbnail_url']): out.append(item)
     return out,len(records)>count
 
 

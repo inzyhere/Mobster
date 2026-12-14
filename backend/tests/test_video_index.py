@@ -32,6 +32,15 @@ class VideoIndexTests(unittest.TestCase):
         self.assertFalse(more)
         self.assertEqual(cur.execute.call_args.args[1],("suits",1,1,6,1,6,"suits",11,0))
 
+    def test_durable_lane_rejects_old_navigation_metadata(self):
+        db=MagicMock()
+        cur=db.cursor.return_value.__enter__.return_value
+        cur.fetchall.return_value=[
+            ("Football","https://example.org/search/videos/football","https://example.org/img.jpg",60,None),
+            ("Football highlights","https://example.org/watch/one","https://example.org/img.jpg",60,None)]
+        results,_=search_index(db,"football",0,10)
+        self.assertEqual([r["url"] for r in results],["https://example.org/watch/one"])
+
     def test_reviewed_catalogue_deduplicates_and_preserves_provenance(self):
         record={"url":"https://example.org/video/one","title":"Moon video",
             "thumbnail":"https://example.org/img.jpg","duration":620,"publishedAt":"2026-08-04"}

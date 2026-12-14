@@ -61,6 +61,22 @@ def publisher_inventory(data, approved, extra, *, now=None):
              "status":"review_required"} for h in ranked[:MAX_INVENTORY]]
 
 
+def reviewed_frontier_candidates(data, approved):
+    """Promote observed watch URLs only after their exact host is reviewed."""
+    path=Path(data)/"frontier.sqlite"
+    if not path.exists() or not approved:
+        return []
+    found=[]
+    with sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=5) as db:
+        for host in sorted(approved):
+            for url, in db.execute("""SELECT url FROM frontier
+                WHERE host=? AND depth>0 AND state='queued'
+                ORDER BY discovered_at DESC,url LIMIT 300""",(host,)):
+                if candidate_host(url)==host and is_watch(url):
+                    found.append(url)
+    return found
+
+
 def merge_seeds(sources, approved):
     lanes=defaultdict(list)
     seen=set()
@@ -93,7 +109,8 @@ def cycle(binary,data,work,hosts,extra,*,max_maps=2,pages=100,seconds=120,rounds
         approved=set(hosts)
         sitemap=run_discovery(hosts,work/"publisher-state",work/"sitemap-seeds.txt",
                               max_maps=max_maps)
-        seeds=merge_seeds([sitemap,extra],approved)
+        observed=reviewed_frontier_candidates(data,approved)
+        seeds=merge_seeds([observed,sitemap,extra],approved)
         atomic_write(work/"combined-seeds.txt",("".join(u+"\n" for u in seeds)).encode())
         result=None
         if seeds:
@@ -102,7 +119,7 @@ def cycle(binary,data,work,hosts,extra,*,max_maps=2,pages=100,seconds=120,rounds
         review=publisher_inventory(data,approved,extra)
         atomic_write(work/"publisher-review.json",json.dumps(review,ensure_ascii=False,indent=2).encode())
         summary={"approved_hosts":len(hosts),"sitemap_candidates":len(sitemap),
-                 "combined_seeds":len(seeds),"new_review_candidates":len(review),
+                 "combined_seeds":len(seeds),"reviewed_link_candidates":len(observed),"new_review_candidates":len(review),
                  "latest_snapshot":result["snapshot"] if result else None,
                  "database_applied":False}
         atomic_write(work/"last-cycle.json",json.dumps(summary,indent=2).encode())
