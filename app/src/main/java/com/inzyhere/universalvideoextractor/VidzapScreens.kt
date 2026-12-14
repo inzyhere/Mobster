@@ -859,6 +859,28 @@ fun SettingsScreen(
             ) { Text(if (accessibilityEnabled) "Review accessibility access" else "Enable accessibility detection") }
         }
 
+        val recommendationOwner by MobsterSession.accountId.collectAsState()
+        recommendationOwner?.let { owner ->
+            SettingsGroup("PRIVACY") {
+                // Privacy deletion and prior account choices remain available;
+                // these are not recommendation setup requirements.
+                SettingsPreferenceRow("Clear recommendation cache") {
+                    accountScope.launch {
+                        try {
+                            MobsterEngagementSync.action(owner, "clear")
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                MobsterNativeEngagement.clearLocalSignals(owner)
+                            }
+                            Toast.makeText(context, "Recommendation cache cleared. Library history is managed separately.", Toast.LENGTH_SHORT).show()
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                        catch (_: Exception) {
+                            Toast.makeText(context, "Could not clear recommendation data.", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+        }
+
         SettingsGroup("HELP & SUPPORT") {
             SettingsPreferenceRow(
                 "About Mobster"
