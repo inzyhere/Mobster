@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 import uuid
 from threading import BoundedSemaphore
 from urllib.error import HTTPError
@@ -251,32 +252,51 @@ class SearchGateway:
                     raise InvalidVideoCursor("cursor unavailable")
                 state,seen=self.cursor_codec.resolve_with_seen(params["cursor"],scope,page,names)
             each=limit//len(retrieval); extra=limit%len(retrieval)
-            lanes=[(name,lambda fn=fn,count=each+(i<extra),pos=state[name][0]:fn(count,pos))
-                   for i,(name,fn) in enumerate(retrieval) if not state[name][2]]
-            if not lanes:
-                return self.reply(start_response,"200 OK",{"query":query,"page":page,
-                    "has_more":False,"next_cursor":None,"results":[],"partial":False,
-                    "source_label":"Mobster Video Search"})
-            completed,failed=gather(lanes)
-            if not completed:
-                return self.reply(start_response,"503 Service Unavailable",{"code":"search_unavailable"})
-            rows=[row for batch,_ in completed.values() for row in batch]
-            following=VideoSearchCursor.advance(state,completed)
-            more=page<MAX_PAGE and any(not v[2] for v in following.values())
-            semantic_keys={identity(item["url"]) for item in completed.get("semantic",([],False))[0]}
-            ranked = rank(query,rows,semantic_keys=semantic_keys) if semantic_keys else rank(query,rows)
+            # Skip duplicate-only retrieval windows without changing the
+            # public page number. All attempts share the normal time budget.
+            deadline=time.monotonic()+6.5
             duplicates_suppressed=0
-            if self.cursor_codec:
-                known=set(seen)
-                unique=[]
-                for item in ranked:
-                    tag=self.cursor_codec.fingerprint(scope,item["video_id"])
-                    if tag in known:
-                        duplicates_suppressed+=1
-                        continue
-                    unique.append(item)
-                    known.add(tag)
-                ranked=unique
+            skipped_windows=0
+            partial=False
+            ranked=[]
+            following=state
+            known=set(seen)
+            for attempt in range(3):
+                lanes=[(name,lambda fn=fn,count=each+(i<extra),pos=following[name][0]:fn(count,pos))
+                       for i,(name,fn) in enumerate(retrieval) if not following[name][2]]
+                remaining=deadline-time.monotonic()
+                if not lanes or remaining<=0:
+                    break
+                completed,failed=gather(lanes,deadline=remaining)
+                if not completed:
+                    if attempt==0:
+                        return self.reply(start_response,"503 Service Unavailable",{"code":"search_unavailable"})
+                    partial=True
+                    break
+                rows=[row for batch,_ in completed.values() for row in batch]
+                following=VideoSearchCursor.advance(following,completed)
+                partial=partial or bool(failed)
+                semantic_keys={identity(item["url"]) for item in completed.get("semantic",([],False))[0]}
+                ranked=rank(query,rows,semantic_keys=semantic_keys) if semantic_keys else rank(query,rows)
+                removed=0
+                if self.cursor_codec:
+                    unique=[]
+                    for item in ranked:
+                        tag=self.cursor_codec.fingerprint(scope,item["video_id"])
+                        if tag in known:
+                            removed+=1
+                            continue
+                        unique.append(item)
+                        known.add(tag)
+                    ranked=unique
+                duplicates_suppressed+=removed
+                more=page<MAX_PAGE and any(not v[2] for v in following.values())
+                if ranked or not removed or not more or failed or attempt==2:
+                    break
+                if deadline-time.monotonic()<0.25:
+                    break
+                skipped_windows+=1
+            more=page<MAX_PAGE and any(not v[2] for v in following.values())
             personalized = False
             if owner is not None and ranked:
                 try:
@@ -293,8 +313,9 @@ class SearchGateway:
                 next_cursor=self.cursor_codec.issue(scope,page+1,following,seen=[*seen,*emitted])
             return self.reply(start_response,"200 OK",{"query":query,"page":page,
                 "personalized":personalized,"duplicates_suppressed":duplicates_suppressed,
+                "skipped_duplicate_windows":skipped_windows,
                 "has_more":more,"next_cursor":next_cursor,
-                "results":ranked,"partial":bool(failed) or any(v[1] for v in following.values()),
+                "results":ranked,"partial":partial or any(v[1] for v in following.values()),
                 "source_label":"Mobster Video Search"})
         except InvalidVideoCursor:
             return self.reply(start_response,"400 Bad Request",{"code":"invalid_search_cursor"})
