@@ -40,6 +40,10 @@ def variants(words):
     # unrecognized tokens unchanged (including names and numeric intent).
     for language in range(3):
         add(_ALIASES[word][language] if word in _ALIASES else word for word in original)
+    # Prefer one complete romanized form for known topics before single-word
+    # alternatives; never generate a phonetic rewrite of unknown names.
+    add(_ALIASES[word][3] if word in _ALIASES and len(_ALIASES[word])>3
+        else word for word in original)
     for i,word in enumerate(original):
         for alternative in _ALIASES.get(word,()):
             add(original[:i]+(alternative,)+original[i+1:])
