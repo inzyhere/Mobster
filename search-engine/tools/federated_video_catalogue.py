@@ -222,6 +222,11 @@ def discover_catalogue(path,*,now=None,request=public_json,bootstrap_hosts=()):
     return state["pending"]
 
 
+def discover_with_bootstrap(path,**kwargs):
+    """Seed the durable catalogue registry with independent public instances."""
+    return discover_catalogue(path,bootstrap_hosts=PROBE_HOSTS,**kwargs)
+
+
 def acknowledge_catalogue(path,accepted):
     if not path.exists() or not accepted:
         return
