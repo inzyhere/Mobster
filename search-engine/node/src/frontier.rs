@@ -90,6 +90,11 @@ impl Frontier {
                  robots_status INTEGER,
                  robots_fetched_at INTEGER
              );
+             CREATE TABLE IF NOT EXISTS publisher_crawl_budget (
+                 publisher TEXT PRIMARY KEY NOT NULL,
+                 window_start INTEGER NOT NULL,
+                 attempts INTEGER NOT NULL CHECK(attempts >= 0)
+             );
              CREATE TABLE IF NOT EXISTS robots_cache (
                  origin TEXT PRIMARY KEY NOT NULL,
                  robots_body TEXT NOT NULL,
@@ -390,6 +395,7 @@ impl Frontier {
             "WITH ready AS (
                  SELECT f.url, f.host, f.depth, f.attempts, f.next_fetch_at, f.discovered_at,
                         COALESCE(o.next_allowed_at, 0) AS host_ready,
+                        COALESCE(CASE WHEN b.window_start=?1/3600 THEN b.attempts ELSE 0 END,0) AS recent_attempts,
                         CASE
                           WHEN lower(f.url) LIKE '%?search=%'
                             OR lower(f.url) LIKE '%/news/%'
@@ -405,6 +411,10 @@ impl Frontier {
                             OR lower(f.url) LIKE '%.mpd%' THEN 3
                           WHEN lower(f.url) LIKE '%/watch/%'
                             OR lower(f.url) LIKE '%/watch?v=%'
+                            OR lower(f.url) LIKE '%/watch-online/%'
+                            OR lower(f.url) LIKE '%/videos/video/%'
+                            OR lower(f.url) LIKE '%/videos/v/%'
+                            OR lower(f.url) LIKE '%/reels/%'
                             OR lower(f.url) LIKE '%/video/%'
                             OR lower(f.url) LIKE '%/videos/watch/%'
                             OR lower(f.url) LIKE '%/w/%'
@@ -417,6 +427,8 @@ impl Frontier {
                             OR lower(f.url) LIKE '%/film-and-videos/%' THEN 1
                           ELSE 2 END AS focus
                  FROM frontier f LEFT JOIN origin_schedule o ON o.host=f.host
+                 LEFT JOIN publisher_crawl_budget b ON b.publisher=
+                    CASE WHEN substr(f.host,1,4)='www.' THEN substr(f.host,5) ELSE f.host END
                  WHERE ((f.state='queued' AND f.next_fetch_at<=?1)
                      OR (f.state='leased' AND f.lease_until<=?1))
                    AND COALESCE(o.next_allowed_at,0)<=?1
@@ -432,7 +444,9 @@ impl Frontier {
                  FROM ready
              )
              SELECT url, host, depth, attempts FROM heads WHERE position=1
-             ORDER BY focus, host_ready, attempts, depth, next_fetch_at, discovered_at, url
+             ORDER BY CASE WHEN ?3=0 AND focus<=1 THEN 0 ELSE focus END,
+                      CASE WHEN ?3=0 THEN recent_attempts ELSE 0 END,
+                      focus, host_ready, attempts, depth, next_fetch_at, discovered_at, url
              LIMIT ?2"
         )?;
         let selected = statement.query_map(params![now, limit as i64, max_depth.map(i64::from)], |row| {
@@ -459,6 +473,16 @@ impl Frontier {
                 params![url, lease_until, now],
             )?;
             if changed == 1 {
+                // Count every leased attempt, including failures, to prevent
+                // a busy or failing publisher consuming all reviewed seed work.
+                if max_depth == Some(0) {
+                    let publisher = host.strip_prefix("www.").unwrap_or(&host);
+                    tx.execute("INSERT INTO publisher_crawl_budget(publisher,window_start,attempts)
+                        VALUES (?1,?2,1) ON CONFLICT(publisher) DO UPDATE SET
+                        attempts=CASE WHEN publisher_crawl_budget.window_start=excluded.window_start
+                            THEN publisher_crawl_budget.attempts+1 ELSE 1 END,
+                        window_start=excluded.window_start",params![publisher,now/3600])?;
+                }
                 jobs.push(CrawlJob {
                     url,
                     host,
@@ -1046,6 +1070,23 @@ mod tests {
         frontier.set_origin_schedule("one.example", 9, 1000).unwrap();
         let jobs = frontier.claim_due(10, 30, 1).unwrap();
         assert_eq!(jobs[0].host, "two.example");
+    }
+
+    #[test]
+    fn reviewed_seed_budget_rotates_publishers_across_claims_and_aliases() {
+        let dir=tempdir().unwrap();
+        let path=dir.path().join("frontier.sqlite");
+        let mut f=Frontier::open(&path).unwrap();
+        f.enqueue("https://a.example/watch/1","a.example",0,1,10).unwrap();
+        f.enqueue("https://www.a.example/watch/2","www.a.example",0,1,10).unwrap();
+        f.enqueue("https://b.example/watch-online/1","b.example",0,2,10).unwrap();
+        let first=f.claim_due_through_depth(10,30,1,Some(0)).unwrap().remove(0);
+        assert_eq!(first.host,"a.example");
+        f.mark_done(&first.url,first.lease_until,11).unwrap();
+        drop(f);
+        let mut f=Frontier::open(&path).unwrap();
+        let second=f.claim_due_through_depth(12,30,1,Some(0)).unwrap().remove(0);
+        assert_eq!(second.host,"b.example");
     }
 
     #[test]
