@@ -121,7 +121,7 @@ class LifecycleTests(unittest.TestCase):
             with patch("video_lifecycle.latest_collection",side_effect=TimeoutError()):
                 out=lifecycle(root/"binary",root/"data",root/"work",hosts,[],
                               auto_discover=True,federated=True,lightweight_cdx="latest",
-                              run_catalogue=catalogue,run_cycle=crawl)
+                              run_catalogue=catalogue,run_topics=lambda *a,**k:[],run_cycle=crawl)
             self.assertEqual(out["cdx_collection_status"],"unavailable")
             self.assertFalse(out["database_applied"])
 
