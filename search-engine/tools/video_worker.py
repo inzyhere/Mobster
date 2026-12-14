@@ -46,7 +46,7 @@ def production_dsn(path):
 
 
 def supervise(binary, data, work, hosts, candidates, dsn_file, *,
-              interval=1800, archive_parquet=(), once=False,
+              interval=1800, archive_parquet=(), once=False, lightweight_cdx=None,
               run=lifecycle, sleep=time.sleep, clock=time.time):
     if not 900 <= interval <= 86400 or len(archive_parquet) > 16:
         raise ValueError("invalid worker budget")
@@ -67,10 +67,11 @@ def supervise(binary, data, work, hosts, candidates, dsn_file, *,
             selected = [archive_parquet[sequence % len(archive_parquet)]] if archive_parquet else []
             sequence += 1
             try:
-                dsn = production_dsn(dsn_file)
+                dsn = production_dsn(dsn_file) if dsn_file is not None else None
                 result = run(binary, data, work, hosts, candidates, cycles=1,
                              interval=interval, pages=150, seconds=300, max_maps=2,
-                             dsn=dsn, auto_discover=True, archive_parquet=selected, federated=True)
+                             dsn=dsn, auto_discover=True, archive_parquet=selected, federated=True,
+                             lightweight_cdx=lightweight_cdx)
                 failures = 0
                 delay = interval
                 record = {"status":"ok", "publication":bool(result.get("database_applied")),
@@ -95,14 +96,17 @@ def main():
     p.add_argument("--approved-hosts",type=Path,required=True)
     p.add_argument("--candidates",type=Path,action="append",default=[])
     p.add_argument("--archive-parquet",type=Path,action="append",default=[])
-    p.add_argument("--production-dsn-file",type=Path,required=True)
+    mode=p.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--production-dsn-file",type=Path)
+    mode.add_argument("--local-only",action="store_true",help="index locally without database publication")
+    p.add_argument("--lightweight-cdx",help="optional public CDX sampling: latest or collection ID")
     p.add_argument("--interval",type=int,default=1800)
     p.add_argument("--once",action="store_true")
     a=p.parse_args()
     if len(a.candidates)>8: p.error("at most eight candidate files")
     result=supervise(a.binary,a.data,a.work,a.approved_hosts,a.candidates,
                      a.production_dsn_file,interval=a.interval,
-                     archive_parquet=a.archive_parquet,once=a.once)
+                     archive_parquet=a.archive_parquet,once=a.once,lightweight_cdx=a.lightweight_cdx)
     if a.once and result["status"]!="ok":
         raise SystemExit(1)
 
