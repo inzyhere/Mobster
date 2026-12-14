@@ -215,7 +215,9 @@ def load_search_profile(account_id):
         return profile,catalogue
 
 
-search_api = SearchGateway(api, authenticate_bearer=authenticate_bearer,
+from mobster.video_semantic_search import configured as configured_semantic_search
+
+search_api = SearchGateway(api, semantic=configured_semantic_search(), authenticate_bearer=authenticate_bearer,
                            profile_loader=load_search_profile, enabled=os.environ.get("MOBSTER_SEARCH_GATEWAY_ENABLED", "false").strip().lower() == "true",
                            index_connection_factory=connect_database, cursor_secret=CURSOR_SECRET,
                            vector_enabled=os.environ.get("MOBSTER_VIDEO_VECTOR_SEARCH_ENABLED","false").strip().lower()=="true",

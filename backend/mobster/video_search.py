@@ -295,12 +295,16 @@ def identity(url):
     return urlunsplit((p.scheme,host.removeprefix("www."),p.path.rstrip("/") or "/",urlencode(sorted(pairs)),""))
 
 
-def rank(query,rows):
+def rank(query,rows,*,semantic_keys=()):
     best={}
     for item in rows:
         score=relevance(query,item)
-        if score is None: continue
         key=identity(item["url"])
+        # Only the trusted optional pretrained lane may admit a cross-language
+        # match. Keep it below lexical/explicit alias matches and never for IDs.
+        if score is None and key in semantic_keys and not episode(query) and not any(ch.isdigit() for ch in query):
+            score=25
+        if score is None: continue
         previous=best.get(key)
         if previous is None or score>previous["relevance_tier"]:
             best[key]=dict(item,relevance_tier=score,video_id=hashlib.sha256(key.encode()).hexdigest())

@@ -8,7 +8,7 @@ from threading import BoundedSemaphore
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Request
-from .video_search import indexed_rows, rank, gather
+from .video_search import indexed_rows, rank, gather, identity
 from .video_search_cursor import VideoSearchCursor, InvalidVideoCursor, MAX_CURSOR, MAX_PAGE
 
 MAX_RESPONSE = 2 * 1024 * 1024
@@ -96,11 +96,12 @@ def validate_response(raw, params):
 
 
 class SearchGateway:
-    def __init__(self, application, *, enabled=False, index_connection_factory=None, rust_enabled=True, cursor_secret=None, authenticate_bearer=None, profile_loader=None, vector_enabled=False):
+    def __init__(self, application, *, enabled=False, index_connection_factory=None, rust_enabled=True, cursor_secret=None, authenticate_bearer=None, profile_loader=None, vector_enabled=False, semantic=None):
         self.application = application
         self.authenticate_bearer = authenticate_bearer
         self.profile_loader = profile_loader
         self.vector_enabled = vector_enabled
+        self.semantic = semantic
         self.enabled = enabled
         self.index_connection_factory = index_connection_factory
         self.rust_enabled = rust_enabled
@@ -225,6 +226,15 @@ class SearchGateway:
                             cur.execute("SET LOCAL statement_timeout='1500ms'")
                         return recall(db,query,position,count)
                 retrieval.append(("vector",vector))
+            if self.semantic is not None and self.index_connection_factory is not None and not episode(query) and limit>=2:
+                def semantic(count,position):
+                    from .video_semantic_search import recall
+                    encoder,threshold=self.semantic
+                    with self.index_connection_factory() as db:
+                        with db.cursor() as cur:
+                            cur.execute("SET LOCAL statement_timeout='1500ms'")
+                        return recall(db,encoder,threshold,query,position,count)
+                retrieval.append(("semantic",semantic))
             if not retrieval:
                 return self.reply(start_response,"503 Service Unavailable",{"code":"index_unavailable"})
             # Fixed allocation preserves lane pagination and total result bounds.
@@ -250,7 +260,8 @@ class SearchGateway:
             following=VideoSearchCursor.advance(state,completed)
             more=page<MAX_PAGE and any(not v[2] for v in following.values())
             next_cursor=self.cursor_codec.issue(scope,page+1,following) if more and self.cursor_codec else None
-            ranked = rank(query,rows)
+            semantic_keys={identity(item["url"]) for item in completed.get("semantic",([],False))[0]}
+            ranked = rank(query,rows,semantic_keys=semantic_keys) if semantic_keys else rank(query,rows)
             personalized = False
             if owner is not None and ranked:
                 try:
