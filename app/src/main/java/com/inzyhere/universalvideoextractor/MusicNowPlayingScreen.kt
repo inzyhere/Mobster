@@ -12,6 +12,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -96,8 +98,9 @@ internal fun MusicNowPlayingScreen(
                 Modifier.blur(64.dp) else Modifier), contentScale = ContentScale.Crop, alpha = .20f)
         Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(
             listOf(colors.background.copy(alpha = .60f), colors.background.copy(alpha = .92f), colors.background))))
-        val artworkSize = minOf(maxWidth - 48.dp, maxHeight * .46f, 420.dp).coerceAtLeast(100.dp)
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
+        val artworkSize = minOf(maxWidth - 48.dp, maxHeight - 350.dp, 420.dp).coerceAtLeast(112.dp)
+        Column(Modifier.widthIn(max = 492.dp).fillMaxSize().align(Alignment.TopCenter)
+            .verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.fillMaxWidth().height(48.dp).then(headerDrag ?: Modifier.pointerInput(activity) {
                 var total = 0f
@@ -106,16 +109,13 @@ internal fun MusicNowPlayingScreen(
                     onDragEnd = { if (total > 48.dp.toPx()) minimize() })
             })) {
                 IconButton(onClick = minimize, modifier = Modifier.align(Alignment.CenterStart)) {
-                    Icon(Icons.Outlined.KeyboardArrowDown, "Minimize music player", Modifier.size(30.dp), tint = foreground)
+                    Icon(Icons.Outlined.KeyboardArrowDown, "Minimize music player", Modifier.size(24.dp), tint = foreground)
                 }
-                Box(Modifier.align(Alignment.Center).size(36.dp, 5.dp)
+                Box(Modifier.align(Alignment.Center).size(32.dp, 4.dp)
                     .background(secondary.copy(alpha = .4f), RoundedCornerShape(4.dp)))
                 Box(Modifier.align(Alignment.CenterEnd)) {
                     IconButton(onClick = { showMenu = true }) { Icon(Icons.Outlined.MoreHoriz, "Track actions", tint = foreground) }
                     DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                        if (onDownload != null) DropdownMenuItem(text = { Text("Download audio") },
-                            leadingIcon = { Icon(Icons.Outlined.Download, null) },
-                            onClick = { showMenu = false; onDownload() })
                         if (onOpenDownloads != null) DropdownMenuItem(text = { Text("Downloads") },
                             onClick = { showMenu = false; onOpenDownloads() })
                         DropdownMenuItem(text = { Text("Track details") },
@@ -163,77 +163,100 @@ internal fun MusicNowPlayingScreen(
                     Icon(Icons.Outlined.MusicNote, null, Modifier.size(68.dp), tint = secondary)
                 }
             }
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(20.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(title.ifBlank { "Unknown track" }, color = foreground,
-                        style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (artist.isNotBlank()) Text(artist, color = secondary,
-                        style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                if (onDownload != null) IconButton(onClick = onDownload) {
-                    Icon(Icons.Outlined.Download, "Download audio", tint = accent)
-                }
-            }
-            if (playbackError.isNotBlank()) {
-                Text(playbackError, color = foreground, style = MaterialTheme.typography.bodyMedium)
-                if (onRetry != null) TextButton(onClick = onRetry) { Text("Retry audio") }
-            }
-            Spacer(Modifier.height(6.dp))
-            LinearProgressIndicator(progress = {
-                if (duration > 0) (positionMs.toDouble() / duration).toFloat().coerceIn(0f, 1f) else 0f
-            }, modifier = Modifier.fillMaxWidth().height(3.dp), color = accent,
-                trackColor = foreground.copy(alpha = .12f))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(formatMusicTime(positionMs), color = secondary, style = MaterialTheme.typography.labelSmall)
-                Text("-" + formatMusicTime((duration - positionMs).coerceAtLeast(0L)),
-                    color = secondary, style = MaterialTheme.typography.labelSmall)
-            }
-            Spacer(Modifier.height(18.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onPrevious, enabled = canGoPrevious, modifier = Modifier.size(64.dp)) {
-                    Icon(Icons.Filled.SkipPrevious, "Previous track", Modifier.size(48.dp), tint = if (canGoPrevious) foreground else foreground.copy(alpha = .3f))
-                }
-                IconButton(onClick = onPlayPause, enabled = playbackReady, modifier = Modifier.size(76.dp)) {
-                    if (isBuffering && playbackError.isBlank()) CircularProgressIndicator(Modifier.size(32.dp), color = foreground)
-                    else Icon(if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        if (isPlaying) "Pause" else "Play", Modifier.size(62.dp), tint = if (playbackReady) foreground else foreground.copy(alpha = .3f))
-                }
-                IconButton(onClick = onNext, enabled = canGoNext, modifier = Modifier.size(64.dp)) {
-                    Icon(Icons.Filled.SkipNext, "Next track", Modifier.size(48.dp), tint = if (canGoNext) foreground else foreground.copy(alpha = .3f))
-                }
-            }
-            Spacer(Modifier.height(16.dp))
-            if (onLike != null || onDislike != null || onSave != null) Row(
-                Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                if (onLike != null) IconButton(onClick = onLike) {
-                    Icon(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
-                        if (liked) "Unlike" else "Like", tint = if (liked) accent else foreground)
-                }
-                if (onDislike != null) IconButton(onClick = onDislike) {
-                    Icon(if (disliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown,
-                        if (disliked) "Remove dislike" else "Dislike", tint = if (disliked) accent else foreground)
+                        style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (onSave != null) IconButton(onClick = onSave) {
                     Icon(if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                        if (saved) "Remove from saved music" else "Save music", tint = if (saved) accent else foreground)
+                        if (saved) "Remove from saved music" else "Save music",
+                        Modifier.size(22.dp), tint = if (saved) accent else secondary)
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
+            if (playbackError.isNotBlank()) {
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(playbackError, Modifier.weight(1f), color = secondary, style = MaterialTheme.typography.bodySmall)
+                    if (onRetry != null) TextButton(onClick = onRetry) { Text("Retry") }
+                }
+            }
+            var scrub by remember(title, artist, duration, playbackReady) { mutableStateOf<Float?>(null) }
+            val fraction = scrub ?: if (duration > 0) (positionMs.toFloat() / duration).coerceIn(0f, 1f) else 0f
+            val shownPosition = scrub?.let { (it * duration).toLong() } ?: positionMs
+            Slider(
+                value = fraction, enabled = playbackReady && duration > 0,
+                onValueChange = { scrub = it },
+                onValueChangeFinished = {
+                    scrub?.let { onSeek((it * duration).toLong().coerceIn(0L, duration)) }
+                    scrub = null
+                },
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Track position" },
+                thumb = {
+                    Box(Modifier.size(10.dp).background(if (duration > 0) accent else Color.Transparent, CircleShape))
+                },
+                track = {
+                    Box(Modifier.fillMaxWidth().height(3.dp).background(foreground.copy(alpha = .14f), CircleShape)) {
+                        Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(accent, CircleShape))
+                    }
+                }
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(formatMusicTime(shownPosition), color = secondary, style = MaterialTheme.typography.labelSmall)
+                Text(if (duration > 0) "-" + formatMusicTime((duration - shownPosition).coerceAtLeast(0L)) else "–:––",
+                    color = secondary, style = MaterialTheme.typography.labelSmall)
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onShuffleToggle, enabled = playbackReady) {
                     Icon(Icons.Outlined.Shuffle, if (shuffleEnabled) "Shuffle on" else "Shuffle off",
-                        tint = if (shuffleEnabled) accent else secondary)
+                        Modifier.size(20.dp), tint = if (shuffleEnabled) accent else secondary)
+                }
+                IconButton(onClick = onPrevious, enabled = canGoPrevious) {
+                    Icon(Icons.Outlined.SkipPrevious, "Previous track", Modifier.size(30.dp))
+                }
+                FilledIconButton(onClick = onPlayPause, enabled = playbackReady,
+                    modifier = Modifier.size(60.dp),
+                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = foreground,
+                        contentColor = colors.background)) {
+                    if (isBuffering && playbackError.isBlank()) {
+                        CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
+                    } else {
+                        Icon(if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            if (isPlaying) "Pause" else "Play", Modifier.size(32.dp))
+                    }
+                }
+                IconButton(onClick = onNext, enabled = canGoNext) {
+                    Icon(Icons.Outlined.SkipNext, "Next track", Modifier.size(30.dp))
                 }
                 IconButton(onClick = onRepeatCycle, enabled = playbackReady) {
                     Icon(if (repeatMode == 1) Icons.Outlined.RepeatOne else Icons.Outlined.Repeat,
                         when (repeatMode) { 1 -> "Repeat one"; 2 -> "Repeat all"; else -> "Repeat off" },
-                        tint = if (repeatMode != 0) accent else secondary)
+                        Modifier.size(20.dp), tint = if (repeatMode != 0) accent else secondary)
                 }
-                IconButton(onClick = { showInfo = true }) { Icon(Icons.Outlined.Info, "Track information", tint = accent) }
-                IconButton(onClick = { showQueue = true }) { Icon(Icons.Outlined.QueueMusic, "Playing next", tint = accent) }
+            }
+            Spacer(Modifier.height(16.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically) {
+                if (onLike != null) IconButton(onClick = onLike) {
+                    Icon(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
+                        if (liked) "Unlike" else "Like", Modifier.size(20.dp), tint = if (liked) accent else secondary)
+                }
+                if (onDislike != null) IconButton(onClick = onDislike) {
+                    Icon(if (disliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown,
+                        if (disliked) "Remove dislike" else "Dislike", Modifier.size(20.dp),
+                        tint = if (disliked) accent else secondary)
+                }
+                if (onDownload != null) IconButton(onClick = onDownload) {
+                    Icon(Icons.Outlined.Download, "Download audio", Modifier.size(21.dp), tint = secondary)
+                }
+                IconButton(onClick = { showQueue = true }) {
+                    Icon(Icons.Outlined.QueueMusic, "Playing next", Modifier.size(22.dp), tint = secondary)
+                }
             }
             Spacer(Modifier.height(16.dp))
         }
@@ -241,7 +264,7 @@ internal fun MusicNowPlayingScreen(
     if (showQueue) ModalBottomSheet(onDismissRequest = { showQueue = false }) {
         Column(Modifier.fillMaxWidth().heightIn(max = 540.dp).verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 12.dp)) {
-            Text("Playing next", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text("Playing next", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium)
             Text(title, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(vertical = 12.dp),
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (queueItems.isEmpty()) Text("Queue is empty.", style = MaterialTheme.typography.bodyMedium)

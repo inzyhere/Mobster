@@ -10,7 +10,6 @@ fun HomeDashboard(
     onOpenNotifications: () -> Unit = {},
     onOpenMovies: () -> Unit = {},
     homeReselectKey: Int = 0,
-    onOfficialVideo: ((String?, String, String) -> Unit)? = null,
     onOpenMusic: (() -> Unit)? = null
 ) {
     VideoDiscoverySection(
@@ -19,7 +18,6 @@ fun HomeDashboard(
         onSearch = onSearch,
         onOpenNotifications = onOpenNotifications,
         onOpenMovies = onOpenMovies,
-        onOfficialVideo = onOfficialVideo,
         onOpenMusic = onOpenMusic,
     )
 }

@@ -29,6 +29,8 @@ class DatabaseRateLimitMiddleware:
 
     @staticmethod
     def _policy(path, method):
+        if path.startswith("/media/terabox/") and method in {"GET", "HEAD"}:
+            return ("creator-playback", 120, 60)
         if path == "/storage/cloudflare/callback" and method == "GET":
             return ("creator-consent-callback", 20, 60)
         if path in {"/me/storage/connections", "/me/uploads/policy"} and method == "GET":
@@ -36,7 +38,7 @@ class DatabaseRateLimitMiddleware:
         if path.startswith("/me/storage/") and method in {"GET", "POST"}:
             if path.endswith("/publish") and method == "POST":
                 return ("creator-publication", 6, 60)
-            if path.endswith("/part") and method == "POST":
+            if path.endswith(("/part", "/chunk")) and method == "POST":
                 return ("creator-upload-part", 120, 60)
             return ("creator-storage-control", 30, 60)
         if path in {"/moderation/live-chat","/moderation/live-chat-reports"} and method in {"GET","POST"}:
@@ -193,7 +195,7 @@ class DatabaseRateLimitMiddleware:
         path = environ.get("PATH_INFO", "")
         method = environ.get("REQUEST_METHOD", "GET").upper()
         policy = self._policy(path, method)
-        creator_storage = (path.startswith("/me/storage/") or
+        creator_storage = (path.startswith(("/me/storage/", "/media/terabox/")) or
             path in {"/me/uploads/policy", "/storage/cloudflare/callback"})
         music_feed = path == "/feed" and method == "GET" and "music" in parse_qs(
             environ.get("QUERY_STRING", "")).get("surface", [])

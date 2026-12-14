@@ -1,8 +1,4 @@
-"""Owner-bound multipart lifecycle. No production capacity verifier exists yet.
-
-The verifier is injected by the backend, never selected by a request or an
-environment flag. Completed transfers are private staging objects, not posts.
-"""
+"""Owner-bound multipart lifecycle with backend-verified capacity."""
 from datetime import datetime, timedelta, timezone
 
 from .creator_cloud_onboarding import CloudConsentError, _owner
@@ -14,6 +10,10 @@ from .creator_storage_router import resolve_creator_transfer
 
 class MultipartUnavailable(CloudConsentError):
     pass
+
+
+class RejectedMedia(CloudConsentError):
+    """Definitive byte or format mismatch, distinct from provider outages."""
 
 
 class MultipartConflict(CloudConsentError):
@@ -55,7 +55,7 @@ class CreatorMultipartService:
         return result
 
     def create(self, owner, payload):
-        if not isinstance(payload, dict) or set(payload) != {"uploadId","connectionId","sizeBytes","mimeType"}:
+        if not isinstance(payload, dict) or set(payload) - {"blockMd5"} != {"uploadId","connectionId","sizeBytes","mimeType"}:
             raise CloudConsentError("invalid multipart request")
         owner, upload_id, connection_id = _owner(owner), _owner(payload["uploadId"]), _owner(payload["connectionId"])
         size, mime = payload["sizeBytes"], payload["mimeType"]
@@ -71,6 +71,12 @@ class CreatorMultipartService:
         if prior:
             if (str(prior[0]),str(prior[1]),int(prior[2]),prior[3]) != (owner,connection_id,size,mime):
                 raise MultipartConflict("multipart request conflicts")
+            if "blockMd5" in payload:
+                with self.connect() as db, db.cursor() as cur:
+                    cur.execute("SELECT block_md5 FROM mobster_terabox_manifest WHERE upload_id=%s", (upload_id,))
+                    saved = cur.fetchone()
+                    if not saved or saved[0] != payload["blockMd5"]:
+                        raise MultipartConflict("upload source changed")
             return self.status(owner,upload_id)
         provider, subject, credentials = self.store.read_authorization(owner, connection_id)
         evidence = self._verified(owner, connection_id, provider, subject)
@@ -79,6 +85,10 @@ class CreatorMultipartService:
             raise MultipartUnavailable("media exceeds configured upload limit")
         bucket, bucket_id = credentials.get("bucket_name"), credentials.get("bucket_id")
         transfer = self._transfer(owner,connection_id,provider,subject,bucket,bucket_id)
+        if provider == "terabox":
+            transfer.prepare(upload_id, size, mime, payload.get("blockMd5"))
+        elif "blockMd5" in payload:
+            raise CloudConsentError("unexpected manifest")
         expires = datetime.now(timezone.utc) + timedelta(hours=24)
         with self.connect() as db:
             created = reserve_creator_capacity(db,owner,upload_id,size,evidence)
@@ -87,6 +97,8 @@ class CreatorMultipartService:
                     cur.execute("""INSERT INTO mobster_creator_multipart_intent
                         (upload_id,bucket_name,provider_bucket_id,mime_type,expires_at)
                         VALUES (%s,%s,%s,%s,%s)""",(upload_id,bucket,bucket_id,mime,expires))
+                    if provider == "terabox":
+                        transfer.save_manifest(cur)
         if not created:
             # A concurrent intent or orphan reservation must be inspected, never retried.
             with self.connect() as db, db.cursor() as cur:
@@ -108,7 +120,9 @@ class CreatorMultipartService:
                      target.provider_upload_id,size,target.part_size,expires))
                 cur.execute("""UPDATE mobster_creator_multipart_intent SET state='created',
                     updated_at=clock_timestamp() WHERE upload_id=%s AND state='initiating'""",(upload_id,))
-            return self._status(target,"uploading",expires,[])
+            acknowledged = ([p["PartNumber"] for p in transfer.uploaded_parts(target)]
+                            if provider == "terabox" else [])
+            return self._status(target,"uploading",expires,acknowledged)
         except Exception:
             # Timeout or lost acknowledgement: keep reservation and do not retry.
             with self.connect() as db, db.cursor() as cur:
@@ -179,7 +193,7 @@ class CreatorMultipartService:
             self._mark(owner,upload_id,transition,done)
         else:
             self._mark_completed(owner,upload_id,version)
-        # Even after abort, keep the reservation until provider cleanup is confirmed.
+        # Aborted and ambiguous attempts retain their reservations until reconciled.
         return self._status(target,done,expires)
 
     def _mark(self, owner, upload_id, previous, state):
@@ -198,3 +212,7 @@ class CreatorMultipartService:
                 (version,upload_id,owner))
             if cur.rowcount != 1:
                 raise MultipartConflict("multipart state changed")
+            # A completed TeraBox object counts against the provider's live quota.
+            cur.execute("""UPDATE mobster_creator_storage_reservation SET released_at=now()
+                           WHERE upload_id=%s AND owner_account_id=%s AND provider='terabox'""",
+                        (upload_id, owner))

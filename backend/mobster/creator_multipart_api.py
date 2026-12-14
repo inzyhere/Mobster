@@ -1,15 +1,11 @@
-"""Authenticated creator multipart HTTP boundary.
-
-No environment flag grants access to this service: deployments must inject
-a trusted capacity verifier, and no production verifier is available yet.
-"""
+"""Authenticated creator multipart HTTP boundary."""
 import re
 
 from .creator_cloud_onboarding import CloudConsentError
 from .creator_multipart_service import MultipartConflict, MultipartUnavailable
 
 ROOT = "/me/storage/uploads"
-_SESSION = re.compile(r"^/me/storage/uploads/([0-9a-fA-F-]{36})(?:/(part|complete|abort|publish))?$")
+_SESSION = re.compile(r"^/me/storage/uploads/([0-9a-fA-F-]{36})(?:/(part|chunk|complete|abort|publish))?$")
 
 
 def matches(path):
@@ -40,6 +36,9 @@ def dispatch(api, environ, start_response, request_id):
                 "Creator storage uploads are not available")
         if path == ROOT:
             result = service.create(owner, api._read_json(environ))
+        elif action == "chunk":
+            from .terabox_transfer import relay_part
+            result = relay_part(service, owner, match.group(1), environ)
         elif action is None:
             result = service.status(owner, match.group(1))
         else:

@@ -11,15 +11,12 @@ import java.net.URL
 import android.webkit.CookieManager
 import org.json.JSONArray
 import android.widget.Toast
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -29,7 +26,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -50,21 +46,16 @@ import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.material.ExperimentalMaterialApi
@@ -93,13 +84,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -263,7 +252,6 @@ fun VideoDiscoverySection(
     onSearch: () -> Unit = {},
     onOpenNotifications: () -> Unit = {},
     onOpenMovies: () -> Unit = {},
-    onOfficialVideo: ((String?, String, String) -> Unit)? = null,
     onOpenMusic: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -409,7 +397,7 @@ fun VideoDiscoverySection(
     // viewport or Home is covered, the service continues and the mini player
     // can attach without a second decoder or a competing PlayerView.
     androidx.compose.runtime.DisposableEffect(activePlayer?.url, homeScreenResumed) {
-        val ownedUrl = activePlayer?.url?.takeIf { homeScreenResumed && youtubeVideoId(it) == null }
+        val ownedUrl = activePlayer?.url?.takeIf { homeScreenResumed }
         if (ownedUrl != null) MobsterInlineVideoSurface.owner.value = ownedUrl
         onDispose {
             if (ownedUrl != null && MobsterInlineVideoSurface.owner.value == ownedUrl)
@@ -908,7 +896,6 @@ fun VideoDiscoverySection(
             feedQuery = feedQuery.ifBlank { query }
             message = "Refreshing your feed…"
             activePlayer = null
-            onOfficialVideo?.invoke(null, "", "")
             MobsterPlaybackService.stopForSurfaceChange()
             listState.scrollToItem(0)
             try {
@@ -1025,7 +1012,7 @@ fun VideoDiscoverySection(
         val firstIndex = activeIndex + 1
         val candidates = (firstIndex until minOf(videos.size, firstIndex + 1))
             .mapNotNull { index -> videos.getOrNull(index)?.takeUnless {
-                it.isLive || MobsterPlaybackRouter.route(it.url) is MobsterPlaybackRouter.Route.OfficialPlayer
+                it.isLive || MobsterPlaybackRouter.youtubeVideoId(it.url) != null
             }?.let { index to it } }
         kotlinx.coroutines.coroutineScope {
             candidates.map { (candidateIndex, candidate) ->
@@ -1146,8 +1133,7 @@ fun VideoDiscoverySection(
             if (playing != null && candidate != null &&
                     (candidate.url != playing.url || candidate.url == suppressedAutoPlayUrl)) {
                 // Leave the native service playing; its mini player takes over
-                // as the inline card leaves the viewport. Official embeds remain
-                // scoped to their provider-controlled view.
+                // as the inline card leaves the viewport.
                 activePlayer = null
             }
         }
@@ -1245,7 +1231,6 @@ fun VideoDiscoverySection(
     }
     fun openPrimarySource(url: String) {
         activePlayer = null
-        onOfficialVideo?.invoke(null, "", "")
         MobsterPlaybackService.stopForSurfaceChange()
         openPrimaryProviderSource(context,url)
     }
@@ -1401,15 +1386,14 @@ fun VideoDiscoverySection(
                 video = video,
                 isPlaying = activePlayer?.url == video.url,
                 isFullscreen = false,
-                onFullscreenChange = { enterFullscreen, positionMs, wasPlaying ->
+                onFullscreenChange = { enterFullscreen, positionMs ->
                     if (enterFullscreen) {
                         // Release the card surface while preserving its native service
-                        // session. Official embeds save their playhead before reopening.
+                        // session.
                         activePlayer = null
-                        onOfficialVideo?.invoke(null, "", "")
                         context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
                             putExtra(VideoPlayerActivity.EXTRA_START_POSITION_MS, positionMs)
-                            putExtra(VideoPlayerActivity.EXTRA_ATTACH_ACTIVE_VIDEO, youtubeVideoId(video.url) == null)
+                            putExtra(VideoPlayerActivity.EXTRA_ATTACH_ACTIVE_VIDEO, true)
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, video.url)
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, video.title)
                             putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, video.thumbnail)
@@ -1432,7 +1416,7 @@ fun VideoDiscoverySection(
                                 VideoPlayerActivity.EXTRA_PLAYER_QUEUE_JSON,
                                 encodePlayerQueue(
                                     videos.dropWhile { it.url != video.url }.drop(1)
-                                        .filter { !it.isLive && !it.isShort && (!it.isMusic || youtubeVideoId(it.url) != null) }
+                                        .filter { !it.isLive && !it.isShort && (!it.isMusic || MobsterPlaybackRouter.youtubeVideoId(it.url) != null) }
                                         .take(20)
                                         .map {
                                             PlayerQueueItem(
@@ -1447,8 +1431,7 @@ fun VideoDiscoverySection(
                                         }
                                 )
                             )
-                            putExtra(VideoPlayerActivity.EXTRA_START_FULLSCREEN, youtubeVideoId(video.url) == null)
-                            putExtra(VideoPlayerActivity.EXTRA_START_PLAYING, wasPlaying)
+                            putExtra(VideoPlayerActivity.EXTRA_START_FULLSCREEN, true)
                         })
                     }
                 },
@@ -1484,8 +1467,7 @@ fun VideoDiscoverySection(
                     // Explicit user play overrides a previous "Open original" suppression.
                     suppressedAutoPlayUrl = ""
                     manuallyClosedVideo = ""
-                    if (video.isMusic && youtubeVideoId(video.url) == null) {
-                        onOfficialVideo?.invoke(null, "", "")
+                    if (video.isMusic && MobsterPlaybackRouter.youtubeVideoId(video.url) == null) {
                         // Hand audio-only sources to the dedicated audio UI. It owns
                         // the same playback service, so the Home card must release
                         // its inline ownership before the Activity starts.
@@ -1507,10 +1489,6 @@ fun VideoDiscoverySection(
                                         thumbnail = it.thumbnail, uploader = it.uploader, platform = it.platform) }))
                         })
                     } else {
-                        onOfficialVideo?.invoke(null, "", "")
-                        if (youtubeVideoId(video.url) != null) {
-                            MobsterPlaybackService.stopForExplicitVideo()
-                        }
                         activePlayer = video
                     }
                 },
@@ -1520,7 +1498,6 @@ fun VideoDiscoverySection(
                     // before launching the original source and suppress this card's
                     // automatic restart when the user returns to the feed.
                     suppressedAutoPlayUrl = video.url
-                    onOfficialVideo?.invoke(null, "", "")
                     MobsterPlaybackService.stopForSurfaceChange()
                     activePlayer = null
                     context.startActivity(Intent(context, BrowserActivity::class.java).apply {
@@ -1700,7 +1677,7 @@ private fun FeedVideoCard(
     video: FeedVideo,
     isPlaying: Boolean,
     isFullscreen: Boolean,
-    onFullscreenChange: (Boolean, Long, Boolean) -> Unit,
+    onFullscreenChange: (Boolean, Long) -> Unit,
     onClosePlayer: () -> Unit,
     onPlay: () -> Unit,
     onLike: () -> Unit,
@@ -1845,7 +1822,6 @@ private fun FeedVideoCard(
                     put("referer", video.url)
                     put("user-agent", runCatching { android.webkit.WebSettings.getDefaultUserAgent(context) }.getOrDefault(""))
                 }.toString()
-                val officialYouTubeId = youtubeVideoId(video.url)
                 val playbackStarted = {
                     WatchHistoryStore.record(context, WatchHistoryEntry(
                         url = video.url, title = video.title, thumbnail = video.thumbnail,
@@ -1854,7 +1830,7 @@ private fun FeedVideoCard(
                 }
                 val downloadAction = {
                     revealPlayerOverlay()
-                    onFullscreenChange(false, currentPositionMs, playerIsActuallyPlaying)
+                    onFullscreenChange(false, currentPositionMs)
                     onDownload()
                 }
                 val pulseProvider = when (video.platform.trim().lowercase()) {
@@ -1871,49 +1847,28 @@ private fun FeedVideoCard(
                 // small-then-expand jump and preventing artificial digital zoom.
                 val feedAspectRatio = video.aspectRatio.takeIf { it.isFinite() && it in 0.45f..2.4f }
                     ?: (16f / 9f)
-                Box(Modifier.fillMaxWidth().then(if (officialYouTubeId != null) Modifier.heightIn(min = 200.dp) else Modifier)
+                Box(Modifier.fillMaxWidth()
                     .aspectRatio(feedAspectRatio).clipToBounds()) {
-                    if (officialYouTubeId != null) {
-                        YouTubeCustomPlayer(
-                            videoId = officialYouTubeId,
-                            mediaTitle = video.title,
-                            showPlayerMenu = false,
-                            modifier = Modifier.fillMaxSize(),
-                            onPlaybackStarted = playbackStarted,
-                            isFullscreen = isFullscreen,
-                            onToggleFullscreen = { revealPlayerOverlay(); onFullscreenChange(!isFullscreen, currentPositionMs, playerIsActuallyPlaying) },
-                            onDownload = downloadAction,
-                            onDoubleTapLike = { if (!video.isLive) setLiked(true) },
-                            autoplayMuted = false,
-                            shouldPlay = isPlaying,
-                            resumeProgress = true,
-                            providerControls = true,
-                            onProgress = { position, _ -> currentPositionMs = position },
-                            onPlayingChanged = { playerIsActuallyPlaying = it },
-                            onUserInteraction = ::revealPlayerOverlay
-                        )
-                    } else {
-                        ResolvedMediaPlayer(
-                            pageUrl = video.url,
-                            mediaTitle = video.title,
-                            requestHeadersJson = headers,
-                            modifier = Modifier.fillMaxSize(),
-                            thumbnailUrl = video.thumbnail,
-                            autoplayMuted = false,
-                            uploader = video.uploader,
-                            platform = video.platform,
-                            recommendationSurface = when { video.isMusic -> "music"; video.isLive -> "live"; else -> "home" },
-                            showPlayerMenu = false,
-                            isFullscreen = isFullscreen,
-                            onToggleFullscreen = { revealPlayerOverlay(); onFullscreenChange(!isFullscreen, currentPositionMs, playerIsActuallyPlaying) },
-                            onDoubleTapLike = { if (!video.isLive) setLiked(true) },
-                            onDownload = downloadAction,
-                            onPlaybackStarted = playbackStarted,
-                            onProgress = { position, _ -> currentPositionMs = position },
-                            onPlayingChanged = { playerIsActuallyPlaying = it },
-                            onUserInteraction = ::revealPlayerOverlay
-                        )
-                    }
+                    ResolvedMediaPlayer(
+                        pageUrl = video.url,
+                        mediaTitle = video.title,
+                        requestHeadersJson = headers,
+                        modifier = Modifier.fillMaxSize(),
+                        thumbnailUrl = video.thumbnail,
+                        autoplayMuted = false,
+                        uploader = video.uploader,
+                        platform = video.platform,
+                        recommendationSurface = if (video.isLive) "live" else "home",
+                        showPlayerMenu = false,
+                        isFullscreen = isFullscreen,
+                        onToggleFullscreen = { revealPlayerOverlay(); onFullscreenChange(!isFullscreen, currentPositionMs) },
+                        onDoubleTapLike = { if (!video.isLive) setLiked(true) },
+                        onDownload = downloadAction,
+                        onPlaybackStarted = playbackStarted,
+                        onProgress = { position, _ -> currentPositionMs = position },
+                        onPlayingChanged = { playerIsActuallyPlaying = it },
+                        onUserInteraction = ::revealPlayerOverlay
+                    )
                     if (!pulseStreamId.isNullOrBlank()) {
                         MobsterPulseOverlay(
                             streamId = pulseStreamId,
@@ -1922,11 +1877,11 @@ private fun FeedVideoCard(
                             modifier = Modifier.fillMaxSize()
                         )
                     }
-                    if (playerOverlayVisible && officialYouTubeId == null) {
+                    if (playerOverlayVisible) {
                         Row(
                             modifier = Modifier.align(Alignment.TopCenter)
                                 .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                                .padding(start = 8.dp, end = 52.dp, top = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.End
                         ) {
@@ -1935,12 +1890,13 @@ private fun FeedVideoCard(
                                     Icon(
                                         if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                                         contentDescription = if (liked) "Unlike" else "Like",
+                                        modifier = Modifier.size(20.dp),
                                         tint = if (liked) MobsterPalette.BrandRed else Color.White
                                     )
                                 }
                             }
                             IconButton(onClick = downloadAction) {
-                                Icon(Icons.Outlined.Download, contentDescription = "Download", tint = Color.White)
+                                Icon(Icons.Outlined.Download, contentDescription = "Download", modifier = Modifier.size(20.dp), tint = Color.White)
                             }
                             if (isLandscape) {
                                 FeedVideoOverflowMenu(
@@ -1969,14 +1925,8 @@ private fun FeedVideoCard(
                             modifier = Modifier.align(Alignment.TopStart).padding(4.dp)
                                 .background(Color.Black.copy(alpha = 0.55f), CircleShape)
                         ) {
-                            Icon(Icons.Outlined.Close, contentDescription = "Close player", tint = Color.White)
+                            Icon(Icons.Outlined.Close, contentDescription = "Close player", modifier = Modifier.size(20.dp), tint = Color.White)
                         }
-                    }
-                }
-                if (officialYouTubeId != null) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = { onFullscreenChange(true, currentPositionMs, playerIsActuallyPlaying) }) { Text("Open player") }
-                        TextButton(onClick = onClosePlayer) { Text("Close") }
                     }
                 }
             } else {
@@ -2058,7 +2008,7 @@ private fun FeedVideoCard(
                 .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(video.title, style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.clickable(onClick = onPlay))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -2074,7 +2024,7 @@ private fun FeedVideoCard(
                             }
                         }
                     }
-                    Column(Modifier.weight(1f)) {
+                    Column(Modifier.weight(1f).padding(start = 6.dp)) {
                         Text(video.uploader.ifBlank { video.platform }, style = MaterialTheme.typography.bodyMedium,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val metadata = buildList {
@@ -2088,13 +2038,14 @@ private fun FeedVideoCard(
                     if (!video.isLive) {
                         IconButton(onClick = { setLiked(!liked) }) {
                             Icon(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
-                                if (liked) "Unlike" else "Like",
-                                tint = if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                                if (liked) "Unlike" else "Like", modifier = Modifier.size(20.dp),
+                                tint = if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     IconButton(onClick = ::toggleSaved) {
                         Icon(if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder, if (saved) "Remove from saved" else "Save",
-                            tint = if (saved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                            modifier = Modifier.size(21.dp),
+                            tint = if (saved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     FeedVideoOverflowMenu(
                         expanded = moreExpanded, onExpandedChange = { moreExpanded = it }, video = video,
@@ -2142,7 +2093,7 @@ private fun FeedVideoOverflowMenu(
             onClick = { onExpandedChange(true) },
             modifier = Modifier.size(MobsterTouchTarget.minimum)
         ) {
-            Icon(Icons.Outlined.MoreHoriz, contentDescription = "More video actions", tint = iconTint)
+            Icon(Icons.Outlined.MoreHoriz, contentDescription = "More video actions", modifier = Modifier.size(21.dp), tint = iconTint)
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { onExpandedChange(false) }) {
             if (!video.isLive) {

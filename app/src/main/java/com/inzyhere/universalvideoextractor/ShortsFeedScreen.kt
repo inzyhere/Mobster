@@ -3,7 +3,6 @@ package com.inzyhere.universalvideoextractor
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Environment
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.widget.Toast
@@ -36,7 +35,6 @@ import androidx.compose.material.icons.outlined.VolumeOff
 import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -76,15 +74,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import androidx.work.Data
-import androidx.work.ExistingWorkPolicy
-import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.WorkManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import java.io.File
-import java.util.UUID
 
 internal data class ShortFeedVideo(
     val url: String, val title: String, val thumbnail: String,
@@ -113,7 +105,7 @@ private fun formatShortCount(value: Long): String = when {
  * with tracking parameters, short links, or alternate YouTube URL forms.
  */
 private fun shortsDedupKey(video: ShortFeedVideo): String {
-    youtubeVideoId(video.url)?.let { return "youtube:$it" }
+    MobsterPlaybackRouter.youtubeVideoId(video.url)?.let { return "youtube:$it" }
     val parsed = runCatching { android.net.Uri.parse(video.url) }.getOrNull()
     val host = parsed?.host?.lowercase()?.removePrefix("www.").orEmpty()
     val path = parsed?.path.orEmpty().trimEnd('/').ifBlank { "/" }.lowercase()
@@ -618,12 +610,6 @@ internal fun ShortsFeedScreen(
                     playbackCoordinator = playbackCoordinator,
                     isActive = index == pager.settledPage && screenResumed && !musicActive,
                     shouldPrepare = shouldPrepare && !musicActive,
-                    onVerticalSwipe = { delta ->
-                        if (index == pager.settledPage && !pager.isScrollInProgress) {
-                            val next = (index + delta).coerceIn(0, videos.lastIndex)
-                            if (next != index) scope.launch { pager.animateScrollToPage(next) }
-                        }
-                    },
                     onEnded = {
                         FeedEngagement.record(context, "watch_complete", video.url, video.title,
                             video.uploader, video.platform, value = video.duration.toLong(),
@@ -686,15 +672,16 @@ internal fun ShortsFeedScreen(
                 }
             }
             Text(if (initialVideos.isNotEmpty()) "Search Shorts" else "Shorts",
-                color = chromeColor, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                color = chromeColor, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
             Spacer(Modifier.weight(1f))
             if (musicActive && videos.isNotEmpty()) {
                 TextButton(onClick = { MobsterPlaybackService.stopForExplicitVideo() }) {
                     Text("Play Shorts", color = chromeColor)
                 }
             } else if (initialVideos.isEmpty() && videos.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Auto-scroll", color = chromeColor, style = MaterialTheme.typography.labelMedium)
-                Switch(checked = autoScroll, onCheckedChange = {
+                Text("Auto-scroll", modifier = Modifier.padding(end = 10.dp), color = chromeColor, style = MaterialTheme.typography.labelMedium)
+                Switch(checked = autoScroll, modifier = Modifier.graphicsLayer { scaleX = .85f; scaleY = .85f },
+                    onCheckedChange = {
                     autoScroll = it
                     MobsterFeedOwner.capture().preferences(context, "mobster_shorts")
                         .edit().putBoolean("auto_scroll", it).apply()
@@ -718,7 +705,7 @@ internal fun ShortsFeedScreen(
                 noun = "Shorts")
         }
         if (loading && videos.isNotEmpty()) {
-            LinearProgressIndicator(Modifier.align(Alignment.BottomCenter).fillMaxWidth())
+            LinearProgressIndicator(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp))
         }
     }
     downloadTarget?.let { video ->
@@ -745,12 +732,11 @@ private fun shortsCreatorKey(video: ShortFeedVideo): String =
 @Composable
 private fun ShortVideoPage(
     video: ShortFeedVideo, index: Int, playbackCoordinator: ShortsPlaybackCoordinator,
-    isActive: Boolean, shouldPrepare: Boolean, onVerticalSwipe: (Int) -> Unit,
+    isActive: Boolean, shouldPrepare: Boolean,
     onEnded: () -> Unit, onLike: () -> Unit, onDislike: () -> Unit,
     onSave: () -> Unit, onNotInterested: () -> Unit, onDownload: () -> Unit, onOpen: () -> Unit
 ) {
     val context = LocalContext.current
-    val usesOfficialYouTubePlayer = youtubeVideoId(video.url) != null
     val accountToken by YouTubeAccountSession.accessToken.collectAsState()
     val accountProfileRevision by YouTubeAccountSession.profileRevision.collectAsState()
     val actionScope = rememberCoroutineScope()
@@ -815,18 +801,11 @@ private fun ShortVideoPage(
         disliked = cloudDisliked.any { it.url == video.url }
         saved = cloudSaved.any { it.url == video.url }
     }
-        var satisfaction by remember(video.url) { mutableStateOf(FeedEngagement.satisfaction(context, video.url, "shorts")) }
+    var satisfaction by remember(video.url) { mutableStateOf(FeedEngagement.satisfaction(context, video.url, "shorts")) }
     var showSatisfactionDialog by remember(video.url) { mutableStateOf(false) }
     var muted by remember(video.url) { mutableStateOf(false) }
     var subtitlesEnabled by remember(video.url) { mutableStateOf(false) }
     var manuallyPaused by remember(video.url) { mutableStateOf(false) }
-    val controlsVisibility = rememberMobsterPlayerControlsVisibility(
-        playerKey = video.url,
-        isPlaying = !manuallyPaused,
-        isFullscreen = false,
-        autoHideDelayMs = 1_000L,
-        initiallyVisible = false
-    )
     var moreExpanded by remember(video.url) { mutableStateOf(false) }
     DisposableEffect(playbackCoordinator.player, playbackCoordinator.activeMediaId, video.url, isActive) {
         val player = playbackCoordinator.player
@@ -894,7 +873,7 @@ private fun ShortVideoPage(
     }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Box(
-            Modifier.fillMaxSize().then(if (usesOfficialYouTubePlayer) Modifier else Modifier.pointerInput(video.url, liked) {
+            Modifier.fillMaxSize().pointerInput(video.url, liked) {
                 var lastTapTime = 0L
                 var lastTapX = 0f
                 var lastTapY = 0f
@@ -947,7 +926,6 @@ private fun ShortVideoPage(
                                 pendingSingleTap = tapScope.launch {
                                     delay(300)
                                     manuallyPaused = !manuallyPaused
-                                    controlsVisibility.reveal()
                                     lastTapTime = 0L
                                     pendingSingleTap = null
                                 }
@@ -955,36 +933,18 @@ private fun ShortVideoPage(
                         }
                     }
                 }
-            })
+            }
         ) {
             ShortInlinePlayer(
                 video = video,
                 index = index,
                 coordinator = playbackCoordinator,
-                // Reserve separate space for Mobster actions. Do not cover an
-                // official embedded player's controls with our gesture layer.
-                modifier = if (usesOfficialYouTubePlayer)
-                    Modifier.fillMaxSize().padding(top = 64.dp, bottom = 144.dp, end = 56.dp)
-                else Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize(),
                 isActive = isActive,
                 shouldPlay = isActive && !manuallyPaused,
                 shouldPrepare = shouldPrepare,
                 muted = muted,
-                onVerticalSwipe = onVerticalSwipe,
-                onEnded = onEnded,
-                onDoubleTapLike = {
-                    if (nativeLibraryOwner != null) {
-                        MobsterNativeLibrary.requestReaction(context, nativeLibraryOwner!!, "liked",
-                            WatchHistoryEntry(video.url, video.title, video.thumbnail, video.uploader, video.platform), true)
-                    } else if (!liked) {
-                        liked = true
-                        disliked = false
-                        onLike()
-                        syncYouTubeRating("like")
-                    }
-                    showLikeBurst = false
-                    showLikeBurst = true
-                }
+                onEnded = onEnded
             )
         }
         if (showLikeBurst || likeBurstAlpha > 0f) {
@@ -1000,7 +960,7 @@ private fun ShortVideoPage(
             )
         }
         AnimatedVisibility(
-            visible = !usesOfficialYouTubePlayer && manuallyPaused,
+            visible = manuallyPaused && isActive && playbackCoordinator.activeMediaId == video.url,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.Center)
@@ -1009,20 +969,35 @@ private fun ShortVideoPage(
                 isPlaying = !manuallyPaused,
                 onClick = {
                     manuallyPaused = !manuallyPaused
-                    controlsVisibility.reveal()
                 },
-                buttonSize = 64.dp,
-                iconSize = 38.dp,
+                buttonSize = 56.dp,
+                iconSize = 30.dp,
                 backgroundAlpha = .38f
             )
         }
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(192.dp)
             .background(androidx.compose.ui.graphics.Brush.verticalGradient(
                 listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)))))
-        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = MobsterSpacing.md, end = 82.dp, bottom = MobsterSpacing.xxl),
+        val pausedHere = manuallyPaused && isActive && playbackCoordinator.activeMediaId == video.url
+        if (pausedHere) {
+            val player = playbackCoordinator.player
+            val duration = player.duration
+            if (duration > 0 && player.isCurrentMediaItemSeekable) {
+                var position by remember(video.url, player) { mutableLongStateOf(player.currentPosition.coerceAtLeast(0L)) }
+                MobsterSlimSeekBar(position, duration, onSeek = {
+                    if (player.currentMediaItem?.mediaId == video.url) {
+                        position = it
+                        player.seekTo(it)
+                    }
+                }, modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp))
+            }
+        }
+        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
+            .padding(start = MobsterSpacing.md, end = 68.dp, bottom = if (pausedHere) 60.dp else MobsterSpacing.xxl),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(video.title.removeSuffix(" - YouTube"), color = Color.White, style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             // Keep required license attribution, but never expose the provider/source
             // name in the user-facing Shorts overlay.
             if (video.license.isNotBlank()) {
@@ -1112,35 +1087,33 @@ private fun ShortVideoPage(
             verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            if (!usesOfficialYouTubePlayer) {
-                ShortActionButton(
-                    Icons.Outlined.ClosedCaption,
-                    if (subtitlesEnabled) "Turn subtitles off" else "Turn subtitles on",
-                    selected = subtitlesEnabled,
-                    selectedColor = MobsterPalette.BrandRed
-                ) {
-                    val player = playbackCoordinator.player
-                    val hasTextTracks = runCatching {
-                        player.currentTracks.groups.any { group ->
-                            group.type == androidx.media3.common.C.TRACK_TYPE_TEXT &&
-                                group.isSupported && group.length > 0
-                        }
-                    }.getOrDefault(false)
-                    if (!hasTextTracks) {
-                        Toast.makeText(context, "No subtitles available for this video.", Toast.LENGTH_SHORT).show()
-                    } else {
-                        runCatching {
-                            val nextEnabled = !subtitlesEnabled
-                            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                                .setTrackTypeDisabled(
-                                    androidx.media3.common.C.TRACK_TYPE_TEXT,
-                                    !nextEnabled
-                                ).build()
-                            subtitlesEnabled = nextEnabled
-                        }.onFailure {
-                            android.util.Log.w("MobsterShorts", "Could not toggle subtitles on the active player type=${it.javaClass.simpleName}")
-                            Toast.makeText(context, "Subtitle controls are temporarily unavailable.", Toast.LENGTH_SHORT).show()
-                        }
+            ShortActionButton(
+                Icons.Outlined.ClosedCaption,
+                if (subtitlesEnabled) "Turn subtitles off" else "Turn subtitles on",
+                selected = subtitlesEnabled,
+                selectedColor = MobsterPalette.BrandRed
+            ) {
+                val player = playbackCoordinator.player
+                val hasTextTracks = runCatching {
+                    player.currentTracks.groups.any { group ->
+                        group.type == androidx.media3.common.C.TRACK_TYPE_TEXT &&
+                            group.isSupported && group.length > 0
+                    }
+                }.getOrDefault(false)
+                if (!hasTextTracks) {
+                    Toast.makeText(context, "No subtitles available for this video.", Toast.LENGTH_SHORT).show()
+                } else {
+                    runCatching {
+                        val nextEnabled = !subtitlesEnabled
+                        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                            .setTrackTypeDisabled(
+                                androidx.media3.common.C.TRACK_TYPE_TEXT,
+                                !nextEnabled
+                            ).build()
+                        subtitlesEnabled = nextEnabled
+                    }.onFailure {
+                        android.util.Log.w("MobsterShorts", "Could not toggle subtitles on the active player type=${it.javaClass.simpleName}")
+                        Toast.makeText(context, "Subtitle controls are temporarily unavailable.", Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -1185,23 +1158,21 @@ private fun ShortVideoPage(
                     expanded = moreExpanded,
                     onDismissRequest = { moreExpanded = false }
                 ) {
-                    if (!usesOfficialYouTubePlayer) {
-                        DropdownMenuItem(
-                            text = { Text(if (muted) "Unmute" else "Mute") },
-                            leadingIcon = { Icon(if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp, null) },
-                            onClick = { moreExpanded = false; muted = !muted }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Choose subtitle language") },
-                            leadingIcon = { Icon(Icons.Outlined.ClosedCaption, null) },
-                            onClick = {
-                                moreExpanded = false
-                                showShortsSubtitleSelectionDialog(context, playbackCoordinator.player)
-                                subtitlesEnabled = androidx.media3.common.C.TRACK_TYPE_TEXT !in
-                                    playbackCoordinator.player.trackSelectionParameters.disabledTrackTypes
-                            }
-                        )
-                    }
+                    DropdownMenuItem(
+                        text = { Text(if (muted) "Unmute" else "Mute") },
+                        leadingIcon = { Icon(if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp, null) },
+                        onClick = { moreExpanded = false; muted = !muted }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Choose subtitle language") },
+                        leadingIcon = { Icon(Icons.Outlined.ClosedCaption, null) },
+                        onClick = {
+                            moreExpanded = false
+                            showShortsSubtitleSelectionDialog(context, playbackCoordinator.player)
+                            subtitlesEnabled = androidx.media3.common.C.TRACK_TYPE_TEXT !in
+                                playbackCoordinator.player.trackSelectionParameters.disabledTrackTypes
+                        }
+                    )
                     DropdownMenuItem(
                         text = { Text(if (disliked) "Remove dislike" else "Dislike") },
                         leadingIcon = { Icon(Icons.Outlined.ThumbDown, null) },
@@ -1329,15 +1300,15 @@ private fun ShortActionButton(
         label = "short-action-tint"
     )
     val scale by animateFloatAsState(
-        targetValue = if (selected) 1.16f else 1f,
+        targetValue = if (selected) 1.08f else 1f,
         label = "short-action-scale"
     )
-    IconButton(onClick = onClick, modifier = Modifier.size(56.dp)) {
+    IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
         Icon(
             imageVector = icon,
             contentDescription = description,
             tint = tint,
-            modifier = Modifier.size(32.dp).graphicsLayer {
+            modifier = Modifier.size(25.dp).graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
@@ -1406,20 +1377,16 @@ private fun ShortInlinePlayer(
     shouldPlay: Boolean,
     shouldPrepare: Boolean,
     muted: Boolean,
-    onVerticalSwipe: (Int) -> Unit,
-    onEnded: () -> Unit,
-    onDoubleTapLike: (() -> Unit)? = null
+    onEnded: () -> Unit
 ) {
     val context = LocalContext.current
     val pageUrl = video.url
     val thumbnail = video.thumbnail
-    val youtubeId = remember(pageUrl) { youtubeVideoId(pageUrl) }
     var prepared by remember(pageUrl) { mutableStateOf(false) }
     var failure by remember(pageUrl) { mutableStateOf("") }
     var buffering by remember(pageUrl) { mutableStateOf(true) }
     var firstFrameRendered by remember(pageUrl) { mutableStateOf(false) }
     var historyRecorded by remember(pageUrl) { mutableStateOf(false) }
-    var lastYoutubeWatchSecond by remember(pageUrl) { mutableStateOf(0L) }
     var prepareStartedAt by remember(pageUrl) { mutableStateOf(0L) }
     var resolverRefreshToken by remember(pageUrl) { mutableIntStateOf(0) }
     var manualRetryGeneration by remember(pageUrl) { mutableIntStateOf(0) }
@@ -1432,7 +1399,7 @@ private fun ShortInlinePlayer(
     }
 
     LaunchedEffect(pageUrl, shouldPrepare, prepared, resolverRefreshToken, manualRetryGeneration) {
-        if (youtubeId != null || !shouldPrepare || prepared || failure.isNotBlank()) return@LaunchedEffect
+        if (!shouldPrepare || prepared || failure.isNotBlank()) return@LaunchedEffect
         try {
             val resolverStartedAtMs = SystemClock.elapsedRealtime()
             android.util.Log.i(
@@ -1463,14 +1430,14 @@ private fun ShortInlinePlayer(
             if (!result.optBoolean("ok")) {
                 val detail = result.optString("error", "This source did not provide a playable video stream.")
                 val errorCode = result.optString("error_code")
-                val requiresOfficialPlayer = errorCode in setOf(
-                    "official_player_required", "invalid_source_url", "drm_restricted"
+                val restricted = errorCode in setOf(
+                    "authentication_required", "access_denied", "provider_verification_required", "drm_protected"
                 )
                 val transientFailure = result.optBoolean("retryable") || isTransientResolverFailure(detail)
                 val canTryLowerQuality = errorCode in setOf(
                     "compatible_stream_unavailable", "compatible_codec_unavailable"
                 )
-                if (resolverRefreshToken < 2 && (transientFailure || canTryLowerQuality) && !requiresOfficialPlayer) {
+                if (resolverRefreshToken < 2 && (transientFailure || canTryLowerQuality) && !restricted) {
                     if (transientFailure) delay(400L * (resolverRefreshToken + 1))
                     android.util.Log.w(
                         "MobsterPlaybackMetrics",
@@ -1480,9 +1447,7 @@ private fun ShortInlinePlayer(
                     failure = ""
                 } else {
                     failure = when {
-                        requiresOfficialPlayer -> "This video must be played on its original platform."
-                        errorCode == "authentication_required" || errorCode == "access_denied" ->
-                            "This source requires access that Mobster cannot provide. Open the original platform."
+                        restricted -> "This video requires access through the original platform."
                         errorCode == "rate_limited" ->
                             "The provider is temporarily limiting requests. Try again later."
                         else -> "This video couldn't be played right now. Retry or open the original source."
@@ -1551,7 +1516,7 @@ private fun ShortInlinePlayer(
                 mediaSource = MediaPlaybackCache.mediaSourceFactory(context, streamHeaders)
                     .createMediaSource(mediaItem)
                 // Only explicitly finite, progressive MP4 sources get a second
-                // independent MediaSource. Official embeds and merged/live streams
+                // independent MediaSource. Merged/live streams
                 // keep the existing single-player preload path.
                 if (video.duration in 1..180 && !result.optBoolean("is_live") &&
                     progressiveMp4) {
@@ -1597,7 +1562,7 @@ private fun ShortInlinePlayer(
     }
 
     LaunchedEffect(prepared, isActive, shouldPlay, muted, pageUrl, index, failure) {
-        if (isActive && (youtubeId != null || !prepared || failure.isNotBlank())) {
+        if (isActive && (!prepared || failure.isNotBlank())) {
             coordinator.awaitingSource(index)
         }
         if (prepared && failure.isBlank()) {
@@ -1623,7 +1588,7 @@ private fun ShortInlinePlayer(
     // Only the coordinator's currently active ExoPlayer may be attributed to a page.
     // Inactive pager pages must not credit the visible video's watch time.
     LaunchedEffect(shouldPlay, pageUrl) {
-        if (youtubeId != null || !shouldPlay) return@LaunchedEffect
+        if (!shouldPlay) return@LaunchedEffect
         var lastRecordedSecond = 0L
         while (true) {
             val player = coordinator.player
@@ -1646,7 +1611,7 @@ private fun ShortInlinePlayer(
     val activeNativePlayer = coordinator.player
     val ownsNativePlayer = coordinator.activeMediaId == pageUrl
     DisposableEffect(activeNativePlayer, pageUrl, isActive, ownsNativePlayer) {
-        if (youtubeId != null || !isActive || !ownsNativePlayer) {
+        if (!isActive || !ownsNativePlayer) {
             onDispose { }
         } else {
             val player = activeNativePlayer
@@ -1719,46 +1684,7 @@ private fun ShortInlinePlayer(
     }
 
     Box(modifier) {
-        if (youtubeId != null) {
-            if (isActive) {
-                YouTubeCustomPlayer(
-                    videoId = youtubeId,
-                    modifier = Modifier.fillMaxSize(),
-                    onPlaybackStarted = {
-                        if (!historyRecorded) {
-                            historyRecorded = true
-                            WatchHistoryStore.record(context, WatchHistoryEntry(
-                                pageUrl, video.title, thumbnail, video.uploader, video.platform
-                            ))
-                            FeedEngagement.record(context, "watch_start", pageUrl, video.title,
-                                video.uploader, video.platform, duration = video.duration.toLong(),
-                                surface = "shorts", thumbnail = thumbnail)
-                        }
-                    },
-                    isFullscreen = false,
-                    onToggleFullscreen = {},
-                    onDownload = {},
-                    onDoubleTapLike = onDoubleTapLike,
-                    shouldPlay = shouldPlay,
-                    onEnded = onEnded,
-                    onProgress = { positionMs, _ ->
-                        val second = positionMs / 1000L
-                        if (second >= lastYoutubeWatchSecond + 5L) {
-                            FeedEngagement.record(context, "watch_duration", pageUrl, video.title,
-                                video.uploader, video.platform, value = second,
-                                duration = video.duration.toLong(), surface = "shorts")
-                            lastYoutubeWatchSecond = second
-                        }
-                    },
-                    showFullscreenButton = false,
-                    providerControls = true,
-                    onVerticalSwipe = onVerticalSwipe
-                )
-            } else if (thumbnail.isNotBlank()) {
-                AsyncImage(model = thumbnail, contentDescription = null,
-                    modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            }
-        } else if (!isActive) {
+        if (!isActive) {
             if (thumbnail.isNotBlank()) {
                 AsyncImage(model = thumbnail, contentDescription = null,
                     modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)

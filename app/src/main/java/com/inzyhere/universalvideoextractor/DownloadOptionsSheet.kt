@@ -89,8 +89,8 @@ fun DownloadOptionsSheet(
         analyzing = true
         formats = emptyList()
         selected = emptySet()
-        if (audioOnly && MobsterPlaybackRouter.route(url) is MobsterPlaybackRouter.Route.OfficialPlayer) {
-            status = "This source requires its official player. Audio download is unavailable."
+        if (audioOnly && MobsterPlaybackRouter.youtubeVideoId(url) != null) {
+            status = "This source is available for video playback only."
             analyzing = false
             return@LaunchedEffect
         }

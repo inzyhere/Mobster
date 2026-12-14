@@ -104,7 +104,8 @@ internal object MobsterSession {
     suspend fun accept(value: JSONObject) = withContext(Dispatchers.IO) { lock.withLock { save(value) } }
 
     suspend fun call(method: String, path: String, body: JSONObject? = null, token: String? = null,
-                     idempotencyKey: String? = null, feedSession: String? = null): JSONObject =
+                     idempotencyKey: String? = null, feedSession: String? = null,
+                     chunk: ByteArray? = null, part: Int = 0): JSONObject =
         withContext(Dispatchers.IO) {
             val origin = BuildConfig.MOBSTER_ACCOUNT_API_URL
             if (origin.isBlank()) throw AccountError(503, "Account service is not connected in this build.")
@@ -113,11 +114,24 @@ internal object MobsterSession {
                 http.instanceFollowRedirects = false
                 http.requestMethod = method
                 http.connectTimeout = 15000
-                http.readTimeout = if (method == "POST" && path.startsWith("/uploads/") && path.endsWith("/finalize")) 180000 else 20000
+                http.readTimeout = when {
+                    chunk != null || (path.startsWith("/me/storage/uploads/") && path.endsWith("/publish")) -> 180000
+                    method == "POST" && path.startsWith("/uploads/") && path.endsWith("/finalize") -> 180000
+                    path.startsWith("/me/storage/") || path == "/me/uploads/policy" -> 60000
+                    else -> 20000
+                }
                 http.setRequestProperty("Accept", "application/json")
                 token?.let { http.setRequestProperty("Authorization", "Bearer " + it) }
                 idempotencyKey?.let { http.setRequestProperty("Idempotency-Key", it) }
                 feedSession?.let { http.setRequestProperty("X-Feed-Session", it) }
+                if (chunk != null) {
+                    require(body == null && part > 0 && method == "POST" && path.endsWith("/chunk"))
+                    http.doOutput = true
+                    http.setRequestProperty("X-Part-Number", part.toString())
+                    http.setRequestProperty("Content-Type", "application/octet-stream")
+                    http.setFixedLengthStreamingMode(chunk.size)
+                    http.outputStream.use { it.write(chunk) }
+                }
                 body?.let {
                     http.doOutput = true
                     http.setRequestProperty("Content-Type", "application/json")
@@ -158,8 +172,11 @@ internal object MobsterSession {
 
     suspend fun authenticated(method: String, path: String, body: JSONObject? = null,
                               expectedId: String? = accountId.value,
-                              idempotencyKey: String? = null, feedSession: String? = null): JSONObject = withContext(Dispatchers.IO) {
-        lock.withLock {
+                              idempotencyKey: String? = null, feedSession: String? = null,
+                              chunk: ByteArray? = null, part: Int = 0): JSONObject = withContext(Dispatchers.IO) {
+        // Serialize refresh, but don't hold up unrelated requests during cloud transfers.
+        val transfer = path.startsWith("/me/storage/") || path == "/me/uploads/policy"
+        val token = lock.withLock {
             val requestedOwner = expectedId ?: throw AccountError(401, "Sign in to your Mobster account.")
             var saved = session?.takeIf { it.getString("accountId") == requestedOwner }
                 ?: throw AccountError(401, "Sign in to your Mobster account.")
@@ -169,12 +186,22 @@ internal object MobsterSession {
                 // navigating away can leave a consumed token on disk.
                 saved = rotateAndSave(saved, requestedOwner)
             }
+            if (transfer) return@withLock saved.getString("accessToken")
             try {
-                call(method, path, body, saved.getString("accessToken"), idempotencyKey, feedSession)
+                return@withContext call(method, path, body, saved.getString("accessToken"), idempotencyKey, feedSession)
             } catch (failure: AccountError) {
                 if (failure.status == 401 && failure.code == "unauthorized") forget()
                 throw failure
             }
+        }
+        check(accountId.value == expectedId)
+        try {
+            call(method, path, body, token, idempotencyKey, feedSession, chunk, part)
+        } catch (failure: AccountError) {
+            if (failure.status == 401 && failure.code == "unauthorized") lock.withLock {
+                if (session?.optString("accessToken") == token) forget()
+            }
+            throw failure
         }
     }
 

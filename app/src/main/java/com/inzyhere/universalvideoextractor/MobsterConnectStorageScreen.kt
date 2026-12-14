@@ -10,6 +10,12 @@ import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import android.net.Uri
+import android.graphics.BitmapFactory
+import android.util.Base64
+import android.text.format.Formatter
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.delay
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
@@ -56,6 +62,7 @@ internal fun MobsterConnectStorageScreen(
         }
         Text("Connect your cloud account to upload content on Mobster.",
             color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (options.isEmpty() && message == null) LinearProgressIndicator(Modifier.fillMaxWidth())
         options.forEachIndexed { index, option ->
             if (index > 0) HorizontalDivider()
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -69,10 +76,11 @@ internal fun MobsterConnectStorageScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 OutlinedButton(
-                    enabled = option.connectAvailable && !option.connected && !option.connecting,
+                    enabled = option.connectAvailable && (!option.connected || option.id == "terabox") && !option.connecting,
                     onClick = { onConnect(option.id) },
                 ) {
                     Text(when {
+                        option.connected && option.id == "terabox" -> "Disconnect"
                         option.connected -> "Authorized"
                         option.connecting -> "Connecting…"
                         !option.connectAvailable -> "Unavailable"
@@ -102,7 +110,13 @@ internal fun MobsterCreatorStorageRoute(owner: String, onBack: () -> Unit) {
     var options by remember(owner) { mutableStateOf<List<CreatorCloudOption>>(emptyList()) }
     var message by remember(owner) { mutableStateOf<String?>(null) }
     var refresh by remember(owner) { mutableIntStateOf(0) }
+    var activeProvider by remember(owner) { mutableStateOf<String?>(null) }
     var opening by remember(owner) { mutableStateOf(false) }
+    var device by remember(owner) { mutableStateOf<JSONObject?>(null) }
+    var teraId by remember(owner) { mutableStateOf<String?>(null) }
+    var disconnect by remember(owner) { mutableStateOf(false) }
+    suspend fun terabox(action: String, data: JSONObject) =
+        MobsterSession.authenticated("POST", "/me/storage/terabox/$action", data, expectedId = owner)
     var b2Prefix by remember(owner) { mutableStateOf("") }
     var showB2 by remember(owner) { mutableStateOf(false) }
     DisposableEffect(lifecycle, owner) {
@@ -128,7 +142,20 @@ internal fun MobsterCreatorStorageRoute(owner: String, onBack: () -> Unit) {
                         it.getString("description"), it.optBoolean("connectAvailable"),
                         connected = it.getString("id") in authorized)
                 }
+                val connection = authorizedConnections.singleOrNull { it.optString("provider") == "terabox" }
+                teraId = connection?.getString("connectionId")
                 message = when {
+                    connection != null -> {
+                        try {
+                            val status = terabox("preflight", JSONObject().put("connectionId", teraId))
+                            val available = Formatter.formatFileSize(context, status.getLong("availableBytes"))
+                            if (status.optBoolean("publicUploadAvailable")) {
+                                val limit = Formatter.formatFileSize(context, status.getLong("effectiveUploadLimitBytes"))
+                                "$available free on TeraBox. Upload up to $limit per file."
+                            } else "$available free on TeraBox. Public uploads are unavailable."
+                        } catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { "Could not check TeraBox. Try again or disconnect and reconnect." }
+                    }
                     r2Connection != null -> {
                         val status = try {
                             MobsterSession.authenticated("POST", "/me/storage/cloudflare/preflight",
@@ -159,10 +186,26 @@ internal fun MobsterCreatorStorageRoute(owner: String, onBack: () -> Unit) {
         }
     }
     MobsterConnectStorageScreen(
-        options = options.map { it.copy(connecting = opening && it.id == "cloudflare_r2") },
+        options = options.map { it.copy(
+            connectAvailable = it.connectAvailable && !opening && device == null,
+            connecting = (opening || device != null) && it.id == activeProvider,
+        ) },
         onBack = onBack, message = message,
         onConnect = { id ->
-            if (!opening && id == "backblaze_b2" && b2Prefix.isNotBlank() && MobsterSession.accountId.value == owner) {
+            activeProvider = id
+            if (!opening && id == "terabox" && MobsterSession.accountId.value == owner) {
+                if (teraId != null) disconnect = true
+                else {
+                    opening = true
+                    scope.launch {
+                        try {
+                            device = terabox("connect", JSONObject())
+                        } catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { message = "Could not connect to TeraBox. Try again." }
+                        finally { opening = false }
+                    }
+                }
+            } else if (!opening && id == "backblaze_b2" && b2Prefix.isNotBlank() && MobsterSession.accountId.value == owner) {
                 showB2 = true
             } else if (!opening && id == "cloudflare_r2" && MobsterSession.accountId.value == owner) {
                 opening = true
@@ -183,6 +226,72 @@ internal fun MobsterCreatorStorageRoute(owner: String, onBack: () -> Unit) {
             }
         },
     )
+    device?.let { attempt ->
+        val payload = remember(attempt) { JSONObject().put("attemptId", attempt.getString("attemptId")) }
+        val image = remember(attempt) {
+            runCatching {
+                val bytes = Base64.decode(attempt.getString("qrPng"), Base64.DEFAULT)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+            }.getOrNull()
+        }
+        fun cancel() {
+            device = null
+            scope.launch {
+                try { terabox("cancel", payload) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { message = "Check your connection status before trying again." }
+                refresh++
+            }
+        }
+        LaunchedEffect(attempt) {
+            try {
+                check(image != null)
+                val interval = attempt.getLong("intervalSeconds").coerceIn(3, 60)
+                val deadline = android.os.SystemClock.elapsedRealtime() +
+                    attempt.getLong("expiresInSeconds").coerceIn(1, 600) * 1000L
+                while (android.os.SystemClock.elapsedRealtime() < deadline) {
+                    delay(interval * 1000L)
+                    val status = terabox("poll", payload).getString("state")
+                    if (status == "authorized") {
+                        refresh++
+                        return@LaunchedEffect
+                    }
+                    if (status != "pending") break
+                }
+                message = "TeraBox code expired. Connect again for a new code."
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { message = "TeraBox connection failed. Try again." }
+            finally { device = null }
+        }
+        AlertDialog(onDismissRequest = { cancel() }, title = { Text("Connect TeraBox") },
+            properties = androidx.compose.ui.window.DialogProperties(
+                securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn),
+            text = {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Scan with the TeraBox app on another device and approve access. Keep this code private.")
+                    if (image != null) Image(image, "TeraBox authorization code", Modifier.size(224.dp))
+                    Text("Waiting for approval…")
+                }
+            }, confirmButton = { TextButton(onClick = { cancel() }) { Text("Cancel") } })
+    }
+    if (disconnect) {
+        AlertDialog(onDismissRequest = { disconnect = false }, title = { Text("Disconnect TeraBox?") },
+            text = { Text("Your TeraBox uploads will stop playing on Mobster. Files stay in TeraBox. Remove Mobster access in TeraBox to revoke the grant there too.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    disconnect = false
+                    opening = true
+                    scope.launch {
+                        try {
+                            terabox("disconnect", JSONObject().put("connectionId", teraId))
+                            refresh++
+                        } catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { message = "Could not disconnect. Try again." }
+                        finally { opening = false }
+                    }
+                }) { Text("Disconnect") }
+            }, dismissButton = { TextButton(onClick = { disconnect = false }) { Text("Cancel") } })
+    }
     if (showB2) {
         // Non-saveable state: never put provider secrets in saved state or preferences.
         var keyId by remember { mutableStateOf("") }

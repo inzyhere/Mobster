@@ -460,7 +460,7 @@ private fun DiscoverySearchScreen(
     }
 
     fun openMedia(item: DiscoverySearchResult) {
-        if (selectedTab == "Music" && MobsterPlaybackRouter.route(item.url) is MobsterPlaybackRouter.Route.OfficialPlayer) {
+        if (selectedTab == "Music" && MobsterPlaybackRouter.youtubeVideoId(item.url) != null) {
             android.widget.Toast.makeText(context, "This source provides video playback only. Choose an audio track.", android.widget.Toast.LENGTH_SHORT).show()
             return
         }
@@ -507,7 +507,7 @@ private fun DiscoverySearchScreen(
                     .filter { candidate ->
                         !candidate.isLive &&
                             (if (selectedTab == "Music")
-                                MobsterPlaybackRouter.route(candidate.url) !is MobsterPlaybackRouter.Route.OfficialPlayer
+                                MobsterPlaybackRouter.youtubeVideoId(candidate.url) == null
                             else !isShortSearchResult(candidate)) &&
                             (selectedProvider == "All providers" ||
                                 candidate.platform.equals(selectedProvider, ignoreCase = true))
@@ -881,7 +881,7 @@ private fun DiscoverySearchScreen(
                             if (!url.startsWith("https://") && !url.startsWith("http://")) continue
                             if (tab == "Music" && (!item.optBoolean("music_track") ||
                                     item.optBoolean("is_live") ||
-                                    MobsterPlaybackRouter.route(url) is MobsterPlaybackRouter.Route.OfficialPlayer)) continue
+                                    MobsterPlaybackRouter.youtubeVideoId(url) != null)) continue
                             add(DiscoverySearchResult(
                                 item.optString("id", url),
                                 item.optString("title", "Video"),
@@ -1204,7 +1204,7 @@ private fun DiscoverySearchScreen(
                         "Live" -> item.isLive
                         "Shorts" -> !item.isLive && isShortSearchResult(item)
                         "Playlists" -> false
-                        "Music" -> !item.isLive && MobsterPlaybackRouter.route(item.url) !is MobsterPlaybackRouter.Route.OfficialPlayer
+                        "Music" -> !item.isLive && MobsterPlaybackRouter.youtubeVideoId(item.url) == null
                         else -> true
                     }
             }

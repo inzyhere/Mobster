@@ -10,6 +10,7 @@ import psycopg
 from mobster.auth_service import PasswordAuthService
 from mobster.firebase_identity import FirebaseIdentityVerifier, resolve_mobster_account_id
 from mobster.http_api import create_feed_app
+from mobster.terabox import configure_terabox
 from mobster.passkey_config import assetlinks_payload, configured_passkey_service
 from mobster.migrations import apply_migrations, migration_status
 from mobster.optional_storage import optional_upload_storage
@@ -119,6 +120,9 @@ api = create_feed_app(
     passkey_service=passkey_auth,
     verify_migration=verify_migration,
 )
+
+
+configure_terabox(api)
 
 
 class PrefixAndHealthMiddleware:

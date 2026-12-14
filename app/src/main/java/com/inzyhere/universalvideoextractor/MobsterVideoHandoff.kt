@@ -2,17 +2,12 @@ package com.inzyhere.universalvideoextractor
 
 import android.app.Activity
 import android.content.Intent
-import android.os.SystemClock
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 /** In-process, short-lived handoff. Never put a provider playback grant in an exported intent. */
 internal object MobsterVideoHandoff {
-    data class Official(val item: PlayerQueueItem, val positionMs: Long, val playing: Boolean,
-                        val owner: MobsterFeedOwner, val issued: Long = SystemClock.elapsedRealtime(),
-                        val expanded: Boolean = false)
     data class Native(val item: PlayerQueueItem, val surface: String,
                       val queue: List<PlayerQueueItem>, val owner: MobsterFeedOwner)
     // Metadata only; the service remains the authority on the live media and playhead.
@@ -29,22 +24,6 @@ internal object MobsterVideoHandoff {
         return current
     }
     fun clearNative() { native = null }
-
-    private val pending = kotlinx.coroutines.flow.MutableStateFlow<Official?>(null)
-    val official = pending.asStateFlow()
-
-    fun offerOfficial(item: PlayerQueueItem, positionMs: Long, playing: Boolean,
-                      expanded: Boolean = false) {
-        if (youtubeVideoId(item.url) == null) return
-        pending.value = Official(item, positionMs.coerceAtLeast(0), playing,
-            MobsterFeedOwner.capture(), expanded = expanded)
-    }
-
-    fun takeOfficial(): Official? {
-        val result = pending.value
-        pending.value = null
-        return result?.takeIf { it.owner.matchesCurrent() && SystemClock.elapsedRealtime() - it.issued in 0L..15_000L }
-    }
 
     fun minimize(activity: Activity) {
         // Return to the existing feed task, including when opened from search/downloads.

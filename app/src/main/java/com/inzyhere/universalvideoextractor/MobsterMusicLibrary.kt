@@ -232,7 +232,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                     val url = item.optString("url")
                     if (!url.startsWith("https://") || !item.optBoolean("music_track") ||
                         item.optBoolean("is_live") ||
-                        MobsterPlaybackRouter.route(url) is MobsterPlaybackRouter.Route.OfficialPlayer) continue
+                        MobsterPlaybackRouter.youtubeVideoId(url) != null) continue
                     add(PlayerQueueItem(url = url, title = item.optString("title", "Track"),
                         artist = item.optString("artist").ifBlank { item.optString("uploader") },
                         thumbnail = item.optString("thumbnail"), platform = item.optString("platform"),
