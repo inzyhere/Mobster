@@ -122,7 +122,8 @@ internal object MobsterCreatorUploadRecovery {
             }
             requireOwner(owner)
             val result = MobsterSession.authenticated("POST", "/me/storage/uploads/$id/publish",
-                JSONObject().put("title", entry.title).put("sha256", entry.sha256).put("attested", true),
+                JSONObject().put("title", entry.title).put("sha256", entry.sha256).put("attested", true)
+                    .withVideoMetadata(context, entry.uri, entry.mime),
                 expectedId = owner)
             if (result.optString("state") == "rejected" || result.optString("publicationState") == "published") {
                 requireOwner(owner)

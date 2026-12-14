@@ -68,6 +68,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import com.chaquo.python.Python
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
@@ -106,6 +107,7 @@ private fun formatShortCount(value: Long): String = when {
  */
 private fun shortsDedupKey(video: ShortFeedVideo): String {
     MobsterPlaybackRouter.youtubeVideoId(video.url)?.let { return "youtube:$it" }
+    if (socialEmbed(video.url) != null) return MobsterFeedIdentity.key(video.url)
     val parsed = runCatching { android.net.Uri.parse(video.url) }.getOrNull()
     val host = parsed?.host?.lowercase()?.removePrefix("www.").orEmpty()
     val path = parsed?.path.orEmpty().trimEnd('/').ifBlank { "/" }.lowercase()
@@ -264,6 +266,9 @@ internal fun ShortsFeedScreen(
     var stagedShorts by remember(requestGeneration) { mutableStateOf<MobsterStagedBatch<ShortFeedVideo>?>(null) }
     var stagingBusy by remember { mutableStateOf(false) }
 
+    val nativeAccount by MobsterSession.accountId.collectAsState()
+    var nativeCursor by remember(nativeAccount) { mutableStateOf<NativePage?>(null) }
+
     suspend fun load(nextPage: Int, append: Boolean) {
         if (loading && append) return
         val requestId = if (append) requestGeneration else ++requestGeneration
@@ -323,6 +328,16 @@ internal fun ShortsFeedScreen(
                 }.onFailure { android.util.Log.w("MobsterShorts", "Ignoring invalid Shorts cache", it) }
             }
             if (!currentRequest()) return
+            val previous = nativeCursor.takeIf { append }
+            val nativeRequest = requestOwner.native?.takeIf {
+                initialVideos.isEmpty() && (previous == null || previous.cursor != null)
+            }?.let { owner ->
+                scope.async {
+                    try { kotlinx.coroutines.withTimeoutOrNull(4500) { nativePage(owner, "shorts", previous) } }
+                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (_: Exception) { null }
+                }
+            }
             val raw = withContext(Dispatchers.IO) {
                 ensureVidzapPython(context)
                 scope.launch(Dispatchers.IO) {
@@ -359,6 +374,13 @@ internal fun ShortsFeedScreen(
                         profile.toString(), "shorts", laneState).toString()
             }
             if (!currentRequest()) return
+            val native = nativeRequest?.await()
+            if (!currentRequest()) return
+            if (native != null) nativeCursor = native
+            val clips = native?.posts.orEmpty().filter { it.kind == "video" && it.row.optBoolean("isShort") &&
+                !isCreatorSuppressed(FeedEngagement.hiddenCreators(context), "Mobster", it.creator, it.creatorId)
+            }.map { ShortFeedVideo(it.reference, it.title, "", it.creator, "Mobster", it.duration,
+                channelId = it.creatorId, likeCount = it.row.optLong("likeCount")) }
             val json = JSONObject(raw)
             json.optJSONObject("providerContinuation")?.let { providerContinuation = it.toString() }
             json.remove("providerContinuation")
@@ -372,7 +394,7 @@ internal fun ShortsFeedScreen(
                     }
                 }
             }
-            if (!json.optBoolean("ok")) {
+            if (!json.optBoolean("ok") && clips.isEmpty()) {
                 // A populated feed should keep searching past sparse/duplicate
                 // provider pages. Only stop initial discovery after repeated
                 // failures when there is nothing to show the user.
@@ -386,7 +408,15 @@ internal fun ShortsFeedScreen(
                     if (videos.isEmpty()) error = json.optString("error", "Short videos are temporarily unavailable.")
                 }
             } else {
-                val incoming = parseShortDiscoveryVideos(json)
+                val batch = mixNativeRows(if (json.optBoolean("ok")) parseShortDiscoveryVideos(json) else emptyList(), clips)
+                    .mapNotNull { it.first ?: it.second }
+                val incoming = if (clips.isEmpty()) batch else {
+                    val pool = batch.associateBy { it.url }
+                    rankMixedPage(context, batch.map {
+                        FeedCandidate(it.url, it.title, it.uploader, it.platform, it.channelId, it.duration, 0, it.likeCount)
+                    }, "shorts").mapNotNull(pool::get)
+                }
+                if (!currentRequest()) return
                 // A failed refresh must not discard a valid cached feed.
                 val merged = MobsterFeedIdentity.merge(if (append || incoming.isEmpty()) videos else emptyList(),
                     incoming, ::shortsDedupKey)
@@ -413,7 +443,7 @@ internal fun ShortsFeedScreen(
                 val addedCount = if (append) (merged.size - videos.size).coerceAtLeast(0) else incoming.size
                 MobsterFeedMetrics.page(metricSurface, append, metricStart, addedCount)
                 MobsterFeedMetrics.heap(metricSurface)
-                val canRotateDiscovery = json.optBoolean("has_more", false)
+                val canRotateDiscovery = json.optBoolean("has_more", false) || native?.cursor != null
                 if (addedCount <= 0 && (canRotateDiscovery || videos.isEmpty()) &&
                     consecutiveEmptyPages < 3) {
                     // An exhausted/duplicate Shorts lane is not the end of the feed.
@@ -1714,6 +1744,7 @@ private fun ShortInlinePlayer(
                                 context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(pageUrl)))
                             }
                         }) { Text("Open original") }
+                        if (isActive) SocialEmbedAction(pageUrl)
                     }
                 }
             }

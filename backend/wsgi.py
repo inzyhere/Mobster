@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import os
 
 import psycopg
@@ -144,6 +145,17 @@ class PrefixAndHealthMiddleware:
                 return [b""]
             body = json.dumps(payload).encode()
             start_response("200 OK", [("Content-Type", "application/json"), ("Content-Length", str(len(body)))])
+            return [body]
+        share = re.fullmatch(r"/post/([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})", path)
+        if share and environ.get("REQUEST_METHOD") == "GET":
+            # The landing page contains no personal data or delivery grants.
+            body = (f'<!doctype html><meta name="viewport" content="width=device-width">'
+                    f'<title>Mobster</title><main><h1>Mobster</h1>'
+                    f'<a href="mobster://post/{share.group(1)}">Open post in Mobster</a>'
+                    f'<p>Sign in to view this post.</p></main>').encode()
+            start_response("200 OK", [("Content-Type", "text/html; charset=utf-8"),
+                                     ("Content-Security-Policy", "default-src 'none'"),
+                                     ("Content-Length", str(len(body)))])
             return [body]
         if path == "/health":
             body = b'{"status":"ok"}'

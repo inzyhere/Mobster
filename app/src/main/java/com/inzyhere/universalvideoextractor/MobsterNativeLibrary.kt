@@ -22,6 +22,8 @@ internal object MobsterNativeLibrary {
     private val writes = Mutex()
     private val revision = MutableStateFlow(0L)
     val changes = revision.asStateFlow()
+    private val videoReactions = kotlinx.coroutines.flow.MutableSharedFlow<Pair<String, JSONObject>>(extraBufferCapacity = 8)
+    val postReactions: kotlinx.coroutines.flow.SharedFlow<Pair<String, JSONObject>> = videoReactions
     data class ReactionState(val saved: Boolean, val liked: Boolean, val disliked: Boolean) {
         fun selected(kind: String): Boolean = when (kind) {
             "saved" -> saved
@@ -79,12 +81,25 @@ internal object MobsterNativeLibrary {
         writes.withLock { performChange(owner, kind, body) }
     }
 
-    private suspend fun performChange(owner: String, kind: String, body: JSONObject, metadata: JSONObject = body) {
-        MobsterSession.authenticated("POST", "/me/library/" + kind, body, expectedId = owner)
+    suspend fun reactToPost(owner: String, post: NativePost, action: String, wasDisliked: Boolean): JSONObject {
+        val kind = if (action == "dislike" || (action == "none" && wasDisliked)) "disliked" else "liked"
+        val info = JSONObject().put("url", post.reference).put("title", post.title.take(300))
+            .put("uploader", post.creator.take(200)).put("platform", "Mobster").put("action", "put")
+        val body = if (action == "none") JSONObject().put("url", post.reference).put("action", "remove") else info
+        return writes.withLock { performChange(owner, kind, body, info) }
+    }
+
+    private suspend fun performChange(owner: String, kind: String, body: JSONObject, metadata: JSONObject = body): JSONObject {
+        val url = body.optString("url")
+        val request = if (kind in setOf("liked", "disliked") && MobsterCommunityMedia.isReference(url))
+            JSONObject(body.toString()).put("postId", url.substringAfterLast('/')) else body
+        val result = MobsterSession.authenticated("POST", "/me/library/" + kind, request, expectedId = owner)
         if (MobsterSession.accountId.value == owner) {
             MobsterNativeEngagement.confirmedLibraryChange(owner, kind, body, metadata)
+            if (result.has("postId")) videoReactions.emit(owner to result)
             revision.value++
         }
+        return result
     }
 
     suspend fun reactionState(owner: String, url: String): ReactionState {

@@ -1,0 +1,148 @@
+"""Exercise real SQL in a disposable schema, including the v59 upgrade."""
+import os
+import unittest
+import uuid
+
+from backend.mobster.comment_service import change_comment, list_comments
+from backend.mobster.community_reactions import set_post_like
+from backend.mobster.community_service import annotate_posts, list_text_posts
+from backend.mobster.direct_publication import video_metadata
+from backend.mobster.feed_repository import PostgresFeedRepository, IdempotencyConflict
+from backend.mobster.migrations import apply_migrations
+from backend.mobster.report_service import submit_report
+from backend.mobster.creator_suppression_service import add_suppressions
+
+
+def uid():
+    return str(uuid.uuid4())
+
+
+class Routing(unittest.TestCase):
+    def test_limits(self):
+        for w, h, duration, short in [(720,1280,180000,True),(1920,1080,5000,False),
+                                      (720,720,1234,False),(720,1280,180001,False)]:
+            self.assertEqual(video_metadata(dict(width=w,height=h,durationMs=duration)), (duration,short))
+        for bad in [True, 0, -1, 16385, "720"]:
+            with self.assertRaises(ValueError):
+                video_metadata(dict(width=bad,height=1280,durationMs=2000))
+
+
+@unittest.skipUnless(os.getenv("MOBSTER_AUTH_TEST_DATABASE_URL"), "requires disposable PostgreSQL")
+class NativePosts(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import psycopg
+        from psycopg import sql
+        cls.db = psycopg.connect(os.environ["MOBSTER_AUTH_TEST_DATABASE_URL"])
+        schema = sql.Identifier("native_posts_" + uuid.uuid4().hex)
+        cls.db.execute(sql.SQL("CREATE SCHEMA {}").format(schema))
+        cls.db.execute(sql.SQL("SET search_path TO {}").format(schema))
+        cls.db.commit()
+
+        def clean():
+            cls.db.rollback()
+            cls.db.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(schema))
+            cls.db.commit()
+            cls.db.close()
+
+        cls.addClassCleanup(clean)
+        apply_migrations(cls.db)
+        assert not apply_migrations(cls.db)
+
+    def setUp(self):
+        self.addCleanup(self.db.rollback)
+        self.author, self.viewer = uid(), uid()
+        self.repo = PostgresFeedRepository(self.db, os.urandom(32))
+        for user in (self.author, self.viewer):
+            self.db.execute("INSERT INTO fluxhub_account(account_id,username) VALUES(%s,%s)", (user,"u"+user[:8]))
+
+    def asset(self, kind="image", owner=None):
+        cid = uid()
+        self.db.execute("""INSERT INTO content_item
+            (content_id,creator_account_id,media_type,mime_type,title,visibility,publication_state,
+             rights_state,moderation_state,safety_state,availability_state,published_at,is_short)
+            VALUES (%s,%s,%s,%s,'media','public','published','cleared','approved','unscanned',
+                    'available',now(),%s)""", (cid,owner or self.author,kind,
+                    dict(image="image/jpeg",video="video/mp4",audio="audio/mpeg")[kind], kind=="video"))
+        return cid
+
+    def test_gallery_page_and_withdrawal(self):
+        ids = [self.asset() for _ in range(7)]
+        key = uid()
+        def publish(images):
+            return self.repo.create_social_post(self.author, idempotency_key=key,
+                post_type="image", body="caption", attachment_content_ids=images)
+        post = publish(ids)
+        self.assertEqual(publish(ids)["postId"], post["postId"])
+        with self.assertRaises(IdempotencyConflict):
+            publish(ids[::-1])
+        page = self.repo.get_ranked_feed(account_id=self.viewer)
+        annotate_posts(self.db,self.viewer,page["items"])
+        self.assertEqual([i["attachmentContentIds"] for i in page["items"]], [ids])
+        self.db.execute("UPDATE content_item SET publication_state='removed' WHERE content_id=%s", (ids[2],))
+        result = list_text_posts(self.db,self.viewer,details=True)
+        self.assertEqual(result["items"][0]["attachmentContentIds"], ids[:2]+ids[3:])
+        for invalid in [[],ids*2,[ids[0],ids[0]],[ids[0],self.asset(owner=self.viewer)],[ids[0],self.asset("video")]]:
+            with self.assertRaises(ValueError), self.db.transaction():
+                self.repo.create_social_post(self.author,idempotency_key=uid(),post_type="image",attachment_content_ids=invalid)
+
+    def test_feedback_and_replies(self):
+        for post in [self.asset(),self.asset("audio"),self.asset("video"),
+                     self.repo.create_social_post(self.author,idempotency_key=uid(),post_type="text",body="Hello")["postId"]]:
+            for reaction in ("like","like","dislike","none"):
+                result = set_post_like(self.db,self.viewer,dict(postId=post,reaction=reaction))
+                self.assertEqual(result["likeCount"], int(reaction == "like"))
+                self.assertEqual(result["disliked"],reaction == "dislike")
+            submit_report(self.db,self.viewer,dict(postId=post,reason="spam"))
+            parent = uid()
+            def create(**extra):
+                return change_comment(self.db,self.viewer,dict(action="create",postId=post,body="Hello",**extra))
+            create(commentId=parent)
+            reply = dict(commentId=uid(),parentId=parent)
+            with self.assertRaises(ValueError):
+                create(**reply)
+            self.db.execute("UPDATE mobster_post_comment SET state='approved' WHERE comment_id=%s",(parent,))
+            create(**reply)
+            create(**reply)
+            self.assertEqual(list_comments(self.db,self.viewer,post)["items"][0]["replyCount"],1)
+            self.assertEqual(list_comments(self.db,self.author,post)["items"][0]["replyCount"],0)
+            self.assertEqual(len(list_comments(self.db,self.viewer,post,parent_id=parent)["items"]),1)
+            self.assertFalse(list_comments(self.db,self.author,post,parent_id=parent)["items"])
+            change_comment(self.db,self.viewer,dict(action="remove",commentId=parent))
+            with self.assertRaises(ValueError):
+                list_comments(self.db,self.viewer,post,parent_id=parent)
+            set_post_like(self.db,self.viewer,dict(postId=post,notInterested=True))
+        self.assertFalse(self.repo.get_ranked_feed(account_id=self.viewer)["items"])
+
+    def test_player_and_post_share_reactions(self):
+        from backend.mobster.library_service import change_entry, reaction_state
+        post = self.asset("video")
+        url = "https://mobster.example/v1/community/assets/" + post
+        for kind in ("liked", "disliked"):
+            result = change_entry(self.db,self.viewer,kind,dict(postId=post,url=url,action="put",title="Clip"))
+            self.assertTrue(result[kind])
+            self.assertTrue(reaction_state(self.db,self.viewer,url)[kind])
+            rows = [{"assetId": post}]
+            annotate_posts(self.db,self.viewer,rows)
+            self.assertTrue(rows[0][kind])
+            self.assertEqual(rows[0]["likeCount"], int(kind == "liked"))
+        with self.assertRaises(ValueError):
+            change_entry(self.db,self.viewer,"liked",dict(postId=post,url=url+"?secret=1",action="put",title="Clip"))
+        self.db.execute("UPDATE content_item SET publication_state='removed' WHERE content_id=%s",(post,))
+        change_entry(self.db,self.viewer,"disliked",dict(postId=post,url=url,action="remove"))
+        self.assertFalse(reaction_state(self.db,self.viewer,url)["disliked"])
+
+    def test_shorts_pagination_and_suppression(self):
+        self.asset()
+        expected = {self.asset("video") for _ in range(10)}
+        page = self.repo.get_ranked_feed(account_id=self.viewer,surface="shorts",limit=2)
+        seen = []
+        for _ in range(10):
+            seen.extend(i["contentId"] for i in page["items"])
+            if not page["nextCursor"]:
+                break
+            page = self.repo.get_ranked_feed(page["feedSessionToken"],account_id=self.viewer,
+                surface="shorts",limit=2,cursor=page["nextCursor"])
+        self.assertCountEqual(seen,expected)
+        add_suppressions(self.db,self.viewer,{"keys":["mobster:@id:"+self.author.encode().hex()]})
+        self.assertFalse(self.repo.get_ranked_feed(account_id=self.viewer)["items"])

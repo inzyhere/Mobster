@@ -18,7 +18,7 @@ internal fun WatchFeedback(url: String, title: String, creator: String, platform
                            surface: String, creatorId: String = "", onHidden: () -> Unit) {
     val context = LocalContext.current
     val account by MobsterSession.accountId.collectAsState()
-    val post = url.takeIf { MobsterCommunityMedia.isReference(it) && "/community/media/" in it }
+    val post = url.takeIf { MobsterCommunityMedia.isReference(it) }
         ?.substringAfterLast('/')
     var comments by remember(account, url) { mutableStateOf(false) }
     var report by remember(account, url) { mutableStateOf(false) }

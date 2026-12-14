@@ -1,0 +1,54 @@
+package com.inzyhere.universalvideoextractor
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import kotlinx.coroutines.CancellationException
+import java.util.UUID
+
+class SharedPostActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val uri = intent.data
+        val id = runCatching { UUID.fromString(uri?.lastPathSegment).toString() }.getOrNull()
+        if (uri?.scheme != "mobster" || uri.host != "post" || id == null) {
+            finish()
+            return
+        }
+        setContent {
+            MobsterAppTheme {
+                val owner by MobsterSession.accountId.collectAsState()
+                val user = owner
+                var item by remember(user) { mutableStateOf<NativePost?>(null) }
+                var failed by remember(user) { mutableStateOf(false) }
+                var revision by remember { mutableIntStateOf(0) }
+                LaunchedEffect(user, revision) {
+                    failed = false
+                    if (user != null) try {
+                        item = NativePost(MobsterSession.authenticated("GET", "/community/posts/$id", expectedId = user))
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { failed = true }
+                }
+                Surface(Modifier.fillMaxSize()) {
+                    Column(Modifier.systemBarsPadding().verticalScroll(rememberScrollState())) {
+                        TextButton(onClick = { finish() }) { Text("Close") }
+                        when {
+                            user == null -> TextButton(onClick = {
+                                startActivity(android.content.Intent(this@SharedPostActivity, MobsterAuthenticationActivity::class.java))
+                            }) { Text("Sign in to view post") }
+                            failed -> TextButton(onClick = { revision++ }) { Text("Post unavailable · Retry") }
+                            item != null -> NativePostCard(user, item!!) { finish() }
+                            else -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

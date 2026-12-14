@@ -277,7 +277,7 @@ class PostgresFeedRepository:
                 states[key][state_field] = bool(is_active)
         return {"items": list(states.values())}
 
-    def create_social_post(self, creator_account_id, *, idempotency_key, post_type, body="", attachment_content_id=None, visibility="public"):
+    def create_social_post(self, creator_account_id, *, idempotency_key, post_type, body="", attachment_content_id=None, visibility="public", attachment_content_ids=None):
         """Publish new posts immediately; uploaded attachments must already be eligible.
 
         New text and captions are accepted under the publish-on-submit policy.
@@ -297,6 +297,15 @@ class PostgresFeedRepository:
         if not isinstance(body, str) or len(body) > 10000:
             raise ValueError("post body must be at most 10000 characters")
         body = body.strip()
+        extras = []
+        if attachment_content_ids is not None:
+            if (post_type != "image" or visibility != "public" or attachment_content_id is not None
+                    or not isinstance(attachment_content_ids, list) or not 1 <= len(attachment_content_ids) <= 10):
+                raise ValueError("expected one to ten public image IDs")
+            ids = [str(uuid.UUID(str(value))) for value in attachment_content_ids]
+            if len(set(ids)) != len(ids):
+                raise ValueError("duplicate image")
+            attachment_content_id, *extras = ids
         if post_type == "text":
             if not body or attachment_content_id is not None:
                 raise ValueError("text posts require body text and no attachment")
@@ -310,6 +319,7 @@ class PostgresFeedRepository:
 
         request_digest = hashlib.sha256(json.dumps({
             "postType": post_type,
+            **({"attachmentContentIds": ids} if extras else {}),
             "body": body,
             "attachmentContentId": attachment_content_id,
             "visibility": visibility,
@@ -336,6 +346,7 @@ class PostgresFeedRepository:
                 return {
                     "postId": str(prior[1]), "creatorId": creator_id, "authorId": creator_id,
                     "postType": prior[2], "body": prior[3],
+                    **({"attachmentContentIds": ids} if extras else {}),
                     "attachmentContentId": str(prior[4]) if prior[4] else None,
                     "visibility": prior[5], "publicationState": prior[6],
                     "rightsState": prior[7], "moderationState": prior[8],
@@ -353,7 +364,7 @@ class PostgresFeedRepository:
         with self.connection.cursor() as cur:
             if attachment_content_id is not None:
                 cur.execute(
-                    """SELECT media_type, mime_type, duration_ms, safety_state
+                    """SELECT media_type, mime_type, duration_ms, safety_state, is_short
                        FROM content_item
                        WHERE content_id = %s
                          AND creator_account_id = %s
@@ -404,6 +415,16 @@ class PostgresFeedRepository:
                 (post_id, creator_id, post_type, body, attachment_content_id, visibility),
             )
             timestamps = cur.fetchone()
+            if post_type == "video" and len(asset) > 4 and asset[4]:
+                cur.execute("UPDATE content_item SET is_short=true WHERE content_id=%s", (post_id,))
+            if extras:
+                from .creator_assets import ASSET_GATE
+                cur.execute("""SELECT c.content_id FROM content_item c
+                    WHERE c.content_id = ANY(%s::uuid[]) AND c.creator_account_id=%s
+                      AND c.media_type='image' AND """ + ASSET_GATE + " FOR SHARE", (extras, creator_id))
+                if len(cur.fetchall()) != len(extras):
+                    raise ValueError("image unavailable")
+                cur.execute("UPDATE social_post SET extra_image_ids=%s::uuid[] WHERE post_id=%s", (extras, post_id))
             cur.execute(
                 """INSERT INTO social_post_idempotency
                    (creator_account_id, idempotency_key, request_sha256, post_id)
@@ -417,6 +438,7 @@ class PostgresFeedRepository:
             "creatorId": creator_id,
             "authorId": creator_id,
             "postType": post_type,
+            **({"attachmentContentIds": ids} if extras else {}),
             "body": body,
             "attachmentContentId": attachment_content_id,
             "visibility": visibility,
@@ -1657,6 +1679,10 @@ class PostgresFeedRepository:
             account_id, account_id, account_id,
             account_id, account_id, (len(pending) if pending else window_limit + 1),
         )
+        if surface in ("home", "shorts"):
+            from .community_service import native_catalogue_filter
+            query = query.replace("GROUP BY c.content_id, a.username, sp.attachment_content_id",
+                native_catalogue_filter + " GROUP BY c.content_id, a.username, sp.attachment_content_id")
         if account_id and surface in {"home", "shorts", "topic", "music"} and not music_query and not creator_id:
             # Apply before LIMIT, including signed pending windows and hybrid recall.
             # An explicit creator page or search is not a recommendation.

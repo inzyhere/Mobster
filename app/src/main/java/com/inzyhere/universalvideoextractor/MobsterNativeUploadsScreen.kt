@@ -302,7 +302,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(recoveryEntries, key = { "recovery:" + it.uploadId }) { entry ->
                 Column(Modifier.fillMaxWidth().padding(8.dp)) {
-                    Text(entry.title.ifBlank { "Pending cloud upload" })
+                    Text("Pending cloud upload")
                     Text(if (entry.paused) "Paused" else "Awaiting completion", style = MaterialTheme.typography.bodySmall)
                     Row {
                         TextButton(enabled = !busy && entry.attested &&
@@ -318,6 +318,18 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
             }
             items(rows, key = { it.getString("uploadId") }) { asset ->
                 val id = assetId(asset)
+                if (id != null && asset.optString("publicationState") == "published" &&
+                    asset.optString("visibility") == "public" && asset.optString("availabilityState") == "available" &&
+                    eligibleAsset(asset)) {
+                    val post = remember(asset) {
+                        NativePost(JSONObject(asset.toString()).put("assetId", id).put("creatorId", owner)
+                            .put("title", asset.optString("fileName")))
+                    }
+                    NativePostCard(owner, post, onWithdraw = { if (!busy) withdrawAsset = id }) {}
+                    if (!asset.optBoolean("creatorCloud") && post.kind == "audio")
+                        TextButton(enabled = !busy, onClick = { offlineAsset = id }) { Text("Listener downloads") }
+                    return@items
+                }
                 val ready = id != null && canPublish(asset)
                 MobsterGlassSurface(modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -328,7 +340,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
                                 "audio" -> Icons.Outlined.MusicNote
                                 else -> Icons.Outlined.InsertDriveFile
                             },
-                            title = asset.optString("fileName")
+                            title = asset.optString("mediaType").replaceFirstChar { it.uppercase() }.ifBlank { "Upload" }
                         )
                         val status = when {
                             asset.optBoolean("creatorCloud") && asset.optString("availabilityState") == "unavailable" -> "Cloud file unavailable"
