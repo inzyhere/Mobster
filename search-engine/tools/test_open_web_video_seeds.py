@@ -1,7 +1,8 @@
 import tempfile
 from pathlib import Path
 import unittest
-from open_web_video_seeds import export_candidates, select_candidates
+from types import SimpleNamespace
+from open_web_video_seeds import export_candidates, select_candidates, select_candidates_cli
 
 try:
     import duckdb
@@ -37,3 +38,14 @@ class OpenWebSeedsTests(unittest.TestCase):
             rows = select_candidates(db,[file],10,1)
             self.assertEqual({domain for _,domain in rows},{"one.org","two.org"})
             self.assertEqual(len(rows),2)
+
+    def test_cli_uses_same_query_and_escapes_paths(self):
+        def run(args,**kwargs):
+            self.assertIn("-batch",args)
+            self.assertIn("-bail",args)
+            self.assertIn("read_parquet(['/tmp/a''b.parquet'])",kwargs["input"])
+            self.assertIn("SET threads=2",kwargs["input"])
+            self.assertIn("slot<=3",kwargs["input"])
+            return SimpleNamespace(stdout='url,domain\nhttps://one.org/video/1,one.org\n')
+        self.assertEqual(select_candidates_cli("duckdb",[Path("/tmp/a'b.parquet")],10,3,run=run),
+                         [("https://one.org/video/1","one.org")])

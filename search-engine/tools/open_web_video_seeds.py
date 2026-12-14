@@ -5,6 +5,10 @@ admission. All candidates must be reviewed and live-crawled by Mobster.
 """
 import argparse
 import json
+import csv
+import io
+import shutil
+import subprocess
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -17,10 +21,7 @@ WATCH = r'/(watch|watch-online|video|videos|episode|episodes|shorts|reel|reels|t
 DOCUMENT = r'/(wiki|blog|blogs|article|articles|news|forums|forum|posts|threads|signup|subscribe)(/|$)'
 
 
-def select_candidates(connection, paths, limit, per_domain):
-    if not 1 <= limit <= MAX_SEEDS or not 1 <= per_domain <= 50:
-        raise ValueError("invalid candidate budget")
-    return connection.execute("""
+QUERY = """
         WITH candidates AS (
             SELECT url, lower(url_host_registered_domain) AS domain,
                    max(fetch_time) AS captured
@@ -39,7 +40,57 @@ def select_candidates(connection, paths, limit, per_domain):
         )
         SELECT url, domain FROM balanced WHERE slot<=?
         ORDER BY slot, domain, url LIMIT ?
-        """, [list(map(str, paths)), DOCUMENT, WATCH, per_domain, limit]).fetchall()
+        """
+SETTINGS = (
+    "SET threads=2",
+    "SET memory_limit='256MB'",
+    "SET max_temp_directory_size='512MB'",
+    "SET autoinstall_known_extensions=false",
+    "SET autoload_known_extensions=false",
+)
+
+
+def parameters(paths,limit,per_domain):
+    if not 1 <= limit <= MAX_SEEDS or not 1 <= per_domain <= 50:
+        raise ValueError("invalid candidate budget")
+    return [list(map(str,paths)),DOCUMENT,WATCH,per_domain,limit]
+
+
+def select_candidates(connection, paths, limit, per_domain):
+    return connection.execute(QUERY,parameters(paths,limit,per_domain)).fetchall()
+
+
+def sql_literal(value):
+    if type(value) is int:
+        return str(value)
+    if isinstance(value,list):
+        return "["+",".join(sql_literal(v) for v in value)+"]"
+    if not isinstance(value,str) or any(ord(c)<32 for c in value):
+        raise ValueError("invalid SQL literal")
+    return "'"+value.replace("'","''")+"'"
+
+
+def select_candidates_cli(binary,paths,limit,per_domain,*,run=subprocess.run):
+    # The SQL template is fixed; values are escaped once, not shell expanded.
+    pieces=QUERY.split("?")
+    params=parameters(paths,limit,per_domain)
+    if len(pieces)!=len(params)+1:
+        raise RuntimeError("query parameter mismatch")
+    sql=pieces[0]+"".join(sql_literal(value)+tail for value,tail in zip(params,pieces[1:]))
+    script=";\n".join(SETTINGS)+";\n"+sql+";\n"
+    result=run([binary,"-batch","-bail","-csv","-header","-init","/dev/null",":memory:"],
+               input=script,text=True,capture_output=True,check=True)
+    reader=csv.DictReader(io.StringIO(result.stdout))
+    if reader.fieldnames!=["url","domain"]:
+        raise ValueError("unexpected DuckDB CLI output")
+    rows=[]
+    for item in reader:
+        if set(item)!={"url","domain"} or None in item.values():
+            raise ValueError("invalid CLI result")
+        rows.append((item["url"],item["domain"]))
+        if len(rows)>limit:
+            raise ValueError("CLI result exceeds requested limit")
+    return rows
 
 
 def export_candidates(rows, output):
@@ -68,6 +119,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("parquet", type=Path, nargs="+")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--engine",choices=("auto","python","cli"),default="auto")
     parser.add_argument("--limit", type=int, default=1000)
     parser.add_argument("--per-domain", type=int, default=10)
     args = parser.parse_args()
@@ -76,12 +128,26 @@ def main():
             or any(not p.is_file() or p.suffix != ".parquet" for p in paths)
             or sum(p.stat().st_size for p in paths) > MAX_INPUT_BYTES):
         parser.error("provide up to 16 local Parquet files, total <=2 GiB")
-    import duckdb
-    with duckdb.connect() as db:
-        db.execute("SET threads=2")
-        db.execute("SET memory_limit='256MB'")
-        db.execute("SET max_temp_directory_size='512MB'")
-        rows = select_candidates(db, paths, args.limit, args.per_domain)
+    if args.engine!="cli":
+        try:
+            import duckdb
+        except ImportError:
+            duckdb=None
+    else:
+        duckdb=None
+    if duckdb is not None:
+        with duckdb.connect() as db:
+            for setting in SETTINGS:
+                db.execute(setting)
+            rows=select_candidates(db,paths,args.limit,args.per_domain)
+    else:
+        binary=shutil.which("duckdb")
+        if args.engine=="python" or binary is None:
+            parser.error("DuckDB unavailable; on Termux install the native duckdb package with pkg install duckdb")
+        try:
+            rows=select_candidates_cli(binary,paths,args.limit,args.per_domain)
+        except subprocess.CalledProcessError as exc:
+            parser.exit(1, "DuckDB CLI failed:\n"+(exc.stderr or str(exc))+"\n")
     print(json.dumps(export_candidates(rows, args.output)))
 
 
