@@ -1,0 +1,117 @@
+import json
+import unittest
+from unittest.mock import MagicMock,patch
+from backend.mobster.video_search import row,rank,indexed_rows,episode,duration_seconds,identity,tokens,watch_page
+from backend.mobster.search_gateway import SearchGateway
+
+class VideoSearchTests(unittest.TestCase):
+    def test_episode_exactness_and_clips(self):
+        def item(title,n,d=0): return row(title,"https://example.org/watch/"+str(n),duration=d,provider="Index")
+        rows=[item("Suits - Season 6 Episode 2",1,2400),
+              item("Suits Season 1 Episode 6 review",2,120),
+              item("Suits S01E06 Tricks of the Trade",3,2400),
+              item("Unrelated series",4,2400),
+              item("Suits LA Season 1 Episode 6",5,2400)]
+        self.assertEqual([x["url"].split("/")[-1] for x in rank("suits season 1 episode 6",rows)],["3","2","5"])
+        self.assertEqual(episode("Suits Series 01: Episode 06"),(1,6))
+        self.assertEqual(duration_seconds("PT40M18S"),2418)
+
+    def test_index_rejects_documents_and_unknown_video_evidence(self):
+        payload={"results":[
+          {"title":"Suits","url":"https://en.wikipedia.org/wiki/Suits","content_type":"web"},
+          {"title":"Suits","url":"https://foo.blogspot.com/watch/1","content_type":"video","duration":"PT1M"},
+          {"title":"Suits","url":"https://example.org/articles/suits","content_type":"video","duration":"PT1M"},
+          {"title":"Suits","url":"https://example.org/watch/2","content_type":"video"},
+          {"title":"Suits","url":"https://example.org/watch/3","content_type":"video","duration":"PT1M"}]}
+        self.assertEqual([r["url"] for r in indexed_rows(payload)],["https://example.org/watch/3"])
+        self.assertIsNone(row("x","https://127.0.0.1/watch/1",provider="Index"))
+
+    def test_legacy_web_kind_is_video_only(self):
+        gateway=SearchGateway(MagicMock(),enabled=True)
+        gateway.opener=MagicMock()
+        response=gateway.opener.open.return_value.__enter__.return_value
+        response.read.return_value=b'{"query":"suits","page":0,"has_more":false,"results":[{"title":"Suits","url":"https://example.org/wiki/Suits","content_type":"web"}]}'
+        start=MagicMock()
+        output=gateway({"PATH_INFO":"/search","REQUEST_METHOD":"GET","QUERY_STRING":"q=suits&kind=web&limit=1"},start)
+        self.assertEqual(json.loads(output[0])["results"],[])
+        self.assertIn("kind=primary_video",gateway.opener.open.call_args.args[0].full_url)
+
+    def test_partial_failure_never_falls_back_to_documents(self):
+        gateway=SearchGateway(MagicMock(),enabled=True,index_connection_factory=MagicMock())
+        start=MagicMock()
+        candidate=row("Suits","https://example.org/watch/1",provider="Index")
+        with patch("backend.mobster.search_gateway.gather",return_value=({"rust":([candidate],False)},["index"])):
+            result=json.loads(gateway({"PATH_INFO":"/search","REQUEST_METHOD":"GET","QUERY_STRING":"q=suits"},start)[0])
+        self.assertTrue(result["partial"])
+        self.assertEqual(result["results"][0]["content_type"],"video")
+
+    def test_dedup_keeps_video_identifier(self):
+        self.assertEqual(identity("https://youtu.be/abcdefghijk"),identity("https://www.youtube.com/watch?v=abcdefghijk&utm_source=x"))
+        self.assertNotEqual(identity("https://example.org/watch?id=1"),identity("https://example.org/watch?id=2"))
+
+    def test_multilingual_query_tokens_keep_combining_marks(self):
+        self.assertEqual(tokens("हिंदी कहानी"),["हिंदी","कहानी"])
+        self.assertEqual(tokens("موسیقی"),["موسیقی"])
+        item=row("हिंदी कहानी","https://example.org/watch/1",provider="Index")
+        self.assertEqual(len(rank("हिंदी कहानी",[item])),1)
+
+    def test_canonical_youtube_video_formats(self):
+        watch="https://www.youtube.com/watch?v=abcdefghijk"
+        self.assertEqual(identity(watch),identity("https://m.youtube.com/shorts/abcdefghijk"))
+        self.assertEqual(identity(watch),identity("https://www.youtube.com/live/abcdefghijk"))
+        self.assertTrue(watch_page("https://vimeo.com/123456"))
+        self.assertFalse(watch_page("https://example.org/articles/video/one"))
+
+    def test_interactive_search_never_queries_external_providers(self):
+        gateway=SearchGateway(MagicMock(),enabled=True,rust_enabled=False,index_connection_factory=MagicMock())
+        start=MagicMock()
+        with patch("backend.mobster.search_gateway.gather",return_value=({"index":([],False)},[])) as gather:
+            result=json.loads(gateway({"PATH_INFO":"/search","REQUEST_METHOD":"GET","QUERY_STRING":"q=unknown"},start)[0])
+        self.assertEqual([name for name,_ in gather.call_args.args[0]],["index"])
+        self.assertEqual(result["results"],[])
+        self.assertFalse(result["has_more"])
+
+    def test_tied_query_relevance_preserves_index_order(self):
+        a=row("Moon phases","https://example.org/watch/z",provider="Index")
+        b=row("Moon phases","https://example.org/watch/a",provider="Index")
+        self.assertEqual([v["url"] for v in rank("moon phases",[a,b])],[a["url"],b["url"]])
+
+    def test_phrase_bonus_requires_whole_consecutive_tokens(self):
+        from backend.mobster.video_search import relevance
+        exact=row("Red car driving", "https://example.org/watch/one", provider="Index")
+        misleading=row("Red carpet car", "https://example.org/watch/two", provider="Index")
+        separated=row("Red blue car", "https://example.org/watch/three", provider="Index")
+        self.assertEqual(relevance("red car", misleading), relevance("red car", separated))
+        self.assertGreater(relevance("red car", exact), relevance("red car", misleading))
+
+    def test_concurrent_retrieval_preserves_declared_lane_order(self):
+        from concurrent.futures import Future
+        from backend.mobster.video_search import gather
+        first, second = Future(), Future()
+        first.set_result((["index"], False))
+        second.set_result((["rust"], False))
+        with patch("backend.mobster.video_search._POOL.submit", side_effect=[first, second]), \
+             patch("backend.mobster.video_search.wait", return_value=([second, first], [])):
+            completed, failed = gather([("index", lambda: None), ("rust", lambda: None)])
+        self.assertEqual(list(completed), ["index", "rust"])
+        self.assertEqual(failed, [])
+
+    def test_concurrent_retrieval_preserves_success_with_failed_lane(self):
+        from concurrent.futures import Future
+        from backend.mobster.video_search import gather
+        first, second = Future(), Future()
+        first.set_exception(RuntimeError("unavailable"))
+        second.set_result((["rust"], False))
+        with patch("backend.mobster.video_search._POOL.submit", side_effect=[first, second]), \
+             patch("backend.mobster.video_search.wait", return_value=([second, first], [])):
+            completed, failed = gather([("index", lambda: None), ("rust", lambda: None)])
+        self.assertEqual(list(completed), ["rust"])
+        self.assertEqual(failed, ["index"])
+
+    def test_cjk_query_matches_inside_title_without_latin_substring_relaxation(self):
+        from backend.mobster.video_search import relevance
+        candidate=row("絶対！バターチキンカレー", "https://example.org/watch/1", provider="Index")
+        self.assertIsNotNone(relevance("カレー",candidate))
+        self.assertIsNone(relevance("料理",candidate))
+        english=row("Carpet", "https://example.org/watch/2",provider="Index")
+        self.assertIsNone(relevance("car",english))

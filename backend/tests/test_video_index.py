@@ -1,0 +1,82 @@
+import json
+import unittest
+from unittest.mock import MagicMock
+from backend.mobster.video_index import parse_sitemap,search_index,parse_publisher_catalogue
+
+SITEMAP=b'''<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">
+<url><loc>https://example.org/watch/1</loc><video:video><video:title>Suits S01E06</video:title><video:thumbnail_loc>https://example.org/img.jpg</video:thumbnail_loc><video:player_loc>https://example.org/player/1</video:player_loc><video:duration>2418</video:duration></video:video></url>
+<url><loc>https://elsewhere.org/watch/2</loc><video:video><video:title>Different owner</video:title><video:thumbnail_loc>https://example.org/img.jpg</video:thumbnail_loc><video:player_loc>https://example.org/player/2</video:player_loc></video:video></url>
+<url><loc>https://example.org/blog/3</loc><video:video><video:title>Blog</video:title><video:thumbnail_loc>https://example.org/img.jpg</video:thumbnail_loc><video:player_loc>https://example.org/player/3</video:player_loc></video:video></url>
+</urlset>'''
+
+class VideoIndexTests(unittest.TestCase):
+    def test_sitemap_only_same_publisher_video_metadata(self):
+        docs=parse_sitemap(SITEMAP,"https://example.org/video-sitemap.xml")
+        self.assertEqual(len(docs),1)
+        self.assertEqual(docs[0][4],"Suits S01E06")
+        self.assertEqual(docs[0][6],2418)
+        self.assertEqual(docs[0][-2:],(1,6))
+        self.assertNotIn("player/1",str(docs))
+
+    def test_reject_dtd(self):
+        with self.assertRaises(ValueError):
+            parse_sitemap(b"<!DOCTYPE urlset>"+SITEMAP,"https://example.org/video-sitemap.xml")
+
+    def test_query_filters_episode_before_pagination(self):
+        db=MagicMock()
+        cur=db.cursor.return_value.__enter__.return_value
+        cur.fetchall.return_value=[("Suits S01E06","https://example.org/watch/1","https://example.org/img.jpg",2418,None)]
+        result,more=search_index(db,"Suits season 1 episode 6",0,10)
+        self.assertEqual(len(result),1)
+        self.assertIn("admission_kind='primary_watch'",cur.execute.call_args.args[0])
+        self.assertFalse(more)
+        self.assertEqual(cur.execute.call_args.args[1],("suits",1,1,6,1,6,"suits",11,0))
+
+    def test_cjk_query_retrieves_inner_title_words(self):
+        db=MagicMock()
+        cur=db.cursor.return_value.__enter__.return_value
+        cur.fetchall.return_value=[("絶対！バターチキンカレー","https://example.org/watch/1",
+                                    "https://example.org/img.jpg",30,None)]
+        results,more=search_index(db,"カレー",0,10)
+        sql,args=cur.execute.call_args.args
+        self.assertIn("regexp_split_to_array",sql)
+        self.assertIn("strpos(normalize(title,NFKC),%s)>0",sql)
+        self.assertEqual(args[0],sorted(set("カレー")))
+        self.assertEqual(args[1:3],("カレー","カレー"))
+        self.assertEqual(len(results),1)
+        self.assertFalse(more)
+
+    def test_durable_lane_rejects_old_navigation_metadata(self):
+        db=MagicMock()
+        cur=db.cursor.return_value.__enter__.return_value
+        cur.fetchall.return_value=[
+            ("Football","https://example.org/search/videos/football","https://example.org/img.jpg",60,None),
+            ("Football highlights","https://example.org/watch/one","https://example.org/img.jpg",60,None)]
+        results,_=search_index(db,"football",0,10)
+        self.assertEqual([r["url"] for r in results],["https://example.org/watch/one"])
+
+    def test_reviewed_catalogue_deduplicates_and_preserves_provenance(self):
+        record={"url":"https://example.org/video/one","title":"Moon video",
+            "thumbnail":"https://example.org/img.jpg","duration":620,"publishedAt":"2026-08-04"}
+        payload={"publisherSource":"https://example.org/videos","records":[record,record]}
+        docs=parse_publisher_catalogue(json.dumps(payload).encode())
+        self.assertEqual(len(docs),1)
+        self.assertEqual(docs[0][2],"https://example.org/videos")
+        self.assertEqual(docs[0][6],620)
+
+    def test_catalogue_rejects_cross_host_and_encoded_article(self):
+        for url in ("https://other.org/video/one","https://example.org/%62log/video/one",
+                    "https://example.org/articles/video/one"):
+            payload={"publisherSource":"https://example.org/videos","records":[
+                {"url":url,"title":"Article","thumbnail":"https://example.org/img.jpg",
+                 "duration":620,"publishedAt":"2026-08-04"}]}
+            with self.assertRaises(ValueError):
+                parse_publisher_catalogue(json.dumps(payload).encode())
+
+    def test_sitemap_rejects_unenforceable_restrictions(self):
+        for tag in (b'<video:restriction relationship="allow">US</video:restriction>',
+                    b'<video:expiration_date>2027-01-01</video:expiration_date>',
+                    b'<video:requires_subscription>yes</video:requires_subscription>',
+                    b'<video:platform relationship="deny">mobile</video:platform>'):
+            xml=SITEMAP.replace(b'<video:duration>2418</video:duration>',tag)
+            self.assertEqual(parse_sitemap(xml,"https://example.org/video-sitemap.xml"),[])

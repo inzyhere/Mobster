@@ -1,0 +1,350 @@
+"""Video-only retrieval and query-first ranking. No document search fallback.
+
+The Rust index owns indexed watch-page metadata. Public provider APIs are
+bounded supplemental retrieval lanes, not an assertion of global coverage.
+Only source-page links are returned, never stream or download grants.
+"""
+import ipaddress
+import hashlib
+import json
+import re
+import threading
+import unicodedata
+from concurrent.futures import ThreadPoolExecutor, wait
+from urllib.parse import urlencode, urlsplit, urlunsplit, parse_qsl, unquote
+from urllib.request import Request
+
+from .video_provider_discovery import normalize_video
+from .video_query_expansion import expanded_match
+
+PEERTUBE = "https://sepiasearch.org/api/v1/search/videos"
+ARCHIVE = "https://archive.org/advancedsearch.php"
+MAX_BYTES = 1024 * 1024
+_POOL = ThreadPoolExecutor(max_workers=6, thread_name_prefix="mobster-video-search")
+_SLOTS = threading.BoundedSemaphore(6)
+_EPISODE = re.compile(r"\b(?:s(?:eason|eries)?\s*0*(\d{1,3})\s*[-:,. ]*e(?:p(?:isode)?)?\s*0*(\d{1,3}))\b",re.I)
+_STOP = {"watch","online","full","video","the","a","an","on","in","of","and","free"}
+_DOCUMENT_HOSTS = ("wikipedia.org","wikimedia.org","blogspot.com","wordpress.com","reddit.com","quora.com","medium.com")
+_DOCUMENT_PATH = re.compile(r"/(?:wiki|blogs?|articles?|forums?|reviews?|news|posts|threads)(?:/|$)",re.I)
+_WATCH_PATH = re.compile(r"/(?:watch(?:-online)?|videos?|episodes?|on-demand|player|shorts|reels?|details)(?:/|$)",re.I)
+
+def watch_page(url):
+    """Conservative URL-shape evidence; never sufficient without video metadata."""
+    if not url or document_page(url):
+        return False
+    p=urlsplit(url)
+    path=unquote(p.path)
+    if _WATCH_PATH.search(path):
+        return True
+    host=p.hostname or ""
+    if host=="youtu.be":
+        return bool(re.fullmatch(r"/[A-Za-z0-9_-]{11}/?",path))
+    if host in {"vimeo.com","www.vimeo.com"}:
+        return bool(re.fullmatch(r"/[0-9]{1,20}/?",path))
+    return False
+
+
+
+def public_url(value):
+    if not isinstance(value,str) or not 1<=len(value)<=2048 or any(c.isspace() or ord(c)<32 or c=="\\" for c in value):
+        return None
+    try:
+        p=urlsplit(value); host=p.hostname or ""
+        if p.scheme!="https" or p.username is not None or p.password is not None or p.port not in (None,443) or "." not in host or not re.fullmatch(r"[a-z0-9.-]+",host):
+            return None
+        if host.endswith((".local",".internal",".localhost",".test",".invalid",".lan",".onion",".")):
+            return None
+        try:
+            ipaddress.ip_address(host)
+            return None
+        except ValueError:
+            pass
+        if not re.search(r"[a-z]",host.rsplit(".",1)[-1]):
+            return None
+        return urlunsplit(p._replace(fragment=""))
+    except ValueError:
+        return None
+
+
+def document_page(url):
+    p=urlsplit(url); host=p.hostname or ""
+    return any(host==d or host.endswith("."+d) for d in _DOCUMENT_HOSTS) or bool(_DOCUMENT_PATH.search(unquote(p.path)))
+
+
+def duration_seconds(value):
+    if type(value) is int:
+        return value if 0<value<=864000 else 0
+    if not isinstance(value,str):
+        return 0
+    if value.isdigit():
+        return duration_seconds(int(value)) if len(value)<=6 else 0
+    m=re.fullmatch(r"PT(?:(\d{1,4})H)?(?:(\d{1,4})M)?(?:(\d{1,4})S)?",value,re.I)
+    if m:
+        h,mi,s=(int(v or 0) for v in m.groups())
+        return duration_seconds(h*3600+mi*60+s)
+    m=re.fullmatch(r"(\d{1,4}):(\d{2})(?::(\d{2}))?",value)
+    if m:
+        a,b,c=m.groups()
+        return duration_seconds(int(a)*3600+int(b)*60+int(c) if c is not None else int(a)*60+int(b))
+    return 0
+
+
+def row(title,url,*,thumbnail=None,duration=0,published=None,creator=None,provider):
+    url=public_url(url)
+    if not url or document_page(url) or not isinstance(title,str) or not title.strip():
+        return None
+    domain=urlsplit(url).hostname
+    return {"title":title.strip()[:300],"url":url,"domain":domain,
+        "content_type":"video","thumbnail_url":public_url(thumbnail),
+        "duration":str(duration_seconds(duration)) if duration_seconds(duration) else None,
+        "published_at":published[:40] if isinstance(published,str) else None,
+        "creator":creator.strip()[:160] if isinstance(creator,str) else "",
+        "source_label":provider,"playback_policy":"source_page_only"}
+
+
+def video_navigation_url(url):
+    p=urlsplit(url)
+    parts=set(unquote(p.path).casefold().split("/"))
+    if parts & {"search","category","categories","tag","tags","hashtags","playlist","playlists"}:
+        return True
+    return any(k.casefold() in {"search","search_query","title_op","sort","order","page","offset"}
+               for k,_ in parse_qsl(p.query,keep_blank_values=True))
+
+
+def specific_video_metadata(title,url,thumbnail):
+    """Conservative branding/navigation rejection, not a playback or safety check."""
+    if not isinstance(title,str) or not title.strip() or video_navigation_url(url):
+        return False
+    host=urlsplit(url).hostname or ""
+    title_key="".join(c for c in title.casefold() if c.isalnum())
+    # Compare a whole title with host labels, not substrings of real titles.
+    host_keys={"".join(c for c in label.casefold() if c.isalnum())
+               for label in host.split(".")[:-1] if label not in ("www","com","co","org","net")}
+    if title_key and title_key in host_keys:
+        return False
+    if thumbnail:
+        image_path=unquote(urlsplit(thumbnail).path).casefold()
+        if re.search(r"(?:^|[^a-z0-9])(?:logo|logos|banner|banners|avatar|avatars|favicon|placeholder|defaultimage|largedisplay)(?:[^a-z0-9]|$)",image_path):
+            return False
+    return True
+
+
+def indexed_rows(payload):
+    out=[]
+    for item in payload["results"]:
+        if item.get("content_type")!="video":
+            continue
+        url=public_url(item.get("url"))
+        # Legacy index classification also accepts embedded videos in articles.
+        # Admit only watch-shaped pages with actual video metadata for now.
+        if not url or document_page(url):
+            continue
+        if not (public_url(item.get("thumbnail_url")) or duration_seconds(item.get("duration"))):
+            continue
+        candidate=row(item.get("title"),url,thumbnail=item.get("thumbnail_url"),
+            duration=item.get("duration"),published=item.get("published_at"),provider="Mobster Index")
+        if candidate and specific_video_metadata(candidate["title"],url,candidate["thumbnail_url"]):
+            out.append(candidate)
+    return out
+
+
+def read_json(opener,url,limit=MAX_BYTES):
+    with opener.open(Request(url,headers={"Accept":"application/json","User-Agent":"MobsterVideoSearch/1.0"}),timeout=3.5) as response:
+        data=response.read(limit+1)
+    if len(data)>limit: raise ValueError("oversized video metadata")
+    return json.loads(data)
+
+
+def peertube_page(opener,query,page,count):
+    data=read_json(opener,PEERTUBE+"?"+urlencode({"search":query,"start":page*count,
+        "count":count,"sort":"-match","nsfw":"false"}))
+    if not isinstance(data,dict) or not isinstance(data.get("data"),list) or len(data["data"])>count or type(data.get("total")) is not int:
+        raise ValueError("invalid PeerTube page")
+    out=[]
+    for raw in data["data"]:
+        video=normalize_video(raw,"home")
+        if not video: continue
+        p=urlsplit(video["sourcePage"])
+        # The thumbnail path is only used as metadata; no server-side fetch.
+        thumb=raw.get("thumbnailPath")
+        if isinstance(thumb,str) and thumb.startswith("/") and not thumb.startswith("//"):
+            thumb=urlunsplit(("https",p.hostname,thumb,"",""))
+        else: thumb=None
+        candidate=row(video["title"],video["sourcePage"],thumbnail=thumb,
+            duration=raw.get("duration"),published=raw.get("publishedAt"),
+            creator=video.get("creator"),provider="PeerTube")
+        if candidate: out.append(candidate)
+    return out,(page+1)*count<data["total"] and bool(data["data"])
+
+
+def archive_page(opener,query,page,count):
+    # Escape Lucene syntax; do not accept a caller-supplied provider expression.
+    literal=re.sub(r"[^\w\s]"," ",query,flags=re.UNICODE).strip()
+    if not literal: return [],False
+    # Archive movie items are a media catalogue, not article hits. Public
+    # item pages only: no file resolution or claims about downloadable rights.
+    # Retrieve by entity words, not an exact season spelling. Relevance then
+    # recognizes S1E6, Season 1 Episode 6 and Series 1: Episode 6 alike.
+    terms=tokens(_EPISODE.sub(" ",literal)) or tokens(literal)
+    terms=terms[:24]
+    if not terms: return [],False
+    title_query=" AND ".join('title:"'+term+'"' for term in terms)
+    params=[("q",'mediatype:movies AND ('+title_query+') AND NOT access-restricted-item:true'),
+        ("fl[]","identifier"),("fl[]","title"),("fl[]","creator"),("fl[]","date"),
+        ("fl[]","mediatype"),("fl[]","runtime"),("sort[]","identifier asc"),("rows",count),("page",page+1),("output","json")]
+    data=read_json(opener,ARCHIVE+"?"+urlencode(params))
+    result=data["response"]; docs=result["docs"]; total=result["numFound"]
+    if not isinstance(docs,list) or len(docs)>count or type(total) is not int: raise ValueError("invalid Archive page")
+    out=[]
+    for doc in docs:
+        if not isinstance(doc,dict) or doc.get("mediatype")!="movies": continue
+        identity=doc.get("identifier")
+        if not isinstance(identity,str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,180}",identity): continue
+        creator=doc.get("creator")
+        if isinstance(creator,list): creator=next((c for c in creator if isinstance(c,str)),"")
+        candidate=row(doc.get("title"),"https://archive.org/details/"+identity,
+            thumbnail="https://archive.org/services/img/"+identity,duration=doc.get("runtime"),
+            published=doc.get("date"),creator=creator,provider="Internet Archive")
+        if candidate: out.append(candidate)
+    return out,(page+1)*count<total and bool(docs)
+
+
+def tokens(value):
+    """Preserve combining marks in Hindi/Urdu and other scripts."""
+    out=[]; current=[]
+    for ch in unicodedata.normalize("NFKC",value).casefold():
+        category=unicodedata.category(ch)
+        if category[0] in {"L","N"} or (category[0]=="M" and current):
+            current.append(ch)
+        elif current:
+            word="".join(current)
+            if word not in _STOP: out.append(word)
+            current=[]
+    if current:
+        word="".join(current)
+        if word not in _STOP: out.append(word)
+    return out
+
+
+def episode(value):
+    m=_EPISODE.search(value)
+    return tuple(int(v) for v in m.groups()) if m else None
+
+
+def _is_cjk(ch):
+    cp=ord(ch)
+    return any(lo<=cp<=hi for lo,hi in ((0x3041,0x309f),(0x30a1,0x30ff),
+        (0x3400,0x4dbf),(0x4e00,0x9fff),(0xf900,0xfaff),(0xac00,0xd7a3),(0x20000,0x2fa1f)))
+
+
+def _cjk_title_match(query,title):
+    query=unicodedata.normalize("NFKC",query).casefold().strip()
+    if not query or not all(_is_cjk(ch) or ch.isspace() for ch in query):
+        return None
+    parts=query.split()
+    if sum(map(len,parts))>32: return None
+    title=unicodedata.normalize("NFKC",title).casefold()
+    return all(part in title for part in parts)
+
+
+def relevance(query,candidate):
+    title=candidate["title"]
+    requested=episode(query); observed=episode(title)
+    if requested and observed and observed!=requested: return None
+    if not requested:
+        cjk=_cjk_title_match(query,title)
+        if cjk is not None: return 75 if cjk else None
+    q=tokens(_EPISODE.sub(" ",query)); t=tokens(_EPISODE.sub(" ",title))
+    if not q: q=tokens(query)
+    if not q: return None
+    common=set(q)&set(t)
+    coverage=len(common)/len(set(q))
+    if not common or coverage<0.6:
+        # Only explicit, complete concept matches may enter the lower tier.
+        # Never expand a named season/episode request.
+        if requested or not expanded_match(q,t): return None
+        return 40
+    prefix=t[:len(q)]==q
+    # Match whole consecutive tokens, not substrings such as 'car' in 'carpet'.
+    phrase=any(t[i:i+len(q)]==q for i in range(len(t)-len(q)+1))
+    score=round(60*coverage)+15*int(phrase)+10*int(prefix)
+    if requested:
+        score+=50 if observed==requested else 0
+        if observed==requested:
+            requested_entity=tokens(query[:_EPISODE.search(query).start()])
+            observed_entity=tokens(title[:_EPISODE.search(title).start()])
+            if requested_entity and observed_entity==requested_entity: score+=30
+            elif requested_entity and observed_entity and observed_entity!=requested_entity: score-=15
+        # Prefer a full episode over short clips only for explicit episode intent.
+        d=duration_seconds(candidate.get("duration"))
+        if observed==requested and d>=900: score+=10
+        elif d and d<300: score-=10
+        if re.search(r"\b(review|recap|reaction|trailer|clip|explained)\b",title,re.I): score-=20
+    return max(0,score)
+
+
+def identity(url):
+    p=urlsplit(url); host=p.hostname or ""
+    # Strip only tracking parameters, never identifiers (e.g. YouTube v).
+    pairs=[(k,v) for k,v in parse_qsl(p.query,keep_blank_values=True)
+           if not k.lower().startswith("utm_") and k.lower() not in {"fbclid","gclid","si"}]
+    if host in {"youtube.com","www.youtube.com","m.youtube.com","youtu.be"}:
+        path=p.path.strip("/").split("/")
+        vid=path[0] if host=="youtu.be" else (path[1] if len(path)==2 and path[0] in {"shorts","live","embed"} else dict(pairs).get("v"))
+        if vid and re.fullmatch(r"[A-Za-z0-9_-]{11}",vid): return "youtube:"+vid
+    return urlunsplit((p.scheme,host.removeprefix("www."),p.path.rstrip("/") or "/",urlencode(sorted(pairs)),""))
+
+
+def rank(query,rows,*,semantic_keys=()):
+    best={}
+    for item in rows:
+        score=relevance(query,item)
+        key=identity(item["url"])
+        # Only the trusted optional pretrained lane may admit a cross-language
+        # match. Keep it below lexical/explicit alias matches and never for IDs.
+        if score is None and key in semantic_keys and not episode(query) and not any(ch.isdigit() for ch in query):
+            score=25
+        if score is None: continue
+        previous=best.get(key)
+        if previous is None or score>previous["relevance_tier"]:
+            best[key]=dict(item,relevance_tier=score,video_id=hashlib.sha256(key.encode()).hexdigest())
+    # Python sort is stable: preserve the upstream index ranking (BM25,
+    # authority, freshness) within equal query-intent relevance tiers.
+    ranked=sorted(best.values(),key=lambda r:-r["relevance_tier"])
+    # Within equal relevance, round-robin publishers. Do not displace an
+    # exact episode with a lower-relevance result just for diversity.
+    output=[]
+    for score in sorted({r["relevance_tier"] for r in ranked},reverse=True):
+        groups={}
+        for candidate in ranked:
+            if candidate["relevance_tier"]==score:
+                groups.setdefault(candidate["domain"],[]).append(candidate)
+        while groups:
+            for domain in list(groups):
+                output.append(groups[domain].pop(0))
+                if not groups[domain]: del groups[domain]
+    return output
+
+
+def gather(lanes,deadline=6.5):
+    """Bound concurrent provider calls and preserve partial failures."""
+    futures={}; failed=[]; completed={}
+    for name,fn in lanes:
+        if not _SLOTS.acquire(blocking=False):
+            failed.append(name); continue
+        try:
+            f=_POOL.submit(fn)
+            f.add_done_callback(lambda _: _SLOTS.release())
+            futures[f]=name
+        except Exception:
+            _SLOTS.release(); failed.append(name)
+    done,pending=wait(futures,timeout=deadline)
+    for f in done:
+        try: completed[futures[f]]=f.result()
+        except Exception: failed.append(futures[f])
+    for f in pending:
+        f.cancel(); failed.append(futures[f])
+    # wait() returns a set: completion order must never decide equal-tier
+    # ranking or which copy of a canonical video survives deduplication.
+    return ({name:completed[name] for name,_ in lanes if name in completed},
+            [name for name,_ in lanes if name in failed])

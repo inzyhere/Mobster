@@ -1,0 +1,40 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from discover_video_publishers import discover_one, discover, approved_hosts
+
+
+class PublisherDiscoveryTests(unittest.TestCase):
+    def test_resume_and_same_host_admission(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            calls=[]
+            def fetch(origin,pending,seen,**kw):
+                calls.append(pending)
+                url=origin+"/watch/"+str(len(calls))
+                return [(url,url,origin+"/map","example.org","Video title",origin+"/cover.jpg"),
+                        ("bad","https://other.org/watch/a","", "", "Video","https://other.org/cover.jpg")], (
+                        [origin+"/next"] if len(calls)==1 else []),[],1
+            urls,_=discover_one("example.org",root,1,now=100,fetch=fetch)
+            self.assertEqual(len(urls),1)
+            urls,report=discover_one("example.org",root,1,now=101,fetch=fetch)
+            self.assertEqual(report["status"],"deferred")
+            urls,_=discover_one("example.org",root,1,now=161,fetch=fetch)
+            self.assertEqual(len(urls),2)
+            self.assertEqual(calls,[None,["https://example.org/next"]])
+
+    def test_interleaving_and_atomic_output(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            def run(host,*args):
+                return [f"https://{host}/watch/{n}" for n in range(2)],{"host":host}
+            urls=discover(["example.org","other.org"],root/"state",root/"seeds.txt",run=run)
+            self.assertEqual(urls[1],"https://other.org/watch/0")
+            self.assertEqual((root/"seeds.txt").read_text().splitlines(),urls)
+
+    def test_invalid_host_file_rejected(self):
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)/"hosts"
+            path.write_text("example.org/../bad\n")
+            with self.assertRaises(ValueError): approved_hosts(path)

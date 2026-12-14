@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Harvest reviewed publisher video sitemaps into live-crawl seeds.
+
+No database access, query-time APIs, media downloads or Parquet dependency.
+Persist per-publisher candidate URLs and sitemap progress atomically.
+"""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import fcntl
+from http.client import HTTPException
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import time
+from urllib.parse import urlsplit
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "backend"))
+from mobster.video_sitemap_crawler import harvest
+from mobster.video_search import public_url, specific_video_metadata
+from video_ingestion import read_lines, candidate_host, is_navigation
+
+MAX_HOSTS = 32
+MAX_CANDIDATES = 10000
+MAX_PER_HOST = 300
+MAX_STATE = 4 * 1024 * 1024
+REFRESH_SECONDS = 86400
+
+
+def atomic_write(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        temp = Path(stream.name)
+        try:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+            os.replace(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
+    fd = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def load_state(path, origin):
+    if not path.exists():
+        return {"origin": origin, "pending": None, "seen": [], "urls": [], "next_run": 0}
+    with path.open("rb") as stream:
+        raw = stream.read(MAX_STATE + 1)
+    if len(raw) > MAX_STATE:
+        raise ValueError("publisher checkpoint exceeds limit")
+    state = json.loads(raw)
+    if state.get("origin") != origin:
+        raise ValueError("publisher checkpoint origin mismatch")
+    if not isinstance(state.get("urls"),list) or len(state["urls"])>MAX_PER_HOST:
+        raise ValueError("invalid checkpoint URLs")
+    host = urlsplit(origin).hostname
+    if any(not isinstance(u,str) or candidate_host(u)!=host or is_navigation(u)
+           for u in state["urls"]):
+        raise ValueError("invalid checkpoint candidate")
+    return state
+
+
+def discover_one(host, directory, max_maps, *, now=None, fetch=harvest):
+    now = int(time.time()) if now is None else now
+    origin = "https://" + host
+    path = directory / (host + ".json")
+    state = load_state(path, origin)
+    if now < state["next_run"]:
+        return state["urls"], {"host":host,"status":"deferred","new":0,"total":len(state["urls"])}
+    # At the start of a new cycle refresh candidates, not prior database rows.
+    pending = state["pending"]
+    seen = state["seen"] if pending is not None else None
+    previous = state["urls"] if pending is not None else []
+    errors = []
+    try:
+        docs, following, done, requests = fetch(origin,pending,seen,max_maps=max_maps,
+                                                on_error=errors.append)
+    except (OSError, ValueError, HTTPException) as exc:
+        state["next_run"] = now + 3600
+        atomic_write(path,json.dumps(state).encode())
+        return state["urls"], {"host":host,"status":"unavailable","error":type(exc).__name__}
+    discovered = []
+    for doc in docs:
+        url = doc[1]
+        if (public_url(url) and candidate_host(url)==host and not is_navigation(url)
+                and specific_video_metadata(doc[4],url,doc[5])):
+            discovered.append(url)
+    urls = list(dict.fromkeys(previous + discovered))[:MAX_PER_HOST]
+    # Avoid losing previous candidates on a failed first refresh.
+    if errors and not urls:
+        urls = state["urls"]
+    complete = not following or len(urls)>=MAX_PER_HOST
+    state = {"origin":origin,"pending":None if complete else following,
+             "seen":[] if complete else done,"urls":urls,
+             "next_run":now+(REFRESH_SECONDS if complete else (3600 if errors else 60))}
+    atomic_write(path,json.dumps(state).encode())
+    return urls, {"host":host,"status":"partial" if errors else "ok",
+                  "maps":requests,"new":len(set(urls)-set(previous)),"total":len(urls)}
+
+
+def approved_hosts(path, *, max_hosts=MAX_HOSTS):
+    hosts=list(dict.fromkeys(read_lines(path)))
+    if not 1<=len(hosts)<=max_hosts or any(
+            len(h)>253 or candidate_host("https://"+h)!=h or not public_url("https://"+h)
+            or any(not (c.isascii() and (c.isalnum() or c in ".-")) for c in h)
+            for h in hosts):
+        raise ValueError(f"provide 1..{max_hosts} exact public hostnames")
+    return hosts
+
+
+def discover(hosts, directory, output, *, max_maps=2, workers=3, run=discover_one):
+    if not 1<=max_maps<=6 or not 1<=workers<=4:
+        raise ValueError("invalid discovery budget")
+    directory.mkdir(parents=True,exist_ok=True)
+    output.parent.mkdir(parents=True,exist_ok=True)
+    with (directory/".discovery.lock").open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        # Never run www and bare aliases in parallel. The existing sitemap
+        # crawler enforces per-origin robots, delays, DNS pinning and bounds.
+        groups={}
+        for h in hosts:
+            groups.setdefault(h.removeprefix("www."),[]).append(h)
+        def group(items):
+            return [run(h,directory,max_maps) for h in items]
+        batches=[]
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for result in pool.map(group,groups.values()):
+                for urls, report in result:
+                    batches.append(urls)
+                    print(json.dumps(report),flush=True)
+        # Round robin across publishers, independent of completion timing.
+        urls=list(dict.fromkeys(batch[n] for n in range(MAX_PER_HOST)
+                                for batch in batches if n<len(batch)))[:MAX_CANDIDATES]
+        atomic_write(output,("".join(u+"\n" for u in urls)).encode())
+        print(json.dumps({"candidates":len(urls),"hosts":len(hosts),
+                          "indexed":False,"database_applied":False}),flush=True)
+        return urls
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--approved-hosts",type=Path,required=True)
+    p.add_argument("--state",type=Path,required=True)
+    p.add_argument("--output",type=Path,required=True)
+    p.add_argument("--max-maps",type=int,default=2)
+    p.add_argument("--workers",type=int,default=3)
+    args=p.parse_args()
+    discover(approved_hosts(args.approved_hosts),args.state,args.output,
+             max_maps=args.max_maps,workers=args.workers)
+
+
+if __name__=="__main__":
+    main()

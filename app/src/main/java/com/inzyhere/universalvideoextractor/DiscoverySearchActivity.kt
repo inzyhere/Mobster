@@ -140,216 +140,115 @@ private data class DiscoverySearchResult(
 
 
 
-private data class MobsterAlternateSource(val title: String, val url: String, val domain: String)
-private data class MobsterDirectoryResult(
-    val title: String, val url: String, val domain: String, val snippet: String,
-    val alternateSources: List<MobsterAlternateSource> = emptyList(),
-    val sourceLabel: String = "Mobster Index"
+private data class MobsterIndexedVideo(
+    val id: String, val title: String, val url: String, val domain: String, val thumbnail: String,
+    val creator: String, val duration: Int, val relevance: Int
 )
-private data class MobsterDirectoryPage(val results: List<MobsterDirectoryResult>, val hasMore: Boolean, val sourceLabel: String = "Mobster Search")
+private data class MobsterVideoPage(val results: List<MobsterIndexedVideo>, val hasMore: Boolean, val partial: Boolean, val nextCursor: String?, val personalized: Boolean = false)
 
-private suspend fun searchMobsterDirectory(query: String, page: Int, suggestionsOnly: Boolean = false): MobsterDirectoryPage =
+/** Device-local account-scoped engagement. Explicit query relevance always wins. */
+private fun personalizeIndexedVideos(rows: List<MobsterIndexedVideo>, query: String, profile: JSONObject): List<MobsterIndexedVideo> {
+    fun recent(key: String, limit: Int = 30): List<String> {
+        val a = profile.optJSONArray(key) ?: return emptyList()
+        return (maxOf(0, a.length()-limit) until a.length()).mapNotNull { index ->
+            a.optString(index).takeIf { it.isNotBlank() }?.take(2048)
+        }
+    }
+    val affinity = profile.optJSONObject("creator_affinity")
+    val creators = mutableMapOf<String, Double>()
+    affinity?.let { values ->
+        val keys = values.keys()
+        while (keys.hasNext() && creators.size < 500) {
+            val key = keys.next()
+            creators[key] = values.optDouble(key, 0.0)
+        }
+    }
+    val blocked = profile.optJSONArray("blocked_urls")
+    val blockedUrls = if (blocked == null) emptySet() else
+        (0 until blocked.length()).map { blocked.optString(it) }.toSet()
+    val signals = IndexedVideoRanking.Signals(
+        history = listOf("watched_titles", "liked_titles", "saved_titles", "searched_queries",
+            "disliked_titles", "skipped_titles").associateWith { recent(it) },
+        creators = creators,
+        followed = recent("followed_creators", 500).toSet(),
+        blocked = blockedUrls,
+        strength = profile.optDouble("personalization_strength", 0.65)
+    )
+    return IndexedVideoRanking.rank(rows, query, signals,
+        { it.relevance }, { it.title }, { it.creator }, { it.url })
+}
+
+private suspend fun searchMobsterVideoIndex(query: String, page: Int, suggestionsOnly: Boolean = false, cursor: String? = null, owner: String? = null): MobsterVideoPage =
     withContext(Dispatchers.IO) {
         val baseUrl = BuildConfig.MOBSTER_SEARCH_API_BASE_URL.trim().trimEnd('/')
-        require(baseUrl.startsWith("https://")) { "Mobster Search service is not configured with a secure HTTPS endpoint." }
-        val requestUrl = URL("$baseUrl/v1/search?q=${Uri.encode(query)}&page=$page&limit=10&kind=${if (suggestionsOnly) "suggest" else "web"}")
-        val connection = (requestUrl.openConnection() as HttpURLConnection).apply {
+        require(baseUrl.startsWith("https://"))
+        val continuation = cursor?.let {
+            require(it.length in 1..2048 && it.matches(Regex("[A-Za-z0-9_-]+")))
+            "&cursor=" + Uri.encode(it)
+        }.orEmpty()
+        require(page == 0 || cursor != null)
+        val path = "/search?q=${Uri.encode(query)}&page=$page&limit=20&kind=${if (suggestionsOnly) "suggest" else "video"}$continuation"
+        require(owner == null || !suggestionsOnly)
+        val payload = if (owner != null) MobsterSearchAccountApi.search(owner,path + "&personalized=1") else {
+        val connection = (URL("$baseUrl/v1$path").openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             instanceFollowRedirects = false
             connectTimeout = 8_000
             readTimeout = 12_000
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "Mobster-Android")
+            setRequestProperty("Accept","application/json")
         }
         try {
-            val responseCode = connection.responseCode
-            if (responseCode !in 200..299) throw IllegalStateException("Search service returned HTTP $responseCode")
-            val maxResponseBytes = 2 * 1024 * 1024
-            if (connection.contentLengthLong > maxResponseBytes.toLong()) {
-                throw IllegalStateException("Search service response exceeded the size limit")
-            }
-            val body = connection.inputStream.use { stream ->
-                val output = java.io.ByteArrayOutputStream(minOf(connection.contentLength.coerceAtLeast(0), maxResponseBytes))
-                val buffer = ByteArray(8 * 1024)
-                while (true) {
-                    val count = stream.read(buffer)
-                    if (count < 0) break
-                    if (output.size() + count > maxResponseBytes) {
-                        throw IllegalStateException("Search service response exceeded the size limit")
-                    }
-                    output.write(buffer, 0, count)
-                }
-                output.toString(Charsets.UTF_8.name())
-            }
-            val payload = JSONObject(body)
-            if (payload.optString("query") != query || payload.optInt("page", -1) != page ||
-                payload.opt("has_more") !is Boolean) {
-                throw IllegalStateException("Configured Mobster Search endpoint returned an incompatible response.")
-            }
-            val array = payload.optJSONArray("results")
-                ?: throw IllegalStateException("Mobster Search returned an invalid response.")
-            val parsed = buildList {
-                for (index in 0 until minOf(array.length(), 100)) {
-                    val item = array.optJSONObject(index) ?: continue
-                    val rawUrl = item.optString("url").trim()
-                    if (rawUrl.length > 2_048) continue
-                    val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: continue
-                    if ((!uri.scheme.equals("https", true) && !uri.scheme.equals("http", true)) || uri.host.isNullOrBlank() || !uri.userInfo.isNullOrBlank()) continue
-                    val domain = uri.host.orEmpty().removePrefix("www.")
-                    val alternates = buildList {
-                        val sources = item.optJSONArray("alternate_sources") ?: JSONArray()
-                        for (sourceIndex in 0 until sources.length()) {
-                            val source = sources.optJSONObject(sourceIndex) ?: continue
-                            val sourceUrl = source.optString("url").trim()
-                            if (sourceUrl.length > 2_048) continue
-                            val sourceUri = runCatching { Uri.parse(sourceUrl) }.getOrNull() ?: continue
-                            if ((!sourceUri.scheme.equals("https", true) && !sourceUri.scheme.equals("http", true)) || sourceUri.host.isNullOrBlank() || !sourceUri.userInfo.isNullOrBlank()) continue
-                            val sourceDomain = sourceUri.host.orEmpty().removePrefix("www.")
-                            add(MobsterAlternateSource(source.optString("title").ifBlank { sourceDomain }.take(512), sourceUrl, sourceDomain))
-                        }
-                    }.distinctBy { it.url }.take(10)
-                    add(MobsterDirectoryResult(
-                        title = item.optString("title").ifBlank { domain }.take(512),
-                        url = rawUrl,
-                        domain = domain,
-                        snippet = item.optString("snippet").take(1_000),
-                        alternateSources = alternates,
-                        sourceLabel = item.optString("source_label").takeIf { it == "Tavily Web" } ?: "Mobster Index"
-                    ))
-                }
-            }
-            MobsterDirectoryPage(parsed.distinctBy { it.url }, payload.optBoolean("has_more"),
-                payload.optString("source_label").takeIf { it == "Tavily Web" } ?: "Mobster Search")
-        } finally {
-            connection.disconnect()
-        }
-    }
-
-private object MwmblAnonymousRateLimiter {
-    @Volatile private var nextAllowedAtMs = 0L
-
-    fun awaitSlot() {
-        val waitMs = synchronized(this) {
-            val now = System.currentTimeMillis()
-            val wait = (nextAllowedAtMs - now).coerceAtLeast(0L)
-            nextAllowedAtMs = now + wait + 1_100L
-            wait
-        }
-        if (waitMs > 0L) Thread.sleep(waitMs)
-    }
-}
-
-private suspend fun searchMwmbl(query: String, page: Int): MobsterDirectoryPage =
-    withContext(Dispatchers.IO) {
-        require(page == 0) { "More pages are not available from the anonymous Mwmbl endpoint yet." }
-        MwmblAnonymousRateLimiter.awaitSlot()
-        val requestUrl = URL("https://api.mwmbl.org/api/v2/search/?q=${Uri.encode(query)}")
-        val connection = (requestUrl.openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            instanceFollowRedirects = false
-            connectTimeout = 8_000
-            readTimeout = 12_000
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("Accept-Language", "en-IN,en;q=0.9")
-            setRequestProperty("User-Agent", "Mobster-Android/0.6")
-        }
-        try {
-            val responseCode = connection.responseCode
-            if (responseCode !in 200..299) {
-                val detail = when (responseCode) {
-                    429 -> "Mwmbl's anonymous search limit was reached. Try again later."
-                    503 -> "Mwmbl search is temporarily unavailable."
-                    else -> "Mwmbl search returned HTTP $responseCode."
-                }
-                throw IllegalStateException(detail)
-            }
-            if (!connection.contentType.orEmpty().lowercase().contains("application/json")) {
-                throw IllegalStateException("Mwmbl returned an unexpected response format.")
-            }
-            val maxResponseBytes = 1 * 1024 * 1024
-            if (connection.contentLengthLong > maxResponseBytes.toLong()) {
-                throw IllegalStateException("Mwmbl response exceeded the size limit.")
-            }
+            check(connection.responseCode in 200..299) { "Video search unavailable" }
+            val maxBytes = 2 * 1024 * 1024
+            require(connection.contentLengthLong <= maxBytes)
             val body = connection.inputStream.use { stream ->
                 val output = java.io.ByteArrayOutputStream()
-                val buffer = ByteArray(8 * 1024)
+                val buffer = ByteArray(8192)
                 while (true) {
-                    val count = stream.read(buffer)
-                    if (count < 0) break
-                    if (output.size() + count > maxResponseBytes) {
-                        throw IllegalStateException("Mwmbl response exceeded the size limit.")
-                    }
-                    output.write(buffer, 0, count)
+                    val n = stream.read(buffer)
+                    if (n < 0) break
+                    require(output.size() + n <= maxBytes)
+                    output.write(buffer,0,n)
                 }
                 output.toString(Charsets.UTF_8.name())
             }
-            val payload = JSONObject(body)
-            val array = payload.optJSONArray("results")
-                ?: throw IllegalStateException("Mwmbl returned an invalid response.")
+            JSONObject(body)
+        } finally { connection.disconnect() }
+        }
+            require(payload.optString("query") == query && payload.optInt("page",-1) == page &&
+                payload.opt("has_more") is Boolean)
+            val array = payload.getJSONArray("results")
+            require(array.length() <= 20)
+            fun safe(value: String): String {
+                if (value.length !in 1..2048 || value.any { it.isWhitespace() || it.code < 32 || it.code == 92 }) return ""
+                val uri = runCatching { Uri.parse(value) }.getOrNull() ?: return ""
+                return value.takeIf { uri.scheme.equals("https",true) &&
+                    !uri.host.isNullOrBlank() && uri.userInfo.isNullOrBlank() && uri.port in setOf(-1,443) }.orEmpty()
+            }
             val parsed = buildList {
-                for (index in 0 until minOf(array.length(), 20)) {
+                for (index in 0 until array.length()) {
                     val item = array.optJSONObject(index) ?: continue
-                    val rawUrl = item.optString("url").trim()
-                    if (rawUrl.length !in 1..2_048) continue
-                    val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: continue
-                    if ((!uri.scheme.equals("https", true) && !uri.scheme.equals("http", true)) ||
-                        uri.host.isNullOrBlank() || !uri.userInfo.isNullOrBlank()) continue
-                    val domain = uri.host.orEmpty().removePrefix("www.")
-                    add(MobsterDirectoryResult(
-                        title = item.optString("title").ifBlank { domain }.take(512),
-                        url = rawUrl,
-                        domain = domain,
-                        snippet = item.optString("content").take(1_000),
-                        sourceLabel = "Mwmbl Index"
-                    ))
+                    if (item.optString("content_type") != "video" || item.optString("playback_policy") != "source_page_only") continue
+                    val raw = safe(item.optString("url"))
+                    val title = item.optString("title").trim().take(300)
+                    if (raw.isBlank() || title.isBlank()) continue
+                    val id = item.optString("video_id")
+                    if (!id.matches(Regex("[0-9a-f]{64}"))) continue
+                    add(MobsterIndexedVideo(id,title,raw,Uri.parse(raw).host.orEmpty(),
+                        safe(item.optString("thumbnail_url")),item.optString("creator").take(160),
+                        item.optString("duration").toIntOrNull()?.coerceIn(0,864000) ?: 0,
+                        item.optInt("relevance_tier",0).coerceIn(0,200)))
                 }
-            }.distinctBy { it.url }
-            MobsterDirectoryPage(parsed, hasMore = false, sourceLabel = "Mwmbl Web Index")
-        } finally {
-            connection.disconnect()
-        }
+            }.distinctBy { it.id }
+            val more = payload.optBoolean("has_more")
+            val next = payload.optString("next_cursor").takeIf {
+                !payload.isNull("next_cursor") && it.length in 1..2048 && it.matches(Regex("[A-Za-z0-9_-]+"))
+            }
+            require(more == (next != null))
+            MobsterVideoPage(parsed,more,payload.optBoolean("partial"),next,payload.optBoolean("personalized"))
     }
 
-private fun webSearchConfigured(): Boolean = BuildConfig.MOBSTER_SEARCH_API_BASE_URL.isNotBlank() ||
-    (BuildConfig.DEBUG && BuildConfig.MOBSTER_ALLOW_EXPERIMENTAL_MWMBL)
-
-private suspend fun searchWebDirectory(query: String, page: Int): MobsterDirectoryPage {
-    val configuredBaseUrl = BuildConfig.MOBSTER_SEARCH_API_BASE_URL.trim()
-    var local: MobsterDirectoryPage? = null
-    var localFailure: Exception? = null
-    if (configuredBaseUrl.startsWith("https://")) {
-        try {
-            local = searchMobsterDirectory(query, page)
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            localFailure = error
-        }
-    }
-
-    var global: MobsterDirectoryPage? = null
-    var globalFailure: Exception? = null
-    if (page == 0 && BuildConfig.DEBUG && BuildConfig.MOBSTER_ALLOW_EXPERIMENTAL_MWMBL) {
-        try {
-            global = searchMwmbl(query, page)
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            globalFailure = error
-        }
-    }
-
-    if (local == null && global == null) {
-        throw localFailure ?: globalFailure ?: IllegalStateException("Web search is not connected yet.")
-    }
-    val merged = (local?.results.orEmpty() + global?.results.orEmpty()).distinctBy { it.url }
-    val source = when {
-        local != null && global != null -> "Mobster + Mwmbl"
-        local != null -> local.sourceLabel
-        else -> global!!.sourceLabel
-    }
-    return MobsterDirectoryPage(merged, local?.hasMore ?: false, source)
-}
+private fun webSearchConfigured(): Boolean = BuildConfig.MOBSTER_SEARCH_API_BASE_URL.startsWith("https://")
 
 private fun isShortSearchResult(item: DiscoverySearchResult): Boolean {
     val url = item.url.lowercase()
@@ -434,16 +333,36 @@ private fun DiscoverySearchScreen(
         )
     }
     var results by remember { mutableStateOf(emptyList<DiscoverySearchResult>()) }
-    var directoryResults by remember { mutableStateOf(emptyList<MobsterDirectoryResult>()) }
-    var directoryPage by remember { mutableStateOf(0) }
-    var directoryHasMore by remember { mutableStateOf(false) }
-    var directoryError by remember { mutableStateOf("") }
+    val videoSearchOwner by MobsterSession.accountId.collectAsState()
+    var directoryResults by remember(videoSearchOwner) { mutableStateOf(emptyList<MobsterIndexedVideo>()) }
+    var directoryPage by remember(videoSearchOwner) { mutableStateOf(0) }
+    var directoryCursor by remember(videoSearchOwner) { mutableStateOf<String?>(null) }
+    var directoryHasMore by remember(videoSearchOwner) { mutableStateOf(false) }
+    var directoryError by remember(videoSearchOwner) { mutableStateOf("") }
+    var directoryPersonalizedOwner by remember(videoSearchOwner) { mutableStateOf<String?>(null) }
+    var syncedHistory by remember(videoSearchOwner) { mutableStateOf<MobsterSearchAccountApi.History?>(null) }
+    var historyBusy by remember(videoSearchOwner) { mutableStateOf(false) }
+    var historyError by remember(videoSearchOwner) { mutableStateOf("") }
+    LaunchedEffect(videoSearchOwner) {
+        val owner = videoSearchOwner ?: return@LaunchedEffect
+        if (!MobsterSearchAccountApi.available(owner)) return@LaunchedEffect
+        historyBusy = true
+        try {
+            val state = MobsterSearchAccountApi.history(owner)
+            if (MobsterSession.accountId.value == owner) syncedHistory = state
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (_: Exception) {
+            if (MobsterSession.accountId.value == owner) historyError = "Search history sync unavailable."
+        } finally {
+            if (MobsterSession.accountId.value == owner) historyBusy = false
+        }
+    }
     var globalResults by remember { mutableStateOf(emptyList<DiscoverySearchResult>()) }
     var musicContinuation by remember { mutableStateOf("{}") }
     var playlists by remember { mutableStateOf(emptyList<DiscoveryPlaylistResult>()) }
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
     // Bounded, screen-local cache of actual returned titles, isolated by tab.
-    var suggestionTitles by remember { mutableStateOf(emptyMap<String, List<String>>()) }
+    var suggestionTitles by remember(videoSearchOwner) { mutableStateOf(emptyMap<String, List<String>>()) }
     val auth = remember { FirebaseAuth.getInstance() }
     var signedInUid by remember { mutableStateOf(auth.currentUser?.takeUnless { it.isAnonymous }?.uid) }
     DisposableEffect(auth) {
@@ -454,8 +373,8 @@ private fun DiscoverySearchScreen(
         onDispose { auth.removeAuthStateListener(listener) }
     }
     val engagementEventsRevision by MobsterCloudInteractions.engagementEventsRevisionFlow.collectAsState()
-    var history by remember { mutableStateOf(FeedEngagement.searchHistory(context)) }
-    LaunchedEffect(signedInUid, engagementEventsRevision) {
+    var history by remember(videoSearchOwner) { mutableStateOf(FeedEngagement.searchHistory(context)) }
+    LaunchedEffect(videoSearchOwner, signedInUid, engagementEventsRevision) {
         MobsterCloudInteractions.awaitEngagementEvents()
         history = FeedEngagement.searchHistory(context)
     }
@@ -465,6 +384,10 @@ private fun DiscoverySearchScreen(
     var page by remember { mutableStateOf(0) }
     var consecutiveEmptyPages by remember { mutableStateOf(0) }
     var searchGeneration by remember { mutableStateOf(0) }
+    LaunchedEffect(videoSearchOwner) {
+        searchGeneration += 1
+        loading = false
+    }
     var status by remember { mutableStateOf("") }
     var hasSearched by remember { mutableStateOf(false) }
     var selectedProvider by remember { mutableStateOf("All providers") }
@@ -644,14 +567,22 @@ private fun DiscoverySearchScreen(
     }
 
 
-    fun openExternalWebSearch() {
-        val term = query.trim()
-        if (term.isBlank()) return
-        // Explicit user action only. Do not scrape or relabel the provider's
-        // results as native Mobster listings, or send a query on each keystroke.
-        context.startActivity(Intent(context, BrowserActivity::class.java).apply {
-            putExtra(BrowserActivity.EXTRA_START_URL, "https://duckduckgo.com/?q=" + Uri.encode(term))
-        })
+    fun changeSyncedHistory(action: String, term: String? = null) {
+        val owner = videoSearchOwner ?: return
+        if (!MobsterSearchAccountApi.available(owner) || historyBusy) return
+        historyBusy = true
+        historyError = ""
+        scope.launch {
+            try {
+                val updated = MobsterSearchAccountApi.history(owner,action,term)
+                if (MobsterSession.accountId.value == owner) syncedHistory = updated
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                if (MobsterSession.accountId.value == owner) historyError = "Search history sync unavailable."
+            } finally {
+                if (MobsterSession.accountId.value == owner) historyBusy = false
+            }
+        }
     }
 
     fun runSearch(term: String, tab: String = selectedTab, append: Boolean = false, attempt: Int = 0) {
@@ -670,39 +601,62 @@ private fun DiscoverySearchScreen(
                 history = FeedEngagement.searchHistory(context)
                 directoryResults = emptyList()
                 directoryPage = 0
+                directoryCursor = null
                 directoryHasMore = false
                 directoryError = ""
             }
             if (!webSearchConfigured()) {
                 loading = false
                 directoryHasMore = false
-                directoryError = "Mobster's web index isn't connected."
+                directoryError = "Video search unavailable."
                 status = ""
                 return
             }
+            val owner = videoSearchOwner
+            val profile = FeedEngagement.profile(context)
+            if (!append) {
+                directoryPersonalizedOwner = owner?.takeIf {
+                    MobsterSearchAccountApi.available(it) &&
+                        profile.optDouble("personalization_strength",0.65) > 0.0
+                }
+                if (syncedHistory?.enabled == true) changeSyncedHistory("record",clean)
+            }
+            val requestOwner = directoryPersonalizedOwner
             val requestId = searchGeneration
             val requestedPage = if (append) directoryPage + 1 else 0
+            val requestedCursor = if (append) directoryCursor ?: return else null
             loading = true
-            status = if (append) "Loading more web listings…" else "Searching the web…"
+            status = if (append) "Loading…" else "Searching videos…"
             scope.launch {
                 try {
-                    val response = searchWebDirectory(clean, requestedPage)
+                    if (MobsterSession.accountId.value != owner) return@launch
+                    val response = searchMobsterVideoIndex(clean, requestedPage, cursor = requestedCursor, owner = requestOwner)
+                    if (MobsterSession.accountId.value != owner) return@launch
                     if (requestId != searchGeneration || query.trim() != clean || selectedTab != "Web") return@launch
-                    directoryResults = (if (append) directoryResults + response.results else response.results).distinctBy { it.url }
+                    val ordered = if (response.personalized) {
+                        // Keep server ordering; retain local explicit URL blocks.
+                        val blocks = profile.optJSONArray("blocked_urls")
+                        val blocked = if (blocks == null) emptySet() else
+                            (0 until blocks.length()).map { blocks.optString(it) }.toSet()
+                        response.results.filterNot { it.url in blocked }
+                    } else personalizeIndexedVideos(response.results,clean,profile)
+                    directoryResults = (if (append) directoryResults + ordered else ordered).distinctBy { it.id }
                     directoryPage = requestedPage
+                    directoryCursor = response.nextCursor
                     directoryHasMore = response.hasMore
-                    status = if (directoryResults.isEmpty()) "No web listings found" else "${directoryResults.size} web listings · ${response.sourceLabel}"
-                    directoryError = ""
+                    status = if (directoryResults.isEmpty()) "No videos found" else "${directoryResults.size} videos"
+                    directoryError = if (response.partial && directoryResults.isEmpty() && !directoryHasMore)
+                        "Some video sources are unavailable." else ""
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
-                    if (requestId == searchGeneration && query.trim() == clean && selectedTab == "Web") {
+                    if (MobsterSession.accountId.value == owner && requestId == searchGeneration && query.trim() == clean && selectedTab == "Web") {
                         directoryError = if (directoryResults.isNotEmpty()) "Couldn't load more results."
-                            else "Couldn't reach Mobster's web index."
-                        status = "Web search unavailable"
+                            else "Video search unavailable."
+                        status = "Video search unavailable"
                     }
                 } finally {
-                    if (requestId == searchGeneration) loading = false
+                    if (MobsterSession.accountId.value == owner && requestId == searchGeneration) loading = false
                 }
             }
             return
@@ -998,6 +952,12 @@ private fun DiscoverySearchScreen(
         }
     }
 
+    LaunchedEffect(videoSearchOwner) {
+        history = FeedEngagement.searchHistory(context)
+        suggestions = emptyList()
+        if (hasSearched && selectedTab == "Web" && query.isNotBlank()) runSearch(query,"Web")
+    }
+
     // Use already displayed public results and recent queries immediately,
     // even when the independent Web search service is not connected.
     // Do not persist a second copy of history or fetch full media per keystroke.
@@ -1037,7 +997,7 @@ private fun DiscoverySearchScreen(
             BuildConfig.MOBSTER_SEARCH_API_BASE_URL.isBlank()) return@LaunchedEffect
         delay(450)
         val titles = try {
-            matching(searchMobsterDirectory(prefix, 0, suggestionsOnly = true).results.map { it.title })
+            matching(searchMobsterVideoIndex(prefix, 0, suggestionsOnly = true).results.map { it.title })
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (_: Exception) { emptyList() }
         if (!hasSearched && query.trim() == prefix)
@@ -1143,7 +1103,32 @@ private fun DiscoverySearchScreen(
         }
 
         if (!hasSearched && suggestions.isEmpty() && query.isBlank()) {
-            if (history.isNotEmpty()) {
+            if (MobsterSearchAccountApi.available(videoSearchOwner)) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Sync video search history", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    TextButton(enabled = !historyBusy, onClick = {
+                        changeSyncedHistory(if (syncedHistory?.enabled == true) "disable" else "enable")
+                    }) { Text(if (syncedHistory?.enabled == true) "Turn off" else "Turn on") }
+                }
+                if (historyError.isNotBlank()) Text(historyError,
+                    Modifier.padding(horizontal = MobsterSpacing.md), style = MaterialTheme.typography.bodySmall)
+                if (syncedHistory?.enabled == true) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Synced searches", style = MaterialTheme.typography.titleSmall)
+                        TextButton(enabled = !historyBusy, onClick = { changeSyncedHistory("clear") }) { Text("Clear synced") }
+                    }
+                    syncedHistory?.queries.orEmpty().take(5).forEach { term ->
+                        Text(term, Modifier.fillMaxWidth().clickable { runSearch(term,"Web") }
+                            .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            if (history.isNotEmpty() && syncedHistory?.enabled != true) {
                 Row(
                     Modifier.fillMaxWidth().padding(start = MobsterSpacing.md, end = MobsterSpacing.sm, top = MobsterSpacing.lg),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1185,7 +1170,7 @@ private fun DiscoverySearchScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 listOf("All", "Movies", "Series", "Web", "Videos", "Playlists", "Music", "Shorts", "Live").forEach { tab ->
-                    MobsterUnderlineTab(tab, selectedTab == tab) {
+                    MobsterUnderlineTab(if (tab == "Web") "Web videos" else tab, selectedTab == tab) {
                             if (selectedTab != tab) {
                                 if (tab == "Movies" || tab == "Series") {
                                     focusManager.clearFocus()
@@ -1234,14 +1219,6 @@ private fun DiscoverySearchScreen(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (selectedTab == "Web" && directoryResults.any { it.sourceLabel == "Mwmbl Index" }) {
-                Text(
-                    "Mwmbl-sourced listings: CC BY-NC-SA 4.0 (non-commercial use).",
-                    Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
             if (selectedTab == "Web") {
                 val webListState = androidx.compose.foundation.lazy.rememberLazyListState()
                 MobsterAutomaticTail(webListState,searchGeneration,3,candidate = {
@@ -1250,92 +1227,35 @@ private fun DiscoverySearchScreen(
                 }) { next ->
                     if (!loading && directoryPage + 1 == next) runSearch(query,"Web",append=true)
                 }
-                LazyColumn(
-                    Modifier.weight(1f).fillMaxWidth(), state=webListState,
-                    verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm)
-                ) {
-                    if (directoryResults.isEmpty() && loading) items(4) {
-                        Box(Modifier.fillMaxWidth().height(104.dp).background(
-                            MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(MobsterCorners.card)))
+                LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = webListState,
+                    verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
+                    if (directoryResults.isEmpty() && loading) items(3) {
+                        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(MaterialTheme.colorScheme.surfaceVariant))
                     }
-                    if (directoryError.isNotBlank()) item {
-                        Surface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(MobsterCorners.card),
-                            color = MaterialTheme.colorScheme.surfaceVariant) {
-                            Column(Modifier.padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
-                                Text(directoryError, style = MaterialTheme.typography.bodyMedium)
-                                Button(onClick = ::openExternalWebSearch, modifier = Modifier.fillMaxWidth()) {
-                                    Text("Search with DuckDuckGo")
-                                }
-                                if (webSearchConfigured()) TextButton(onClick = {
-                                    runSearch(query, "Web", append = directoryResults.isNotEmpty() && directoryHasMore)
-                                }) { Text("Retry Mobster search") }
-                            }
-                        }
+                    items(directoryResults,key = { it.id }) { video ->
+                        SearchResultCard(
+                            item = DiscoverySearchResult(video.url,video.title,video.url,video.thumbnail,
+                                video.creator.ifBlank { video.domain },video.duration,video.domain),
+                            onPlay = {
+                                FeedEngagement.record(context,"search",video.url,query,
+                                    video.creator,video.domain,"web_video_open")
+                                context.startActivity(Intent(context,BrowserActivity::class.java).apply {
+                                    putExtra(BrowserActivity.EXTRA_START_URL,video.url)
+                                })
+                            }, onDownload = null
+                        )
                     }
-                    items(directoryResults, key = { it.url }) { item ->
-                        Card(modifier = Modifier.fillMaxWidth().clickable {
-                            context.startActivity(Intent(context, BrowserActivity::class.java).apply {
-                                putExtra(BrowserActivity.EXTRA_START_URL, item.url)
-                            })
-                        }, shape = RoundedCornerShape(MobsterCorners.card),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.background)) {
-                            Column(Modifier.fillMaxWidth().padding(MobsterSpacing.md),
-                                verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(item.domain, style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary, maxLines = 1)
-                                    Text(item.sourceLabel, style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                                }
-                                Text(item.title, style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                if (item.snippet.isNotBlank()) Text(item.snippet, style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                                Text(item.url, style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                if (item.alternateSources.isNotEmpty()) {
-                                    Text("Also available from", style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    item.alternateSources.forEach { source ->
-                                        Row(
-                                            Modifier.fillMaxWidth().clickable {
-                                                context.startActivity(Intent(context, BrowserActivity::class.java).apply {
-                                                    putExtra(BrowserActivity.EXTRA_START_URL, source.url)
-                                                })
-                                            }.padding(vertical = MobsterSpacing.xxs),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                Text(source.title, style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.primary,
-                                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                Text(source.domain, style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            }
-                                            Text("Open", style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    if (loading && directoryResults.isNotEmpty()) item {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
-                    if (directoryHasMore && loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                    if (directoryResults.isEmpty() && directoryError.isBlank() && !loading) item {
-                        Column(Modifier.fillMaxWidth().padding(MobsterSpacing.md),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("No indexed pages found.", style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            OutlinedButton(onClick = ::openExternalWebSearch, modifier = Modifier.fillMaxWidth()) {
-                                Text("Search with DuckDuckGo")
-                            }
+                    if (!loading && (directoryError.isNotBlank() || directoryResults.isEmpty())) item {
+                        Column(Modifier.fillMaxWidth().padding(MobsterSpacing.md)) {
+                            Text(directoryError.ifBlank { if (directoryHasMore) "Checking more videos" else "No matching videos found" },
+                                style = MaterialTheme.typography.bodyMedium)
+                            TextButton(onClick = {
+                                runSearch(query,"Web",append = directoryHasMore && directoryError.isBlank() ||
+                                    directoryResults.isNotEmpty() && directoryHasMore)
+                            }) { Text("Retry") }
                         }
                     }
                 }
@@ -1692,7 +1612,7 @@ private fun formatSearchCount(value: Long): String = when {
 private fun SearchResultCard(
     item: DiscoverySearchResult,
     onPlay: () -> Unit,
-    onDownload: () -> Unit
+    onDownload: (() -> Unit)?
 ) {
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onPlay),
@@ -1732,7 +1652,7 @@ private fun SearchResultCard(
                         }.joinToString(" · ")
                         if (metadata.isNotBlank()) Text(metadata, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    IconButton(onClick = onDownload) { Icon(Icons.Outlined.Download, contentDescription = "Download") }
+                    if (onDownload != null) IconButton(onClick = onDownload) { Icon(Icons.Outlined.Download, contentDescription = "Download") }
                 }
             }
         }

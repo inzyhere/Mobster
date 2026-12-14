@@ -19,7 +19,7 @@ def probe_search(origin, query):
             or parsed.query or parsed.fragment):
         raise ValueError("search origin must be an HTTPS origin")
     req = Request(origin.rstrip("/") + "/v1/search?" + urlencode({
-        "q": query, "page": 0, "limit": 10, "kind": "web"
+        "q": query, "page": 0, "limit": 10, "kind": "video"
     }), headers={"Accept": "application/json", "User-Agent": "Mobster-release-check"})
     with build_opener(NoRedirect()).open(req, timeout=15) as response:
         raw = response.read(2 * 1024 * 1024 + 1)

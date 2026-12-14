@@ -151,7 +151,22 @@ internal object MobsterSession {
                     }
                     throw AccountError(status, message, code)
                 }
-                JSONObject(http.inputStream.bufferedReader().use { it.readText() })
+                if (path.startsWith("/search?") || path == "/search/history") {
+                    val maxBytes = 2 * 1024 * 1024
+                    require(http.contentLengthLong <= maxBytes)
+                    val bytes = http.inputStream.use { stream ->
+                        val output = java.io.ByteArrayOutputStream()
+                        val buffer = ByteArray(8192)
+                        while (true) {
+                            val count = stream.read(buffer)
+                            if (count < 0) break
+                            require(output.size() + count <= maxBytes)
+                            output.write(buffer,0,count)
+                        }
+                        output.toByteArray()
+                    }
+                    JSONObject(bytes.toString(Charsets.UTF_8))
+                } else JSONObject(http.inputStream.bufferedReader().use { it.readText() })
             } finally { http.disconnect() }
         }
 

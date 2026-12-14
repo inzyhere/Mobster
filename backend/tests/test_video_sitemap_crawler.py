@@ -1,0 +1,81 @@
+import gzip
+import unittest
+from backend.mobster.video_sitemap_crawler import harvest,robots_policy,decode_xml,public_addresses,PublisherHTTPError
+from unittest.mock import patch
+
+ORIGIN="https://example.org"
+ROBOTS=b"User-agent: *\nDisallow: /private/\nDisallow: /*blocked$\nSitemap: https://example.org/maps.xml\n"
+INDEX=b'<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><sitemap><loc>https://example.org/videos.xml</loc></sitemap><sitemap><loc>https://other.org/videos.xml</loc></sitemap></sitemapindex>'
+VIDEO=b'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:v="http://www.google.com/schemas/sitemap-video/1.1"><url><loc>https://example.org/watch/one</loc><v:video><v:title>Moon</v:title><v:thumbnail_loc>https://example.org/img.jpg</v:thumbnail_loc><v:player_loc>https://example.org/player/one</v:player_loc></v:video></url><url><loc>https://example.org/private/two</loc><v:video><v:title>Private</v:title><v:thumbnail_loc>https://example.org/img.jpg</v:thumbnail_loc><v:player_loc>https://example.org/player/two</v:player_loc></v:video></url></urlset>'
+
+class CrawlTests(unittest.TestCase):
+    def test_bounded_resume_and_no_cross_host(self):
+        calls=[]
+        def get(url,origin,limit):
+            calls.append(url)
+            return {ORIGIN+"/robots.txt":ROBOTS,ORIGIN+"/maps.xml":INDEX,
+                    ORIGIN+"/videos.xml":gzip.compress(VIDEO)}[url]
+        docs,pending,seen,n=harvest(ORIGIN,fetcher=get,sleeper=lambda _:None,max_maps=1)
+        self.assertEqual(docs,[])
+        self.assertEqual(pending,[ORIGIN+"/videos.xml"])
+        docs,pending,seen,n=harvest(ORIGIN,pending,seen,fetcher=get,sleeper=lambda _:None,max_maps=1)
+        self.assertEqual([d[4] for d in docs],["Moon"])
+        self.assertFalse(pending)
+        self.assertNotIn("https://other.org/videos.xml",calls)
+
+    def test_failure_preserves_frontier(self):
+        def get(url,origin,limit):
+            if url.endswith("robots.txt"): return ROBOTS
+            raise OSError("unavailable")
+        docs,pending,seen,n=harvest(ORIGIN,fetcher=get,sleeper=lambda _:None)
+        self.assertEqual(pending,[ORIGIN+"/maps.xml"])
+        self.assertEqual(n,1)
+        self.assertFalse(docs)
+
+    def test_robots_denials(self):
+        allowed,_,_=robots_policy(ROBOTS)
+        self.assertFalse(allowed(ORIGIN+"/private/video"))
+        self.assertFalse(allowed(ORIGIN+"/some/blocked"))
+        self.assertFalse(allowed(ORIGIN+"/%70rivate/video"))
+        self.assertTrue(allowed(ORIGIN+"/watch/one"))
+
+    def test_reject_entities(self):
+        with self.assertRaises(ValueError): decode_xml(b"<!DOCTYPE a><a/>")
+
+    @patch("backend.mobster.video_sitemap_crawler.socket.getaddrinfo")
+    def test_mixed_private_dns_rejected(self,dns):
+        dns.return_value=[(2,1,6,"",("93.184.216.34",443)),(2,1,6,"",("127.0.0.1",443))]
+        with self.assertRaises(ValueError): public_addresses("example.org")
+
+    def test_diagnostics_distinguish_http_failure_and_preserve_retry(self):
+        events=[]
+        def get(url,origin,limit):
+            if url.endswith("robots.txt"): return ROBOTS
+            raise PublisherHTTPError(301,"https://example.org/new.xml?secret=private")
+        docs,pending,seen,n=harvest(ORIGIN,fetcher=get,sleeper=lambda _:None,on_diagnostic=events.append)
+        self.assertEqual(pending,[ORIGIN+"/maps.xml"])
+        self.assertEqual(events[-1],{"host":"example.org","stage":"sitemap_fetch",
+            "error_type":"PublisherHTTPError","http_status":301,"redirect_offered":True})
+        self.assertNotIn("secret",str(events))
+
+    def test_diagnostics_distinguish_malformed_xml(self):
+        events=[]
+        def get(url,origin,limit):
+            return ROBOTS if url.endswith("robots.txt") else b"<not-closed>"
+        harvest(ORIGIN,fetcher=get,sleeper=lambda _:None,on_diagnostic=events.append)
+        self.assertEqual(events[-1]["stage"],"sitemap_xml")
+        self.assertEqual(events[-1]["error_type"],"ParseError")
+
+    def test_missing_sitemap_does_not_block_other_sitemaps(self):
+        events=[]
+        robots=ROBOTS+b"Sitemap: https://example.org/videos.xml\n"
+        def get(url,origin,limit):
+            if url.endswith("robots.txt"): return robots
+            if url.endswith("maps.xml"): raise PublisherHTTPError(404)
+            return VIDEO
+        docs,pending,seen,n=harvest(ORIGIN,fetcher=get,sleeper=lambda _:None,on_diagnostic=events.append)
+        self.assertEqual([d[4] for d in docs],["Moon"])
+        self.assertEqual(n,2)
+        self.assertEqual(pending,[])
+        self.assertIn(ORIGIN+"/maps.xml",seen)
+        self.assertTrue(any(e.get("http_status")==404 for e in events))

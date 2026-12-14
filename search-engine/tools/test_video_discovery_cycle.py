@@ -1,0 +1,54 @@
+import sqlite3
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from video_discovery_cycle import merge_seeds, publisher_inventory, cycle, reviewed_frontier_candidates
+
+
+class DiscoveryCycleTests(unittest.TestCase):
+    def test_seed_balance_and_review_boundary(self):
+        urls=["https://a.org/watch/1","https://a.org/watch/2","https://b.org/watch/1",
+              "https://evil.org/watch/1","https://a.org/search/videos/x"]
+        self.assertEqual(merge_seeds([urls,urls],{"a.org","b.org"}),
+                         [urls[0],urls[2],urls[1]])
+
+    def test_read_only_inventory_never_approves_hosts(self):
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)
+            with sqlite3.connect(path/"frontier.sqlite") as db:
+                db.execute("CREATE TABLE host_link_edges(source_host,destination_host,last_seen_at)")
+                db.execute("CREATE TABLE frontier(url,host,depth,state,discovered_at)")
+                db.executemany("INSERT INTO host_link_edges VALUES(?,?,?)",[
+                    ("a.org","new.org",100),("a.org","notvideo.org",100)])
+                db.execute("INSERT INTO frontier VALUES(?,?,?,?,?)",
+                           ("https://new.org/watch/one","new.org",1,"queued",100))
+            rows=publisher_inventory(path,{"a.org"},[],now=101)
+            self.assertEqual([r["host"] for r in rows],["new.org"])
+            self.assertEqual(rows[0]["status"],"review_required")
+
+    def test_reviewed_links_feed_the_seed_lane(self):
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)
+            with sqlite3.connect(path/"frontier.sqlite") as db:
+                db.execute("CREATE TABLE frontier(url,host,depth,state,discovered_at)")
+                db.executemany("INSERT INTO frontier VALUES(?,?,?,?,?)",[
+                    ("https://new.org/watch/one","new.org",1,"queued",100),
+                    ("https://new.org/search/videos/x","new.org",1,"queued",101),
+                    ("https://unknown.org/watch/one","unknown.org",1,"queued",102)])
+            self.assertEqual(reviewed_frontier_candidates(path,{"new.org"}),["https://new.org/watch/one"])
+
+    def test_cycle_reuses_ingestion_without_database_application(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            seen=[]
+            def discover(*args,**kwargs):
+                return ["https://a.org/watch/1","https://unknown.org/watch/1"]
+            def ingest(binary,data,exports,seeds,approved,**kwargs):
+                seen.extend(seeds)
+                return {"snapshot":"example-snapshot"}
+            out=cycle(root/"node",root/"data",root/"work",["a.org"],
+                      ["https://unknown.org/watch/2"],run_discovery=discover,run_ingestion=ingest)
+            self.assertEqual(seen,["https://a.org/watch/1"])
+            self.assertEqual(out["new_review_candidates"],1)
+            self.assertFalse(out["database_applied"])

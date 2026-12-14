@@ -45,9 +45,10 @@ fn complete_job(frontier: &mut Frontier, job: &CrawlJob) -> Result<()> {
 }
 
 fn retry_job(frontier: &mut Frontier, job: &CrawlJob, retry_at: i64, error: &str) -> Result<()> {
-    if !frontier.retry_at(&job.url, job.lease_until, unix_now(), retry_at, error)? {
+    let Some(until)=frontier.retry_with_origin_cooldown(&job.url,job.lease_until,unix_now(),retry_at,error)? else {
         return Err(anyhow!("crawl lease lost before scheduling retry"));
-    }
+    };
+    tracing::info!(host=%job.host, cooldown_until=until, "publisher temporarily deferred");
     Ok(())
 }
 
@@ -109,6 +110,7 @@ async fn reserve_origin_request(
 
 fn enqueue_robots_sitemaps(frontier: &mut Frontier, body: &str, depth: u32) -> Result<usize> {
     const MAX_ROBOTS_SITEMAPS: usize = 20;
+    if depth >= crate::frontier::MAX_DEPTH { return Ok(0); }
     let now = unix_now();
     let mut accepted = 0usize;
     for line in body.lines().take(4_096) {
@@ -118,10 +120,18 @@ fn enqueue_robots_sitemaps(frontier: &mut Frontier, body: &str, depth: u32) -> R
         if raw.is_empty() || raw.len() > 2_048 { continue; }
         let Ok(parsed) = crate::url_safety::canonicalize_discovery_url(raw) else { continue };
         let Some(host) = parsed.host_str() else { continue };
+        let path = parsed.path().to_ascii_lowercase();
+        if [".m3u8", ".mpd", ".mp4", ".webm", ".mp3", ".m4a", ".jpg", ".png", ".pdf", ".zip"]
+            .iter().any(|suffix| path.ends_with(*suffix))
+            || path.split('/').any(|part| matches!(part,
+                "signup" | "sign-up" | "login" | "logout" | "subscribe" | "unsubscribe" | "optin"))
+        {
+            continue;
+        }
         if frontier.enqueue(
             parsed.as_str(),
             &host.to_ascii_lowercase(),
-            depth,
+            depth + 1,
             now,
             1_000,
         )? {
@@ -299,6 +309,7 @@ fn enqueue_discovered_links(
     response: &FetchedResponse,
     depth: u32,
 ) -> Result<usize> {
+    if depth >= crate::frontier::MAX_DEPTH { return Ok(0); }
     let Some(content_type) = crate::unique_content_type(&response.headers) else {
         return Ok(0);
     };
@@ -344,11 +355,22 @@ fn enqueue_discovered_links(
         }
     }
 
+    // Do not spend frontier space on direct media payloads or account/
+    // subscription actions. Watch pages and sitemaps remain discoverable.
     let mut accepted = 0usize;
     let now = unix_now();
     for link in links {
-        let parsed = crate::url_safety::canonicalize_discovery_url(&link)?;
+        let Ok(parsed) = crate::url_safety::canonicalize_discovery_url(&link) else { continue };
+        if crate::video_navigation_url(&parsed) { continue; }
         let Some(host) = parsed.host_str() else { continue };
+        let path = parsed.path().to_ascii_lowercase();
+        if [".m3u8", ".mpd", ".mp4", ".webm", ".mp3", ".m4a", ".jpg", ".png", ".pdf", ".zip"]
+            .iter().any(|suffix| path.ends_with(*suffix))
+            || path.split('/').any(|part| matches!(part,
+                "signup" | "sign-up" | "login" | "logout" | "subscribe" | "unsubscribe" | "optin"))
+        {
+            continue;
+        }
         if frontier.enqueue(
             parsed.as_str(),
             &host.to_ascii_lowercase(),
@@ -581,6 +603,17 @@ mod tests {
             etag: Some("x".repeat(4_097)),
             last_modified: Some("Wed, 21 Oct 2015 07:28:00 GMT".to_owned()),
         })));
+    }
+
+    #[test]
+    fn robots_sitemaps_are_discoveries_not_explicit_seeds() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut frontier = Frontier::open(&dir.path().join("frontier.sqlite")).unwrap();
+        let body = "User-agent: *\nSitemap: https://example.org/sitemap.xml\n";
+        assert_eq!(enqueue_robots_sitemaps(&mut frontier, body, 0).unwrap(), 1);
+        assert!(frontier.claim_due_through_depth(unix_now(), 30, 1, Some(0)).unwrap().is_empty());
+        assert_eq!(frontier.claim_due(unix_now(), 30, 1).unwrap()[0].depth, 1);
+        assert_eq!(enqueue_robots_sitemaps(&mut frontier, body, crate::frontier::MAX_DEPTH).unwrap(), 0);
     }
 
     #[test]

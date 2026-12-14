@@ -1,12 +1,15 @@
-"""A bounded public search route forwarding only to the co-located Rust node."""
+"""Bounded first-party video search with public metadata retrieval lanes."""
 from __future__ import annotations
 
 import json
+import re
+import uuid
 from threading import BoundedSemaphore
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Request
-from .global_web_search import search as global_search, QUOTA_KEY, GlobalSearchUnavailable
+from .video_search import indexed_rows, rank, gather, identity
+from .video_search_cursor import VideoSearchCursor, InvalidVideoCursor, MAX_CURSOR, MAX_PAGE
 
 MAX_RESPONSE = 2 * 1024 * 1024
 NODE_SEARCH = "http://127.0.0.1:8787/v1/search"
@@ -21,8 +24,8 @@ def parse_search(raw):
     if not isinstance(raw, str) or len(raw) > 8192:
         raise ValueError("invalid search parameters")
     params = parse_qs(raw, keep_blank_values=True, strict_parsing=True,
-                     max_num_fields=4, errors="strict")
-    if set(params) - {"q","page","limit","kind"} or any(len(v) != 1 for v in params.values()):
+                     max_num_fields=6, errors="strict")
+    if set(params) - {"q","page","limit","kind","cursor","personalized"} or any(len(v) != 1 for v in params.values()):
         raise ValueError("invalid search parameters")
     q = params.get("q", [""])[0]
     if not q.strip() or len(q) > 512 or any(ord(ch) < 32 for ch in q):
@@ -35,6 +38,15 @@ def parse_search(raw):
     result = {"q":q,"page":page,"limit":limit}
     if kind:
         result["kind"] = kind
+    personalized = params.get("personalized", ["0"])[0]
+    if personalized not in ("0","1") or (personalized=="1" and kind=="suggest"):
+        raise ValueError("invalid personalization mode")
+    result["personalized"] = personalized=="1"
+    if "cursor" in params:
+        cursor=params["cursor"][0]
+        if not 1<=len(cursor)<=MAX_CURSOR or page==0 or kind=="suggest":
+            raise ValueError("invalid search cursor")
+        result["cursor"]=cursor
     return result
 
 
@@ -84,10 +96,16 @@ def validate_response(raw, params):
 
 
 class SearchGateway:
-    def __init__(self, application, *, enabled=False, global_key=""):
+    def __init__(self, application, *, enabled=False, index_connection_factory=None, rust_enabled=True, cursor_secret=None, authenticate_bearer=None, profile_loader=None, vector_enabled=False, semantic=None):
         self.application = application
+        self.authenticate_bearer = authenticate_bearer
+        self.profile_loader = profile_loader
+        self.vector_enabled = vector_enabled
+        self.semantic = semantic
         self.enabled = enabled
-        self.global_key = global_key.strip()
+        self.index_connection_factory = index_connection_factory
+        self.rust_enabled = rust_enabled
+        self.cursor_codec=VideoSearchCursor(cursor_secret) if cursor_secret is not None else None
         self.slots = BoundedSemaphore(4)
         # No environment proxies, redirects, credentials or caller-selected host.
         self.opener = build_opener(ProxyHandler({}), NoRedirect())
@@ -100,7 +118,46 @@ class SearchGateway:
             ("Content-Length",str(len(body))),*extra])
         return [body]
 
+    def _history(self, environ, start_response):
+        if not self.enabled or not self.index_connection_factory or not self.authenticate_bearer:
+            return self.reply(start_response,"503 Service Unavailable",{"code":"history_unavailable"})
+        method=environ.get("REQUEST_METHOD")
+        if method not in ("GET","POST"):
+            return self.reply(start_response,"405 Method Not Allowed",{"code":"method_not_allowed"},[("Allow","GET, POST")])
+        auth=environ.get("HTTP_AUTHORIZATION","")
+        match=re.fullmatch(r"Bearer\s+([^\s]+)",auth,flags=re.IGNORECASE) if len(auth)<=8192 else None
+        try:
+            if not match: raise ValueError()
+            owner=str(uuid.UUID(str(self.authenticate_bearer(match.group(1)))))
+        except Exception:
+            return self.reply(start_response,"401 Unauthorized",{"code":"invalid_authorization"})
+        from .video_search_history import MAX_BODY,parse_action,read_history,change_history
+        if environ.get("QUERY_STRING",""):
+            return self.reply(start_response,"400 Bad Request",{"code":"invalid_history_request"})
+        if method=="POST":
+            try:
+                if environ.get("CONTENT_TYPE","").split(";")[0].strip().lower()!="application/json":
+                    raise ValueError()
+                size=int(environ.get("CONTENT_LENGTH",""))
+                if not 1<=size<=MAX_BODY: raise ValueError()
+                raw=environ["wsgi.input"].read(size)
+                if len(raw)!=size: raise ValueError()
+                action,query=parse_action(raw)
+            except (ValueError,KeyError,TypeError,UnicodeError):
+                return self.reply(start_response,"400 Bad Request",{"code":"invalid_history_request"})
+        try:
+            with self.index_connection_factory() as db:
+                with db.cursor() as cur:
+                    if method=="GET": cur.execute("SET TRANSACTION READ ONLY")
+                    cur.execute("SET LOCAL statement_timeout='1500ms'")
+                result=read_history(db,owner) if method=="GET" else change_history(db,owner,action,query)
+            return self.reply(start_response,"200 OK",result)
+        except Exception:
+            return self.reply(start_response,"503 Service Unavailable",{"code":"history_unavailable"})
+
     def __call__(self, environ, start_response):
+        if environ.get("PATH_INFO")=="/search/history":
+            return self._history(environ,start_response)
         if environ.get("PATH_INFO") != "/search":
             return self.application(environ,start_response)
         if environ.get("REQUEST_METHOD") != "GET":
@@ -116,36 +173,112 @@ class SearchGateway:
             return self.reply(start_response,"503 Service Unavailable",{"code":"search_busy"},
                               [("Retry-After","2")])
         try:
-            # Suggestions are local-only and never consume global free credits.
-            if self.global_key and params.get("kind") in (None,"web") and params["page"] == 0:
-                reserve = environ.get(QUOTA_KEY)
-                if not callable(reserve):
-                    return self.reply(start_response,"503 Service Unavailable",{"code":"search_unavailable"})
+            query,page,limit=params["q"],params["page"],params["limit"]
+            owner = None
+            if params["personalized"]:
+                if not self.authenticate_bearer or not self.profile_loader or not self.cursor_codec:
+                    return self.reply(start_response,"503 Service Unavailable",{"code":"personalization_unavailable"})
+                auth = environ.get("HTTP_AUTHORIZATION","")
+                match = re.fullmatch(r"Bearer\s+([^\s]+)",auth,flags=re.IGNORECASE) if len(auth)<=8192 else None
                 try:
-                    allowed, retry_after = reserve()
+                    if not match: raise ValueError()
+                    owner = str(uuid.UUID(str(self.authenticate_bearer(match.group(1)))))
                 except Exception:
-                    return self.reply(start_response,"503 Service Unavailable",{"code":"search_unavailable"})
-                if allowed:
-                    try:
-                        result = global_search(self.opener,self.global_key,params)
-                        return self.reply(start_response,"200 OK",result)
-                    except GlobalSearchUnavailable:
-                        # Local index is a legitimate fallback, not fabricated global results.
-                        pass
+                    return self.reply(start_response,"401 Unauthorized",{"code":"invalid_authorization"})
+            def local(count,position):
+                local_params={"q":query,"page":position,"kind":"primary_video","limit":count}
+                request=Request(NODE_SEARCH+"?"+urlencode(local_params),headers={"Accept":"application/json"})
+                with self.opener.open(request,timeout=2.0) as response:
+                    raw=response.read(MAX_RESPONSE+1)
+                if len(raw)>MAX_RESPONSE: raise ValueError("oversized index response")
+                payload=validate_response(raw,local_params)
+                return indexed_rows(payload),payload["has_more"]
+            def durable(count,position):
+                from .video_index import search_index
+                with self.index_connection_factory() as db:
+                    with db.cursor() as cur:
+                        cur.execute("SET LOCAL statement_timeout='1500ms'")
+                    return search_index(db,query,position,count)
+            index_lanes=[]
+            if self.index_connection_factory is not None:
+                index_lanes.append(("index",durable))
+            if self.rust_enabled:
+                index_lanes.append(("rust",local))
+            if params.get("kind")=="suggest":
+                # Suggestions never consume external provider requests.
+                if not index_lanes: rows=[]
                 else:
-                    return self.reply(start_response,"429 Too Many Requests",{"code":"global_search_quota"},
-                        [("Retry-After",str(retry_after))])
-            local_params = dict(params)
-            if local_params.get("kind") == "suggest":
-                local_params["kind"] = "web"
-            request = Request(NODE_SEARCH + "?" + urlencode(local_params),
-                              headers={"Accept":"application/json"})
-            with self.opener.open(request,timeout=8) as response:
-                raw = response.read(MAX_RESPONSE + 1)
-            if len(raw) > MAX_RESPONSE:
-                raise ValueError("search response too large")
-            result = validate_response(raw,params)
-            return self.reply(start_response,"200 OK",result)
+                    completed,_=gather([(name,lambda fn=fn:fn(limit,0)) for name,fn in index_lanes],deadline=2.5)
+                    rows=rank(query,[r for batch,_ in completed.values() for r in batch])[:limit]
+                return self.reply(start_response,"200 OK",{"query":query,"page":page,
+                    "has_more":False,"results":rows,"source_label":"Mobster Video Search"})
+            # Serve our own index only. Provider APIs are offline ingestion
+            # tools, not query-time dependencies or substitutes for crawling.
+            retrieval=list(index_lanes)
+            # Rehearsal-only optional lane: never replace the base lexical lane,
+            # never consume autocomplete or explicit episode requests.
+            from .video_search import episode
+            if self.vector_enabled and self.index_connection_factory is not None and not episode(query) and limit>=2:
+                def vector(count,position):
+                    from .video_search_vectors import recall
+                    with self.index_connection_factory() as db:
+                        with db.cursor() as cur:
+                            cur.execute("SET LOCAL statement_timeout='1500ms'")
+                        return recall(db,query,position,count)
+                retrieval.append(("vector",vector))
+            if self.semantic is not None and self.index_connection_factory is not None and not episode(query) and limit>=2:
+                def semantic(count,position):
+                    from .video_semantic_search import recall
+                    encoder,threshold=self.semantic
+                    with self.index_connection_factory() as db:
+                        with db.cursor() as cur:
+                            cur.execute("SET LOCAL statement_timeout='1500ms'")
+                        return recall(db,encoder,threshold,query,position,count)
+                retrieval.append(("semantic",semantic))
+            if not retrieval:
+                return self.reply(start_response,"503 Service Unavailable",{"code":"index_unavailable"})
+            # Fixed allocation preserves lane pagination and total result bounds.
+            retrieval=retrieval[:limit]
+            names=[name for name,_ in retrieval]
+            scope=self.cursor_codec.scope(query,limit,names,owner=owner) if self.cursor_codec else None
+            state=VideoSearchCursor.initial(names,page)
+            if "cursor" in params:
+                if not self.cursor_codec:
+                    raise InvalidVideoCursor("cursor unavailable")
+                state=self.cursor_codec.resolve(params["cursor"],scope,page,names)
+            each=limit//len(retrieval); extra=limit%len(retrieval)
+            lanes=[(name,lambda fn=fn,count=each+(i<extra),pos=state[name][0]:fn(count,pos))
+                   for i,(name,fn) in enumerate(retrieval) if not state[name][2]]
+            if not lanes:
+                return self.reply(start_response,"200 OK",{"query":query,"page":page,
+                    "has_more":False,"next_cursor":None,"results":[],"partial":False,
+                    "source_label":"Mobster Video Search"})
+            completed,failed=gather(lanes)
+            if not completed:
+                return self.reply(start_response,"503 Service Unavailable",{"code":"search_unavailable"})
+            rows=[row for batch,_ in completed.values() for row in batch]
+            following=VideoSearchCursor.advance(state,completed)
+            more=page<MAX_PAGE and any(not v[2] for v in following.values())
+            next_cursor=self.cursor_codec.issue(scope,page+1,following) if more and self.cursor_codec else None
+            semantic_keys={identity(item["url"]) for item in completed.get("semantic",([],False))[0]}
+            ranked = rank(query,rows,semantic_keys=semantic_keys) if semantic_keys else rank(query,rows)
+            personalized = False
+            if owner is not None and ranked:
+                try:
+                    from .video_search_personalization import rerank
+                    profile,catalogue = self.profile_loader(owner)
+                    ranked = rerank(ranked,query,profile,catalogue)
+                    personalized = True
+                except Exception:
+                    # A failed account profile must never break base video retrieval.
+                    personalized = False
+            return self.reply(start_response,"200 OK",{"query":query,"page":page,
+                "personalized":personalized,
+                "has_more":more,"next_cursor":next_cursor,
+                "results":ranked,"partial":bool(failed) or any(v[1] for v in following.values()),
+                "source_label":"Mobster Video Search"})
+        except InvalidVideoCursor:
+            return self.reply(start_response,"400 Bad Request",{"code":"invalid_search_cursor"})
         except HTTPError as exc:
             if exc.code == 400:
                 return self.reply(start_response,"400 Bad Request",{"code":"invalid_search"})

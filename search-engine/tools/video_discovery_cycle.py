@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""One bounded discovery/ingestion cycle; review new publishers separately."""
+import argparse
+from collections import Counter, defaultdict
+from contextlib import closing
+import fcntl
+import json
+from pathlib import Path
+import re
+import sqlite3
+import time
+
+from discover_video_publishers import approved_hosts, atomic_write, discover
+from video_ingestion import candidate_host, is_navigation, read_lines, ingest
+from mobster.video_search import public_url, document_page
+
+WATCH = re.compile(r"/(?:watch|watch-online|video|videos|episode|episodes|shorts|reels|talks|w)/[^/?]+", re.I)
+MAX_INVENTORY = 200
+MAX_SEEDS = 10000
+
+
+def group(host):
+    return host.removeprefix("www.")
+
+
+def is_watch(url):
+    return bool(candidate_host(url) and not is_navigation(url) and
+                (WATCH.search(url.split("?",1)[0]) or re.search(r"/watch\?v=[\w-]+",url)))
+
+
+def publisher_inventory(data, approved, extra, *, now=None):
+    """Read observed links and queued watch URLs; never fetch unknown hosts."""
+    now = int(time.time()) if now is None else now
+    reviewed = {group(h) for h in approved}
+    evidence = defaultdict(set)
+    counts = Counter()
+    examples = {}
+    path = Path(data) / "frontier.sqlite"
+    if path.exists():
+        with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=5)) as db:
+            for src,dst in db.execute("""SELECT source_host,destination_host FROM host_link_edges
+                     WHERE last_seen_at>=? ORDER BY last_seen_at DESC,source_host,destination_host
+                     LIMIT 100000""",(now-30*86400,)):
+                if src in approved and group(dst) not in reviewed:
+                    evidence[dst].add(group(src))
+            for url,host in db.execute("""SELECT url,host FROM frontier WHERE depth>0
+                     AND state IN ('queued','done') ORDER BY discovered_at DESC,url LIMIT 100000"""):
+                if group(host) not in reviewed and candidate_host(url)==host and is_watch(url):
+                    counts[host]+=1
+                    examples.setdefault(host,url)
+    seen=set()
+    for url in extra:
+        host=candidate_host(url)
+        if host and group(host) not in reviewed and is_watch(url) and url not in seen:
+            seen.add(url)
+            counts[host]+=1
+            examples.setdefault(host,url)
+    # Link evidence alone is not evidence of video hosting. Review list only
+    # includes hosts with at least one video-shaped URL.
+    ranked=sorted(counts,key=lambda h:(-len(evidence[h]),-min(counts[h],50),h))
+    return [{"host":h,"observed_linking_publishers":len(evidence[h]),
+             "candidate_observations":counts[h],"example_url":examples[h],
+             "status":"review_required"} for h in ranked[:MAX_INVENTORY]]
+
+
+def reviewed_frontier_candidates(data, approved):
+    """Promote observed watch URLs only after their exact host is reviewed."""
+    path=Path(data)/"frontier.sqlite"
+    if not path.exists() or not approved:
+        return []
+    found=[]
+    with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=5)) as db:
+        for host in sorted(approved):
+            for url, in db.execute("""SELECT url FROM frontier
+                WHERE host=? AND depth>0 AND state='queued'
+                ORDER BY discovered_at DESC,url LIMIT 300""",(host,)):
+                if candidate_host(url)==host and is_watch(url):
+                    found.append(url)
+    return found
+
+
+def merge_seeds(sources, approved, *, metadata_candidates=()):
+    lanes=defaultdict(list)
+    seen=set()
+    # The sitemap harvester already checked video metadata; archive hints
+    # are independently discovered video candidates. Neither grants admission.
+    metadata=set(metadata_candidates)
+    for source in [metadata_candidates,*sources]:
+        for url in source:
+            host=candidate_host(url)
+            if (host in approved and url not in seen and public_url(url) and not document_page(url)
+                    and not is_navigation(url) and (url in metadata or is_watch(url))):
+                seen.add(url)
+                lanes[host].append(url)
+    # Balanced, deterministic host ordering rather than a single big sitemap.
+    result=[]
+    for n in range(max(map(len,lanes.values()),default=0)):
+        for host in sorted(lanes):
+            if n<len(lanes[host]):
+                result.append(lanes[host][n])
+                if len(result)>=MAX_SEEDS: return result
+    return result
+
+
+def cycle(binary,data,work,hosts,extra,*,max_maps=2,pages=100,seconds=120,rounds=1,
+          run_discovery=discover,run_ingestion=ingest,sitemap_hosts=None,archive_candidates=()):
+    data,work=Path(data).resolve(),Path(work).resolve()
+    if data==work or data in work.parents:
+        raise ValueError("work directory must be outside crawler data")
+    if not 1<=pages<=1000 or not 1<=seconds<=3600 or not 1<=rounds<=20:
+        raise ValueError("invalid crawl budget")
+    work.mkdir(parents=True,exist_ok=True)
+    with (work/".cycle.lock").open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        approved=set(hosts)
+        sitemap=run_discovery(hosts if sitemap_hosts is None else sitemap_hosts,work/"publisher-state",work/"sitemap-seeds.txt",
+                              max_maps=max_maps)
+        observed=reviewed_frontier_candidates(data,approved)
+        seeds=merge_seeds([observed,extra],approved,metadata_candidates=[*archive_candidates,*sitemap])
+        atomic_write(work/"combined-seeds.txt",("".join(u+"\n" for u in seeds)).encode())
+        result=None
+        if seeds:
+            result=run_ingestion(binary,data,work/"exports",seeds,approved,
+                                 rounds=rounds,pages=pages,seconds=seconds)
+        review=publisher_inventory(data,approved,extra)
+        atomic_write(work/"publisher-review.json",json.dumps(review,ensure_ascii=False,indent=2).encode())
+        summary={"approved_hosts":len(hosts),"sitemap_candidates":len(sitemap),
+                 "combined_seeds":len(seeds),"reviewed_link_candidates":len(observed),"new_review_candidates":len(review),
+                 "latest_snapshot":result["snapshot"] if result else None,
+                 "database_applied":False}
+        atomic_write(work/"last-cycle.json",json.dumps(summary,indent=2).encode())
+        print(json.dumps(summary),flush=True)
+        return summary
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--approved-hosts",type=Path,required=True)
+    parser.add_argument("--candidates",type=Path,action="append",default=[])
+    parser.add_argument("--data",type=Path,required=True)
+    parser.add_argument("--work",type=Path,required=True)
+    parser.add_argument("--binary",type=Path,required=True)
+    parser.add_argument("--max-maps",type=int,default=2)
+    parser.add_argument("--pages",type=int,default=100)
+    parser.add_argument("--seconds",type=int,default=120)
+    parser.add_argument("--rounds",type=int,default=1)
+    args=parser.parse_args()
+    if len(args.candidates)>8: parser.error("at most eight local candidate files")
+    extra=[url for path in args.candidates for url in read_lines(path)]
+    cycle(args.binary,args.data,args.work,approved_hosts(args.approved_hosts),extra,
+          max_maps=args.max_maps,pages=args.pages,seconds=args.seconds,rounds=args.rounds)
+
+
+if __name__=="__main__":
+    main()

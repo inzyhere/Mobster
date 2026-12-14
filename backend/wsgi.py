@@ -18,6 +18,7 @@ from mobster.media_delivery import NeonMediaDeliveryAdapter
 from mobster.security_headers import wrap_start_response
 from mobster.rate_limit import DatabaseRateLimitMiddleware
 from mobster.search_gateway import SearchGateway
+from mobster.feed_repository import PostgresFeedRepository
 
 
 def _required_env(name: str) -> str:
@@ -120,6 +121,7 @@ api = create_feed_app(
     verify_migration=verify_migration,
 )
 
+
 configure_terabox(api)
 
 
@@ -205,6 +207,23 @@ class PrefixAndHealthMiddleware:
         return self.application(environ, start_response)
 
 
-search_api = SearchGateway(api, enabled=os.environ.get("MOBSTER_SEARCH_GATEWAY_ENABLED", "false").strip().lower() == "true",
-                           global_key=os.environ.get("MOBSTER_TAVILY_API_KEY", ""))
+def load_search_profile(account_id):
+    with connect_database() as db:
+        with db.cursor() as cur:
+            cur.execute("SET TRANSACTION READ ONLY")
+            cur.execute("SET LOCAL statement_timeout='1500ms'")
+        profile,catalogue=PostgresFeedRepository(db,CURSOR_SECRET).provider_ranking_profile(account_id)
+        from mobster.video_search_history import read_history
+        history=read_history(db,account_id)
+        profile["searched_queries"]=history["queries"]
+        return profile,catalogue
+
+
+from mobster.video_semantic_search import configured as configured_semantic_search
+
+search_api = SearchGateway(api, semantic=configured_semantic_search(), authenticate_bearer=authenticate_bearer,
+                           profile_loader=load_search_profile, enabled=os.environ.get("MOBSTER_SEARCH_GATEWAY_ENABLED", "false").strip().lower() == "true",
+                           index_connection_factory=connect_database, cursor_secret=CURSOR_SECRET,
+                           vector_enabled=os.environ.get("MOBSTER_VIDEO_VECTOR_SEARCH_ENABLED","false").strip().lower()=="true",
+                           rust_enabled=os.environ.get("MOBSTER_RUST_VIDEO_SEARCH_ENABLED","false").strip().lower()=="true")
 app = PrefixAndHealthMiddleware(DatabaseRateLimitMiddleware(search_api, connect_database, CURSOR_SECRET))

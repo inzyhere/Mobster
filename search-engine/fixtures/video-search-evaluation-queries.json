@@ -1,0 +1,82 @@
+[
+  {
+    "query": "Suits season 1 episode 6",
+    "category": "episode",
+    "judgments": {}
+  },
+  {
+    "query": "The Office season 2 episode 3",
+    "category": "episode",
+    "judgments": {}
+  },
+  {
+    "query": "Python list comprehension tutorial",
+    "category": "education",
+    "judgments": {}
+  },
+  {
+    "query": "हिंदी कहानी",
+    "category": "hindi",
+    "judgments": {}
+  },
+  {
+    "query": "मराठी विनोदी व्हिडिओ",
+    "category": "marathi",
+    "judgments": {}
+  },
+  {
+    "query": "موسیقی",
+    "category": "urdu",
+    "judgments": {}
+  },
+  {
+    "query": "football highlights",
+    "category": "sports",
+    "judgments": {}
+  },
+  {
+    "query": "moon landing documentary",
+    "category": "science",
+    "judgments": {}
+  },
+  {
+    "query": "how to make biryani",
+    "category": "food",
+    "judgments": {}
+  },
+  {
+    "query": "Kotlin Android tutorial",
+    "category": "technology",
+    "judgments": {}
+  },
+  {
+    "query": "Indian classical music performance",
+    "category": "music",
+    "judgments": {}
+  },
+  {
+    "query": "public domain silent film",
+    "category": "film",
+    "judgments": {}
+  },
+  {
+    "query": "cat funny videos",
+    "category": "entertainment",
+    "judgments": {}
+  },
+  {
+    "query": "wildlife documentary",
+    "category": "nature",
+    "judgments": {}
+  },
+  {
+    "query": "jaguar",
+    "category": "ambiguous",
+    "judgments": {}
+  },
+  {
+    "query": "java",
+    "category": "ambiguous",
+    "judgments": {}
+  }
+]

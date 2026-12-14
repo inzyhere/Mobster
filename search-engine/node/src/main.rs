@@ -1292,6 +1292,53 @@ fn extract_html_video_metadata_for_page(input: &str, page_url: Option<&str>) -> 
     vec![page_metadata]
 }
 
+const PRIMARY_VIDEO_MARKER: &str = "primary-video-v1";
+
+/// Reject explicit search/navigation URLs while retaining real video IDs
+/// and ordinary watch-page parameters. Discovery may still use sitemaps.
+fn video_navigation_url(url: &Url) -> bool {
+    let path=url.path().to_ascii_lowercase();
+    if path.split('/').any(|p| matches!(p,"search"|"category"|"categories"|"tag"|"tags"|"hashtags"|"playlist"|"playlists")) {
+        return true;
+    }
+    url.query_pairs().any(|(key,_)| matches!(key.to_ascii_lowercase().as_str(),
+        "search"|"search_query"|"title_op"|"sort"|"order"|"page"|"offset"))
+}
+
+/// Only fetched, single-video watch pages qualify; generic embedded videos do not.
+fn primary_video_page(input: &str, url: &str, entries: &[(String, VideoMetadata)]) -> bool {
+    if entries.len()!=1 || !html_has_video_metadata(input) { return false; }
+    let Ok(parsed)=Url::parse(url) else { return false };
+    if parsed.scheme()!="https" || video_navigation_url(&parsed) { return false; }
+    let host=parsed.host_str().unwrap_or("").to_ascii_lowercase();
+    let blocked_hosts=["wikipedia.org","wikimedia.org","blogspot.com","wordpress.com","reddit.com","quora.com","medium.com"];
+    if blocked_hosts.iter().any(|h| host==*h || host.ends_with(&format!(".{h}"))) { return false; }
+    let path=parsed.path().to_ascii_lowercase();
+    let parts: Vec<&str>=path.split('/').filter(|s|!s.is_empty()).collect();
+    let blocked=["wiki","blog","blogs","article","articles","forum","forums","review","reviews","news","posts","threads"];
+    if parts.iter().any(|part|blocked.contains(part)) { return false; }
+    let mut explicit_video=false;
+    let lower=input.to_ascii_lowercase();
+    let mut cursor=0usize;
+    while let Some(relative)=lower.get(cursor..).and_then(|tail|tail.find("<meta")) {
+        let start=cursor+relative;
+        let Some(end)=find_html_tag_end(input,start) else { break };
+        let tag=&input[start..=end]; cursor=end+1;
+        let key=html_attribute(tag,"property").or_else(||html_attribute(tag,"name")).unwrap_or("").to_ascii_lowercase();
+        let value=html_attribute(tag,"content").unwrap_or("").trim().to_ascii_lowercase();
+        if key=="og:type" {
+            if value=="article" || value.starts_with("article.") { return false; }
+            explicit_video |= value=="video" || value.starts_with("video.");
+        }
+    }
+    let shaped=parts.iter().any(|p|matches!(*p,"watch"|"watch-online"|"video"|"videos"|"episode"|"episodes"|"on-demand"|"shorts"|"reel"|"reels"|"player"|"details"))
+        || parts.iter().any(|p|p.starts_with("episode-") || p.starts_with("watch-"));
+    let metadata=&entries[0].1;
+    let titled=metadata.title.as_deref().is_some_and(|v|!v.trim().is_empty());
+    let thumb=metadata.thumbnail_url.as_deref().is_some_and(|v|v.starts_with("https://"));
+    (explicit_video || shaped) && titled && thumb
+}
+
 fn html_has_video_metadata(input: &str) -> bool {
     let lower = input.to_ascii_lowercase();
     if html_has_jsonld_video_object(input) {
@@ -1674,6 +1721,10 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
             Vec::new()
         };
         if (searchable_body.is_empty() && content_type != "video") || video_entries.is_empty() { return Ok(()); }
+        let primary_video = is_html && content_type=="video"
+            && primary_video_page(&raw,&indexed_url,&video_entries)
+            && Url::parse(&normalized_url).is_ok_and(|url| !video_navigation_url(&url))
+            && indexed_host==host;
 
         // Delete old page records once per URL, before adding any new entries.
         // Repeating this inside the write loop would delete earlier videos when
@@ -1697,7 +1748,7 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
                 searchable_text.push_str(truncate_utf8(description, MAX_BODY_BYTES));
                 if !searchable_body.is_empty() && searchable_text.len() < MAX_BODY_BYTES { searchable_text.push(' '); }
             }
-            if searchable_text.len() < MAX_BODY_BYTES {
+            if !primary_video && searchable_text.len() < MAX_BODY_BYTES {
                 let remaining = MAX_BODY_BYTES.saturating_sub(searchable_text.len());
                 searchable_text.push_str(truncate_utf8(&body, remaining));
             }
@@ -1707,6 +1758,10 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
             record.add_text(fields.source_url, &normalized_url);
             record.add_text(fields.host, &entry_host);
             record.add_text(fields.body, &searchable_text);
+            if primary_video {
+                let cjk = cjk_title_terms(indexed_title);
+                if !cjk.is_empty() { record.add_text(fields.body, &cjk); }
+            }
             record.add_text(fields.snippet, &searchable_text.chars().take(600).collect::<String>());
             record.add_text(fields.content_type, content_type);
             if let Some(value) = metadata.description.as_deref() { record.add_text(fields.video_description, value); }
@@ -1720,6 +1775,7 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
             };
             writer.delete_term(Term::from_field_text(fields.content_hash, &fingerprint));
             record.add_text(fields.content_hash, &fingerprint);
+            if primary_video { record.add_text(fields.content_hash,PRIMARY_VIDEO_MARKER); }
             if content_type == "web" { if let Some(signature) = content_simhash(&searchable_text) { record.add_text(fields.content_hash, &format!("simhash:{signature:016x}")); } }
             record.add_u64(fields.fetched_at, response.fetched_at);
             writer.add_document(record).context("add replayed WARC video document to index")?;
@@ -2158,13 +2214,13 @@ async fn search(
     let worker_state = state.clone();
 
     let kind = params.kind.as_deref().map(str::trim).filter(|value| !value.is_empty());
-    if kind.is_some_and(|value| !matches!(value, "video" | "web")) {
-        return Err((StatusCode::BAD_REQUEST, "kind must be either 'video' or 'web'".into()));
+    if kind.is_some_and(|value| !matches!(value, "video" | "web" | "primary_video")) {
+        return Err((StatusCode::BAD_REQUEST, "kind must be 'primary_video', 'video' or 'web'".into()));
     }
     let kind = kind.map(str::to_owned);
     // Federation v1 currently merges only the first page of general/web search.
     // Do not mix video-only requests or later local pages with peer page zero.
-    let federation_enabled = page == 0 && kind.as_deref() != Some("video");
+    let federation_enabled = page == 0 && !matches!(kind.as_deref(), Some("video" | "primary_video"));
     let result = tokio::task::spawn_blocking(move || {
         search_sync(worker_state, query, page, limit, kind, permit)
     }).await
@@ -2251,6 +2307,47 @@ async fn search(
     Ok(Json(local))
 }
 
+// CJK titles often have no spaces between words. Index bounded character
+// grams in the existing body field without altering stored display metadata.
+// ASCII-encoded terms survive Tantivy's default word tokenizer.
+fn is_cjk(ch: char) -> bool {
+    matches!(ch as u32, 0x3041..=0x309f | 0x30a1..=0x30ff | 0x3400..=0x4dbf |
+        0x4e00..=0x9fff | 0xf900..=0xfaff | 0xac00..=0xd7a3 | 0x20000..=0x2fa1f)
+}
+
+fn cjk_term(a: char, b: Option<char>) -> String {
+    match b {
+        Some(b) => format!("mobstercjk{:06x}{:06x}", a as u32, b as u32),
+        None => format!("mobstercjk{:06x}", a as u32),
+    }
+}
+
+fn cjk_title_terms(title: &str) -> String {
+    let mut terms = Vec::new();
+    for run in title.split(|ch: char| !is_cjk(ch)).filter(|s| !s.is_empty()) {
+        let chars: Vec<char> = run.chars().collect();
+        terms.extend(chars.iter().map(|&ch| cjk_term(ch, None)));
+        terms.extend(chars.windows(2).map(|w| cjk_term(w[0], Some(w[1]))));
+    }
+    terms.join(" ")
+}
+
+fn cjk_query_terms(query: &str) -> Option<Vec<String>> {
+    // Limit the specialized query to short CJK-only phrases. Mixed-language
+    // queries continue through the normal parser.
+    if !query.chars().all(|ch| is_cjk(ch) || ch.is_whitespace()) ||
+        query.chars().filter(|&ch| is_cjk(ch)).count() > 32 {
+        return None;
+    }
+    let mut terms = Vec::new();
+    for run in query.split_whitespace() {
+        let chars: Vec<char> = run.chars().collect();
+        if chars.len() == 1 { terms.push(cjk_term(chars[0], None)); }
+        else { terms.extend(chars.windows(2).map(|w| cjk_term(w[0], Some(w[1])))); }
+    }
+    if terms.is_empty() { None } else { Some(terms) }
+}
+
 fn search_sync(
     state: Arc<AppState>,
     query: String,
@@ -2277,17 +2374,35 @@ fn search_sync(
         vec![state.fields.title, state.fields.body],
     );
     parser.set_field_boost(state.fields.title, 2.0);
-    let parsed = parser.parse_query(&query)
-        .map_err(|error| (StatusCode::BAD_REQUEST, format!("invalid query: {error}")))?;
+    let parsed: Box<dyn tantivy::query::Query> = if kind.as_deref() == Some("primary_video") {
+        if let Some(terms) = cjk_query_terms(&query) {
+            use tantivy::query::{BooleanQuery, Occur, TermQuery, Query};
+            use tantivy::schema::IndexRecordOption;
+            let clauses = terms.iter().map(|term| {
+                let q: Box<dyn Query> = Box::new(TermQuery::new(
+                    Term::from_field_text(state.fields.body, term), IndexRecordOption::Basic));
+                (Occur::Must, q)
+            }).collect();
+            Box::new(BooleanQuery::new(clauses))
+        } else {
+            parser.parse_query(&query)
+                .map_err(|error| (StatusCode::BAD_REQUEST, format!("invalid query: {error}")))?
+        }
+    } else {
+        parser.parse_query(&query)
+            .map_err(|error| (StatusCode::BAD_REQUEST, format!("invalid query: {error}")))?
+    };
     let final_query: Box<dyn tantivy::query::Query> = if let Some(kind) = kind.as_deref() {
         use tantivy::query::{BooleanQuery, Occur, TermQuery};
         use tantivy::schema::IndexRecordOption;
+        let term=if kind=="primary_video" {
+            Term::from_field_text(state.fields.content_hash,PRIMARY_VIDEO_MARKER)
+        } else {
+            Term::from_field_text(state.fields.content_type,kind)
+        };
         Box::new(BooleanQuery::new(vec![
             (Occur::Must, parsed),
-            (Occur::Must, Box::new(TermQuery::new(
-                Term::from_field_text(state.fields.content_type, kind),
-                IndexRecordOption::Basic,
-            ))),
+            (Occur::Must, Box::new(TermQuery::new(term,IndexRecordOption::Basic))),
         ]))
     } else {
         parsed
@@ -2831,6 +2946,100 @@ async fn run_crawl_daemon(seed: &str, data_dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Export a bounded snapshot of independently indexed watch-page metadata.
+ /// No external search request and no topic list: iterate the live index itself.
+fn write_video_snapshot(output: &Path, records: &[serde_json::Value]) -> Result<()> {
+    let payload = serde_json::json!({"version":1,"kind":"crawler_video_snapshot","admission":"primary-video-v1","records":records});
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(output)?;
+    serde_json::to_writer(&mut file,&payload)?;
+    file.write_all(b"\n")?;
+    file.sync_all()?;
+    Ok(())
+}
+
+fn export_video_snapshot(data_dir: &Path, output: &Path, sharded: bool) -> Result<usize> {
+    const MAX_EXPORT: usize = 5_000;
+    const SHARD_ROWS: usize = 500;
+    const MAX_SHARDS: usize = 10_000;
+    if sharded { fs::create_dir(output)?; }
+    let mut total = 0usize;
+    let mut shards = 0usize;
+    let (index, fields) = open_or_create_index(data_dir)?;
+    let _lock = lock_index_maintenance_shared(data_dir)?;
+    let reader = index.reader()?;
+    let searcher = reader.searcher();
+    let mut records = Vec::new();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default().as_secs();
+    for (ordinal, segment) in searcher.segment_readers().iter().enumerate() {
+        for id in segment.doc_ids_alive() {
+            let doc: TantivyDocument = searcher.doc(tantivy::DocAddress::new(ordinal as u32, id))?;
+            if doc.get_first(fields.content_type).and_then(|v| v.as_str()) != Some("video")
+                || !doc.get_all(fields.content_hash).any(|v|v.as_str()==Some(PRIMARY_VIDEO_MARKER)) {
+                continue;
+            }
+            let text = |field| doc.get_first(field).and_then(|v| v.as_str()).unwrap_or("").to_owned();
+            let fetched = doc.get_first(fields.fetched_at).and_then(|v| v.as_u64()).unwrap_or(0);
+            if fetched == 0 || fetched > now || now-fetched > 30*86400 { continue; }
+            let url = text(fields.url);
+            let source = text(fields.source_url);
+            let title = text(fields.title);
+            let thumbnail = text(fields.thumbnail_url);
+            // Preserve fetched-page provenance rather than invent a publisher sitemap.
+            if !url.starts_with("https://") || !source.starts_with("https://")
+                || !thumbnail.starts_with("https://") || title.trim().is_empty() { continue; }
+            if !sharded && records.len() >= MAX_EXPORT {
+                return Err(anyhow!("snapshot exceeds 5000 records; use the local Tantivy node for larger indexes"));
+            }
+            records.push(serde_json::json!({
+                "url":url,"fetchedUrl":source,"title":title,"thumbnail":thumbnail,
+                "duration":text(fields.duration),"publishedAt":text(fields.published_at),
+                "observedAt":fetched
+            }));
+            total += 1;
+            if sharded && records.len() == SHARD_ROWS {
+                if shards >= MAX_SHARDS { return Err(anyhow!("snapshot shard budget exceeded")); }
+                write_video_snapshot(&output.join(format!("part-{shards:06}.json")), &records)?;
+                shards += 1;
+                records.clear();
+            }
+        }
+    }
+    if sharded {
+        if !records.is_empty() {
+            if shards >= MAX_SHARDS { return Err(anyhow!("snapshot shard budget exceeded")); }
+            write_video_snapshot(&output.join(format!("part-{shards:06}.json")), &records)?;
+            shards += 1;
+        }
+        // A manifest is published only after every shard has been synced.
+        // Incomplete directories are deliberately not importable.
+        let manifest = serde_json::json!({"version":1,"kind":"crawler_video_snapshot_manifest",
+            "admission":"primary-video-v1","shards":shards,"records":total,"shardRows":SHARD_ROWS});
+        let temp = output.join("manifest.tmp");
+        let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
+        serde_json::to_writer(&mut file,&manifest)?;
+        file.write_all(b"\n")?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(temp,output.join("manifest.json"))?;
+    } else {
+        write_video_snapshot(output,&records)?;
+    }
+    Ok(total)
+}
+
+#[cfg(test)]
+#[test]
+fn primary_watch_admission_rejects_embedded_articles() {
+    let html=r#"<meta property="og:type" content="video.episode"><meta property="og:title" content="Example episode"><meta property="og:image" content="https://example.org/thumb.jpg"><meta property="og:video" content="https://example.org/player/1">"#;
+    let url="https://example.org/watch/one";
+    let entries=extract_html_video_metadata_for_page(html,Some(url)).into_iter().map(|m|(url.to_owned(),m)).collect::<Vec<_>>();
+    assert!(primary_video_page(html,url,&entries));
+    assert!(!primary_video_page(html,"https://example.org/articles/one",&entries));
+    assert!(!primary_video_page(&html.replace("video.episode","article"),url,&entries));
+    assert!(!primary_video_page(html,"https://en.wikipedia.org/watch/one",&entries));
+}
+
 fn validate_bind(bind: SocketAddr) -> Result<()> {
     if !bind.ip().is_loopback() {
         return Err(anyhow!("public API binding is disabled until authentication, TLS, and abuse controls are implemented; use a loopback address"));
@@ -2838,7 +3047,7 @@ fn validate_bind(bind: SocketAddr) -> Result<()> {
     Ok(())
 }
 fn print_usage() {
-    eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  ingest-warc <file.warc.gz> [data-dir]\n  rebuild-index [data-dir] [archive.warc.gz]\n  rank-hosts [data-dir]\n  seed-file <file.txt> [data-dir]\n  common-crawl-hosts <hosts.csv> [data-dir]\n  common-crawl-import <records.csv> [data-dir] [max-records:1-1000]\n  peer-advertise <https-base-url> [data-dir] [operator-label] [ttl-seconds]\n  peer-sync <https-directory-url> [data-dir]\n  peer-import <advertisement.json> [data-dir]\n  peer-list [data-dir]\n  peer-approve <node-id> [data-dir]\n  peer-revoke <node-id> [data-dir]\n  snapshot-upload [data-dir]\n  snapshot-restore <node-id> [data-dir]\n  crawl-once <url> [data-dir]\n  crawl-run <seed-url> <max-pages:1-1000> [data-dir]\n  crawl-daemon <seed-url> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
+    eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  ingest-warc <file.warc.gz> [data-dir]\n  rebuild-index [data-dir] [archive.warc.gz]\n  rank-hosts [data-dir]\n  seed-file <file.txt> [data-dir]\n  common-crawl-hosts <hosts.csv> [data-dir]\n  common-crawl-import <records.csv> [data-dir] [max-records:1-1000]\n  peer-advertise <https-base-url> [data-dir] [operator-label] [ttl-seconds]\n  peer-sync <https-directory-url> [data-dir]\n  peer-import <advertisement.json> [data-dir]\n  peer-list [data-dir]\n  peer-approve <node-id> [data-dir]\n  peer-revoke <node-id> [data-dir]\n  snapshot-upload [data-dir]\n  snapshot-restore <node-id> [data-dir]\n  crawl-once <url> [data-dir]\n  crawl-run <seed-url-or-> <max-pages:1-1000> [data-dir] [max-seconds:0-86400] [seed-only]\n  export-video-snapshot <new.json> [data-dir]\n  export-video-snapshot-dir <new-directory> [data-dir]\n  crawl-daemon <seed-url> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
 }
 
 #[tokio::main]
@@ -3047,61 +3256,117 @@ async fn main() -> Result<()> {
                 }
             }
         }
+        "export-video-snapshot" | "export-video-snapshot-dir" => {
+            let output = args.get(1).ok_or_else(|| anyhow!("missing output file"))?;
+            let data_dir = PathBuf::from(args.get(2).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
+            let count = export_video_snapshot(&data_dir, Path::new(output), command == "export-video-snapshot-dir")?;
+            info!(count, "independent crawler video snapshot exported");
+        }
         "crawl-run" => {
-            let seed = args.get(1).ok_or_else(|| anyhow!("missing seed URL"))?;
+            let seed = args.get(1).ok_or_else(|| anyhow!("missing seed URL (use - for existing frontier)"))?;
             let max_pages = args.get(2).ok_or_else(|| anyhow!("missing max-pages value"))?
                 .parse::<usize>().context("max-pages must be an integer")?;
             if !(1..=1_000).contains(&max_pages) {
                 return Err(anyhow!("max-pages must be between 1 and 1000"));
             }
             let data_dir = PathBuf::from(args.get(3).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
+            let max_seconds = args.get(4).map(|s| s.parse::<u64>()).transpose()
+                .context("max-seconds must be an integer")?.unwrap_or(0);
+            if max_seconds > 86_400 {
+                return Err(anyhow!("max-seconds must be between 0 and 86400"));
+            }
+            let seed_only = match args.get(5).map(String::as_str) {
+                None => false,
+                Some("seed-only") => true,
+                Some(_) => return Err(anyhow!("expected seed-only mode")),
+            };
+            let started = std::time::Instant::now();
             let mut frontier = frontier::Frontier::open(&data_dir.join("frontier.sqlite"))?;
-            let (normalized_url, host) = normalize_url(seed)?;
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
-            frontier.enqueue(&normalized_url, &host, 0, now, 1_000)?;
+            if seed != "-" {
+                let (normalized_url, host) = normalize_url(seed)?;
+                frontier.enqueue(&normalized_url, &host, 0, now, 1_000)?;
+            }
             // Revisit successfully fetched pages every seven days. The batch
             // cap prevents one CLI invocation from flooding the frontier.
             let recrawled = frontier.requeue_stale_done(now, 7 * 24 * 60 * 60, max_pages)?;
             info!(recrawled, "stale pages queued for freshness recrawl");
 
             let archive_path = data_dir.join("crawl.warc.gz");
-            let mut processed = 0usize;
-            let mut archived = 0usize;
-            let mut idle_seconds = 0usize;
-            while processed < max_pages {
-                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
-                let mut due_jobs = frontier.claim_due(now, 300, 1)?;
-                let Some(mut job) = due_jobs.pop() else {
-                    let (queued, _, _, _) = frontier.counts()?;
-                    if queued == 0 || idle_seconds >= 60 { break; }
-                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                    idle_seconds += 1;
-                    continue;
-                };
-                idle_seconds = 0;
-                processed += 1;
-                match crawler::crawl_one(&mut frontier, &mut job, &archive_path).await? {
-                    crawler::CrawlOutcome::Archived { url, status_code, body_bytes, redirects, discovered_links } => {
-                        archived += 1;
-                        info!(%url, status_code, body_bytes, redirects, discovered_links, "crawl page archived");
-                    }
-                    crawler::CrawlOutcome::NotModified { url } => {
-                        info!(%url, "page unchanged; conditional recrawl completed without downloading content");
-                    }
-                    crawler::CrawlOutcome::Disallowed { url } => {
-                        info!(%url, "robots policy disallowed this URL");
-                    }
-                    crawler::CrawlOutcome::Deferred { url, retry_at } => {
-                        info!(%url, retry_at, "crawl deferred by origin or network policy");
+            // Four in-flight jobs on independently leased hosts. SQLite owns
+            // leases and origin schedules; WARC append remains lock-serialized.
+            const WORKERS: usize = 4;
+            let mut tasks = tokio::task::JoinSet::new();
+            let (stop_tx, mut stop_rx) = tokio::sync::watch::channel(false);
+            let signal_task = tokio::spawn(async move {
+                if tokio::signal::ctrl_c().await.is_ok() { let _=stop_tx.send(true); }
+            });
+            let mut processed=0usize;
+            let mut archived=0usize;
+            let mut idle_seconds=0usize;
+            let mut fatal: Option<anyhow::Error>=None;
+            loop {
+                let stopping = *stop_rx.borrow() || fatal.is_some()
+                    || processed>=max_pages
+                    || (max_seconds>0 && started.elapsed().as_secs()>=max_seconds);
+                if !stopping && tasks.len()<WORKERS {
+                    let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
+                    let slots=(WORKERS-tasks.len()).min(max_pages-processed);
+                    match frontier.claim_due_through_depth(now,300,slots,if seed_only {Some(0)} else {None}) {
+                        Ok(jobs) => {
+                            if !jobs.is_empty() { idle_seconds=0; }
+                            for mut job in jobs {
+                                processed+=1;
+                                let path=data_dir.join("frontier.sqlite");
+                                let archive=archive_path.clone();
+                                tasks.spawn(async move {
+                                    let mut worker=frontier::Frontier::open(&path)?;
+                                    crawler::crawl_one(&mut worker,&mut job,&archive).await
+                                });
+                            }
+                        }
+                        Err(error) => { fatal=Some(error); }
                     }
                 }
+                if !tasks.is_empty() {
+                    match tasks.join_next().await {
+                        Some(Ok(Ok(crawler::CrawlOutcome::Archived {url,status_code,body_bytes,redirects,discovered_links}))) => {
+                            archived+=1;
+                            info!(%url,status_code,body_bytes,redirects,discovered_links,"crawl page archived");
+                        }
+                        Some(Ok(Ok(crawler::CrawlOutcome::NotModified {url}))) => info!(%url,"page unchanged"),
+                        Some(Ok(Ok(crawler::CrawlOutcome::Disallowed {url}))) => info!(%url,"robots policy disallowed this URL"),
+                        Some(Ok(Ok(crawler::CrawlOutcome::Deferred {url,retry_at}))) => info!(%url,retry_at,"crawl deferred by origin or network policy"),
+                        Some(Ok(Err(error))) => {
+                            warn!(%error,"crawl worker failed; draining before checkpoint");
+                            if fatal.is_none() { fatal=Some(error); }
+                        }
+                        Some(Err(error)) => {
+                            if fatal.is_none() { fatal=Some(error.into()); }
+                        }
+                        None => {}
+                    }
+                    continue;
+                }
+                if stopping || fatal.is_some() { break; }
+                let (queued,_,_,_)=frontier.counts()?;
+                if queued==0 || idle_seconds>=if seed_only {3} else {60} { break; }
+                tokio::select! {
+                    _=stop_rx.changed()=>{},
+                    _=tokio::time::sleep(std::time::Duration::from_secs(1))=>{idle_seconds+=1;}
+                }
             }
-            let indexed = if archive_path.exists() {
-                ingest_warc_and_checkpoint(&archive_path, &data_dir)?
-            } else { 0 };
-            info!(processed, archived, indexed, "bounded crawl run finished");
+            signal_task.abort();
+            // Resume at the last committed gzip member, including records
+            // archived before an interrupted previous crawl. All workers
+            // have drained before replay and checkpoint publication.
+            let indexed=if archive_path.exists() {
+                ingest_warc_incremental(&archive_path,&data_dir)?
+            } else {0};
+            if let Some(error)=fatal { return Err(error).context("crawl stopped after checkpoint"); }
+            info!(processed, archived, indexed, elapsed_seconds = started.elapsed().as_secs(), seed_only, "bounded crawl run finished");
         }
         "crawl-daemon" => {
             let seed = args.get(1).ok_or_else(|| anyhow!("missing seed URL"))?;
@@ -3282,6 +3547,29 @@ mod tests {
     use super::*;
 
 
+
+    #[test]
+    fn search_navigation_is_not_a_watch_page() {
+        for raw in ["https://example.org/search/videos/a?search_query=Beach",
+                    "https://example.org/video/hashtags/Classicalworks",
+                    "https://example.org/video/rs?page=3",
+                    "https://example.org/video/rs/BGP?title_op=word"] {
+            assert!(video_navigation_url(&Url::parse(raw).unwrap()));
+        }
+        assert!(!video_navigation_url(&Url::parse("https://example.org/watch?v=abc").unwrap()));
+        assert!(!video_navigation_url(&Url::parse("https://example.org/sitemap.xml").unwrap()));
+    }
+
+    #[test]
+    fn cjk_title_grams_match_inner_words_without_spaces() {
+        let terms = cjk_title_terms("絶対！バターチキンカレー");
+        let indexed: std::collections::HashSet<&str> = terms.split_whitespace().collect();
+        let query = cjk_query_terms("カレー").unwrap();
+        assert!(query.iter().all(|term| indexed.contains(term.as_str())));
+        assert!(!cjk_query_terms("料理").unwrap().iter().all(|term| indexed.contains(term.as_str())));
+        assert!(cjk_query_terms("butter chicken").is_none());
+        assert!(cjk_query_terms("カレー recipe").is_none());
+    }
 
     #[test]
     fn html_content_type_recognizes_html_and_xhtml_with_parameters() {

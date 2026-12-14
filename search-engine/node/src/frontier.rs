@@ -5,7 +5,7 @@ use std::{collections::HashSet, path::Path};
 const MAX_FRONTIER_ITEMS: i64 = 1_000_000;
 const MAX_URL_BYTES: usize = 2_048;
 const MAX_HOST_BYTES: usize = 253;
-const MAX_DEPTH: u32 = 32;
+pub(crate) const MAX_DEPTH: u32 = 32;
 const MAX_LEASE_SECONDS: i64 = 3_600;
 const MAX_CLAIM_BATCH: usize = 100;
 
@@ -89,6 +89,11 @@ impl Frontier {
                  robots_body TEXT,
                  robots_status INTEGER,
                  robots_fetched_at INTEGER
+             );
+             CREATE TABLE IF NOT EXISTS publisher_crawl_budget (
+                 publisher TEXT PRIMARY KEY NOT NULL,
+                 window_start INTEGER NOT NULL,
+                 attempts INTEGER NOT NULL CHECK(attempts >= 0)
              );
              CREATE TABLE IF NOT EXISTS robots_cache (
                  origin TEXT PRIMARY KEY NOT NULL,
@@ -330,8 +335,14 @@ impl Frontier {
             |row| row.get(0),
         ).optional()?;
         if existing.is_some() {
+            // Explicit reviewed seed admission may promote an already discovered
+            // URL into the depth-zero lane without resetting its lease or retry.
+            let promoted = if depth == 0 {
+                tx.execute("UPDATE frontier SET depth=0 WHERE url=?1 AND host=?2 AND depth>0
+                            AND state!='leased'", params![url,host])?
+            } else {0};
             tx.commit()?;
-            return Ok(false);
+            return Ok(promoted>0);
         }
         let host_count: i64 = tx.query_row(
             "SELECT COUNT(*) FROM frontier WHERE host = ?1 AND state IN ('queued', 'leased')",
@@ -359,10 +370,14 @@ impl Frontier {
 
     /// Atomically lease due URLs, choosing at most one queue head per host so a
     /// single busy domain cannot crowd other domains out of a bounded claim batch.
-    /// Lower-attempt fresh work precedes repeatedly retried URLs; depth remains
-    /// the next priority so new discovery still expands breadth-first.
+    /// Prefer video-shaped URLs globally; rotate ready hosts within the same
+    /// discovery tier. General links remain discoverable when higher tiers drain.
     /// Expired leases are recoverable after a crash.
     pub fn claim_due(&mut self, now: i64, lease_seconds: i64, limit: usize) -> Result<Vec<CrawlJob>> {
+        self.claim_due_through_depth(now, lease_seconds, limit, None)
+    }
+
+    pub fn claim_due_through_depth(&mut self, now: i64, lease_seconds: i64, limit: usize, max_depth: Option<u32>) -> Result<Vec<CrawlJob>> {
         if lease_seconds <= 0 || lease_seconds > MAX_LEASE_SECONDS {
             bail!("lease duration must be between 1 and {MAX_LEASE_SECONDS} seconds");
         }
@@ -373,31 +388,68 @@ impl Frontier {
         let lease_until = now.saturating_add(lease_seconds);
         let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
+        // Rank all ready URLs before rotating hosts. Generic navigation must
+        // not outrank a known watch candidate simply because its host is new.
+        // URL hints guide discovery only; they never authorize index admission.
         let mut statement = tx.prepare(
-            "SELECT f.url, f.host, f.depth, f.attempts
-             FROM frontier f
-             LEFT JOIN origin_schedule o ON o.host = f.host
-             WHERE ((f.state = 'queued' AND f.next_fetch_at <= ?1)
-                 OR (f.state = 'leased' AND f.lease_until <= ?1))
-               AND COALESCE(o.next_allowed_at, 0) <= ?1
-               AND NOT EXISTS (
-                   SELECT 1 FROM frontier active
-                   WHERE active.host = f.host AND active.state = 'leased'
-                     AND active.lease_until > ?1 AND active.url <> f.url
-               )
-               AND f.url = (
-                   SELECT candidate.url
-                   FROM frontier candidate
-                   WHERE candidate.host = f.host
-                     AND ((candidate.state = 'queued' AND candidate.next_fetch_at <= ?1)
-                       OR (candidate.state = 'leased' AND candidate.lease_until <= ?1))
-                   ORDER BY candidate.attempts ASC, candidate.depth ASC, candidate.next_fetch_at ASC, candidate.discovered_at ASC
-                   LIMIT 1
-               )
-             ORDER BY f.attempts ASC, f.depth ASC, f.next_fetch_at ASC, f.discovered_at ASC
+            "WITH ready AS (
+                 SELECT f.url, f.host, f.depth, f.attempts, f.next_fetch_at, f.discovered_at,
+                        COALESCE(o.next_allowed_at, 0) AS host_ready,
+                        COALESCE(CASE WHEN b.window_start=?1/3600 THEN b.attempts ELSE 0 END,0) AS recent_attempts,
+                        CASE
+                          WHEN lower(f.url) LIKE '%?search=%'
+                            OR lower(f.url) LIKE '%/news/%'
+                            OR lower(f.url) LIKE '%/blogs/%'
+                            OR lower(f.url) LIKE '%/articles/%'
+                            OR lower(f.url) LIKE '%/forums/%'
+                            OR lower(f.url) LIKE '%newsletter%'
+                            OR lower(f.url) LIKE '%/signup%'
+                            OR lower(f.url) LIKE '%/subscribe%'
+                            OR lower(f.url) LIKE '%/store/apps/%'
+                            OR lower(f.url) LIKE '%/issues/%'
+                            OR lower(f.url) LIKE '%.m3u8%'
+                            OR lower(f.url) LIKE '%.mpd%' THEN 3
+                          WHEN lower(f.url) LIKE '%/watch/%'
+                            OR lower(f.url) LIKE '%/watch?v=%'
+                            OR lower(f.url) LIKE '%/watch-online/%'
+                            OR lower(f.url) LIKE '%/videos/video/%'
+                            OR lower(f.url) LIKE '%/videos/v/%'
+                            OR lower(f.url) LIKE '%/reels/%'
+                            OR lower(f.url) LIKE '%/video/%'
+                            OR lower(f.url) LIKE '%/videos/watch/%'
+                            OR lower(f.url) LIKE '%/w/%'
+                            OR lower(f.url) LIKE '%/talks/%'
+                            OR lower(f.url) LIKE '%/episodes/%'
+                            OR lower(f.url) LIKE '%/shorts/%' THEN 0
+                          WHEN lower(f.url) LIKE '%sitemap%'
+                            OR lower(f.url) LIKE '%/videos%'
+                            OR lower(f.url) LIKE '%/talks%'
+                            OR lower(f.url) LIKE '%/film-and-videos/%' THEN 1
+                          ELSE 2 END AS focus
+                 FROM frontier f LEFT JOIN origin_schedule o ON o.host=f.host
+                 LEFT JOIN publisher_crawl_budget b ON b.publisher=
+                    CASE WHEN substr(f.host,1,4)='www.' THEN substr(f.host,5) ELSE f.host END
+                 WHERE ((f.state='queued' AND f.next_fetch_at<=?1)
+                     OR (f.state='leased' AND f.lease_until<=?1))
+                   AND COALESCE(o.next_allowed_at,0)<=?1
+                   AND (?3 IS NULL OR f.depth<=?3)
+                   AND NOT EXISTS (
+                     SELECT 1 FROM frontier active WHERE
+                       (active.host=f.host OR active.host='www.'||f.host OR f.host='www.'||active.host)
+                       AND active.state='leased' AND active.lease_until>?1 AND active.url<>f.url
+                   )
+             ), heads AS (
+                 SELECT *, ROW_NUMBER() OVER (PARTITION BY CASE WHEN substr(host,1,4)='www.' THEN substr(host,5) ELSE host END
+                     ORDER BY focus, attempts, depth, next_fetch_at, discovered_at, url) AS position
+                 FROM ready
+             )
+             SELECT url, host, depth, attempts FROM heads WHERE position=1
+             ORDER BY CASE WHEN ?3=0 AND focus<=1 THEN 0 ELSE focus END,
+                      CASE WHEN ?3=0 THEN recent_attempts ELSE 0 END,
+                      focus, host_ready, attempts, depth, next_fetch_at, discovered_at, url
              LIMIT ?2"
         )?;
-        let selected = statement.query_map(params![now, limit as i64], |row| {
+        let selected = statement.query_map(params![now, limit as i64, max_depth.map(i64::from)], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -421,6 +473,16 @@ impl Frontier {
                 params![url, lease_until, now],
             )?;
             if changed == 1 {
+                // Count every leased attempt, including failures, to prevent
+                // a busy or failing publisher consuming all reviewed seed work.
+                if max_depth == Some(0) {
+                    let publisher = host.strip_prefix("www.").unwrap_or(&host);
+                    tx.execute("INSERT INTO publisher_crawl_budget(publisher,window_start,attempts)
+                        VALUES (?1,?2,1) ON CONFLICT(publisher) DO UPDATE SET
+                        attempts=CASE WHEN publisher_crawl_budget.window_start=excluded.window_start
+                            THEN publisher_crawl_budget.attempts+1 ELSE 1 END,
+                        window_start=excluded.window_start",params![publisher,now/3600])?;
+                }
                 jobs.push(CrawlJob {
                     url,
                     host,
@@ -452,7 +514,7 @@ impl Frontier {
                AND COALESCE(o.next_allowed_at, 0) <= ?2
                AND NOT EXISTS (
                    SELECT 1 FROM frontier active
-                   WHERE active.host = f.host AND active.state = 'leased'
+                   WHERE (active.host=f.host OR active.host='www.'||f.host OR f.host='www.'||active.host) AND active.state = 'leased'
                      AND active.lease_until > ?2 AND active.url <> f.url
                )",
             params![url, now],
@@ -738,6 +800,36 @@ impl Frontier {
         Ok(changed == 1)
     }
 
+    /// Delay the failing origin and its www alias atomically with a fenced
+    /// retry. Healthy hosts remain claimable. Never shorten Retry-After.
+    pub fn retry_with_origin_cooldown(
+        &mut self, url: &str, expected_lease_until: i64, now: i64,
+        next_fetch_at: i64, error: &str,
+    ) -> Result<Option<i64>> {
+        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let job: Option<(String,u32)> = tx.query_row(
+            "SELECT host,attempts FROM frontier WHERE url=?1 AND state='leased'
+             AND lease_until=?2 AND lease_until>?3",
+            params![url,expected_lease_until,now], |row| Ok((row.get(0)?,row.get(1)?)),
+        ).optional()?;
+        let Some((host,attempts)) = job else { return Ok(None) };
+        let delay = (120i64 * (1i64 << attempts.saturating_sub(1).min(4))).min(1800);
+        let until = next_fetch_at.max(now.saturating_add(delay));
+        let bounded_error = error.chars().take(512).collect::<String>();
+        tx.execute("UPDATE frontier SET state='queued',next_fetch_at=?2,lease_until=NULL,last_error=?3
+                    WHERE url=?1", params![url,until,bounded_error])?;
+        let base = host.strip_prefix("www.").unwrap_or(&host);
+        let alias = format!("www.{base}");
+        for key in [base, alias.as_str()] {
+            tx.execute("INSERT INTO origin_schedule(host,next_allowed_at,crawl_delay_ms)
+                        VALUES (?1,?2,1000) ON CONFLICT(host) DO UPDATE SET
+                        next_allowed_at=MAX(origin_schedule.next_allowed_at,excluded.next_allowed_at)",
+                       params![key,until])?;
+        }
+        tx.commit()?;
+        Ok(Some(until))
+    }
+
     pub fn mark_failed(
         &mut self,
         url: &str,
@@ -802,6 +894,42 @@ fn validate_key(url: &str, host: &str, depth: u32) -> Result<()> {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn origin_cooldown_is_fenced_persistent_and_does_not_block_other_hosts() {
+        let dir=tempdir().unwrap();
+        let path=dir.path().join("frontier.sqlite");
+        let mut f=Frontier::open(&path).unwrap();
+        let a="https://example.org/watch/a";
+        let b="https://www.example.org/watch/b";
+        let other="https://other.org/watch/a";
+        for (url,host) in [(a,"example.org"),(b,"www.example.org"),(other,"other.org")] {
+            f.enqueue(url,host,0,10,10).unwrap();
+        }
+        let job=f.claim_url(a,10,300).unwrap().unwrap();
+        assert!(f.claim_url(b,10,300).unwrap().is_none());
+        assert_eq!(f.retry_with_origin_cooldown(a,job.lease_until-1,11,20,"stale").unwrap(),None);
+        assert_eq!(f.retry_with_origin_cooldown(a,job.lease_until,11,20,"timeout").unwrap(),Some(131));
+        drop(f);
+        let mut f=Frontier::open(&path).unwrap();
+        let due=f.claim_due(20,300,4).unwrap();
+        assert_eq!(due.len(),1);
+        assert_eq!(due[0].url,other);
+        assert!(f.claim_url(b,130,300).unwrap().is_none());
+        let job=f.claim_url(a,131,300).unwrap().unwrap();
+        assert_eq!(f.retry_with_origin_cooldown(a,job.lease_until,132,1000,"retry-after").unwrap(),Some(1000));
+        assert!(f.claim_url(b,999,300).unwrap().is_none());
+    }
+
+    #[test]
+    fn claim_batch_limits_www_aliases_to_one_worker() {
+        let dir=tempdir().unwrap();
+        let mut f=Frontier::open(&dir.path().join("frontier.sqlite")).unwrap();
+        f.enqueue("https://example.org/watch/a","example.org",0,10,10).unwrap();
+        f.enqueue("https://www.example.org/watch/b","www.example.org",0,10,10).unwrap();
+        f.enqueue("https://other.org/watch/a","other.org",0,10,10).unwrap();
+        assert_eq!(f.claim_due(10,300,4).unwrap().len(),2);
+    }
 
     #[test]
     fn page_validators_survive_restart_and_fresh_responses_replace_missing_values() {
@@ -871,7 +999,21 @@ mod tests {
     }
 
     #[test]
-    fn leases_are_atomic_and_expired_leases_are_recovered() {
+    fn reviewed_seed_promotes_discovered_url_without_resetting_state() {
+        let dir=tempdir().unwrap();
+        let mut f=Frontier::open(&dir.path().join("frontier.sqlite")).unwrap();
+        let url="https://example.org/watch/one";
+        f.enqueue(url,"example.org",2,10,10).unwrap();
+        assert!(f.claim_due_through_depth(10,30,1,Some(0)).unwrap().is_empty());
+        assert!(f.enqueue(url,"example.org",0,20,10).unwrap());
+        let jobs=f.claim_due_through_depth(20,30,1,Some(0)).unwrap();
+        assert_eq!(jobs.len(),1);
+        assert_eq!(jobs[0].depth,0);
+        assert!(!f.enqueue(url,"example.org",0,21,10).unwrap());
+    }
+
+    #[test]
+        fn leases_are_atomic_and_expired_leases_are_recovered() {
         let dir = tempdir().unwrap();
         let mut frontier = Frontier::open(&dir.path().join("frontier.sqlite")).unwrap();
         frontier.enqueue("https://example.org/a", "example.org", 0, 10, 10).unwrap();
@@ -898,6 +1040,75 @@ mod tests {
         assert_eq!(jobs.len(), 2);
         assert_ne!(jobs[0].host, jobs[1].host);
         assert!(frontier.claim_due(2, 30, 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn video_discovery_hints_prioritize_existing_watch_pages() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("frontier.sqlite");
+        {
+            let mut frontier = Frontier::open(&path).unwrap();
+            for (path, depth) in [("news/latest", 1), ("about", 1), ("sitemap.xml", 2), ("video/episode", 3)] {
+                frontier.enqueue(&format!("https://example.org/{path}"), "example.org", depth, 1, 10).unwrap();
+            }
+        }
+        let mut frontier = Frontier::open(&path).unwrap();
+        for (i, expected) in ["video/episode", "sitemap.xml", "about", "news/latest"].iter().enumerate() {
+            let now = 10 + i as i64 * 10;
+            let jobs = frontier.claim_due(now, 30, 1).unwrap();
+            assert_eq!(jobs[0].url, format!("https://example.org/{expected}"));
+            assert!(frontier.mark_done(&jobs[0].url, jobs[0].lease_until, now + 1).unwrap());
+        }
+    }
+
+    #[test]
+    fn single_claim_prefers_least_recently_scheduled_ready_host() {
+        let dir = tempdir().unwrap();
+        let mut frontier = Frontier::open(&dir.path().join("frontier.sqlite")).unwrap();
+        frontier.enqueue("https://one.example/video/a", "one.example", 0, 1, 10).unwrap();
+        frontier.enqueue("https://two.example/talks/b", "two.example", 3, 2, 10).unwrap();
+        frontier.set_origin_schedule("one.example", 9, 1000).unwrap();
+        let jobs = frontier.claim_due(10, 30, 1).unwrap();
+        assert_eq!(jobs[0].host, "two.example");
+    }
+
+    #[test]
+    fn reviewed_seed_budget_rotates_publishers_across_claims_and_aliases() {
+        let dir=tempdir().unwrap();
+        let path=dir.path().join("frontier.sqlite");
+        let mut f=Frontier::open(&path).unwrap();
+        f.enqueue("https://a.example/watch/1","a.example",0,1,10).unwrap();
+        f.enqueue("https://www.a.example/watch/2","www.a.example",0,1,10).unwrap();
+        f.enqueue("https://b.example/watch-online/1","b.example",0,2,10).unwrap();
+        let first=f.claim_due_through_depth(10,30,1,Some(0)).unwrap().remove(0);
+        assert_eq!(first.host,"a.example");
+        f.mark_done(&first.url,first.lease_until,11).unwrap();
+        drop(f);
+        let mut f=Frontier::open(&path).unwrap();
+        let second=f.claim_due_through_depth(12,30,1,Some(0)).unwrap().remove(0);
+        assert_eq!(second.host,"b.example");
+    }
+
+    #[test]
+    fn seed_only_never_claims_discovered_navigation() {
+        let dir = tempdir().unwrap();
+        let mut frontier = Frontier::open(&dir.path().join("frontier.sqlite")).unwrap();
+        frontier.enqueue("https://one.example/video/a", "one.example", 2, 1, 10).unwrap();
+        frontier.enqueue("https://two.example/talks/b", "two.example", 0, 1, 10).unwrap();
+        let jobs = frontier.claim_due_through_depth(10, 30, 2, Some(0)).unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].url, "https://two.example/talks/b");
+    }
+
+    #[test]
+    fn known_video_beats_unvisited_generic_host() {
+        let dir = tempdir().unwrap();
+        let mut frontier = Frontier::open(&dir.path().join("frontier.sqlite")).unwrap();
+        frontier.enqueue("https://one.example/video/a", "one.example", 3, 1, 10).unwrap();
+        frontier.enqueue("https://two.example/about", "two.example", 0, 2, 10).unwrap();
+        frontier.set_origin_schedule("one.example", 9, 1000).unwrap();
+        let jobs = frontier.claim_due(10, 30, 1).unwrap();
+        assert_eq!(jobs[0].url, "https://one.example/video/a");
     }
 
     #[test]
