@@ -1672,7 +1672,9 @@ internal fun ResolvedMediaPlayer(
                 mutableStateOf(player.isCommandAvailable(Player.COMMAND_SEEK_TO_DEFAULT_POSITION))
             }
             var playerIsPlaying by remember(player) { mutableStateOf(player.isPlaying) }
-            val controlsVisibility = rememberMobsterPlayerControlsVisibility(player, playerIsPlaying, isFullscreen)
+            var scrubbing by remember(player, pageUrl) { mutableStateOf(false) }
+            val controlsVisibility = rememberMobsterPlayerControlsVisibility(player, playerIsPlaying, isFullscreen,
+                holdVisible = scrubbing)
             val fullscreenControlsVisible = controlsVisibility.visible &&
                 (isFullscreen || (presentationMotion?.progress ?: 1f) > .85f)
             fun revealFullscreenControls() {
@@ -1900,6 +1902,10 @@ internal fun ResolvedMediaPlayer(
                     durationMs = totalDuration,
                     isLive = isLiveStream,
                     seekEnabled = player.isCurrentMediaItemSeekable,
+                    onScrubbingChanged = { active ->
+                        scrubbing = active
+                        revealFullscreenControls()
+                    },
                     playbackFeedback = playbackFeedback,
                     gestureFeedback = gestureMessage,
                     onPlayPause = {
