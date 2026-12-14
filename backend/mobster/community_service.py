@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime
 
 
-def list_text_posts(connection, account_id, *, own=False, limit=20, cursor=None, creator_id=None):
+def list_text_posts(connection, account_id, *, own=False, limit=20, cursor=None, creator_id=None, details=False):
     account_id = str(uuid.UUID(str(account_id)))
     if type(limit) is not int or not 1 <= limit <= 50:
         raise ValueError("limit must be between 1 and 50")
@@ -79,6 +79,8 @@ def list_text_posts(connection, account_id, *, own=False, limit=20, cursor=None,
               "moderationState": r[7], "publicationState": r[8],
               "following": bool(r[9]), "liked": bool(r[10]), "likeCount": int(r[11]),
               "postType": r[12], "attachmentContentId": str(r[13]) if r[13] else None} for r in rows[:limit]]
+    if details:
+        annotate_posts(connection, account_id, items)
     return {"items": items, "nextCursor":
             rows[limit-1][5].isoformat() + "|" + str(rows[limit-1][0])
             if len(rows) > limit else None}
@@ -101,6 +103,10 @@ def resolve_post_media(connection, account_id, post_id, delivery):
               AND p.deleted_at IS NULL AND a.account_status = 'active'
               AND asset.creator_account_id = sp.creator_account_id
               AND asset.media_type = sp.post_type
+              AND asset.source_type='catalogue_asset' AND asset.visibility='public'
+              AND asset.publication_state='published' AND asset.moderation_state='approved'
+              AND asset.safety_state IN ('clean','unscanned') AND asset.rights_state='cleared'
+              AND asset.availability_state='available' AND asset.deleted_at IS NULL
               AND NOT EXISTS (SELECT 1 FROM account_block b
                 WHERE (b.blocker_account_id = %s AND b.blocked_account_id = a.account_id)
                    OR (b.blocked_account_id = %s AND b.blocker_account_id = a.account_id))""",
@@ -120,3 +126,78 @@ def resolve_post_media(connection, account_id, post_id, delivery):
         return None
     return {"postId": post, "mediaType": kind, "mimeType": mime, "url": url,
             "expiresInSeconds": 300}
+
+
+# Suppress individual assets represented by published posts before limiting the page.
+native_catalogue_filter = """
+    AND (c.source_type <> 'catalogue_asset' OR NOT EXISTS (
+        SELECT 1 FROM social_post p JOIN content_item post ON post.content_id=p.post_id
+        WHERE p.creator_account_id=c.creator_account_id
+          AND p.visibility='public' AND p.publication_state='published'
+          AND post.publication_state='published' AND post.moderation_state='approved'
+          AND post.rights_state='cleared' AND post.deleted_at IS NULL
+          AND post.availability_state='available' AND post.safety_state IN ('clean','unscanned')
+          AND (p.attachment_content_id=c.content_id OR
+               (cardinality(p.extra_image_ids)>0 AND p.extra_image_ids @> ARRAY[c.content_id]))))
+    AND (sp.attachment_content_id IS NULL OR EXISTS (
+        SELECT 1 FROM content_item asset WHERE asset.content_id=sp.attachment_content_id
+          AND asset.creator_account_id=sp.creator_account_id AND asset.media_type=sp.post_type
+          AND asset.source_type='catalogue_asset' AND asset.publication_state='published'
+          AND asset.rights_state='cleared' AND asset.moderation_state='approved'
+          AND asset.safety_state IN ('clean','unscanned') AND asset.availability_state='available'
+          AND asset.deleted_at IS NULL AND (sp.visibility <> 'public' OR asset.visibility='public')))
+"""
+
+
+def annotate_posts(connection, account_id, items):
+    """Batch viewer state for a ranked page. Return stable IDs only."""
+    from .creator_assets import ASSET_GATE, AVATAR_GATE
+    by_id = {item.get("contentId") or item.get("postId") or item.get("assetId"): item for item in items}
+    if not by_id:
+        return
+    with connection.cursor() as cur:
+        cur.execute("""
+            SELECT i.content_id, a.username, a.display_name, i.duration_ms,
+                (SELECT c.content_id FROM mobster_profile_avatar av JOIN content_item c
+                 ON c.content_id=av.asset_id AND c.creator_account_id=av.account_id
+                 WHERE av.account_id=a.account_id AND """ + ASSET_GATE + " AND " + AVATAR_GATE + """),
+                ARRAY(SELECT c.content_id FROM unnest(p.extra_image_ids)
+                     WITH ORDINALITY AS extra(id,idx) JOIN content_item c ON c.content_id=extra.id
+                     WHERE c.creator_account_id=a.account_id AND c.media_type='image' AND """ + ASSET_GATE + """
+                     ORDER BY extra.idx),
+                (SELECT count(*) FROM feed_item_feedback f WHERE f.content_id=i.content_id
+                    AND f.is_active AND f.feedback_type='like'),
+                ARRAY(SELECT f.feedback_type FROM feed_item_feedback f WHERE f.content_id=i.content_id
+                    AND f.account_id=%s AND f.is_active),
+                p.visibility
+            FROM content_item i JOIN fluxhub_account a ON a.account_id=i.creator_account_id
+            LEFT JOIN social_post p ON p.post_id=i.content_id WHERE i.content_id=ANY(%s::uuid[])
+        """, (account_id, list(by_id)))
+        for cid, username, name, duration, avatar, extra, likes, flags, visibility in cur.fetchall():
+            item = by_id[str(cid)]
+            first = item.get("attachmentContentId")
+            item.update(username="" if username.startswith("m_") else username,
+                        displayName=name or ("Mobster member" if username.startswith("m_") else username),
+                        avatarAssetId=str(avatar) if avatar else None, durationMs=duration,
+                        attachmentContentIds=([first] if first else []) + list(map(str, extra)),
+                        likeCount=likes, liked="like" in flags, disliked="dislike" in flags,
+                        notInterested="not_interested" in flags, visibility=visibility or item.get("visibility", "public"))
+
+
+def shared_post(connection, account_id, content_id):
+    """Resolve an opaque share ID under the viewer's current access rules."""
+    from .comment_service import _eligible
+    cid = str(uuid.UUID(str(content_id)))
+    with connection.cursor() as cur:
+        author = _eligible(cur, account_id, cid)
+        cur.execute("""SELECT i.source_type, i.media_type, i.title, i.body_text,
+                              i.published_at, p.attachment_content_id
+                       FROM content_item i LEFT JOIN social_post p ON p.post_id=i.content_id
+                       WHERE i.content_id=%s""", (cid,))
+        source, kind, title, body, published, first = cur.fetchone()
+    item = dict(contentId=cid, sourceType=source, mediaType=kind, creatorId=author,
+                title=title, body=body or "", publishedAt=published.isoformat(),
+                postId=cid if source == "social_post" else None,
+                attachmentContentId=str(first) if first else None)
+    annotate_posts(connection, account_id, [item])
+    return item

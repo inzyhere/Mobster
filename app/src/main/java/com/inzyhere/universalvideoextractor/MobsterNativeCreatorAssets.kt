@@ -1,6 +1,5 @@
 package com.inzyhere.universalvideoextractor
 
-import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -46,7 +45,7 @@ internal fun MobsterProfileAvatar(owner: String, asset: String?) {
             if (activeOwner == owner) source?.let {
                 AsyncImage(model = ImageRequest.Builder(context).data(it).size(168)
                     .diskCachePolicy(CachePolicy.DISABLED).memoryCachePolicy(CachePolicy.DISABLED)
-                    .networkCachePolicy(CachePolicy.DISABLED).build(),
+                    .build(),
                     contentDescription = "Profile photo", modifier = Modifier.fillMaxSize().clip(CircleShape),
                     contentScale = ContentScale.Crop)
             }
@@ -56,13 +55,11 @@ internal fun MobsterProfileAvatar(owner: String, asset: String?) {
 
 @Composable
 internal fun MobsterNativeCreatorAssets(owner: String, creator: String, onBack: () -> Unit) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var rows by remember(owner, creator) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var cursor by remember(owner, creator) { mutableStateOf<String?>(null) }
     var busy by remember(owner, creator) { mutableStateOf(true) }
     var error by remember(owner, creator) { mutableStateOf("") }
-    var image by remember(owner, creator) { mutableStateOf<String?>(null) }
 
     suspend fun load(next: String? = null) {
         val result = MobsterSession.authenticated("GET",
@@ -91,7 +88,7 @@ internal fun MobsterNativeCreatorAssets(owner: String, creator: String, onBack: 
             finally { busy = false }
         }
     }
-    Column(Modifier.fillMaxSize().padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(onClick = onBack) { Text("Back") }
             TextButton(enabled = !busy, onClick = { reload() }) { Text("Refresh") }
@@ -102,23 +99,8 @@ internal fun MobsterNativeCreatorAssets(owner: String, creator: String, onBack: 
         if (!busy && error.isBlank() && rows.isEmpty()) Text("No published media.")
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(rows, key = { it.getString("assetId") }) { row ->
-                MobsterGlassSurface(modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text(row.optString("title"), style = MaterialTheme.typography.titleSmall)
-                        val type = row.optString("mediaType")
-                        Text(type.replaceFirstChar { it.uppercase() })
-                        TextButton(enabled = !busy, onClick = {
-                            if (MobsterSession.accountId.value == owner) {
-                                val id = row.getString("assetId")
-                                if (type == "image") image = id
-                                else launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
-                                    putExtra(VideoRequest.EXTRA_PLAYER_URL, MobsterCommunityMedia.reference(id, asset = true))
-                                    putExtra(VideoRequest.EXTRA_PLAYER_TITLE, row.optString("title"))
-                                    putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, "Mobster")
-                                })
-                            }
-                        }) { Text(if (type == "image") "View image" else "Play") }
-                    }
+                NativePostCard(owner, remember(row) { NativePost(row.put("creatorId", creator)) }) { all ->
+                    rows = if (all) emptyList() else rows - row
                 }
             }
             if (cursor != null) item {
@@ -126,5 +108,4 @@ internal fun MobsterNativeCreatorAssets(owner: String, creator: String, onBack: 
             }
         }
     }
-    image?.let { id -> MobsterCommunityImageDialog(owner, id, onDismiss = { image = null }, asset = true) }
 }

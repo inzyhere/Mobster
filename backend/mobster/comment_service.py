@@ -2,14 +2,18 @@
 from __future__ import annotations
 from datetime import datetime
 from .notification_service import _id, emit_post_comment
+from .creator_assets import ASSET_GATE, AVATAR_GATE
 from .feed_repository import ModeratorAccessDenied
 
 
 def _eligible(cur, owner, post):
-    cur.execute("""SELECT sp.creator_account_id FROM social_post sp
-        JOIN content_item ci ON ci.content_id = sp.post_id
-        JOIN fluxhub_account a ON a.account_id = sp.creator_account_id
-        WHERE sp.post_id = %s AND sp.post_type IN ('text','image','video','audio')
+    cur.execute("""SELECT ci.creator_account_id FROM content_item ci
+        LEFT JOIN social_post sp ON ci.content_id = sp.post_id
+        JOIN fluxhub_account a ON a.account_id = ci.creator_account_id
+        WHERE ci.content_id = %s AND (
+          (ci.source_type='catalogue_asset' AND ci.media_type IN ('image','video','audio')
+           AND ci.rights_state='cleared') OR
+          (ci.source_type='social_post' AND sp.post_type IN ('text','image','video','audio')
                          AND (sp.post_type = 'text' OR (ci.rights_state = 'cleared' AND EXISTS (
                              SELECT 1 FROM content_item asset WHERE asset.content_id = sp.attachment_content_id
                                AND asset.creator_account_id = sp.creator_account_id
@@ -19,7 +23,7 @@ def _eligible(cur, owner, post):
                                AND asset.rights_state = 'cleared' AND asset.moderation_state = 'approved'
                                AND asset.safety_state IN ('clean','unscanned') AND asset.availability_state = 'available'
                                AND asset.deleted_at IS NULL)))
-          AND sp.publication_state = 'published' AND sp.visibility = 'public'
+          AND sp.publication_state = 'published' AND sp.visibility = 'public'))
           AND ci.publication_state = 'published' AND ci.visibility = 'public'
           AND ci.moderation_state = 'approved' AND ci.rights_state IN ('pending','cleared')
           AND ci.safety_state IN ('clean','unscanned') AND ci.availability_state = 'available'
@@ -27,7 +31,7 @@ def _eligible(cur, owner, post):
           AND NOT EXISTS (SELECT 1 FROM account_block b
             WHERE (b.blocker_account_id = %s AND b.blocked_account_id = a.account_id)
                OR (b.blocker_account_id = a.account_id AND b.blocked_account_id = %s))
-        FOR SHARE OF sp, ci, a""", (post, owner, owner))
+        FOR SHARE OF ci, a""", (post, owner, owner))
     row = cur.fetchone()
     if row is None:
         raise ValueError("post unavailable")
@@ -42,10 +46,24 @@ def _limit(limit):
 def _item(row):
     return {"commentId": str(row[0]), "authorId": str(row[1]),
             "authorName": row[2] or ("Mobster member" if row[3].startswith("m_") else row[3]),
-            "body": row[4], "state": row[5], "createdAt": row[6].isoformat()}
+            "avatarAssetId": str(row[8]) if row[8] else None,
+            "parentId": row[7], "body": row[4], "state": row[5], "createdAt": row[6].isoformat()}
 
 
-def list_comments(connection, account_id, post_id, *, limit=20, cursor=None):
+def _check_parent(cur, post, owner, parent):
+    cur.execute("""SELECT c.comment_id FROM mobster_post_comment c
+        JOIN fluxhub_account a ON a.account_id=c.author_id
+        WHERE c.comment_id=%s AND c.post_id=%s AND c.parent_id IS NULL
+          AND c.state='approved' AND a.account_status='active'
+          AND NOT EXISTS (SELECT 1 FROM account_block b
+              WHERE (b.blocker_account_id=%s AND b.blocked_account_id=c.author_id)
+                 OR (b.blocked_account_id=%s AND b.blocker_account_id=c.author_id))
+        FOR SHARE OF c,a""", (parent, post, owner, owner))
+    if not cur.fetchone():
+        raise ValueError("parent unavailable")
+
+
+def list_comments(connection, account_id, post_id, *, limit=20, cursor=None, parent_id=None):
     owner, post = _id(account_id), _id(post_id)
     _limit(limit)
     boundary = ""
@@ -62,8 +80,19 @@ def list_comments(connection, account_id, post_id, *, limit=20, cursor=None):
             raise ValueError("invalid comment cursor") from None
     with connection.cursor() as cur:
         _eligible(cur, owner, post)
+        if parent_id is not None:
+            parent_id = _id(parent_id)
+            _check_parent(cur, post, owner, parent_id)
+            boundary += " AND c.parent_id=%s"
+            params.append(parent_id)
+        else:
+            boundary += " AND c.parent_id IS NULL"
         cur.execute("""SELECT c.comment_id, c.author_id, a.display_name, a.username,
-                c.body, c.state, c.created_at FROM mobster_post_comment c
+                c.body, c.state, c.created_at, c.parent_id::text,
+                (SELECT c.content_id FROM mobster_profile_avatar av JOIN content_item c
+                 ON c.content_id=av.asset_id AND c.creator_account_id=av.account_id
+                 WHERE av.account_id=a.account_id AND """ + ASSET_GATE + " AND " + AVATAR_GATE + """)
+                FROM mobster_post_comment c
                 JOIN fluxhub_account a ON a.account_id = c.author_id
                 WHERE c.post_id = %s AND (c.state = 'approved' OR
                     (c.state = 'pending' AND c.author_id = %s))
@@ -74,7 +103,20 @@ def list_comments(connection, account_id, post_id, *, limit=20, cursor=None):
                 + boundary + " ORDER BY c.created_at DESC, c.comment_id DESC LIMIT %s",
                 params + [limit + 1])
         rows = cur.fetchall()
-    return {"items": [_item(row) for row in rows[:limit]],
+        items = [_item(row) for row in rows[:limit]]
+        if items and parent_id is None:
+            cur.execute("""SELECT r.parent_id, count(*) FROM mobster_post_comment r
+                JOIN fluxhub_account a ON a.account_id=r.author_id
+                WHERE r.parent_id=ANY(%s::uuid[]) AND r.post_id=%s AND a.account_status='active'
+                  AND (r.state='approved' OR (r.state='pending' AND r.author_id=%s))
+                  AND NOT EXISTS (SELECT 1 FROM account_block b
+                    WHERE (b.blocker_account_id=%s AND b.blocked_account_id=r.author_id)
+                       OR (b.blocked_account_id=%s AND b.blocker_account_id=r.author_id))
+                GROUP BY r.parent_id""", ([i["commentId"] for i in items], post, owner, owner, owner))
+            counts = {str(key): count for key, count in cur.fetchall()}
+            for item in items:
+                item["replyCount"] = counts.get(item["commentId"], 0)
+    return {"items": items,
             "nextCursor": rows[limit-1][6].isoformat() + "|" + str(rows[limit-1][0])
             if len(rows) > limit else None}
 
@@ -90,7 +132,7 @@ def change_comment(connection, account_id, payload):
             cur.execute("""UPDATE mobster_post_comment SET state = 'removed', body = ''
                            WHERE author_id = %s AND comment_id = %s""", (owner, identifier))
         return {"accepted": True}
-    if action != "create" or set(payload) != {"action","postId","commentId","body"}:
+    if action != "create" or set(payload) - {"parentId"} != {"action","postId","commentId","body"}:
         raise ValueError("invalid comment action")
     post, identifier = _id(payload["postId"]), _id(payload["commentId"])
     body = payload["body"]
@@ -99,12 +141,20 @@ def change_comment(connection, account_id, payload):
     body = body.strip()
     with connection.cursor() as cur:
         _eligible(cur, owner, post)
-        cur.execute("""INSERT INTO mobster_post_comment (comment_id, post_id, author_id, body)
-                       VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING""",
-                    (identifier, post, owner, body))
-        cur.execute("""SELECT state FROM mobster_post_comment
-                       WHERE comment_id = %s AND author_id = %s AND post_id = %s AND body = %s""",
-                    (identifier, owner, post, body))
+        parent = _id(payload["parentId"]) if "parentId" in payload else None
+        if parent:
+            _check_parent(cur, post, owner, parent)
+            cur.execute("""INSERT INTO mobster_post_comment (comment_id, post_id, author_id, body, parent_id)
+                        VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING""",
+                        (identifier, post, owner, body, parent))
+        else:
+            cur.execute("""INSERT INTO mobster_post_comment (comment_id, post_id, author_id, body)
+                        VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING""",
+                        (identifier, post, owner, body))
+        cur.execute("""SELECT state FROM mobster_post_comment c
+                       WHERE comment_id = %s AND author_id = %s AND post_id = %s AND body = %s
+                       AND (c.parent_id::text) IS NOT DISTINCT FROM %s::text""",
+                    (identifier, owner, post, body, parent))
         row = cur.fetchone()
         if not row:
             raise ValueError("comment submission unavailable")

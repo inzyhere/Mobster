@@ -5,57 +5,51 @@ from .notification_service import emit_post_like
 
 
 def set_post_like(connection, account_id, payload):
-    if not isinstance(payload, dict) or set(payload) != {"postId", "liked"}:
-        raise ValueError("postId and liked required")
-    if type(payload["liked"]) is not bool:
-        raise ValueError("liked must be a boolean")
-    try:
-        owner = str(uuid.UUID(str(account_id)))
-        post = str(uuid.UUID(str(payload["postId"])))
-    except (ValueError, TypeError, AttributeError):
-        raise ValueError("invalid account or post ID") from None
-    liked = payload["liked"]
+    from .comment_service import _eligible
+    if not isinstance(payload, dict) or set(payload) not in (
+            {"postId", "liked"}, {"postId", "reaction"}, {"postId", "notInterested"}):
+        raise ValueError("invalid reaction")
+    owner = str(uuid.UUID(str(account_id)))
+    post = str(uuid.UUID(str(payload["postId"])))
+    legacy = "liked" in payload
+    preference = "notInterested" in payload
+    if legacy or preference:
+        active = payload["liked" if legacy else "notInterested"]
+        if type(active) is not bool:
+            raise ValueError("boolean required")
+        kind = "like" if legacy else "not_interested"
+    else:
+        kind = payload["reaction"]
+        if kind not in ("like", "dislike", "none"):
+            raise ValueError("invalid reaction")
+        active = kind != "none"
+        if not active:
+            kind = "like"
     with connection.cursor() as cur:
-        cur.execute("""SELECT sp.creator_account_id FROM social_post sp
-                       JOIN content_item ci ON ci.content_id = sp.post_id
-                       JOIN fluxhub_account a ON a.account_id = sp.creator_account_id
-                       WHERE sp.post_id = %s AND sp.post_type IN ('text','image','video','audio')
-                         AND (sp.post_type = 'text' OR (ci.rights_state = 'cleared' AND EXISTS (
-                             SELECT 1 FROM content_item asset WHERE asset.content_id = sp.attachment_content_id
-                               AND asset.creator_account_id = sp.creator_account_id
-                               AND asset.media_type = sp.post_type
-                               AND asset.source_type = 'catalogue_asset'
-                               AND asset.visibility = 'public' AND asset.publication_state = 'published'
-                               AND asset.rights_state = 'cleared' AND asset.moderation_state = 'approved'
-                               AND asset.safety_state IN ('clean','unscanned') AND asset.availability_state = 'available'
-                               AND asset.deleted_at IS NULL)))
-                         AND sp.publication_state = 'published' AND sp.visibility = 'public'
-                         AND ci.publication_state = 'published' AND ci.visibility = 'public'
-                         AND ci.moderation_state = 'approved'
-                         AND ci.rights_state IN ('pending','cleared')
-                         AND ci.safety_state IN ('clean','unscanned') AND ci.availability_state = 'available'
-                         AND ci.deleted_at IS NULL AND a.account_status = 'active'
-                         AND NOT EXISTS (SELECT 1 FROM account_block b
-                             WHERE (b.blocker_account_id = %s AND b.blocked_account_id = a.account_id)
-                                OR (b.blocked_account_id = %s AND b.blocker_account_id = a.account_id))
-                       FOR SHARE OF sp, ci, a""", (post, owner, owner))
-        row = cur.fetchone()
-        if not row:
-            raise ValueError("post unavailable")
-        author = str(row[0])
-        cur.execute("""INSERT INTO feed_item_feedback
+        author = _eligible(cur, owner, post)
+        cur.execute("""WITH locked AS (SELECT pg_advisory_xact_lock(hashtextextended(%s,0)))
+                       INSERT INTO feed_item_feedback
                        (account_id, content_id, feedback_type, is_active, last_event_at)
-                       VALUES (%s, %s, 'like', %s, clock_timestamp())
+                       SELECT %s, %s, %s, %s, clock_timestamp() FROM locked
                        ON CONFLICT (account_id, content_id, feedback_type) DO UPDATE
                        SET is_active = EXCLUDED.is_active,
                            last_event_at = GREATEST(feed_item_feedback.last_event_at, EXCLUDED.last_event_at),
                            updated_at = now()
                        WHERE feed_item_feedback.is_active IS DISTINCT FROM EXCLUDED.is_active
-                       RETURNING is_active""", (owner, post, liked))
+                       RETURNING is_active""", (owner + post, owner, post, kind, active))
         changed = cur.fetchone() is not None
+        if not preference and (not legacy or active):
+            cur.execute("""UPDATE feed_item_feedback SET is_active=false, updated_at=now(),
+                           last_event_at=clock_timestamp() WHERE account_id=%s AND content_id=%s
+                           AND feedback_type=%s AND is_active""",
+                        (owner, post, "dislike" if kind == "like" else "like"))
         cur.execute("""SELECT count(*) FROM feed_item_feedback
                        WHERE content_id = %s AND feedback_type = 'like' AND is_active""", (post,))
         count = int(cur.fetchone()[0])
+    liked = active and kind == "like"
     if liked and changed and author != owner:
         emit_post_like(connection, author, owner, post)
-    return {"postId": post, "liked": liked, "likeCount": count}
+    if preference:
+        return {"postId": post, "notInterested": active}
+    return {"postId": post, "liked": liked, "likeCount": count,
+            **({} if legacy else {"disliked": active and kind == "dislike"})}

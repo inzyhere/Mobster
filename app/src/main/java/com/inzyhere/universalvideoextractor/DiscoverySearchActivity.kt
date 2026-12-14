@@ -107,6 +107,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -142,7 +143,7 @@ private data class DiscoverySearchResult(
 
 private data class MobsterIndexedVideo(
     val id: String, val title: String, val url: String, val domain: String, val thumbnail: String,
-    val creator: String, val duration: Int, val relevance: Int
+    val creator: String, val duration: Int, val relevance: Int, val playable: Boolean = false
 )
 private data class MobsterVideoPage(val results: List<MobsterIndexedVideo>, val hasMore: Boolean, val partial: Boolean, val nextCursor: String?, val personalized: Boolean = false)
 
@@ -334,6 +335,9 @@ private fun DiscoverySearchScreen(
     var results by remember { mutableStateOf(emptyList<DiscoverySearchResult>()) }
     val videoSearchOwner by MobsterSession.accountId.collectAsState()
     var directoryResults by remember(videoSearchOwner) { mutableStateOf(emptyList<MobsterIndexedVideo>()) }
+    var socialCursor by remember(videoSearchOwner) { mutableStateOf("{}") }
+    var socialMore by remember(videoSearchOwner) { mutableStateOf(true) }
+    var socialEmpty by remember(videoSearchOwner) { mutableStateOf(0) }
     var directoryPage by remember(videoSearchOwner) { mutableStateOf(0) }
     var directoryCursor by remember(videoSearchOwner) { mutableStateOf<String?>(null) }
     var directoryHasMore by remember(videoSearchOwner) { mutableStateOf(false) }
@@ -599,17 +603,13 @@ private fun DiscoverySearchScreen(
                 FeedEngagement.record(context, "search", "", clean, topic = "web")
                 history = FeedEngagement.searchHistory(context)
                 directoryResults = emptyList()
+                socialCursor = "{}"
+                socialMore = true
+                socialEmpty = 0
                 directoryPage = 0
                 directoryCursor = null
                 directoryHasMore = false
                 directoryError = ""
-            }
-            if (!webSearchConfigured()) {
-                loading = false
-                directoryHasMore = false
-                directoryError = "Video search unavailable."
-                status = ""
-                return
             }
             val owner = videoSearchOwner
             val profile = FeedEngagement.profile(context)
@@ -623,26 +623,62 @@ private fun DiscoverySearchScreen(
             val requestOwner = directoryPersonalizedOwner
             val requestId = searchGeneration
             val requestedPage = if (append) directoryPage + 1 else 0
-            val requestedCursor = if (append) directoryCursor ?: return else null
+            val requestedCursor = if (append) directoryCursor else null
+            val previousSocial = socialCursor
+            val includeSocial = socialMore
+            val explicitSocial = socialEmbed(clean) != null
             loading = true
             status = if (append) "Loading…" else "Searching videos…"
             scope.launch {
                 try {
                     if (MobsterSession.accountId.value != owner) return@launch
-                    val response = searchMobsterVideoIndex(clean, requestedPage, cursor = requestedCursor, owner = requestOwner)
+                    val social = async(Dispatchers.IO) {
+                        if (!includeSocial) return@async null
+                        try {
+                            ensureVidzapPython(context)
+                            JSONObject(Python.getInstance().getModule("feed_bridge")
+                                .callAttr("search_videos", clean, 6, requestedPage, profile.toString(),
+                                    "social", previousSocial).toString())
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (_: Exception) { null }
+                    }
+                    val response = try {
+                        if (!explicitSocial && webSearchConfigured() && (!append || requestedCursor != null))
+                            searchMobsterVideoIndex(clean, requestedPage, cursor = requestedCursor, owner = requestOwner)
+                        else MobsterVideoPage(emptyList(), false, false, null)
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (_: Exception) { MobsterVideoPage(emptyList(), false, true, null) }
+                    val extra = social.await()
                     if (MobsterSession.accountId.value != owner) return@launch
                     if (requestId != searchGeneration || query.trim() != clean || selectedTab != "Web") return@launch
+                    val socialRows = buildList {
+                        val array = extra?.optJSONArray("videos") ?: return@buildList
+                        for (index in 0 until array.length()) {
+                            val item = array.getJSONObject(index)
+                            val url = item.optString("url")
+                            val identity = socialEmbed(url) ?: continue
+                            val title = item.optString("title").take(300)
+                            val matches = clean.split(" ").count { it.isNotBlank() && title.contains(it, true) }
+                            add(MobsterIndexedVideo(identity, title, url, item.optString("platform"),
+                                item.optString("thumbnail"), item.optString("uploader"), item.optInt("duration"),
+                                (matches * 30).coerceAtMost(180), playable = true))
+                        }
+                    }
+                    socialCursor = extra?.optJSONObject("providerContinuation")?.toString() ?: previousSocial
+                    socialEmpty = if (socialRows.any { row -> directoryResults.none { it.id == row.id } }) 0 else socialEmpty + 1
+                    socialMore = !explicitSocial && socialEmpty < 3 && extra?.optBoolean("has_more") == true
                     val ordered = if (response.personalized) {
-                        // Keep server ordering; retain local explicit URL blocks.
                         val blocks = profile.optJSONArray("blocked_urls")
                         val blocked = if (blocks == null) emptySet() else
                             (0 until blocks.length()).map { blocks.optString(it) }.toSet()
-                        response.results.filterNot { it.url in blocked }
-                    } else personalizeIndexedVideos(response.results,clean,profile)
-                    directoryResults = (if (append) directoryResults + ordered else ordered).distinctBy { it.id }
+                        mixNativeRows(response.results, personalizeIndexedVideos(socialRows,clean,profile))
+                            .mapNotNull { it.first ?: it.second }.filterNot { it.url in blocked }
+                    } else personalizeIndexedVideos(response.results + socialRows, clean, profile)
+                    directoryResults = (if (append) directoryResults + ordered else ordered)
+                        .distinctBy { MobsterFeedIdentity.key(it.url) }
                     directoryPage = requestedPage
                     directoryCursor = response.nextCursor
-                    directoryHasMore = response.hasMore
+                    directoryHasMore = response.hasMore || socialMore
                     status = if (directoryResults.isEmpty()) "No videos found" else "${directoryResults.size} videos"
                     directoryError = if (response.partial && directoryResults.isEmpty() && !directoryHasMore)
                         "Some video sources are unavailable." else ""
@@ -1221,7 +1257,7 @@ private fun DiscoverySearchScreen(
             if (selectedTab == "Web") {
                 val webListState = androidx.compose.foundation.lazy.rememberLazyListState()
                 MobsterAutomaticTail(webListState,searchGeneration,3,candidate = {
-                    if (!loading && directoryError.isBlank() && directoryHasMore && directoryPage < 100)
+                    if (!loading && directoryError.isBlank() && directoryHasMore)
                         directoryPage + 1 else null
                 }) { next ->
                     if (!loading && directoryPage + 1 == next) runSearch(query,"Web",append=true)
@@ -1238,7 +1274,14 @@ private fun DiscoverySearchScreen(
                             onPlay = {
                                 FeedEngagement.record(context,"search",video.url,query,
                                     video.creator,video.domain,"web_video_open")
-                                context.startActivity(Intent(context,BrowserActivity::class.java).apply {
+                                if (video.playable) launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION)
+                                    .putExtra(VideoRequest.EXTRA_PLAYER_URL, video.url)
+                                    .putExtra(VideoRequest.EXTRA_PLAYER_TITLE, video.title)
+                                    .putExtra(VideoRequest.EXTRA_PLAYER_UPLOADER, video.creator)
+                                    .putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, video.domain)
+                                    .putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, video.thumbnail)
+                                    .putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, "search"))
+                                else context.startActivity(Intent(context,BrowserActivity::class.java).apply {
                                     putExtra(BrowserActivity.EXTRA_START_URL,video.url)
                                 })
                             }, onDownload = null
@@ -1249,6 +1292,7 @@ private fun DiscoverySearchScreen(
                     }
                     if (!loading && (directoryError.isNotBlank() || directoryResults.isEmpty())) item {
                         Column(Modifier.fillMaxWidth().padding(MobsterSpacing.md)) {
+                            if (directoryResults.isEmpty()) SocialEmbedAction(query.trim())
                             Text(directoryError.ifBlank { if (directoryHasMore) "Checking more videos" else "No matching videos found" },
                                 style = MaterialTheme.typography.bodyMedium)
                             TextButton(onClick = {

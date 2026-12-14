@@ -20,13 +20,18 @@ class CreatorPublicationService:
 
     def publish(self, owner, upload_id, payload):
         owner, upload_id = _owner(owner), _owner(upload_id)
-        if not isinstance(payload, dict) or set(payload) != {"title","sha256","attested"}:
+        if not isinstance(payload, dict) or set(payload) - {"videoMetadata"} != {"title","sha256","attested"}:
             raise CloudConsentError("invalid publication request")
         title, digest = payload["title"], payload["sha256"]
         if (payload["attested"] is not True or not isinstance(title,str)
                 or not 1 <= len(title.strip()) <= 255 or any(ord(c)<32 for c in title)
                 or not isinstance(digest,str) or not re.fullmatch(r"[0-9a-f]{64}",digest)):
             raise CloudConsentError("media title, fingerprint and rights attestation required")
+        from .direct_publication import video_metadata
+        try:
+            duration, short = video_metadata(payload.get("videoMetadata"))
+        except ValueError as exc:
+            raise CloudConsentError("invalid video metadata") from exc
         title = title.strip()
         request_hash = hashlib.sha256(json.dumps([title,digest,True],
             separators=(",",":"),ensure_ascii=False).encode()).hexdigest()
@@ -90,6 +95,9 @@ class CreatorPublicationService:
                     VALUES (%s,%s,'catalogue_asset',%s,%s,%s,'public','draft',
                             'pending','pending','unscanned','available',0)""",
                     (content_id,owner,media_type,detected,title))
+                if duration and media_type == "video":
+                    cur.execute("UPDATE content_item SET duration_ms=%s,is_short=%s WHERE content_id=%s",
+                                (duration, short, content_id))
                 location = register_pending_location(db,content_id=content_id,
                     content_sha256=digest,size_bytes=target.size_bytes,mime_type=detected,
                     provider_key=target.provider,provider_class="user_owned",

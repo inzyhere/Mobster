@@ -118,6 +118,28 @@ def change_entry(connection, account_id, kind, payload):
     account_id = _scope(account_id, kind)
     if not isinstance(payload, dict):
         raise ValueError("library action is required")
+    if "postId" in payload and kind in {"liked", "disliked"}:
+        # Player reactions and public counts commit together. Never store a signed
+        # playback URL or use a caller's metadata as evidence of eligibility.
+        from .community_reactions import set_post_like
+        entry = dict(payload)
+        post = str(uuid.UUID(str(entry.pop("postId"))))
+        url = urlsplit(_url(entry.get("url")))
+        if (url.scheme != "https" or url.query or url.fragment or
+                url.path not in ("/v1/community/media/" + post, "/v1/community/assets/" + post)):
+            raise ValueError("invalid post reference")
+        remove = entry.get("action") == "remove"
+        action = "none" if remove else ("like" if kind == "liked" else "dislike")
+        try:
+            vote = set_post_like(connection, account_id, {"postId": post, "reaction": action})
+        except ValueError as exc:
+            if not remove or str(exc) != "post unavailable":
+                raise
+            # A viewer can still remove a withdrawn video from their own library.
+            return change_entry(connection, account_id, kind, entry)
+        result = change_entry(connection, account_id, kind, entry)
+        result.update(vote)
+        return result
     action = payload.get("action")
     if action == "clear":
         if kind != "history" or set(payload) != {"action"}:

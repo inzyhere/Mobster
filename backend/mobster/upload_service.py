@@ -234,7 +234,7 @@ class PostgresUploadCoordinator:
         }
 
     def finalize(self, creator_account_id, upload_id, *, idempotency_key, sha256,
-                 immediate=None, attestation=None, repository=None):
+                 immediate=None, attestation=None, repository=None, video_hints=None):
         creator_id = _canonical_uuid(creator_account_id, "creator account ID")
         upload_id = _canonical_uuid(upload_id, "upload ID")
         if not isinstance(idempotency_key, str) or not 16 <= len(idempotency_key) <= 128:
@@ -370,6 +370,9 @@ class PostgresUploadCoordinator:
                     VALUES (%s,%s,'catalogue_asset',%s,%s,%s,'public','draft',
                             'pending','pending','unscanned','available',0)""",
                     (content_id,creator_id,media_type,detected_mime.lower(),display_name))
+                if video_hints and media_type == "video":
+                    cur.execute("UPDATE content_item SET duration_ms=%s,is_short=%s WHERE content_id=%s",
+                                (*video_hints, content_id))
                 cur.execute("""UPDATE fluxhub_upload_session SET state='verified',
                     expected_sha256=%s, verified_sha256=%s, detected_mime_type=%s,
                     actual_size_bytes=%s, object_version=%s, storage_object_key=%s,
