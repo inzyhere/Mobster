@@ -294,10 +294,13 @@ internal fun MobsterPlaybackMiniPlayer(
                             isClickable = false
                             isFocusable = false
                             setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
-                            player = binder?.player
                         } },
-                        update = { view -> view.player = binder?.player },
-                        onRelease = { view -> view.player = null }
+                        update = { view ->
+                            if (!VideoPresentation.active && MobsterInlineVideoSurface.owner.value != mediaUrl) {
+                                MobsterVideoSurface.attach(view, binder?.player, MobsterVideoSurface.Role.MINI)
+                            } else MobsterVideoSurface.detach(view)
+                        },
+                        onRelease = { view -> MobsterVideoSurface.detach(view) }
                     )
                     Box(Modifier.matchParentSize()
                         .clickable { motion.settle(p < .5f) }
