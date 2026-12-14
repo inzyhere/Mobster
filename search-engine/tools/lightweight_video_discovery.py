@@ -215,7 +215,11 @@ def sample(work,crawl,*,now=None,client=None,read_range=request_range,sleep=time
         state["pending"]=balanced(lanes)
         state["status"]="deferred"
         failed_at=int(time.time()) if live_clock else now
-        state["next_due"]=failed_at+retry_delay(exc,failed_at)
+        try:
+            state["next_due"]=failed_at+retry_delay(exc,failed_at)
+        finally:
+            if isinstance(exc,HTTPError):
+                exc.close()
         print(json.dumps({"lightweight_cdx":"deferred","error_type":type(exc).__name__,
                           "http_status":getattr(exc,"code",None),"candidates":len(state["pending"])}),flush=True)
     atomic_write(path,json.dumps(state).encode())
@@ -261,13 +265,14 @@ def targeted_sample(work,crawl,*,client=None,sleep=time.sleep,now=None):
                     lanes[host].append(url)
             state["queries_completed"]+=1
         except HTTPError as exc:
-            if exc.code==404:
-                state["queries_completed"]+=1
-                continue
-            failed_at=int(time.time()) if live_clock else now
-            state.update(status="deferred",next_due=failed_at+retry_delay(exc,failed_at))
-            print(json.dumps({"lightweight_cdx":"deferred","http_status":exc.code,
-                              "error_type":type(exc).__name__}),flush=True)
+            with exc:
+                if exc.code==404:
+                    state["queries_completed"]+=1
+                    continue
+                failed_at=int(time.time()) if live_clock else now
+                state.update(status="deferred",next_due=failed_at+retry_delay(exc,failed_at))
+                print(json.dumps({"lightweight_cdx":"deferred","http_status":exc.code,
+                                  "error_type":type(exc).__name__}),flush=True)
             break
         except (OSError,ValueError,EOFError,HTTPException) as exc:
             failed_at=int(time.time()) if live_clock else now
