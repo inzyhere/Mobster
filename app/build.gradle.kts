@@ -70,6 +70,11 @@ android {
         resValues = true
     }
 
+    // PlayerView handoff tests inflate Media3 layouts and require merged Android resources.
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
