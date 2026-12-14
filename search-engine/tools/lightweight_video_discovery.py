@@ -17,7 +17,7 @@ from common_crawl_index_sample import BASE, CRAWL, NoRedirect
 from common_crawl_cdx_manifest import INDEX_BASE
 from urllib.parse import urlencode
 from discover_video_publishers import atomic_write
-from open_web_video_seeds import WATCH, DOCUMENT
+from open_web_video_seeds import WATCH, DOCUMENT, SENSITIVE
 from mobster.video_search import public_url, document_page
 from video_ingestion import candidate_host, is_navigation
 
@@ -131,6 +131,9 @@ def extract_records(lines,*,metrics,expected_host=None,excluded=()):
             continue
         p=urlsplit(url)
         path=unquote(p.path).lower()
+        if re.search(SENSITIVE,(p.hostname or "")+"/"+path):
+            count("sensitive_candidate")
+            continue
         if re.search(DOCUMENT,path) or not (re.search(WATCH,path) or
                (path=="/watch" and re.search(r"(^|&)v=[\w-]+(&|$)",p.query))):
             count("not_watch_shaped")
