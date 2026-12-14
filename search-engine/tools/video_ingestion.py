@@ -20,6 +20,9 @@ from video_crawl_round import crawl_round
 
 MAX_LINES = 10000
 MAX_BYTES = 24 * 1024 * 1024
+# Match the Rust crawl-run freshness policy. Idle workers must still wake
+# for previously completed explicit seeds that are due for re-observation.
+RECRAWL_AGE_SECONDS = 7 * 24 * 60 * 60
 
 
 def read_lines(path):
@@ -75,7 +78,8 @@ def frontier_status(data, approved, now=None):
         ready, pending, done, failed = db.execute("""
             SELECT COALESCE(SUM(CASE WHEN
                 ((f.state='queued' AND f.next_fetch_at<=?1) OR
-                (f.state='leased' AND f.lease_until<=?1))
+                (f.state='leased' AND f.lease_until<=?1) OR
+                (f.state='done' AND f.completed_at IS NOT NULL AND f.completed_at<=?2))
                 AND COALESCE(o.next_allowed_at,0)<=?1
                 AND NOT EXISTS (SELECT 1 FROM frontier a
                     WHERE (a.host=f.host OR a.host='www.'||f.host OR f.host='www.'||a.host)
@@ -84,7 +88,7 @@ def frontier_status(data, approved, now=None):
                 COALESCE(SUM(state IN ('queued','leased')),0),
                 COALESCE(SUM(state='done'),0),COALESCE(SUM(state='failed'),0)
             FROM frontier f LEFT JOIN origin_schedule o ON o.host=f.host WHERE f.depth=0
-        """, (now,)).fetchone()
+        """, (now,now-RECRAWL_AGE_SECONDS)).fetchone()
     return dict(ready=ready,pending=pending,done=done,failed=failed)
 
 
