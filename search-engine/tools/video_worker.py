@@ -47,8 +47,10 @@ def production_dsn(path):
 
 def supervise(binary, data, work, hosts, candidates, dsn_file, *,
               interval=1800, archive_parquet=(), once=False, lightweight_cdx=None,
+              pages=150, seconds=300, backlog_delay=60,
               run=lifecycle, sleep=time.sleep, clock=time.time):
-    if not 900 <= interval <= 86400 or len(archive_parquet) > 16:
+    if (not 900 <= interval <= 86400 or len(archive_parquet)>16 or
+            not 1<=pages<=1000 or not 1<=seconds<=3600 or not 60<=backlog_delay<=interval):
         raise ValueError("invalid worker budget")
     data, work = Path(data).resolve(), Path(work).resolve()
     if data == work or data in work.parents:
@@ -61,15 +63,15 @@ def supervise(binary, data, work, hosts, candidates, dsn_file, *,
         sequence = int(previous.get("sequence", 0))
         failures = int(previous.get("failures", 0))
         due = float(previous.get("next_due", 0))
-        if not once and due > clock():
-            sleep(min(due-clock(), 21600))
+        while not once and due > clock():
+            sleep(min(due-clock(),21600))
         while True:
             selected = [archive_parquet[sequence % len(archive_parquet)]] if archive_parquet else []
             sequence += 1
             try:
                 dsn = production_dsn(dsn_file) if dsn_file is not None else None
                 result = run(binary, data, work, hosts, candidates, cycles=1,
-                             interval=interval, pages=150, seconds=300, max_maps=2,
+                             interval=interval, pages=pages, seconds=seconds, max_maps=2,
                              dsn=dsn, auto_discover=True, archive_parquet=selected, federated=True,
                              lightweight_cdx=lightweight_cdx)
                 failures = 0
@@ -80,11 +82,22 @@ def supervise(binary, data, work, hosts, candidates, dsn_file, *,
                           "exported_shards":result.get("exported_shards"),
                           "seed_acknowledgements":result.get("seed_acknowledgements"),
                           "frontier":result.get("frontier")}
+                # Drain a productive backlog without waiting through a full
+                # discovery interval. Per-origin schedules remain authoritative.
+                frontier=record["frontier"] or {}
+                prior=previous.get("frontier") or {}
+                progress=(frontier.get("done",0)>prior.get("done",0) or
+                          frontier.get("failed",0)>prior.get("failed",0) or
+                          (record["seed_acknowledgements"] or 0)>0)
+                if frontier.get("ready",0)>0 and progress:
+                    delay=backlog_delay
+                record["next_reason"]="ready_backlog" if delay==backlog_delay else "normal_interval"
             except Exception as exc:
                 failures += 1
                 delay = max(interval, min(21600, 900 * 2**min(failures,5)))
                 record = {"status":"error","error_type":type(exc).__name__}
             record.update(sequence=sequence, failures=failures, next_due=int(clock()+delay))
+            previous=record
             atomic_write(status, json.dumps(record).encode())
             print(json.dumps(record), flush=True)
             if once:
@@ -105,12 +118,16 @@ def main():
     mode.add_argument("--local-only",action="store_true",help="index locally without database publication")
     p.add_argument("--lightweight-cdx",help="optional public CDX sampling: latest or collection ID")
     p.add_argument("--interval",type=int,default=1800)
+    p.add_argument("--pages",type=int,default=150)
+    p.add_argument("--seconds",type=int,default=300)
+    p.add_argument("--backlog-delay",type=int,default=60)
     p.add_argument("--once",action="store_true")
     a=p.parse_args()
     if len(a.candidates)>8: p.error("at most eight candidate files")
     result=supervise(a.binary,a.data,a.work,a.approved_hosts,a.candidates,
                      a.production_dsn_file,interval=a.interval,
-                     archive_parquet=a.archive_parquet,once=a.once,lightweight_cdx=a.lightweight_cdx)
+                     archive_parquet=a.archive_parquet,once=a.once,lightweight_cdx=a.lightweight_cdx,
+                     pages=a.pages,seconds=a.seconds,backlog_delay=a.backlog_delay)
     if a.once and result["status"]!="ok":
         raise SystemExit(1)
 
