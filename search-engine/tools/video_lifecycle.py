@@ -22,7 +22,7 @@ from video_ingestion import read_lines, candidate_host
 from video_dataset_rotation import rotate
 from common_crawl_cdx_manifest import latest_collection
 from bulk_video_archive import bootstrap
-from federated_video_catalogue import discover_catalogue
+from federated_video_catalogue import discover_with_bootstrap
 from lightweight_video_discovery import sample as sample_cdx
 from mobster.crawled_video_snapshot import directory_manifest, directory_batches, import_snapshot
 
@@ -168,7 +168,7 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
               run_cycle=cycle,run_publish=publish,sleep=time.sleep,auto_discover=False,
               dataset_crawl=None,dataset_mib=768,dataset_partitions=4,existing_samples=(),
               archive_parquet=(),archive_limit=120,archive_mib=24,run_archive=bootstrap,
-              federated=False,run_catalogue=discover_catalogue,lightweight_cdx=None,run_cdx=sample_cdx):
+              federated=False,run_catalogue=discover_with_bootstrap,lightweight_cdx=None,run_cdx=sample_cdx):
     if not 1<=cycles<=96 or not 300<=interval<=86400:
         raise ValueError("invalid cycle/interval bounds")
     if encoder is not None and not dsn:
