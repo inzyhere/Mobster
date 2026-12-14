@@ -15,6 +15,17 @@ class LightweightTests(unittest.TestCase):
         payload=gzip.compress(b"\n".join([line("https://example.org/video/one"),
            line("https://example.org/blog/video/two"),line("https://other.org/watch/three")]))
         self.assertEqual(set(extract_block(payload)),{"https://example.org/video/one","https://other.org/watch/three"})
+    def test_short_video_path_discovery_without_document_or_sensitive_leakage(self):
+        urls=["https://media.example.org/v/conference-talk",
+              "https://learn.example.org/math/fractions/v/adding-fractions",
+              "https://example.org/blog/v/article",
+              "https://adult.example.org/v/clip",
+              "https://example.org/v/a"]
+        metrics={}
+        rows=[b"key timestamp "+json.dumps({"url":u,"status":"200","mime":"text/html"}).encode() for u in urls]
+        self.assertEqual(set(extract_block(gzip.compress(b"\n".join(rows)),metrics=metrics)),set(urls[:2]))
+        self.assertEqual(metrics["sensitive_candidate"],1)
+
     def test_stratified_sampling_and_durable_pending(self):
         with TemporaryDirectory() as tmp:
             calls=[]
