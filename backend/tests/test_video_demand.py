@@ -202,6 +202,14 @@ class DurableTests(unittest.TestCase):
                 db.execute("UPDATE mobster_video_search_document SET title='Changed'")
                 self.assertEqual(coverage(db)['general'], 0)
 
+    def test_watch_queue_preserves_ranked_candidate_limit(self):
+        urls = [ORIGIN+'/watch/'+str(i) for i in range(100, 130)]
+        urls.reverse()
+        with self.connect() as db:
+            self.assertEqual(enqueue(db, [URL+'?token=x', urls[0], *urls], 2), 24)
+            actual = {url for url, in db.execute("SELECT watch_url FROM mobster_video_watch_job")}
+            self.assertEqual(actual, set(urls[:24]))
+
     def test_crash_recovery_fencing_backoff_and_withdrawal(self):
         with self.connect() as db:
             self.assertEqual(enqueue(db, [URL,URL,'https://other.example.org/watch/1'], 2), 1)
