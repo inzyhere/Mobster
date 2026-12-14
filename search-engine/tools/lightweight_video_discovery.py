@@ -28,6 +28,11 @@ STRATA=32
 ROUNDS=4
 MAX_CANDIDATES=1200
 PER_HOST=8
+RECENT_ADMITTED=4096
+
+
+def seed_digest(url):
+    return hashlib.sha256(url.encode('utf-8')).hexdigest()
 
 
 def request_range(client,path,start,length,*,size=None):
@@ -75,21 +80,22 @@ def balanced(lanes):
     return [lanes[h][i] for i in range(PER_HOST) for h in keys if i<len(lanes[h])][:MAX_CANDIDATES]
 
 
-def extract_block(raw,*,metrics=None):
+def extract_block(raw,*,metrics=None,excluded=()):
     if metrics is None:
         metrics={}
     with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
         expanded=stream.read(EXPANDED_MAX+1)
     if len(expanded)>EXPANDED_MAX:
         raise ValueError("expanded CDX block exceeds limit")
-    return extract_records(expanded.splitlines(),metrics=metrics)
+    return extract_records(expanded.splitlines(),metrics=metrics,excluded=excluded)
 
 
-def extract_records(lines,*,metrics,expected_host=None):
+def extract_records(lines,*,metrics,expected_host=None,excluded=()):
     def count(key):
         metrics[key]=metrics.get(key,0)+1
     lanes=defaultdict(list)
     seen=set()
+    excluded=set(excluded)
     for line in lines:
         count('raw_records')
         try:
@@ -116,6 +122,9 @@ def extract_records(lines,*,metrics,expected_host=None):
             continue
         if url in seen:
             count("duplicate")
+            continue
+        if excluded and seed_digest(url) in excluded:
+            count("previously_admitted")
             continue
         if document_page(url) or is_navigation(url):
             count("document_or_navigation")
@@ -160,6 +169,10 @@ def sample(work,crawl,*,now=None,client=None,read_range=request_range,sleep=time
         raise ValueError("invalid sampler checkpoint")
     if state["pending"] or now<state["next_due"]:
         return state["pending"]
+    recent=state.get("recent_admitted",[])
+    if (not isinstance(recent,list) or len(recent)>RECENT_ADMITTED or
+            any(not isinstance(x,str) or not re.fullmatch(r"[0-9a-f]{64}",x) for x in recent)):
+        raise ValueError("invalid admitted candidate history")
     client=client or build_opener(ProxyHandler({}),NoRedirect())
     prefix=f"cc-index/collections/{crawl}/indexes/"
     manifest=prefix+"cluster.idx"
@@ -185,7 +198,7 @@ def sample(work,crawl,*,now=None,client=None,read_range=request_range,sleep=time
                 name,begin,length=blocks[(pass_no+stratum)%len(blocks)]
                 sleep(2)
                 body,_=read_range(client,prefix+name,begin,length)
-                extracted=extract_block(body,metrics=state["record_metrics"])
+                extracted=extract_block(body,metrics=state["record_metrics"],excluded=recent)
                 state["blocks_read"]+=1
                 for u in extracted:
                     h=candidate_host(u)
@@ -272,5 +285,7 @@ def acknowledge(work,accepted):
     path=Path(work)/"cdx-sampling.json"
     if path.exists() and accepted:
         state=json.loads(path.read_text())
+        admitted=[seed_digest(u) for u in state["pending"] if u in accepted]
+        state["recent_admitted"]=list(dict.fromkeys([*state.get("recent_admitted",[]),*admitted]))[-RECENT_ADMITTED:]
         state["pending"]=[u for u in state["pending"] if u not in accepted]
         atomic_write(path,json.dumps(state).encode())
