@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import sqlite3
 import time
+from urllib.parse import urlsplit
 
 from discover_video_publishers import approved_hosts, atomic_write, discover, acknowledge
 from video_ingestion import candidate_host, is_navigation, read_lines, ingest, frontier_status
