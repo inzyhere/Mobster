@@ -37,10 +37,15 @@ def same_origin(url, origin):
 
 
 def public_addresses(host):
-    addresses = sorted({info[4][0] for info in socket.getaddrinfo(host,443,type=socket.SOCK_STREAM)})
+    addresses = list(dict.fromkeys(info[4][0] for info in socket.getaddrinfo(host,443,type=socket.SOCK_STREAM)))
     if not addresses or any(not ipaddress.ip_address(ip).is_global for ip in addresses):
         raise ValueError("non-public publisher address")
-    return addresses
+    # Respect resolver preference while giving the other IP family a chance
+    # if the preferred route is unreachable. All answers are validated first.
+    first=addresses[0]
+    alternate=next((ip for ip in addresses
+                    if ipaddress.ip_address(ip).version!=ipaddress.ip_address(first).version),None)
+    return list(dict.fromkeys([first,*([alternate] if alternate else []),*addresses]))[:3]
 
 
 class PublisherHTTPError(ValueError):
@@ -68,24 +73,35 @@ def diagnostic(url,stage,error=None,**fields):
 
 
 class PinnedHTTPS(http.client.HTTPSConnection):
-    def __init__(self, host, address):
+    def __init__(self, host, addresses):
         super().__init__(host,443,timeout=5,context=ssl.create_default_context())
-        self.address = address
+        self.addresses = tuple(addresses)
 
     def connect(self):
-        raw = socket.create_connection((self.address,443),timeout=5)
-        try:
-            self.sock = self._context.wrap_socket(raw,server_hostname=self.host)
-        except Exception:
-            raw.close()
-            raise
+        # Retry only TCP establishment on prevalidated public addresses.
+        # Once TLS starts, certificate failures are terminal; never replay
+        # an HTTP request or evade an HTTP denial via a different address.
+        error=None
+        for address in self.addresses:
+            try:
+                raw = socket.create_connection((address,443),timeout=5)
+            except OSError as exc:
+                error=exc
+                continue
+            try:
+                self.sock = self._context.wrap_socket(raw,server_hostname=self.host)
+                return
+            except Exception:
+                raw.close()
+                raise
+        raise error or OSError("publisher has no usable public address")
 
 
 def fetch(url, origin, max_bytes, *, accept="application/xml,text/xml,text/plain,application/gzip"):
     if not same_origin(url,origin):
         raise ValueError("outside approved publisher")
     p=urlsplit(url)
-    connection=PinnedHTTPS(p.hostname,public_addresses(p.hostname)[0])
+    connection=PinnedHTTPS(p.hostname,public_addresses(p.hostname))
     deadline=time.monotonic()+20
     try:
         target=(p.path or "/")+("?" + p.query if p.query else "")
