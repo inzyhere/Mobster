@@ -73,7 +73,7 @@ def probe(crawl,*,run_catalogue=discover_catalogue,run_cdx=sample,resolve=latest
                 cdx={"source":"cdx","status":"error","error_type":type(exc).__name__,
                      "candidate_count":0,"publisher_count":0}
             else:
-                    cdx=lane("cdx",lambda:targeted_sample(root/"cdx",collection) if targeted else run_cdx(root/"cdx",collection,**({"initial_cursor":cdx_cursor} if cdx_cursor else {})),root/"cdx"/"cdx-sampling.json")
+                cdx=lane("cdx",lambda:targeted_sample(root/"cdx",collection) if targeted else run_cdx(root/"cdx",collection,**({"initial_cursor":cdx_cursor} if cdx_cursor else {})),root/"cdx"/"cdx-sampling.json")
                 cdx["collection"]=collection
         if seed_output is not None and seeds:
             output=Path(seed_output)
