@@ -2974,7 +2974,7 @@ fn validate_bind(bind: SocketAddr) -> Result<()> {
     Ok(())
 }
 fn print_usage() {
-    eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  ingest-warc <file.warc.gz> [data-dir]\n  rebuild-index [data-dir] [archive.warc.gz]\n  rank-hosts [data-dir]\n  seed-file <file.txt> [data-dir]\n  common-crawl-hosts <hosts.csv> [data-dir]\n  common-crawl-import <records.csv> [data-dir] [max-records:1-1000]\n  peer-advertise <https-base-url> [data-dir] [operator-label] [ttl-seconds]\n  peer-sync <https-directory-url> [data-dir]\n  peer-import <advertisement.json> [data-dir]\n  peer-list [data-dir]\n  peer-approve <node-id> [data-dir]\n  peer-revoke <node-id> [data-dir]\n  snapshot-upload [data-dir]\n  snapshot-restore <node-id> [data-dir]\n  crawl-once <url> [data-dir]\n  crawl-run <seed-url-or-> <max-pages:1-1000> [data-dir]\n  export-video-snapshot <new.json> [data-dir]\n  export-video-snapshot-dir <new-directory> [data-dir]\n  crawl-daemon <seed-url> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
+    eprintln!("Mobster Search Node\n\nCommands:\n  init [data-dir]\n  ingest-jsonl <file.jsonl> [data-dir]\n  ingest-warc <file.warc.gz> [data-dir]\n  rebuild-index [data-dir] [archive.warc.gz]\n  rank-hosts [data-dir]\n  seed-file <file.txt> [data-dir]\n  common-crawl-hosts <hosts.csv> [data-dir]\n  common-crawl-import <records.csv> [data-dir] [max-records:1-1000]\n  peer-advertise <https-base-url> [data-dir] [operator-label] [ttl-seconds]\n  peer-sync <https-directory-url> [data-dir]\n  peer-import <advertisement.json> [data-dir]\n  peer-list [data-dir]\n  peer-approve <node-id> [data-dir]\n  peer-revoke <node-id> [data-dir]\n  snapshot-upload [data-dir]\n  snapshot-restore <node-id> [data-dir]\n  crawl-once <url> [data-dir]\n  crawl-run <seed-url-or-> <max-pages:1-1000> [data-dir] [max-seconds:0-86400] [seed-only]\n  export-video-snapshot <new.json> [data-dir]\n  export-video-snapshot-dir <new-directory> [data-dir]\n  crawl-daemon <seed-url> [data-dir]\n  serve [data-dir] [bind-address]\n\nJSONL fields: url, title, body, fetched_at (optional).");
 }
 
 #[tokio::main]
@@ -3197,6 +3197,17 @@ async fn main() -> Result<()> {
                 return Err(anyhow!("max-pages must be between 1 and 1000"));
             }
             let data_dir = PathBuf::from(args.get(3).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
+            let max_seconds = args.get(4).map(|s| s.parse::<u64>()).transpose()
+                .context("max-seconds must be an integer")?.unwrap_or(0);
+            if max_seconds > 86_400 {
+                return Err(anyhow!("max-seconds must be between 0 and 86400"));
+            }
+            let seed_only = match args.get(5).map(String::as_str) {
+                None => false,
+                Some("seed-only") => true,
+                Some(_) => return Err(anyhow!("expected seed-only mode")),
+            };
+            let started = std::time::Instant::now();
             let mut frontier = frontier::Frontier::open(&data_dir.join("frontier.sqlite"))?;
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
@@ -3214,12 +3225,16 @@ async fn main() -> Result<()> {
             let mut archived = 0usize;
             let mut idle_seconds = 0usize;
             while processed < max_pages {
+                if max_seconds > 0 && started.elapsed().as_secs() >= max_seconds {
+                    info!(processed, "crawl time budget reached; checkpointing");
+                    break;
+                }
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
                     .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
-                let mut due_jobs = frontier.claim_due(now, 300, 1)?;
+                let mut due_jobs = frontier.claim_due_through_depth(now, 300, 1, if seed_only { Some(0) } else { None })?;
                 let Some(mut job) = due_jobs.pop() else {
                     let (queued, _, _, _) = frontier.counts()?;
-                    if queued == 0 || idle_seconds >= 60 { break; }
+                    if queued == 0 || idle_seconds >= if seed_only { 3 } else { 60 } { break; }
                     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                     idle_seconds += 1;
                     continue;
@@ -3245,7 +3260,7 @@ async fn main() -> Result<()> {
             let indexed = if archive_path.exists() {
                 ingest_warc_and_checkpoint(&archive_path, &data_dir)?
             } else { 0 };
-            info!(processed, archived, indexed, "bounded crawl run finished");
+            info!(processed, archived, indexed, elapsed_seconds = started.elapsed().as_secs(), seed_only, "bounded crawl run finished");
         }
         "crawl-daemon" => {
             let seed = args.get(1).ok_or_else(|| anyhow!("missing seed URL"))?;

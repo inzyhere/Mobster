@@ -363,6 +363,10 @@ impl Frontier {
     /// discovery tier. General links remain discoverable when higher tiers drain.
     /// Expired leases are recoverable after a crash.
     pub fn claim_due(&mut self, now: i64, lease_seconds: i64, limit: usize) -> Result<Vec<CrawlJob>> {
+        self.claim_due_through_depth(now, lease_seconds, limit, None)
+    }
+
+    pub fn claim_due_through_depth(&mut self, now: i64, lease_seconds: i64, limit: usize, max_depth: Option<u32>) -> Result<Vec<CrawlJob>> {
         if lease_seconds <= 0 || lease_seconds > MAX_LEASE_SECONDS {
             bail!("lease duration must be between 1 and {MAX_LEASE_SECONDS} seconds");
         }
@@ -410,6 +414,7 @@ impl Frontier {
                  WHERE ((f.state='queued' AND f.next_fetch_at<=?1)
                      OR (f.state='leased' AND f.lease_until<=?1))
                    AND COALESCE(o.next_allowed_at,0)<=?1
+                   AND (?3 IS NULL OR f.depth<=?3)
                    AND NOT EXISTS (
                      SELECT 1 FROM frontier active WHERE active.host=f.host
                        AND active.state='leased' AND active.lease_until>?1 AND active.url<>f.url
@@ -423,7 +428,7 @@ impl Frontier {
              ORDER BY focus, host_ready, attempts, depth, next_fetch_at, discovered_at, url
              LIMIT ?2"
         )?;
-        let selected = statement.query_map(params![now, limit as i64], |row| {
+        let selected = statement.query_map(params![now, limit as i64, max_depth.map(i64::from)], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -954,6 +959,17 @@ mod tests {
         frontier.set_origin_schedule("one.example", 9, 1000).unwrap();
         let jobs = frontier.claim_due(10, 30, 1).unwrap();
         assert_eq!(jobs[0].host, "two.example");
+    }
+
+    #[test]
+    fn seed_only_never_claims_discovered_navigation() {
+        let dir = tempdir().unwrap();
+        let mut frontier = Frontier::open(&dir.path().join("frontier.sqlite")).unwrap();
+        frontier.enqueue("https://one.example/video/a", "one.example", 2, 1, 10).unwrap();
+        frontier.enqueue("https://two.example/talks/b", "two.example", 0, 1, 10).unwrap();
+        let jobs = frontier.claim_due_through_depth(10, 30, 2, Some(0)).unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].url, "https://two.example/talks/b");
     }
 
     #[test]

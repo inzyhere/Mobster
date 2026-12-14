@@ -26,10 +26,12 @@ class CrawlRoundTests(unittest.TestCase):
                     output.mkdir()
                     (output / "manifest.json").write_text(json.dumps({"records": 2, "shards": 1}))
             with patch.dict(os.environ, {"DATABASE_URL": "private"}):
-                result = crawl_round(binary, data, seeds, output, 50, run=run)
+                result = crawl_round(binary, data, seeds, output, 50, max_seconds=120, seed_only=True, run=run)
             self.assertEqual([args[1] for args, _ in calls[:4]],
                              ["init", "seed-file", "crawl-run", "export-video-snapshot-dir"])
             self.assertEqual(calls[2][0][2], "-")
+            self.assertEqual(calls[2][0][-2:], ["120", "seed-only"])
+            self.assertEqual(result["soft_crawl_seconds"],120)
             self.assertTrue(all("DATABASE_URL" not in opts["env"] for _, opts in calls))
             self.assertNotIn("--apply", calls[-1][0])
             self.assertEqual(result["exported_records"], 2)
