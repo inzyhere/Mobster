@@ -424,9 +424,9 @@ fun VideoDiscoverySection(
         // Suppression is a recommendation preference, not a ban on explicit searches.
         if (feedQuery.isNotBlank()) return@LaunchedEffect
         val hidden = FeedEngagement.hiddenCreators(context)
-        val filtered = videos.filterNot { FeedEngagement.creatorFilterKey(it.platform, it.uploader) in hidden }
+        val filtered = videos.filterNot { isCreatorSuppressed(hidden, it.platform, it.uploader, it.channelId) }
         if (filtered.size != videos.size) {
-            if (activePlayer?.let { FeedEngagement.creatorFilterKey(it.platform, it.uploader) in hidden } == true) {
+            if (activePlayer?.let { isCreatorSuppressed(hidden, it.platform, it.uploader, it.channelId) } == true) {
                 activePlayer = null
                 if (!VideoPresentation.active) MobsterPlaybackService.stopForSurfaceChange()
             }
@@ -1397,7 +1397,7 @@ fun VideoDiscoverySection(
                 }
             }
         }
-        items(nativeMedia, key = { "native-asset:" + it.id }) { asset ->
+        items(nativeMedia.filterNot { isCreatorSuppressed(FeedEngagement.hiddenCreators(context), "Mobster", it.creator, it.creatorId) }, key = { "native-asset:" + it.id }) { asset ->
             interestOwner?.let { owner -> MobsterHomeAssetCard(owner, asset) }
         }
         items(videos, key = { it.url }) { video ->
