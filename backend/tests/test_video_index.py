@@ -80,3 +80,14 @@ class VideoIndexTests(unittest.TestCase):
                     b'<video:platform relationship="deny">mobile</video:platform>'):
             xml=SITEMAP.replace(b'<video:duration>2418</video:duration>',tag)
             self.assertEqual(parse_sitemap(xml,"https://example.org/video-sitemap.xml"),[])
+
+
+    def test_mixed_cjk_retrieval_preserves_non_cjk_terms_before_pagination(self):
+        db=MagicMock()
+        cur=db.cursor.return_value.__enter__.return_value
+        cur.fetchall.return_value=[]
+        search_index(db,"カレー recipe 2026",2,10)
+        sql,args=cur.execute.call_args.args
+        self.assertIn("regexp_split_to_array",sql)
+        self.assertIn("title_tokens @@ plainto_tsquery('simple',%s)",sql)
+        self.assertEqual(args,(sorted(set("カレー")),"カレー","recipe 2026","カレー recipe 2026",11,20))
