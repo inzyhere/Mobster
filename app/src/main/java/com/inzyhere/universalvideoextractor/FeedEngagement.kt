@@ -193,9 +193,9 @@ object FeedEngagement {
         MobsterSession.accountId.value?.let { MobsterCreatorSuppression.cached(context, it) }
             ?: engagementPrefs(context).getStringSet("hidden_creators", emptySet()).orEmpty().toSet()
 
-    internal fun hideCreator(context: Context, platform: String, name: String) {
-        if (platform.isBlank() || name.isBlank()) return
-        val key = creatorFilterKey(platform, name)
+    internal fun hideCreator(context: Context, platform: String, name: String, creatorId: String = "") {
+        if (platform.isBlank() || (name.isBlank() && creatorId.isBlank())) return
+        val key = stableCreatorFilterKey(platform, creatorId) ?: creatorFilterKey(platform, name)
         val owner = MobsterSession.accountId.value
         if (owner != null) MobsterCreatorSuppression.hide(context, owner, key)
         else engagementPrefs(context).edit().putStringSet("hidden_creators", hiddenCreators(context) + key).apply()
@@ -708,3 +708,21 @@ object FeedEngagement {
     }
 
 }
+
+/** Encode case-sensitive provider IDs into the existing lowercase preference-key contract. */
+internal fun stableCreatorFilterKey(platform: String, creatorId: String): String? {
+    val provider = platform.trim().lowercase(java.util.Locale.ROOT)
+    val id = creatorId.trim()
+    val bytes = id.toByteArray(Charsets.UTF_8)
+    if (provider.isBlank() || provider.length > 80 || id.isBlank() || bytes.size > 98 ||
+        id.any { it.isISOControl() }) return null
+    val canonical = when (provider) {
+        "youtube.com", "www.youtube.com", "youtu.be" -> "youtube"
+        else -> provider
+    }
+    return canonical + ":@id:" + bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+}
+
+internal fun isCreatorSuppressed(hidden: Set<String>, platform: String, name: String, creatorId: String = ""): Boolean =
+    (stableCreatorFilterKey(platform, creatorId)?.let { it in hidden } == true) ||
+        FeedEngagement.creatorFilterKey(platform, name) in hidden
