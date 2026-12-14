@@ -321,10 +321,36 @@ def identity(url):
     return urlunsplit((p.scheme,host.removeprefix("www."),p.path.rstrip("/") or "/",urlencode(sorted(pairs)),""))
 
 
-def rank(query,rows,*,semantic_keys=()):
+def suggestion_terms(query):
+    """A bounded final-word prefix, only for autocomplete (not submitted search)."""
+    words=tokens(query)
+    normalized=unicodedata.normalize("NFKC",query).casefold()
+    if (not words or len(words)>8 or episode(query) or
+            any(_is_cjk(ch) for ch in normalized) or
+            not normalized.endswith(words[-1]) or
+            not re.fullmatch(r"[a-z]{3,40}",words[-1]) or
+            any(not re.fullmatch(r"[a-z0-9]{1,40}",word) for word in words[:-1])):
+        return None
+    return words
+
+
+def suggestion_relevance(query,candidate):
+    score=relevance(query,candidate)
+    if score is not None:
+        return score
+    words=suggestion_terms(query)
+    if not words:
+        return None
+    title=tokens(candidate["title"])
+    if set(words[:-1])<=set(title) and any(word.startswith(words[-1]) for word in title):
+        return 15
+    return None
+
+
+def rank(query,rows,*,semantic_keys=(),suggestions=False):
     best={}
     for item in rows:
-        score=relevance(query,item)
+        score=(suggestion_relevance if suggestions else relevance)(query,item)
         key=identity(item["url"])
         # Only the trusted optional pretrained lane may admit a cross-language
         # match. Keep it below lexical/explicit alias matches and never for IDs.
