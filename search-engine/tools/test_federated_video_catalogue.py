@@ -85,3 +85,30 @@ class FederatedDiscoveryTests(unittest.TestCase):
             self.assertEqual(urls,["https://example.org/w/abc"])
             self.assertEqual(json.loads(out.getvalue().splitlines()[0])["failure_reason"],"non_robots_body")
             self.assertEqual(json.loads(path.read_text())["catalogue_completed"],1)
+
+
+    def test_independent_catalogues_overlap_without_parallel_www_aliases(self):
+        import json
+        from threading import Barrier
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)/"state.json"
+            hosts=["a.example.org","b.example.org","c.example.org","www.a.example.org"]
+            path.write_text(json.dumps({"directory_offset":0,"directory_due":1000,
+                "publishers":{host:{"offset":0,"next_due":0} for host in hosts},
+                "pending":[],"next_due":0}))
+            barrier=Barrier(3,timeout=5)
+            def request(origin,route):
+                self.assertNotEqual(origin,DIRECTORY)
+                self.assertNotEqual(origin,"https://www.a.example.org")
+                barrier.wait()
+                if origin=="https://a.example.org":
+                    raise TimeoutError()
+                return {"total":1,"data":[{"isLocal":True,"privacy":{"id":1},
+                    "nsfw":False,"url":origin+"/w/public"}]}
+            urls=discover_catalogue(path,now=100,request=request)
+            self.assertEqual(urls,["https://b.example.org/w/public","https://c.example.org/w/public"])
+            state=json.loads(path.read_text())
+            self.assertEqual(state["catalogue_attempted"],3)
+            self.assertEqual(state["catalogue_completed"],2)
+            self.assertEqual(state["publishers"]["a.example.org"]["failures"],1)
+            self.assertNotIn("last_selected",state["publishers"]["www.a.example.org"])
