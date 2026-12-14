@@ -104,11 +104,25 @@ def brave(word):
     return _hints(data['results'], 'url')
 
 
+def tavily_key():
+    # Reuse the deployed server-side variable. Reject ambiguous dual
+    # configuration rather than silently selecting a different billing account.
+    existing = os.getenv('MOBSTER_TAVILY_API_KEY', '').strip()
+    alternate = os.getenv('MOBSTER_TAVILY_KEY', '').strip()
+    if existing and alternate and existing != alternate:
+        return None
+    return existing or alternate or None
+
+
 def tavily(word):
+    key = tavily_key()
+    if not key:
+        raise ValueError('Tavily credential unavailable or ambiguous')
     body = json.dumps({'query': word+' video', 'max_results': 10, 'search_depth': 'basic',
-                       'include_answer': False, 'include_raw_content': False}).encode()
+                       'auto_parameters': False, 'include_answer': False,
+                       'include_raw_content': False}).encode()
     data = _request('https://api.tavily.com/search',
-                    {'Authorization': 'Bearer '+os.environ['MOBSTER_TAVILY_KEY'],
+                    {'Authorization': 'Bearer '+key,
                      'Content-Type': 'application/json'}, body)
     return _hints(data['results'], 'url')
 
@@ -121,7 +135,8 @@ def providers():
     for name, method, required in (
         ('google', google, ('MOBSTER_GOOGLE_CX', 'MOBSTER_GOOGLE_SEARCH_KEY')),
         ('brave', brave, ('MOBSTER_BRAVE_SEARCH_KEY',)),
-        ('tavily', tavily, ('MOBSTER_TAVILY_KEY',)),
     ):
         if name in grants and all(os.getenv(k) for k in required):
             yield Provider(name, method, 3600)
+    if 'tavily' in grants and tavily_key():
+        yield Provider('tavily', tavily, 3600)
