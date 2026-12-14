@@ -1,9 +1,4 @@
-"""Provider-neutral S3 multipart transfer primitives for creator-owned storage.
-
-Internal only: callers must persist an owner-bound session, reserve quota and
-verify spending controls before initiating transfers. No upload route uses
-this module yet. No implicit fallback to a different provider or bucket.
-"""
+"""Shared multipart target and S3-specific transfer primitives."""
 from __future__ import annotations
 
 import math
@@ -33,7 +28,7 @@ class MultipartTarget:
     def __post_init__(self):
         for name in ("owner", "connection_id", "upload_id"):
             object.__setattr__(self, name, _owner(getattr(self, name)))
-        if self.provider not in {"backblaze_b2", "cloudflare_r2"}:
+        if self.provider not in {"backblaze_b2", "cloudflare_r2", "terabox"}:
             raise CloudConsentError("unsupported multipart provider")
         if not isinstance(self.bucket, str) or not re.fullmatch(r"[a-zA-Z0-9-]{3,63}", self.bucket):
             raise CloudConsentError("invalid storage bucket")

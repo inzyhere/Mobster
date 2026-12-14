@@ -19,13 +19,15 @@ from .creator_cloud_onboarding import (
 )
 from .creator_cloud_store import CredentialVault, CreatorCloudStore
 
+from .terabox import ROOT as TB_ROOT, ACTIONS as TB_ACTIONS
+
 OPTIONS = "/me/storage/connections"
 START = "/me/storage/cloudflare/connect"
 CALLBACK = "/storage/cloudflare/callback"
 PREFLIGHT = "/me/storage/cloudflare/preflight"
 B2_CONNECT = "/me/storage/backblaze/connect"
 UPLOAD_POLICY = "/me/uploads/policy"
-ROUTES = {OPTIONS, START, CALLBACK, PREFLIGHT, B2_CONNECT, UPLOAD_POLICY}
+ROUTES = {OPTIONS, START, CALLBACK, PREFLIGHT, B2_CONNECT, UPLOAD_POLICY} | {TB_ROOT + action for action in TB_ACTIONS}
 CF_ACCOUNTS = "https://api.cloudflare.com/client/v4/accounts"
 _ACCOUNT = re.compile(r"^[a-f0-9]{32}$")
 
@@ -171,7 +173,7 @@ def dispatch(api, environ, start_response, request_id):
     def respond(status, code, title):
         return api._response(start_response, status,
             api._problem(request_id, int(status[:3]), code, title))
-    if method != ("POST" if path in {START, PREFLIGHT, B2_CONNECT} else "GET"):
+    if method != ("POST" if path.startswith(TB_ROOT) or path in {START, PREFLIGHT, B2_CONNECT} else "GET"):
         return respond("405 Method Not Allowed", "method_not_allowed", "Method not allowed")
     try:
         service = CreatorCloudService.from_environment(api.connection_factory)
@@ -194,6 +196,12 @@ def dispatch(api, environ, start_response, request_id):
             payload["creatorConnections"] = choices
             payload["creatorCloudUploadAvailable"] = any(c["maxUploadBytes"]>0 for c in choices)
             return api._response(start_response, "200 OK", payload)
+        terabox = vars(api).get("terabox")
+        if path.startswith(TB_ROOT):
+            if terabox is None:
+                return respond("503 Service Unavailable", "storage_unavailable", "TeraBox unavailable")
+            data = terabox.action(owner, path[len(TB_ROOT):], api._read_json(environ))
+            return api._response(start_response, "200 OK", data)
         # Separate opt-in for supervised B2 linking; not public upload readiness.
         # Leave off until safe free-tier onboarding and revocation are verified.
         b2_store = None
@@ -208,6 +216,11 @@ def dispatch(api, environ, start_response, request_id):
                             backblaze_ready=True),
                            "connections": b2_store.list_connections(owner),
                            "backblazePrefix": creator_prefix(owner)}
+            if terabox:
+                payload["connections"] = terabox.store.list_connections(owner)
+            payload["options"].insert(0, {"id":"terabox", "name":"TeraBox",
+                "description":"Use your own cloud storage", "onboarding":"device_code",
+                "connectAvailable":terabox is not None, "publicUploadAvailable":False})
         elif path == B2_CONNECT:
             if b2_store is None:
                 return respond("503 Service Unavailable", "storage_unavailable", "Backblaze setup unavailable")

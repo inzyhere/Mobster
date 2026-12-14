@@ -1,10 +1,4 @@
-"""Transactional creator storage reservation boundary.
-
-Only a trusted provider verifier may construct CapacityEvidence. No existing
-provider adapter can yet produce this evidence, so no HTTP route calls reserve.
-Caller commits the reservation before any remote multipart creation. A remote
-failure does not release the reservation until cleanup is independently confirmed.
-"""
+"""Reserve capacity under a per-provider-account transaction lock before writes."""
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
@@ -37,7 +31,7 @@ def reserve_creator_capacity(connection, owner, upload_id, size_bytes, evidence,
     if not isinstance(evidence, CapacityEvidence) or _owner(evidence.owner) != owner:
         raise CloudConsentError("verified capacity unavailable")
     connection_id = _owner(evidence.connection_id)
-    if (evidence.provider not in {"backblaze_b2", "cloudflare_r2"}
+    if (evidence.provider not in {"backblaze_b2", "cloudflare_r2", "terabox"}
             or not isinstance(evidence.provider_subject, str)
             or not 1 <= len(evidence.provider_subject) <= 512
             or not isinstance(evidence.observed_at, datetime)

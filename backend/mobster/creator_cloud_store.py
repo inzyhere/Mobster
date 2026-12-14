@@ -1,12 +1,7 @@
-"""Server-side creator cloud persistence.
-
-Use a dedicated connection per operation. One-time attempts are committed
-before returning a verifier to the OAuth exchange caller. This service is not
-yet exposed to clients; account and provider subject must be verified by the
-trusted API/provider integration, never supplied as unverified client claims.
-"""
+"""Server-side encrypted creator storage and provider-scoped token rotation."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 import base64
 import hashlib
 import json
@@ -22,7 +17,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from .creator_cloud_onboarding import CloudConsentError, CloudReauthorizationRequired, _owner
 
 _STATE = re.compile(r"^[A-Za-z0-9_-]{43}$")
-_PROVIDERS = frozenset({"cloudflare_r2", "backblaze_b2"})
+_PROVIDERS = frozenset({"cloudflare_r2", "backblaze_b2", "terabox"})
 
 
 class CredentialVault:
@@ -109,7 +104,7 @@ class CreatorCloudStore:
             context=_context("attempt", owner, "cloudflare_r2", digest))
         return owner, verifier
 
-    def save_authorization(self, owner, provider, verified_subject, credentials):
+    def save_authorization(self, owner, provider, verified_subject, credentials, *, transaction=None):
         """Persist only provider-verified account identity and scoped credentials.
 
         Authorization is not public-delivery readiness. No client-facing
@@ -123,7 +118,7 @@ class CreatorCloudStore:
         sealed = self._vault.seal(credentials,
             context=_context("connection", owner, provider, verified_subject))
         connection_id = str(uuid.uuid4())
-        with self._connect() as db, db.cursor() as cur:
+        with (nullcontext(transaction) if transaction else self._connect()) as db, db.cursor() as cur:
             cur.execute("""SELECT account_id FROM fluxhub_account
                 WHERE account_id=%s AND account_status='active' FOR UPDATE""", (owner,))
             if cur.fetchone() is None:
@@ -165,7 +160,8 @@ class CreatorCloudStore:
         """Internal only. Never serialize its result to an HTTP client."""
         return self.read_authorization(owner, connection_id)[2]
 
-    def refresh_authorization(self, owner, connection_id, refresh, *, now=None):
+    def refresh_authorization(self, owner, connection_id, refresh, *, now=None, expected_provider="cloudflare_r2",
+                              expected_namespace=None):
         """Serialize refreshes across workers using the connection row lock.
 
         The network request is bounded. A successful rotation is committed
@@ -183,11 +179,13 @@ class CreatorCloudStore:
                 AND c.state='authorized' AND a.account_status='active'
                 FOR UPDATE OF c""", (owner, connection_id))
             row = cur.fetchone()
-            if not row or row[0] != "cloudflare_r2":
+            if not row or row[0] != expected_provider:
                 raise CloudConsentError("cloud connection unavailable")
             provider, subject, sealed = row
             context = _context("connection", owner, provider, subject)
             credentials = self._vault.open(sealed, context=context)
+            if expected_namespace is not None and credentials.get("bucket_id") != expected_namespace:
+                raise CloudConsentError("original cloud namespace unavailable")
             current = int(time.time()) if now is None else now
             expires = credentials.get("expires_at")
             if type(expires) is int and expires > current + 60:
@@ -199,6 +197,8 @@ class CreatorCloudStore:
                     cur.execute("""UPDATE mobster_creator_cloud_connection
                         SET state='revoked',sealed_credentials=NULL,updated_at=clock_timestamp()
                         WHERE owner_account_id=%s AND connection_id=%s""", (owner, connection_id))
+                    if provider == "terabox":
+                        hide_connection_media(cur, connection_id)
                     expired = True
                 else:
                     updated = dict(updated, expires_at=current + updated["expires_in"])
@@ -227,3 +227,11 @@ class CreatorCloudStore:
             cur.execute("""DELETE FROM mobster_creator_cloud_attempt
                 WHERE expires_at<=clock_timestamp()""")
             return cur.rowcount
+
+
+def hide_connection_media(cur, connection_id):
+    cur.execute("""UPDATE content_item SET availability_state='unavailable',updated_at=now()
+        WHERE availability_state='available' AND content_id IN
+        (SELECT p.content_id FROM mobster_creator_upload_publication p
+         JOIN mobster_creator_multipart_session s USING(upload_id) WHERE s.connection_id=%s)""",
+        (connection_id,))

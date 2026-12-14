@@ -70,6 +70,11 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
         asset.optString("moderationState") == "approved" &&
         asset.optString("safetyState") in setOf("clean","unscanned") &&
         asset.optString("availabilityState") == "available"
+    fun storageLabel(choice: JSONObject?) = when (choice?.optString("provider")) {
+        "terabox" -> "TeraBox"
+        "backblaze_b2" -> "Backblaze B2"
+        else -> "Cloud storage"
+    }
     fun assetId(asset: JSONObject): String? = asset.optString("contentId")
         .takeIf { !asset.isNull("contentId") && it.isNotBlank() }
 
@@ -207,14 +212,15 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
         Text("My uploads", style = MaterialTheme.typography.headlineSmall)
         TextButton(enabled = !busy, onClick = { showCreatorStorage = true }) { Text("Connect storage") }
         if (creatorChoices.isNotEmpty() || selectedConnection != null) {
+            val destination = creatorChoices.firstOrNull { it.optString("connectionId") == selectedConnection }
             var storageMenu by remember { mutableStateOf(false) }
             Box {
                 TextButton(enabled = !busy, onClick = { storageMenu = true }) {
-                    Text(if (selectedConnection != null) "Storage: Backblaze B2" else "Storage: Mobster")
+                    Text(if (selectedConnection != null) "Storage: " + storageLabel(destination) else "Storage: Mobster")
                 }
                 DropdownMenu(expanded = storageMenu, onDismissRequest = { storageMenu = false }) {
                     creatorChoices.forEachIndexed { index, choice ->
-                        DropdownMenuItem(text = { Text("Backblaze B2 " + (index + 1)) },
+                        DropdownMenuItem(text = { Text(storageLabel(choice) + if (creatorChoices.size > 1) " " + (index + 1) else "") },
                             onClick = {
                                 storageChosen = true
                                 selectedConnection = choice.getString("connectionId")
@@ -230,6 +236,10 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
                             selected = null; storageMenu = false
                         })
                 }
+            }
+            if (destination?.optString("provider") == "terabox") {
+                Text("Mobster transfers your media to TeraBox and streams it to viewers.",
+                    style = MaterialTheme.typography.bodySmall)
             }
         } else if (platformLimit > 0L) {
             Text("Storage: Mobster", style = MaterialTheme.typography.bodySmall)
@@ -261,7 +271,9 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
                     val connection = selectedConnection
                     if (connection != null) {
                         val entry = MobsterCreatorUploadRecovery.prepare(context, owner, connection,
-                            file.uri, file.bytes, file.mime, file.name, newUploadAttested)
+                            file.uri, file.bytes, file.mime, file.name, newUploadAttested,
+                            terabox = creatorChoices.any { it.optString("connectionId") == connection &&
+                                it.optString("provider") == "terabox" })
                         recoveryEntries = MobsterCreatorUploadRecovery.pending(context, owner)
                         runCreator(entry)
                         return@runOperation
@@ -319,6 +331,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
                             title = asset.optString("fileName")
                         )
                         val status = when {
+                            asset.optBoolean("creatorCloud") && asset.optString("availabilityState") == "unavailable" -> "Cloud file unavailable"
                             asset.optString("publicationState") == "published" -> "Public"
                             asset.optString("uploadState") == "rejected" -> "Rejected"
                             asset.optString("publicationState") == "removed" -> "Not published"

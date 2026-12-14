@@ -13,24 +13,29 @@ def creator_upload_options(api, owner):
         return []
     choices = []
     for row in service.store.list_connections(owner)[:10]:
-        if row.get("state")!="authorized" or row.get("provider")!="backblaze_b2":
+        if row.get("state")!="authorized" or row.get("provider") not in {"backblaze_b2","terabox"}:
             continue
         try:
             connection_id = row["connectionId"]
             provider,subject,credentials = service.store.read_authorization(owner,connection_id)
             evidence = service._verified(owner,connection_id,provider,subject)
-            service._transfer(owner,connection_id,provider,subject,
+            if provider != "terabox":
+                service._transfer(owner,connection_id,provider,subject,
                               credentials["bucket_name"],credentials["bucket_id"])
-            with service.connect() as db, db.cursor() as cur:
-                cur.execute("""SELECT COALESCE(sum(size_bytes),0) FROM mobster_creator_storage_reservation
-                    WHERE provider=%s AND provider_subject=%s AND released_at IS NULL""",(provider,subject))
-                held = int(cur.fetchone()[0])
-            limit = effective_upload_limit(available_bytes=evidence.available_bytes,reserved_bytes=held,
-                file_limit=evidence.provider_file_limit,processing_limit=min(evidence.processing_limit,processing_limit()),
-                platform_limit=evidence.platform_limit,delivery_verified=evidence.delivery_verified,
-                spending_control_verified=evidence.spending_control_verified)
+            limit = connection_limit(service.connect, evidence, provider, subject)
             # Include zero-capacity authorized connections for existing recovery, not new uploads.
             choices.append({"connectionId":connection_id,"provider":provider,"maxUploadBytes":limit})
         except Exception:
             continue
     return choices
+
+
+def connection_limit(connect, evidence, provider, subject):
+    with connect() as db, db.cursor() as cur:
+        cur.execute("""SELECT COALESCE(sum(size_bytes),0) FROM mobster_creator_storage_reservation
+            WHERE provider=%s AND provider_subject=%s AND released_at IS NULL""",(provider,subject))
+        held = int(cur.fetchone()[0])
+    return effective_upload_limit(available_bytes=evidence.available_bytes,reserved_bytes=held,
+        file_limit=evidence.provider_file_limit,processing_limit=min(evidence.processing_limit,processing_limit()),
+        platform_limit=evidence.platform_limit,delivery_verified=evidence.delivery_verified,
+        spending_control_verified=evidence.spending_control_verified)
