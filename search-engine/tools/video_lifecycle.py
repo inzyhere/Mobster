@@ -23,6 +23,7 @@ from video_dataset_rotation import rotate
 from common_crawl_cdx_manifest import latest_collection
 from bulk_video_archive import bootstrap
 from federated_video_catalogue import discover_with_bootstrap
+from public_topic_catalogue import discover_topics
 from lightweight_video_discovery import rotating_sample as sample_cdx
 from mobster.crawled_video_snapshot import directory_manifest, directory_batches, import_snapshot
 
@@ -217,7 +218,8 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
               run_cycle=cycle,run_publish=publish,sleep=time.sleep,auto_discover=False,
               dataset_crawl=None,dataset_mib=768,dataset_partitions=4,existing_samples=(),
               archive_parquet=(),archive_limit=120,archive_mib=24,run_archive=bootstrap,
-              federated=False,run_catalogue=discover_with_bootstrap,lightweight_cdx=None,run_cdx=sample_cdx):
+              federated=False,run_catalogue=discover_with_bootstrap,lightweight_cdx=None,run_cdx=sample_cdx,
+              run_topics=discover_topics):
     if not 1<=cycles<=96 or not 300<=interval<=86400:
         raise ValueError("invalid cycle/interval bounds")
     if encoder is not None and not dsn:
@@ -313,6 +315,18 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
                     extra.extend(catalogue_urls)
                     print(json.dumps({"federated_candidates":len(catalogue_urls)}),flush=True)
                     stage="discovery"
+                topic_urls=[]
+                if federated and auto_discover:
+                    stage="public_topic_discovery"
+                    topic_path=work/"public-topic-catalogue.json"
+                    try:
+                        topic_urls=run_topics(topic_path,dsn=dsn)
+                    except (OSError,ValueError,EOFError) as exc:
+                        print(json.dumps({"public_topic_catalogue":"unavailable","error_type":type(exc).__name__}),flush=True)
+                    options["topic_path"]=topic_path
+                    options["topic_candidates"]=topic_urls
+                    extra.extend(topic_urls)
+                    stage="discovery"
                 cdx_urls=[]
                 if lightweight_cdx:
                     stage="lightweight_cdx"
@@ -323,7 +337,7 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
                     extra.extend(cdx_urls)
                     stage="discovery"
                 if auto_discover:
-                    hosts,selected,added=expand_scope(data,work,hosts,extra,[*catalogue_urls,*archive_urls,*cdx_urls])
+                    hosts,selected,added=expand_scope(data,work,hosts,extra,[*catalogue_urls,*topic_urls,*archive_urls,*cdx_urls])
                     options["sitemap_hosts"]=selected
                     print(json.dumps({"automatic_scope":len(hosts),"new_hosts":added,
                                       "sitemap_hosts":len(selected)}),flush=True)
