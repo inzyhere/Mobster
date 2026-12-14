@@ -4,6 +4,9 @@ Only already ranked strict video results enter here. Never infer native
 creator relationships from external publisher display names.
 """
 from datetime import date
+from collections import Counter
+from .video_search import tokens
+from .video_query_expansion import topic_concept
 
 from .recommendation import engine
 from .recommendation.service import adapt_profile
@@ -18,6 +21,59 @@ def _upload_date(value):
         return date.fromisoformat(value[:10]).strftime("%Y%m%d")
     except ValueError:
         return ""
+
+
+def _multilingual_topics(value):
+    if not isinstance(value,str):
+        return set()
+    keys=set()
+    for token in tokens(value[:512])[:48]:
+        concept=topic_concept(token)
+        if concept:
+            keys.add("topic:"+concept)
+        elif not token.isascii() and not token.isdigit():
+            keys.add("word:"+token)
+    return keys
+
+
+def _history_interests(profile,query):
+    """Read only the existing account-scoped, opted-in search history.
+
+    No synthetic events, model retraining, extra writes or history disclosure.
+    Ignore concepts already present in the active query: these belong to
+    relevance rather than the tie-breaking interest signal.
+    """
+    history=profile.get("searched_queries")
+    if not isinstance(history,(list,tuple)):
+        return {}
+    active=_multilingual_topics(query)
+    counts=Counter()
+    for value in history[:30]:
+        counts.update(_multilingual_topics(value)-active)
+    return {key:min(3,count) for key,count in counts.items()}
+
+
+def _history_tiebreak(ordered,query,profile):
+    interests=_history_interests(profile,query)
+    strength=max(0.0,min(1.0,engine._safe_float(profile.get("personalization_strength"),0.65)))
+    if not interests or not strength:
+        return sorted(ordered,key=lambda row:-row["relevance_tier"])
+    # Preserve explicit negative interests and the shared model's ordering.
+    # A positive history match can move at most two model-ranking positions
+    # inside its query-relevance tier. No extra candidates are admitted.
+    negatives=set()
+    for key in ("disliked_titles","skipped_titles"):
+        values=profile.get(key) or []
+        if isinstance(values,(list,tuple)):
+            for value in values[:100]:
+                negatives.update(_multilingual_topics(value))
+    def key(pair):
+        position,row=pair
+        topics=_multilingual_topics(row["title"])
+        bonus=0 if topics & negatives else min(2.0,
+            sum(interests.get(topic,0) for topic in topics)*strength)
+        return (-row["relevance_tier"],position-bonus,position)
+    return [row for _,row in sorted(enumerate(ordered),key=key)]
 
 
 def rerank(rows, query, profile, catalogue):
