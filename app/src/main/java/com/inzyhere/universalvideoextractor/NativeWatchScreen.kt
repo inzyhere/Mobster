@@ -1669,7 +1669,6 @@ internal fun ResolvedMediaPlayer(
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx -> SwipeThroughMediaPlayerView(ctx).apply {
-                        this.player = player
                         configureMobsterSubtitleStyle(18f)
                         useController = false
                         setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
@@ -1678,11 +1677,15 @@ internal fun ResolvedMediaPlayer(
                         resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
                     } },
                     update = {
-                        it.player = player
+                        val role = if (presentationMotion != null) MobsterVideoSurface.Role.WATCH
+                            else MobsterVideoSurface.Role.INLINE
+                        if (role == MobsterVideoSurface.Role.WATCH || !VideoPresentation.active) {
+                            MobsterVideoSurface.attach(it, player, role)
+                        } else MobsterVideoSurface.detach(it)
                         it.resizeMode = resize
                         it.useController = false
                     },
-                    onRelease = { it.player = null }
+                    onRelease = { MobsterVideoSurface.detach(it) }
                 )
 
                 // Keep the poster visible until the first decoded frame arrives.
