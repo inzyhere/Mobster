@@ -248,6 +248,9 @@ internal object PlaybackStreamResolver {
         // cookies and non-allowlisted headers before cache-keying or provider calls.
         val safeHeadersJson = MediaRequestHeaders.sanitizeJson(headersJson, pageUrl)
         val key = keyFor(pageUrl, safeHeadersJson, preferredVideoCodec, maxVideoHeight, contentContext, audioOnly)
+        // A forced caller may join a refresh already in flight, but must not
+        // reuse the entry that was visible when this request began.
+        val entryAtRequest = synchronized(lock) { entries[key] }
         val keyLockEntry = mutexFor(key)
         val keyMutex = keyLockEntry.mutex
         val wasInFlight = synchronized(lock) {
@@ -259,18 +262,16 @@ internal object PlaybackStreamResolver {
             val lockWaitMs = SystemClock.elapsedRealtime() - lockWaitStartedAt
             val now = SystemClock.elapsedRealtime()
             synchronized(lock) {
-                if (forceRefresh) {
-                    entries.remove(key)
-                } else {
-                    entries[key]?.takeIf { it.expiresAtMs > now }?.let {
-                        Log.d(
-                            "MobsterPlaybackMetrics",
-                            "resolver_cache_hit lock_wait_ms=$lockWaitMs inflight_deduplicated=$wasInFlight"
-                        )
-                        return@withLock it.payload
-                    }
-                    entries.remove(key)
+                entries[key]?.takeIf {
+                    canReuseResolvedEntry(forceRefresh, it !== entryAtRequest, it.expiresAtMs, now)
+                }?.let {
+                    Log.d(
+                        "MobsterPlaybackMetrics",
+                        "resolver_cache_hit lock_wait_ms=$lockWaitMs inflight_deduplicated=$wasInFlight"
+                    )
+                    return@withLock it.payload
                 }
+                entries.remove(key)
             }
 
             val startedAt = SystemClock.elapsedRealtime()
@@ -356,7 +357,14 @@ internal object PlaybackStreamResolver {
                 "resolver_ms=${SystemClock.elapsedRealtime() - startedAt} lock_wait_ms=$lockWaitMs " +
                     "success=$hasPlayableUrl mode=$mode cache_ttl_ms=$ttlMs inflight_deduplicated=$wasInFlight"
             )
-            payload
+            if (hasPlayableUrl && ttlMs == 0L) {
+                // A just-resolved signed stream can already be unusable. Return
+                // a recoverable failure rather than handing it to the decoder.
+                JSONObject().put("ok", false)
+                    .put("error_code", "expired_stream_url")
+                    .put("error", "The resolved stream expired. Retry to refresh it.")
+                    .put("retryable", true).toString()
+            } else payload
             }
         } finally {
             releaseMutex(key, keyLockEntry)
@@ -371,3 +379,8 @@ internal object PlaybackStreamResolver {
         synchronized(lock) { entries.remove(key) }
     }
 }
+
+/** A force refresh may reuse only a fresh replacement created after its request began. */
+internal fun canReuseResolvedEntry(forceRefresh: Boolean, replacedSinceRequest: Boolean,
+                                   expiresAtMs: Long, nowMs: Long): Boolean =
+    expiresAtMs > nowMs && (!forceRefresh || replacedSinceRequest)
