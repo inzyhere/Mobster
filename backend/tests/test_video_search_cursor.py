@@ -100,9 +100,28 @@ class VideoCursorTests(unittest.TestCase):
                 ({"rust":([b],False)},[])]):
             first=request(q="camera",limit=1)
             second=request(q="camera",limit=1,page=1,cursor=first["next_cursor"])
-            self.assertEqual(second["results"],[])
+            self.assertEqual(second["results"][0]["url"],b["url"])
             self.assertEqual(second["duplicates_suppressed"],1)
+            self.assertEqual(second["skipped_duplicate_windows"],1)
+            self.assertFalse(second["has_more"])
+            self.assertIsNone(second["next_cursor"])
+
+
+    def test_duplicate_only_scan_has_bounded_work_and_retains_continuation(self):
+        from backend.mobster.video_search import row
+        gateway=SearchGateway(MagicMock(),enabled=True,cursor_secret=b"x"*32)
+        item=row("Camera review","https://example.org/watch/a",provider="Index")
+        start=MagicMock()
+        def request(**params):
+            return json.loads(gateway({"PATH_INFO":"/search","REQUEST_METHOD":"GET",
+                                       "QUERY_STRING":urlencode(params)},start)[0])
+        with patch("backend.mobster.search_gateway.gather",return_value=({"rust":([item],True)},[])) as gather:
+            first=request(q="camera",limit=1)
+            second=request(q="camera",limit=1,page=1,cursor=first["next_cursor"])
+            self.assertEqual(gather.call_count,4)
+            self.assertEqual(second["results"],[])
+            self.assertEqual(second["duplicates_suppressed"],3)
             self.assertTrue(second["has_more"])
-            third=request(q="camera",limit=1,page=2,cursor=second["next_cursor"])
-            self.assertEqual(third["results"][0]["url"],b["url"])
-            self.assertFalse(third["has_more"])
+            codec=gateway.cursor_codec
+            state=codec.resolve(second["next_cursor"],codec.scope("camera",1,["rust"]),2,["rust"])
+            self.assertEqual(state["rust"][0],4)
