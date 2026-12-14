@@ -13,6 +13,14 @@ _GROUPS = (
     ("astronomy", "खगोलशास्त्र", "فلکیات"),
     ("documentary", "डॉक्यूमेंट्री", "دستاویزی"),
     ("animation", "एनिमेशन", "اینیمیشن"),
+    ("story", "कहानी", "کہانی", "kahani", "kahaani"),
+    ("shayari", "शायरी", "شاعری", "shairi"),
+    ("comedy", "कॉमेडी", "کامیڈی"),
+    ("song", "गाना", "گانا", "gaana", "gana"),
+    ("recipe", "रेसिपी", "ریسپی", "recipie"),
+    ("tutorial", "ट्यूटोरियल", "ٹیوٹوریل", "tutoral"),
+    ("dance", "नृत्य", "رقص", "nritya", "raqs"),
+    ("history", "इतिहास", "تاریخ", "itihaas", "itihas"),
 )
 _ALIASES = {word: group for group in _GROUPS for word in group}
 MAX_VARIANTS = 8
