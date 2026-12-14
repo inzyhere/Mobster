@@ -19,36 +19,17 @@ import androidx.lifecycle.lifecycleScope
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Surface
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.lazy.grid.items
 import androidx.activity.compose.BackHandler
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
@@ -399,54 +380,10 @@ private fun ExtractorScreen(
                 ?: if (initialNotificationId != null) 5 else 0
         )
     }
-    var officialVideo by remember(nativeFeedOwner, legacyFeedOwner) { mutableStateOf<PlayerQueueItem?>(null) }
-    var officialResume by remember(nativeFeedOwner, legacyFeedOwner) { mutableStateOf<MobsterVideoHandoff.Official?>(null) }
-    val musicSessionActive by MobsterPlaybackService.musicSessionActive.collectAsState()
-    LaunchedEffect(musicSessionActive) {
-        if (musicSessionActive) {
-            officialVideo = null
-            officialResume = null
-            MobsterVideoHandoff.takeOfficial()
-        }
-    }
     var previousPlaybackTab by remember { mutableIntStateOf(activeTab) }
-    val handoffLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    var handoffResumed by remember(handoffLifecycle) {
-        mutableStateOf(handoffLifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
-    }
-    DisposableEffect(handoffLifecycle) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, _ ->
-            handoffResumed = handoffLifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
-        }
-        handoffLifecycle.addObserver(observer)
-        onDispose { handoffLifecycle.removeObserver(observer) }
-    }
-    val pendingOfficial by MobsterVideoHandoff.official.collectAsState()
-    LaunchedEffect(pendingOfficial, handoffResumed) {
-        if (handoffResumed && pendingOfficial != null) {
-            MobsterVideoHandoff.takeOfficial()?.let {
-                MobsterPlaybackService.stopForExplicitVideo()
-                if (activeTab == 2) {
-                    activeTab = 0
-                    previousPlaybackTab = 0
-                }
-                officialResume = it
-                officialVideo = it.item
-            }
-        }
-    }
-    val onOfficialVideo: (String?, String, String) -> Unit = { source, name, artwork ->
-        officialResume = null
-        if (source == null) officialVideo = null
-        else {
-            MobsterPlaybackService.stopForExplicitVideo()
-            officialVideo = PlayerQueueItem(url = source, title = name, thumbnail = artwork, platform = "YouTube")
-        }
-    }
     LaunchedEffect(activeTab) {
         if (previousPlaybackTab != activeTab) {
             MobsterPlaybackService.stopForSurfaceChange()
-            officialVideo = null
             previousPlaybackTab = activeTab
         }
     }
@@ -477,9 +414,7 @@ private fun ExtractorScreen(
         if (requestedTab in setOf(0, 2, 3, 5, 6, 7, 12)) activeTab = requestedTab
     }
     BackHandler(enabled = true) {
-        if (officialVideo != null) {
-            officialVideo = null
-        } else if (activeTab == 7) {
+        if (activeTab == 7) {
             activeTab = notificationsReturnTab
         } else if (activeTab == 1) {
             // Return to the surface that opened History (Home or Me).
@@ -654,7 +589,6 @@ private fun ExtractorScreen(
                     onOpenMovies = { activeTab = 11 },
                     onOpenMusic = { activeTab = 12 },
                     homeReselectKey = homeReselectKey,
-                    onOfficialVideo = onOfficialVideo
                 )
             }
             1 -> Box(Modifier.fillMaxSize().padding(padding)) { WatchHistoryScreen() }
@@ -665,7 +599,6 @@ private fun ExtractorScreen(
                     initialFeedQuery = "Live videos",
                     onSearch = { context.startActivity(android.content.Intent(context, DiscoverySearchActivity::class.java).putExtra(DiscoverySearchActivity.EXTRA_QUERY, "")) },
                     onOpenNotifications = { notificationsReturnTab = 6; activeTab = 7 },
-                    onOfficialVideo = onOfficialVideo
                 )
             }
             12 -> Box(Modifier.fillMaxSize().padding(padding)) {
@@ -744,20 +677,9 @@ private fun ExtractorScreen(
         }
         }
         }
-        if (activeTab != 2 && officialVideo != null && !musicSessionActive) {
-            officialVideo?.let { item ->
-                key(item.url, officialResume?.issued) {
-                    MobsterOfficialVideoHost(item, Modifier.align(Alignment.BottomEnd).padding(padding),
-                        initiallyExpanded = officialResume?.expanded ?: false,
-                        initialPositionMs = officialResume?.takeIf { it.item.url == item.url }?.positionMs ?: 0L,
-                        initialPlaying = officialResume?.takeIf { it.item.url == item.url }?.playing ?: true,
-                        onClose = { officialVideo = null; officialResume = null })
-                }
-            }
-        }
         run {
             MobsterPlaybackMiniPlayer(
-                audioOnlySurface = activeTab == 2 || officialVideo != null,
+                audioOnlySurface = activeTab == 2,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(padding),
                 onOpen = { mediaUrl, title, artwork, _ ->
                     context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {

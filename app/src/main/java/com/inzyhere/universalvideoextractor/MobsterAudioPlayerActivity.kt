@@ -192,7 +192,7 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
         artist = localMetadata?.artist?.takeIf { it.isNotBlank() } ?: track.artist.ifBlank { track.uploader.ifBlank { "Mobster Music" } }, artworkUrl = track.thumbnail,
         localArtwork = localMetadata?.artwork,
         positionMs = position, durationMs = duration, isPlaying = ready && playing, isBuffering = current == null || current.loading || (ready && buffering),
-        canGoPrevious = ready && current?.history?.isNotEmpty() == true, canGoNext = current?.queue?.isNotEmpty() == true,
+        canGoPrevious = current?.history?.isNotEmpty() == true, canGoNext = current?.queue?.isNotEmpty() == true,
         onPlayPause = { if (!ready) Unit else if (player.playWhenReady && player.playbackState != Player.STATE_ENDED) player.pause()
             else { if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L); player.play() } },
         onPrevious = { service.previousAudio() }, onNext = { service.nextAudio() },
@@ -213,7 +213,7 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
                 scope.launch { NativeMusicDownload.enqueueWithFeedback(context, track, account) }
             } }
         } else if (ready && current?.localUri == null &&
-            MobsterPlaybackRouter.route(track.url) !is MobsterPlaybackRouter.Route.OfficialPlayer &&
+            MobsterPlaybackRouter.youtubeVideoId(track.url) == null &&
             (track.url.startsWith("https://") || track.url.startsWith("http://"))) {
             { downloadTrack = track }
         } else null,

@@ -172,7 +172,7 @@ internal fun MobsterPlayerChrome(
     Box(modifier) {
         if (isFullscreen && controlsVisible && mediaTitle.isNotBlank()) {
             Surface(
-                modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
+                modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, end = 112.dp, top = 12.dp),
                 color = Color.Black.copy(alpha = .68f),
                 contentColor = Color.White,
                 shape = RoundedCornerShape(8.dp)
@@ -181,7 +181,7 @@ internal fun MobsterPlayerChrome(
                     mediaTitle,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -213,7 +213,7 @@ internal fun MobsterPlayerChrome(
                     "10s",
                     color = Color.White,
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Medium
                 )
             }
         }
@@ -242,7 +242,7 @@ internal fun MobsterPlayerChrome(
             )
         }
 
-        if (isFullscreen && controlsVisible) {
+        if (isFullscreen && controlsVisible && !seekFeedback && !simpleFeedback && gestureFeedback.isBlank()) {
             MobsterPlayerCenterButton(
                 isPlaying = isPlaying,
                 onClick = onPlayPause,
@@ -301,7 +301,7 @@ internal fun MobsterPlayerCenterButton(
 }
 
 @Composable
-private fun MobsterSlimSeekBar(
+internal fun MobsterSlimSeekBar(
     positionMs: Long,
     durationMs: Long,
     onSeek: (Long) -> Unit,

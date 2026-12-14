@@ -51,10 +51,14 @@ internal object PlaybackStreamResolver {
                     "Playback extraction context was not initialized"
                 }
                 ensureVidzapPython(appContext)
+                // Resolve Shorts, shared and embedded links as a single video.
+                // Keep the original URL as the queue key and playback identity.
+                val source = MobsterPlaybackRouter.youtubeVideoId(request.sourceUrl)
+                    ?.let { "https://www.youtube.com/watch?v=$it" } ?: request.sourceUrl
                 val rawHeaders = JSONObject(request.headers)
                 val payload = Python.getInstance().getModule("feed_bridge").callAttr(
                     "resolve_playback_url",
-                    request.sourceUrl,
+                    source,
                     appContext.applicationInfo.nativeLibraryDir + "/libqjs.so",
                     rawHeaders.toString(),
                     request.preferredVideoCodec.orEmpty(),
@@ -219,11 +223,6 @@ internal object PlaybackStreamResolver {
                     return@withContext JSONObject().put("ok", false)
                         .put("error_code", "invalid_source_url")
                         .put("error", "This source URL is not a supported public HTTP(S) address.").toString()
-                is MobsterPlaybackRouter.Route.OfficialPlayer ->
-                    return@withContext JSONObject().put("ok", false)
-                        .put("error_code", "official_player_required")
-                        .put("error", "This provider requires its official embedded player.")
-                        .put("provider_id", route.providerId).toString()
                 is MobsterPlaybackRouter.Route.NativeMedia -> {
                     Log.d("MobsterPlaybackMetrics", "source_route=native delivery=${route.delivery}")
                     val safeHeaders = MediaRequestHeaders.sanitizeJson(headersJson, pageUrl)
@@ -235,8 +234,14 @@ internal object PlaybackStreamResolver {
                     }
                     return@withContext result.toString()
                 }
-                is MobsterPlaybackRouter.Route.ResolveProvider ->
+                is MobsterPlaybackRouter.Route.ResolveProvider -> {
+                    if (audioOnly && route.providerId == "youtube") {
+                        return@withContext JSONObject().put("ok", false)
+                            .put("error_code", "video_only")
+                            .put("error", "Open this video in the video player.").toString()
+                    }
                     Log.d("MobsterPlaybackMetrics", "source_route=provider adapter=${route.providerId}")
+                }
                 MobsterPlaybackRouter.Route.WebPageFallback -> Unit
             }
         }
