@@ -473,6 +473,9 @@ class FeedHttpApi:
                     except Exception:
                         self._rollback(connection)
                         profile, catalogue = {}, {}
+                if payload.get("primary") is True:
+                    from .provider_batch import filter_hidden_creators
+                    result = filter_hidden_creators(result, profile)
                 if result["items"]:
                     try:
                         result = rank_batch(result, profile, catalogue)
