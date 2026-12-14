@@ -44,12 +44,14 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.Switch
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
 import org.json.JSONArray
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.ThumbDown
@@ -312,6 +314,7 @@ private fun PlayerScreen(
     var showDownloadOptions by remember(url) { mutableStateOf(false) }
     var fullscreen by remember(url) { mutableStateOf(startFullscreen) }
     var ended by remember(url) { mutableStateOf(false) }
+    var endSuggestionDismissed by remember(url) { mutableStateOf(false) }
     val suppressionOwner by MobsterSession.accountId.collectAsState()
     var hiddenCreators by remember(url, suppressionOwner) { mutableStateOf(FeedEngagement.hiddenCreators(context)) }
     var recommendationItems by remember(url) { mutableStateOf(upNext.filter {
@@ -668,52 +671,52 @@ private fun PlayerScreen(
         if (fullscreen) fullscreen = false else minimizeVideo()
     }
 
-    // Fullscreen is a dedicated player surface: lock to landscape, draw edge-to-edge,
-    // and hide both system bars. Restore the exact prior window/orientation state on exit.
+    // The host owns edge-to-edge policy. Only override orientation and bar flags
+    // during fullscreen, restoring the captured values without altering host insets.
     DisposableEffect(fullscreen, activity) {
-        val window = activity?.window
-        val decor = window?.decorView
+        val decor = activity?.window?.decorView
         if (fullscreen) {
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-            window?.let { androidx.core.view.WindowCompat.setDecorFitsSystemWindows(it, false) }
-            decor?.systemUiVisibility = (View.SYSTEM_UI_FLAG_FULLSCREEN
+            decor?.systemUiVisibility = (originalSystemUiVisibility
+                or View.SYSTEM_UI_FLAG_FULLSCREEN
                 or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                 or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                 or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                 or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                 or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
-        } else {
-            activity?.requestedOrientation = originalRequestedOrientation
-            window?.let { androidx.core.view.WindowCompat.setDecorFitsSystemWindows(it, true) }
-            decor?.systemUiVisibility = originalSystemUiVisibility
         }
         onDispose {
-            activity?.requestedOrientation = originalRequestedOrientation
-            decor?.systemUiVisibility = originalSystemUiVisibility
+            if (fullscreen) {
+                activity?.requestedOrientation = originalRequestedOrientation
+                decor?.systemUiVisibility = originalSystemUiVisibility
+            }
         }
     }
 
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomEnd) {
-        val compact = minOf(maxWidth * .52f, 230.dp)
+        val compact = minOf(maxWidth * .52f, 230.dp, (maxHeight * .5f) * (16f / 9f))
         val smallHeight = compact * (9f / 16f)
         val travel = with(LocalDensity.current) { (maxHeight - smallHeight).toPx().coerceAtLeast(1f) }
         val margin = (1f - expansion)
-        Column(Modifier.padding(end = 8.dp * margin, bottom = 88.dp * margin)
+        val bottomMargin = minOf(88.dp, (maxHeight - smallHeight).coerceAtLeast(0.dp))
+        val statusInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        Column(Modifier.padding(end = 8.dp * margin, bottom = bottomMargin * margin)
             .width(compact + (maxWidth - compact) * expansion)
             .height(smallHeight + (maxHeight - smallHeight) * expansion)
             .graphicsLayer { translationY = motion.downwardOverdrag }
-            .background(MaterialTheme.colorScheme.background)) {
+            .clip(RoundedCornerShape(12.dp * margin))
+            .background(if (fullscreen) Color.Black else MaterialTheme.colorScheme.background)) {
             if (!fullscreen) {
-                Row(
-                    Modifier.fillMaxWidth().height(80.dp * expansion).statusBarsPadding()
-                        .mobsterPlayerDrag(motion, travel)
-                        .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = { minimizeVideo() }) { Icon(Icons.Outlined.ArrowBack, contentDescription = "Minimize player") }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                        Text(title, style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // Clip shrinking chrome so no invisible hit areas survive in compact mode.
+                val headerHeight = (48.dp + statusInset) * expansion
+                Box(Modifier.fillMaxWidth().height(headerHeight).clipToBounds()
+                    .mobsterPlayerDrag(motion, travel)
+                    .graphicsLayer { alpha = ((expansion - .65f) / .35f).coerceIn(0f, 1f) }) {
+                    if (expansion > .85f) {
+                        IconButton(onClick = { minimizeVideo() },
+                            modifier = Modifier.align(Alignment.BottomStart)) {
+                            Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = "Minimize player")
+                        }
                     }
                 }
             }
@@ -744,16 +747,47 @@ private fun PlayerScreen(
                     onMetadata = { description = it },
                     onPlayingChanged = {
                         playing = it
-                        if (it) ended = false
+                        if (it) {
+                            ended = false
+                            endSuggestionDismissed = false
+                        }
                     },
                     onEnded = { ended = true; advanceQueue() }
                 )
 
-                if (ended && expansion > .9f) recommendationItems.firstOrNull()?.let { next ->
-                    androidx.compose.material3.Button(
-                        onClick = { launchQueuedVideo(next, recommendationItems.drop(1)) },
-                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 42.dp)
-                    ) { Text("Up next · " + next.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                if (ended && !endSuggestionDismissed && expansion > .9f && !nextNavigationStarted) {
+                    recommendationItems.firstOrNull()?.let { next ->
+                        Surface(Modifier.fillMaxSize(), color = Color.Black.copy(alpha = .94f),
+                            contentColor = Color.White) {
+                            Column(Modifier.fillMaxSize().padding(12.dp),
+                                verticalArrangement = Arrangement.Center) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Suggested video", Modifier.weight(1f),
+                                        style = MaterialTheme.typography.labelLarge)
+                                    IconButton(onClick = { endSuggestionDismissed = true }) {
+                                        Icon(Icons.Outlined.Close, "Dismiss suggested video", tint = Color.White)
+                                    }
+                                }
+                                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                                    .clickable { launchQueuedVideo(next, recommendationItems.drop(1)) },
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    AsyncImage(model = next.thumbnail, contentDescription = null,
+                                        modifier = Modifier.fillMaxWidth(.48f).aspectRatio(16f / 9f)
+                                            .clip(RoundedCornerShape(8.dp)),
+                                        contentScale = ContentScale.Crop)
+                                    Column(Modifier.weight(1f)) {
+                                        Text(next.title, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.titleSmall)
+                                        if (next.uploader.isNotBlank()) Text(next.uploader,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            color = Color.White.copy(alpha = .7f),
+                                            style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 // Pulse is mounted only for an eligible currently-live session opened in Mobster.
                 // Ordinary VOD and third-party playback never receive this layer.
@@ -1639,7 +1673,8 @@ internal fun ResolvedMediaPlayer(
             }
             var playerIsPlaying by remember(player) { mutableStateOf(player.isPlaying) }
             val controlsVisibility = rememberMobsterPlayerControlsVisibility(player, playerIsPlaying, isFullscreen)
-            val fullscreenControlsVisible = controlsVisibility.visible && (presentationMotion?.progress ?: 1f) > .85f
+            val fullscreenControlsVisible = controlsVisibility.visible &&
+                (isFullscreen || (presentationMotion?.progress ?: 1f) > .85f)
             fun revealFullscreenControls() {
                 controlsVisibility.reveal()
             }
@@ -1764,8 +1799,7 @@ internal fun ResolvedMediaPlayer(
                                     revealFullscreenControls()
                                     if (player.isCurrentMediaItemSeekable) {
                                         val forward = point.x >= size.width / 2f
-                                        val target = if (forward) player.currentPosition + 10_000L
-                                            else (player.currentPosition - 10_000L).coerceAtLeast(0L)
+                                        val target = mobsterSeekTarget(player.currentPosition, player.duration, if (forward) 10_000L else -10_000L)
                                         player.seekTo(target)
                                         currentPosition = target
                                         gestureMessage = if (forward) "10s ⏩⏩" else "10s ⏪⏪"
@@ -1864,6 +1898,8 @@ internal fun ResolvedMediaPlayer(
                     isPlaying = playerIsPlaying,
                     positionMs = currentPosition,
                     durationMs = totalDuration,
+                    isLive = isLiveStream,
+                    seekEnabled = player.isCurrentMediaItemSeekable,
                     playbackFeedback = playbackFeedback,
                     gestureFeedback = gestureMessage,
                     onPlayPause = {
