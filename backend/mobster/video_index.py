@@ -13,7 +13,7 @@ import unicodedata
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from urllib.parse import urlsplit
-from .video_search import public_url,document_page,row,identity,episode,tokens,_EPISODE,watch_page,specific_video_metadata,_is_cjk
+from .video_search import public_url,document_page,row,identity,episode,tokens,_EPISODE,watch_page,specific_video_metadata,cjk_query_parts
 from .video_query_expansion import variants
 
 MAX_XML=10*1024*1024
@@ -143,9 +143,8 @@ def search_index(connection,query,page,count,*,safe_only=False):
     season,number=episode(query) or (None,None)
     alternatives = [" ".join(v) for v in variants(terms[:24])[1:]] if season is None else []
     normalized=unicodedata.normalize("NFKC",query).casefold().strip()
-    cjk_parts=normalized.split()
-    cjk=bool(cjk_parts and sum(map(len,cjk_parts))<=32 and
-             all(_is_cjk(ch) for part in cjk_parts for ch in part))
+    cjk_parts,other_parts=cjk_query_parts(query) if season is None else ([],[])
+    cjk=bool(cjk_parts)
     source="mobster_general_video_search_document" if safe_only else "mobster_video_search_document"
     with connection.cursor() as cur:
         if cjk:
@@ -154,15 +153,17 @@ def search_index(connection,query,page,count,*,safe_only=False):
             # Bound query length and retain the same strict freshness gate.
             checks=" AND ".join("strpos(normalize(title,NFKC),%s)>0" for _ in cjk_parts)
             chars=sorted(set("".join(cjk_parts)))
+            other_check=" AND title_tokens @@ plainto_tsquery('simple',%s)" if other_parts else ""
+            other_params=(" ".join(other_parts),) if other_parts else ()
             cur.execute(f"""SELECT title,watch_url,thumbnail_url,duration_seconds,published_at
                 FROM {source}
                 WHERE admission_kind='primary_watch'
                   AND observed_at >= now()-interval '30 days'
                   AND regexp_split_to_array(normalize(title,NFKC),'') @> %s::text[]
-                  AND """+checks+"""
+                  AND """+checks+other_check+"""
                 ORDER BY (normalize(title,NFKC)=%s) DESC,
                     published_at DESC NULLS LAST,canonical_key
-                LIMIT %s OFFSET %s""",(chars,*cjk_parts,normalized,count+1,page*count))
+                LIMIT %s OFFSET %s""",(chars,*cjk_parts,*other_params,normalized,count+1,page*count))
         elif alternatives:
             # Construct only fixed SQL fragments, bind every text argument.
             # Exact hits sort before expanded hits even on subsequent pages.
