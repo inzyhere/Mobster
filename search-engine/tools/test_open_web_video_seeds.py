@@ -31,7 +31,12 @@ class OpenWebSeedsTests(unittest.TestCase):
                 fetch_time TIMESTAMP,fetch_status INTEGER,content_mime_type VARCHAR,
                 url_protocol VARCHAR,url_path VARCHAR,url_query VARCHAR)""")
             for domain, path in [("one.org","/video/1"),("one.org","/video/2"),
-                                 ("two.org","/watch/3"),("three.org","/blog/video/4")]:
+                                 ("two.org","/watch/3"),("three.org","/blog/video/4"),
+                                 ("four.org","/collections/shorts/products/item"),
+                                 ("five.org","/podcast/episode/1"),
+                                 ("six.org","/videos/category/page/2"),
+                                 ("seven.org","/w/index.php/Person"),
+                                 ("adult.example","/video/1")]:
                 db.execute("INSERT INTO captures VALUES (?, ?, now(),200,'text/html','https',?,NULL)",
                            ["https://"+domain+path,domain,path])
             db.execute("COPY captures TO '"+str(file).replace("'","''")+"' (FORMAT PARQUET)")
@@ -49,3 +54,13 @@ class OpenWebSeedsTests(unittest.TestCase):
             return SimpleNamespace(stdout='url,domain\nhttps://one.org/video/1,one.org\n')
         self.assertEqual(select_candidates_cli("duckdb",[Path("/tmp/a'b.parquet")],10,3,run=run),
                          [("https://one.org/video/1","one.org")])
+
+    def test_encoded_navigation_is_rejected_at_export(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output=Path(tmp)/"seeds.txt"
+            report=export_candidates([
+                ("https://example.org/video/1","example.org"),
+                ("https://example.org/%63ategory/video/2","example.org"),
+                ("https://adult.example/video/3","adult.example")],output)
+            self.assertEqual(report["candidate_urls"],1)
+            self.assertTrue(report["publisher_review_required"])
