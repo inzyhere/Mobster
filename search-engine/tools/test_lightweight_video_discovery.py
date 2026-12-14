@@ -103,3 +103,56 @@ class LightweightTests(unittest.TestCase):
             second=sample(work,"CC-MAIN-2026-47",now=2000,**options)
             self.assertEqual(len(second),4)
             self.assertFalse(set(first)&set(second))
+
+
+    def test_targeted_rotation_preserves_acknowledgements_and_cooldown(self):
+        import io
+        from urllib.parse import parse_qs,urlsplit
+        from lightweight_video_discovery import targeted_sample,TARGET_PREFIXES
+        class Client:
+            def __init__(self):
+                self.calls=[]
+            def open(self,request,timeout):
+                prefix=parse_qs(urlsplit(request.full_url).query)["url"][0]
+                self.calls.append(prefix)
+                urls={"framatube.org/w/*":"https://framatube.org/w/abcdefghijklmnopqrstuv",
+                      "www.ted.com/talks/*":"https://www.ted.com/talks/camera",
+                      "plus.nasa.gov/video/*":"https://plus.nasa.gov/video/moon"}
+                records=[{"url":urls[prefix],"status":"200","mime":"text/html"}] if prefix in urls else []
+                return io.BytesIO("\n".join(map(json.dumps,records)).encode())
+        with TemporaryDirectory() as tmp:
+            work=Path(tmp)
+            client=Client()
+            opts=dict(client=client,sleep=lambda _:None)
+            first=targeted_sample(work,"CC-MAIN-2026-47",now=100,**opts)
+            self.assertEqual(len(first),3)
+            self.assertEqual(len(client.calls),4)
+            self.assertEqual(targeted_sample(work,"CC-MAIN-2026-47",now=5000,**opts),first)
+            self.assertEqual(len(client.calls),4)
+            acknowledge(work,set(first))
+            self.assertEqual(targeted_sample(work,"CC-MAIN-2026-47",now=101,**opts),[])
+            self.assertEqual(len(client.calls),4)
+            second=targeted_sample(work,"CC-MAIN-2026-47",now=2000,**opts)
+            self.assertEqual(second,[])
+            self.assertEqual(client.calls[4:8],[h+p for h,p in TARGET_PREFIXES[4:]]+
+                             [TARGET_PREFIXES[0][0]+TARGET_PREFIXES[0][1]])
+
+    def test_rotating_sampler_never_switches_on_deferred_requests(self):
+        from lightweight_video_discovery import rotating_sample
+        with TemporaryDirectory() as tmp:
+            work=Path(tmp)
+            state=work/"cdx-sampling.json"
+            calls=[]
+            def global_lane(*args,**kwargs):
+                calls.append("global")
+                return []
+            def targeted_lane(*args,**kwargs):
+                calls.append("targeted")
+                return []
+            options=dict(run_global=global_lane,run_targeted=targeted_lane,now=100)
+            rotating_sample(work,"CC-MAIN-2026-47",**options)
+            for status,mode in [("deferred","global_ranges"),("ok","global_ranges"),
+                                ("deferred","targeted_prefix"),("ok","targeted_prefix")]:
+                state.write_text(json.dumps({"status":status,"mode":mode}))
+                rotating_sample(work,"CC-MAIN-2026-47",**options)
+            self.assertEqual(calls,["global","global","targeted","targeted","global"])
