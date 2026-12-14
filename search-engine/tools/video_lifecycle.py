@@ -257,6 +257,28 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
             extra=[u for path in candidate_files for u in read_lines(path)]
             stage="discovery"
             try:
+                # Retry an already validated export before starting another
+                # crawl. A failed DB connection must not lose an idle frontier's
+                # last export or trigger unnecessary repeated crawling.
+                if dsn:
+                    stage="publication"
+                    retry=pending_publication(work,dsn)
+                    if retry is not None:
+                        scope=set(hosts)
+                        registry=work/"publisher-registry.sqlite"
+                        if auto_discover and registry.exists():
+                            with closing(sqlite3.connect(registry.resolve().as_uri()+"?mode=ro",uri=True,timeout=5)) as db:
+                                scope.update(h for h, in db.execute("SELECT host FROM publisher"))
+                        publication=run_publish(retry,scope,dsn,encoder=encoder)
+                        clear_pending_publication(work)
+                        last={"cycle":n+1,"status":"ok","latest_snapshot":str(retry),
+                              "publication_recovered":True,**publication,
+                              "cdx_collection_status":cdx_selection_status}
+                        atomic_write(work/"lifecycle-status.json",json.dumps(last).encode())
+                        print(json.dumps(last),flush=True)
+                        if n+1<cycles: sleep(interval)
+                        continue
+                stage="discovery"
                 if dataset_crawl:
                     stage="dataset"
                     paths=rotate(work/"datasets"/dataset_crawl,dataset_crawl,max_mib=dataset_mib,
@@ -306,22 +328,6 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
                     print(json.dumps({"automatic_scope":len(hosts),"new_hosts":added,
                                       "sitemap_hosts":len(selected)}),flush=True)
                 publication={"database_applied":False,"embeddings_written":0}
-                # Retry an already validated export before starting another
-                # crawl. A failed DB connection must not lose an idle frontier's
-                # last export or trigger unnecessary repeated crawling.
-                if dsn:
-                    stage="publication"
-                    retry=pending_publication(work,dsn)
-                    if retry is not None:
-                        publication=run_publish(retry,set(hosts),dsn,encoder=encoder)
-                        clear_pending_publication(work)
-                        last={"cycle":n+1,"status":"ok","latest_snapshot":str(retry),
-                              "publication_recovered":True,**publication,
-                              "cdx_collection_status":cdx_selection_status}
-                        atomic_write(work/"lifecycle-status.json",json.dumps(last).encode())
-                        print(json.dumps(last),flush=True)
-                        if n+1<cycles: sleep(interval)
-                        continue
                 stage="discovery"
                 result=run_cycle(binary,data,work,hosts,extra,**options)
                 snapshot=None
