@@ -38,13 +38,22 @@ def byte_range(header, size):
 def checked_blocks(transfer, target, version, first, last, hashes):
     start = first // BLOCK * BLOCK
     end = min(target.size_bytes, (last // BLOCK + 1) * BLOCK) - 1
-    with closing(transfer.read(target, version, start, end)) as chunks:
-        for chunk in chunks:
-            if hashlib.sha256(chunk).hexdigest() != hashes[start // BLOCK]:
-                transfer.hide(target)
-                return
-            yield chunk[max(0, first-start):last-start+1]
-            start += len(chunk)
+    # An open-ended player range is not evidence that the viewer will watch
+    # the entire file. Request one block for startup, then bounded windows.
+    # Each window is charged before provider I/O, including abandoned requests.
+    window = BLOCK
+    while start <= end:
+        stop = min(end, start + window - 1)
+        with closing(transfer.read(target, version, start, stop)) as chunks:
+            for chunk in chunks:
+                if hashlib.sha256(chunk).hexdigest() != hashes[start // BLOCK]:
+                    transfer.hide(target)
+                    return
+                offset = start
+                start += len(chunk)
+                yield chunk[max(0, first-offset):last-offset+1]
+        require(start == stop + 1)
+        window = 4 * BLOCK
 
 
 def stream(head, rest):

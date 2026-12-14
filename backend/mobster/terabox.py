@@ -267,15 +267,47 @@ def configure_terabox(api, cloud=None):
     if not cloud or not cloud.accounts:
         return
 
-    def resolve(store, owner, cid, **expected):
-        return Transfer(cloud, owner, cid, **expected)
+    # Keep independently verified providers available when TeraBox is enabled.
+    existing = api.creator_multipart_service
+    publisher = api.creator_publication_service
+    if getattr(existing, "terabox", None) is cloud:
+        return
+    previous_capacity = existing.verify_capacity if existing else None
+    previous_resolve = existing.resolve if existing else None
+    previous_ready = (publisher.delivery_ready
+                      if publisher and publisher.multipart is existing else None)
+    store = existing.store if existing else cloud.store
+
+    def capacity(owner, cid):
+        provider, _, _ = store.read_authorization(owner, cid)
+        if provider == "terabox":
+            return cloud.capacity(owner, cid)
+        if previous_capacity is None:
+            raise MultipartUnavailable("provider capacity unavailable")
+        return previous_capacity(owner, cid)
+
+    def resolve(storage, owner, cid, **expected):
+        if expected["expected_provider"] == "terabox":
+            return Transfer(cloud, owner, cid, **expected)
+        if previous_resolve is None:
+            raise MultipartUnavailable("provider transfer unavailable")
+        return previous_resolve(storage, owner, cid, **expected)
 
     def available(transfer, target, version):
-        return isinstance(transfer, Transfer) and target.provider == "terabox" and version.isdigit()
+        if target.provider == "terabox":
+            return isinstance(transfer, Transfer) and version.isdigit()
+        return previous_ready is not None and previous_ready(transfer, target, version) is True
 
-    service = CreatorMultipartService(api.connection_factory, cloud.store, cloud.capacity, resolver=resolve)
+    service = existing or CreatorMultipartService(api.connection_factory, store, capacity, resolver=resolve)
+    service.verify_capacity = capacity
+    service.resolve = resolve
     service.terabox = cloud
     api.creator_multipart_service = service
-    api.creator_publication_service = CreatorPublicationService(service,
-        lambda db: api.repository_factory(db, api.cursor_secret), available)
-    api.media_delivery = CreatorCatalogueDelivery(api.media_delivery, service)
+    if publisher and publisher.multipart is service:
+        publisher.delivery_ready = available
+    else:
+        api.creator_publication_service = CreatorPublicationService(service,
+            lambda db: api.repository_factory(db, api.cursor_secret), available)
+    delivery = api.media_delivery
+    if not isinstance(delivery, CreatorCatalogueDelivery) or delivery.multipart is not service:
+        api.media_delivery = CreatorCatalogueDelivery(delivery, service)
