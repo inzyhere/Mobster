@@ -14,6 +14,8 @@ DIRECTORY="https://instances.joinpeertube.org"
 HOSTS_PER_ROUND=4
 DIRECTORY_PAGE=20
 DIRECTORY_REFRESH=3600
+# Independent operator-selectable catalogue bootstrap; never a robots override.
+PROBE_HOSTS=("framatube.org","peer.tube","tilvids.com")
 PAGE=30
 MAX_JSON=2*1024*1024
 MAX_STATE_BYTES=16*1024*1024
@@ -38,6 +40,11 @@ def failure_report(stage,host,error):
         report["failure_stage"]=error.stage
         error=error.cause
         report["error_type"]=type(error).__name__
+        if report["failure_stage"]=="robots_parse":
+            known={"invalid robots":"invalid_body","not robots text":"non_robots_body",
+                   "unsupported crawl delay":"unsupported_crawl_delay",
+                   "unsupported robots rule":"unsupported_rule","too many robots rules":"too_many_rules"}
+            report["failure_reason"]="invalid_utf8" if isinstance(error,UnicodeError) else known.get(str(error),"unknown_parse_error")
     if isinstance(error,PublisherHTTPError):
         report["http_status"]=error.status
     print(json.dumps(report),flush=True)
@@ -143,12 +150,16 @@ def load(path):
     return state
 
 
-def discover_catalogue(path,*,now=None,request=public_json):
+def discover_catalogue(path,*,now=None,request=public_json,bootstrap_hosts=()):
     now=int(time.time()) if now is None else now
     path.parent.mkdir(parents=True,exist_ok=True)
     state=load(path)
     if state["pending"] or now<state["next_due"]:
         return state["pending"]
+    if len(bootstrap_hosts)>HOSTS_PER_ROUND or any(host_name(h)!=h for h in bootstrap_hosts):
+        raise ValueError("invalid bootstrap hosts")
+    for host in bootstrap_hosts:
+        state["publishers"].setdefault(host,{"offset":0,"next_due":0})
     # Discover hosts independently from per-publisher catalogue pagination.
     # Previously a directory outage prevented existing publishers from advancing.
     if now>=state.get("directory_due",0):
