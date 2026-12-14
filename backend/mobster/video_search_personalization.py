@@ -67,6 +67,9 @@ def _history_tiebreak(ordered,query,profile):
         if isinstance(values,(list,tuple)):
             for value in values[:100]:
                 negatives.update(_multilingual_topics(value))
+    for event in profile.get("feedback_events",[])[-100:]:
+        if event.get("type") in {"dislike","not_interested"}:
+            negatives.update(_multilingual_topics(event.get("title")))
     def key(pair):
         position,row=pair
         topics=_multilingual_topics(row["title"])
@@ -109,4 +112,4 @@ def rerank(rows, query, profile, catalogue):
     ordered.extend(row for key,row in originals.items() if key not in seen)
     # Personalization can only break ties in query relevance. The original
     # candidate set and pagination are unchanged even if the model filters.
-    return sorted(ordered,key=lambda row:-row["relevance_tier"])
+    return _history_tiebreak(ordered,query,trusted)
