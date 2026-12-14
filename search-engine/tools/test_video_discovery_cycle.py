@@ -8,6 +8,12 @@ from video_discovery_cycle import merge_seeds, publisher_inventory, cycle, revie
 
 
 class DiscoveryCycleTests(unittest.TestCase):
+    def test_open_web_short_video_path_candidates(self):
+        from video_discovery_cycle import is_watch, merge_seeds
+        url="https://media.example.org/v/conference-talk"
+        self.assertTrue(is_watch(url))
+        self.assertEqual(merge_seeds([[url,"https://media.example.org/blog/v/article"]],{"media.example.org"}),[url])
+
     def test_seed_balance_and_review_boundary(self):
         urls=["https://a.org/watch/1","https://a.org/watch/2","https://b.org/watch/1",
               "https://evil.org/watch/1","https://a.org/search/videos/x"]
