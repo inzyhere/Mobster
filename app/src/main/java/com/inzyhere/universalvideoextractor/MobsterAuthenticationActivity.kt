@@ -328,6 +328,8 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
                     TextButton(onClick = { passwordLogin = false; passwordSignup = false; password = ""; confirmPassword = ""; message = "" },
                         enabled = accountConfigured && !busy) { Text("Use a passkey") }
                 } else {
+                    Text("Your private account library helps personalize recommendations across devices.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Button(modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                         shape = RoundedCornerShape(14.dp), enabled = accountConfigured && !busy,
                         onClick = { runAction { MobsterSession.accept(client.passkeySignIn()) } }) {
