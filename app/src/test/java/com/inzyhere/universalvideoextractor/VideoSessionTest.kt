@@ -68,4 +68,40 @@ class VideoSessionTest {
         assertEquals(MobsterPlaybackRouter.Delivery.HLS, (hls as MobsterPlaybackRouter.Route.NativeMedia).delivery)
         assertEquals(MobsterPlaybackRouter.Delivery.DASH, (dash as MobsterPlaybackRouter.Route.NativeMedia).delivery)
     }
+
+    @Test fun surfaceHandoffPreservesPlayerAndRejectsStaleLowerPriorityUpdates() {
+        val controller = Robolectric.buildService(MobsterPlaybackService::class.java).create()
+        val views = mutableListOf<androidx.media3.ui.PlayerView>()
+        try {
+            val binder = controller.get().onBind(Intent(MobsterPlaybackService.ACTION_LOCAL_BIND))
+                as MobsterPlaybackService.LocalBinder
+            val player = binder.player
+            fun view() = androidx.media3.ui.PlayerView(controller.get()).also { views.add(it) }
+            val inline = view()
+            val watch = view()
+            val mini = view()
+            val restricted = view()
+            MobsterVideoSurface.attach(inline, player, MobsterVideoSurface.Role.INLINE)
+            assertSame(player, inline.player)
+            MobsterVideoSurface.attach(watch, player, MobsterVideoSurface.Role.WATCH)
+            assertNull(inline.player)
+            assertSame(player, watch.player)
+            MobsterVideoSurface.attach(inline, player, MobsterVideoSurface.Role.INLINE)
+            MobsterVideoSurface.attach(mini, player, MobsterVideoSurface.Role.MINI)
+            MobsterVideoSurface.detach(inline)
+            assertNull(mini.player)
+            assertSame(player, watch.player)
+            MobsterVideoSurface.attach(restricted, player, MobsterVideoSurface.Role.RESTRICTED)
+            assertNull(watch.player)
+            MobsterVideoSurface.attach(watch, player, MobsterVideoSurface.Role.WATCH)
+            assertSame(player, restricted.player)
+            MobsterVideoSurface.detach(restricted)
+            MobsterVideoSurface.attach(mini, player, MobsterVideoSurface.Role.MINI)
+            assertSame(player, mini.player)
+            assertSame(player, binder.player)
+        } finally {
+            views.forEach { MobsterVideoSurface.detach(it) }
+            controller.destroy()
+        }
+    }
 }
