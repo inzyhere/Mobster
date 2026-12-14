@@ -151,7 +151,10 @@ def load(path):
 
 
 def discover_catalogue(path,*,now=None,request=public_json,bootstrap_hosts=()):
-    now=int(time.time()) if now is None else now
+    live_clock=now is None
+    now=int(time.time()) if live_clock else now
+    def finished_at():
+        return int(time.time()) if live_clock else now
     path.parent.mkdir(parents=True,exist_ok=True)
     state=load(path)
     if state["pending"] or now<state["next_due"]:
@@ -178,13 +181,13 @@ def discover_catalogue(path,*,now=None,request=public_json,bootstrap_hosts=()):
             for host in hosts:
                 state["publishers"].setdefault(host,{"offset":0,"next_due":0})
             state["directory_offset"]=next_offset
-            state["directory_due"]=now+DIRECTORY_REFRESH
+            state["directory_due"]=finished_at()+DIRECTORY_REFRESH
             state["directory_status"]="ok"
             print(json.dumps({"federated_stage":"directory","status":"ok",
                               "reported_total":total,"page_hosts":len(hosts),
                               "known_hosts":len(state["publishers"])}),flush=True)
         except (OSError,ValueError,EOFError,HTTPException) as exc:
-            state["directory_due"]=now+DIRECTORY_REFRESH
+            state["directory_due"]=finished_at()+DIRECTORY_REFRESH
             state["directory_status"]="unavailable"
             failure_report("directory",urlsplit(DIRECTORY).hostname,exc)
         atomic_write(path,json.dumps(state).encode())
@@ -205,19 +208,20 @@ def discover_catalogue(path,*,now=None,request=public_json,bootstrap_hosts=()):
                 raise ValueError("catalogue page exceeds budget")
             candidates=local_urls(host,page["data"])
             state["catalogue_completed"]+=1
-            state["pending"].extend(candidates)
+            state["pending"]=list(dict.fromkeys([*state["pending"],*candidates]))
             more=bool(page["data"]) and start+len(page["data"])<page["total"]
             publisher.update(offset=start+len(page["data"]) if more else 0,
-                             next_due=now+(1800 if more else 86400))
+                             next_due=finished_at()+(1800 if more else 86400), failures=0)
             print(json.dumps({"federated_stage":"catalogue","host":host,"status":"ok",
                               "rows":len(page["data"]),"candidates":len(candidates),
                               "next_offset":publisher["offset"]}),flush=True)
         except (OSError,ValueError,EOFError,HTTPException) as exc:
-            publisher["next_due"]=now+3600
+            failures=min(5,publisher.get("failures",0)+1)
+            publisher.update(failures=failures,next_due=finished_at()+min(86400,3600*2**(failures-1)))
             failure_report("catalogue",host,exc)
         atomic_write(path,json.dumps(state).encode())
     state["pending"]=list(dict.fromkeys(state["pending"]))
-    state["next_due"]=now+1800
+    state["next_due"]=finished_at()+1800
     atomic_write(path,json.dumps(state).encode())
     return state["pending"]
 
