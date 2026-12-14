@@ -22,12 +22,14 @@ const LEASE_RENEWAL_SECONDS: i64 = 3_600;
 enum RobotsLoad {
     Ready(RobotsPolicy),
     Deferred(i64),
+    Rejected(&'static str),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CrawlOutcome {
     Archived { url: String, status_code: u16, body_bytes: usize, redirects: usize, discovered_links: usize },
     Disallowed { url: String },
+    Rejected { url: String, reason: &'static str },
     NotModified { url: String },
     Deferred { url: String, retry_at: i64 },
 }
@@ -57,6 +59,12 @@ fn fail_job(frontier: &mut Frontier, job: &CrawlJob, error: &str) -> Result<()> 
         return Err(anyhow!("crawl lease lost before marking job failed"));
     }
     Ok(())
+}
+
+// A remote policy violation is terminal for this URL, not the crawl batch.
+fn reject_job(frontier: &mut Frontier, job: &CrawlJob, reason: &'static str) -> Result<CrawlOutcome> {
+    fail_job(frontier, job, reason)?;
+    Ok(CrawlOutcome::Rejected { url: job.url.clone(), reason })
 }
 
 fn has_conditional_validators(validators: Option<&crate::frontier::PageValidators>) -> bool {
@@ -191,9 +199,10 @@ async fn ensure_robots(
             let Some(location) = header_value(&response, "location") else { break };
             robots_url = match fetch::redirect_target(&robots_url, location) {
                 Ok(next) => next,
-                Err(error) => {
-                    fail_job(frontier, job, &format!("unsafe robots redirect: {error}"))?;
-                    return Err(error);
+                Err(_) => {
+                    let reason = "unsafe robots redirect target";
+                    fail_job(frontier, job, reason)?;
+                    return Ok(RobotsLoad::Rejected(reason));
                 }
             };
             continue;
@@ -203,8 +212,9 @@ async fn ensure_robots(
     }
 
     let Some(response) = fetched else {
-        fail_job(frontier, job, "robots redirect loop, missing Location, or hop limit exceeded")?;
-        return Err(anyhow!("robots redirect chain is invalid"));
+        let reason = "invalid robots redirect chain";
+        fail_job(frontier, job, reason)?;
+        return Ok(RobotsLoad::Rejected(reason));
     };
 
     if response.status_code == 429 || (500..=599).contains(&response.status_code) {
@@ -425,12 +435,14 @@ pub async fn crawl_one(
 
     loop {
         if !visited.insert(current.as_str().to_owned()) {
-            fail_job(frontier, job, "redirect loop detected")?;
-            return Err(anyhow!("redirect loop detected"));
+            return reject_job(frontier, job, "redirect loop detected");
         }
 
         let policy = match ensure_robots(frontier, job, &current).await? {
             RobotsLoad::Ready(policy) => policy,
+            RobotsLoad::Rejected(reason) => {
+                return Ok(CrawlOutcome::Rejected { url: job.url.clone(), reason });
+            }
             RobotsLoad::Deferred(retry_at) => {
                 return Ok(CrawlOutcome::Deferred { url: job.url.clone(), retry_at });
             }
@@ -508,14 +520,12 @@ pub async fn crawl_one(
                 &response.headers, &response.body,
             )?;
             if redirects >= MAX_REDIRECTS {
-                fail_job(frontier, job, "maximum redirect count exceeded")?;
-                return Err(anyhow!("maximum redirect count exceeded"));
+                return reject_job(frontier, job, "maximum redirect count exceeded");
             }
             let next = match fetch::redirect_target(&current, location) {
                 Ok(next) => next,
-                Err(error) => {
-                    fail_job(frontier, job, &format!("unsafe redirect target: {error}"))?;
-                    return Err(error).context("validate crawler redirect target");
+                Err(_) => {
+                    return reject_job(frontier, job, "unsafe page redirect target");
                 }
             };
             redirects += 1;
@@ -550,6 +560,24 @@ pub async fn crawl_one(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unsafe_redirect_rejection_does_not_stop_other_frontier_jobs() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut frontier = Frontier::open(&dir.path().join("frontier.sqlite")).unwrap();
+        let bad = "https://example.org/watch/bad";
+        let good = "https://other.org/watch/good";
+        let now = unix_now();
+        frontier.enqueue(bad, "example.org", 0, now, 1000).unwrap();
+        frontier.enqueue(good, "other.org", 0, now, 1000).unwrap();
+        let job = frontier.claim_url(bad, now, 300).unwrap().unwrap();
+        let current = Url::parse(bad).unwrap();
+        assert!(fetch::redirect_target(&current, "http://example.org/watch/bad").is_err());
+        let outcome = reject_job(&mut frontier, &job, "unsafe page redirect target").unwrap();
+        assert_eq!(outcome, CrawlOutcome::Rejected { url: bad.to_owned(), reason: "unsafe page redirect target" });
+        assert!(frontier.claim_url(bad, now, 300).unwrap().is_none());
+        assert!(frontier.claim_url(good, now, 300).unwrap().is_some());
+    }
 
     #[test]
     fn feed_content_type_requires_a_real_xml_media_type() {

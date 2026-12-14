@@ -2933,6 +2933,9 @@ async fn run_crawl_daemon(seed: &str, data_dir: &Path) -> Result<()> {
                 crawler::CrawlOutcome::Disallowed { url } => {
                     info!(%url, "robots policy disallowed this URL");
                 }
+                crawler::CrawlOutcome::Rejected { url, reason } => {
+                    info!(%url, reason, "crawl URL rejected by safety policy");
+                }
                 crawler::CrawlOutcome::Deferred { url, retry_at } => {
                     info!(%url, retry_at, "crawl deferred");
                 }
@@ -3271,6 +3274,9 @@ async fn main() -> Result<()> {
                 crawler::CrawlOutcome::Disallowed { url } => {
                     info!(%url, "robots policy disallowed this URL");
                 }
+                crawler::CrawlOutcome::Rejected { url, reason } => {
+                    info!(%url, reason, "crawl URL rejected by safety policy");
+                }
                 crawler::CrawlOutcome::Deferred { url, retry_at } => {
                     info!(%url, retry_at, "crawl deferred by origin or network policy");
                 }
@@ -3358,6 +3364,7 @@ async fn main() -> Result<()> {
                         }
                         Some(Ok(Ok(crawler::CrawlOutcome::NotModified {url}))) => info!(%url,"page unchanged"),
                         Some(Ok(Ok(crawler::CrawlOutcome::Disallowed {url}))) => info!(%url,"robots policy disallowed this URL"),
+                        Some(Ok(Ok(crawler::CrawlOutcome::Rejected {url,reason}))) => info!(%url,reason,"crawl URL rejected by safety policy"),
                         Some(Ok(Ok(crawler::CrawlOutcome::Deferred {url,retry_at}))) => info!(%url,retry_at,"crawl deferred by origin or network policy"),
                         Some(Ok(Err(error))) => {
                             warn!(%error,"crawl worker failed; draining before checkpoint");
