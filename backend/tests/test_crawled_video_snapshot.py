@@ -59,3 +59,19 @@ class CrawlProjectionTests(unittest.TestCase):
         docs=parse_snapshot(json.dumps({"version":1,"kind":"crawler_video_snapshot",
             "admission":"primary-video-v1","records":records}).encode(),now)
         self.assertEqual([doc[4] for doc in docs],["Butter chicken recipe"])
+
+
+    def test_projection_preserves_newer_observations_and_skips_identical_updates(self):
+        from unittest.mock import MagicMock
+        from backend.mobster.crawled_video_snapshot import import_snapshot
+        connection=MagicMock()
+        doc=("key","https://example.org/watch/one","https://example.org/watch/one",
+             "example.org","Video","https://example.org/thumb.jpg",60,None,None,None,
+             datetime(2026,12,14,tzinfo=timezone.utc))
+        self.assertEqual(import_snapshot(connection,[doc]),1)
+        sql,rows=connection.cursor.return_value.__enter__.return_value.executemany.call_args.args
+        self.assertEqual(rows,[doc])
+        self.assertIn("observed_at<=excluded.observed_at",sql)
+        self.assertIn("observed_at<excluded.observed_at",sql)
+        self.assertIn("IS DISTINCT FROM",sql)
+        self.assertIn("excluded.admission_kind",sql)
