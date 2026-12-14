@@ -101,3 +101,25 @@ class LifecycleTests(unittest.TestCase):
             self.assertTrue(set(hosts[40:])&set(batch))
             self.assertTrue(set(hosts[1:40])&set(batch))
             self.assertEqual(len(batch),32)
+
+
+    def test_optional_cdx_directory_failure_keeps_federated_crawl_running(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            hosts=root/"hosts"
+            hosts.write_text("base.org\n")
+            url="https://peer.tube/videos/watch/abc"
+            def catalogue(path):
+                return [url]
+            def crawl(binary,data,work,approved,extra,**options):
+                self.assertIn(url,extra)
+                self.assertIn("peer.tube",approved)
+                self.assertEqual(options["catalogue_candidates"],[url])
+                self.assertNotIn("cdx_work",options)
+                return {"latest_snapshot":None,"database_applied":False}
+            with patch("video_lifecycle.latest_collection",side_effect=TimeoutError()):
+                out=lifecycle(root/"binary",root/"data",root/"work",hosts,[],
+                              auto_discover=True,federated=True,lightweight_cdx="latest",
+                              run_catalogue=catalogue,run_cycle=crawl)
+            self.assertEqual(out["cdx_collection_status"],"unavailable")
+            self.assertFalse(out["database_applied"])
