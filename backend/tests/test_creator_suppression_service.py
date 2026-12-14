@@ -47,3 +47,20 @@ class CreatorSuppressionTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             suppression.add_suppressions(self.connection, OWNER, {"keys": ["youtube:new"]})
         self.assertEqual(self.cursor.execute.call_count, 1)
+
+    def test_restore_removes_only_requested_keys_from_authenticated_owner(self):
+        self.cursor.fetchone.return_value = (OWNER,)
+        self.cursor.fetchall.return_value = [("youtube:other",)]
+        result = suppression.change_suppressions(self.connection, OWNER,
+            {"action": "remove", "keys": [" YouTube: CREATOR ", "youtube:creator"]})
+        self.assertEqual(result, {"keys": ["youtube:other"]})
+        calls = self.cursor.execute.call_args_list
+        self.assertEqual(len(calls), 3)
+        self.assertIn("DELETE", calls[1].args[0])
+        self.assertEqual(calls[1].args[1], (OWNER, "youtube:creator"))
+
+    def test_restore_rejects_owner_override(self):
+        with self.assertRaises(ValueError):
+            suppression.change_suppressions(self.connection, OWNER,
+                {"action": "remove", "keys": ["youtube:creator"], "accountId": OWNER})
+        self.connection.cursor.assert_not_called()
