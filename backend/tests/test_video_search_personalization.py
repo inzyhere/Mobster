@@ -73,3 +73,23 @@ class SearchPersonalizationTests(unittest.TestCase):
         self.assertEqual(events[0]["surface"],"shorts")
         self.assertEqual(prepared[0]["upload_date"],"20261201")
         self.assertEqual(prepared[0]["thumbnail"],rows[0]["thumbnail_url"])
+
+
+    def test_multilingual_history_reorders_ties_without_crossing_relevance(self):
+        rows=[dict(video_id="a",title="Camera equipment",relevance_tier=100),
+              dict(video_id="b",title="Camera कहानी",relevance_tier=100),
+              dict(video_id="c",title="Camera کہانی",relevance_tier=60)]
+        profile={"personalization_strength":1,
+                 "searched_queries":["kahani","story","kahaani"]}
+        with patch("backend.mobster.video_search_personalization.engine.rank_candidates",
+                   return_value=[{"url":"indexed-video:"+r["video_id"]} for r in rows]):
+            self.assertEqual([r["video_id"] for r in rerank(rows,"camera",profile,{})],["b","a","c"])
+            self.assertEqual([r["video_id"] for r in rerank(rows,"camera",{}, {})],["a","b","c"])
+            self.assertEqual([r["video_id"] for r in rerank(rows,"camera",
+                dict(profile,disliked_titles=["کہانی"]),{})],["a","b","c"])
+
+    def test_history_interest_excludes_active_query_and_bounds_counts(self):
+        from backend.mobster.video_search_personalization import _history_interests
+        self.assertEqual(_history_interests({"searched_queries":["kahani"]*30},"कहानी"),{})
+        self.assertEqual(_history_interests({"searched_queries":["kahani"]*30},"camera"),
+                         {"topic:story":3})
