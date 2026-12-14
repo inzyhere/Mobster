@@ -37,7 +37,7 @@ class VideoSearchTests(unittest.TestCase):
         self.assertIn("kind=primary_video",gateway.opener.open.call_args.args[0].full_url)
 
     def test_partial_failure_never_falls_back_to_documents(self):
-        gateway=SearchGateway(MagicMock(),enabled=True)
+        gateway=SearchGateway(MagicMock(),enabled=True,index_connection_factory=MagicMock())
         start=MagicMock()
         candidate=row("Suits","https://example.org/watch/1",provider="Index")
         with patch("backend.mobster.search_gateway.gather",return_value=({"rust":([candidate],False)},["index"])):

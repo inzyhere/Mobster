@@ -28,16 +28,39 @@ class VideoCursorTests(unittest.TestCase):
         self.assertEqual(state["archive"],[0,3,True])
 
     def test_gateway_cursor_bound_to_query_and_lane_state(self):
-        gateway=SearchGateway(MagicMock(),enabled=True,cursor_secret=b"x"*32)
+        gateway=SearchGateway(MagicMock(),enabled=True,cursor_secret=b"x"*32,
+                              index_connection_factory=MagicMock())
+        gateway.opener=MagicMock()
+        response=gateway.opener.open.return_value.__enter__.return_value
+        response.read.side_effect=[
+            b'{"query":"suits","page":0,"has_more":true,"results":[]}',
+            b'{"query":"suits","page":1,"has_more":false,"results":[]}',
+        ]
         start=MagicMock()
-        with patch("backend.mobster.search_gateway.gather",return_value=({"rust":([],True),"archive":([],False)},["peertube"])):
-            result=json.loads(gateway({"PATH_INFO":"/search","REQUEST_METHOD":"GET","QUERY_STRING":"q=suits&kind=video&limit=20"},start)[0])
-        self.assertTrue(result["has_more"])
-        token=result["next_cursor"]
-        codec=gateway.cursor_codec
-        names=["rust","peertube","archive"]
-        self.assertEqual(codec.resolve(token,codec.scope("suits",20,names),1,names),
-            {"rust":[1,0,False],"peertube":[0,1,False],"archive":[1,0,True]})
-        query=urlencode({"q":"different","kind":"video","limit":20,"page":1,"cursor":token})
-        gateway({"PATH_INFO":"/search","REQUEST_METHOD":"GET","QUERY_STRING":query},start)
-        self.assertEqual(start.call_args.args[0],"400 Bad Request")
+        def request(query):
+            body=gateway({"PATH_INFO":"/search","REQUEST_METHOD":"GET","QUERY_STRING":query},start)
+            return json.loads(body[0])
+        with patch("backend.mobster.video_index.search_index",
+                   side_effect=[RuntimeError("index temporarily unavailable"),([],False)]) as durable:
+            result=request("q=suits&kind=video&limit=20")
+            self.assertEqual(start.call_args.args[0],"200 OK")
+            self.assertTrue(result["has_more"])
+            self.assertTrue(result["partial"])
+            token=result["next_cursor"]
+            codec=gateway.cursor_codec
+            names=["index","rust"]
+            self.assertEqual(codec.resolve(token,codec.scope("suits",20,names),1,names),
+                {"index":[0,1,False],"rust":[1,0,False]})
+            query=urlencode({"q":"different","kind":"video","limit":20,"page":1,"cursor":token})
+            request(query)
+            self.assertEqual(start.call_args.args[0],"400 Bad Request")
+            self.assertEqual(durable.call_count,1)
+            query=urlencode({"q":"suits","kind":"video","limit":20,"page":1,"cursor":token})
+            second=request(query)
+            self.assertEqual(start.call_args.args[0],"200 OK")
+            self.assertFalse(second["has_more"])
+            self.assertFalse(second["partial"])
+            self.assertIsNone(second["next_cursor"])
+            self.assertEqual([c.args[1:] for c in durable.call_args_list],
+                             [("suits",0,10),("suits",0,10)])
+            self.assertIn("page=1",gateway.opener.open.call_args.args[0].full_url)
