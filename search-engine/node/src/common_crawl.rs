@@ -91,9 +91,9 @@ fn read_manifest_snapshot(path:&Path)->Result<(String,Vec<u8>)>{
 pub struct ImportReport { pub imported:usize,pub skipped:usize,pub failed:usize,pub resumed_after_line:u64,pub complete:bool }
 
 pub async fn import_records_csv(manifest:&Path,data_dir:&Path,max_records:usize)->Result<ImportReport>{
-    import_records_csv_with(manifest,data_dir,max_records,|record| async move {
+    import_records_csv_bounded(manifest,data_dir,max_records,3,|record| async move {
         crate::fetch::fetch_common_crawl_warc_range(&record.filename,record.offset,record.length).await
-    }).await
+    },||Ok(())).await
 }
 
 async fn import_records_csv_with<F,Fut>(
@@ -116,13 +116,25 @@ async fn import_records_csv_with_hook<F,Fut,H>(
     data_dir:&Path,
     max_records:usize,
     fetch:F,
-    mut after_append:H,
+    after_append:H,
 )->Result<ImportReport>
 where
     F: Fn(Record)->Fut,
     Fut: std::future::Future<Output=Result<Vec<u8>>>,
     H: FnMut()->Result<()>,
 {
+    import_records_csv_bounded(manifest,data_dir,max_records,1,fetch,after_append).await
+}
+
+async fn import_records_csv_bounded<F,Fut,H>(
+    manifest:&Path,data_dir:&Path,max_records:usize,workers:usize,fetch:F,mut after_append:H,
+)->Result<ImportReport>
+where
+    F: Fn(Record)->Fut,
+    Fut: std::future::Future<Output=Result<Vec<u8>>>,
+    H: FnMut()->Result<()>,
+{
+    if !(1..=3).contains(&workers) { bail!("invalid archive worker count"); }
     if !(1..=MAX_BATCH).contains(&max_records){bail!("max-records must be 1..={MAX_BATCH}");}
     // Hash and parse the same immutable in-memory snapshot. Reopening the
     // path after hashing could otherwise import different bytes under this key.
@@ -150,39 +162,59 @@ where
     let mut line=String::new(); let mut n=0u64; let mut processed=0usize;
     let(mut imported,mut skipped,mut failed)=(0,0,0);
     let archive=data_dir.join("crawl.warc.gz");
-    loop{
-      line.clear(); let bytes=reader.read_line(&mut line)?; if bytes==0{break;} n+=1;
-      if n<=checkpoint{continue;}
-      if line.len()>MAX_ROW_BYTES { skipped+=1; }
-      else {
+    // Prefetch at most three ranges concurrently, but append and checkpoint
+    // strictly in manifest order. A failed row cannot advance the checkpoint.
+    // No detached requests: all three futures are joined before any append.
+    let mut eof=false;
+    'batches: while processed<max_records && !eof {
+      let mut batch=Vec::new();
+      while batch.len()<workers.min(max_records-processed) {
+        line.clear();
+        if reader.read_line(&mut line)?==0 { eof=true; break; }
+        n+=1;
+        if n<=checkpoint { continue; }
         let raw=line.trim_end_matches(['\r','\n']).trim();
-        if raw.is_empty() || (n==1 && raw.to_ascii_lowercase().starts_with("url,")) {}
-        else {
-          match parse_record(raw){
-            Err(e)=>{skipped+=1;tracing::warn!(line=n,error=%e,"skipping invalid Common Crawl row");}
-            Ok(record)=>{
-              let compressed=match fetch(record.clone()).await{
-                Ok(v)=>v,Err(e)=>{failed+=1;tracing::warn!(line=n,error=%e,"Common Crawl fetch failed; row remains pending");break;}
-              };
-              let import_key=format!("{hash}:{n}");
-              match crate::archive::append_common_crawl_warc_gzip_member_idempotent(
-                &archive,&compressed,&record.url,&import_key
-              ) {
-                Ok(true)=>imported+=1,
-                Ok(false)=>skipped+=1,
-                Err(e)=>{failed+=1;tracing::warn!(line=n,error=%e,"WARC rejected; row remains pending");break;}
-              }
-              // A real process crash here leaves the archive member durable but
-              // the manifest line pending. Its stable import key makes retry safe.
-              after_append().context("simulated interruption after archive append")?;
+        let record=if line.len()>MAX_ROW_BYTES {
+          Some(Err(anyhow!("manifest row exceeds size limit")))
+        } else if raw.is_empty() || (n==1 && raw.to_ascii_lowercase().starts_with("url,")) {
+          None
+        } else { Some(parse_record(raw)) };
+        batch.push((n,record));
+      }
+      if batch.is_empty() { break; }
+      let fetch_at=|i:usize| {
+        let record=batch.get(i).and_then(|(_,r)|r.as_ref()).and_then(|r|r.as_ref().ok()).cloned();
+        let fetch=&fetch;
+        async move {
+          match record { Some(r)=>Some(fetch(r).await), None=>None }
+        }
+      };
+      let (first,second,third)=tokio::join!(fetch_at(0),fetch_at(1),fetch_at(2));
+      for ((line_number,record),download) in batch.into_iter().zip([first,second,third]) {
+        match record {
+          None=>{},
+          Some(Err(e))=>{skipped+=1;tracing::warn!(line=line_number,error=%e,"skipping invalid Common Crawl row");}
+          Some(Ok(record))=>{
+            let compressed=match download {
+              Some(Ok(v))=>v,
+              Some(Err(e))=>{failed+=1;tracing::warn!(line=line_number,error=%e,"Common Crawl fetch failed; row remains pending");break 'batches;}
+              None=>return Err(anyhow!("missing archive fetch result")),
+            };
+            let import_key=format!("{hash}:{line_number}");
+            match crate::archive::append_common_crawl_warc_gzip_member_idempotent(
+              &archive,&compressed,&record.url,&import_key
+            ) {
+              Ok(true)=>imported+=1,
+              Ok(false)=>skipped+=1,
+              Err(e)=>{failed+=1;tracing::warn!(line=line_number,error=%e,"WARC rejected; row remains pending");break 'batches;}
             }
+            after_append().context("simulated interruption after archive append")?;
           }
         }
+        db.execute("INSERT INTO import_checkpoint(manifest_sha256,last_line,completed) VALUES(?1,?2,0)
+          ON CONFLICT(manifest_sha256) DO UPDATE SET last_line=excluded.last_line",params![hash,line_number])?;
+        processed+=1;
       }
-      db.execute("INSERT INTO import_checkpoint(manifest_sha256,last_line,completed) VALUES(?1,?2,0)
-        ON CONFLICT(manifest_sha256) DO UPDATE SET last_line=excluded.last_line",params![hash,n])?;
-      processed+=1;
-      if processed>=max_records{break;}
     }
     let complete=failed==0 && processed<max_records;
     if complete {db.execute("INSERT INTO import_checkpoint(manifest_sha256,last_line,completed) VALUES(?1,?2,1)
