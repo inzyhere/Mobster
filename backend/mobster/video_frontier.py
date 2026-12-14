@@ -12,15 +12,19 @@ from .video_watch import observe, target
 def enqueue(db, urls, priority, fingerprint=None):
     pending = 0
     with db.cursor() as cur:
-        for url in sorted(set(urls))[:24]:
-            if not target(url):
-                continue
+        # Retain relevance order when choosing the bounded candidate set.
+        # Acquire origin locks in deterministic order to avoid cross-query deadlocks.
+        selected = list(dict.fromkeys(url for url in urls if target(url)))[:24]
+        origins = sorted({"https://" + urlsplit(url).hostname for url in selected})
+        if not origins:
+            return 0
+        cur.execute("""SELECT origin FROM mobster_video_crawl_source
+            WHERE origin=ANY(%s) AND enabled AND watch_allowed
+            ORDER BY origin FOR UPDATE""", (origins,))
+        permitted = {origin for origin, in cur.fetchall()}
+        for url in selected:
             origin = "https://" + urlsplit(url).hostname
-            # Never bypass a cooldown, even for a popular query. Lock each
-            # publisher for admission, bounding its queue across instances.
-            cur.execute("""SELECT origin FROM mobster_video_crawl_source
-                WHERE origin=%s AND enabled AND watch_allowed FOR UPDATE""", (origin,))
-            if not cur.fetchone():
+            if origin not in permitted:
                 continue
             cur.execute("""INSERT INTO mobster_video_watch_job(watch_url,origin,priority)
                 SELECT %s,%s,%s WHERE
