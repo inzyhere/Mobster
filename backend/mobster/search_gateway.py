@@ -245,10 +245,11 @@ class SearchGateway:
             names=[name for name,_ in retrieval]
             scope=self.cursor_codec.scope(query,limit,names,owner=owner) if self.cursor_codec else None
             state=VideoSearchCursor.initial(names,page)
+            seen=[]
             if "cursor" in params:
                 if not self.cursor_codec:
                     raise InvalidVideoCursor("cursor unavailable")
-                state=self.cursor_codec.resolve(params["cursor"],scope,page,names)
+                state,seen=self.cursor_codec.resolve_with_seen(params["cursor"],scope,page,names)
             each=limit//len(retrieval); extra=limit%len(retrieval)
             lanes=[(name,lambda fn=fn,count=each+(i<extra),pos=state[name][0]:fn(count,pos))
                    for i,(name,fn) in enumerate(retrieval) if not state[name][2]]
@@ -262,9 +263,20 @@ class SearchGateway:
             rows=[row for batch,_ in completed.values() for row in batch]
             following=VideoSearchCursor.advance(state,completed)
             more=page<MAX_PAGE and any(not v[2] for v in following.values())
-            next_cursor=self.cursor_codec.issue(scope,page+1,following) if more and self.cursor_codec else None
             semantic_keys={identity(item["url"]) for item in completed.get("semantic",([],False))[0]}
             ranked = rank(query,rows,semantic_keys=semantic_keys) if semantic_keys else rank(query,rows)
+            duplicates_suppressed=0
+            if self.cursor_codec:
+                known=set(seen)
+                unique=[]
+                for item in ranked:
+                    tag=self.cursor_codec.fingerprint(scope,item["video_id"])
+                    if tag in known:
+                        duplicates_suppressed+=1
+                        continue
+                    unique.append(item)
+                    known.add(tag)
+                ranked=unique
             personalized = False
             if owner is not None and ranked:
                 try:
@@ -275,8 +287,12 @@ class SearchGateway:
                 except Exception:
                     # A failed account profile must never break base video retrieval.
                     personalized = False
+            next_cursor=None
+            if more and self.cursor_codec:
+                emitted=[self.cursor_codec.fingerprint(scope,item["video_id"]) for item in ranked]
+                next_cursor=self.cursor_codec.issue(scope,page+1,following,seen=[*seen,*emitted])
             return self.reply(start_response,"200 OK",{"query":query,"page":page,
-                "personalized":personalized,
+                "personalized":personalized,"duplicates_suppressed":duplicates_suppressed,
                 "has_more":more,"next_cursor":next_cursor,
                 "results":ranked,"partial":bool(failed) or any(v[1] for v in following.values()),
                 "source_label":"Mobster Video Search"})
