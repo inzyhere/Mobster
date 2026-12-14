@@ -63,3 +63,24 @@ def add_suppressions(connection, account_id, payload):
             cursor.execute("""INSERT INTO mobster_creator_suppression (account_id, creator_key)
                               VALUES (%s, %s) ON CONFLICT DO NOTHING""", (owner, key))
         return {"keys": sorted(existing | additions)}
+
+
+def remove_suppressions(connection, account_id, payload):
+    owner = _owner(account_id)
+    if not isinstance(payload, dict) or set(payload) != {"action", "keys"} or payload["action"] != "remove":
+        raise ValueError("invalid creator removal")
+    incoming = decode_keys({"keys": payload["keys"]})
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT account_id FROM fluxhub_account WHERE account_id = %s FOR UPDATE", (owner,))
+        if cursor.fetchone() is None:
+            raise PermissionError("sign-in is required")
+        for key in incoming:
+            cursor.execute("""DELETE FROM mobster_creator_suppression
+                              WHERE account_id = %s AND creator_key = %s""", (owner, key))
+        return {"keys": _keys(cursor, owner)}
+
+
+def change_suppressions(connection, account_id, payload):
+    if isinstance(payload, dict) and payload.get("action") == "remove":
+        return remove_suppressions(connection, account_id, payload)
+    return add_suppressions(connection, account_id, payload)
