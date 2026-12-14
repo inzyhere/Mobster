@@ -43,3 +43,31 @@ class LightweightTests(unittest.TestCase):
         self.assertEqual(metrics["raw_records"],1)
         error=HTTPError("https://data.commoncrawl.org/",503,"busy",{"Retry-After":"7200"},None)
         self.assertEqual(retry_delay(error,100),7200)
+
+
+    def test_targeted_prefix_filters_and_respects_backoff(self):
+        import io
+        from urllib.error import HTTPError
+        from lightweight_video_discovery import targeted_sample
+        class Client:
+            def __init__(self):
+                self.calls=[]
+            def open(self,request,timeout):
+                self.calls.append(request.full_url)
+                if len(self.calls)>1:
+                    raise HTTPError(request.full_url,503,"busy",{"Retry-After":"7200"},None)
+                rows=[{"url":"https://framatube.org/w/abcdefghijklmnopqrstuv","status":"200","mime":"text/html"},
+                      {"url":"https://other.org/video/one","status":"200","mime":"text/html"},
+                      {"url":"https://framatube.org/blog/video/one","status":"200","mime":"text/html"}]
+                return io.BytesIO("\n".join(map(json.dumps,rows)).encode())
+        with TemporaryDirectory() as tmp:
+            client=Client()
+            work=Path(tmp)
+            urls=targeted_sample(work,"CC-MAIN-2026-47",client=client,sleep=lambda _:None,now=100)
+            self.assertEqual(urls,["https://framatube.org/w/abcdefghijklmnopqrstuv"])
+            self.assertEqual(len(client.calls),2)
+            state=json.loads((work/"cdx-sampling.json").read_text())
+            self.assertEqual(state["next_due"],7300)
+            self.assertEqual(state["status"],"deferred")
+            self.assertEqual(state["record_metrics"]["wrong_host"],1)
+            self.assertEqual(state["record_metrics"]["document_or_navigation"],1)
