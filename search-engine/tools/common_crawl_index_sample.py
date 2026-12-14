@@ -157,7 +157,7 @@ def download_partition(request, path, size, etag, destination, *, attempts=6, sl
     raise RuntimeError("Download retries exhausted; rerun with the same output directory to resume")
 
 
-def acquire(crawl, destination, count=1, max_mib=512, *, opener=None, plan_only=False):
+def acquire(crawl, destination, count=1, max_mib=512, *, opener=None, plan_only=False, excluded=()):
     if not CRAWL.fullmatch(crawl) or not 1<=max_mib<=2048 or not 1<=count<=16:
         raise ValueError("invalid download bounds")
     client=opener or build_opener(ProxyHandler({}),NoRedirect())
@@ -196,7 +196,8 @@ def acquire(crawl, destination, count=1, max_mib=512, *, opener=None, plan_only=
     else:
         if not plan_only and destination.exists() and any(destination.iterdir()):
             raise ValueError("nonempty destination without a download plan")
-        chosen=choose_partitions(paths,count,max_mib*MIB,size_of)
+        remaining=[path for path in paths if path not in set(excluded)]
+        chosen=choose_partitions(remaining,count,max_mib*MIB,size_of)
     if plan_only:
         return {"crawl":crawl,"partitions":[{"source":BASE+p,"bytes":n}
                 for p,n in chosen],"bytes":sum(n for _,n in chosen),"plan_only":True,"indexed":False}

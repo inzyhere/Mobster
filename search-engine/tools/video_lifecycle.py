@@ -17,6 +17,7 @@ from discover_video_publishers import approved_hosts, atomic_write
 from video_discovery_cycle import cycle, publisher_inventory, group
 from mobster.video_search import public_url, document_page
 from video_ingestion import read_lines
+from video_dataset_rotation import rotate
 from mobster.crawled_video_snapshot import directory_manifest, directory_batches, import_snapshot
 
 
@@ -107,7 +108,8 @@ def publish(snapshot, approved, dsn, *, encoder=None, batches=2):
 
 def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900,
               pages=100,seconds=120,max_maps=2,dsn=None,encoder=None,
-              run_cycle=cycle,run_publish=publish,sleep=time.sleep,auto_discover=False):
+              run_cycle=cycle,run_publish=publish,sleep=time.sleep,auto_discover=False,
+              dataset_crawl=None,dataset_mib=768,dataset_partitions=4,existing_samples=()):
     if not 1<=cycles<=96 or not 300<=interval<=86400:
         raise ValueError("invalid cycle/interval bounds")
     if encoder is not None and not dsn:
@@ -127,6 +129,12 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
             extra=[u for path in candidate_files for u in read_lines(path)]
             stage="discovery"
             try:
+                if dataset_crawl:
+                    stage="dataset"
+                    paths=rotate(work/"datasets",dataset_crawl,max_mib=dataset_mib,
+                                 max_partitions=dataset_partitions,existing=existing_samples)
+                    extra.extend(u for path in paths for u in read_lines(path))
+                    stage="discovery"
                 options=dict(max_maps=max_maps,pages=pages,seconds=seconds)
                 if auto_discover:
                     hosts,selected,added=expand_scope(data,work,hosts,extra)
@@ -170,7 +178,12 @@ def main():
     p.add_argument("--rehearsal-host")
     p.add_argument("--embeddings",action="store_true")
     p.add_argument("--auto-discover",action="store_true",help="automatically expand bounded provisional crawl scope")
+    p.add_argument("--dataset-crawl",help="opt in to downloading additional URL-index partitions")
+    p.add_argument("--dataset-mib",type=int,default=768)
+    p.add_argument("--dataset-partitions",type=int,default=4)
+    p.add_argument("--existing-sample",type=Path,action="append",default=[])
     args=p.parse_args()
+    if args.dataset_crawl and not args.auto_discover: p.error("dataset rotation requires --auto-discover")
     if len(args.candidates)>8: p.error("at most eight candidate files")
     if args.embeddings and not args.apply_rehearsal: p.error("embeddings require rehearsal publication")
     dsn=checked_database_url(args.rehearsal_host) if args.apply_rehearsal else None
@@ -180,7 +193,9 @@ def main():
         encoder=make_encoder(os.environ["MOBSTER_E5_LOCAL_PATH"],os.environ["MOBSTER_E5_REVISION"])
     lifecycle(args.binary,args.data,args.work,args.approved_hosts,args.candidates,
               cycles=args.cycles,interval=args.interval,pages=args.pages,seconds=args.seconds,
-              max_maps=args.max_maps,dsn=dsn,encoder=encoder,auto_discover=args.auto_discover)
+              max_maps=args.max_maps,dsn=dsn,encoder=encoder,auto_discover=args.auto_discover,
+              dataset_crawl=args.dataset_crawl,dataset_mib=args.dataset_mib,
+              dataset_partitions=args.dataset_partitions,existing_samples=args.existing_sample)
 
 
 if __name__=="__main__":
