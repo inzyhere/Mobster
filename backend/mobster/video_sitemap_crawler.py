@@ -49,9 +49,10 @@ def public_addresses(host):
 
 
 class PublisherHTTPError(ValueError):
-    def __init__(self,status,location=None):
+    def __init__(self,status,location=None,retry_after=None):
         super().__init__("publisher HTTP "+str(status))
         self.status=status
+        self.retry_after=retry_after
         self.has_redirect=bool(location) and 300<=status<400
 
 
@@ -110,7 +111,7 @@ def fetch(url, origin, max_bytes, *, accept="application/xml,text/xml,text/plain
                      "Accept":accept})
         response=connection.getresponse()
         if response.status!=200:
-            raise PublisherHTTPError(response.status,response.getheader("Location"))
+            raise PublisherHTTPError(response.status,response.getheader("Location"),response.getheader("Retry-After"))
         if response.getheader("Content-Encoding","identity").lower()!="identity":
             raise ValueError("unsupported HTTP encoding")
         chunks=bytearray()
