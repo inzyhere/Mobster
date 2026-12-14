@@ -3282,45 +3282,78 @@ async fn main() -> Result<()> {
             info!(recrawled, "stale pages queued for freshness recrawl");
 
             let archive_path = data_dir.join("crawl.warc.gz");
-            let mut processed = 0usize;
-            let mut archived = 0usize;
-            let mut idle_seconds = 0usize;
-            while processed < max_pages {
-                if max_seconds > 0 && started.elapsed().as_secs() >= max_seconds {
-                    info!(processed, "crawl time budget reached; checkpointing");
-                    break;
+            // Four in-flight jobs on independently leased hosts. SQLite owns
+            // leases and origin schedules; WARC append remains lock-serialized.
+            const WORKERS: usize = 4;
+            let mut tasks = tokio::task::JoinSet::new();
+            let (stop_tx, mut stop_rx) = tokio::sync::watch::channel(false);
+            let signal_task = tokio::spawn(async move {
+                if tokio::signal::ctrl_c().await.is_ok() { let _=stop_tx.send(true); }
+            });
+            let mut processed=0usize;
+            let mut archived=0usize;
+            let mut idle_seconds=0usize;
+            let mut fatal: Option<anyhow::Error>=None;
+            loop {
+                let stopping = *stop_rx.borrow() || fatal.is_some()
+                    || processed>=max_pages
+                    || (max_seconds>0 && started.elapsed().as_secs()>=max_seconds);
+                if !stopping && tasks.len()<WORKERS {
+                    let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
+                    let slots=(WORKERS-tasks.len()).min(max_pages-processed);
+                    match frontier.claim_due_through_depth(now,300,slots,if seed_only {Some(0)} else {None}) {
+                        Ok(jobs) => {
+                            if !jobs.is_empty() { idle_seconds=0; }
+                            for mut job in jobs {
+                                processed+=1;
+                                let path=data_dir.join("frontier.sqlite");
+                                let archive=archive_path.clone();
+                                tasks.spawn(async move {
+                                    let mut worker=frontier::Frontier::open(&path)?;
+                                    crawler::crawl_one(&mut worker,&mut job,&archive).await
+                                });
+                            }
+                        }
+                        Err(error) => { fatal=Some(error); }
+                    }
                 }
-                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default().as_secs().min(i64::MAX as u64) as i64;
-                let mut due_jobs = frontier.claim_due_through_depth(now, 300, 1, if seed_only { Some(0) } else { None })?;
-                let Some(mut job) = due_jobs.pop() else {
-                    let (queued, _, _, _) = frontier.counts()?;
-                    if queued == 0 || idle_seconds >= if seed_only { 3 } else { 60 } { break; }
-                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                    idle_seconds += 1;
+                if !tasks.is_empty() {
+                    match tasks.join_next().await {
+                        Some(Ok(Ok(crawler::CrawlOutcome::Archived {url,status_code,body_bytes,redirects,discovered_links}))) => {
+                            archived+=1;
+                            info!(%url,status_code,body_bytes,redirects,discovered_links,"crawl page archived");
+                        }
+                        Some(Ok(Ok(crawler::CrawlOutcome::NotModified {url}))) => info!(%url,"page unchanged"),
+                        Some(Ok(Ok(crawler::CrawlOutcome::Disallowed {url}))) => info!(%url,"robots policy disallowed this URL"),
+                        Some(Ok(Ok(crawler::CrawlOutcome::Deferred {url,retry_at}))) => info!(%url,retry_at,"crawl deferred by origin or network policy"),
+                        Some(Ok(Err(error))) => {
+                            warn!(%error,"crawl worker failed; draining before checkpoint");
+                            if fatal.is_none() { fatal=Some(error); }
+                        }
+                        Some(Err(error)) => {
+                            if fatal.is_none() { fatal=Some(error.into()); }
+                        }
+                        None => {}
+                    }
                     continue;
-                };
-                idle_seconds = 0;
-                processed += 1;
-                match crawler::crawl_one(&mut frontier, &mut job, &archive_path).await? {
-                    crawler::CrawlOutcome::Archived { url, status_code, body_bytes, redirects, discovered_links } => {
-                        archived += 1;
-                        info!(%url, status_code, body_bytes, redirects, discovered_links, "crawl page archived");
-                    }
-                    crawler::CrawlOutcome::NotModified { url } => {
-                        info!(%url, "page unchanged; conditional recrawl completed without downloading content");
-                    }
-                    crawler::CrawlOutcome::Disallowed { url } => {
-                        info!(%url, "robots policy disallowed this URL");
-                    }
-                    crawler::CrawlOutcome::Deferred { url, retry_at } => {
-                        info!(%url, retry_at, "crawl deferred by origin or network policy");
-                    }
+                }
+                if stopping || fatal.is_some() { break; }
+                let (queued,_,_,_)=frontier.counts()?;
+                if queued==0 || idle_seconds>=if seed_only {3} else {60} { break; }
+                tokio::select! {
+                    _=stop_rx.changed()=>{},
+                    _=tokio::time::sleep(std::time::Duration::from_secs(1))=>{idle_seconds+=1;}
                 }
             }
-            let indexed = if archive_path.exists() {
-                ingest_warc_and_checkpoint(&archive_path, &data_dir)?
-            } else { 0 };
+            signal_task.abort();
+            // Resume at the last committed gzip member, including records
+            // archived before an interrupted previous crawl. All workers
+            // have drained before replay and checkpoint publication.
+            let indexed=if archive_path.exists() {
+                ingest_warc_incremental(&archive_path,&data_dir)?
+            } else {0};
+            if let Some(error)=fatal { return Err(error).context("crawl stopped after checkpoint"); }
             info!(processed, archived, indexed, elapsed_seconds = started.elapsed().as_secs(), seed_only, "bounded crawl run finished");
         }
         "crawl-daemon" => {

@@ -416,11 +416,12 @@ impl Frontier {
                    AND COALESCE(o.next_allowed_at,0)<=?1
                    AND (?3 IS NULL OR f.depth<=?3)
                    AND NOT EXISTS (
-                     SELECT 1 FROM frontier active WHERE active.host=f.host
+                     SELECT 1 FROM frontier active WHERE
+                       (active.host=f.host OR active.host='www.'||f.host OR f.host='www.'||active.host)
                        AND active.state='leased' AND active.lease_until>?1 AND active.url<>f.url
                    )
              ), heads AS (
-                 SELECT *, ROW_NUMBER() OVER (PARTITION BY host
+                 SELECT *, ROW_NUMBER() OVER (PARTITION BY CASE WHEN substr(host,1,4)='www.' THEN substr(host,5) ELSE host END
                      ORDER BY focus, attempts, depth, next_fetch_at, discovered_at, url) AS position
                  FROM ready
              )
@@ -483,7 +484,7 @@ impl Frontier {
                AND COALESCE(o.next_allowed_at, 0) <= ?2
                AND NOT EXISTS (
                    SELECT 1 FROM frontier active
-                   WHERE active.host = f.host AND active.state = 'leased'
+                   WHERE (active.host=f.host OR active.host='www.'||f.host OR f.host='www.'||active.host) AND active.state = 'leased'
                      AND active.lease_until > ?2 AND active.url <> f.url
                )",
             params![url, now],
@@ -769,6 +770,36 @@ impl Frontier {
         Ok(changed == 1)
     }
 
+    /// Delay the failing origin and its www alias atomically with a fenced
+    /// retry. Healthy hosts remain claimable. Never shorten Retry-After.
+    pub fn retry_with_origin_cooldown(
+        &mut self, url: &str, expected_lease_until: i64, now: i64,
+        next_fetch_at: i64, error: &str,
+    ) -> Result<Option<i64>> {
+        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let job: Option<(String,u32)> = tx.query_row(
+            "SELECT host,attempts FROM frontier WHERE url=?1 AND state='leased'
+             AND lease_until=?2 AND lease_until>?3",
+            params![url,expected_lease_until,now], |row| Ok((row.get(0)?,row.get(1)?)),
+        ).optional()?;
+        let Some((host,attempts)) = job else { return Ok(None) };
+        let delay = (120i64 * (1i64 << attempts.saturating_sub(1).min(4))).min(1800);
+        let until = next_fetch_at.max(now.saturating_add(delay));
+        let bounded_error = error.chars().take(512).collect::<String>();
+        tx.execute("UPDATE frontier SET state='queued',next_fetch_at=?2,lease_until=NULL,last_error=?3
+                    WHERE url=?1", params![url,until,bounded_error])?;
+        let base = host.strip_prefix("www.").unwrap_or(&host);
+        let alias = format!("www.{base}");
+        for key in [base, alias.as_str()] {
+            tx.execute("INSERT INTO origin_schedule(host,next_allowed_at,crawl_delay_ms)
+                        VALUES (?1,?2,1000) ON CONFLICT(host) DO UPDATE SET
+                        next_allowed_at=MAX(origin_schedule.next_allowed_at,excluded.next_allowed_at)",
+                       params![key,until])?;
+        }
+        tx.commit()?;
+        Ok(Some(until))
+    }
+
     pub fn mark_failed(
         &mut self,
         url: &str,
@@ -833,6 +864,42 @@ fn validate_key(url: &str, host: &str, depth: u32) -> Result<()> {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn origin_cooldown_is_fenced_persistent_and_does_not_block_other_hosts() {
+        let dir=tempdir().unwrap();
+        let path=dir.path().join("frontier.sqlite");
+        let mut f=Frontier::open(&path).unwrap();
+        let a="https://example.org/watch/a";
+        let b="https://www.example.org/watch/b";
+        let other="https://other.org/watch/a";
+        for (url,host) in [(a,"example.org"),(b,"www.example.org"),(other,"other.org")] {
+            f.enqueue(url,host,0,10,10).unwrap();
+        }
+        let job=f.claim_url(a,10,300).unwrap().unwrap();
+        assert!(f.claim_url(b,10,300).unwrap().is_none());
+        assert_eq!(f.retry_with_origin_cooldown(a,job.lease_until-1,11,20,"stale").unwrap(),None);
+        assert_eq!(f.retry_with_origin_cooldown(a,job.lease_until,11,20,"timeout").unwrap(),Some(131));
+        drop(f);
+        let mut f=Frontier::open(&path).unwrap();
+        let due=f.claim_due(20,300,4).unwrap();
+        assert_eq!(due.len(),1);
+        assert_eq!(due[0].url,other);
+        assert!(f.claim_url(b,130,300).unwrap().is_none());
+        let job=f.claim_url(a,131,300).unwrap().unwrap();
+        assert_eq!(f.retry_with_origin_cooldown(a,job.lease_until,132,1000,"retry-after").unwrap(),Some(1000));
+        assert!(f.claim_url(b,999,300).unwrap().is_none());
+    }
+
+    #[test]
+    fn claim_batch_limits_www_aliases_to_one_worker() {
+        let dir=tempdir().unwrap();
+        let mut f=Frontier::open(&dir.path().join("frontier.sqlite")).unwrap();
+        f.enqueue("https://example.org/watch/a","example.org",0,10,10).unwrap();
+        f.enqueue("https://www.example.org/watch/b","www.example.org",0,10,10).unwrap();
+        f.enqueue("https://other.org/watch/a","other.org",0,10,10).unwrap();
+        assert_eq!(f.claim_due(10,300,4).unwrap().len(),2);
+    }
 
     #[test]
     fn page_validators_survive_restart_and_fresh_responses_replace_missing_values() {

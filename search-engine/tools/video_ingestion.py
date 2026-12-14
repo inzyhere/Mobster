@@ -64,12 +64,17 @@ def frontier_status(data, approved, now=None):
             raise ValueError("existing seed frontier includes unapproved hosts; use a dedicated data directory or review the full existing scope")
         ready, pending, done, failed = db.execute("""
             SELECT COALESCE(SUM(CASE WHEN
-                (state='queued' AND next_fetch_at<=?) OR
-                (state='leased' AND lease_until<=?) THEN 1 ELSE 0 END),0),
+                ((f.state='queued' AND f.next_fetch_at<=?1) OR
+                (f.state='leased' AND f.lease_until<=?1))
+                AND COALESCE(o.next_allowed_at,0)<=?1
+                AND NOT EXISTS (SELECT 1 FROM frontier a
+                    WHERE (a.host=f.host OR a.host='www.'||f.host OR f.host='www.'||a.host)
+                    AND a.state='leased' AND a.lease_until>?1 AND a.url<>f.url)
+                THEN 1 ELSE 0 END),0),
                 COALESCE(SUM(state IN ('queued','leased')),0),
                 COALESCE(SUM(state='done'),0),COALESCE(SUM(state='failed'),0)
-            FROM frontier WHERE depth=0
-        """, (now, now)).fetchone()
+            FROM frontier f LEFT JOIN origin_schedule o ON o.host=f.host WHERE f.depth=0
+        """, (now,)).fetchone()
     return dict(ready=ready,pending=pending,done=done,failed=failed)
 
 

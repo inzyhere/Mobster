@@ -19,8 +19,9 @@ class VideoIngestionTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             data=Path(tmp)
             with sqlite3.connect(data/"frontier.sqlite") as db:
-                db.execute("CREATE TABLE frontier(host,depth,state,next_fetch_at,lease_until)")
-                db.executemany("INSERT INTO frontier VALUES(?,?,?,?,?)",[
+                db.execute("CREATE TABLE frontier(host,depth,state,next_fetch_at,lease_until,url TEXT DEFAULT '')")
+                db.execute("CREATE TABLE origin_schedule(host,next_allowed_at)")
+                db.executemany("INSERT INTO frontier(host,depth,state,next_fetch_at,lease_until) VALUES(?,?,?,?,?)",[
                     ("example.org",0,"queued",10,None),
                     ("example.org",0,"queued",1000,None),
                     ("example.org",0,"done",0,None),
@@ -28,6 +29,9 @@ class VideoIngestionTests(unittest.TestCase):
             self.assertEqual(frontier_status(data,{"example.org"},now=20),
                              dict(ready=1,pending=2,done=1,failed=0))
             with self.assertRaises(ValueError): frontier_status(data,{"other.org"},now=20)
+            with sqlite3.connect(data/"frontier.sqlite") as db:
+                db.execute("INSERT INTO origin_schedule VALUES('example.org',100)")
+            self.assertEqual(frontier_status(data,{"example.org"},now=20)["ready"],0)
 
     def test_rounds_stop_when_no_ready_work(self):
         with TemporaryDirectory() as tmp:

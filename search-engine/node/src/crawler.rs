@@ -45,9 +45,10 @@ fn complete_job(frontier: &mut Frontier, job: &CrawlJob) -> Result<()> {
 }
 
 fn retry_job(frontier: &mut Frontier, job: &CrawlJob, retry_at: i64, error: &str) -> Result<()> {
-    if !frontier.retry_at(&job.url, job.lease_until, unix_now(), retry_at, error)? {
+    let Some(until)=frontier.retry_with_origin_cooldown(&job.url,job.lease_until,unix_now(),retry_at,error)? else {
         return Err(anyhow!("crawl lease lost before scheduling retry"));
-    }
+    };
+    tracing::info!(host=%job.host, cooldown_until=until, "publisher temporarily deferred");
     Ok(())
 }
 
