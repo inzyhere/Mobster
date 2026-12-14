@@ -24,3 +24,27 @@ class FederatedDiscoveryTests(unittest.TestCase):
             self.assertEqual(discover_catalogue(path,now=5001,request=request),[])
     def test_cross_host_and_invalid_rows(self):
         self.assertEqual(local_urls("example.org",[None,{"isLocal":True,"privacy":{"id":1},"url":"https://other.org/w/a"}]),[])
+
+    def test_known_publishers_progress_during_directory_outage(self):
+        import json
+        from urllib.parse import parse_qs,urlsplit
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)/"state.json"
+            path.write_text(json.dumps({"directory_offset":20,"publishers":{
+                "example.org":{"offset":30,"next_due":0}},"pending":[],"next_due":0}))
+            def request(origin,route):
+                if origin==DIRECTORY:
+                    self.assertTrue(route.startswith("/api/v1/instances/hosts?"))
+                    raise OSError("directory unavailable")
+                self.assertEqual(parse_qs(urlsplit(route).query)["start"],["30"])
+                return {"total":31,"data":[{"isLocal":True,"privacy":{"id":1},
+                         "nsfw":False,"url":origin+"/w/public"}]}
+            self.assertEqual(discover_catalogue(path,now=100,request=request),
+                             ["https://example.org/w/public"])
+            state=json.loads(path.read_text())
+            self.assertEqual(state["directory_offset"],20)
+            self.assertEqual(state["publishers"]["example.org"]["offset"],0)
+
+    def test_mature_catalogue_rows_are_not_added_to_general_discovery(self):
+        self.assertEqual(local_urls("example.org",[{"isLocal":True,"privacy":{"id":1},
+                         "nsfw":True,"url":"https://example.org/w/a"}]),[])

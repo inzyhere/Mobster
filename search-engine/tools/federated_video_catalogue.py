@@ -8,21 +8,35 @@ from urllib.parse import urlencode, urlsplit
 from discover_video_publishers import atomic_write
 from video_ingestion import candidate_host, is_navigation
 from mobster.video_search import public_url, document_page
-from mobster.video_sitemap_crawler import fetch, robots_policy, MAX_ROBOTS
+from mobster.video_sitemap_crawler import fetch, robots_policy, MAX_ROBOTS, PublisherHTTPError
 
 DIRECTORY="https://instances.joinpeertube.org"
 HOSTS_PER_ROUND=4
+DIRECTORY_PAGE=20
+DIRECTORY_REFRESH=3600
 PAGE=30
 MAX_JSON=2*1024*1024
 MAX_STATE_BYTES=16*1024*1024
 MAX_PENDING=HOSTS_PER_ROUND*PAGE
 
 
+class CataloguePolicyDenied(ValueError):
+    pass
+
+
+def failure_report(stage,host,error):
+    report={"federated_stage":stage,"host":host,"status":"unavailable",
+            "error_type":type(error).__name__}
+    if isinstance(error,PublisherHTTPError):
+        report["http_status"]=error.status
+    print(json.dumps(report),flush=True)
+
+
 def public_json(origin,path,*,fetcher=fetch,sleep=time.sleep):
     allowed,_,delay=robots_policy(fetcher(origin+"/robots.txt",origin,MAX_ROBOTS))
     url=origin+path
     if not allowed(url):
-        raise ValueError("publisher robots policy denied catalogue")
+        raise CataloguePolicyDenied("publisher robots policy denied catalogue")
     sleep(delay)
     raw=fetcher(url,origin,MAX_JSON,accept="application/json")
     payload=json.loads(raw)
@@ -42,7 +56,7 @@ def host_name(value):
 def local_urls(host,items):
     out=[]
     for item in items:
-        if not isinstance(item,dict) or item.get("isLocal") is not True:
+        if not isinstance(item,dict) or item.get("isLocal") is not True or item.get("nsfw") is True:
             continue
         privacy=item.get("privacy")
         if not isinstance(privacy,dict) or privacy.get("id")!=1:
@@ -75,33 +89,53 @@ def discover_catalogue(path,*,now=None,request=public_json):
     state=load(path)
     if state["pending"] or now<state["next_due"]:
         return state["pending"]
-    offset=state["directory_offset"]
-    try:
-        directory=request(DIRECTORY,"/api/v1/instances?"+urlencode({"start":offset,"count":HOSTS_PER_ROUND}))
-        if len(directory["data"])>HOSTS_PER_ROUND:
-            raise ValueError("directory page exceeds budget")
-    except (OSError,ValueError,EOFError,HTTPException):
-        state["next_due"]=now+3600
+    # Discover hosts independently from per-publisher catalogue pagination.
+    # Previously a directory outage prevented existing publishers from advancing.
+    if now>=state.get("directory_due",0):
+        offset=state["directory_offset"]
+        try:
+            directory=request(DIRECTORY,"/api/v1/instances/hosts?"+urlencode(
+                {"start":offset,"count":DIRECTORY_PAGE}))
+            rows=directory["data"]
+            if len(rows)>DIRECTORY_PAGE:
+                raise ValueError("directory page exceeds budget")
+            hosts=list(dict.fromkeys(h for item in rows if isinstance(item,dict)
+                                     and (h:=host_name(item.get("host")))))
+            for host in hosts:
+                state["publishers"].setdefault(host,{"offset":0,"next_due":0})
+            state["directory_offset"]=offset+len(rows) if rows and offset+len(rows)<directory["total"] else 0
+            state["directory_due"]=now+DIRECTORY_REFRESH
+            print(json.dumps({"federated_stage":"directory","status":"ok",
+                              "reported_total":directory["total"],"page_hosts":len(hosts),
+                              "known_hosts":len(state["publishers"])}),flush=True)
+        except (OSError,ValueError,EOFError,HTTPException) as exc:
+            state["directory_due"]=now+DIRECTORY_REFRESH
+            failure_report("directory",urlsplit(DIRECTORY).hostname,exc)
         atomic_write(path,json.dumps(state).encode())
-        return []
-    hosts=list(dict.fromkeys(h for item in directory["data"] if isinstance(item,dict)
-                             and (h:=host_name(item.get("host")))))
-    state["directory_offset"]=offset+len(directory["data"]) if directory["data"] and offset+len(directory["data"])<directory["total"] else 0
-    for host in hosts:
-        publisher=state["publishers"].setdefault(host,{"offset":0,"next_due":0})
-        if now<publisher["next_due"]:
-            continue
+    # Fair rotation over the persistent registry, not only the last directory page.
+    due=sorted(((host,publisher) for host,publisher in state["publishers"].items()
+                if now>=publisher["next_due"]),
+               key=lambda pair:(pair[1].get("last_selected",0),pair[1]["next_due"],pair[0]))
+    for host,publisher in due[:HOSTS_PER_ROUND]:
+        publisher["last_selected"]=now
         start=publisher["offset"]
         try:
-            page=request("https://"+host,"/api/v1/videos?"+urlencode({"start":start,"count":PAGE,"sort":"-publishedAt","isLocal":"true"}))
+            page=request("https://"+host,"/api/v1/videos?"+urlencode(
+                {"start":start,"count":PAGE,"sort":"-publishedAt","isLocal":"true","nsfw":"false"}))
             if len(page["data"])>PAGE:
                 raise ValueError("catalogue page exceeds budget")
-            state["pending"].extend(local_urls(host,page["data"]))
+            candidates=local_urls(host,page["data"])
+            state["pending"].extend(candidates)
             more=bool(page["data"]) and start+len(page["data"])<page["total"]
             publisher.update(offset=start+len(page["data"]) if more else 0,
                              next_due=now+(1800 if more else 86400))
-        except (OSError,ValueError,EOFError,HTTPException):
+            print(json.dumps({"federated_stage":"catalogue","host":host,"status":"ok",
+                              "rows":len(page["data"]),"candidates":len(candidates),
+                              "next_offset":publisher["offset"]}),flush=True)
+        except (OSError,ValueError,EOFError,HTTPException) as exc:
             publisher["next_due"]=now+3600
+            failure_report("catalogue",host,exc)
+        atomic_write(path,json.dumps(state).encode())
     state["pending"]=list(dict.fromkeys(state["pending"]))
     state["next_due"]=now+1800
     atomic_write(path,json.dumps(state).encode())
