@@ -75,7 +75,11 @@ def supervise(binary, data, work, hosts, candidates, dsn_file, *,
                 failures = 0
                 delay = interval
                 record = {"status":"ok", "publication":bool(result.get("database_applied")),
-                          "eligible":result.get("eligible",0)}
+                          "eligible":result.get("eligible"),
+                          "exported_records":result.get("exported_records"),
+                          "exported_shards":result.get("exported_shards"),
+                          "seed_acknowledgements":result.get("seed_acknowledgements"),
+                          "frontier":result.get("frontier")}
             except Exception as exc:
                 failures += 1
                 delay = max(interval, min(21600, 900 * 2**min(failures,5)))
