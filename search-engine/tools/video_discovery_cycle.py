@@ -73,15 +73,19 @@ def reviewed_frontier_candidates(data, approved):
     path=Path(data)/"frontier.sqlite"
     if not path.exists() or not approved:
         return []
-    found=[]
+    lanes=defaultdict(list)
     with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=5)) as db:
-        for host in sorted(approved):
-            for url, in db.execute("""SELECT url FROM frontier
-                WHERE host=? AND depth>0 AND state='queued'
-                ORDER BY discovered_at DESC,url LIMIT 300""",(host,)):
-                if candidate_host(url)==host and is_watch(url):
-                    found.append(url)
-    return found
+        # Sitemap cooldowns are unrelated to links already in the frontier.
+        # Inspect a bounded shared window, then interleave exact approved hosts.
+        for url,host in db.execute("""SELECT url,host FROM frontier
+            WHERE depth>0 AND state='queued'
+            ORDER BY discovered_at ASC,url LIMIT 100000"""):
+            if (host in approved and len(lanes[host])<300 and
+                    candidate_host(url)==host and public_url(url) and
+                    not document_page(url) and is_watch(url)):
+                lanes[host].append(url)
+    return [lanes[h][i] for i in range(max(map(len,lanes.values()),default=0))
+            for h in sorted(lanes) if i<len(lanes[h])][:MAX_SEEDS]
 
 
 def merge_seeds(sources, approved, *, metadata_candidates=()):
@@ -121,9 +125,9 @@ def cycle(binary,data,work,hosts,extra,*,max_maps=2,pages=100,seconds=120,rounds
         approved=set(hosts)
         sitemap=run_discovery(hosts if sitemap_hosts is None else sitemap_hosts,work/"publisher-state",work/"sitemap-seeds.txt",
                               max_maps=max_maps,require_ack=True)
-        # Only scan the bounded active discovery batch for new link promotions.
-        active=approved if sitemap_hosts is None else set(sitemap_hosts)
-        observed=reviewed_frontier_candidates(data,active)
+        # Previously observed links can enter the seed queue independently
+        # of the sitemap schedule. The Rust origin policy still gates fetching.
+        observed=reviewed_frontier_candidates(data,approved)
         seeds=merge_seeds([cdx_candidates,observed,extra],approved,metadata_candidates=[*catalogue_candidates,*archive_candidates,*sitemap])
         atomic_write(work/"combined-seeds.txt",("".join(u+"\n" for u in seeds)).encode())
         result=None
