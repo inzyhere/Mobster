@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Bounded ingestion from local discovery candidates and explicitly reviewed hosts.
+
+The Rust frontier is the resume checkpoint. Unknown publishers are inventory
+only. This command never applies a snapshot to a database.
+"""
+import argparse
+from collections import Counter
+import fcntl
+import json
+from pathlib import Path
+import shutil
+import sqlite3
+import tempfile
+import time
+from urllib.parse import urlsplit
+
+from video_crawl_round import crawl_round
+
+MAX_LINES = 10000
+MAX_BYTES = 24 * 1024 * 1024
+
+
+def read_lines(path):
+    with Path(path).open("rb") as stream:
+        raw = stream.read(MAX_BYTES + 1)
+    if len(raw) > MAX_BYTES:
+        raise ValueError("candidate file too large")
+    lines = raw.decode("utf-8").splitlines()
+    if len(lines) > MAX_LINES:
+        raise ValueError("too many input lines")
+    return [line.strip() for line in lines if line.strip() and not line.lstrip().startswith("#")]
+
+
+def candidate_host(url):
+    if len(url) > 2048 or any(c.isspace() or ord(c) < 32 or c == "\\" for c in url):
+        return None
+    try:
+        p = urlsplit(url)
+        if (p.scheme != "https" or not p.hostname or p.username is not None
+                or p.password is not None or p.port not in (None, 443)):
+            return None
+        return p.hostname.lower()
+    except ValueError:
+        return None
+
+
+def inventory(lines):
+    return Counter(host for url in dict.fromkeys(lines) if (host := candidate_host(url)))
+
+
+def select(lines, approved):
+    return [url for url in dict.fromkeys(lines) if candidate_host(url) in approved]
+
+
+def frontier_status(data, approved, now=None):
+    path = data / "frontier.sqlite"
+    if not path.exists():
+        return {"ready": 0, "pending": 0, "done": 0, "failed": 0}
+    now = int(time.time()) if now is None else now
+    with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5) as db:
+        hosts = {h for h, in db.execute("SELECT DISTINCT host FROM frontier WHERE depth=0")}
+        if not hosts <= approved:
+            raise ValueError("existing seed frontier includes unapproved hosts; use a dedicated data directory or review the full existing scope")
+        ready, pending, done, failed = db.execute("""
+            SELECT COALESCE(SUM(CASE WHEN
+                (state='queued' AND next_fetch_at<=?) OR
+                (state='leased' AND lease_until<=?) THEN 1 ELSE 0 END),0),
+                COALESCE(SUM(state IN ('queued','leased')),0),
+                COALESCE(SUM(state='done'),0),COALESCE(SUM(state='failed'),0)
+            FROM frontier WHERE depth=0
+        """, (now, now)).fetchone()
+    return dict(ready=ready,pending=pending,done=done,failed=failed)
+
+
+def ingest(binary, data, exports, lines, approved, *, rounds=3, pages=100, seconds=300,
+           min_free_mib=512, run=crawl_round):
+    if not 1 <= rounds <= 20 or not 1 <= pages <= 1000 or not 1 <= seconds <= 3600:
+        raise ValueError("invalid ingestion budget")
+    if not 128 <= min_free_mib <= 16384:
+        raise ValueError("invalid disk reserve")
+    data, exports = Path(data).resolve(), Path(exports).resolve()
+    if exports == data or data in exports.parents:
+        raise ValueError("exports must be outside crawler data")
+    seeds = select(lines, approved)
+    if not seeds:
+        raise ValueError("no candidates in reviewed host scope")
+    data.mkdir(parents=True, exist_ok=True)
+    exports.mkdir(parents=True, exist_ok=True)
+    with (data / ".video-ingestion.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        frontier_status(data, approved)
+        with tempfile.TemporaryDirectory(prefix="ingestion-", dir=exports) as temp:
+            seed_file = Path(temp) / "seeds.txt"
+            seed_file.write_text("\n".join(seeds) + "\n", encoding="utf-8")
+            latest = None
+            for i in range(rounds):
+                if min(shutil.disk_usage(data).free, shutil.disk_usage(exports).free) < min_free_mib * 1024**2:
+                    raise RuntimeError("disk reserve reached before next round")
+                # A new directory per export; completed exports remain immutable.
+                target = exports / ("snapshot-" + str(time.time_ns()))
+                latest = run(binary, data, seed_file, target, pages,
+                             max_seconds=seconds, seed_only=True)
+                status = frontier_status(data, approved)
+                print(json.dumps({"round": i+1, "frontier": status, **latest}), flush=True)
+                # Future retries stay persisted; do not busy-loop.
+                if status["ready"] == 0:
+                    break
+        return latest
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("candidates", type=Path)
+    parser.add_argument("--approved-hosts", type=Path)
+    parser.add_argument("--run", action="store_true")
+    parser.add_argument("--binary", type=Path)
+    parser.add_argument("--data", type=Path)
+    parser.add_argument("--exports", type=Path)
+    parser.add_argument("--rounds", type=int, default=3)
+    parser.add_argument("--pages", type=int, default=100)
+    parser.add_argument("--seconds", type=int, default=300)
+    parser.add_argument("--min-free-mib", type=int, default=512)
+    args = parser.parse_args()
+    lines = read_lines(args.candidates)
+    counts = inventory(lines)
+    if not args.run:
+        for host, count in sorted(counts.items(), key=lambda pair: (-pair[1], pair[0])):
+            print(f"{host}\t{count}")
+        print(json.dumps({"hosts": len(counts), "candidates": sum(counts.values()),
+                          "database_applied": False, "publisher_review_required": True}))
+        return
+    if not all((args.approved_hosts, args.binary, args.data, args.exports)):
+        parser.error("--run requires --approved-hosts, --binary, --data and --exports")
+    approved = set(read_lines(args.approved_hosts))
+    if not approved or any(candidate_host("https://" + h) != h for h in approved):
+        parser.error("approved hosts must be exact lowercase hostnames, one per line")
+    ingest(args.binary, args.data, args.exports, lines, approved,
+           rounds=args.rounds,pages=args.pages,seconds=args.seconds,min_free_mib=args.min_free_mib)
+
+
+if __name__ == "__main__":
+    main()
