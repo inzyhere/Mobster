@@ -10,7 +10,7 @@ import re
 import sqlite3
 import time
 
-from discover_video_publishers import approved_hosts, atomic_write, discover
+from discover_video_publishers import approved_hosts, atomic_write, discover, acknowledge
 from video_ingestion import candidate_host, is_navigation, read_lines, ingest
 from mobster.video_search import public_url, document_page
 
@@ -114,18 +114,20 @@ def cycle(binary,data,work,hosts,extra,*,max_maps=2,pages=100,seconds=120,rounds
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         approved=set(hosts)
         sitemap=run_discovery(hosts if sitemap_hosts is None else sitemap_hosts,work/"publisher-state",work/"sitemap-seeds.txt",
-                              max_maps=max_maps)
+                              max_maps=max_maps,require_ack=True)
         observed=reviewed_frontier_candidates(data,approved)
         seeds=merge_seeds([observed,extra],approved,metadata_candidates=[*archive_candidates,*sitemap])
         atomic_write(work/"combined-seeds.txt",("".join(u+"\n" for u in seeds)).encode())
         result=None
+        acknowledged=0
         if seeds:
             result=run_ingestion(binary,data,work/"exports",seeds,approved,
                                  rounds=rounds,pages=pages,seconds=seconds)
+            acknowledged=acknowledge(work/"publisher-state",result.get("acknowledged_seeds",[]))
         review=publisher_inventory(data,approved,extra)
         atomic_write(work/"publisher-review.json",json.dumps(review,ensure_ascii=False,indent=2).encode())
         summary={"approved_hosts":len(hosts),"sitemap_candidates":len(sitemap),
-                 "combined_seeds":len(seeds),"reviewed_link_candidates":len(observed),"new_review_candidates":len(review),
+                 "sitemap_acknowledged":acknowledged,"combined_seeds":len(seeds),"reviewed_link_candidates":len(observed),"new_review_candidates":len(review),
                  "latest_snapshot":result["snapshot"] if result else None,
                  "database_applied":False}
         atomic_write(work/"last-cycle.json",json.dumps(summary,indent=2).encode())

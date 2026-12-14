@@ -69,11 +69,13 @@ def load_state(path, origin):
     return state
 
 
-def discover_one(host, directory, max_maps, *, now=None, fetch=harvest):
+def discover_one(host, directory, max_maps, *, now=None, fetch=harvest, require_ack=False):
     now = int(time.time()) if now is None else now
     origin = "https://" + host
     path = directory / (host + ".json")
     state = load_state(path, origin)
+    if require_ack and state["urls"]:
+        return state["urls"], {"host":host,"status":"awaiting_admission","new":0,"total":len(state["urls"])}
     if now < state["next_run"]:
         return state["urls"], {"host":host,"status":"deferred","new":0,"total":len(state["urls"])}
     # Drain an already fetched sitemap batch before making more HTTP requests.
@@ -133,7 +135,7 @@ def approved_hosts(path, *, max_hosts=MAX_HOSTS):
     return hosts
 
 
-def discover(hosts, directory, output, *, max_maps=2, workers=3, run=discover_one):
+def discover(hosts, directory, output, *, max_maps=2, workers=3, run=discover_one, require_ack=False):
     if not 1<=max_maps<=6 or not 1<=workers<=4:
         raise ValueError("invalid discovery budget")
     directory.mkdir(parents=True,exist_ok=True)
@@ -146,7 +148,7 @@ def discover(hosts, directory, output, *, max_maps=2, workers=3, run=discover_on
         for h in hosts:
             groups.setdefault(h.removeprefix("www."),[]).append(h)
         def group(items):
-            return [run(h,directory,max_maps) for h in items]
+            return [run(h,directory,max_maps,**({"require_ack":True} if require_ack else {})) for h in items]
         batches=[]
         with ThreadPoolExecutor(max_workers=workers) as pool:
             for result in pool.map(group,groups.values()):
@@ -160,6 +162,32 @@ def discover(hosts, directory, output, *, max_maps=2, workers=3, run=discover_on
         print(json.dumps({"candidates":len(urls),"hosts":len(hosts),
                           "indexed":False,"database_applied":False}),flush=True)
         return urls
+
+
+def acknowledge(directory, accepted):
+    """Remove only explicitly persisted seed URLs; replay after a crash is safe."""
+    if not accepted or not directory.is_dir():
+        return 0
+    by_host={}
+    for url in accepted:
+        host=candidate_host(url)
+        if host:
+            by_host.setdefault(host,set()).add(url)
+    count=0
+    with (directory/".discovery.lock").open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        for host,urls in by_host.items():
+            path=directory/(host+".json")
+            if not path.is_file():
+                continue
+            state=load_state(path,"https://"+host)
+            previous=state["urls"]
+            state["urls"]=[u for u in previous if u not in urls]
+            removed=len(previous)-len(state["urls"])
+            if removed:
+                atomic_write(path,json.dumps(state).encode())
+                count+=removed
+    return count
 
 
 def main():

@@ -109,19 +109,29 @@ def ingest(binary, data, exports, lines, approved, *, rounds=3, pages=100, secon
             seed_file = Path(temp) / "seeds.txt"
             seed_file.write_text("\n".join(seeds) + "\n", encoding="utf-8")
             latest = None
+            acknowledged=set()
             for i in range(rounds):
                 if min(shutil.disk_usage(data).free, shutil.disk_usage(exports).free) < min_free_mib * 1024**2:
                     raise RuntimeError("disk reserve reached before next round")
                 # A new directory per export; completed exports remain immutable.
                 target = exports / ("snapshot-" + str(time.time_ns()))
+                ack_file=Path(temp)/f"ack-{i}.json"
                 latest = run(binary, data, seed_file, target, pages,
-                             max_seconds=seconds, seed_only=True)
+                             max_seconds=seconds, seed_only=True, seed_ack=ack_file)
+                # Test doubles may omit the report; the real crawl_round requires it.
+                if ack_file.exists():
+                    if ack_file.stat().st_size>MAX_BYTES:
+                        raise ValueError("oversized seed acknowledgement")
+                    ack=json.loads(ack_file.read_text())
+                    if not isinstance(ack,list) or any(not isinstance(u,str) for u in ack) or not set(ack)<=set(seeds):
+                        raise ValueError("invalid seed acknowledgement")
+                    acknowledged.update(ack)
                 status = frontier_status(data, approved)
                 print(json.dumps({"round": i+1, "frontier": status, **latest}), flush=True)
                 # Future retries stay persisted; do not busy-loop.
                 if status["ready"] == 0:
                     break
-        return latest
+        return {**latest,"acknowledged_seeds":sorted(acknowledged)}
 
 
 def main():
