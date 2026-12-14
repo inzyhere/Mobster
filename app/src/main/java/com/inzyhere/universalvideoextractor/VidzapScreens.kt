@@ -867,7 +867,8 @@ fun SettingsScreen(
                 SettingsPreferenceRow("Clear recommendation cache") {
                     accountScope.launch {
                         try {
-                            MobsterEngagementSync.action(owner, "clear")
+                            val state = MobsterEngagementSync.read(owner)
+                            if (state.revision > 0 || state.enabled) MobsterEngagementSync.action(owner, "clear")
                             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                                 MobsterNativeEngagement.clearLocalSignals(owner)
                             }
