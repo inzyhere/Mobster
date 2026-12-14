@@ -129,7 +129,7 @@ class VideoSearchTests(unittest.TestCase):
         long=row("Suits S01E06 review","https://example.org/watch/long",duration=1200,provider="Index")
         full=row("Suits S01E06","https://example.org/watch/full",duration=2400,provider="Index")
         self.assertEqual(relevance("suits s1e6 review",short),relevance("suits s1e6 review",long))
-        self.assertGreater(relevance("suits s1e6 review",short),relevance("suits s1e6 review",full))
+        self.assertIsNone(relevance("suits s1e6 review",full))
         self.assertGreater(relevance("suits s1e6",full),relevance("suits s1e6",short))
 
     def test_cjk_exact_title_above_substring(self):
