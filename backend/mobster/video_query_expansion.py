@@ -54,3 +54,9 @@ def expanded_match(words, title_words):
     """Require every original concept via one complete alternative."""
     title = set(title_words)
     return any(set(variant)<=title for variant in variants(words)[1:])
+
+
+def topic_concept(word):
+    """Canonical key for reviewed topic aliases only, not arbitrary names."""
+    group=_ALIASES.get(word)
+    return group[0] if group else None
