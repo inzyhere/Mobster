@@ -15,6 +15,7 @@ from video_ingestion import candidate_host, is_navigation, read_lines, ingest, f
 from mobster.video_search import public_url, document_page
 from federated_video_catalogue import acknowledge_catalogue
 from lightweight_video_discovery import acknowledge as acknowledge_cdx
+from open_web_video_seeds import WATCH as ARCHIVE_WATCH
 
 WATCH = re.compile(r"/(?:watch|watch-online|video|videos|episode|episodes|shorts|reels|talks|w)/[^/?]+", re.I)
 MAX_INVENTORY = 200
@@ -27,7 +28,8 @@ def group(host):
 
 def is_watch(url):
     return bool(candidate_host(url) and not is_navigation(url) and
-                (WATCH.search(url.split("?",1)[0]) or re.search(r"/watch\?v=[\w-]+",url)))
+                (WATCH.search(url.split("?",1)[0]) or
+                 re.search(ARCHIVE_WATCH,urlsplit(url).path,re.I) or re.search(r"/watch\?v=[\w-]+",url)))
 
 
 def publisher_inventory(data, approved, extra, *, now=None):
