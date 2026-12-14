@@ -188,9 +188,24 @@ def search_index(connection,query,page,count,*,safe_only=False,suggestions=False
                   AND observed_at >= now()-interval '30 days'
                   AND (title_tokens @@ plainto_tsquery('simple',%s) OR """+conditions+""")
                 ORDER BY (title_tokens @@ plainto_tsquery('simple',%s)) DESC,
+                    (lower(normalize(title,NFKC))=%s) DESC,
+                    (title_tokens @@ phraseto_tsquery('simple',%s)) DESC,
                     ts_rank_cd(title_tokens,plainto_tsquery('simple',%s)) DESC,
                     published_at DESC NULLS LAST,canonical_key
-                LIMIT %s OFFSET %s""",(term,*alternatives,term,term,count+1,page*count))
+                LIMIT %s OFFSET %s""",(term,*alternatives,term,normalized,term,term,count+1,page*count))
+        elif season is None:
+            # Apply the strongest lexical intent signals across the eligible
+            # corpus before LIMIT/OFFSET, not just within each returned page.
+            cur.execute(f"""SELECT title,watch_url,thumbnail_url,duration_seconds,published_at
+                FROM {source}
+                WHERE admission_kind='primary_watch'
+                  AND observed_at >= now()-interval '30 days'
+                  AND title_tokens @@ plainto_tsquery('simple',%s)
+                ORDER BY (lower(normalize(title,NFKC))=%s) DESC,
+                    (title_tokens @@ phraseto_tsquery('simple',%s)) DESC,
+                    ts_rank_cd(title_tokens,plainto_tsquery('simple',%s)) DESC,
+                    published_at DESC NULLS LAST,canonical_key
+                LIMIT %s OFFSET %s""",(term,normalized,term,term,count+1,page*count))
         else:
             cur.execute(f"""SELECT title,watch_url,thumbnail_url,duration_seconds,published_at
             FROM {source}
