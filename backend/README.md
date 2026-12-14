@@ -60,3 +60,33 @@ or availability gates.
 The API migration is complete only after `/ready` passes, the authenticated
 account-profile route is verified, and Android uses the Mobster API URL for the
 migrated route.
+
+## Native posts and client playback
+
+Apply migration `060_native_posts.sql` with the existing migration runner before
+deploying this API. It retains the original first attachment for older clients,
+adds ordered image IDs and a parent comment ID, and permits feedback on published
+catalogue assets. Check `/ready` after deployment.
+
+| Authenticated route | Contract |
+| --- | --- |
+| `POST /v1/social/posts` | Send an `Idempotency-Key`, `postType`, `body` and `visibility`. For a public gallery send 1–10 distinct, already published image UUIDs in `attachmentContentIds` in display order. A single image, MP3 or video can use `attachmentContentId`. |
+| `GET /v1/feed` | Use `surface=home` or `surface=shorts`. Continue the same feed session with the returned opaque cursor. The response includes viewer reactions, author details and visible media IDs. |
+| `GET /v1/community/posts/{id}` | Resolve a shared post or catalogue asset with the current viewer's access checks. Share the HTTPS landing path `/post/{id}`. |
+| `POST /v1/community/media/{id}` and `POST /v1/community/assets/{id}` | Request a temporary media grant when a post or asset is displayed. Use the post route for the primary attachment and the asset route for additional images. Keep grants out of history, shares and persistent caches. |
+| `POST /v1/community/likes` | Send `postId` and one of `reaction` (`like`, `dislike`, `none`), `notInterested` (boolean) or the legacy `liked` boolean. Player library writes to the liked and disliked collections can include `postId` and the stable media reference to update both records atomically. |
+| `GET /v1/community/comments` | Send `postId`, optionally `parentId` for a thread and `cursor` for the next page. Reply counts respect moderation and account blocks. |
+| `POST /v1/community/comments` | Send `action=create`, a client-generated `commentId`, `postId`, `body` and optionally an approved top-level `parentId` from that post. Reuse the comment UUID for retries. The author sees a pending comment until review. |
+
+Both platform upload finalization and creator storage publication accept optional
+`videoMetadata` with integer `width`, `height` and `durationMs`. Use display
+dimensions after rotation. Portrait clips up to 180 seconds qualify for Shorts.
+Clients without dimensions can still upload ordinary videos.
+
+Android uses the existing discovery bridge to query public indexes concurrently.
+It validates Instagram, Facebook and X video routes with the bundled yt-dlp
+extractors before ranking them. X uses public syndication. A video must be
+accessible without credentials and pass the public media checks. A provider
+can disable extraction or embedding. A missing result is never proof of playback.
+Direct search and playback can offer the platform's HTTPS embed on user action.
+The app keeps platform attribution and requests playable streams on demand.

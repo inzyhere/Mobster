@@ -1411,6 +1411,7 @@ internal fun ResolvedMediaPlayer(
                             error = ""
                             resolveAttempt += 1
                         }) { Text("Retry") }
+                        SocialEmbedAction(pageUrl)
                     }
                 }
             }

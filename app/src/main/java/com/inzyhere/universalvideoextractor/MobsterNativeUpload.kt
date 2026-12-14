@@ -108,11 +108,32 @@ internal object MobsterNativeUpload {
         checkOwner()
         val sha = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
         MobsterSession.authenticated("POST", "/uploads/$uploadId/finalize",
-            JSONObject().put("sha256", sha).put("publishImmediately", true).put("attested", true),
+            JSONObject().put("sha256", sha).put("publishImmediately", true).put("attested", true)
+                .withVideoMetadata(context, selection.uri, selection.mime),
             expectedId = owner, idempotencyKey = selection.key + "-finalize")
             .also {
                 check(it.optString("state") in setOf("verified", "rejected"))
                 if (!it.has("uploadId")) it.put("uploadId", uploadId)
             }
     }
+}
+
+/** Read only local metadata. A recovered transfer may no longer have URI access. */
+internal fun JSONObject.withVideoMetadata(context: Context, uri: Uri, mime: String): JSONObject {
+    if (!mime.startsWith("video/")) return this
+    val reader = android.media.MediaMetadataRetriever()
+    try {
+        reader.setDataSource(context, uri)
+        fun number(key: Int) = reader.extractMetadata(key)?.toIntOrNull() ?: 0
+        val rotation = number(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+        val rotated = rotation == 90 || rotation == 270
+        val width = number(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+        val height = number(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+        val duration = number(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+        if (duration in 1..604800000 && width in 1..16384 && height in 1..16384)
+            put("videoMetadata", JSONObject().put("durationMs", duration)
+                .put("width", if (rotated) height else width).put("height", if (rotated) width else height))
+    } catch (_: Exception) { /* Upload remains eligible as a regular video. */ }
+    finally { reader.release() }
+    return this
 }

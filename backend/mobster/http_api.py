@@ -268,7 +268,8 @@ class FeedHttpApi:
         is_block_route = path == "/me/block"
         is_follow_route = path == "/me/follow"
         is_notification_route = path == "/me/notifications"
-        is_community_route = path in {"/community/posts", "/me/posts"}
+        share_match = re.fullmatch(r"/community/posts/([0-9a-fA-F-]{36})", path)
+        is_community_route = path in {"/community/posts", "/me/posts"} or share_match is not None
         is_engagement_sync_route = path == "/me/engagement"
         is_creator_suppression_route = path == "/me/recommendations/hidden-creators"
         is_library_state_route = path == "/me/library/state"
@@ -749,11 +750,13 @@ class FeedHttpApi:
                     kind = profile_match.group(2) if profile_match else "blocked"
                     if kind == "assets":
                         from .creator_assets import list_assets
+                        from .community_service import annotate_posts
                         result = list_assets(connection, account_id, target,
                             limit=int(query.get("limit", ["20"])[0]), cursor=query.get("cursor", [None])[0])
+                        annotate_posts(connection, account_id, result["items"])
                     elif kind == "posts":
                         from .community_service import list_text_posts
-                        result = list_text_posts(connection, account_id, creator_id=target,
+                        result = list_text_posts(connection, account_id, details=True, creator_id=target,
                             limit=int(query.get("limit", ["20"])[0]), cursor=query.get("cursor", [None])[0])
                     else:
                         result = list_relationships(connection, account_id, target, kind,
@@ -778,7 +781,7 @@ class FeedHttpApi:
                 from .comment_service import list_comments, change_comment, moderation_queue, review_comment
                 if method == "GET":
                     query = parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True)
-                    allowed = {"limit"} if is_comment_review_route else {"postId", "limit", "cursor"}
+                    allowed = {"limit"} if is_comment_review_route else {"postId", "limit", "cursor", "parentId"}
                     if set(query) - allowed or any(len(v) != 1 for v in query.values()):
                         raise ValueError("invalid comment query")
                     limit = int(query.get("limit", ["20"])[0])
@@ -786,6 +789,7 @@ class FeedHttpApi:
                         result = moderation_queue(connection, account_id, limit=limit)
                     else:
                         result = list_comments(connection, account_id, query.get("postId", [""])[0],
+                                               parent_id=query.get("parentId", [None])[0],
                                                limit=limit, cursor=query.get("cursor", [None])[0])
                 else:
                     payload = self._read_json(environ)
@@ -824,6 +828,13 @@ class FeedHttpApi:
                 connection.commit()
                 return self._response(start_response, "200 OK", result)
 
+            if share_match:
+                if not account_id:
+                    raise PermissionError("sign-in is required")
+                from .community_service import shared_post
+                result = shared_post(connection, account_id, share_match.group(1))
+                connection.commit()
+                return self._response(start_response, "200 OK", result)
             if is_community_route:
                 if not account_id:
                     raise PermissionError("sign-in is required")
@@ -831,7 +842,7 @@ class FeedHttpApi:
                 query = parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True)
                 if set(query) - {"limit", "cursor"} or any(len(v) != 1 for v in query.values()):
                     raise ValueError("invalid community query")
-                result = list_text_posts(connection, account_id, own=path == "/me/posts",
+                result = list_text_posts(connection, account_id, details=True, own=path == "/me/posts",
                                          limit=int(query.get("limit", ["20"])[0]),
                                          cursor=query.get("cursor", [None])[0])
                 connection.commit()
@@ -956,6 +967,10 @@ class FeedHttpApi:
                     from .creator_owner_uploads import list_creator_publications, merge_owner_uploads
                     result = merge_owner_uploads(result,list_creator_publications(
                         connection,account_id,limit=int(raw_limit)),int(raw_limit))
+                from .community_service import annotate_posts
+                annotate_posts(connection, account_id, [item for item in result.get("items", [])
+                    if item.get("contentId") and item.get("publicationState") == "published"
+                    and item.get("visibility") == "public"])
                 connection.commit()
                 return self._response(start_response, "200 OK", result)
 
@@ -1236,6 +1251,9 @@ class FeedHttpApi:
                 )
                 if surface == "music":
                     self._annotate_music_downloads(connection, result, account_id)
+                if surface in ("home", "shorts") and account_id:
+                    from .community_service import annotate_posts
+                    annotate_posts(connection, account_id, result.get("items", []))
                 # Media bytes stay private at rest. A configured adapter may issue
                 # short-lived HTTPS delivery URLs only for published eligible assets.
                 for item in result.get("items", []):
@@ -1387,7 +1405,7 @@ class FeedHttpApi:
                     return self._response(start_response, status, result)
                 payload = self._read_json(environ)
                 immediate = None
-                if set(payload) == {"sha256", "publishImmediately", "attested"}:
+                if set(payload) - {"videoMetadata"} == {"sha256", "publishImmediately", "attested"}:
                     if payload["publishImmediately"] is not True or payload["attested"] is not True:
                         raise ValueError("public publication requires explicit attestation")
                     from .direct_publication import direct_storage_ready
@@ -1396,6 +1414,9 @@ class FeedHttpApi:
                     raise ValueError("unsupported finalize fields")
                 extra = {} if immediate is None else {
                     "immediate": immediate, "attestation": True, "repository": repository}
+                if "videoMetadata" in payload:
+                    from .direct_publication import video_metadata
+                    extra["video_hints"] = video_metadata(payload["videoMetadata"])
                 result = upload_coordinator.finalize(
                     account_id,
                     upload_finalize_match.group(1),
@@ -1438,7 +1459,7 @@ class FeedHttpApi:
                 if not account_id:
                     raise PermissionError("sign-in is required to publish a post")
                 payload = self._read_json(environ)
-                if set(payload) - {"postType", "body", "attachmentContentId", "visibility"}:
+                if set(payload) - {"postType", "body", "attachmentContentId", "attachmentContentIds", "visibility"}:
                     raise ValueError("unsupported social post field")
                 idempotency_key = self._header(environ, "Idempotency-Key")
                 if not idempotency_key:
@@ -1449,6 +1470,7 @@ class FeedHttpApi:
                     post_type=payload.get("postType"),
                     body=payload.get("body", ""),
                     attachment_content_id=payload.get("attachmentContentId"),
+                    **({"attachment_content_ids": payload["attachmentContentIds"]} if "attachmentContentIds" in payload else {}),
                     visibility=payload.get("visibility"),
                 )
             elif is_rights_route:

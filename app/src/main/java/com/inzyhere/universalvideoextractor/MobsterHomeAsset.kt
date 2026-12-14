@@ -1,16 +1,29 @@
 package com.inzyhere.universalvideoextractor
 
 import android.content.Intent
+import android.net.Uri
+import android.text.format.DateUtils
+import android.widget.Toast
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.MusicNote
-import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.filled.ThumbDown
+import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.CachePolicy
@@ -18,6 +31,9 @@ import coil.request.ImageRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.time.Instant
 import java.util.UUID
 
 internal object MobsterHomePublication {
@@ -26,68 +42,270 @@ internal object MobsterHomePublication {
     fun published() { changes.value++ }
 }
 
-internal data class MobsterHomeAsset(val id: String, val kind: String, val title: String, val creator: String, val creatorId: String = "")
+internal fun relativePostTime(stamp: String): String = runCatching {
+    DateUtils.getRelativeTimeSpanString(Instant.parse(stamp).toEpochMilli(),
+        System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString()
+}.getOrDefault("")
 
-/** Ranked native catalogue. No signed URL is written to the discovery cache. */
-internal suspend fun loadMobsterHomeAssets(owner: String): List<MobsterHomeAsset> {
-    val result = MobsterSession.authenticated("GET", "/feed?surface=home&limit=20", expectedId = owner)
+private fun JSONObject.valueOrEmpty(key: String) = if (isNull(key)) "" else optString(key)
+private val fileTitle = Regex("""(?i).*\.(jpe?g|png|gif|webp|mp4|webm|mp3|mov|m4a|wav)$""")
+
+/** One representation across ranked feed, creator pages and community. */
+internal class NativePost(val row: JSONObject) {
+    val asset = row.optString("sourceType") == "catalogue_asset" || row.has("assetId")
+    val id = UUID.fromString(row.optString("postId").takeUnless { asset }
+        ?: row.optString("contentId", row.optString("assetId"))).toString()
+    val kind = row.optString("mediaType", row.optString("postType", "text"))
+    val creatorId = row.optString("authorId", row.optString("creatorId"))
+    val creator = row.valueOrEmpty("username").takeIf { it.isNotBlank() && !it.startsWith("m_") }?.let { "@$it" }
+        ?: row.valueOrEmpty("displayName").ifBlank { row.valueOrEmpty("creatorName") }
+            .takeUnless { it.isBlank() || it.startsWith("m_") } ?: "Mobster member"
+    val caption = row.valueOrEmpty("body").ifBlank {
+        if (asset) row.valueOrEmpty("title").trim().takeUnless(fileTitle::matches).orEmpty() else ""
+    }
+    val duration = (row.optLong("durationMs") / 1000).toInt()
+    val title = caption.take(300).ifBlank { creator }
+    val reference = MobsterCommunityMedia.reference(id, asset)
+    val public = row.optString("publicationState", "published") == "published" &&
+        row.optString("moderationState", "approved") == "approved" && row.optString("visibility", "public") == "public"
+    val images = buildList {
+        add(id to asset)
+        val gallery = row.optJSONArray("attachmentContentIds")
+        if (!asset && gallery != null) for (index in 1 until minOf(10, gallery.length()))
+            add(UUID.fromString(gallery.getString(index)).toString() to true)
+    }
+}
+
+internal data class NativePage(val posts: List<NativePost>, val token: String, val cursor: String?)
+
+internal suspend fun nativePage(owner: String, surface: String, previous: NativePage? = null): NativePage {
+    val path = "/feed?surface=$surface&limit=6" +
+        (previous?.cursor?.let { "&cursor=" + Uri.encode(it) } ?: "")
+    val data = MobsterSession.authenticated("GET", path, expectedId = owner, feedSession = previous?.token)
     check(MobsterSession.accountId.value == owner)
-    val items = result.optJSONArray("items") ?: return emptyList()
-    return (0 until items.length()).mapNotNull { index ->
-        val row = items.optJSONObject(index) ?: return@mapNotNull null
-        val kind = row.optString("mediaType")
-        if (row.optString("sourceType") != "catalogue_asset" || kind !in setOf("image","video","audio")) return@mapNotNull null
-        val id = runCatching { UUID.fromString(row.getString("contentId")).toString() }.getOrNull() ?: return@mapNotNull null
-        MobsterHomeAsset(id, kind, row.optString("title").take(300), row.optString("creatorName").take(160), row.optString("creatorId"))
-    }.distinctBy { it.id }.take(6)
+    val items = data.getJSONArray("items")
+    val posts = (0 until items.length()).mapNotNull {
+        runCatching { NativePost(items.getJSONObject(it)) }.getOrNull()
+    }.filter { it.public && it.kind in setOf("text", "image", "audio", "video") }
+    return NativePage(posts, data.getString("feedSessionToken"),
+        data.valueOrEmpty("nextCursor").takeUnless { it.isBlank() || it == previous?.cursor })
 }
 
 @Composable
-internal fun MobsterHomeAssetCard(owner: String, asset: MobsterHomeAsset) {
+private fun PostGallery(owner: String, post: NativePost) {
     val context = LocalContext.current
-    val reference = remember(asset.id) { MobsterCommunityMedia.reference(asset.id, asset = true) }
-    var image by remember(owner, asset.id) { mutableStateOf<String?>(null) }
-    var report by remember(owner, asset.id) { mutableStateOf(false) }
-    if (report) MobsterReportDialog(owner, asset.id, null, onDismiss = { report = false })
-    LaunchedEffect(owner, asset.id, asset.kind) {
-        if (asset.kind == "image") {
+    NativeCarousel(post.images.size) { index, onRatio ->
+        val (id, asset) = post.images[index]
+        var url by remember(owner, id) { mutableStateOf<String?>(null) }
+        var failed by remember(owner, id) { mutableStateOf(false) }
+        var attempt by remember(owner, id) { mutableIntStateOf(0) }
+        LaunchedEffect(owner, id, attempt) {
+            failed = false
+            url = null
             try {
-                val media = MobsterCommunityMedia.grant(owner, asset.id, asset = true)
-                if (media.optString("mediaType") == "image" && MobsterSession.accountId.value == owner)
-                    image = media.getString("url")
+                val grant = MobsterCommunityMedia.grant(owner, id, asset)
+                check(grant.getString("mediaType") == "image")
+                url = grant.getString("url")
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { image = null }
+            catch (_: Exception) { failed = true }
+        }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            when {
+                failed -> TextButton(onClick = { attempt++ }) { Text("Retry image") }
+                url == null -> CircularProgressIndicator(Modifier.size(24.dp))
+                else -> AsyncImage(model = ImageRequest.Builder(context).data(url)
+                    .diskCachePolicy(CachePolicy.DISABLED).memoryCachePolicy(CachePolicy.DISABLED)
+                    .build(),
+                    contentDescription = "Image ${index + 1} of ${post.images.size}",
+                    modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
+                    onSuccess = { state ->
+                        val image = state.result.drawable
+                        if (image.intrinsicWidth > 0 && image.intrinsicHeight > 0)
+                            onRatio(image.intrinsicWidth.toFloat() / image.intrinsicHeight)
+                    }, onError = { if (attempt == 0) attempt++ else failed = true })
+            }
         }
     }
-    MobsterSectionCard(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md)) {
-        Column {
-            if (asset.kind == "image" && image != null) AsyncImage(
-                model = ImageRequest.Builder(context).data(image)
-                    .diskCachePolicy(CachePolicy.DISABLED).memoryCachePolicy(CachePolicy.DISABLED).build(),
-                contentDescription = asset.title, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
-                contentScale = ContentScale.Fit)
-            MobsterListRow(
-                icon = when (asset.kind) {
-                    "image" -> Icons.Outlined.Image
-                    "audio" -> Icons.Outlined.MusicNote
-                    else -> Icons.Outlined.PlayArrow
-                },
-                title = asset.title.ifBlank { "Mobster media" },
-                subtitle = asset.creator.ifBlank { "Mobster" },
-                onClick = if (asset.kind == "image") null else ({
-                    if (MobsterSession.accountId.value == owner) {
-                        val intent = (if (asset.kind == "audio") Intent(context, MobsterAudioPlayerActivity::class.java) else Intent(VideoRequest.ACTION))
-                            .putExtra(VideoRequest.EXTRA_PLAYER_URL, reference)
-                            .putExtra(VideoRequest.EXTRA_PLAYER_TITLE, asset.title)
-                            .putExtra(VideoRequest.EXTRA_PLAYER_UPLOADER, asset.creator)
-                            .putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, "Mobster")
-                            .putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID, asset.creatorId)
-                            .putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, if (asset.kind == "audio") "music" else "home")
-                        launchMobsterAudioOrActivity(context, intent)
+}
+
+@Composable
+internal fun NativeCarousel(count: Int, page: @Composable (Int, (Float) -> Unit) -> Unit) {
+    val pager = rememberPagerState { count }
+    val ratios = remember(count) { mutableStateMapOf<Int, Float>() }
+    val ratio = ratios[pager.settledPage] ?: ratios[0] ?: 1f
+    Box(Modifier.fillMaxWidth().animateContentSize()) {
+        HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth().aspectRatio(ratio),
+            beyondViewportPageCount = if (count > 1) 1 else 0) { index ->
+            page(index) { ratios[index] = it.coerceIn(.2f, 5f) }
+        }
+        if (count > 1) Text("${pager.currentPage + 1}/${count}",
+            Modifier.align(Alignment.TopEnd).padding(10.dp).background(Color.Black.copy(alpha = .7f), CircleShape)
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            color = Color.White, style = MaterialTheme.typography.labelMedium)
+    }
+    if (count > 1) Row(Modifier.fillMaxWidth().padding(top = 9.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
+        repeat(count) { index ->
+            Spacer(Modifier.size(7.dp).background(MaterialTheme.colorScheme.onSurface
+                .copy(alpha = if (index == pager.currentPage) 1f else .3f), CircleShape))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Unit)? = null,
+                           onFollow: (() -> Unit)? = null, onWithdraw: (() -> Unit)? = null,
+                           videoCard: (@Composable (@Composable () -> Unit, () -> Unit) -> Unit)? = null,
+                           onHide: (Boolean) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var comments by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var report by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var liked by remember(post.row) { mutableStateOf(post.row.optBoolean("liked")) }
+    var disliked by remember(post.row) { mutableStateOf(post.row.optBoolean("disliked")) }
+    var count by remember(post.row) { mutableLongStateOf(post.row.optLong("likeCount")) }
+    fun applyReaction(result: JSONObject) {
+        liked = result.getBoolean("liked")
+        disliked = result.getBoolean("disliked")
+        count = result.getLong("likeCount")
+        post.row.put("liked", liked).put("disliked", disliked).put("likeCount", count)
+    }
+    val playable = post.kind == "video" || post.kind == "audio"
+    if (playable) LaunchedEffect(owner, post.row) {
+        MobsterNativeLibrary.postReactions.collect { (viewer, result) ->
+            if (viewer == owner && result.optString("postId") == post.id) applyReaction(result)
+        }
+    }
+    fun react(action: String) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                val body = JSONObject().put("postId", post.id)
+                if (action == "not_interested") body.put("notInterested", true) else body.put("reaction", action)
+                val libraryVote = playable && action != "not_interested"
+                val result = if (libraryVote) MobsterNativeLibrary.reactToPost(owner, post, action, disliked)
+                    else MobsterSession.authenticated("POST", "/community/likes", body, expectedId = owner)
+                check(result.getString("postId") == post.id && MobsterSession.accountId.value == owner)
+                if (!libraryVote) FeedEngagement.record(context, if (action == "none") (if (liked) "unlike" else "undislike") else action,
+                    post.reference, post.title, post.creator, "Mobster")
+                if (action == "not_interested") onHide(false) else applyReaction(result)
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { Toast.makeText(context, "Could not save feedback. Try again.", Toast.LENGTH_SHORT).show() }
+            finally { busy = false }
+        }
+    }
+    fun play() {
+        if (MobsterSession.accountId.value != owner) return
+        val audio = post.kind == "audio"
+        val intent = if (audio) Intent(context, MobsterAudioPlayerActivity::class.java) else Intent(VideoRequest.ACTION)
+        launchMobsterAudioOrActivity(context, intent
+            .putExtra(VideoRequest.EXTRA_PLAYER_URL, post.reference)
+            .putExtra(VideoRequest.EXTRA_PLAYER_TITLE, post.title)
+            .putExtra(VideoRequest.EXTRA_PLAYER_UPLOADER, post.creator)
+            .putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, "Mobster")
+            .putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID, post.creatorId)
+            .putExtra(MobsterAudioPlayerActivity.EXTRA_ARTIST, post.creator)
+            .putExtra(MobsterAudioPlayerActivity.EXTRA_CREATOR_ID, post.creatorId)
+            .putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, if (audio) "music" else "home"))
+    }
+    if (comments) ModalBottomSheet(onDismissRequest = { comments = false },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        MobsterNativeCommentScreen(owner, post.id) { comments = false }
+    }
+    if (report) MobsterReportDialog(owner, post.id, null) { report = false }
+    val footer: @Composable () -> Unit = {
+        Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 8.dp)) {
+            if (post.caption.isNotBlank()) Text(post.caption, Modifier.padding(end = 10.dp, bottom = 6.dp),
+                style = if (post.kind == "text") MaterialTheme.typography.bodyLarge else MaterialTheme.typography.titleSmall)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).clickable(enabled = onAuthor != null) { onAuthor?.invoke() },
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(38.dp)) {
+                        MobsterProfileAvatar(owner, post.row.valueOrEmpty("avatarAssetId").ifBlank { null })
                     }
-                })
-            )
-            TextButton(onClick = { report = true }) { Text("Report") }
+                    Column(Modifier.padding(start = 8.dp)) {
+                        Text(post.creator, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+                        val time = relativePostTime(post.row.optString("createdAt", post.row.optString("publishedAt")))
+                        Text(listOf(when (count) { 0L -> ""; 1L -> "1 like"; else -> "$count likes" }, time).filter { it.isNotBlank() }.joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                if (post.public) {
+                    IconButton(enabled = !busy, onClick = { react(if (liked) "none" else "like") }) {
+                        Icon(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp, if (liked) "Unlike" else "Like")
+                    }
+                    IconButton(enabled = !busy, onClick = { react(if (disliked) "none" else "dislike") }) {
+                        Icon(if (disliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown, if (disliked) "Undo dislike" else "Dislike")
+                    }
+                    IconButton(onClick = { comments = true }) { Icon(Icons.Outlined.ChatBubbleOutline, "Comments") }
+                }
+                Box {
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreHoriz, "More actions") }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        if (post.public) {
+                            DropdownMenuItem(text = { Text("Share") },
+                                leadingIcon = { Icon(Icons.Outlined.Share, null) }, onClick = {
+                                menu = false
+                                val link = BuildConfig.MOBSTER_ACCOUNT_API_URL.trimEnd('/') + "/post/" + post.id
+                                val text = listOf(post.creator, post.caption, link).filter { it.isNotBlank() }.joinToString("\n")
+                                context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND)
+                                    .setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Share post"))
+                            })
+                            if (post.creatorId != owner) {
+                                DropdownMenuItem(text = { Text("Report") },
+                                    leadingIcon = { Icon(Icons.Outlined.Flag, null) }, onClick = { menu = false; report = true })
+                                DropdownMenuItem(text = { Text("Not interested") },
+                                    leadingIcon = { Icon(Icons.Outlined.Block, null) }, enabled = !busy,
+                                    onClick = { menu = false; react("not_interested") })
+                                DropdownMenuItem(text = { Text("Don’t recommend this creator") },
+                                    leadingIcon = { Icon(Icons.Outlined.PersonRemove, null) }, onClick = {
+                                    menu = false
+                                    FeedEngagement.hideCreator(context, "Mobster", post.creator, post.creatorId)
+                                    onHide(true)
+                                })
+                            }
+                        }
+                        if (onFollow != null) DropdownMenuItem(text = {
+                            Text(if (post.row.optBoolean("following")) "Unfollow" else "Follow")
+                        }, onClick = { menu = false; onFollow() })
+                        if (onWithdraw != null) DropdownMenuItem(text = { Text("Withdraw post") },
+                            onClick = { menu = false; onWithdraw() })
+                    }
+                }
+            }
+            if (!post.public) Text(post.row.optString("moderationState"), style = MaterialTheme.typography.labelSmall)
         }
     }
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(bottomStart = MobsterCorners.card, bottomEnd = MobsterCorners.card)) {
+        Column {
+            if (post.public && post.kind == "video") {
+                val like = { if (!liked) react("like") }
+                if (videoCard != null) videoCard(footer, like)
+                else NativeFeedVideo(post, ::play, like, footer)
+            } else {
+                if (post.public && post.kind == "image") PostGallery(owner, post)
+                if (post.public && post.kind == "audio") FilledTonalButton(onClick = ::play,
+                    modifier = Modifier.padding(start = 14.dp, top = 10.dp)) {
+                    Icon(Icons.Outlined.PlayArrow, null)
+                    Text("Play audio")
+                }
+                footer()
+            }
+        }
+    }
+}
+
+/** Preserve order within each ranked lane. */
+internal fun <T, U> mixNativeRows(external: List<T>, native: List<U>): List<Pair<T?, U?>> = buildList {
+    var next = 0
+    external.forEachIndexed { index, row ->
+        add(row to null)
+        if (index % 3 == 0 && next < native.size) add(null to native[next++])
+    }
+    while (next < native.size) add(null to native[next++])
 }

@@ -129,10 +129,12 @@ private data class FeedVideo(
     val isLive: Boolean = false,
     val liveStatus: String = "",
     val width: Int = 0,
-    val height: Int = 0
+    val height: Int = 0,
+    val nativeShort: Boolean = false
 ) {
     val isShort: Boolean
         get() {
+            if (nativeShort) return true
             val normalizedUrl = url.lowercase()
             val host = runCatching { Uri.parse(url).host.orEmpty().lowercase() }.getOrDefault("")
             if (normalizedUrl.contains("/shorts/") || normalizedUrl.contains("/reel/") ||
@@ -154,7 +156,7 @@ private data class FeedVideo(
         get() {
             val normalizedUrl = url.lowercase()
             val host = runCatching { Uri.parse(url).host.orEmpty().lowercase() }.getOrDefault("")
-            val isExplicitShort = normalizedUrl.contains("/shorts/") ||
+            val isExplicitShort = nativeShort || normalizedUrl.contains("/shorts/") ||
                 normalizedUrl.contains("/reel/") ||
                 (host.endsWith("tiktok.com") && normalizedUrl.contains("/video/")) ||
                 (host.endsWith("twitch.tv") && (normalizedUrl.contains("/clip/") || host.startsWith("clips."))) ||
@@ -364,22 +366,64 @@ fun VideoDiscoverySection(
     LaunchedEffect(interestOwner, homeScreenResumed) {
         if (homeScreenResumed) interestOwner?.let { MobsterCreatorSuppression.refresh(context, it) }
     }
-    var nativeMedia by remember(interestOwner) { mutableStateOf<List<MobsterHomeAsset>>(emptyList()) }
+    var nativeMedia by remember(interestOwner) { mutableStateOf<List<NativePost>>(emptyList()) }
     var nativeRefresh by remember(interestOwner) { mutableIntStateOf(0) }
     val publicationRevision by MobsterHomePublication.revision.collectAsState()
-    LaunchedEffect(interestOwner, liveSurface, feedQuery, homeScreenResumed, nativeRefresh, publicationRevision) {
-        val owner = interestOwner
-        if (owner == null || liveSurface || !isGenericHomeDiscoveryQuery(feedQuery)) {
-            nativeMedia = emptyList()
+    var nativePageState by remember(interestOwner, feedQuery, publicationRevision, nativeRefresh) {
+        mutableStateOf<NativePage?>(null)
+    }
+    val nativeEnabled = interestOwner != null && !liveSurface && isGenericHomeDiscoveryQuery(feedQuery)
+    suspend fun loadNative(previous: NativePage?) {
+        val owner = interestOwner ?: return
+        try {
+            val fresh = nativePage(owner, "home", previous)
+            if (MobsterSession.accountId.value == owner) {
+                nativePageState = fresh
+                nativeMedia = MobsterFeedIdentity.merge(if (previous == null) emptyList() else nativeMedia,
+                    fresh.posts.filterNot { it.row.optBoolean("notInterested") ||
+                        isCreatorSuppressed(FeedEngagement.hiddenCreators(context), "Mobster", it.creator, it.creatorId) }) { it.id }
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (_: Exception) { /* Other sources remain usable. Pull to retry. */ }
+    }
+    LaunchedEffect(nativeEnabled, interestOwner, feedQuery, homeScreenResumed, nativeRefresh, publicationRevision) {
+        if (!nativeEnabled) nativeMedia = emptyList()
+        else if (homeScreenResumed && nativePageState == null) loadNative(null)
+    }
+    MobsterAutomaticTail(listState, listOf(interestOwner, feedQuery, publicationRevision, nativeRefresh), 4,
+        candidate = { if (homeScreenResumed && nativeEnabled) nativePageState?.cursor else null }) {
+        nativePageState?.let { loadNative(it) }
+    }
+    // Retain the visible prefix when either independent cursor finishes first.
+    var rankedKeys by remember(interestOwner, feedQuery, nativeRefresh, publicationRevision) {
+        mutableStateOf<List<String>>(emptyList())
+    }
+    val rowsByKey = remember(videos, nativeMedia, nativeEnabled) {
+        mixNativeRows(videos, if (nativeEnabled) nativeMedia else emptyList())
+            .associateBy { it.first?.url ?: it.second!!.reference }
+    }
+    LaunchedEffect(rowsByKey) {
+        if (!nativeEnabled || nativeMedia.isEmpty() || videos.isEmpty()) {
+            rankedKeys = emptyList()
             return@LaunchedEffect
         }
-        if (!homeScreenResumed) return@LaunchedEffect
-        try {
-            val fresh = loadMobsterHomeAssets(owner)
-            if (MobsterSession.accountId.value == owner) nativeMedia = fresh
-        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-        catch (_: Exception) { nativeMedia = emptyList() }
+        val prior = rankedKeys.filter { it in rowsByKey }
+        val known = prior.toHashSet()
+        val incoming = rowsByKey.filterKeys { it !in known }.values.map { (video, post) ->
+            if (video != null) FeedCandidate(video.url, video.title, video.uploader, video.platform,
+                video.channelId, video.duration, video.viewCount, video.likeCount)
+            else FeedCandidate(post!!.reference, post.title, post.creator, "Mobster", post.creatorId,
+                post.duration, post.row.optLong("viewCount"), post.row.optLong("likeCount"))
+        }
+        rankedKeys = prior + incoming.chunked(40).flatMap { rankMixedPage(context, it, "home") }
     }
+    val mixedRows = remember(rowsByKey, rankedKeys) {
+        val ordered = if (rankedKeys.isEmpty()) rowsByKey.values else rankedKeys.mapNotNull(rowsByKey::get)
+        ordered.map { (video, post) ->
+            (video ?: post?.takeIf { it.kind == "video" }?.asFeedVideo()) to post
+        }
+    }
+    val playbackRows = remember(mixedRows) { mixedRows.mapNotNull { it.first } }
     var learnedCategories by remember(navigationCache, interestOwner) { mutableStateOf(homeFeedCategories()) }
     val selectedCategory = feedQuery.takeIf { it.isNotBlank() && initialFeedQuery.isBlank() }
     val feedCategories = (listOf("For you") + listOfNotNull(selectedCategory) +
@@ -389,9 +433,9 @@ fun VideoDiscoverySection(
     // instead of assuming a fixed offset; the old hard-coded -4 skipped the
     // first visible videos and prevented Home autoplay on a normal feed.
     val videoItemsStartIndex = 0 +
-        (if (message.isNotBlank() && videos.isEmpty() && playlists.isEmpty()) 1 else 0) +
+        (if (message.isNotBlank() && mixedRows.isEmpty() && playlists.isEmpty()) 1 else 0) +
         (if (videos.isEmpty() && playlists.isEmpty() && loading) 1 else 0) +
-        playlists.size + nativeMedia.size
+        playlists.size
     var refreshing by remember { mutableStateOf(false) }
     var refreshMode by remember { mutableStateOf(false) }
     var downloadTarget by remember { mutableStateOf<FeedVideo?>(null) }
@@ -1013,27 +1057,27 @@ fun VideoDiscoverySection(
     MobsterArtworkLookahead(homeScreenResumed, requestGeneration, 640, 360) {
         val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
         if (last < 0) emptyList() else MobsterArtworkBudget.upcoming(
-            last - videoItemsStartIndex, videos.size,
+            last - videoItemsStartIndex, mixedRows.size,
             if (playbackTuning.fastNetwork) 4 else 2
-        ).mapNotNull { videos.getOrNull(it)?.thumbnail }
+        ).mapNotNull { mixedRows.getOrNull(it)?.first?.thumbnail }
     }
 
     // Resolve the active player's immediate successor only. Scrolling without
     // selecting playback never initiates speculative stream resolution.
-    LaunchedEffect(videos, activePlayer, playbackTuning.preloadDepth, homeScreenResumed, initialFeedQuery, requestGeneration) {
+    LaunchedEffect(playbackRows, activePlayer, playbackTuning.preloadDepth, homeScreenResumed, initialFeedQuery, requestGeneration) {
         // A live room has no future segments to warm. Let visible posters load
         // normally and resolve its stream only after the user opens it.
         if (!homeScreenResumed || initialFeedQuery.equals("Live videos", true) ||
             !MobsterArtworkBudget.allowsPrefetch(context)) return@LaunchedEffect
-        val activeIndex = activePlayer?.let { active -> videos.indexOfFirst { it.url == active.url } } ?: -1
+        val activeIndex = activePlayer?.let { active -> playbackRows.indexOfFirst { it.url == active.url } } ?: -1
         if (activeIndex < 0) return@LaunchedEffect
         val preloadOwner = MobsterFeedOwner.capture()
         val preloadGeneration = requestGeneration
-        val activeUrl = videos[activeIndex].url
+        val activeUrl = playbackRows[activeIndex].url
         val firstIndex = activeIndex + 1
-        val candidates = (firstIndex until minOf(videos.size, firstIndex + 1))
-            .mapNotNull { index -> videos.getOrNull(index)?.takeUnless {
-                it.isLive || MobsterPlaybackRouter.youtubeVideoId(it.url) != null
+        val candidates = (firstIndex until minOf(playbackRows.size, firstIndex + 1))
+            .mapNotNull { index -> playbackRows.getOrNull(index)?.takeUnless {
+                it.isLive || MobsterCommunityMedia.isReference(it.url) || MobsterPlaybackRouter.youtubeVideoId(it.url) != null
             }?.let { index to it } }
         kotlinx.coroutines.coroutineScope {
             candidates.map { (candidateIndex, candidate) ->
@@ -1049,7 +1093,7 @@ fun VideoDiscoverySection(
                         kotlinx.coroutines.currentCoroutineContext().ensureActive()
                         if (preloadOwner.matchesCurrent() && preloadGeneration == requestGeneration &&
                             homeScreenResumed && activePlayer?.url == activeUrl &&
-                            videos.getOrNull(candidateIndex)?.url == candidate.url) {
+                            playbackRows.getOrNull(candidateIndex)?.url == candidate.url) {
                             MobsterPlaybackService.submitHomePreload(activeUrl, candidate.url,
                                 candidate.title, payload, candidateIndex, activeIndex)
                         }
@@ -1129,7 +1173,7 @@ fun VideoDiscoverySection(
     // Home feed playback is opt-in: scrolling only observes which card is
     // centred so an explicitly started inline player can be stopped when it
     // leaves the active position. Visibility never starts playback.
-    LaunchedEffect(listState, videos, videoItemsStartIndex, homeScreenResumed) {
+    LaunchedEffect(listState, mixedRows, videoItemsStartIndex, homeScreenResumed) {
         if (!homeScreenResumed) {
             // Release the inline composition, cancelling any unresolved source.
             // A deliberate native fullscreen/mini-player handoff keeps the
@@ -1141,7 +1185,7 @@ fun VideoDiscoverySection(
             val layout = listState.layoutInfo
             val center = (layout.viewportStartOffset + layout.viewportEndOffset) / 2
             layout.visibleItemsInfo.mapNotNull { info ->
-                val video = videos.getOrNull(info.index - videoItemsStartIndex) ?: return@mapNotNull null
+                val video = mixedRows.getOrNull(info.index - videoItemsStartIndex)?.first ?: return@mapNotNull null
                 video to abs((info.offset + info.size / 2) - center)
             }.minByOrNull { it.second }?.first
         }.distinctUntilChanged().debounce(180).collect { candidate ->
@@ -1160,10 +1204,10 @@ fun VideoDiscoverySection(
         }
     }
 
-    LaunchedEffect(listState, videos, feedQuery, videoItemsStartIndex) {
+    LaunchedEffect(listState, mixedRows, feedQuery, videoItemsStartIndex) {
         var previouslyVisible = emptySet<String>()
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
-            videos.getOrNull(info.index - videoItemsStartIndex)?.let { video -> (info.index - videoItemsStartIndex) to video }
+            mixedRows.getOrNull(info.index - videoItemsStartIndex)?.first?.let { video -> (info.index - videoItemsStartIndex) to video }
         } }.collect { visible ->
             val currentUrls = visible.map { it.second.url }.toSet()
             visible.forEach { (position, video) ->
@@ -1172,12 +1216,12 @@ fun VideoDiscoverySection(
                     duration = video.duration.toLong(), surface = "home", position = position)
             }
             (previouslyVisible - currentUrls).forEach { url ->
-                videos.firstOrNull { it.url == url }?.let { departed ->
+                playbackRows.firstOrNull { it.url == url }?.let { departed ->
                     if (!FeedEngagement.wasWatched(context, departed.url)) {
                         FeedEngagement.record(context, "swipe_away", departed.url, departed.title,
                             departed.uploader, departed.platform, feedQuery,
                             duration = departed.duration.toLong(), surface = "home",
-                            position = videos.indexOfFirst { it.url == departed.url })
+                            position = playbackRows.indexOfFirst { it.url == departed.url })
                     }
                 }
             }
@@ -1361,7 +1405,7 @@ fun VideoDiscoverySection(
         ),
         verticalArrangement = Arrangement.spacedBy(MobsterSpacing.lg)
     ) {
-        if (message.isNotBlank() && videos.isEmpty() && playlists.isEmpty()) {
+        if (message.isNotBlank() && mixedRows.isEmpty() && playlists.isEmpty()) {
             item {
                 Text(message, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1397,140 +1441,147 @@ fun VideoDiscoverySection(
                 }
             }
         }
-        items(nativeMedia.filterNot { isCreatorSuppressed(FeedEngagement.hiddenCreators(context), "Mobster", it.creator, it.creatorId) }, key = { "native-asset:" + it.id }) { asset ->
-            interestOwner?.let { owner -> MobsterHomeAssetCard(owner, asset) }
-        }
-        items(videos, key = { it.url }) { video ->
-            Column {
-            Box {
-            FeedVideoCard(
-                video = video,
-                isPlaying = !VideoPresentation.active && activePlayer?.url == video.url,
-                isFullscreen = false,
-                onFullscreenChange = { enterFullscreen, positionMs ->
-                    if (enterFullscreen) {
-                        // Release the card surface while preserving its native service
-                        // session.
-                        activePlayer = null
-                        launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
-                            putExtra(VideoRequest.EXTRA_START_POSITION_MS, positionMs)
-                            putExtra(VideoRequest.EXTRA_ATTACH_ACTIVE_VIDEO, true)
-                            putExtra(VideoRequest.EXTRA_PLAYER_URL, video.url)
-                            putExtra(VideoRequest.EXTRA_PLAYER_TITLE, video.title)
-                            putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, video.thumbnail)
-                            putExtra(VideoRequest.EXTRA_PLAYER_UPLOADER, video.uploader)
-                            putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, video.platform)
-                            putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID, video.channelId)
-                            putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_URL, video.channelUrl)
-                            putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, "home")
-                            if (video.isLive) {
-                                val provider = video.platform.trim().lowercase()
-                                val providerId = mobsterPulseProviderStreamId(provider, video.id, video.url)
-                                val streamId = providerId?.let { mobsterPulseStreamId(provider, it) }
-                                if (!streamId.isNullOrBlank()) {
-                                    putExtra(VideoRequest.EXTRA_MOBSTER_LIVE_STREAM_ID, streamId)
-                                    putExtra(VideoRequest.EXTRA_MOBSTER_LIVE_PROVIDER, provider)
-                                    putExtra(VideoRequest.EXTRA_MOBSTER_LIVE_PROVIDER_STREAM_ID, providerId)
-                                }
-                            }
-                            putExtra(
-                                VideoRequest.EXTRA_PLAYER_QUEUE_JSON,
-                                encodePlayerQueue(
-                                    videos.dropWhile { it.url != video.url }.drop(1)
-                                        .filter { !it.isLive && !it.isShort && (!it.isMusic || MobsterPlaybackRouter.youtubeVideoId(it.url) != null) }
-                                        .take(20)
-                                        .map {
-                                            PlayerQueueItem(
-                                                url = it.url,
-                                                title = it.title,
-                                                thumbnail = it.thumbnail,
-                                                uploader = it.uploader,
-                                                platform = it.platform,
-                                                channelId = it.channelId,
-                                                channelUrl = it.channelUrl
-                                            )
-                                        }
-                                )
-                            )
-                            putExtra(VideoRequest.EXTRA_START_FULLSCREEN, true)
-                        })
-                    }
-                },
-                onClosePlayer = {
-                    if (!VideoPresentation.active) MobsterPlaybackService.stopForSurfaceChange()
-                    manuallyClosedVideo = activePlayer?.url.orEmpty()
-                    activePlayer = null
-                },
-                onLike = {
-                    val selected = FeedEngagement.toggleReaction(context, "like", video.url, video.title,
-                        video.uploader, video.platform, feedQuery, surface = "home",
-                        duration = video.duration.toLong(), position = videos.indexOf(video),
-                        thumbnail = video.thumbnail)
-                    Toast.makeText(context, if (selected) "Added to your likes" else "Like removed", Toast.LENGTH_SHORT).show()
-                },
-                onDislike = {
-                    val selected = FeedEngagement.toggleReaction(context, "dislike", video.url, video.title,
-                        video.uploader, video.platform, feedQuery, surface = "home",
-                        duration = video.duration.toLong(), position = videos.indexOf(video),
-                        thumbnail = video.thumbnail)
-                    Toast.makeText(context, if (selected) "Feedback saved · showing less like this" else "Dislike removed", Toast.LENGTH_SHORT).show()
-                },
-                onSave = {
-                    val saved = FeedEngagement.toggleSaved(context, video.url, video.title,
-                        video.uploader, video.platform, feedQuery, surface = "home",
-                        duration = video.duration.toLong(), position = videos.indexOf(video),
-                        thumbnail = video.thumbnail)
-                    Toast.makeText(context, if (saved) "Saved to your collection" else "Removed from saved videos", Toast.LENGTH_SHORT).show()
-                },
-                onPlay = {
-                    FeedEngagement.record(context, "watch_start", video.url, video.title, video.uploader, video.platform, feedQuery, duration = video.duration.toLong(), surface = "home", position = videos.indexOf(video), thumbnail = video.thumbnail)
-                    rememberWatched(context, video.title)
-                    // Explicit user play overrides a previous "Open original" suppression.
-                    suppressedAutoPlayUrl = ""
-                    manuallyClosedVideo = ""
-                    if (video.isMusic && MobsterPlaybackRouter.youtubeVideoId(video.url) == null) {
-                        // Hand audio-only sources to the dedicated audio UI. It owns
-                        // the same playback service, so the Home card must release
-                        // its inline ownership before the Activity starts.
-                        if (activePlayer != null) {
-                            context.startService(Intent(context, MobsterPlaybackService::class.java)
-                                .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
+        items(mixedRows, key = { it.first?.url ?: "native:" + it.second!!.id }) { (external, post) ->
+            @Composable
+            fun VideoRow(footer: (@Composable () -> Unit)? = null, nativeLike: (() -> Unit)? = null) {
+                val video = external ?: return
+                FeedVideoCard(
+                    video = video,
+                    isPlaying = !VideoPresentation.active && activePlayer?.url == video.url,
+                    isFullscreen = false,
+                    onFullscreenChange = { enterFullscreen, positionMs ->
+                        if (enterFullscreen) {
+                            // Release the card surface while preserving its native service
+                            // session.
                             activePlayer = null
+                            launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
+                                putExtra(VideoRequest.EXTRA_START_POSITION_MS, positionMs)
+                                putExtra(VideoRequest.EXTRA_ATTACH_ACTIVE_VIDEO, true)
+                                putExtra(VideoRequest.EXTRA_PLAYER_URL, video.url)
+                                putExtra(VideoRequest.EXTRA_PLAYER_TITLE, video.title)
+                                putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, video.thumbnail)
+                                putExtra(VideoRequest.EXTRA_PLAYER_UPLOADER, video.uploader)
+                                putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, video.platform)
+                                putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID, video.channelId)
+                                putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_URL, video.channelUrl)
+                                putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, "home")
+                                if (video.isLive) {
+                                    val provider = video.platform.trim().lowercase()
+                                    val providerId = mobsterPulseProviderStreamId(provider, video.id, video.url)
+                                    val streamId = providerId?.let { mobsterPulseStreamId(provider, it) }
+                                    if (!streamId.isNullOrBlank()) {
+                                        putExtra(VideoRequest.EXTRA_MOBSTER_LIVE_STREAM_ID, streamId)
+                                        putExtra(VideoRequest.EXTRA_MOBSTER_LIVE_PROVIDER, provider)
+                                        putExtra(VideoRequest.EXTRA_MOBSTER_LIVE_PROVIDER_STREAM_ID, providerId)
+                                    }
+                                }
+                                putExtra(
+                                    VideoRequest.EXTRA_PLAYER_QUEUE_JSON,
+                                    encodePlayerQueue(
+                                        playbackRows.dropWhile { it.url != video.url }.drop(1)
+                                            .filter { !it.isLive && !it.isShort && (!it.isMusic || MobsterPlaybackRouter.youtubeVideoId(it.url) != null) }
+                                            .take(20)
+                                            .map {
+                                                PlayerQueueItem(
+                                                    url = it.url,
+                                                    title = it.title,
+                                                    thumbnail = it.thumbnail,
+                                                    uploader = it.uploader,
+                                                    platform = it.platform,
+                                                    channelId = it.channelId,
+                                                    channelUrl = it.channelUrl
+                                                )
+                                            }
+                                    )
+                                )
+                                putExtra(VideoRequest.EXTRA_START_FULLSCREEN, true)
+                            })
                         }
-                        launchMobsterAudioOrActivity(context, Intent(context, MobsterAudioPlayerActivity::class.java).apply {
-                            putExtra(VideoRequest.EXTRA_PLAYER_URL, video.url)
-                            putExtra(VideoRequest.EXTRA_PLAYER_TITLE, video.title)
-                            putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, video.thumbnail)
-                            putExtra(VideoRequest.EXTRA_PLAYER_UPLOADER, video.uploader)
-                            putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, video.platform)
-                            putExtra(VideoRequest.EXTRA_PLAYER_QUEUE_JSON,
-                                encodePlayerQueue(videos.dropWhile { it.url != video.url }.drop(1)
-                                    .filter { it.isMusic && !it.isLive && !it.isShort }.take(20)
-                                    .map { PlayerQueueItem(url = it.url, title = it.title,
-                                        thumbnail = it.thumbnail, uploader = it.uploader, platform = it.platform) }))
+                    },
+                    onClosePlayer = {
+                        if (!VideoPresentation.active) MobsterPlaybackService.stopForSurfaceChange()
+                        manuallyClosedVideo = activePlayer?.url.orEmpty()
+                        activePlayer = null
+                    },
+                    onLike = nativeLike ?: {
+                        val selected = FeedEngagement.toggleReaction(context, "like", video.url, video.title,
+                            video.uploader, video.platform, feedQuery, surface = "home",
+                            duration = video.duration.toLong(), position = playbackRows.indexOf(video),
+                            thumbnail = video.thumbnail)
+                        Toast.makeText(context, if (selected) "Added to your likes" else "Like removed", Toast.LENGTH_SHORT).show()
+                    },
+                    onDislike = {
+                        val selected = FeedEngagement.toggleReaction(context, "dislike", video.url, video.title,
+                            video.uploader, video.platform, feedQuery, surface = "home",
+                            duration = video.duration.toLong(), position = playbackRows.indexOf(video),
+                            thumbnail = video.thumbnail)
+                        Toast.makeText(context, if (selected) "Feedback saved · showing less like this" else "Dislike removed", Toast.LENGTH_SHORT).show()
+                    },
+                    onSave = {
+                        val saved = FeedEngagement.toggleSaved(context, video.url, video.title,
+                            video.uploader, video.platform, feedQuery, surface = "home",
+                            duration = video.duration.toLong(), position = playbackRows.indexOf(video),
+                            thumbnail = video.thumbnail)
+                        Toast.makeText(context, if (saved) "Saved to your collection" else "Removed from saved videos", Toast.LENGTH_SHORT).show()
+                    },
+                    onPlay = {
+                        FeedEngagement.record(context, "watch_start", video.url, video.title, video.uploader, video.platform, feedQuery, duration = video.duration.toLong(), surface = "home", position = playbackRows.indexOf(video), thumbnail = video.thumbnail)
+                        rememberWatched(context, video.title)
+                        // Explicit user play overrides a previous "Open original" suppression.
+                        suppressedAutoPlayUrl = ""
+                        manuallyClosedVideo = ""
+                        if (video.isMusic && MobsterPlaybackRouter.youtubeVideoId(video.url) == null) {
+                            // Hand audio-only sources to the dedicated audio UI. It owns
+                            // the same playback service, so the Home card must release
+                            // its inline ownership before the Activity starts.
+                            if (activePlayer != null) {
+                                context.startService(Intent(context, MobsterPlaybackService::class.java)
+                                    .setAction(MobsterPlaybackService.ACTION_STOP_PLAYBACK))
+                                activePlayer = null
+                            }
+                            launchMobsterAudioOrActivity(context, Intent(context, MobsterAudioPlayerActivity::class.java).apply {
+                                putExtra(VideoRequest.EXTRA_PLAYER_URL, video.url)
+                                putExtra(VideoRequest.EXTRA_PLAYER_TITLE, video.title)
+                                putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, video.thumbnail)
+                                putExtra(VideoRequest.EXTRA_PLAYER_UPLOADER, video.uploader)
+                                putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, video.platform)
+                                putExtra(VideoRequest.EXTRA_PLAYER_QUEUE_JSON,
+                                    encodePlayerQueue(playbackRows.dropWhile { it.url != video.url }.drop(1)
+                                        .filter { it.isMusic && !it.isLive && !it.isShort }.take(20)
+                                        .map { PlayerQueueItem(url = it.url, title = it.title,
+                                            thumbnail = it.thumbnail, uploader = it.uploader, platform = it.platform) }))
+                            })
+                        } else {
+                            VideoPresentation.close()
+                            activePlayer = video
+                        }
+                    },
+                    onDownload = { downloadTarget = video },
+                    onOpen = {
+                        // Transfer playback ownership to Browser: stop the Home service
+                        // before launching the original source and suppress this card's
+                        // automatic restart when the user returns to the feed.
+                        suppressedAutoPlayUrl = video.url
+                        if (!VideoPresentation.active) MobsterPlaybackService.stopForSurfaceChange()
+                        activePlayer = null
+                        context.startActivity(Intent(context, BrowserActivity::class.java).apply {
+                            putExtra(BrowserActivity.EXTRA_START_URL, video.url)
                         })
-                    } else {
-                        VideoPresentation.close()
-                        activePlayer = video
-                    }
-                },
-                onDownload = { downloadTarget = video },
-                onOpen = {
-                    // Transfer playback ownership to Browser: stop the Home service
-                    // before launching the original source and suppress this card's
-                    // automatic restart when the user returns to the feed.
-                    suppressedAutoPlayUrl = video.url
-                    if (!VideoPresentation.active) MobsterPlaybackService.stopForSurfaceChange()
-                    activePlayer = null
-                    context.startActivity(Intent(context, BrowserActivity::class.java).apply {
-                        putExtra(BrowserActivity.EXTRA_START_URL, video.url)
-                    })
-                },
-                onCopy = { copyFeedLink(context, video.url) }
-            )
+                    },
+                    onCopy = { copyFeedLink(context, video.url) },
+                    nativeFooter = footer
+                )
             }
-            if (videos.firstOrNull()?.url == video.url)
-                PrimaryProviderShelf(visibleProviderRows, onOpen = ::openPrimarySource)
+            if (post != null) {
+                interestOwner?.let { owner ->
+                    NativePostCard(owner, post, videoCard = { footer, like -> VideoRow(footer, like) }) { all ->
+                        nativeMedia = nativeMedia.filterNot { it.id == post.id || (all && it.creatorId == post.creatorId) }
+                    }
+                }
+            } else Column {
+                VideoRow()
+                if (videos.firstOrNull()?.url == external?.url)
+                    PrimaryProviderShelf(visibleProviderRows, onOpen = ::openPrimarySource)
             }
         }
         if (videos.isNotEmpty() && loading && !refreshMode) {
@@ -1554,7 +1605,7 @@ fun VideoDiscoverySection(
                         scope.launch { load(feedQuery, page + 1, append = true) }
                     }) { Text("Retry") }
                 }
-                videos.isNotEmpty() || playlists.isNotEmpty() -> Text("You're all caught up.", Modifier.fillMaxWidth().padding(8.dp),
+                mixedRows.isNotEmpty() || playlists.isNotEmpty() -> Text("You're all caught up.", Modifier.fillMaxWidth().padding(8.dp),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 !loading -> Surface(
@@ -1589,7 +1640,7 @@ fun VideoDiscoverySection(
                 if (MobsterFeedStaging.fresh(android.os.SystemClock.elapsedRealtime(), batch.issued, liveSurface)) {
                     val newRows = MobsterFeedStaging.unseen(batch.rows, videos) { MobsterFeedIdentity.key(it.url) }
                     if (newRows.isNotEmpty()) {
-                        val first = videoItemsStartIndex + videos.size
+                        val first = videoItemsStartIndex + mixedRows.size
                         videos = videos + newRows
                         scope.launch { listState.scrollToItem(first) }
                     }
@@ -1694,6 +1745,16 @@ private fun findMobsterActivity(context: Context): android.app.Activity? {
     }
 }
 
+private fun NativePost.asFeedVideo() = FeedVideo(id, title, reference, "", creator, duration, "Mobster",
+    channelId = creatorId, viewCount = row.optLong("viewCount"), likeCount = row.optLong("likeCount"),
+    nativeShort = row.optBoolean("isShort"))
+
+@Composable
+internal fun NativeFeedVideo(post: NativePost, play: () -> Unit, like: () -> Unit, footer: @Composable () -> Unit) {
+    val video = post.asFeedVideo()
+    FeedVideoCard(video, false, false, { _, _ -> play() }, {}, play, like, {}, {}, {}, play, {}, footer)
+}
+
 @Composable
 private fun FeedVideoCard(
     video: FeedVideo,
@@ -1707,7 +1768,8 @@ private fun FeedVideoCard(
     onSave: () -> Unit,
     onDownload: () -> Unit,
     onOpen: () -> Unit,
-    onCopy: () -> Unit
+    onCopy: () -> Unit,
+    nativeFooter: (@Composable () -> Unit)? = null
 ) {
     val context = LocalContext.current
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -1906,7 +1968,7 @@ private fun FeedVideoCard(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.End
                         ) {
-                            if (!video.isLive) {
+                            if (nativeFooter == null && !video.isLive) {
                                 IconButton(onClick = { revealPlayerOverlay(); setLiked(!liked) }) {
                                     Icon(
                                         if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
@@ -1916,10 +1978,10 @@ private fun FeedVideoCard(
                                     )
                                 }
                             }
-                            IconButton(onClick = downloadAction) {
+                            if (nativeFooter == null) IconButton(onClick = downloadAction) {
                                 Icon(Icons.Outlined.Download, contentDescription = "Download", modifier = Modifier.size(20.dp), tint = Color.White)
                             }
-                            if (isLandscape) {
+                            if (isLandscape && nativeFooter == null) {
                                 FeedVideoOverflowMenu(
                                     expanded = moreExpanded,
                                     onExpandedChange = { moreExpanded = it; if (it) revealPlayerOverlay() },
@@ -1953,19 +2015,19 @@ private fun FeedVideoCard(
             } else {
                 Box(Modifier.fillMaxWidth().aspectRatio(video.aspectRatio.takeIf { it.isFinite() && it in 0.45f..2.4f } ?: (16f / 9f))) {
                     AsyncImage(
-                        model = video.thumbnail.ifBlank { null },
+                        model = if (nativeFooter != null) nativePoster(video.url) else video.thumbnail.ifBlank { null },
                         contentDescription = video.title,
                         modifier = Modifier.fillMaxSize()
                             .background(MaterialTheme.colorScheme.surfaceVariant)
                             .pointerInput(video.url, liked) {
                                 detectTapGestures(
                                     onTap = { onPlay() },
-                                    onDoubleTap = { if (!video.isLive) setLiked(true) }
+                                    onDoubleTap = { if (nativeFooter != null) onLike() else if (!video.isLive) setLiked(true) }
                                 )
                             },
                         contentScale = ContentScale.Crop
                     )
-                    if (video.thumbnail.isBlank()) {
+                    if (video.thumbnail.isBlank() && nativeFooter == null) {
                         Box(
                             Modifier.fillMaxSize()
                                 .background(MaterialTheme.colorScheme.surfaceVariant)
@@ -2025,7 +2087,7 @@ private fun FeedVideoCard(
                     }
                 }
             }
-            Column(Modifier.fillMaxWidth().mobsterAmbientThumbnail(video.thumbnail)
+            if (nativeFooter != null) nativeFooter() else Column(Modifier.fillMaxWidth().mobsterAmbientThumbnail(video.thumbnail)
                 .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(video.title, style = MaterialTheme.typography.titleMedium,

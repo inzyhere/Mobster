@@ -65,7 +65,17 @@ internal fun MobsterNativeAssetPicker(
                         TextButton(onClick = {
                             if (MobsterSession.accountId.value == owner) onSelect(asset)
                         }, modifier = Modifier.fillMaxWidth()) {
-                            Text(asset.optString("fileName") + " · " + asset.optString("mediaType"))
+                            val kind = asset.getString("mediaType")
+                            if (kind == "image") Box(Modifier.size(44.dp)) {
+                                MobsterProfileAvatar(owner, asset.getString("contentId"))
+                            }
+                            Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                                Text(kind.replaceFirstChar { it.titlecase() })
+                                val size = android.text.format.Formatter.formatShortFileSize(
+                                    androidx.compose.ui.platform.LocalContext.current, asset.optLong("sizeBytes"))
+                                Text(listOf(relativePostTime(asset.optString("createdAt")), size)
+                                    .filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+                            }
                         }
                     }
                 }

@@ -59,3 +59,16 @@ def inspect_creator_direct(transfer, target, version, digest, mime):
         return detected
     finally:
         body.close()
+
+
+def video_metadata(value):
+    """Client presentation hints only. Never used as authorization or scan evidence."""
+    if value is None:
+        return 0, False
+    if not isinstance(value, dict) or set(value) != {"durationMs", "width", "height"}:
+        raise ValueError("invalid video metadata")
+    duration, width, height = (value[k] for k in ("durationMs", "width", "height"))
+    if (any(type(n) is not int for n in (duration, width, height)) or
+            not (0 < duration <= 604800000 and 0 < width <= 16384 and 0 < height <= 16384)):
+        raise ValueError("invalid video dimensions or duration")
+    return duration, duration <= 180000 and height > width
