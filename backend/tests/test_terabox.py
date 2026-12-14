@@ -46,6 +46,23 @@ class ProtocolTests(unittest.TestCase):
                     request("POST", "https://www.terabox.com/oauth/gettoken")
                 self.assertFalse(send.call_args.kwargs["allow_redirects"])
 
+    def test_documented_shard_receipt_is_endpoint_specific(self):
+        url = "https://up.terabox.com/rest/2.0/pcs/superfile2"
+        params = dict(uploadid="remote", partseq=0)
+        receipt = dict(md5="a" * 32, uploadid="remote", partseq=0)
+        with patch("requests.request") as send:
+            send.return_value.status_code = 200
+            send.return_value.json.return_value = receipt
+            self.assertEqual(request("POST", url, params=params), receipt)
+            with self.assertRaises(ValueError):
+                request("POST", "https://up.terabox.com/oauth/gettoken", params=params)
+            for invalid in (dict(receipt, partseq=1), dict(receipt, partseq=False),
+                            dict(receipt, uploadid="other"), dict(receipt, errno=1),
+                            dict(receipt, md5="wrong"), {}):
+                send.return_value.json.return_value = invalid
+                with self.assertRaises(ValueError):
+                    request("POST", url, params=params)
+
     def test_policy_is_per_subject_and_each_approval_required(self):
         for key in ("COMMERCIAL_USE_APPROVED", "FREE_ONLY_VERIFIED", "PUBLIC_PLAYBACK_APPROVED"):
             self.assertFalse(TeraBox(Mock(), Mock(), dict(CONFIG, **{key: "false"})).approved("123"))
@@ -169,7 +186,9 @@ class TeraBoxFlow(unittest.TestCase):
         elif name == "superfile2":
             chunk = kwargs["files"]["file"][1]
             self.sent.append(chunk)
-            data["md5"] = hashlib.md5(chunk).hexdigest()
+            self.assertEqual(kwargs["params"]["app_id"], 250528)
+            data = dict(md5=hashlib.md5(chunk).hexdigest(), uploadid=kwargs["params"]["uploadid"],
+                        partseq=kwargs["params"]["partseq"])
         elif name == "create":
             self.assertEqual(b"".join(self.sent), self.data)
             self.assertEqual(kwargs["params"]["rtype"], "1")
