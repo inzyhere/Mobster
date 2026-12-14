@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.dp
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun WatchFeedback(url: String, title: String, creator: String, platform: String,
-                           surface: String, onHidden: () -> Unit) {
+                           surface: String, creatorId: String = "", onHidden: () -> Unit) {
     val context = LocalContext.current
     val account by MobsterSession.accountId.collectAsState()
     val post = url.takeIf { MobsterCommunityMedia.isReference(it) && "/community/media/" in it }
@@ -50,10 +50,10 @@ internal fun WatchFeedback(url: String, title: String, creator: String, platform
                 FeedEngagement.record(context, "not_interested", url, title, creator, platform, surface = surface)
                 onHidden()
             })
-            if (creator.isNotBlank() && platform.isNotBlank()) DropdownMenuItem(
+            if ((creator.isNotBlank() || creatorId.isNotBlank()) && platform.isNotBlank()) DropdownMenuItem(
                 text = { Text("Don’t recommend this creator") }, onClick = {
                     more = false
-                    FeedEngagement.hideCreator(context, platform, creator)
+                    FeedEngagement.hideCreator(context, platform, creator, creatorId)
                     onHidden()
                 })
             for (positive in listOf(true, false)) {
