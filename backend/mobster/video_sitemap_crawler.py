@@ -1,7 +1,7 @@
 """Operator-approved, bounded publisher video sitemap harvesting.
 
 No search-request-driven crawling, HTML execution, video downloads or redirects.
-Run in a network-capable operator environment, separate from the serving API.
+Fetches run outside the serving request in an approved background worker.
 """
 import argparse
 from collections import deque
@@ -98,7 +98,7 @@ class PinnedHTTPS(http.client.HTTPSConnection):
         raise error or OSError("publisher has no usable public address")
 
 
-def fetch(url, origin, max_bytes, *, accept="application/xml,text/xml,text/plain,application/gzip"):
+def fetch(url, origin, max_bytes, *, watch=False, accept="application/xml,text/xml,text/plain,application/gzip"):
     if not same_origin(url,origin):
         raise ValueError("outside approved publisher")
     p=urlsplit(url)
@@ -112,6 +112,11 @@ def fetch(url, origin, max_bytes, *, accept="application/xml,text/xml,text/plain
         response=connection.getresponse()
         if response.status!=200:
             raise PublisherHTTPError(response.status,response.getheader("Location"),response.getheader("Retry-After"))
+        if watch and (response.headers.get_content_type() != "text/html"
+                      or response.getheader("X-Robots-Tag")
+                      or "no-store" in response.getheader("Cache-Control","").lower()
+                      or "private" in response.getheader("Cache-Control","").lower()):
+            return b""
         if response.getheader("Content-Encoding","identity").lower()!="identity":
             raise ValueError("unsupported HTTP encoding")
         chunks=bytearray()

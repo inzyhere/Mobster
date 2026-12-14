@@ -1,8 +1,6 @@
 """Run a bounded round of approved publisher jobs using durable DB leases.
 
-This CLI is invoked explicitly on an operator machine or approved scheduler.
-It does not provision hosting, keep free web services awake, or start a worker
-inside the search API. A failed or expired lease cannot overwrite new progress.
+Used by the API background scheduler and the operator CLI. A failed or expired lease cannot overwrite new progress.
 """
 import argparse
 import json
@@ -28,12 +26,16 @@ def normalize_origin(value):
     return "https://"+p.hostname
 
 
-def register(connection,origin):
+def register(connection,origin, *, watch=False, ratings=False):
     # Explicit CLI operator action only. No automatic approval of crawled hosts.
     origin=normalize_origin(origin)
+    if ratings and not watch:
+        raise ValueError("editorial review requires watch permissions")
     with connection.cursor() as cur:
-        cur.execute("""INSERT INTO mobster_video_crawl_source(origin,enabled)
-            VALUES (%s,true) ON CONFLICT(origin) DO UPDATE SET enabled=true""",(origin,))
+        cur.execute("""INSERT INTO mobster_video_crawl_source(origin,enabled,watch_allowed,editorial_ratings)
+            VALUES (%s,true,%s,%s) ON CONFLICT(origin) DO UPDATE SET enabled=true,
+            watch_allowed=excluded.watch_allowed,editorial_ratings=excluded.editorial_ratings""",
+            (origin,watch,ratings))
     return origin
 
 
@@ -42,7 +44,7 @@ def claim(connection):
     with connection.cursor() as cur:
         cur.execute("""WITH due AS (
             SELECT origin FROM mobster_video_crawl_source
-            WHERE enabled AND next_due_at<=now()
+            WHERE enabled AND next_due_at<=now() AND watch_after<=now()
               AND (lease_until IS NULL OR lease_until<=now())
             ORDER BY next_due_at,origin LIMIT 1 FOR UPDATE SKIP LOCKED
         )
@@ -76,6 +78,7 @@ def finish(connection,job,documents,pending,seen,error):
         cur.execute("""UPDATE mobster_video_crawl_source SET
             pending=%s::jsonb,seen=%s::jsonb,consecutive_failures=%s,
             next_due_at=now()+%s*interval '1 second',last_finished_at=now(),
+            watch_after=now()+interval '60 seconds',
             last_error=%s,last_record_count=%s,lease_token=NULL,lease_until=NULL
             WHERE origin=%s AND lease_token=%s""",
             (json.dumps(pending),json.dumps(seen),failures,delay,error,count,origin,token))
@@ -113,6 +116,10 @@ def main():
     sub=parser.add_subparsers(dest="command",required=True)
     reg=sub.add_parser("register",help="Explicitly approve a publisher after reviewing its terms")
     reg.add_argument("origin")
+    reg.add_argument("--watch",action="store_true",help="Allow HTML validation and metadata retention")
+    reg.add_argument("--ratings",action="store_true",help="Rely on reviewed publisher editorial ratings")
+    disable=sub.add_parser("disable",help="Revoke publisher permissions and automatic admissions")
+    disable.add_argument("origin")
     run=sub.add_parser("run")
     run.add_argument("--max-sources",type=int,default=MAX_SOURCES)
     args=parser.parse_args()
@@ -121,7 +128,11 @@ def main():
         return psycopg.connect(os.environ["DATABASE_URL"],connect_timeout=5)
     if args.command=="register":
         with connect() as db:
-            print(json.dumps({"registered":register(db,args.origin)}))
+            print(json.dumps({"registered":register(db,args.origin,watch=args.watch,ratings=args.ratings)}))
+    elif args.command=="disable":
+        with connect() as db:
+            db.execute("""UPDATE mobster_video_crawl_source SET enabled=false,
+                watch_allowed=false,editorial_ratings=false WHERE origin=%s""",(normalize_origin(args.origin),))
     else:
         print(json.dumps(run_round(connect,max_sources=args.max_sources)))
 

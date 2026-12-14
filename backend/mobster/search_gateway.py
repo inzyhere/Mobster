@@ -97,7 +97,7 @@ def validate_response(raw, params):
 
 
 class SearchGateway:
-    def __init__(self, application, *, enabled=False, index_connection_factory=None, rust_enabled=True, cursor_secret=None, authenticate_bearer=None, profile_loader=None, vector_enabled=False, semantic=None, safe_only=False):
+    def __init__(self, application, *, enabled=False, index_connection_factory=None, rust_enabled=True, cursor_secret=None, authenticate_bearer=None, profile_loader=None, vector_enabled=False, semantic=None, safe_only=False, discovery=None):
         self.application = application
         self.authenticate_bearer = authenticate_bearer
         self.profile_loader = profile_loader
@@ -106,6 +106,7 @@ class SearchGateway:
         self.enabled = enabled
         self.index_connection_factory = index_connection_factory
         self.safe_only = safe_only
+        self.discovery = discovery if safe_only else None
         # The legacy Rust lane has no persisted review metadata. It must not
         # bypass the general-audience policy, including suggestions.
         self.rust_enabled = rust_enabled and not safe_only
@@ -197,7 +198,10 @@ class SearchGateway:
                 if len(raw)>MAX_RESPONSE: raise ValueError("oversized index response")
                 payload=validate_response(raw,local_params)
                 return indexed_rows(payload),payload["has_more"]
+            discovery_state = "idle"
             def durable(count,position):
+                nonlocal discovery_state
+                ticket = None
                 from .video_index import search_index
                 with self.index_connection_factory() as db:
                     with db.cursor() as cur:
@@ -206,10 +210,25 @@ class SearchGateway:
                                         **({'suggestions':True} if params.get('kind')=='suggest' else {}))
                     # Default coverage signal is a shared public topic count,
                     # never an account history event or arbitrary query text.
-                    if self.safe_only and page==0 and position==0 and count>=3 and params.get("kind")!="suggest":
+                    if self.discovery and not page and not position and params.get("kind") != "suggest":
+                        # Optional coordination must never roll back index retrieval.
+                        try:
+                            with db.transaction():
+                                discovery_state, ticket = self.discovery.consider(db, query, result[0])
+                        except Exception:
+                            discovery_state = "unavailable"
+                            ticket = None
+                    if (self.safe_only and page==0 and position==0 and count>=3
+                            and params.get("kind")!="suggest" and (not self.discovery or ticket)):
                         from .video_discovery_topics import record_gap
                         record_gap(db,query,len(result[0]))
-                    return result
+                if self.discovery and not page and not position and params.get("kind") != "suggest":
+                    try:
+                        self.discovery.start()
+                        self.discovery.dispatch(ticket)
+                    except Exception:
+                        discovery_state = "unavailable"
+                return result
             index_lanes=[]
             if self.index_connection_factory is not None:
                 index_lanes.append(("index",durable))
@@ -223,8 +242,7 @@ class SearchGateway:
                     rows=rank(query,[r for batch,_ in completed.values() for r in batch],suggestions=True)[:limit]
                 return self.reply(start_response,"200 OK",{"query":query,"page":page,
                     "has_more":False,"results":rows,"source_label":"Mobster Video Search"})
-            # Serve our own index only. Provider APIs are offline ingestion
-            # tools, not query-time dependencies or substitutes for crawling.
+            # Provider responses never enter ranking directly.
             retrieval=list(index_lanes)
             # Rehearsal-only optional lane: never replace the base lexical lane,
             # never consume autocomplete or explicit episode requests.
@@ -327,7 +345,9 @@ class SearchGateway:
                 "skipped_duplicate_windows":skipped_windows,
                 "skipped_empty_windows":skipped_empty_windows,
                 "has_more":more,"next_cursor":next_cursor,
-                "results":ranked,"partial":partial or any(v[1] for v in following.values()),
+                "discovery":discovery_state,
+                "results":ranked,"partial":partial or discovery_state in ("partial","unavailable")
+                    or any(v[1] for v in following.values()),
                 "source_label":"Mobster Video Search"})
         except InvalidVideoCursor:
             return self.reply(start_response,"400 Bad Request",{"code":"invalid_search_cursor"})

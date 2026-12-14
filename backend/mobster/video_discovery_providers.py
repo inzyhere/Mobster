@@ -1,0 +1,127 @@
+"""Public keyword discovery. Results are hints, never review or playback data."""
+from dataclasses import dataclass
+from typing import Callable, Iterable
+import json
+import os
+import re
+import unicodedata
+from urllib.parse import urlencode
+from urllib.request import Request, build_opener
+
+from .video_provider_discovery import NoRedirect
+from .video_search import peertube_page, archive_page, tokens, _EPISODE, row
+from .video_watch import target
+
+# One independently attested common word. Never send a phrase, rare identifier,
+# address, account id, user language/location, authorization header or history.
+_PRIVATE = re.compile(
+    r'\b(?:my|mine|me|our|password|passcode|token|secret|address|email|phone|private|'
+    r'login|patient|diagnosis|medical|bank|account|suicide|pregnant|hiv|cancer|porn|sex|'
+    r'depression|anxiety|therapy|prescription|disease|symptoms|pregnancy|abortion|'
+    r'addiction|assault|abuse|passport|ssn|otp|pin|key|wallet|near|address|family|'
+    r'मेरा|मेरी|पासवर्ड|میرا|پاسورڈ)\b', re.I)
+_WEAK = {'season', 'episode', 'movie', 'series', 'interviews', 'interview',
+         'tutorial', 'tutorials', 'highlights', 'music', 'official', 'live', 'songs'}
+
+
+def public_words(query):
+    text = unicodedata.normalize('NFKC', query).casefold().strip()
+    if len(text) > 100 or _PRIVATE.search(text):
+        return None
+    text = _EPISODE.sub(' ', text)
+    if any(c != ' ' and unicodedata.category(c)[0] not in 'LM' for c in text):
+        return None
+    words = tokens(text)
+    if not 1 <= len(words) <= 10:
+        return None
+    return words
+
+
+def keyword(query):
+    from wordfreq import get_frequency_dict
+    words = public_words(query)
+    if not words:
+        return None
+    choices = []
+    for word in words:
+        cjk = '\u3040' <= word[0] <= '\u30ff' or '\u4e00' <= word[0] <= '\u9fff'
+        if not (2 if cjk else 3) <= len(word) <= 20:
+            continue
+        language = ('ja' if cjk else 'hi' if '\u0900' <= word[0] <= '\u097f' else
+                    'ur' if '\u0600' <= word[0] <= '\u06ff' else
+                    'ru' if '\u0400' <= word[0] <= '\u04ff' else 'en')
+        frequency = get_frequency_dict(language, 'small').get(word)
+        if frequency:
+            choices.append((word in _WEAK, frequency, word))
+    return min(choices)[2] if choices else None
+
+
+@dataclass(frozen=True)
+class Provider:
+    name: str
+    lookup: Callable[[str], Iterable[dict]]
+    interval: int
+
+
+def _client():
+    return build_opener(NoRedirect())
+
+
+def _request(url, headers, body=None):
+    request = Request(url, headers={'Accept': 'application/json', **headers}, data=body)
+    with _client().open(request, timeout=3) as response:
+        raw = response.read(524289)
+    if len(raw) > 524288:
+        raise ValueError('oversized discovery response')
+    return json.loads(raw)
+
+
+def _hints(items, field):
+    if not isinstance(items, list) or len(items)>20:
+        raise ValueError('invalid discovery response')
+    for item in items:
+        if not isinstance(item, dict) or not target(item.get(field)):
+            continue
+        hit = row(item.get('title'), item[field], provider='candidate')
+        if hit:
+            yield hit
+
+
+def google(word):
+    # Programmable Search is web, not a Google Videos API. Restrict results
+    # to structured video hints and check the original publisher independently.
+    params = urlencode({'q': word+' more:pagemap:videoobject', 'safe': 'active',
+                        'cx': os.environ['MOBSTER_GOOGLE_CX'], 'num': 10})
+    data = _request('https://customsearch.googleapis.com/customsearch/v1?'+params,
+                    {'X-Goog-Api-Key': os.environ['MOBSTER_GOOGLE_SEARCH_KEY']})
+    return _hints(data.get('items', []), 'link')
+
+
+def brave(word):
+    params = urlencode({'q': word, 'safesearch': 'strict', 'count': 12})
+    data = _request('https://api.search.brave.com/res/v1/videos/search?'+params,
+                    {'X-Subscription-Token': os.environ['MOBSTER_BRAVE_SEARCH_KEY']})
+    return _hints(data['results'], 'url')
+
+
+def tavily(word):
+    body = json.dumps({'query': word+' video', 'max_results': 10, 'search_depth': 'basic',
+                       'include_answer': False, 'include_raw_content': False}).encode()
+    data = _request('https://api.tavily.com/search',
+                    {'Authorization': 'Bearer '+os.environ['MOBSTER_TAVILY_KEY'],
+                     'Content-Type': 'application/json'}, body)
+    return _hints(data['results'], 'url')
+
+
+def providers():
+    # Key presence alone is never authorization to use credits or retain URLs.
+    yield Provider('sepia', lambda w: peertube_page(_client(), w, 0, 20)[0], 5)
+    yield Provider('archive', lambda w: archive_page(_client(), w, 0, 20)[0], 5)
+    grants = set(os.getenv('MOBSTER_FREE_URL_DISCOVERY', '').split(','))
+    for name, method, required in (
+        ('google', google, ('MOBSTER_GOOGLE_CX', 'MOBSTER_GOOGLE_SEARCH_KEY')),
+        ('brave', brave, ('MOBSTER_BRAVE_SEARCH_KEY',)),
+        ('tavily', tavily, ('MOBSTER_TAVILY_KEY',)),
+    ):
+        if name in grants and all(os.getenv(k) for k in required):
+            yield Provider(name, method, 3600)

@@ -18,7 +18,11 @@ _GROUPS = (
     ("comedy", "कॉमेडी", "کامیڈی"),
     ("song", "गाना", "گانا", "gaana", "gana"),
     ("recipe", "रेसिपी", "ریسپی", "recipie"),
-    ("tutorial", "ट्यूटोरियल", "ٹیوٹوریل", "tutoral"),
+    ("tutorial", "ट्यूटोरियल", "ٹیوٹوریل", "tutoral", "tutorials"),
+    ("interview", "साक्षात्कार", "انٹرویو", "interviews", "इंटरव्यू"),
+    ("highlights", "हाइलाइट्स", "جھلکیاں", "highlight"),
+    ("hindi", "हिंदी", "ہندی", "हिन्दी"),
+    ("urdu", "उर्दू", "اردو"),
     ("dance", "नृत्य", "رقص", "nritya", "raqs"),
     ("history", "इतिहास", "تاریخ", "itihaas", "itihas"),
 )

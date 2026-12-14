@@ -50,6 +50,7 @@ def apply_reviews(connection, reviews, *, source):
                     reviewed_title=excluded.reviewed_title,
                     reviewed_thumbnail_url=excluded.reviewed_thumbnail_url,
                     classification=excluded.classification,review_source=excluded.review_source,
+                    rating=NULL,rating_origin=NULL,
                     reviewed_at=excluded.reviewed_at,expires_at=excluded.expires_at
                 WHERE mobster_video_search_safety_review.reviewed_observed_at
                       <=excluded.reviewed_observed_at""",args)
@@ -65,11 +66,13 @@ def coverage(connection):
             SELECT * FROM mobster_video_search_document
             WHERE admission_kind='primary_watch' AND observed_at>=now()-interval '30 days'
         ), decisions AS (
-            SELECT d.domain,coalesce(r.classification,'unknown') AS classification
+            SELECT d.domain,CASE WHEN r.classification='general' AND g.canonical_key IS NULL
+                THEN 'unknown' ELSE coalesce(r.classification,'unknown') END AS classification
             FROM current_docs d LEFT JOIN mobster_video_search_safety_review r
               ON r.canonical_key=d.canonical_key AND r.reviewed_observed_at=d.observed_at
               AND r.reviewed_watch_url=d.watch_url AND r.reviewed_title=d.title
               AND r.reviewed_thumbnail_url=d.thumbnail_url AND r.expires_at>now()
+            LEFT JOIN mobster_general_video_search_document g ON g.canonical_key=d.canonical_key
         )
         SELECT count(*), count(DISTINCT domain),
                count(*) FILTER (WHERE classification='general'),

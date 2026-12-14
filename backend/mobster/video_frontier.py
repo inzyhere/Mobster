@@ -1,0 +1,153 @@
+"""Transactional watch-page queue shared by API processes and sitemap imports."""
+from datetime import datetime, timezone
+import uuid
+from urllib.parse import urlsplit
+
+from .crawled_video_snapshot import import_snapshot
+from .video_search import episode, identity
+from .video_sitemap_crawler import PublisherHTTPError
+from .video_watch import observe, target
+
+
+def enqueue(db, urls, priority, fingerprint=None):
+    pending = 0
+    with db.cursor() as cur:
+        for url in sorted(set(urls))[:24]:
+            if not target(url):
+                continue
+            origin = "https://" + urlsplit(url).hostname
+            # Never bypass a cooldown, even for a popular query. Lock each
+            # publisher for admission, bounding its queue across instances.
+            cur.execute("""SELECT origin FROM mobster_video_crawl_source
+                WHERE origin=%s AND enabled AND watch_allowed FOR UPDATE""", (origin,))
+            if not cur.fetchone():
+                continue
+            cur.execute("""INSERT INTO mobster_video_watch_job(watch_url,origin,priority)
+                SELECT %s,%s,%s WHERE
+                    (SELECT count(*) FROM mobster_video_watch_job WHERE origin=%s)<2000
+                    OR EXISTS(SELECT 1 FROM mobster_video_watch_job WHERE watch_url=%s)
+                ON CONFLICT(watch_url) DO UPDATE SET priority=greatest(
+                    mobster_video_watch_job.priority,excluded.priority)
+                WHERE mobster_video_watch_job.due<=now()
+                RETURNING watch_url""", (url, origin, priority, origin, url))
+            if cur.fetchone():
+                pending += 1
+                if fingerprint:
+                    cur.execute("""INSERT INTO mobster_video_validation(fingerprint,watch_url)
+                        VALUES (%s,%s) ON CONFLICT DO NOTHING""", (fingerprint, url))
+    return pending
+
+
+def claim(db):
+    token = uuid.uuid4()
+    with db.cursor() as cur:
+        cur.execute("""SELECT j.watch_url,j.origin,j.failures FROM mobster_video_watch_job j
+            JOIN mobster_video_crawl_source s USING(origin)
+            WHERE s.enabled AND s.watch_allowed AND s.watch_after<=now()
+              AND (s.lease_until IS NULL OR s.lease_until<=now())
+              AND j.due<=now() AND (j.lease_until IS NULL OR j.lease_until<=now())
+            ORDER BY j.due - j.priority*interval '30 minutes',j.watch_url
+            LIMIT 1 FOR UPDATE OF s,j SKIP LOCKED""")
+        job = cur.fetchone()
+        if job is None:
+            return None
+        url, origin, failures = job
+        cur.execute("""UPDATE mobster_video_watch_job SET lease_id=%s,
+            lease_until=now()+interval '3 minutes' WHERE watch_url=%s""", (token, url))
+        cur.execute("""UPDATE mobster_video_crawl_source
+            SET watch_after=now()+interval '3 minutes' WHERE origin=%s""", (origin,))
+    return url, origin, failures, token
+
+
+def project(db, cur, url, origin, observation, trusted):
+    key = identity(url)
+    if observation is None:
+        # Preserve operator audit records. A definitive withdrawal invalidates
+        # even a current manual admission for this exact URL.
+        cur.execute("""UPDATE mobster_video_search_document SET admission_kind='legacy',
+            observed_at=clock_timestamp() WHERE canonical_key=%s AND watch_url=%s""", (key, url))
+        return 'withdrawn'
+    stamp = datetime.now(timezone.utc)
+    o = observation
+    cur.execute("""SELECT d.watch_url, d.title, d.thumbnail_url, d.duration_seconds,
+            r.rating_origin, r.classification, r.expires_at>now()
+        FROM mobster_video_search_document d
+        LEFT JOIN mobster_video_search_safety_review r USING(canonical_key)
+        WHERE d.canonical_key=%s FOR UPDATE OF d""", (key,))
+    previous = cur.fetchone()
+    # Don't invalidate unexpired human decisions by reobserving identical metadata.
+    if previous and previous[:4] == (url, o.title, o.thumbnail, o.duration) and previous[4] is None and previous[6]:
+        return 'review'
+    import_snapshot(db, [(key, url, url, urlsplit(url).hostname, o.title,
+                          o.thumbnail, o.duration, o.published, *(episode(o.title) or (None, None)), stamp)])
+    if trusted and o.rating:
+        cur.execute("""INSERT INTO mobster_video_search_safety_review AS r
+            (canonical_key,reviewed_observed_at,reviewed_watch_url,reviewed_title,
+             reviewed_thumbnail_url,classification,review_source,expires_at,rating_origin,rating)
+            SELECT canonical_key,observed_at,watch_url,title,thumbnail_url,
+                'general','publisher-rating-v1',now()+interval '48 hours',%s,%s
+            FROM mobster_video_search_document
+            WHERE canonical_key=%s AND watch_url=%s AND observed_at=%s AND admission_kind='primary_watch'
+            ON CONFLICT(canonical_key) DO UPDATE SET
+                reviewed_observed_at=excluded.reviewed_observed_at,
+                reviewed_watch_url=excluded.reviewed_watch_url,reviewed_title=excluded.reviewed_title,
+                reviewed_thumbnail_url=excluded.reviewed_thumbnail_url,reviewed_at=now(),
+                expires_at=excluded.expires_at,rating_origin=excluded.rating_origin,rating=excluded.rating
+            WHERE r.rating_origin IS NOT NULL AND r.classification='general'
+                AND r.reviewed_observed_at<=excluded.reviewed_observed_at""", (origin, o.rating, key, url, stamp))
+        if cur.rowcount:
+            return 'general'
+    return 'review'
+
+
+def finish(db, job, observation, delay, failed=False):
+    url, origin, failures, token = job
+    with db.cursor() as cur:
+        cur.execute("""SELECT s.editorial_ratings FROM mobster_video_watch_job j
+            JOIN mobster_video_crawl_source s USING(origin)
+            WHERE j.watch_url=%s AND j.origin=%s AND j.lease_id=%s
+                AND j.lease_until>clock_timestamp() AND s.enabled AND s.watch_allowed
+            FOR UPDATE OF s,j""", (url, origin, token))
+        grant = cur.fetchone()
+        if grant is None:
+            return False
+        if failed:
+            failures = min(failures + 1, 10)
+            delay = max(delay, min(86400, 60 * 2**failures))
+            outcome, interval = 'retry', delay
+        else:
+            outcome = project(db, cur, url, origin, observation, grant[0])
+            if observation:
+                enqueue(db, observation.links, 0)
+            interval = 86400 if observation else 604800
+            failures = 0
+        cur.execute("""UPDATE mobster_video_watch_job SET lease_id=NULL,lease_until=NULL,
+            due=now()+%s*interval '1 second',priority=0,failures=%s,outcome=%s
+            WHERE watch_url=%s""", (interval, failures, outcome, url))
+        cur.execute("""UPDATE mobster_video_crawl_source
+            SET watch_after=now()+%s*interval '1 second' WHERE origin=%s""", (delay, origin))
+        if failed:
+            cur.execute("""UPDATE mobster_video_demand SET state='partial'
+                WHERE state='complete' AND fingerprint IN
+                (SELECT fingerprint FROM mobster_video_validation WHERE watch_url=%s)""", (url,))
+        cur.execute("DELETE FROM mobster_video_validation WHERE watch_url=%s", (url,))
+        return True
+
+
+def run_one(connect, observer=observe):
+    with connect() as db:
+        job = claim(db)
+    if not job:
+        return False
+    try:
+        result, delay = observer(*job[:2])
+        with connect() as db:
+            return finish(db, job, result, delay)
+    except Exception as error:
+        wait = 120
+        if isinstance(error, PublisherHTTPError):
+            retry = error.retry_after
+            if retry:
+                wait = int(retry) if retry.isdecimal() and len(retry) <= 8 else 86400
+        with connect() as db:
+            return finish(db, job, None, wait, failed=True)

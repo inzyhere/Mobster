@@ -347,9 +347,23 @@ def suggestion_relevance(query,candidate):
     return None
 
 
+def intent_conflict(query, title):
+    # Apply before optional semantic recall, so that recall cannot override
+    # an explicit whole-work or numbered episode request.
+    formats = {"review", "recap", "reaction", "trailer", "teaser", "clip", "explained", "preview"}
+    requested = episode(query)
+    words = set(tokens(query))
+    full = bool(re.search(r"\bfull\b",query,re.I))
+    if requested and episode(title) != requested:
+        return True
+    return bool((full or requested) and not words & formats and set(tokens(title)) & formats)
+
+
 def rank(query,rows,*,semantic_keys=(),suggestions=False):
     best={}
     for item in rows:
+        if not suggestions and intent_conflict(query, item["title"]):
+            continue
         score=(suggestion_relevance if suggestions else relevance)(query,item)
         key=identity(item["url"])
         # Only the trusted optional pretrained lane may admit a cross-language
