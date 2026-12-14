@@ -146,3 +146,13 @@ class VideoSearchTests(unittest.TestCase):
         self.assertIsNotNone(relevance("カレー recipe 2026",good))
         self.assertIsNone(relevance("カレー recipe 2026",wrong_year))
         self.assertIsNone(relevance("カレー recipe 2026",wrong_word))
+
+
+    def test_autocomplete_prefix_does_not_relax_submitted_search(self):
+        good=row("Camera tutorial","https://example.org/watch/good",provider="Index")
+        wrong=row("Cooking tutorial","https://example.org/watch/wrong",provider="Index")
+        exact=row("Camera tut","https://example.org/watch/exact",provider="Index")
+        self.assertEqual(rank("camera tut",[good,wrong]),[])
+        self.assertEqual([x["url"] for x in rank("camera tut",[good,wrong,exact],suggestions=True)],
+                         [exact["url"],good["url"]])
+        self.assertEqual(rank("camera tu",[good],suggestions=True),[])
