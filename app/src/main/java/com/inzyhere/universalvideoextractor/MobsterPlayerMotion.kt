@@ -100,6 +100,10 @@ internal fun mobsterShouldDismiss(
 ): Boolean = origin < .05f && progress == 0f && overdragPx > 0f &&
     (overdragPx >= distancePx || velocityDp > 1000f) && velocityDp >= -700f
 
+/** The distance threshold must be reachable even for a short mini-player travel. */
+internal fun mobsterDismissDistance(travelPx: Float, density: Float): Float =
+    minOf(48f * density, travelPx * .2f).coerceAtLeast(0f)
+
 internal fun mobsterExpandedAfterDrag(origin: Float, progress: Float, velocityDp: Float = 0f): Boolean =
     when {
         velocityDp < -700f -> true
@@ -141,7 +145,7 @@ internal fun Modifier.mobsterPlayerDrag(
                 if (motion.dragStartedExpanded && displacement < -56f * density && swipeUp != null) {
                     motion.settle(true)
                     swipeUp?.invoke()
-                } else motion.end(48f * density, dismiss, collapsed, velocity.calculateVelocity().y / density)
+                } else motion.end(mobsterDismissDistance(travel, density), dismiss, collapsed, velocity.calculateVelocity().y / density)
             },
             onDragCancel = { motion.cancel() }
         )
