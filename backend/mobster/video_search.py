@@ -237,14 +237,24 @@ def _is_cjk(ch):
         (0x3400,0x4dbf),(0x4e00,0x9fff),(0xf900,0xfaff),(0xac00,0xd7a3),(0x20000,0x2fa1f)))
 
 
+def cjk_query_parts(query):
+    """Separate bounded CJK words from other whole-token query terms."""
+    parts=tokens(query)
+    cjk=[part for part in parts if all(_is_cjk(ch) for ch in part)]
+    other=[part for part in parts if not all(_is_cjk(ch) for ch in part)]
+    if not cjk or sum(map(len,cjk))>32 or len(parts)>24:
+        return [],[]
+    return cjk,other
+
+
 def _cjk_title_match(query,title):
-    query=unicodedata.normalize("NFKC",query).casefold().strip()
-    if not query or not all(_is_cjk(ch) or ch.isspace() for ch in query):
+    cjk,other=cjk_query_parts(query)
+    if not cjk:
         return None
-    parts=query.split()
-    if sum(map(len,parts))>32: return None
-    title=unicodedata.normalize("NFKC",title).casefold()
-    return all(part in title for part in parts)
+    normalized=unicodedata.normalize("NFKC",title).casefold()
+    # Substring matching is limited to CJK terms. Latin and other terms,
+    # especially numbers and names, still require complete token matches.
+    return all(part in normalized for part in cjk) and set(other)<=set(tokens(title))
 
 
 def relevance(query,candidate):
