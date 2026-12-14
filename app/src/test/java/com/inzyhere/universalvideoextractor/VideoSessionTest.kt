@@ -1,0 +1,107 @@
+package com.inzyhere.universalvideoextractor
+
+import android.content.Intent
+import android.net.Uri
+import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], manifest = Config.NONE)
+@UnstableApi
+class VideoSessionTest {
+    @Test fun rebindKeepsThePausedSessionAndTrackPreferences() {
+        val controller = Robolectric.buildService(MobsterPlaybackService::class.java).create()
+        try {
+            fun bind() = controller.get().onBind(Intent(MobsterPlaybackService.ACTION_LOCAL_BIND))
+                as MobsterPlaybackService.LocalBinder
+            val original = bind()
+            val uri = Uri.parse("content://media/external/video/media/42")
+            original.playLocalMedia(uri, "Local", uri.toString())
+            val player = original.player
+            player.pause()
+            player.seekTo(1234)
+            player.setPlaybackSpeed(1.5f)
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .setMaxVideoSize(1280, 720).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+            val returned = bind()
+            assertSame(player, returned.player)
+            assertTrue(returned.canAttachVideo(uri.toString(), null))
+            assertFalse(returned.canAttachVideo("another", null))
+            assertEquals(1234L, returned.player.currentPosition)
+            assertFalse(returned.player.playWhenReady)
+            assertEquals(1.5f, returned.player.playbackParameters.speed)
+            assertEquals(720, returned.player.trackSelectionParameters.maxVideoHeight)
+            assertTrue(C.TRACK_TYPE_TEXT in returned.player.trackSelectionParameters.disabledTrackTypes)
+            MobsterPlaybackService.pauseForBackground()
+            MobsterPlaybackService.restoreVideoSession()
+            assertSame(player, bind().player)
+            assertFalse(player.playWhenReady)
+            assertEquals(1234L, player.currentPosition)
+            returned.playLocalMedia(Uri.parse("content://media/external/audio/media/43"), "Song", "song", true)
+            assertTrue(MobsterPlaybackService.musicSessionActive.value)
+            assertFalse(returned.canAttachVideo(uri.toString(), null))
+            returned.playLocalMedia(uri, "Local", uri.toString())
+            assertFalse(MobsterPlaybackService.musicSessionActive.value)
+            assertSame(player, returned.player)
+            returned.beginRestrictedMedia()
+            assertFalse(returned.canAttachVideo(uri.toString(), null))
+            assertEquals(0, returned.player.mediaItemCount)
+            returned.endRestrictedMedia()
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test fun socialPagesRequireResolutionAndManifestsStayNative() {
+        for (host in listOf("www.facebook.com", "www.instagram.com", "vimeo.com")) {
+            assertTrue(MobsterPlaybackRouter.route("https://$host/watch/42") is
+                MobsterPlaybackRouter.Route.ResolveProvider)
+        }
+        val hls = MobsterPlaybackRouter.route("https://cdn.example.org/live.m3u8?sig=42")
+        val dash = MobsterPlaybackRouter.route("https://cdn.example.org/live.mpd")
+        assertEquals(MobsterPlaybackRouter.Delivery.HLS, (hls as MobsterPlaybackRouter.Route.NativeMedia).delivery)
+        assertEquals(MobsterPlaybackRouter.Delivery.DASH, (dash as MobsterPlaybackRouter.Route.NativeMedia).delivery)
+    }
+
+    @Test fun surfaceHandoffPreservesPlayerAndRejectsStaleLowerPriorityUpdates() {
+        val controller = Robolectric.buildService(MobsterPlaybackService::class.java).create()
+        val views = mutableListOf<androidx.media3.ui.PlayerView>()
+        try {
+            val binder = controller.get().onBind(Intent(MobsterPlaybackService.ACTION_LOCAL_BIND))
+                as MobsterPlaybackService.LocalBinder
+            val player = binder.player
+            fun view() = androidx.media3.ui.PlayerView(controller.get()).also { views.add(it) }
+            val inline = view()
+            val watch = view()
+            val mini = view()
+            val restricted = view()
+            MobsterVideoSurface.attach(inline, player, MobsterVideoSurface.Role.INLINE)
+            assertSame(player, inline.player)
+            MobsterVideoSurface.attach(watch, player, MobsterVideoSurface.Role.WATCH)
+            assertNull(inline.player)
+            assertSame(player, watch.player)
+            MobsterVideoSurface.attach(inline, player, MobsterVideoSurface.Role.INLINE)
+            MobsterVideoSurface.attach(mini, player, MobsterVideoSurface.Role.MINI)
+            MobsterVideoSurface.detach(inline)
+            assertNull(mini.player)
+            assertSame(player, watch.player)
+            MobsterVideoSurface.attach(restricted, player, MobsterVideoSurface.Role.RESTRICTED)
+            assertNull(watch.player)
+            MobsterVideoSurface.attach(watch, player, MobsterVideoSurface.Role.WATCH)
+            assertSame(player, restricted.player)
+            MobsterVideoSurface.detach(restricted)
+            MobsterVideoSurface.attach(mini, player, MobsterVideoSurface.Role.MINI)
+            assertSame(player, mini.player)
+            assertSame(player, binder.player)
+        } finally {
+            views.forEach { MobsterVideoSurface.detach(it) }
+            controller.destroy()
+        }
+    }
+}

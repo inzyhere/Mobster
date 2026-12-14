@@ -437,12 +437,12 @@ fun MeScreen(
                                 shape = RoundedCornerShape(MobsterCorners.card),
                                 color = MaterialTheme.colorScheme.background,
                                 onClick = {
-                                    context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
-                                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, entry.url)
-                                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, entry.title)
-                                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, entry.thumbnail)
-                                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, entry.uploader)
-                                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, entry.platform)
+                                    launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
+                                        putExtra(VideoRequest.EXTRA_PLAYER_URL, entry.url)
+                                        putExtra(VideoRequest.EXTRA_PLAYER_TITLE, entry.title)
+                                        putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, entry.thumbnail)
+                                        putExtra(VideoRequest.EXTRA_PLAYER_UPLOADER, entry.uploader)
+                                        putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, entry.platform)
                                     })
                                 }
                             ) {
@@ -1890,11 +1890,11 @@ private fun MobsterSocialSection(
                                             color = MaterialTheme.colorScheme.surface,
                                             shape = RoundedCornerShape(MobsterCorners.card),
                                             modifier = Modifier.fillMaxWidth().clickable {
-                                                context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
-                                                    putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, video.playbackUrl)
-                                                    putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, video.title)
-                                                    putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, video.creatorDisplayName.ifBlank { video.creatorUsername })
-                                                    putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, "Mobster")
+                                                launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
+                                                    putExtra(VideoRequest.EXTRA_PLAYER_URL, video.playbackUrl)
+                                                    putExtra(VideoRequest.EXTRA_PLAYER_TITLE, video.title)
+                                                    putExtra(VideoRequest.EXTRA_PLAYER_UPLOADER, video.creatorDisplayName.ifBlank { video.creatorUsername })
+                                                    putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, "Mobster")
                                                 })
                                             }
                                         ) {

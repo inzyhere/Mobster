@@ -59,6 +59,7 @@ class VidzapApplication : Application(), Configuration.Provider {
                 WindowCompat.setDecorFitsSystemWindows(activity.window, true)
             }
             override fun onActivityStarted(activity: android.app.Activity) {
+                if (startedActivities == 0) MobsterPlaybackService.restoreVideoSession()
                 startedActivities++
                 mainHandler.removeCallbacks(pauseBackgroundPlayback)
             }

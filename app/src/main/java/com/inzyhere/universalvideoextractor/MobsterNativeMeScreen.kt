@@ -43,6 +43,7 @@ internal fun MobsterNativeMeScreen(
                 "saved-music" -> MobsterSavedMusicScreen("native:" + accountId, onBack = { collection = null })
                 "moderation" -> MobsterNativeReportQueue(accountId, onBack = { collection = null })
                 "account-search" -> MobsterNativeAccountSearch(accountId, onBack = { collection = null })
+                "hidden-creators" -> MobsterHiddenCreatorsScreen(accountId, onBack = { collection = null })
                 "public-profile" -> MobsterNativePublicProfile(accountId, accountId, onBack = { collection = null })
                 "followers", "following", "blocked" -> MobsterNativeRelationshipsScreen(
                     accountId, accountId, kind, onBack = { collection = null })
@@ -176,6 +177,7 @@ internal fun MobsterNativeMeScreen(
                 if (canModerate) NativeMeDestination(Icons.Outlined.Security, "Moderation") { collection = "moderation" }
             }
         }
+        TextButton(onClick = { collection = "hidden-creators" }) { Text("Hidden creators") }
         MobsterSectionCard(Modifier.fillMaxWidth()) {
             MobsterListRow(Icons.Outlined.Settings, "Settings", onClick = onOpenSettings)
         }

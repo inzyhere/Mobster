@@ -180,6 +180,22 @@ def aggregate(secret, account, payload, reserve, *, deadline=_DEADLINE):
             "partial":any(lane["status"] != "ok" for lane in ordered)}
 
 
+def filter_hidden_creators(result, profile):
+    """Exclude explicit preferences before optional ordering, preserving cursors."""
+    hidden = set((profile or {}).get("hidden_creators") or [])
+    if not hidden:
+        return result
+
+    def allowed(row):
+        # These metadata providers currently expose names, not verified creator IDs.
+        key = str(row.get("provider") or "").strip().lower() + ":" + str(row.get("creator") or "").strip().lower()
+        return key not in hidden
+
+    return dict(result, items=[row for row in result["items"] if allowed(row)],
+                lanes=[dict(lane, items=[row for row in lane["items"] if allowed(row)])
+                       for lane in result["lanes"]])
+
+
 def rank_batch(result, profile=None, interaction_catalogue=None):
     """Reorder complete successful lanes and the deduplicated merged page.
 

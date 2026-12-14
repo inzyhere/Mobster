@@ -13,7 +13,6 @@ import androidx.media3.common.Player
 import androidx.media3.common.PlaybackException
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import coil.request.CachePolicy
@@ -61,20 +60,24 @@ internal fun MobsterModeratorPreview(owner: String, asset: String, onDismiss: ()
                             contentDescription = "Review image", modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
                             onError = { failed = true })
                     } else {
-                        val player = remember(source) { ExoPlayer.Builder(context).build().apply {
-                            playWhenReady = false
-                            setMediaItem(MediaItem.Builder().setUri(source).setMimeType(media.optString("mimeType")).build())
-                            prepare()
-                        } }
-                        DisposableEffect(player) {
+                        ForegroundMedia(asset) { player ->
+                        DisposableEffect(player, source) {
+                            player.playWhenReady = false
+                            player.setMediaSource(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(context)
+                                .createMediaSource(MediaItem.Builder().setUri(source)
+                                    .setMimeType(media.optString("mimeType")).build()))
                             val listener = object : Player.Listener {
                                 override fun onPlayerError(error: PlaybackException) { failed = true }
                             }
                             player.addListener(listener)
-                            onDispose { player.removeListener(listener); player.release() }
+                            player.prepare()
+                            onDispose { player.removeListener(listener) }
                         }
-                        AndroidView(factory = { PlayerView(it).apply { this.player = player; useController = true } },
-                            update = { it.player = player }, modifier = Modifier.fillMaxWidth().height(220.dp))
+                        AndroidView(factory = { PlayerView(it).apply { useController = true } },
+                            update = { MobsterVideoSurface.attach(it, player, MobsterVideoSurface.Role.RESTRICTED) },
+                            modifier = Modifier.fillMaxWidth().height(220.dp),
+                            onRelease = { MobsterVideoSurface.detach(it) })
+                        }
                     }
                 }
                 if (failed) {

@@ -380,13 +380,6 @@ private fun ExtractorScreen(
                 ?: if (initialNotificationId != null) 5 else 0
         )
     }
-    var previousPlaybackTab by remember { mutableIntStateOf(activeTab) }
-    LaunchedEffect(activeTab) {
-        if (previousPlaybackTab != activeTab) {
-            MobsterPlaybackService.stopForSurfaceChange()
-            previousPlaybackTab = activeTab
-        }
-    }
     var selectedNotification by remember { mutableStateOf<MobsterNotification?>(null) }
     var selectedNotificationSequence by remember { mutableIntStateOf(0) }
     var historyReturnTab by remember { mutableIntStateOf(if (initialNotificationId != null) 5 else 0) }
@@ -664,12 +657,12 @@ private fun ExtractorScreen(
                 StremioCatalogueScreen(
                     onBack = { activeTab = 0 },
                     onPlayArchive = { pageUrl, title, thumbnail ->
-                        context.startActivity(android.content.Intent(context, VideoPlayerActivity::class.java).apply {
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, pageUrl)
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, title)
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, thumbnail)
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, "Internet Archive")
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, "Internet Archive")
+                        launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
+                            putExtra(VideoRequest.EXTRA_PLAYER_URL, pageUrl)
+                            putExtra(VideoRequest.EXTRA_PLAYER_TITLE, title)
+                            putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, thumbnail)
+                            putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, "Internet Archive")
+                            putExtra(VideoRequest.EXTRA_PLAYER_UPLOADER, "Internet Archive")
                         })
                     }
                 )
@@ -682,11 +675,11 @@ private fun ExtractorScreen(
                 audioOnlySurface = activeTab == 2,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(padding),
                 onOpen = { mediaUrl, title, artwork, _ ->
-                    context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
-                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, mediaUrl)
-                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, title)
-                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, artwork)
-                        putExtra(VideoPlayerActivity.EXTRA_PLAYER_SURFACE, "home")
+                    launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
+                        putExtra(VideoRequest.EXTRA_PLAYER_URL, mediaUrl)
+                        putExtra(VideoRequest.EXTRA_PLAYER_TITLE, title)
+                        putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, artwork)
+                        putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, "home")
                     })
                 }
             )

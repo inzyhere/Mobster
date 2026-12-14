@@ -118,13 +118,11 @@
         </service>
         <receiver android:name=".DownloadActionReceiver" android:exported="false" />
         <receiver android:name=".MobsterTorrentActionReceiver" android:exported="false" />
-        <activity android:name=".SearchActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".DiscoverySearchActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".StremioCatalogueActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".SearchActivity" android:configChanges="orientation|screenSize|keyboardHidden" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".DiscoverySearchActivity" android:configChanges="orientation|screenSize|keyboardHidden" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".StremioCatalogueActivity" android:configChanges="orientation|screenSize|keyboardHidden" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".ShortsSearchPlayerActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden" />
         <activity android:name=".MobsterAudioPlayerActivity" android:exported="false" android:screenOrientation="portrait" />
-        <activity android:name=".VideoPlayerActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden" />
-        <activity android:name=".LocalVideoPlayerActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden" />
         <activity android:name=".BrowserActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden" />
         <activity android:name=".ExtensionCaptureActivity" android:exported="true" android:noHistory="true">
             <intent-filter>

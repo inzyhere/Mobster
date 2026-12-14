@@ -1,6 +1,9 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
 package com.inzyhere.universalvideoextractor
 
-import android.app.Activity
+import androidx.lifecycle.withResumed
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import android.content.pm.ActivityInfo
 import android.util.TypedValue
 import android.content.ComponentName
@@ -11,15 +14,13 @@ import android.os.IBinder
 import android.os.SystemClock
 import android.view.View
 import android.net.Uri
-import android.os.Bundle
 import android.view.MotionEvent
 import android.widget.Toast
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.*
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
@@ -43,12 +44,14 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.Switch
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
 import org.json.JSONArray
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.ThumbDown
@@ -59,7 +62,11 @@ import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.outlined.VolumeOff
 import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
@@ -80,6 +87,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
@@ -94,8 +102,6 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.MergingMediaSource
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.TrackSelectionDialogBuilder
@@ -107,9 +113,30 @@ import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import org.json.JSONObject
 
-class VideoPlayerActivity : ComponentActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+internal object VideoRequest {
+    const val ACTION = "com.inzyhere.mobster.WATCH"
+    const val EXTRA_PLAYER_URL = "com.inzyhere.mobster.PLAYER_URL"
+    const val EXTRA_PLAYER_TITLE = "com.inzyhere.mobster.PLAYER_TITLE"
+    const val EXTRA_PLAYER_THUMBNAIL = "com.inzyhere.mobster.PLAYER_THUMBNAIL"
+    const val EXTRA_PLAYER_UPLOADER = "com.inzyhere.mobster.PLAYER_UPLOADER"
+    const val EXTRA_PLAYER_PLATFORM = "com.inzyhere.mobster.PLAYER_PLATFORM"
+    const val EXTRA_PLAYER_CHANNEL_ID = "com.inzyhere.mobster.PLAYER_CHANNEL_ID"
+    const val EXTRA_PLAYER_CHANNEL_URL = "com.inzyhere.mobster.PLAYER_CHANNEL_URL"
+    const val EXTRA_PLAYER_HEADERS = "com.inzyhere.mobster.PLAYER_HEADERS"
+    const val EXTRA_PLAYER_SURFACE = "com.inzyhere.mobster.PLAYER_SURFACE"
+    const val EXTRA_PLAYER_QUEUE_JSON = "com.inzyhere.mobster.PLAYER_QUEUE_JSON"
+    const val EXTRA_RETURN_TO_PLAYLIST = "com.inzyhere.mobster.RETURN_TO_PLAYLIST"
+    const val EXTRA_PLAYER_CONTENT_CONTEXT = "com.inzyhere.mobster.PLAYER_CONTENT_CONTEXT"
+    const val EXTRA_START_FULLSCREEN = "com.inzyhere.mobster.START_FULLSCREEN"
+    const val EXTRA_START_POSITION_MS = "com.inzyhere.mobster.START_POSITION_MS"
+    const val EXTRA_ATTACH_ACTIVE_VIDEO = "com.inzyhere.mobster.ATTACH_ACTIVE_VIDEO"
+    const val EXTRA_MOBSTER_LIVE_STREAM_ID = "com.inzyhere.mobster.LIVE_STREAM_ID"
+    const val EXTRA_MOBSTER_LIVE_PROVIDER = "com.inzyhere.mobster.LIVE_PROVIDER"
+    const val EXTRA_MOBSTER_LIVE_PROVIDER_STREAM_ID = "com.inzyhere.mobster.LIVE_PROVIDER_STREAM_ID"
+
+    @Composable
+    fun Render(intent: Intent, close: () -> Unit) {
+        val context = LocalContext.current
         val url = intent.getStringExtra(EXTRA_PLAYER_URL).orEmpty()
         val title = intent.getStringExtra(EXTRA_PLAYER_TITLE).orEmpty().ifBlank { "Now playing" }
         val requestHeadersJson = intent.getStringExtra(EXTRA_PLAYER_HEADERS).orEmpty()
@@ -127,23 +154,11 @@ class VideoPlayerActivity : ComponentActivity() {
         val mobsterLiveProviderStreamId = intent.getStringExtra(EXTRA_MOBSTER_LIVE_PROVIDER_STREAM_ID)
             ?.trim()?.takeIf { it.isNotEmpty() && it.length <= 2048 }
         val recommendationSurface = intent.getStringExtra(EXTRA_PLAYER_SURFACE)
-            ?.takeIf { it in setOf("shorts", "music", "live") } ?: "home"
-        if (recommendationSurface == "music") {
-            startActivity(Intent(intent).setClass(this, MobsterAudioPlayerActivity::class.java))
-            finish()
-            return
-        }
+            ?.takeIf { it in setOf("shorts", "live") } ?: "home"
         val upNext = parsePlayerQueue(intent.getStringExtra(EXTRA_PLAYER_QUEUE_JSON).orEmpty())
-        val musicHistory = parsePlayerQueue(intent.getStringExtra(EXTRA_PLAYER_HISTORY_JSON).orEmpty())
-        val musicShuffleEnabled = intent.getBooleanExtra(EXTRA_PLAYER_SHUFFLE_ENABLED, false)
-        val musicRepeatMode = intent.getIntExtra(EXTRA_PLAYER_REPEAT_MODE, 0).coerceIn(0, 2)
         val startPositionMs = intent.getLongExtra(EXTRA_START_POSITION_MS, 0L).coerceAtLeast(0L)
-        if (!isValidPlayerUrl(url)) {
-            finish()
-            return
-        }
 
-        var historyRecorded = false
+        var historyRecorded by remember(intent) { mutableStateOf(false) }
         val historyEntry = WatchHistoryEntry(
             url = url,
             title = title,
@@ -151,71 +166,38 @@ class VideoPlayerActivity : ComponentActivity() {
             uploader = intent.getStringExtra(EXTRA_PLAYER_UPLOADER).orEmpty(),
             platform = intent.getStringExtra(EXTRA_PLAYER_PLATFORM).orEmpty().ifBlank { "Video" }
         )
-        setContent {
-            MobsterAppTheme {
-                PlayerScreen(
-                    url = url,
-                    title = title,
-                    thumbnail = historyEntry.thumbnail,
-                    requestHeadersJson = requestHeadersJson,
-                    contentContext = contentContext,
-                    uploader = historyEntry.uploader,
-                    platform = historyEntry.platform,
-                    channelId = channelId,
-                    channelUrl = channelUrl,
-                    recommendationSurface = recommendationSurface,
-                    liveStreamId = mobsterLiveStreamId,
-                    liveProvider = mobsterLiveProvider,
-                    liveProviderStreamId = mobsterLiveProviderStreamId,
-                    upNext = upNext,
-                    initialMusicHistory = musicHistory,
-                    initialMusicShuffleEnabled = musicShuffleEnabled,
-                    initialMusicRepeatMode = musicRepeatMode,
-                    startPositionMs = startPositionMs,
-                    returnToPlaylist = intent.getBooleanExtra(EXTRA_RETURN_TO_PLAYLIST, false),
-                    attachActiveVideo = intent.getBooleanExtra(EXTRA_ATTACH_ACTIVE_VIDEO, false),
-                    startFullscreen = intent.getBooleanExtra(EXTRA_START_FULLSCREEN, false) ||
-                        recommendationSurface == "music",
-                    onBack = { finish() },
-                    onPlaybackStarted = {
-                        if (!historyRecorded) {
-                            WatchHistoryStore.record(this, historyEntry)
-                            FeedEngagement.record(this, "watch_start", url, title,
-                                historyEntry.uploader, historyEntry.platform,
-                                surface = recommendationSurface)
-                            historyRecorded = true
-                        }
-                    },
-                )
-            }
-        }
-    }
-
-    companion object {
-        const val EXTRA_PLAYER_URL = "com.inzyhere.mobster.PLAYER_URL"
-        const val EXTRA_PLAYER_TITLE = "com.inzyhere.mobster.PLAYER_TITLE"
-        const val EXTRA_PLAYER_THUMBNAIL = "com.inzyhere.mobster.PLAYER_THUMBNAIL"
-        const val EXTRA_PLAYER_UPLOADER = "com.inzyhere.mobster.PLAYER_UPLOADER"
-        const val EXTRA_PLAYER_PLATFORM = "com.inzyhere.mobster.PLAYER_PLATFORM"
-        const val EXTRA_PLAYER_CHANNEL_ID = "com.inzyhere.mobster.PLAYER_CHANNEL_ID"
-        const val EXTRA_PLAYER_CHANNEL_URL = "com.inzyhere.mobster.PLAYER_CHANNEL_URL"
-        const val EXTRA_PLAYER_HEADERS = "com.inzyhere.mobster.PLAYER_HEADERS"
-        const val EXTRA_PLAYER_SURFACE = "com.inzyhere.mobster.PLAYER_SURFACE"
-        const val EXTRA_PLAYER_QUEUE_JSON = "com.inzyhere.mobster.PLAYER_QUEUE_JSON"
-        const val EXTRA_RETURN_TO_PLAYLIST = "com.inzyhere.mobster.RETURN_TO_PLAYLIST"
-        const val EXTRA_PLAYER_HISTORY_JSON = "com.inzyhere.mobster.PLAYER_HISTORY_JSON"
-        const val EXTRA_PLAYER_SHUFFLE_ENABLED = "com.inzyhere.mobster.PLAYER_SHUFFLE_ENABLED"
-        const val EXTRA_PLAYER_REPEAT_MODE = "com.inzyhere.mobster.PLAYER_REPEAT_MODE"
-        const val EXTRA_PLAYER_CONTENT_CONTEXT = "com.inzyhere.mobster.PLAYER_CONTENT_CONTEXT"
-        const val EXTRA_START_FULLSCREEN = "com.inzyhere.mobster.START_FULLSCREEN"
-        const val EXTRA_START_POSITION_MS = "com.inzyhere.mobster.START_POSITION_MS"
-        const val EXTRA_ATTACH_ACTIVE_VIDEO = "com.inzyhere.mobster.ATTACH_ACTIVE_VIDEO"
-        const val EXTRA_MOBSTER_LIVE_STREAM_ID = "com.inzyhere.mobster.LIVE_STREAM_ID"
-        const val EXTRA_MOBSTER_LIVE_PROVIDER = "com.inzyhere.mobster.LIVE_PROVIDER"
-        const val EXTRA_MOBSTER_LIVE_PROVIDER_STREAM_ID = "com.inzyhere.mobster.LIVE_PROVIDER_STREAM_ID"
+        PlayerScreen(
+            url = url,
+            title = title,
+            thumbnail = historyEntry.thumbnail,
+            requestHeadersJson = requestHeadersJson,
+            contentContext = contentContext,
+            uploader = historyEntry.uploader,
+            platform = historyEntry.platform,
+            channelId = channelId,
+            channelUrl = channelUrl,
+            recommendationSurface = recommendationSurface,
+            liveStreamId = mobsterLiveStreamId,
+            liveProvider = mobsterLiveProvider,
+            liveProviderStreamId = mobsterLiveProviderStreamId,
+            upNext = upNext,
+            startPositionMs = startPositionMs,
+            returnToPlaylist = intent.getBooleanExtra(EXTRA_RETURN_TO_PLAYLIST, false),
+            attachActiveVideo = intent.getBooleanExtra(EXTRA_ATTACH_ACTIVE_VIDEO, false),
+            startFullscreen = intent.getBooleanExtra(EXTRA_START_FULLSCREEN, false),
+            onBack = close,
+            onPlaybackStarted = {
+                if (!historyRecorded && isValidPlayerUrl(url)) {
+                    WatchHistoryStore.record(context, historyEntry)
+                    FeedEngagement.record(context, "watch_start", url, title,
+                        historyEntry.uploader, historyEntry.platform,
+                        surface = recommendationSurface)
+                    historyRecorded = true
+                }
+            },
+        )
     }
 }
-
 
 /**
  * PlayerView is a display surface here; Compose owns feed scrolling and
@@ -322,23 +304,35 @@ private fun PlayerScreen(
     liveProvider: String?,
     liveProviderStreamId: String?,
     upNext: List<PlayerQueueItem>,
-    initialMusicHistory: List<PlayerQueueItem>,
-    initialMusicShuffleEnabled: Boolean,
-    initialMusicRepeatMode: Int,
     startPositionMs: Long,
     returnToPlaylist: Boolean,
     attachActiveVideo: Boolean,
     startFullscreen: Boolean,
     onBack: () -> Unit,
     onPlaybackStarted: () -> Unit,
-    hostedDetails: Boolean = false
 ) {
     val context = LocalContext.current
     var showDownloadOptions by remember(url) { mutableStateOf(false) }
     var fullscreen by remember(url) { mutableStateOf(startFullscreen) }
-    var recommendationItems by remember(url) { mutableStateOf(upNext.filter {
-        isValidPlayerUrl(it.url) && MobsterFeedIdentity.key(it.url) != MobsterFeedIdentity.key(url)
+    var ended by remember(url) { mutableStateOf(false) }
+    var endSuggestionDismissed by remember(url) { mutableStateOf(false) }
+    val suppressionOwner by MobsterSession.accountId.collectAsState()
+    var hiddenCreators by remember(url, suppressionOwner) { mutableStateOf(FeedEngagement.hiddenCreators(context)) }
+    var recommendationItems by remember(url, suppressionOwner, returnToPlaylist) { mutableStateOf(upNext.filter {
+        isValidPlayerUrl(it.url) && (returnToPlaylist || !isCreatorSuppressed(hiddenCreators, it.platform, it.uploader, it.channelId)) && MobsterFeedIdentity.key(it.url) != MobsterFeedIdentity.key(url)
     }.distinctBy { MobsterFeedIdentity.key(it.url) }) }
+    val suppressionRevision by MobsterCreatorSuppression.changes.collectAsState()
+    LaunchedEffect(url, suppressionOwner) {
+        suppressionOwner?.let { MobsterCreatorSuppression.refresh(context, it) }
+    }
+    LaunchedEffect(url, suppressionOwner, suppressionRevision, returnToPlaylist) {
+        if (MobsterSession.accountId.value == suppressionOwner) {
+            hiddenCreators = FeedEngagement.hiddenCreators(context)
+            if (!returnToPlaylist) recommendationItems = recommendationItems.filterNot {
+                isCreatorSuppressed(hiddenCreators, it.platform, it.uploader, it.channelId)
+            }
+        }
+    }
     var recommendationsLoading by remember(url) { mutableStateOf(false) }
     var recommendationsExhausted by remember(url) { mutableStateOf(false) }
     var localRecommendationPage by remember(url) { mutableIntStateOf(0) }
@@ -346,8 +340,8 @@ private fun PlayerScreen(
     var recommendationExplore by remember(url) { mutableStateOf(false) }
     var recommendationEmptyPages by remember(url) { mutableIntStateOf(0) }
     var recommendationFailure by remember(url) { mutableStateOf(false) }
-    var minimizeDrag by remember(url) { mutableFloatStateOf(0f) }
-    val minimizeProgress = minimizeDrag
+    val motion = rememberMobsterPlayerMotion(url, initiallyExpanded = true)
+    val expansion = if (fullscreen) 1f else motion.progress
     val recommendationScrollState = androidx.compose.runtime.key(url) { rememberLazyListState() }
     var description by remember(url) { mutableStateOf("") }
     var descriptionExpanded by remember(url) { mutableStateOf(false) }
@@ -357,6 +351,7 @@ private fun PlayerScreen(
     var disliked by remember(url, nativeLibraryOwner) { mutableStateOf(FeedEngagement.isDisliked(context, url)) }
     var saved by remember(url, nativeLibraryOwner) { mutableStateOf(FeedEngagement.isSaved(context, url)) }
     LaunchedEffect(url, nativeLibraryOwner, nativeLibraryRevision) {
+        if (!isValidPlayerUrl(url)) return@LaunchedEffect
         val id = nativeLibraryOwner ?: return@LaunchedEffect
         try {
             val state = MobsterNativeLibrary.reactionState(id, url)
@@ -375,9 +370,6 @@ private fun PlayerScreen(
         mutableStateOf(playerPreferences.getBoolean("autoplay_next", false))
     }
     var nextNavigationStarted by remember(url) { mutableStateOf(false) }
-    var musicHistory by remember(url) { mutableStateOf(initialMusicHistory) }
-    var musicShuffleEnabled by remember(url) { mutableStateOf(initialMusicShuffleEnabled) }
-    var musicRepeatMode by remember(url) { mutableStateOf(initialMusicRepeatMode.coerceIn(0, 2)) } // 0=off, 1=one, 2=all
     val accountToken by YouTubeAccountSession.accessToken.collectAsState()
     val accountProfileRevision by YouTubeAccountSession.profileRevision.collectAsState()
     val mobsterCreatorFollows by MobsterCloudInteractions.creatorFollowsFlow.collectAsState()
@@ -407,87 +399,41 @@ private fun PlayerScreen(
 
     fun launchQueuedVideo(item: PlayerQueueItem, remaining: List<PlayerQueueItem>) {
         if (nextNavigationStarted) return
+        val hidden = FeedEngagement.hiddenCreators(context)
+        if (!returnToPlaylist && isCreatorSuppressed(hidden, item.platform, item.uploader, item.channelId)) return
         nextNavigationStarted = true
-        val nextIntent = Intent(context, VideoPlayerActivity::class.java).apply {
-            putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, item.url)
-            putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, item.title)
-            putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, item.thumbnail)
-            putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, item.uploader)
-            putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, item.platform)
-            putExtra(VideoPlayerActivity.EXTRA_PLAYER_CHANNEL_ID, item.channelId)
-            putExtra(VideoPlayerActivity.EXTRA_PLAYER_CHANNEL_URL, item.channelUrl)
+        val nextIntent = Intent(VideoRequest.ACTION).apply {
+            putExtra(VideoRequest.EXTRA_PLAYER_URL, item.url)
+            putExtra(VideoRequest.EXTRA_PLAYER_TITLE, item.title)
+            putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, item.thumbnail)
+            putExtra(VideoRequest.EXTRA_PLAYER_UPLOADER, item.uploader)
+            putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, item.platform)
+            putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID, item.channelId)
+            putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_URL, item.channelUrl)
             item.contentContext?.let {
-                putExtra(VideoPlayerActivity.EXTRA_PLAYER_CONTENT_CONTEXT, it.toJson().toString())
+                putExtra(VideoRequest.EXTRA_PLAYER_CONTENT_CONTEXT, it.toJson().toString())
             }
-            putExtra(VideoPlayerActivity.EXTRA_PLAYER_SURFACE, recommendationSurface)
-            putExtra(VideoPlayerActivity.EXTRA_RETURN_TO_PLAYLIST, returnToPlaylist)
-            putExtra(VideoPlayerActivity.EXTRA_PLAYER_QUEUE_JSON, encodePlayerQueue(remaining))
-            if (recommendationSurface == "music") {
-                putExtra(VideoPlayerActivity.EXTRA_PLAYER_HISTORY_JSON, encodePlayerQueue(musicHistory))
-                putExtra(VideoPlayerActivity.EXTRA_PLAYER_SHUFFLE_ENABLED, musicShuffleEnabled)
-                putExtra(VideoPlayerActivity.EXTRA_PLAYER_REPEAT_MODE, musicRepeatMode)
-            }
+            putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, recommendationSurface)
+            putExtra(VideoRequest.EXTRA_RETURN_TO_PLAYLIST, returnToPlaylist)
+            putExtra(VideoRequest.EXTRA_PLAYER_QUEUE_JSON, encodePlayerQueue(if (returnToPlaylist) remaining else remaining.filterNot {
+                isCreatorSuppressed(hidden, it.platform, it.uploader, it.channelId)
+            }))
         }
         runCatching {
-            context.startActivity(nextIntent)
-            if (!hostedDetails) (context as? Activity)?.finish()
-            else nextNavigationStarted = false
+            VideoPresentation.open(context, nextIntent)
         }.onFailure {
             nextNavigationStarted = false
             Toast.makeText(context, "Couldn't open the next video.", Toast.LENGTH_SHORT).show()
         }
     }
 
-    fun currentMusicQueueItem() = PlayerQueueItem(
-        url = url,
-        title = title,
-        uploader = uploader,
-        platform = platform,
-        channelId = channelId,
-        channelUrl = channelUrl,
-        contentContext = contentContext,
-        artist = uploader
-    )
-
-    fun playNextMusicTrack() {
-        if (recommendationItems.isEmpty()) {
-            if (musicRepeatMode == 2 && musicHistory.isNotEmpty()) {
-                val restart = musicHistory.first()
-                musicHistory = emptyList()
-                launchQueuedVideo(restart, emptyList())
-            }
-            return
-        }
-        val nextIndex = if (musicShuffleEnabled && recommendationItems.size > 1) {
-            recommendationItems.indices.random()
-        } else 0
-        val next = recommendationItems[nextIndex]
-        musicHistory = (musicHistory + currentMusicQueueItem()).takeLast(20)
-        launchQueuedVideo(next, recommendationItems.filterIndexed { index, _ -> index != nextIndex })
-    }
-
-    fun playPreviousMusicTrack() {
-        val previous = musicHistory.lastOrNull() ?: return
-        musicHistory = musicHistory.dropLast(1)
-        launchQueuedVideo(previous, listOf(currentMusicQueueItem()) + recommendationItems)
-    }
-
     fun advanceQueue() {
-        if (recommendationSurface == "music") {
-            when (musicRepeatMode) {
-                1 -> {
-                    launchQueuedVideo(currentMusicQueueItem(), recommendationItems)
-                    return
-                }
-                else -> {
-                    playNextMusicTrack()
-                    return
-                }
-            }
+        if (!autoplayNext) return
+        val hidden = FeedEngagement.hiddenCreators(context)
+        val eligible = if (returnToPlaylist) recommendationItems else recommendationItems.filterNot {
+            isCreatorSuppressed(hidden, it.platform, it.uploader, it.channelId)
         }
-        if (autoplayNext) recommendationItems.firstOrNull()?.let {
-            launchQueuedVideo(it, recommendationItems.drop(1))
-        }
+        eligible.firstOrNull()?.let { launchQueuedVideo(it, eligible.drop(1)) }
     }
 
     suspend fun rankPlayerRecommendations(items: List<PlayerQueueItem>): List<PlayerQueueItem> =
@@ -501,8 +447,9 @@ private fun PlayerScreen(
             }
             val blockedKeys = blockedUrls.mapTo(HashSet()) { MobsterFeedIdentity.key(it) }
             val currentKey = MobsterFeedIdentity.key(url)
+            val currentHiddenCreators = FeedEngagement.hiddenCreators(context)
             val eligible = items.filter {
-                isValidPlayerUrl(it.url) && MobsterFeedIdentity.key(it.url) != currentKey &&
+                isValidPlayerUrl(it.url) && !isCreatorSuppressed(currentHiddenCreators, it.platform, it.uploader, it.channelId) && MobsterFeedIdentity.key(it.url) != currentKey &&
                     MobsterFeedIdentity.key(it.url) !in blockedKeys
             }.distinctBy { MobsterFeedIdentity.key(it.url) }
             val byUrl = eligible.associateBy { it.url }
@@ -585,7 +532,10 @@ private fun PlayerScreen(
             val ranked = rankPlayerRecommendations(candidates)
             if (!owner.matchesCurrent()) return
             // Preserve the visible prefix; rank only the newly fetched batch.
-            recommendationItems = (existing + ranked).distinctBy { MobsterFeedIdentity.key(it.url) }
+            val currentHiddenCreators = FeedEngagement.hiddenCreators(context)
+            recommendationItems = (recommendationItems + ranked).filterNot {
+                isCreatorSuppressed(currentHiddenCreators, it.platform, it.uploader, it.channelId)
+            }.distinctBy { MobsterFeedIdentity.key(it.url) }
             recommendationEmptyPages = if (ranked.isEmpty()) recommendationEmptyPages + 1 else 0
             recommendationFailure = !result.optBoolean("ok") && ranked.isEmpty()
             result.optJSONObject("adaptive_ranker")?.let { FeedEngagement.saveAdaptiveRankerModel(context, it) }
@@ -617,7 +567,7 @@ private fun PlayerScreen(
     // Keep one in-flight request. A completed empty page can advance the lane
     // even when the list size and scroll extent have not changed.
     LaunchedEffect(url, title, fullscreen) {
-        if (fullscreen || returnToPlaylist || !liveStreamId.isNullOrBlank()) return@LaunchedEffect
+        if (!isValidPlayerUrl(url) || fullscreen || returnToPlaylist || !liveStreamId.isNullOrBlank()) return@LaunchedEffect
         while (true) {
             val layout = recommendationScrollState.layoutInfo
             val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
@@ -686,7 +636,7 @@ private fun PlayerScreen(
             }
         }
     }
-    val activity = context as? Activity
+    val activity = audioHostActivity(context)
     val originalRequestedOrientation = remember(activity) {
         activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     }
@@ -694,8 +644,9 @@ private fun PlayerScreen(
         activity?.window?.decorView?.systemUiVisibility ?: View.SYSTEM_UI_FLAG_VISIBLE
     }
 
+    var playing by remember(url) { mutableStateOf(false) }
     fun minimizeVideo() {
-        val host = activity ?: return
+        if (activity == null) return
         if (returnToPlaylist) {
             if (fullscreen) {
                 fullscreen = false
@@ -705,66 +656,68 @@ private fun PlayerScreen(
             onBack()
             return
         }
+        motion.settle(false)
+    }
+
+    LaunchedEffect(url, recommendationItems) {
         MobsterVideoHandoff.rememberNative(
             PlayerQueueItem(url = url, title = title, thumbnail = thumbnail,
                 uploader = uploader, platform = platform, channelId = channelId,
                 channelUrl = channelUrl, contentContext = contentContext),
             recommendationSurface, recommendationItems
         )
-        MobsterVideoHandoff.minimize(host)
     }
 
-    if (!hostedDetails) androidx.activity.compose.BackHandler {
+    androidx.activity.compose.BackHandler(enabled = expansion > 0f) {
         if (fullscreen) fullscreen = false else minimizeVideo()
     }
 
-    // Fullscreen is a dedicated player surface: lock to landscape, draw edge-to-edge,
-    // and hide both system bars. Restore the exact prior window/orientation state on exit.
-    if (!hostedDetails) DisposableEffect(fullscreen, activity) {
-        val window = activity?.window
-        val decor = window?.decorView
+    // The host owns edge-to-edge policy. Only override orientation and bar flags
+    // during fullscreen, restoring the captured values without altering host insets.
+    DisposableEffect(fullscreen, activity) {
+        val decor = activity?.window?.decorView
         if (fullscreen) {
-            activity?.requestedOrientation = if (recommendationSurface == "music") {
-                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            } else {
-                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-            }
-            window?.let { androidx.core.view.WindowCompat.setDecorFitsSystemWindows(it, false) }
-            decor?.systemUiVisibility = (View.SYSTEM_UI_FLAG_FULLSCREEN
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            decor?.systemUiVisibility = (originalSystemUiVisibility
+                or View.SYSTEM_UI_FLAG_FULLSCREEN
                 or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                 or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                 or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                 or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                 or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
-        } else {
-            activity?.requestedOrientation = originalRequestedOrientation
-            window?.let { androidx.core.view.WindowCompat.setDecorFitsSystemWindows(it, true) }
-            decor?.systemUiVisibility = originalSystemUiVisibility
         }
         onDispose {
-            activity?.requestedOrientation = originalRequestedOrientation
-            decor?.systemUiVisibility = originalSystemUiVisibility
+            if (fullscreen) {
+                activity?.requestedOrientation = originalRequestedOrientation
+                decor?.systemUiVisibility = originalSystemUiVisibility
+            }
         }
     }
 
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).graphicsLayer {
-            translationY = size.height * .62f * minimizeProgress
-        }) {
-            if (!hostedDetails) {
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomEnd) {
+        val compact = minOf(maxWidth * .52f, 230.dp, (maxHeight * .5f) * (16f / 9f))
+        val smallHeight = compact * (9f / 16f)
+        val travel = with(LocalDensity.current) { (maxHeight - smallHeight).toPx().coerceAtLeast(1f) }
+        val margin = (1f - expansion)
+        val bottomMargin = minOf(88.dp, (maxHeight - smallHeight).coerceAtLeast(0.dp))
+        val statusInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        Column(Modifier.padding(end = 8.dp * margin, bottom = bottomMargin * margin)
+            .width(compact + (maxWidth - compact) * expansion)
+            .height(smallHeight + (maxHeight - smallHeight) * expansion)
+            .graphicsLayer { translationY = motion.downwardOverdrag }
+            .clip(RoundedCornerShape(12.dp * margin))
+            .background(if (fullscreen) Color.Black else MaterialTheme.colorScheme.background)) {
             if (!fullscreen) {
-                Row(
-                    Modifier.fillMaxWidth().statusBarsPadding().mobsterMinimizeDrag(
-                        onProgress = { minimizeDrag = it },
-                        onMinimize = { minimizeVideo() }
-                    )
-                        .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = { minimizeVideo() }) { Icon(Icons.Outlined.ArrowBack, contentDescription = "Minimize player") }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                        Text(title, style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // Clip shrinking chrome so no invisible hit areas survive in compact mode.
+                val headerHeight = (48.dp + statusInset) * expansion
+                Box(Modifier.fillMaxWidth().height(headerHeight).clipToBounds()
+                    .mobsterPlayerDrag(motion, travel)
+                    .graphicsLayer { alpha = ((expansion - .65f) / .35f).coerceIn(0f, 1f) }) {
+                    if (expansion > .85f) {
+                        IconButton(onClick = { minimizeVideo() },
+                            modifier = Modifier.align(Alignment.BottomStart)) {
+                            Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = "Minimize player")
+                        }
                     }
                 }
             }
@@ -773,10 +726,6 @@ private fun PlayerScreen(
             Box(
                 modifier = (if (fullscreen) Modifier.fillMaxSize()
                     else Modifier.fillMaxWidth().aspectRatio(16f / 9f))
-                    .graphicsLayer {
-                        scaleX = 1f - .12f * minimizeProgress
-                        scaleY = scaleX
-                    }
             ) {
                 ResolvedMediaPlayer(
                     pageUrl = url,
@@ -790,31 +739,57 @@ private fun PlayerScreen(
                     uploader = uploader,
                     platform = platform,
                     recommendationSurface = recommendationSurface,
-                    musicHistory = musicHistory,
-                    recommendationItems = recommendationItems,
-                    musicShuffleEnabled = musicShuffleEnabled,
-                    musicRepeatMode = musicRepeatMode,
-                    onPlayPreviousMusicTrack = { playPreviousMusicTrack() },
-                    onPlayNextMusicTrack = { playNextMusicTrack() },
-                    onMusicShuffleToggle = { musicShuffleEnabled = !musicShuffleEnabled },
-                    onMusicRepeatCycle = { musicRepeatMode = (musicRepeatMode + 1) % 3 },
-                    onMusicQueueItemClick = { index ->
-                        val selected = recommendationItems.getOrNull(index)
-                        if (selected != null) {
-                            musicHistory = (musicHistory + currentMusicQueueItem()).takeLast(20)
-                            launchQueuedVideo(selected, recommendationItems.drop(index + 1))
-                        }
-                    },
                     onPlaybackStarted = onPlaybackStarted,
                     isFullscreen = fullscreen,
                     onToggleFullscreen = { fullscreen = !fullscreen },
                     onDownload = { showDownloadOptions = true },
-                    onMinimize = { minimizeVideo() },
-                    onMinimizeProgress = { minimizeDrag = it },
+                    presentationMotion = motion,
+                    presentationTravel = travel,
                     onMetadata = { description = it },
-                    onEnded = { advanceQueue() }
+                    onPlayingChanged = {
+                        playing = it
+                        if (it) {
+                            ended = false
+                            endSuggestionDismissed = false
+                        }
+                    },
+                    onEnded = { ended = true; advanceQueue() }
                 )
 
+                if (ended && !endSuggestionDismissed && expansion > .9f && !nextNavigationStarted) {
+                    recommendationItems.firstOrNull()?.let { next ->
+                        Surface(Modifier.fillMaxSize(), color = Color.Black.copy(alpha = .94f),
+                            contentColor = Color.White) {
+                            Column(Modifier.fillMaxSize().padding(12.dp),
+                                verticalArrangement = Arrangement.Center) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Suggested video", Modifier.weight(1f),
+                                        style = MaterialTheme.typography.labelLarge)
+                                    IconButton(onClick = { endSuggestionDismissed = true }) {
+                                        Icon(Icons.Outlined.Close, "Dismiss suggested video", tint = Color.White)
+                                    }
+                                }
+                                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                                    .clickable { launchQueuedVideo(next, recommendationItems.drop(1)) },
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    AsyncImage(model = next.thumbnail, contentDescription = null,
+                                        modifier = Modifier.fillMaxWidth(.48f).aspectRatio(16f / 9f)
+                                            .clip(RoundedCornerShape(8.dp)),
+                                        contentScale = ContentScale.Crop)
+                                    Column(Modifier.weight(1f)) {
+                                        Text(next.title, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.titleSmall)
+                                        if (next.uploader.isNotBlank()) Text(next.uploader,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            color = Color.White.copy(alpha = .7f),
+                                            style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 // Pulse is mounted only for an eligible currently-live session opened in Mobster.
                 // Ordinary VOD and third-party playback never receive this layer.
                 if (!liveStreamId.isNullOrBlank() &&
@@ -828,10 +803,33 @@ private fun PlayerScreen(
                         modifier = Modifier.fillMaxSize()
                     )
                 }
+                if (!fullscreen && (expansion < 1f || motion.dragging) && (!motion.dragging || !motion.dragStartedExpanded)) {
+                    Box(Modifier.matchParentSize()
+                        .clickable(onClickLabel = "Expand video") { motion.settle(true) }
+                        .mobsterPlayerDrag(motion, travel, onDismiss = {
+                            MobsterPlaybackService.stopForSurfaceChange()
+                            onBack()
+                        }))
+                    if (expansion < .1f) {
+                        Row(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = .35f)),
+                            horizontalArrangement = Arrangement.SpaceBetween) {
+                            IconButton(onClick = { MobsterPlaybackService.toggleVideo(url) }) {
+                                Icon(if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                                    if (playing) "Pause" else "Play", tint = Color.White)
+                            }
+                            IconButton(onClick = {
+                                MobsterPlaybackService.stopForSurfaceChange()
+                                onBack()
+                            }) { Icon(Icons.Outlined.Close, "Close video", tint = Color.White) }
+                        }
+                    }
+                }
             }
 
+            if (!fullscreen && expansion > .1f && !isValidPlayerUrl(url)) {
+                Text(title, Modifier.padding(16.dp), style = MaterialTheme.typography.titleLarge)
             }
-            if (!fullscreen) {
+            if (!fullscreen && expansion > .1f && isValidPlayerUrl(url)) {
                 LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()
                         .mobsterAmbientThumbnail(thumbnail),
@@ -966,20 +964,24 @@ private fun PlayerScreen(
                             Icon(Icons.Outlined.Share, contentDescription = null)
                             Text("Share")
                         }
-                        IconButton(onClick = { showDownloadOptions = true }) {
+                        if (!MobsterCommunityMedia.isReference(url)) IconButton(onClick = { showDownloadOptions = true }) {
                             Icon(Icons.Outlined.Download, contentDescription = "Download video")
                         }
+                    }
+                    WatchFeedback(url, title, uploader, platform, recommendationSurface, channelId) {
+                        MobsterPlaybackService.stopForSurfaceChange()
+                        onBack()
                     }
                     if (description.isNotBlank()) {
                         Text(
                             description,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = if (descriptionExpanded) Int.MAX_VALUE else 4
+                            maxLines = 4
                         )
                         if (description.length > 180) {
                             Text(
-                                if (descriptionExpanded) "Show less" else "Show more",
+                                "Show more",
                                 modifier = Modifier.clickable { descriptionExpanded = !descriptionExpanded },
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary
@@ -998,7 +1000,6 @@ private fun PlayerScreen(
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Spacer(Modifier.weight(1f))
-                                if (!hostedDetails) {
                                 Text("Autoplay", style = MaterialTheme.typography.labelMedium,
                                     modifier = Modifier.padding(end = 8.dp),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1010,7 +1011,6 @@ private fun PlayerScreen(
                                         playerPreferences.edit().putBoolean("autoplay_next", it).apply()
                                     }
                                 )
-                                }
                             }
                         }
                     }
@@ -1090,6 +1090,9 @@ private fun PlayerScreen(
         }
     }
 
+    if (descriptionExpanded) ModalBottomSheet(onDismissRequest = { descriptionExpanded = false }) {
+        Text(description, Modifier.verticalScroll(rememberScrollState()).padding(20.dp))
+    }
     if (showDownloadOptions) {
         DownloadOptionsSheet(
             url = url,
@@ -1098,24 +1101,6 @@ private fun PlayerScreen(
             headersJson = requestHeadersJson
         )
     }
-}
-
-/** Reuse the existing reaction, creator and recommendation UI without mounting a
- * second video renderer or changing the host activity's window orientation. */
-@Composable
-internal fun MobsterHostedVideoDetails(item: PlayerQueueItem, queue: List<PlayerQueueItem> = emptyList(),
-                                      surface: String = "home") {
-    PlayerScreen(
-        url = item.url, title = item.title, thumbnail = item.thumbnail,
-        requestHeadersJson = "",
-        contentContext = item.contentContext, uploader = item.uploader, platform = item.platform,
-        channelId = item.channelId, channelUrl = item.channelUrl, recommendationSurface = surface,
-        liveStreamId = null, liveProvider = null, liveProviderStreamId = null,
-        upNext = queue, initialMusicHistory = emptyList(), initialMusicShuffleEnabled = false,
-        initialMusicRepeatMode = 0, startPositionMs = 0L,
-        returnToPlaylist = false, attachActiveVideo = false, startFullscreen = false,
-        onBack = {}, onPlaybackStarted = {}, hostedDetails = true
-    )
 }
 
 private fun isTransientPlaybackResolutionFailure(message: String): Boolean {
@@ -1139,21 +1124,11 @@ internal fun ResolvedMediaPlayer(
     platform: String = "",
     contentContext: CatalogContentContext? = null,
     recommendationSurface: String = "home",
-    musicHistory: List<PlayerQueueItem> = emptyList(),
-    recommendationItems: List<PlayerQueueItem> = emptyList(),
-    musicShuffleEnabled: Boolean = false,
-    musicRepeatMode: Int = 0,
-    onPlayPreviousMusicTrack: () -> Unit = {},
-    onPlayNextMusicTrack: () -> Unit = {},
-    onMusicShuffleToggle: () -> Unit = {},
-    onMusicRepeatCycle: () -> Unit = {},
-    onMusicQueueItemClick: (Int) -> Unit = {},
     showPlayerMenu: Boolean = true,
     onPlaybackStarted: () -> Unit,
     isFullscreen: Boolean = false,
     onToggleFullscreen: () -> Unit = {},
     onDownload: () -> Unit = {},
-    onDoubleTapLike: (() -> Unit)? = null,
     onMetadata: (String) -> Unit = {},
     onEnded: (() -> Unit)? = null,
     onProgress: ((positionMs: Long, durationMs: Long) -> Unit)? = null,
@@ -1161,10 +1136,11 @@ internal fun ResolvedMediaPlayer(
     onUserInteraction: () -> Unit = {},
     attachActiveVideo: Boolean = false,
     initialPositionMs: Long = 0L,
-    onMinimize: (() -> Unit)? = null,
-    onMinimizeProgress: (Float) -> Unit = {}
+    presentationMotion: MobsterPlayerMotion? = null,
+    presentationTravel: Float = 1f
 ) {
     val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val localProgressKey = remember(pageUrl, contentContext) {
         LocalPlaybackProgressStore.key(pageUrl, contentContext)
     }
@@ -1197,7 +1173,6 @@ internal fun ResolvedMediaPlayer(
     var automaticDecoderRecoveryAttempts by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
     var preferAvcOnNextResolve by remember(pageUrl, requestHeadersJson) { mutableStateOf(false) }
     var streamUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
-    var resolvedPayload by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var videoTrackUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var audioTrackUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var resolvedMimeType by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
@@ -1223,7 +1198,6 @@ internal fun ResolvedMediaPlayer(
     var resolveCompletedAtMs by remember(pageUrl) { mutableStateOf(0L) }
     var mediaSourceSubmittedAtMs by remember(pageUrl) { mutableStateOf(0L) }
     var playbackBuffering by remember(pageUrl) { mutableStateOf(false) }
-    var audioOnlyPlayback by remember(pageUrl) { mutableStateOf(false) }
     var playbackFeedback by remember(pageUrl) { mutableStateOf("") }
     var feedbackVersion by remember(pageUrl) { mutableIntStateOf(0) }
     fun showPlaybackFeedback(value: String) {
@@ -1254,13 +1228,17 @@ internal fun ResolvedMediaPlayer(
                 return@LaunchedEffect
             }
         }
+        if (Uri.parse(pageUrl).scheme in setOf("file", "content")) {
+            lifecycle.withResumed { }
+            streamUrl = pageUrl
+            return@LaunchedEffect
+        }
         if (retryDelayMs > 0L) {
             error = "Reconnecting to live stream…"
             delay(retryDelayMs)
             retryDelayMs = 0L
         }
         streamUrl = ""
-        resolvedPayload = ""
         resolveCompletedAtMs = 0L
         mediaSourceSubmittedAtMs = 0L
         playbackBuffering = false
@@ -1303,6 +1281,7 @@ internal fun ResolvedMediaPlayer(
             )
             val resolveElapsedMs = SystemClock.elapsedRealtime() - resolveStartedAtMs
             resolveCompletedAtMs = SystemClock.elapsedRealtime()
+            lifecycle.withResumed { }
             val json = JSONObject(raw)
             android.util.Log.i(
                 "MobsterPlaybackMetrics",
@@ -1311,7 +1290,6 @@ internal fun ResolvedMediaPlayer(
                     " provider=" + json.optString("provider_id", "unknown")
             )
             if (json.optBoolean("ok")) {
-                resolvedPayload = raw
                 streamUrl = json.optString("url")
                 videoTrackUrl = json.optString("video_url")
                 audioTrackUrl = json.optString("audio_url")
@@ -1381,7 +1359,7 @@ internal fun ResolvedMediaPlayer(
                         "rate_limited" -> "YouTube is busy. Try again later."
                         "access_denied", "authentication_required", "provider_verification_required", "drm_protected" ->
                             "This video requires access through YouTube."
-                        else -> "Couldn’t load this video. Try again or open YouTube."
+                        else -> "Couldn’t load this video. Try again later."
                     }
                 }
                 // Never load the source webpage as a substitute for a video stream.
@@ -1429,16 +1407,6 @@ internal fun ResolvedMediaPlayer(
                     Text(error, color = Color.White, style = MaterialTheme.typography.bodyMedium,
                         maxLines = 3, overflow = TextOverflow.Ellipsis)
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        if (pageUrl.startsWith("https://") || pageUrl.startsWith("http://")) {
-                            TextButton(onClick = {
-                                runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(pageUrl)))
-                                }.onFailure {
-                                    context.startActivity(Intent(context, BrowserActivity::class.java)
-                                        .putExtra(BrowserActivity.EXTRA_START_URL, pageUrl))
-                                }
-                            }) { Text("Open original", color = Color.White) }
-                        }
                         TextButton(onClick = {
                             error = ""
                             resolveAttempt += 1
@@ -1455,21 +1423,12 @@ internal fun ResolvedMediaPlayer(
             }
         } else {
         LaunchedEffect(player) {
-            val audioOnlyPreference = recommendationSurface == "music" ||
-                context.getSharedPreferences("mobster_playback_state", 0)
-                    .getBoolean("audio_only", false)
-            audioOnlyPlayback = if (attachedExistingSource) false else audioOnlyPreference
-            if (!attachedExistingSource) {
-                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                    .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, audioOnlyPreference).build()
-                playbackBinder?.setAudioOnly(audioOnlyPreference)
-            }
             var lastRecordedSecond = 0L
             while (true) {
                 if (player.isPlaying) {
                     val second = player.currentPosition / 1000L
                     if (second >= lastRecordedSecond + 5L) {
-                        FeedEngagement.record(context, "watch_duration", pageUrl, mediaTitle,
+                        if (isValidPlayerUrl(pageUrl)) FeedEngagement.record(context, "watch_duration", pageUrl, mediaTitle,
                             uploader, platform, value = second,
                             duration = (player.duration / 1000L).coerceAtLeast(0L),
                             surface = recommendationSurface, thumbnail = thumbnailUrl)
@@ -1484,6 +1443,8 @@ internal fun ResolvedMediaPlayer(
                 delay(1000)
             }
         }
+        val currentEnded by rememberUpdatedState(onEnded)
+        val currentPlayingChanged by rememberUpdatedState(onPlayingChanged)
         var playerFailure by remember(pageUrl) { mutableStateOf("") }
         DisposableEffect(player, streamUrl, videoTrackUrl, audioTrackUrl, subtitleConfigurations, resolveAttempt, attachedExistingSource) {
             val listener = object : Player.Listener {
@@ -1510,7 +1471,7 @@ internal fun ResolvedMediaPlayer(
                     )
                 }
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    onPlayingChanged(isPlaying)
+                    currentPlayingChanged(isPlaying)
                     if (isPlaying) onPlaybackStarted()
                 }
                 override fun onPlaybackStateChanged(playbackState: Int) {
@@ -1521,11 +1482,11 @@ internal fun ResolvedMediaPlayer(
                                 context, localProgressKey, player.duration, player.duration, completed = true
                             )
                         }
-                        FeedEngagement.record(context, "watch_complete", pageUrl, mediaTitle,
+                        if (isValidPlayerUrl(pageUrl)) FeedEngagement.record(context, "watch_complete", pageUrl, mediaTitle,
                             uploader, platform, value = (player.duration / 1000L).coerceAtLeast(0L),
                             duration = (player.duration / 1000L).coerceAtLeast(0L),
                             surface = recommendationSurface, thumbnail = thumbnailUrl)
-                        onEnded?.invoke()
+                        currentEnded?.invoke()
                     }
                 }
                 override fun onPlayerError(playbackError: androidx.media3.common.PlaybackException) {
@@ -1630,84 +1591,24 @@ internal fun ResolvedMediaPlayer(
                 }
             }
             player.addListener(listener)
-            fun mediaSourceFactory(headers: Map<String, String>): DefaultMediaSourceFactory =
-                MediaPlaybackCache.mediaSourceFactory(context, headers)
             try {
                 if (attachedExistingSource) {
                     if (playbackBinder?.canAttachVideo(pageUrl, contentContext) != true) {
                         attachedExistingSource = false
                         resolveAttempt += 1
-                    } else if (player.isPlaying) onPlaybackStarted()
-                } else if (recommendationSurface == "music") {
-                    require(resolvedPayload.isNotBlank()) { "Music stream metadata is unavailable." }
-                    playbackBinder?.playAudioResolved(resolvedPayload, pageUrl)
+                    } else {
+                        currentPlayingChanged(player.isPlaying)
+                        if (player.isPlaying) onPlaybackStarted()
+                    }
+                } else if (Uri.parse(pageUrl).scheme in setOf("file", "content")) {
+                    playbackBinder?.playLocalMedia(Uri.parse(pageUrl), mediaTitle, pageUrl)
                 } else {
-                val mediaSourceBuildStartedAtMs = SystemClock.elapsedRealtime()
-                if (videoTrackUrl.isNotBlank() && audioTrackUrl.isNotBlank()) {
-                    val videoFactory = mediaSourceFactory(videoHeaders)
-                    val audioFactory = mediaSourceFactory(audioHeaders)
-                    val videoItem = MediaItem.Builder().setMediaId(pageUrl).setUri(videoTrackUrl)
-                        .setMimeType(MobsterInstantPlaybackEngine.inferMimeType(videoTrackUrl, resolvedMimeType))
-                        .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder()
-                            .setTitle(mediaTitle).setDisplayTitle(mediaTitle)
-                            .setArtworkUri(thumbnailUrl.takeIf { it.startsWith("https://") || it.startsWith("http://") }?.let(Uri::parse))
-                            .build())
-                        .setSubtitleConfigurations(subtitleConfigurations).build()
-                    val videoSource = videoFactory.createMediaSource(videoItem)
-                    val audioSource = audioFactory.createMediaSource(MediaItem.fromUri(audioTrackUrl))
-                    val mergedSource = MergingMediaSource(true, videoSource, audioSource)
-                    android.util.Log.d(
-                        "MobsterPlaybackMetrics",
-                        "stage=media_source_built surface=$recommendationSurface mode=merged_tracks " +
-                            "media_source_build_ms=${SystemClock.elapsedRealtime() - mediaSourceBuildStartedAtMs}"
-                    )
-                    val restoreDescriptor = JSONObject()
-                        .put("page_url", pageUrl)
-                        .put("content_context", contentContext?.toJson())
-                        .put("video_url", videoTrackUrl).put("audio_url", audioTrackUrl)
-                        .put("video_headers", JSONObject(videoHeaders))
-                        .put("audio_headers", JSONObject(audioHeaders)).toString()
                     mediaSourceSubmittedAtMs = SystemClock.elapsedRealtime()
-                    android.util.Log.d(
-                        "MobsterPlaybackMetrics",
-                        "stage=source_submitted surface=$recommendationSurface mode=merged_tracks " +
-                            "resolve_to_submit_ms=" +
-                            (mediaSourceSubmittedAtMs - resolveCompletedAtMs).takeIf { resolveCompletedAtMs > 0L }
-                    )
-                    playbackBinder?.play(
-                        mergedSource,
-                        pageUrl,
-                        restoreDescriptor,
-                        videoItem
-                    )
-                } else {
-                    val factory = mediaSourceFactory(httpHeaders)
-                    val item = MediaItem.Builder().setMediaId(pageUrl).setUri(streamUrl)
-                        .setMimeType(MobsterInstantPlaybackEngine.inferMimeType(streamUrl, resolvedMimeType))
-                        .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder()
-                            .setTitle(mediaTitle).setDisplayTitle(mediaTitle)
-                            .setArtworkUri(thumbnailUrl.takeIf { it.startsWith("https://") || it.startsWith("http://") }?.let(Uri::parse))
-                            .build())
-                        .setSubtitleConfigurations(subtitleConfigurations).build()
-                    val mediaSource = factory.createMediaSource(item)
-                    android.util.Log.d(
-                        "MobsterPlaybackMetrics",
-                        "stage=media_source_built surface=$recommendationSurface mode=single " +
-                            "media_source_build_ms=${SystemClock.elapsedRealtime() - mediaSourceBuildStartedAtMs}"
-                    )
-                    val restoreDescriptor = JSONObject()
-                        .put("page_url", pageUrl)
-                        .put("content_context", contentContext?.toJson())
-                        .put("stream_url", streamUrl).put("headers", JSONObject(httpHeaders)).toString()
-                    mediaSourceSubmittedAtMs = SystemClock.elapsedRealtime()
-                    android.util.Log.d(
-                        "MobsterPlaybackMetrics",
-                        "stage=source_submitted surface=$recommendationSurface mode=single " +
-                            "resolve_to_submit_ms=" +
-                            (mediaSourceSubmittedAtMs - resolveCompletedAtMs).takeIf { resolveCompletedAtMs > 0L }
-                    )
-                    playbackBinder?.play(mediaSource, pageUrl, restoreDescriptor, item)
-                }
+                    playbackBinder?.submitVideo(context, VideoSource(
+                        pageUrl, mediaTitle, thumbnailUrl, contentContext, resolvedMimeType,
+                        streamUrl, httpHeaders, videoTrackUrl, videoHeaders, audioTrackUrl,
+                        audioHeaders, subtitleConfigurations
+                    ))
                 }
             } catch (playbackError: Exception) {
                 android.util.Log.e("MobsterPlayer", "Could not prepare media source host=${runCatching { Uri.parse(pageUrl).host }.getOrNull() ?: "unknown"} error=${playbackError.javaClass.simpleName}")
@@ -1728,7 +1629,7 @@ internal fun ResolvedMediaPlayer(
             }
         }
         var muted by remember(pageUrl) { mutableStateOf(autoplayMuted) }
-        var subtitlesEnabled by remember(pageUrl) { mutableStateOf(false) }
+        var subtitlesEnabled by remember(player, pageUrl) { mutableStateOf(player.currentTracks.groups.any { it.type == C.TRACK_TYPE_TEXT && it.isSelected }) }
         var showQualityDialog by remember(pageUrl) { mutableStateOf(false) }
         DisposableEffect(player) {
             val trackListener = object : Player.Listener {
@@ -1758,6 +1659,8 @@ internal fun ResolvedMediaPlayer(
                 }
             }
         } else {
+            var resize by remember(player) { mutableIntStateOf(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT) }
+            var speed by remember(player) { mutableFloatStateOf(player.playbackParameters.speed) }
             var currentPosition by remember(player) { mutableStateOf(player.currentPosition.coerceAtLeast(0L)) }
             var totalDuration by remember(player) { mutableStateOf(player.duration.takeIf { it > 0L } ?: 0L) }
             var isLiveStream by remember(player) {
@@ -1770,8 +1673,11 @@ internal fun ResolvedMediaPlayer(
                 mutableStateOf(player.isCommandAvailable(Player.COMMAND_SEEK_TO_DEFAULT_POSITION))
             }
             var playerIsPlaying by remember(player) { mutableStateOf(player.isPlaying) }
-            val controlsVisibility = rememberMobsterPlayerControlsVisibility(player, playerIsPlaying, isFullscreen)
-            val fullscreenControlsVisible = controlsVisibility.visible
+            var scrubbing by remember(player, pageUrl) { mutableStateOf(false) }
+            val controlsVisibility = rememberMobsterPlayerControlsVisibility(player, playerIsPlaying, isFullscreen,
+                holdVisible = scrubbing)
+            val fullscreenControlsVisible = controlsVisibility.visible &&
+                (isFullscreen || (presentationMotion?.progress ?: 1f) > .85f)
             fun revealFullscreenControls() {
                 controlsVisibility.reveal()
             }
@@ -1799,44 +1705,13 @@ internal fun ResolvedMediaPlayer(
                     delay(250)
                 }
             }
-            if (recommendationSurface == "music") {
-                MusicNowPlayingScreen(
-                    modifier = surfaceModifier,
-                    title = mediaTitle,
-                    artist = uploader.ifBlank { platform.ifBlank { "Mobster Music" } },
-                    artworkUrl = thumbnailUrl,
-                    positionMs = currentPosition,
-                    durationMs = totalDuration,
-                    isPlaying = playerIsPlaying,
-                    isBuffering = playbackBuffering,
-                    canGoPrevious = musicHistory.isNotEmpty(),
-                    canGoNext = recommendationItems.isNotEmpty(),
-                    onPlayPause = {
-                        if (playerIsPlaying) player.pause() else {
-                            if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
-                            player.play()
-                        }
-                    },
-                    onPrevious = onPlayPreviousMusicTrack,
-                    onNext = onPlayNextMusicTrack,
-                    shuffleEnabled = musicShuffleEnabled,
-                    repeatMode = musicRepeatMode,
-                    onShuffleToggle = onMusicShuffleToggle,
-                    onRepeatCycle = onMusicRepeatCycle,
-                    queueItems = recommendationItems,
-                    onQueueItemClick = onMusicQueueItemClick,
-                    onSeek = { target ->
-                        player.seekTo(target)
-                        currentPosition = target
-                    }
-                )
-            } else Box(surfaceModifier) {
+            Box(surfaceModifier) {
 
                 if (isLiveStream) {
                     Surface(
                         modifier = Modifier.align(
-                            if (isFullscreen) Alignment.TopEnd else Alignment.TopStart
-                        ).padding(12.dp).then(
+                            Alignment.TopStart
+                        ).zIndex(1f).padding(12.dp).then(
                             if (canSeekToLive) Modifier.clickable { player.seekToDefaultPosition() }
                             else Modifier
                         ),
@@ -1854,46 +1729,8 @@ internal fun ResolvedMediaPlayer(
                     }
                 }
                 AndroidView(
-                    modifier = Modifier.fillMaxSize()
-                        .pointerInput(player, isFullscreen, onToggleFullscreen, onMinimize) {
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false)
-                                var totalX = 0f
-                                var totalY = 0f
-                                var lastPosition = down.position
-                                var horizontalDrag = false
-                                var fullscreenDismissDrag = false
-                                var released = false
-                                do {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                    val delta = change.position - lastPosition
-                                    totalX += delta.x
-                                    totalY += delta.y
-                                    lastPosition = change.position
-                                    if (!horizontalDrag && !fullscreenDismissDrag) {
-                                        val slop = viewConfiguration.touchSlop
-                                        if (kotlin.math.abs(totalX) > slop || kotlin.math.abs(totalY) > slop) {
-                                            if (kotlin.math.abs(totalX) > kotlin.math.abs(totalY)) {
-                                                horizontalDrag = true
-                                            } else if ((isFullscreen || onMinimize != null) && totalY > 0f) {
-                                                fullscreenDismissDrag = true
-                                            }
-                                        }
-                                    }
-                                    if (horizontalDrag || fullscreenDismissDrag) change.consume()
-                                    released = !change.pressed
-                                } while (!released)
-                                if (horizontalDrag && kotlin.math.abs(totalX) > 24f) {
-                                    val seekDelta = (totalX / size.width * 120_000L).toLong()
-                                    player.seekTo((player.currentPosition + seekDelta).coerceAtLeast(0L))
-                                } else if (fullscreenDismissDrag && totalY > size.height * 0.16f) {
-                                    if (onMinimize != null) onMinimize() else onToggleFullscreen()
-                                }
-                            }
-                        },
-                                        factory = { ctx -> SwipeThroughMediaPlayerView(ctx).apply {
-                        this.player = player
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx -> SwipeThroughMediaPlayerView(ctx).apply {
                         configureMobsterSubtitleStyle(18f)
                         useController = false
                         setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
@@ -1902,10 +1739,15 @@ internal fun ResolvedMediaPlayer(
                         resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
                     } },
                     update = {
-                        it.player = player
+                        val role = if (presentationMotion != null) MobsterVideoSurface.Role.WATCH
+                            else MobsterVideoSurface.Role.INLINE
+                        if (role == MobsterVideoSurface.Role.WATCH || !VideoPresentation.active) {
+                            MobsterVideoSurface.attach(it, player, role)
+                        } else MobsterVideoSurface.detach(it)
+                        it.resizeMode = resize
                         it.useController = false
                     },
-                    onRelease = { it.player = null }
+                    onRelease = { MobsterVideoSurface.detach(it) }
                 )
 
                 // Keep the poster visible until the first decoded frame arrives.
@@ -1917,7 +1759,7 @@ internal fun ResolvedMediaPlayer(
                         contentScale = androidx.compose.ui.layout.ContentScale.Fit
                     )
                 }
-                if (playbackBuffering || (!audioOnlyPlayback && !firstFrameRendered)) {
+                if (playbackBuffering || !firstFrameRendered) {
                     Box(
                         Modifier.fillMaxSize().background(
                             androidx.compose.ui.graphics.Color.Black.copy(alpha = if (firstFrameRendered) .28f else .12f)
@@ -1936,36 +1778,31 @@ internal fun ResolvedMediaPlayer(
                 // transparent Compose layer, so the native PlayerView cannot swallow it.
                 Box(
                     Modifier.align(Alignment.TopCenter).fillMaxWidth().fillMaxHeight(.78f)
-                        .then(if (onMinimize != null) Modifier.mobsterMinimizeDrag(
-                            onProgress = onMinimizeProgress, onMinimize = onMinimize
-                        ) else Modifier)
-                        .pointerInput(player, onDoubleTapLike, isFullscreen) {
+                        .then(if (presentationMotion != null && !isFullscreen) Modifier.mobsterPlayerDrag(
+                            presentationMotion, presentationTravel, onSwipeUp = onToggleFullscreen
+                        ) else Modifier.pointerInput(isFullscreen) {
+                            var dy = 0f
+                            detectVerticalDragGestures(
+                                onDragStart = { dy = 0f },
+                                onVerticalDrag = { change, delta -> change.consume(); dy += delta },
+                                onDragEnd = {
+                                    if ((isFullscreen && dy > 56f * density) ||
+                                        (!isFullscreen && dy < -56f * density)) onToggleFullscreen()
+                                })
+                        })
+                        .pointerInput(player, isFullscreen) {
                             detectTapGestures(
                                 onTap = {
                                     onUserInteraction()
-                                    if (isFullscreen) {
-                                        revealFullscreenControls()
-                                    } else if (player.isPlaying) {
-                                        player.pause()
-                                        showPlaybackFeedback("pause")
-                                    } else {
-                                        if (player.playbackState == Player.STATE_ENDED) {
-                                            player.seekTo(0L)
-                                            currentPosition = 0L
-                                        }
-                                        player.play()
-                                        showPlaybackFeedback("play")
-                                    }
+                                    if (controlsVisibility.visible) controlsVisibility.hide()
+                                    else revealFullscreenControls()
                                 },
                                 onDoubleTap = { point ->
                                     onUserInteraction()
                                     revealFullscreenControls()
-                                    if (onDoubleTapLike != null) {
-                                        onDoubleTapLike.invoke()
-                                    } else {
+                                    if (player.isCurrentMediaItemSeekable) {
                                         val forward = point.x >= size.width / 2f
-                                        val target = if (forward) player.currentPosition + 10_000L
-                                            else (player.currentPosition - 10_000L).coerceAtLeast(0L)
+                                        val target = mobsterSeekTarget(player.currentPosition, player.duration, if (forward) 10_000L else -10_000L)
                                         player.seekTo(target)
                                         currentPosition = target
                                         gestureMessage = if (forward) "10s ⏩⏩" else "10s ⏪⏪"
@@ -2003,6 +1840,25 @@ internal fun ResolvedMediaPlayer(
                     onOpenMenu = { revealFullscreenControls() },
                     modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
                     menuContent = { closeMenu ->
+                        Text("Playback speed · ${speed}×", Modifier.padding(horizontal = 16.dp))
+                        Row(Modifier.horizontalScroll(rememberScrollState())) {
+                            listOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { rate ->
+                                TextButton(onClick = {
+                                    player.setPlaybackSpeed(rate)
+                                    speed = rate
+                                    closeMenu()
+                                }) { Text("${rate}×") }
+                            }
+                        }
+                        DropdownMenuItem(text = {
+                            Text(if (resize == androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT)
+                                "Zoom to fill" else "Fit to screen")
+                        }, onClick = {
+                            resize = if (resize == androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT)
+                                androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                            else androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            closeMenu()
+                        })
                         DropdownMenuItem(
                             text = { Text(if (muted) "Unmute" else "Mute") },
                             leadingIcon = { Icon(if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp, null) },
@@ -2029,7 +1885,7 @@ internal fun ResolvedMediaPlayer(
                                 showQualityDialog = true
                             }
                         )
-                        if (isFullscreen) {
+                        if (isFullscreen && isValidPlayerUrl(pageUrl) && !MobsterCommunityMedia.isReference(pageUrl)) {
                             DropdownMenuItem(
                                 text = { Text("Download") },
                                 leadingIcon = { Icon(Icons.Outlined.Download, null) },
@@ -2045,6 +1901,12 @@ internal fun ResolvedMediaPlayer(
                     isPlaying = playerIsPlaying,
                     positionMs = currentPosition,
                     durationMs = totalDuration,
+                    isLive = isLiveStream,
+                    seekEnabled = player.isCurrentMediaItemSeekable,
+                    onScrubbingChanged = { active ->
+                        scrubbing = active
+                        revealFullscreenControls()
+                    },
                     playbackFeedback = playbackFeedback,
                     gestureFeedback = gestureMessage,
                     onPlayPause = {
@@ -2089,10 +1951,8 @@ internal fun ResolvedMediaPlayer(
             }
         )
         if (showQualityDialog) {
-            AlertDialog(
-                onDismissRequest = { showQualityDialog = false },
-                title = { Text("Video quality") },
-                text = {
+            ModalBottomSheet(onDismissRequest = { showQualityDialog = false }) {
+                Text("Video quality", Modifier.padding(16.dp), style = MaterialTheme.typography.titleLarge)
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         listOf(
                             "Auto" to 0,
@@ -2119,7 +1979,7 @@ internal fun ResolvedMediaPlayer(
                                         val availableVideoTracks = player.currentTracks.groups
                                             .filter { it.type == C.TRACK_TYPE_VIDEO && it.isSupported }
                                             .sumOf { it.length }
-                                        if (availableVideoTracks <= 1) {
+                                        if (availableVideoTracks <= 1 && isValidPlayerUrl(pageUrl) && !MobsterCommunityMedia.isReference(pageUrl)) {
                                             pendingQualitySeekPositionMs = player.currentPosition.coerceAtLeast(0L)
                                             preferredMaxVideoHeight = height
                                             resolveAttempt += 1
@@ -2138,11 +1998,7 @@ internal fun ResolvedMediaPlayer(
                             ) { Text(label, modifier = Modifier.fillMaxWidth()) }
                         }
                     }
-                },
-                confirmButton = {
-                    TextButton(onClick = { showQualityDialog = false }) { Text("Close") }
-                }
-            )
+            }
         }
     }
 }
@@ -2187,9 +2043,6 @@ private fun showSafeTrackSelectionDialog(
         onUnavailable("Couldn't open $title options")
     }
 }
-
-private fun titleForMedia(value: String): String =
-    runCatching { Uri.parse(value).host.orEmpty() }.getOrDefault("").ifBlank { "Mobster video" }
 
 internal fun PlayerView.configureMobsterSubtitleStyle(
     textSizeSp: Float,

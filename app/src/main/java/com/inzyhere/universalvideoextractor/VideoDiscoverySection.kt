@@ -361,6 +361,9 @@ fun VideoDiscoverySection(
     }
     var message by remember { mutableStateOf(if (navigationSnapshot == null) "Loading your feed…" else "Restored your feed") }
     val interestOwner by MobsterSession.accountId.collectAsState()
+    LaunchedEffect(interestOwner, homeScreenResumed) {
+        if (homeScreenResumed) interestOwner?.let { MobsterCreatorSuppression.refresh(context, it) }
+    }
     var nativeMedia by remember(interestOwner) { mutableStateOf<List<MobsterHomeAsset>>(emptyList()) }
     var nativeRefresh by remember(interestOwner) { mutableIntStateOf(0) }
     val publicationRevision by MobsterHomePublication.revision.collectAsState()
@@ -393,6 +396,9 @@ fun VideoDiscoverySection(
     var refreshMode by remember { mutableStateOf(false) }
     var downloadTarget by remember { mutableStateOf<FeedVideo?>(null) }
     var activePlayer by remember { mutableStateOf<FeedVideo?>(null) }
+    LaunchedEffect(VideoPresentation.active) {
+        if (VideoPresentation.active) activePlayer = null
+    }
     // A visible inline card retains the video surface. When it leaves the
     // viewport or Home is covered, the service continues and the mini player
     // can attach without a second decoder or a competing PlayerView.
@@ -413,6 +419,21 @@ fun VideoDiscoverySection(
     var manuallyClosedVideo by remember { mutableStateOf("") }
     var stagedVideos by remember(requestGeneration, feedQuery) { mutableStateOf<MobsterStagedBatch<FeedVideo>?>(null) }
     var stagingBusy by remember { mutableStateOf(false) }
+    val suppressionRevision by MobsterCreatorSuppression.changes.collectAsState()
+    LaunchedEffect(interestOwner, suppressionRevision, videos, feedQuery) {
+        // Suppression is a recommendation preference, not a ban on explicit searches.
+        if (feedQuery.isNotBlank()) return@LaunchedEffect
+        val hidden = FeedEngagement.hiddenCreators(context)
+        val filtered = videos.filterNot { isCreatorSuppressed(hidden, it.platform, it.uploader, it.channelId) }
+        if (filtered.size != videos.size) {
+            if (activePlayer?.let { isCreatorSuppressed(hidden, it.platform, it.uploader, it.channelId) } == true) {
+                activePlayer = null
+                if (!VideoPresentation.active) MobsterPlaybackService.stopForSurfaceChange()
+            }
+            videos = filtered
+            stagedVideos = null
+        }
+    }
     // Recompute only local category labels. Existing rows and the scroll anchor
     // stay untouched; new pages use the current engagement profile.
     LaunchedEffect(navigationCache, interestOwner, homeScreenResumed, initialFeedQuery) {
@@ -896,7 +917,7 @@ fun VideoDiscoverySection(
             feedQuery = feedQuery.ifBlank { query }
             message = "Refreshing your feed…"
             activePlayer = null
-            MobsterPlaybackService.stopForSurfaceChange()
+            if (!VideoPresentation.active) MobsterPlaybackService.stopForSurfaceChange()
             listState.scrollToItem(0)
             try {
                 load(feedQuery, nextLane, append = false, force = true)
@@ -1231,7 +1252,7 @@ fun VideoDiscoverySection(
     }
     fun openPrimarySource(url: String) {
         activePlayer = null
-        MobsterPlaybackService.stopForSurfaceChange()
+        if (!VideoPresentation.active) MobsterPlaybackService.stopForSurfaceChange()
         openPrimaryProviderSource(context,url)
     }
 
@@ -1270,7 +1291,7 @@ fun VideoDiscoverySection(
                     }) { Text("Rooms") }
                     IconButton(onClick = {
                         activePlayer = null
-                        MobsterPlaybackService.stopForSurfaceChange()
+                        if (!VideoPresentation.active) MobsterPlaybackService.stopForSurfaceChange()
                         showOpenDiscovery = true
                     }) {
                         Icon(Icons.Outlined.Public, contentDescription = "Discover open videos")
@@ -1297,7 +1318,7 @@ fun VideoDiscoverySection(
                                     if (!selected) {
                                         requestGeneration++
                                         activePlayer = null
-                                        MobsterPlaybackService.stopForSurfaceChange()
+                                        if (!VideoPresentation.active) MobsterPlaybackService.stopForSurfaceChange()
                                         navigationCache?.clear(navigationKey)
                                         query = term
                                         feedQuery = term
@@ -1376,7 +1397,7 @@ fun VideoDiscoverySection(
                 }
             }
         }
-        items(nativeMedia, key = { "native-asset:" + it.id }) { asset ->
+        items(nativeMedia.filterNot { isCreatorSuppressed(FeedEngagement.hiddenCreators(context), "Mobster", it.creator, it.creatorId) }, key = { "native-asset:" + it.id }) { asset ->
             interestOwner?.let { owner -> MobsterHomeAssetCard(owner, asset) }
         }
         items(videos, key = { it.url }) { video ->
@@ -1384,36 +1405,36 @@ fun VideoDiscoverySection(
             Box {
             FeedVideoCard(
                 video = video,
-                isPlaying = activePlayer?.url == video.url,
+                isPlaying = !VideoPresentation.active && activePlayer?.url == video.url,
                 isFullscreen = false,
                 onFullscreenChange = { enterFullscreen, positionMs ->
                     if (enterFullscreen) {
                         // Release the card surface while preserving its native service
                         // session.
                         activePlayer = null
-                        context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
-                            putExtra(VideoPlayerActivity.EXTRA_START_POSITION_MS, positionMs)
-                            putExtra(VideoPlayerActivity.EXTRA_ATTACH_ACTIVE_VIDEO, true)
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, video.url)
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, video.title)
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, video.thumbnail)
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, video.uploader)
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, video.platform)
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_CHANNEL_ID, video.channelId)
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_CHANNEL_URL, video.channelUrl)
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_SURFACE, "home")
+                        launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
+                            putExtra(VideoRequest.EXTRA_START_POSITION_MS, positionMs)
+                            putExtra(VideoRequest.EXTRA_ATTACH_ACTIVE_VIDEO, true)
+                            putExtra(VideoRequest.EXTRA_PLAYER_URL, video.url)
+                            putExtra(VideoRequest.EXTRA_PLAYER_TITLE, video.title)
+                            putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, video.thumbnail)
+                            putExtra(VideoRequest.EXTRA_PLAYER_UPLOADER, video.uploader)
+                            putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, video.platform)
+                            putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID, video.channelId)
+                            putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_URL, video.channelUrl)
+                            putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, "home")
                             if (video.isLive) {
                                 val provider = video.platform.trim().lowercase()
                                 val providerId = mobsterPulseProviderStreamId(provider, video.id, video.url)
                                 val streamId = providerId?.let { mobsterPulseStreamId(provider, it) }
                                 if (!streamId.isNullOrBlank()) {
-                                    putExtra(VideoPlayerActivity.EXTRA_MOBSTER_LIVE_STREAM_ID, streamId)
-                                    putExtra(VideoPlayerActivity.EXTRA_MOBSTER_LIVE_PROVIDER, provider)
-                                    putExtra(VideoPlayerActivity.EXTRA_MOBSTER_LIVE_PROVIDER_STREAM_ID, providerId)
+                                    putExtra(VideoRequest.EXTRA_MOBSTER_LIVE_STREAM_ID, streamId)
+                                    putExtra(VideoRequest.EXTRA_MOBSTER_LIVE_PROVIDER, provider)
+                                    putExtra(VideoRequest.EXTRA_MOBSTER_LIVE_PROVIDER_STREAM_ID, providerId)
                                 }
                             }
                             putExtra(
-                                VideoPlayerActivity.EXTRA_PLAYER_QUEUE_JSON,
+                                VideoRequest.EXTRA_PLAYER_QUEUE_JSON,
                                 encodePlayerQueue(
                                     videos.dropWhile { it.url != video.url }.drop(1)
                                         .filter { !it.isLive && !it.isShort && (!it.isMusic || MobsterPlaybackRouter.youtubeVideoId(it.url) != null) }
@@ -1431,12 +1452,12 @@ fun VideoDiscoverySection(
                                         }
                                 )
                             )
-                            putExtra(VideoPlayerActivity.EXTRA_START_FULLSCREEN, true)
+                            putExtra(VideoRequest.EXTRA_START_FULLSCREEN, true)
                         })
                     }
                 },
                 onClosePlayer = {
-                    MobsterPlaybackService.stopForSurfaceChange()
+                    if (!VideoPresentation.active) MobsterPlaybackService.stopForSurfaceChange()
                     manuallyClosedVideo = activePlayer?.url.orEmpty()
                     activePlayer = null
                 },
@@ -1477,18 +1498,19 @@ fun VideoDiscoverySection(
                             activePlayer = null
                         }
                         launchMobsterAudioOrActivity(context, Intent(context, MobsterAudioPlayerActivity::class.java).apply {
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, video.url)
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, video.title)
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, video.thumbnail)
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, video.uploader)
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, video.platform)
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_QUEUE_JSON,
+                            putExtra(VideoRequest.EXTRA_PLAYER_URL, video.url)
+                            putExtra(VideoRequest.EXTRA_PLAYER_TITLE, video.title)
+                            putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, video.thumbnail)
+                            putExtra(VideoRequest.EXTRA_PLAYER_UPLOADER, video.uploader)
+                            putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, video.platform)
+                            putExtra(VideoRequest.EXTRA_PLAYER_QUEUE_JSON,
                                 encodePlayerQueue(videos.dropWhile { it.url != video.url }.drop(1)
                                     .filter { it.isMusic && !it.isLive && !it.isShort }.take(20)
                                     .map { PlayerQueueItem(url = it.url, title = it.title,
                                         thumbnail = it.thumbnail, uploader = it.uploader, platform = it.platform) }))
                         })
                     } else {
+                        VideoPresentation.close()
                         activePlayer = video
                     }
                 },
@@ -1498,7 +1520,7 @@ fun VideoDiscoverySection(
                     // before launching the original source and suppress this card's
                     // automatic restart when the user returns to the feed.
                     suppressedAutoPlayUrl = video.url
-                    MobsterPlaybackService.stopForSurfaceChange()
+                    if (!VideoPresentation.active) MobsterPlaybackService.stopForSurfaceChange()
                     activePlayer = null
                     context.startActivity(Intent(context, BrowserActivity::class.java).apply {
                         putExtra(BrowserActivity.EXTRA_START_URL, video.url)
@@ -1862,7 +1884,6 @@ private fun FeedVideoCard(
                         showPlayerMenu = false,
                         isFullscreen = isFullscreen,
                         onToggleFullscreen = { revealPlayerOverlay(); onFullscreenChange(!isFullscreen, currentPositionMs) },
-                        onDoubleTapLike = { if (!video.isLive) setLiked(true) },
                         onDownload = downloadAction,
                         onPlaybackStarted = playbackStarted,
                         onProgress = { position, _ -> currentPositionMs = position },

@@ -564,6 +564,33 @@ class FeedRepositoryTests(unittest.TestCase):
         self.assertIn("sp.visibility = 'followers'", query)
         self.assertIn("c.source_type = 'social_post' AND c.rights_state = 'pending'", query)
 
+    def test_creator_suppression_is_account_scoped_and_precedes_feed_limit(self):
+        owner = "11111111-1111-4111-8111-111111111111"
+        self.connection.session_account_id = owner
+        for surface, extra in (("home", {}), ("shorts", {}), ("topic", {"topic_id": owner}), ("music", {})):
+            with self.subTest(surface=surface):
+                self.connection.calls.clear()
+                self.repo.get_ranked_feed("x" * 43, account_id=owner, surface=surface, **extra)
+                query, params = next((q, p) for q, p in self.connection.calls
+                                     if "LEFT JOIN social_post sp" in q)
+                self.assertEqual(query.count("%s"), len(params))
+                self.assertIn("s.account_id = %s::uuid", query)
+                self.assertIn("'mobster:@id:'", query)
+                self.assertLess(query.index("mobster_creator_suppression"), query.index("LIMIT %s"))
+                self.assertEqual(params[-2], owner)
+
+    def test_explicit_creator_and_music_search_do_not_apply_recommendation_suppression(self):
+        owner = "11111111-1111-4111-8111-111111111111"
+        self.connection.session_account_id = owner
+        for surface, extra in (("creator", {"creator_id": owner}), ("music", {"music_query": "jazz"})):
+            with self.subTest(surface=surface):
+                self.connection.calls.clear()
+                self.repo.get_ranked_feed("x" * 43, account_id=owner, surface=surface, **extra)
+                query, params = next((q, p) for q, p in self.connection.calls
+                                     if "LEFT JOIN social_post sp" in q)
+                self.assertEqual(query.count("%s"), len(params))
+                self.assertNotIn("mobster_creator_suppression", query)
+
     def test_media_post_rejects_wrong_asset_media_type(self):
         with self.assertRaises(ValueError):
             self.repo.create_social_post(

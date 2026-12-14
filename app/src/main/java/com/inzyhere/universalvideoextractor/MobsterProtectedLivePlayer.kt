@@ -51,7 +51,9 @@ internal fun MobsterProtectedLivePlayer(owner: String, room: MobsterNativeLiveAp
         if (room.creator.isNotBlank()) Text(room.creator, style = MaterialTheme.typography.bodyMedium)
         if (resumed && account == owner && room.viewerAccess && MobsterLivePlayback.configured && Instant.now().isBefore(room.end)) {
             key(owner,room.roomId,attempt) {
-                ActiveLivePlayer(owner,room,Modifier.weight(1f),onRetry = { attempt++ })
+                ForegroundMedia(room.roomId) { player ->
+                    ActiveLivePlayer(player,owner,room,Modifier.weight(1f),onRetry = { attempt++ })
+                }
             }
             TextButton(onClick = { chatOpen = !chatOpen }) { Text(if (chatOpen) "Hide chat" else "Live chat") }
             if (chatOpen) key(owner,room.roomId) {
@@ -63,17 +65,10 @@ internal fun MobsterProtectedLivePlayer(owner: String, room: MobsterNativeLiveAp
 
 @OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-private fun ActiveLivePlayer(owner: String, room: MobsterNativeLiveApi.Room, modifier: Modifier, onRetry: () -> Unit) {
+private fun ActiveLivePlayer(player: ExoPlayer, owner: String, room: MobsterNativeLiveApi.Room, modifier: Modifier, onRetry: () -> Unit) {
     val context = LocalContext.current
     val grant = remember { AtomicReference<MobsterLivePlayback.Grant?>(null) }
     val http = remember { MobsterLivePlayback.http(owner,room.roomId,grant) }
-    val player = remember {
-        ExoPlayer.Builder(context).build().apply {
-            setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
-                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),true)
-            setHandleAudioBecomingNoisy(true)
-        }
-    }
     var error by remember { mutableStateOf<String?>(null) }
     var buffering by remember { mutableStateOf(true) }
     var started by remember { mutableStateOf(false) }
@@ -100,7 +95,6 @@ private fun ActiveLivePlayer(owner: String, room: MobsterNativeLiveApi.Room, mod
         onDispose {
             grant.set(null)
             player.removeListener(listener)
-            player.release()
             http.dispatcher.cancelAll()
             http.connectionPool.evictAll()
         }
@@ -163,9 +157,10 @@ private fun ActiveLivePlayer(owner: String, room: MobsterNativeLiveApi.Room, mod
     Box(modifier.fillMaxWidth(),contentAlignment = Alignment.Center) {
         if (error == null) {
             AndroidView(factory = { ctx -> PlayerView(ctx).apply {
-                this.player = player
                 useController = true
-            } }, modifier = Modifier.fillMaxSize(), update = { it.player = player })
+            } }, modifier = Modifier.fillMaxSize(),
+                update = { MobsterVideoSurface.attach(it, player, MobsterVideoSurface.Role.RESTRICTED) },
+                onRelease = { MobsterVideoSurface.detach(it) })
             if (buffering) CircularProgressIndicator()
         } else {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {

@@ -232,17 +232,20 @@ internal fun ShortsFeedScreen(
         }
     }
     val musicActive by MobsterPlaybackService.musicSessionActive.collectAsState()
+    LaunchedEffect(VideoPresentation.active, musicActive) {
+        if (VideoPresentation.active || musicActive) playbackCoordinator.pause()
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     var screenResumed by remember(lifecycleOwner) {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
     }
     DisposableEffect(lifecycleOwner) {
         // Stop Home video only; preserve active music.
-        if (screenResumed) MobsterPlaybackService.stopForSurfaceChange()
+        if (screenResumed && !VideoPresentation.active) MobsterPlaybackService.stopForSurfaceChange()
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
-                    if (!screenResumed) MobsterPlaybackService.stopForSurfaceChange()
+                    if (!screenResumed && !VideoPresentation.active) MobsterPlaybackService.stopForSurfaceChange()
                     screenResumed = true
                 }
                 Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
@@ -608,8 +611,8 @@ internal fun ShortsFeedScreen(
                     video = video,
                     index = index,
                     playbackCoordinator = playbackCoordinator,
-                    isActive = index == pager.settledPage && screenResumed && !musicActive,
-                    shouldPrepare = shouldPrepare && !musicActive,
+                    isActive = index == pager.settledPage && screenResumed && !musicActive && !VideoPresentation.active,
+                    shouldPrepare = shouldPrepare && !musicActive && !VideoPresentation.active,
                     onEnded = {
                         FeedEngagement.record(context, "watch_complete", video.url, video.title,
                             video.uploader, video.platform, value = video.duration.toLong(),
@@ -628,15 +631,15 @@ internal fun ShortsFeedScreen(
                         duration = video.duration.toLong(), surface = "shorts", thumbnail = video.thumbnail) },
                     onDownload = { downloadTarget = video },
                     onOpen = {
-                        context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, video.url)
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, video.title)
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, video.thumbnail)
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, video.uploader)
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, video.platform)
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_CHANNEL_ID, video.channelId)
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_CHANNEL_URL, video.channelUrl)
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_SURFACE, "shorts")
+                        launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
+                            putExtra(VideoRequest.EXTRA_PLAYER_URL, video.url)
+                            putExtra(VideoRequest.EXTRA_PLAYER_TITLE, video.title)
+                            putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, video.thumbnail)
+                            putExtra(VideoRequest.EXTRA_PLAYER_UPLOADER, video.uploader)
+                            putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, video.platform)
+                            putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID, video.channelId)
+                            putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_URL, video.channelUrl)
+                            putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, "shorts")
                         })
                     }
                 )

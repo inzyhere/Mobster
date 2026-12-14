@@ -81,13 +81,12 @@ internal fun MobsterNativeLibraryScreen(
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
             items(entries, key = { it.url }) { entry ->
                 HistoryRow(entry, onPlay = {
-                    if (MobsterSession.accountId.value == owner) context.startActivity(
-                        Intent(context, VideoPlayerActivity::class.java).apply {
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, entry.url)
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, entry.title)
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, entry.thumbnail)
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, entry.uploader)
-                            putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, entry.platform)
+                    if (MobsterSession.accountId.value == owner) launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
+                            putExtra(VideoRequest.EXTRA_PLAYER_URL, entry.url)
+                            putExtra(VideoRequest.EXTRA_PLAYER_TITLE, entry.title)
+                            putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, entry.thumbnail)
+                            putExtra(VideoRequest.EXTRA_PLAYER_UPLOADER, entry.uploader)
+                            putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, entry.platform)
                         })
                 }, onRemove = { change(JSONObject().put("action", "remove").put("url", entry.url)) },
                     removeLabel = "Remove from " + title.lowercase())
