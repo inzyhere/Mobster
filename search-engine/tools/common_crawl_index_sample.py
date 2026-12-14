@@ -6,6 +6,10 @@ import argparse
 import gzip
 import json
 import re
+import sys
+import time
+import http.client
+from urllib.error import URLError, HTTPError
 from pathlib import Path
 from urllib.request import Request, build_opener, HTTPRedirectHandler, ProxyHandler
 
@@ -75,53 +79,140 @@ def choose_partitions(paths, count, budget, size_of):
     )
 
 
+def verify_parquet(path, size):
+    if path.stat().st_size != size or size < 8:
+        raise ValueError("incorrect partition size")
+    with path.open("rb") as stream:
+        if stream.read(4)!=b"PAR1":
+            raise ValueError("invalid parquet header")
+        stream.seek(-4,2)
+        if stream.read(4)!=b"PAR1":
+            raise ValueError("invalid parquet footer")
+
+
+def download_partition(request, path, size, etag, destination, *, attempts=6, sleep=time.sleep):
+    """Resume only the same object using conditional, validated byte ranges."""
+    target=destination/Path(path).name
+    partial=target.with_suffix(".partial")
+    if target.exists():
+        verify_parquet(target,size)
+        return target
+    for attempt in range(attempts):
+        offset=partial.stat().st_size if partial.exists() else 0
+        if offset>size:
+            raise ValueError("partial exceeds declared size")
+        if offset==size:
+            verify_parquet(partial,size)
+            partial.rename(target)
+            return target
+        headers={"If-Match":etag}
+        if offset:
+            headers["Range"]=f"bytes={offset}-"
+        try:
+            with request(path,headers=headers) as response:
+                if response.headers.get("Content-Encoding","identity")!="identity":
+                    raise ValueError("unexpected transfer encoding")
+                if response.headers.get("ETag")!=etag:
+                    raise ValueError("partition changed or ETag missing; refusing resume")
+                if offset:
+                    if response.status!=206 or response.headers.get("Content-Range")!=f"bytes {offset}-{size-1}/{size}":
+                        raise ValueError("invalid resume range; partial preserved")
+                elif response.status!=200:
+                    raise ValueError("unexpected initial response status")
+                if int(response.headers.get("Content-Length","-1"))!=size-offset:
+                    raise ValueError("unexpected response length")
+                received=offset
+                progress=received//(16*MIB)
+                with partial.open("ab") as stream:
+                    while received<size:
+                        # read1 saves available blocks rather than waiting for a
+                        # full MiB during a slow or intermittent connection.
+                        data=response.read1(min(256*1024,size-received))
+                        if not data:
+                            raise EOFError("connection ended before partition completed")
+                        stream.write(data)
+                        received+=len(data)
+                        if received//(16*MIB)>progress:
+                            progress=received//(16*MIB)
+                            print(f"Downloaded {received/MIB:.1f}/{size/MIB:.1f} MiB",file=sys.stderr,flush=True)
+            verify_parquet(partial,size)
+            partial.rename(target)
+            return target
+        except HTTPError as exc:
+            if exc.code not in (408,429,500,502,503,504):
+                raise
+            error=str(exc)
+            delay=exc.headers.get("Retry-After","")
+            # Do not ignore longer publisher backoff requests.
+            if delay and (not delay.isdigit() or int(delay)>120):
+                raise RuntimeError("Server requested backoff; rerun later, partial preserved") from exc
+            retry_delay=int(delay) if delay else 2**attempt
+        except (TimeoutError,ConnectionError,URLError,http.client.HTTPException,EOFError) as exc:
+            error=str(exc)
+            retry_delay=2**attempt
+        saved=partial.stat().st_size if partial.exists() else 0
+        print(f"Transfer interrupted ({error}); saved {saved/MIB:.1f} MiB; attempt {attempt+1}/{attempts}",file=sys.stderr,flush=True)
+        if attempt+1<attempts:
+            sleep(retry_delay)
+    raise RuntimeError("Download retries exhausted; rerun with the same output directory to resume")
+
+
 def acquire(crawl, destination, count=1, max_mib=512, *, opener=None, plan_only=False):
     if not CRAWL.fullmatch(crawl) or not 1<=max_mib<=2048 or not 1<=count<=16:
         raise ValueError("invalid download bounds")
-    if not plan_only and destination.exists():
-        raise ValueError("use a new destination directory")
     client=opener or build_opener(ProxyHandler({}),NoRedirect())
-    def request(path, method="GET"):
+    def request(path, method="GET", headers=None):
         return client.open(Request(BASE+path,method=method,headers={
-            "User-Agent":"MobsterIndexSample/1.0","Accept-Encoding":"identity"}),timeout=30)
+            "User-Agent":"MobsterIndexSample/1.0","Accept-Encoding":"identity",**(headers or {})}),timeout=90)
+    plan=destination/"download-plan.json"
     with request(f"crawl-data/{crawl}/cc-index-table.paths.gz") as response:
         raw=response.read(MAX_MANIFEST+1)
+    paths=paths_from_manifest(raw,crawl)
+    metadata={}
     def size_of(path):
         with request(path,"HEAD") as response:
-            return int(response.headers["Content-Length"])
-    chosen=choose_partitions(paths_from_manifest(raw,crawl),count,max_mib*MIB,size_of)
-    selected,sizes=zip(*chosen)
+            size=int(response.headers["Content-Length"])
+            etag=response.headers.get("ETag","")
+            if not re.fullmatch(r'"[^"\\r\\n]+"',etag):
+                raise ValueError("strong object ETag required for resume")
+            metadata[path]=(size,etag)
+            return size
+    if not plan_only and plan.exists():
+        saved=json.loads(plan.read_text(encoding="utf-8"))
+        entries=saved["partitions"]
+        if saved["crawl"]!=crawl or len(entries)!=count:
+            raise ValueError("saved plan does not match requested crawl/count")
+        chosen=[]
+        for entry in entries:
+            path=entry["path"]
+            if path not in paths or path in [p for p,_ in chosen]:
+                raise ValueError("saved plan has invalid partition")
+            size=size_of(path)
+            if metadata[path]!=(entry["bytes"],entry["etag"]):
+                raise ValueError("remote partition changed; partial preserved")
+            chosen.append((path,size))
+        if sum(n for _,n in chosen)>max_mib*MIB:
+            raise ValueError("saved plan exceeds requested budget")
+    else:
+        if not plan_only and destination.exists() and any(destination.iterdir()):
+            raise ValueError("nonempty destination without a download plan")
+        chosen=choose_partitions(paths,count,max_mib*MIB,size_of)
     if plan_only:
         return {"crawl":crawl,"partitions":[{"source":BASE+p,"bytes":n}
-                for p,n in chosen],"bytes":sum(sizes),"plan_only":True,"indexed":False}
-    destination.mkdir(parents=True,exist_ok=False)
+                for p,n in chosen],"bytes":sum(n for _,n in chosen),"plan_only":True,"indexed":False}
+    destination.mkdir(parents=True,exist_ok=True)
+    if not plan.exists():
+        payload={"crawl":crawl,"partitions":[{"path":p,"bytes":n,"etag":metadata[p][1]} for p,n in chosen]}
+        with plan.open("x",encoding="utf-8") as stream:
+            json.dump(payload,stream)
     records=[]
-    for path,size in zip(selected,sizes):
-        target=destination/Path(path).name
-        temp=target.with_suffix(".partial")
-        received=0
-        try:
-            with request(path) as response, temp.open("xb") as stream:
-                if response.headers.get("Content-Encoding","identity")!="identity":
-                    raise ValueError("unexpected transfer encoding")
-                while True:
-                    data=response.read(min(MIB,size-received+1))
-                    if not data: break
-                    received+=len(data)
-                    if received>size: raise ValueError("partition exceeds declared length")
-                    stream.write(data)
-            if received!=size:
-                raise ValueError("incomplete partition")
-            with temp.open("rb") as stream:
-                if stream.read(4)!=b"PAR1": raise ValueError("invalid parquet header")
-                stream.seek(-4,2)
-                if stream.read(4)!=b"PAR1": raise ValueError("invalid parquet footer")
-            temp.rename(target)
-        finally:
-            if temp.exists(): temp.unlink()
+    for path,size in chosen:
+        target=download_partition(request,path,size,metadata[path][1],destination)
         records.append({"file":target.name,"source":BASE+path,"bytes":size})
-    report={"crawl":crawl,"partitions":records,"bytes":sum(sizes),"indexed":False}
-    (destination/"sample.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
+    report={"crawl":crawl,"partitions":records,"bytes":sum(n for _,n in chosen),"indexed":False}
+    temp=destination/"sample.json.tmp"
+    temp.write_text(json.dumps(report,indent=2),encoding="utf-8")
+    temp.replace(destination/"sample.json")
     return report
 
 

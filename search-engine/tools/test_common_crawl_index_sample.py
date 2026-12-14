@@ -1,6 +1,9 @@
 import gzip
+import io
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
-from common_crawl_index_sample import paths_from_manifest, sample_paths, choose_partitions, MIB
+from common_crawl_index_sample import paths_from_manifest, sample_paths, choose_partitions, MIB, download_partition
 
 class IndexSampleTests(unittest.TestCase):
     def test_manifest_only_selected_warc_subset(self):
@@ -33,3 +36,39 @@ class IndexSampleTests(unittest.TestCase):
     def test_preferred_spread_kept_when_fitting(self):
         self.assertEqual(choose_partitions(list(range(100)),2,512*MIB,lambda _:200*MIB),
                          [(25,200*MIB),(75,200*MIB)])
+
+    def test_timeout_resumes_from_saved_offset(self):
+        data=b"PAR1"+b"12345678"+b"PAR1"
+        class Response(io.BytesIO):
+            def __init__(self, offset, fail):
+                super().__init__(data[offset:])
+                self.status=206 if offset else 200
+                self.headers={"ETag":'"test"',"Content-Length":str(len(data)-offset)}
+                if offset:
+                    self.headers["Content-Range"]=f"bytes {offset}-{len(data)-1}/{len(data)}"
+                self.fail=fail
+            def read1(self,n):
+                if self.fail and self.tell()>=8:
+                    raise TimeoutError("simulated timeout")
+                return self.read(min(n,8))
+        calls=[]
+        def request(path,headers):
+            calls.append(headers.copy())
+            return Response(8 if "Range" in headers else 0,"Range" not in headers)
+        with TemporaryDirectory() as tmp:
+            target=download_partition(request,"part-a.parquet",len(data),'"test"',Path(tmp),sleep=lambda _:None)
+            self.assertEqual(target.read_bytes(),data)
+            self.assertEqual(calls[1]["Range"],"bytes=8-")
+            self.assertEqual(calls[1]["If-Match"],'"test"')
+
+    def test_ignored_range_never_appends(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            partial=root/"part-a.partial"
+            partial.write_bytes(b"PAR1")
+            class Response(io.BytesIO):
+                status=200
+                headers={"ETag":'"test"',"Content-Length":"12"}
+            with self.assertRaisesRegex(ValueError,"invalid resume range"):
+                download_partition(lambda *a,**k:Response(b"PAR1abcdPAR1"),"part-a.parquet",12,'"test"',root)
+            self.assertEqual(partial.read_bytes(),b"PAR1")
