@@ -13,7 +13,7 @@ import unicodedata
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from urllib.parse import urlsplit
-from .video_search import public_url,document_page,row,identity,episode,tokens,_EPISODE,watch_page,specific_video_metadata,cjk_query_parts
+from .video_search import public_url,document_page,row,identity,episode,tokens,_EPISODE,watch_page,specific_video_metadata,cjk_query_parts,suggestion_terms
 from .video_query_expansion import variants
 
 MAX_XML=10*1024*1024
@@ -134,7 +134,7 @@ def import_documents(connection,documents):
     return len(documents)
 
 
-def search_index(connection,query,page,count,*,safe_only=False):
+def search_index(connection,query,page,count,*,safe_only=False,suggestions=False):
     if type(page) is not int or not 0<=page<=100 or type(count) is not int or not 1<=count<=20:
         raise ValueError("invalid index page")
     terms=tokens(_EPISODE.sub(" ",query)) or tokens(query)
@@ -146,8 +146,22 @@ def search_index(connection,query,page,count,*,safe_only=False):
     cjk_parts,other_parts=cjk_query_parts(query) if season is None else ([],[])
     cjk=bool(cjk_parts)
     source="mobster_general_video_search_document" if safe_only else "mobster_video_search_document"
+    prefix=suggestion_terms(query) if suggestions else None
     with connection.cursor() as cur:
-        if cjk:
+        if prefix:
+            # All tokens are restricted ASCII alphanumerics by suggestion_terms.
+            # Bind the tsquery; only the final term can be a prefix.
+            expression=" & ".join([*prefix[:-1],prefix[-1]+":*"])
+            cur.execute(f"""SELECT title,watch_url,thumbnail_url,duration_seconds,published_at
+                FROM {source}
+                WHERE admission_kind='primary_watch'
+                  AND observed_at >= now()-interval '30 days'
+                  AND title_tokens @@ to_tsquery('simple',%s)
+                ORDER BY (title_tokens @@ plainto_tsquery('simple',%s)) DESC,
+                    ts_rank_cd(title_tokens,to_tsquery('simple',%s)) DESC,
+                    published_at DESC NULLS LAST,canonical_key
+                LIMIT %s OFFSET %s""",(expression,term,expression,count+1,page*count))
+        elif cjk:
             # GIN character intersection narrows the candidate pool; exact
             # contiguous substring checks eliminate character-order false hits.
             # Bound query length and retain the same strict freshness gate.
