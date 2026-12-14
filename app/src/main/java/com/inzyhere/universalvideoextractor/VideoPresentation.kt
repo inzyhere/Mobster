@@ -7,8 +7,6 @@ import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.ComposeView
-import androidx.lifecycle.DefaultLifecycleObserver
-import androidx.lifecycle.LifecycleOwner
 import java.lang.ref.WeakReference
 
 /** Only the foreground host owns the watch overlay. Media stays in the service. */
@@ -35,15 +33,14 @@ internal object VideoPresentation {
         val view = ComposeView(activity)
         surface = WeakReference(view)
         active = true
-        val observer = object : DefaultLifecycleObserver {
-            override fun onDestroy(owner: LifecycleOwner) {
-                if (surface.get() === view) close()
-            }
-        }
-        activity.lifecycle.addObserver(observer)
         view.setContent {
             DisposableEffect(view) {
-                onDispose { activity.lifecycle.removeObserver(observer) }
+                onDispose {
+                    if (surface.get() === view) {
+                        surface.clear()
+                        active = false
+                    }
+                }
             }
             val account by MobsterSession.accountId.collectAsState()
             LaunchedEffect(account) {

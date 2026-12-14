@@ -1657,50 +1657,6 @@ private fun SearchResultCard(
     }
 }
 
-@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-@Composable
-private fun SearchInlinePreview(
-    item: DiscoverySearchResult,
-    onDownload: () -> Unit
-) {
-    val context = LocalContext.current
-    val headers = remember(item.url) {
-        JSONObject().put("referer", item.url)
-            .put("user-agent", runCatching {
-                android.webkit.WebSettings.getDefaultUserAgent(context)
-            }.getOrDefault("")).toString()
-    }
-    ResolvedMediaPlayer(
-        pageUrl = item.url,
-        mediaTitle = item.title,
-        requestHeadersJson = headers,
-        modifier = Modifier.fillMaxSize(),
-        thumbnailUrl = item.thumbnail,
-        autoplayMuted = true,
-        uploader = item.uploader,
-        platform = item.platform,
-        recommendationSurface = "search",
-        showPlayerMenu = false,
-        onPlaybackStarted = {
-            WatchHistoryStore.record(context, WatchHistoryEntry(
-                url = item.url, title = item.title, thumbnail = item.thumbnail,
-                uploader = item.uploader, platform = item.platform
-            ))
-        },
-        onToggleFullscreen = {
-            launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
-                putExtra(VideoRequest.EXTRA_PLAYER_URL, item.url)
-                putExtra(VideoRequest.EXTRA_PLAYER_TITLE, item.title)
-                putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, item.thumbnail)
-                putExtra(VideoRequest.EXTRA_PLAYER_UPLOADER, item.uploader)
-                putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, item.platform)
-            })
-        },
-        onDownload = onDownload,
-        onUserInteraction = {}
-    )
-}
-
 private fun formatSearchDuration(seconds: Int): String {
     val safe = seconds.coerceAtLeast(0)
     return "${safe / 60}:${(safe % 60).toString().padStart(2, '0')}"

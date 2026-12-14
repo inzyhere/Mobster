@@ -1456,6 +1456,11 @@ class MobsterPlaybackService : MediaSessionService() {
         }
 
         /** Pause active video when the app leaves the foreground; never resume it automatically. */
+        fun restoreVideoSession() {
+            val service = runningInstance ?: return
+            if (service.activePlaybackKey != null && !service.ownsMusic()) service.ensureMediaSession()
+        }
+
         fun pauseForBackground() {
             runningInstance?.pauseForBackgroundInternal()
         }

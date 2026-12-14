@@ -2,7 +2,8 @@
 
 package com.inzyhere.universalvideoextractor
 
-import android.app.Activity
+import androidx.lifecycle.withResumed
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import android.content.pm.ActivityInfo
 import android.util.TypedValue
 import android.content.ComponentName
@@ -1080,6 +1081,7 @@ internal fun ResolvedMediaPlayer(
     presentationTravel: Float = 1f
 ) {
     val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val localProgressKey = remember(pageUrl, contentContext) {
         LocalPlaybackProgressStore.key(pageUrl, contentContext)
     }
@@ -1168,6 +1170,7 @@ internal fun ResolvedMediaPlayer(
             }
         }
         if (Uri.parse(pageUrl).scheme in setOf("file", "content")) {
+            lifecycle.withResumed { }
             streamUrl = pageUrl
             return@LaunchedEffect
         }
@@ -1219,6 +1222,7 @@ internal fun ResolvedMediaPlayer(
             )
             val resolveElapsedMs = SystemClock.elapsedRealtime() - resolveStartedAtMs
             resolveCompletedAtMs = SystemClock.elapsedRealtime()
+            lifecycle.withResumed { }
             val json = JSONObject(raw)
             android.util.Log.i(
                 "MobsterPlaybackMetrics",
@@ -1296,7 +1300,7 @@ internal fun ResolvedMediaPlayer(
                         "rate_limited" -> "YouTube is busy. Try again later."
                         "access_denied", "authentication_required", "provider_verification_required", "drm_protected" ->
                             "This video requires access through YouTube."
-                        else -> "Couldn’t load this video. Try again or open YouTube."
+                        else -> "Couldn’t load this video. Try again later."
                     }
                 }
                 // Never load the source webpage as a substitute for a video stream.
