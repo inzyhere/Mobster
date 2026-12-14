@@ -2,6 +2,7 @@
 """One bounded discovery/ingestion cycle; review new publishers separately."""
 import argparse
 from collections import Counter, defaultdict
+from contextlib import closing
 import fcntl
 import json
 from pathlib import Path
@@ -36,7 +37,7 @@ def publisher_inventory(data, approved, extra, *, now=None):
     examples = {}
     path = Path(data) / "frontier.sqlite"
     if path.exists():
-        with sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=5) as db:
+        with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=5)) as db:
             for src,dst in db.execute("""SELECT source_host,destination_host FROM host_link_edges
                      WHERE last_seen_at>=? ORDER BY last_seen_at DESC,source_host,destination_host
                      LIMIT 100000""",(now-30*86400,)):
@@ -68,7 +69,7 @@ def reviewed_frontier_candidates(data, approved):
     if not path.exists() or not approved:
         return []
     found=[]
-    with sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=5) as db:
+    with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=5)) as db:
         for host in sorted(approved):
             for url, in db.execute("""SELECT url FROM frontier
                 WHERE host=? AND depth>0 AND state='queued'

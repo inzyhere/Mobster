@@ -152,6 +152,7 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
                     stage="discovery"
                 options=dict(max_maps=max_maps,pages=pages,seconds=seconds)
                 archive_urls=[]
+                archive_status=None
                 if archive_parquet:
                     stage="archive"
                     # Each configured local partition gets an isolated immutable
@@ -161,7 +162,9 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
                     info=source.stat()
                     key=hashlib.sha256(f"{source}:{info.st_size}:{info.st_mtime_ns}".encode()).hexdigest()[:24]
                     archive_urls=run_archive([source],work/"archive-bootstrap"/key,binary,
-                                             limit=archive_limit,max_mib=archive_mib)
+                                             limit=archive_limit,max_mib=archive_mib,allow_partial=True)
+                    progress=work/"archive-bootstrap"/key/"archive-progress.json"
+                    archive_status=json.loads(progress.read_text()).get("status") if progress.exists() else "unknown"
                     options["archive_candidates"]=archive_urls
                     extra.extend(archive_urls)
                     stage="discovery"
@@ -178,10 +181,10 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
                     if snapshot.parent!=(work/"exports").resolve():
                         raise ValueError("unexpected snapshot location")
                     publication=run_publish(snapshot,set(hosts),dsn,encoder=encoder)
-                last={"cycle":n+1,"status":"ok",**result,**publication}
+                last={"cycle":n+1,"status":"ok",**result,**publication,"archive_status":archive_status}
             except Exception as exc:
                 last={"cycle":n+1,"status":"error","stage":stage,"error_type":type(exc).__name__,
-                      "database_applied":False if stage=="discovery" else None}
+                      "database_applied":False if stage!="publication" else None}
                 atomic_write(work/"lifecycle-status.json",json.dumps(last).encode())
                 print(json.dumps(last),flush=True)
                 raise RuntimeError("lifecycle stopped; check stage status") from None

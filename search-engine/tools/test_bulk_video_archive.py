@@ -1,9 +1,10 @@
 import json
+import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch,MagicMock
-from bulk_video_archive import build_manifest, archive_candidates
+from bulk_video_archive import build_manifest, archive_candidates, bootstrap
 
 class BulkArchiveTests(unittest.TestCase):
     def test_manifest_budget_and_navigation(self):
@@ -25,3 +26,20 @@ class BulkArchiveTests(unittest.TestCase):
                 {"url":"https://a.org/watch/1","title":"Cooking lesson","thumbnail":"https://a.org/thumb.jpg"},
                 {"url":"https://a.org/search/videos/2","title":"Search results","thumbnail":"https://a.org/thumb.jpg"}]}))
             self.assertEqual(archive_candidates(root),["https://a.org/watch/1"])
+
+    def test_partial_import_preserves_manifest_and_defers_retry(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            (root/"records.csv").write_text("existing immutable manifest")
+            calls=[]
+            def fail(*a,**kw):
+                calls.append(a)
+                raise subprocess.CalledProcessError(1,a[0])
+            with patch("bulk_video_archive.subprocess.run",side_effect=fail), patch("bulk_video_archive.shutil.disk_usage") as disk:
+                disk.return_value.free=1024**3
+                self.assertEqual(bootstrap([],root,"node",allow_partial=True),[])
+                self.assertEqual(bootstrap([],root,"node",allow_partial=True),[])
+            self.assertEqual(len(calls),1)
+            self.assertFalse((root/"archive-video-seeds.txt").exists())
+            self.assertEqual(json.loads((root/"archive-progress.json").read_text())["status"],"deferred")
+            self.assertEqual((root/"records.csv").read_text(),"existing immutable manifest")

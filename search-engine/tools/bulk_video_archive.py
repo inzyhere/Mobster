@@ -130,7 +130,7 @@ def archive_candidates(snapshot):
     return list(found)
 
 
-def bootstrap(paths,work,binary,*,limit=120,per_domain=8,max_mib=24,manifest_only=False):
+def bootstrap(paths,work,binary,*,limit=120,per_domain=8,max_mib=24,manifest_only=False,allow_partial=False):
     """Reuse one immutable archive manifest; never write the live node."""
     import fcntl
     work=Path(work).resolve()
@@ -152,16 +152,43 @@ def bootstrap(paths,work,binary,*,limit=120,per_domain=8,max_mib=24,manifest_onl
             from video_ingestion import read_lines
             return read_lines(seeds)
         data=work/"archive-node"
-        subprocess.run([str(binary),"common-crawl-import",str(manifest),str(data),"1000"],check=True)
-        # The CSV header counts toward the Rust batch size. A second
-        # bounded pass is needed only for manifests containing 1000 records.
-        if limit==1000:
+        progress=work/"archive-progress.json"
+        partial=work/"archive-partial-seeds.txt"
+        from video_ingestion import read_lines
+        if allow_partial and progress.exists():
+            state=json.loads(progress.read_text())
+            if state.get("status")=="deferred" and time.time()<state["retry_at"]:
+                print(json.dumps({"archive_status":"deferred","retry_at":state["retry_at"],
+                                  "reason":"archive importer previously failed; continuing live discovery"}),flush=True)
+                return read_lines(partial) if partial.exists() else []
+        failed=False
+        try:
             subprocess.run([str(binary),"common-crawl-import",str(manifest),str(data),"1000"],check=True)
-        snapshot=work/f"snapshot-{time.time_ns()}"
-        subprocess.run([str(binary),"export-video-snapshot-dir",str(snapshot),str(data)],check=True)
-        urls=archive_candidates(snapshot)
-        atomic_write(seeds,("".join(u+"\n" for u in urls)).encode())
-        print(json.dumps({"archive_video_candidates":len(urls),"candidate_file":str(seeds),
+            # The CSV header counts toward the Rust batch size.
+            if limit==1000:
+                subprocess.run([str(binary),"common-crawl-import",str(manifest),str(data),"1000"],check=True)
+        except subprocess.CalledProcessError as exc:
+            if not allow_partial:
+                raise
+            failed=True
+            # Do not rewrite the immutable manifest or advance the Rust
+            # checkpoint. Pause archive requests instead of hammering the
+            # endpoint; let independent live discovery proceed.
+            state={"status":"deferred","retry_at":int(time.time())+900,
+                   "exit_code":exc.returncode}
+            atomic_write(progress,json.dumps(state).encode())
+            print(json.dumps({"archive_status":"deferred",**state}),flush=True)
+        urls=[]
+        if (data/"crawl.warc.gz").is_file() or not failed:
+            snapshot=work/f"snapshot-{time.time_ns()}"
+            subprocess.run([str(binary),"export-video-snapshot-dir",str(snapshot),str(data)],check=True)
+            urls=archive_candidates(snapshot)
+        target=partial if failed else seeds
+        atomic_write(target,("".join(u+"\n" for u in urls)).encode())
+        if not failed:
+            atomic_write(progress,json.dumps({"status":"complete"}).encode())
+        print(json.dumps({"archive_video_candidates":len(urls),"candidate_file":str(target),
+            "archive_status":"deferred" if failed else "complete",
             "database_applied":False,"live_validation_required":True}),flush=True)
         return urls
 
