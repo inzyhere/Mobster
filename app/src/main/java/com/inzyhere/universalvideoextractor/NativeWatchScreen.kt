@@ -317,8 +317,11 @@ private fun PlayerScreen(
     var recommendationItems by remember(url) { mutableStateOf(upNext.filter {
         isValidPlayerUrl(it.url) && FeedEngagement.creatorFilterKey(it.platform, it.uploader) !in hiddenCreators && MobsterFeedIdentity.key(it.url) != MobsterFeedIdentity.key(url)
     }.distinctBy { MobsterFeedIdentity.key(it.url) }) }
+    val suppressionRevision by MobsterCreatorSuppression.changes.collectAsState()
     LaunchedEffect(url, suppressionOwner) {
         suppressionOwner?.let { MobsterCreatorSuppression.refresh(context, it) }
+    }
+    LaunchedEffect(url, suppressionOwner, suppressionRevision) {
         if (MobsterSession.accountId.value == suppressionOwner) {
             hiddenCreators = FeedEngagement.hiddenCreators(context)
             recommendationItems = recommendationItems.filterNot {
@@ -392,6 +395,8 @@ private fun PlayerScreen(
 
     fun launchQueuedVideo(item: PlayerQueueItem, remaining: List<PlayerQueueItem>) {
         if (nextNavigationStarted) return
+        val hidden = FeedEngagement.hiddenCreators(context)
+        if (!returnToPlaylist && FeedEngagement.creatorFilterKey(item.platform, item.uploader) in hidden) return
         nextNavigationStarted = true
         val nextIntent = Intent(VideoRequest.ACTION).apply {
             putExtra(VideoRequest.EXTRA_PLAYER_URL, item.url)
@@ -406,7 +411,9 @@ private fun PlayerScreen(
             }
             putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, recommendationSurface)
             putExtra(VideoRequest.EXTRA_RETURN_TO_PLAYLIST, returnToPlaylist)
-            putExtra(VideoRequest.EXTRA_PLAYER_QUEUE_JSON, encodePlayerQueue(remaining))
+            putExtra(VideoRequest.EXTRA_PLAYER_QUEUE_JSON, encodePlayerQueue(if (returnToPlaylist) remaining else remaining.filterNot {
+                FeedEngagement.creatorFilterKey(it.platform, it.uploader) in hidden
+            }))
         }
         runCatching {
             VideoPresentation.open(context, nextIntent)
@@ -417,9 +424,12 @@ private fun PlayerScreen(
     }
 
     fun advanceQueue() {
-        if (autoplayNext) recommendationItems.firstOrNull()?.let {
-            launchQueuedVideo(it, recommendationItems.drop(1))
+        if (!autoplayNext) return
+        val hidden = FeedEngagement.hiddenCreators(context)
+        val eligible = if (returnToPlaylist) recommendationItems else recommendationItems.filterNot {
+            FeedEngagement.creatorFilterKey(it.platform, it.uploader) in hidden
         }
+        eligible.firstOrNull()?.let { launchQueuedVideo(it, eligible.drop(1)) }
     }
 
     suspend fun rankPlayerRecommendations(items: List<PlayerQueueItem>): List<PlayerQueueItem> =
