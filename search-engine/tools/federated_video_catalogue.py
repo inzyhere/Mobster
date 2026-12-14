@@ -1,5 +1,6 @@
 """Bounded public PeerTube publisher discovery; candidates, never index admission."""
 import json
+from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPException
 from pathlib import Path
 import time
@@ -15,7 +16,7 @@ HOSTS_PER_ROUND=4
 DIRECTORY_PAGE=20
 DIRECTORY_REFRESH=3600
 # Independent operator-selectable catalogue bootstrap; never a robots override.
-PROBE_HOSTS=("framatube.org","peer.tube","tilvids.com")
+PROBE_HOSTS=("framatube.org","peer.tube","tilvids.com","video.blender.org")
 PAGE=30
 MAX_JSON=2*1024*1024
 MAX_STATE_BYTES=16*1024*1024
@@ -197,29 +198,52 @@ def discover_catalogue(path,*,now=None,request=public_json,bootstrap_hosts=()):
                key=lambda pair:(pair[1].get("last_selected",0),pair[1]["next_due"],pair[0]))
     state["catalogue_attempted"]=0
     state["catalogue_completed"]=0
-    for host,publisher in due[:HOSTS_PER_ROUND]:
-        state["catalogue_attempted"]+=1
-        publisher["last_selected"]=now
-        start=publisher["offset"]
+    # Distinct publisher origins can make progress independently. Keep www
+    # aliases in the same scheduling group and retain the existing round cap.
+    selected=[]
+    groups=set()
+    for host,publisher in due:
+        group=host.removeprefix("www.")
+        if group in groups:
+            continue
+        groups.add(group)
+        selected.append((host,publisher["offset"]))
+        if len(selected)>=HOSTS_PER_ROUND:
+            break
+
+    def fetch_page(item):
+        host,start=item
         try:
             page=request("https://"+host,"/api/v1/videos?"+urlencode(
                 {"start":start,"count":PAGE,"sort":"-publishedAt","isLocal":"true","nsfw":"false"}))
             if len(page["data"])>PAGE:
                 raise ValueError("catalogue page exceeds budget")
             candidates=local_urls(host,page["data"])
-            state["catalogue_completed"]+=1
-            state["pending"]=list(dict.fromkeys([*state["pending"],*candidates]))
             more=bool(page["data"]) and start+len(page["data"])<page["total"]
-            publisher.update(offset=start+len(page["data"]) if more else 0,
-                             next_due=finished_at()+(1800 if more else 86400), failures=0)
-            print(json.dumps({"federated_stage":"catalogue","host":host,"status":"ok",
-                              "rows":len(page["data"]),"candidates":len(candidates),
-                              "next_offset":publisher["offset"]}),flush=True)
+            return host,start,page,candidates,more,finished_at(),None
         except (OSError,ValueError,EOFError,HTTPException) as exc:
-            failures=min(5,publisher.get("failures",0)+1)
-            publisher.update(failures=failures,next_due=finished_at()+min(86400,3600*2**(failures-1)))
-            failure_report("catalogue",host,exc)
-        atomic_write(path,json.dumps(state).encode())
+            return host,start,None,[],False,finished_at(),exc
+
+    # Network work is concurrent; only this coordinator mutates and writes
+    # the durable checkpoint. No additional requests per origin.
+    with ThreadPoolExecutor(max_workers=HOSTS_PER_ROUND) as pool:
+        for host,start,page,candidates,more,finished,error in pool.map(fetch_page,selected):
+            publisher=state["publishers"][host]
+            state["catalogue_attempted"]+=1
+            publisher["last_selected"]=now
+            if error is None:
+                state["catalogue_completed"]+=1
+                state["pending"]=list(dict.fromkeys([*state["pending"],*candidates]))
+                publisher.update(offset=start+len(page["data"]) if more else 0,
+                                 next_due=finished+(1800 if more else 86400),failures=0)
+                print(json.dumps({"federated_stage":"catalogue","host":host,"status":"ok",
+                                  "rows":len(page["data"]),"candidates":len(candidates),
+                                  "next_offset":publisher["offset"]}),flush=True)
+            else:
+                failures=min(5,publisher.get("failures",0)+1)
+                publisher.update(failures=failures,next_due=finished+min(86400,3600*2**(failures-1)))
+                failure_report("catalogue",host,error)
+            atomic_write(path,json.dumps(state).encode())
     state["pending"]=list(dict.fromkeys(state["pending"]))
     state["next_due"]=finished_at()+1800
     atomic_write(path,json.dumps(state).encode())
