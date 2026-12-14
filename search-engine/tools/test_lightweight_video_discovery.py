@@ -42,7 +42,8 @@ class LightweightTests(unittest.TestCase):
         self.assertEqual(metrics["video_shaped"],1)
         self.assertEqual(metrics["raw_records"],1)
         error=HTTPError("https://data.commoncrawl.org/",503,"busy",{"Retry-After":"7200"},None)
-        self.assertEqual(retry_delay(error,100),7200)
+        with error:
+            self.assertEqual(retry_delay(error,100),7200)
 
 
     def test_targeted_prefix_filters_and_respects_backoff(self):
