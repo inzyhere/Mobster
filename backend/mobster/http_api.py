@@ -837,9 +837,9 @@ class FeedHttpApi:
             if is_creator_suppression_route:
                 if account_id is None:
                     raise PermissionError("sign-in is required")
-                from .creator_suppression_service import get_suppressions, add_suppressions
+                from .creator_suppression_service import get_suppressions, change_suppressions
                 result = (get_suppressions(connection, account_id) if method == "GET" else
-                          add_suppressions(connection, account_id, self._read_json(environ)))
+                          change_suppressions(connection, account_id, self._read_json(environ)))
                 connection.commit()
                 return self._response(start_response, "200 OK", result)
 
