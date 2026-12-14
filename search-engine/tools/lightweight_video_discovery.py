@@ -180,7 +180,8 @@ def sample(work,crawl,*,now=None,client=None,read_range=request_range,sleep=time
     prefix=f"cc-index/collections/{crawl}/indexes/"
     manifest=prefix+"cluster.idx"
     lanes=defaultdict(list)
-    state.update(windows_read=0,blocks_read=0,record_metrics={},status="sampling")
+    state.setdefault("cursor",initial_cursor)
+    state.update(windows_read=0,blocks_read=0,record_metrics={},status="sampling",mode="global_ranges")
     try:
         _,total=read_range(client,manifest,0,WINDOW)
         state["manifest_bytes"]=total
@@ -229,11 +230,14 @@ def sample(work,crawl,*,now=None,client=None,read_range=request_range,sleep=time
     return state["pending"]
 
 
-# A separate, explicit discovery probe. The global byte-range sampler is
-# unchanged; these fixed prefixes are not an allowlist or an index admission.
-TARGET_PREFIXES=(("framatube.org","/w/*"),("tilvids.com","/w/*"),
-                 ("www.youtube.com","/watch*"),("peer.tube","/videos/watch/*"))
+# Independent archive discovery hints, not a serving allowlist or proof
+# of video content. The global range sampler still finds unknown publishers.
+TARGET_PREFIXES=(("framatube.org","/w/*"),("www.ted.com","/talks/*"),
+                 ("www.youtube.com","/watch*"),("plus.nasa.gov","/video/*"),
+                 ("tilvids.com","/w/*"),("peer.tube","/videos/watch/*"),
+                 ("video.blender.org","/w/*"))
 TARGET_MAX_BYTES=2*1024*1024
+TARGET_QUERIES_PER_ROUND=4
 
 def targeted_sample(work,crawl,*,client=None,sleep=time.sleep,now=None):
     if not CRAWL.fullmatch(crawl):
@@ -244,10 +248,24 @@ def targeted_sample(work,crawl,*,client=None,sleep=time.sleep,now=None):
     live_clock=now is None
     now=int(time.time()) if live_clock else now
     client=client or build_opener(ProxyHandler({}),NoRedirect())
-    state={"crawl":crawl,"mode":"targeted_prefix","status":"sampling",
-           "queries_attempted":0,"queries_completed":0,"record_metrics":{},"pending":[]}
+    state=json.loads(path.read_text()) if path.exists() else {"crawl":crawl,"cursor":0,"pending":[],"next_due":0}
+    if state.get("crawl")!=crawl or not isinstance(state.get("pending"),list) or len(state["pending"])>MAX_CANDIDATES:
+        raise ValueError("invalid sampler checkpoint")
+    if state["pending"] or now<state["next_due"]:
+        return state["pending"]
+    recent=state.get("recent_admitted",[])
+    if (not isinstance(recent,list) or len(recent)>RECENT_ADMITTED or
+            any(not isinstance(x,str) or not re.fullmatch(r"[0-9a-f]{64}",x) for x in recent)):
+        raise ValueError("invalid admitted candidate history")
+    start=state.get("target_cursor",0)
+    if type(start) is not int or not 0<=start<len(TARGET_PREFIXES):
+        raise ValueError("invalid targeted cursor")
+    state.update(mode="targeted_prefix",status="sampling",queries_attempted=0,
+                 queries_completed=0,record_metrics={},pending=[])
     lanes=defaultdict(list)
-    for host,prefix in TARGET_PREFIXES:
+    for i in range(TARGET_QUERIES_PER_ROUND):
+        slot=(start+i)%len(TARGET_PREFIXES)
+        host,prefix=TARGET_PREFIXES[slot]
         if state["queries_attempted"]:
             sleep(2)
         state["queries_attempted"]+=1
@@ -263,14 +281,20 @@ def targeted_sample(work,crawl,*,client=None,sleep=time.sleep,now=None):
             records=[b"key timestamp "+line for line in raw.splitlines() if line.strip()]
             if len(records)>300:
                 raise ValueError("CDX prefix record limit exceeded")
-            for url in extract_records(records,metrics=state["record_metrics"],expected_host=host):
+            for url in extract_records(records,metrics=state["record_metrics"],expected_host=host,excluded=recent):
                 if url not in lanes[host] and len(lanes[host])<PER_HOST:
                     lanes[host].append(url)
             state["queries_completed"]+=1
+            state["target_cursor"]=(slot+1)%len(TARGET_PREFIXES)
+            state["pending"]=balanced(lanes)
+            atomic_write(path,json.dumps(state).encode())
         except HTTPError as exc:
             with exc:
                 if exc.code==404:
                     state["queries_completed"]+=1
+                    state["target_cursor"]=(slot+1)%len(TARGET_PREFIXES)
+                    state["pending"]=balanced(lanes)
+                    atomic_write(path,json.dumps(state).encode())
                     continue
                 failed_at=int(time.time()) if live_clock else now
                 state.update(status="deferred",next_due=failed_at+retry_delay(exc,failed_at))
@@ -284,9 +308,25 @@ def targeted_sample(work,crawl,*,client=None,sleep=time.sleep,now=None):
             break
     state["pending"]=balanced(lanes)
     if state["status"]=="sampling":
-        state.update(status="ok",next_due=now+1800)
+        finished_at=int(time.time()) if live_clock else now
+        state.update(status="ok",next_due=finished_at+1800)
     atomic_write(path,json.dumps(state).encode())
     return state["pending"]
+
+
+def rotating_sample(work,crawl,*,now=None,run_global=sample,run_targeted=targeted_sample):
+    """One Common Crawl lane per cycle, sharing pending URLs and cooldown.
+
+    A rate-limited or failed request is not a reason to switch endpoints.
+    Alternate only after a completed sampling round and its cooldown.
+    """
+    path=Path(work)/"cdx-sampling.json"
+    state=json.loads(path.read_text()) if path.exists() else {}
+    mode=state.get("mode","global_ranges")
+    if state.get("status") in ("ok","no_valid_blocks"):
+        mode="targeted_prefix" if mode=="global_ranges" else "global_ranges"
+    runner=run_targeted if mode=="targeted_prefix" else run_global
+    return runner(work,crawl,**({"now":now} if now is not None else {}))
 
 
 def acknowledge(work,accepted):
