@@ -96,7 +96,7 @@ def validate_response(raw, params):
 
 
 class SearchGateway:
-    def __init__(self, application, *, enabled=False, index_connection_factory=None, rust_enabled=True, cursor_secret=None, authenticate_bearer=None, profile_loader=None, vector_enabled=False, semantic=None):
+    def __init__(self, application, *, enabled=False, index_connection_factory=None, rust_enabled=True, cursor_secret=None, authenticate_bearer=None, profile_loader=None, vector_enabled=False, semantic=None, safe_only=False):
         self.application = application
         self.authenticate_bearer = authenticate_bearer
         self.profile_loader = profile_loader
@@ -104,7 +104,10 @@ class SearchGateway:
         self.semantic = semantic
         self.enabled = enabled
         self.index_connection_factory = index_connection_factory
-        self.rust_enabled = rust_enabled
+        self.safe_only = safe_only
+        # The legacy Rust lane has no persisted review metadata. It must not
+        # bypass the general-audience policy, including suggestions.
+        self.rust_enabled = rust_enabled and not safe_only
         self.cursor_codec=VideoSearchCursor(cursor_secret) if cursor_secret is not None else None
         self.slots = BoundedSemaphore(4)
         # No environment proxies, redirects, credentials or caller-selected host.
@@ -198,7 +201,7 @@ class SearchGateway:
                 with self.index_connection_factory() as db:
                     with db.cursor() as cur:
                         cur.execute("SET LOCAL statement_timeout='1500ms'")
-                    return search_index(db,query,position,count)
+                    return search_index(db,query,position,count,**({'safe_only':True} if self.safe_only else {}))
             index_lanes=[]
             if self.index_connection_factory is not None:
                 index_lanes.append(("index",durable))
@@ -224,7 +227,7 @@ class SearchGateway:
                     with self.index_connection_factory() as db:
                         with db.cursor() as cur:
                             cur.execute("SET LOCAL statement_timeout='1500ms'")
-                        return recall(db,query,position,count)
+                        return recall(db,query,position,count,**({'safe_only':True} if self.safe_only else {}))
                 retrieval.append(("vector",vector))
             if self.semantic is not None and self.index_connection_factory is not None and not episode(query) and limit>=2:
                 def semantic(count,position):
@@ -233,7 +236,7 @@ class SearchGateway:
                     with self.index_connection_factory() as db:
                         with db.cursor() as cur:
                             cur.execute("SET LOCAL statement_timeout='1500ms'")
-                        return recall(db,encoder,threshold,query,position,count)
+                        return recall(db,encoder,threshold,query,position,count,**({'safe_only':True} if self.safe_only else {}))
                 retrieval.append(("semantic",semantic))
             if not retrieval:
                 return self.reply(start_response,"503 Service Unavailable",{"code":"index_unavailable"})

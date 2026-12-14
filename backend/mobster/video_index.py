@@ -134,7 +134,7 @@ def import_documents(connection,documents):
     return len(documents)
 
 
-def search_index(connection,query,page,count):
+def search_index(connection,query,page,count,*,safe_only=False):
     if type(page) is not int or not 0<=page<=100 or type(count) is not int or not 1<=count<=20:
         raise ValueError("invalid index page")
     terms=tokens(_EPISODE.sub(" ",query)) or tokens(query)
@@ -146,6 +146,7 @@ def search_index(connection,query,page,count):
     cjk_parts=normalized.split()
     cjk=bool(cjk_parts and sum(map(len,cjk_parts))<=32 and
              all(_is_cjk(ch) for part in cjk_parts for ch in part))
+    source="mobster_general_video_search_document" if safe_only else "mobster_video_search_document"
     with connection.cursor() as cur:
         if cjk:
             # GIN character intersection narrows the candidate pool; exact
@@ -153,8 +154,8 @@ def search_index(connection,query,page,count):
             # Bound query length and retain the same strict freshness gate.
             checks=" AND ".join("strpos(normalize(title,NFKC),%s)>0" for _ in cjk_parts)
             chars=sorted(set("".join(cjk_parts)))
-            cur.execute("""SELECT title,watch_url,thumbnail_url,duration_seconds,published_at
-                FROM mobster_video_search_document
+            cur.execute(f"""SELECT title,watch_url,thumbnail_url,duration_seconds,published_at
+                FROM {source}
                 WHERE admission_kind='primary_watch'
                   AND observed_at >= now()-interval '30 days'
                   AND regexp_split_to_array(normalize(title,NFKC),'') @> %s::text[]
@@ -166,8 +167,8 @@ def search_index(connection,query,page,count):
             # Construct only fixed SQL fragments, bind every text argument.
             # Exact hits sort before expanded hits even on subsequent pages.
             conditions = " OR ".join("title_tokens @@ plainto_tsquery('simple',%s)" for _ in alternatives)
-            cur.execute("""SELECT title,watch_url,thumbnail_url,duration_seconds,published_at
-                FROM mobster_video_search_document
+            cur.execute(f"""SELECT title,watch_url,thumbnail_url,duration_seconds,published_at
+                FROM {source}
                 WHERE admission_kind='primary_watch'
                   AND observed_at >= now()-interval '30 days'
                   AND (title_tokens @@ plainto_tsquery('simple',%s) OR """+conditions+""")
@@ -176,8 +177,8 @@ def search_index(connection,query,page,count):
                     published_at DESC NULLS LAST,canonical_key
                 LIMIT %s OFFSET %s""",(term,*alternatives,term,term,count+1,page*count))
         else:
-            cur.execute("""SELECT title,watch_url,thumbnail_url,duration_seconds,published_at
-            FROM mobster_video_search_document
+            cur.execute(f"""SELECT title,watch_url,thumbnail_url,duration_seconds,published_at
+            FROM {source}
             WHERE admission_kind='primary_watch'
               AND title_tokens @@ plainto_tsquery('simple',%s)
               AND observed_at >= now()-interval '30 days'
