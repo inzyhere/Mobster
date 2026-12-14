@@ -1,3 +1,4 @@
+from contextlib import closing
 import sqlite3
 import unittest
 from pathlib import Path
@@ -16,7 +17,7 @@ class DiscoveryCycleTests(unittest.TestCase):
     def test_read_only_inventory_never_approves_hosts(self):
         with TemporaryDirectory() as tmp:
             path=Path(tmp)
-            with sqlite3.connect(path/"frontier.sqlite") as db:
+            with closing(sqlite3.connect(path/"frontier.sqlite")) as db, db:
                 db.execute("CREATE TABLE host_link_edges(source_host,destination_host,last_seen_at)")
                 db.execute("CREATE TABLE frontier(url,host,depth,state,discovered_at)")
                 db.executemany("INSERT INTO host_link_edges VALUES(?,?,?)",[
@@ -30,7 +31,7 @@ class DiscoveryCycleTests(unittest.TestCase):
     def test_reviewed_links_feed_the_seed_lane(self):
         with TemporaryDirectory() as tmp:
             path=Path(tmp)
-            with sqlite3.connect(path/"frontier.sqlite") as db:
+            with closing(sqlite3.connect(path/"frontier.sqlite")) as db, db:
                 db.execute("CREATE TABLE frontier(url,host,depth,state,discovered_at)")
                 db.executemany("INSERT INTO frontier VALUES(?,?,?,?,?)",[
                     ("https://new.org/watch/one","new.org",1,"queued",100),
