@@ -1,3 +1,4 @@
+from contextlib import closing
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -94,7 +95,7 @@ class LifecycleTests(unittest.TestCase):
             (state_dir/(hosts[0]+".json")).write_text(json.dumps({
                 "origin":"https://"+hosts[0],"urls":[],"next_run":1000,"yield_score":100}))
             update_discovery_schedule(root,[hosts[0]])
-            with sqlite3.connect(root/"publisher-registry.sqlite") as db:
+            with closing(sqlite3.connect(root/"publisher-registry.sqlite")) as db, db:
                 db.execute("UPDATE publisher SET yield_score=100 WHERE id>40")
             _,batch,_=expand_scope(root,root,[hosts[0]],[],now=200)
             self.assertNotIn(hosts[0],batch)
