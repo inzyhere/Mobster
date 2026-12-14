@@ -113,11 +113,12 @@ class Transfer:
             return
         self.cloud.charge(len(body))
         result = request("POST", self.upload + "/rest/2.0/pcs/superfile2",
-                         params=dict(method="upload", type="tmpfile", path=path,
+                         params=dict(method="upload", app_id=250528, path=path,
                                      uploadid=target.provider_upload_id, partseq=number - 1,
                                      access_tokens=self.token),
                          files={"file": (path.rsplit("/", 1)[1], body, "application/octet-stream")})
-        require(result.get("md5") == digest)
+        require(result.get("md5") == digest and result.get("uploadid") == target.provider_upload_id
+                and type(result.get("partseq")) is int and result["partseq"] == number - 1)
         with db.cursor() as cur:
             cur.execute("""UPDATE mobster_terabox_manifest SET received=array_append(received,%s::int)
                 WHERE upload_id=%s""", (number, target.upload_id))
