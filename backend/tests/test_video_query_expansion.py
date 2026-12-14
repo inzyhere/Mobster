@@ -33,3 +33,22 @@ class VideoQueryExpansionTests(unittest.TestCase):
         self.assertIn("क्रिकेट india",params)
         self.assertNotIn("क्रिकेट",sql)
         self.assertEqual(params[-2:],(11,0))
+
+
+    def test_romanized_topics_and_known_typos_preserve_unknown_names(self):
+        self.assertTrue(expanded_match(["kahani","india"],["कहानी","india"]))
+        self.assertFalse(expanded_match(["kahani","india"],["कहानी","pakistan"]))
+        self.assertTrue(expanded_match(["recipie","paneer"],["recipe","paneer"]))
+        self.assertIn(("kahani","gaana"),variants(["कहानी","गाना"]))
+        self.assertEqual(variants(["unknownname","2026"]),[("unknownname","2026")])
+
+    def test_prefix_retrieval_only_for_autocomplete(self):
+        db=MagicMock()
+        cur=db.cursor.return_value.__enter__.return_value
+        cur.fetchall.return_value=[]
+        search_index(db,"camera tut",0,10,safe_only=True,suggestions=True)
+        sql,params=cur.execute.call_args.args
+        self.assertIn("FROM mobster_general_video_search_document",sql)
+        self.assertIn("camera & tut:*",params)
+        search_index(db,"camera tut",0,10)
+        self.assertNotIn("tut:*",str(cur.execute.call_args.args))
