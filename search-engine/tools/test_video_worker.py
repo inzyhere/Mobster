@@ -53,3 +53,30 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(result["status"],"ok")
             self.assertFalse(result["publication"])
             self.assertEqual(result["eligible"],3)
+
+
+    def test_ready_backlog_drains_fast_only_while_progressing(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            args=(root/"binary",root/"data",root/"work",root/"hosts",[],None)
+            def crawl(*args,**kwargs):
+                self.assertEqual(kwargs["pages"],300)
+                self.assertEqual(kwargs["seconds"],600)
+                return {"database_applied":False,"seed_acknowledgements":5,
+                        "frontier":{"ready":20,"pending":30,"done":10,"failed":0}}
+            opts=dict(once=True,run=crawl,clock=lambda:100,pages=300,seconds=600)
+            first=supervise(*args,**opts)
+            self.assertEqual(first["next_due"],160)
+            self.assertEqual(first["next_reason"],"ready_backlog")
+            stalled=supervise(*args,**opts)
+            self.assertEqual(stalled["next_due"],1900)
+            self.assertEqual(stalled["next_reason"],"normal_interval")
+
+    def test_cooldown_only_frontier_keeps_normal_interval(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            result=supervise(root/"binary",root/"data",root/"work",root/"hosts",[],None,
+                once=True,clock=lambda:100,run=lambda *a,**k:{
+                    "database_applied":False,"frontier":{"ready":0,"pending":100,"done":20,"failed":0}})
+            self.assertEqual(result["next_due"],1900)
+            self.assertEqual(result["next_reason"],"normal_interval")
