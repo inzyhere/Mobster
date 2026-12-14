@@ -14,7 +14,7 @@ class OnnxTests(unittest.TestCase):
 
     def test_backend_selection_lazy_and_bounded(self):
         env={"MOBSTER_E5_BACKEND":"onnx","MOBSTER_E5_MODEL_SHA256":"b"*64,
-             "MOBSTER_E5_TOKENIZER_SHA256":"c"*64"}
+             "MOBSTER_E5_TOKENIZER_SHA256":"c"*64}
         with patch.dict("os.environ",env,clear=True):
             encoder=make_encoder("/missing","a"*40)
             self.assertIsInstance(encoder,OnnxE5)
