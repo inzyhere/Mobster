@@ -312,10 +312,20 @@ private fun PlayerScreen(
     var showDownloadOptions by remember(url) { mutableStateOf(false) }
     var fullscreen by remember(url) { mutableStateOf(startFullscreen) }
     var ended by remember(url) { mutableStateOf(false) }
-    val hiddenCreators = remember(url) { FeedEngagement.hiddenCreators(context) }
+    val suppressionOwner by MobsterSession.accountId.collectAsState()
+    var hiddenCreators by remember(url, suppressionOwner) { mutableStateOf(FeedEngagement.hiddenCreators(context)) }
     var recommendationItems by remember(url) { mutableStateOf(upNext.filter {
         isValidPlayerUrl(it.url) && FeedEngagement.creatorFilterKey(it.platform, it.uploader) !in hiddenCreators && MobsterFeedIdentity.key(it.url) != MobsterFeedIdentity.key(url)
     }.distinctBy { MobsterFeedIdentity.key(it.url) }) }
+    LaunchedEffect(url, suppressionOwner) {
+        suppressionOwner?.let { MobsterCreatorSuppression.refresh(context, it) }
+        if (MobsterSession.accountId.value == suppressionOwner) {
+            hiddenCreators = FeedEngagement.hiddenCreators(context)
+            recommendationItems = recommendationItems.filterNot {
+                FeedEngagement.creatorFilterKey(it.platform, it.uploader) in hiddenCreators
+            }
+        }
+    }
     var recommendationsLoading by remember(url) { mutableStateOf(false) }
     var recommendationsExhausted by remember(url) { mutableStateOf(false) }
     var localRecommendationPage by remember(url) { mutableIntStateOf(0) }
@@ -423,8 +433,9 @@ private fun PlayerScreen(
             }
             val blockedKeys = blockedUrls.mapTo(HashSet()) { MobsterFeedIdentity.key(it) }
             val currentKey = MobsterFeedIdentity.key(url)
+            val currentHiddenCreators = FeedEngagement.hiddenCreators(context)
             val eligible = items.filter {
-                isValidPlayerUrl(it.url) && FeedEngagement.creatorFilterKey(it.platform, it.uploader) !in hiddenCreators && MobsterFeedIdentity.key(it.url) != currentKey &&
+                isValidPlayerUrl(it.url) && FeedEngagement.creatorFilterKey(it.platform, it.uploader) !in currentHiddenCreators && MobsterFeedIdentity.key(it.url) != currentKey &&
                     MobsterFeedIdentity.key(it.url) !in blockedKeys
             }.distinctBy { MobsterFeedIdentity.key(it.url) }
             val byUrl = eligible.associateBy { it.url }
@@ -507,7 +518,10 @@ private fun PlayerScreen(
             val ranked = rankPlayerRecommendations(candidates)
             if (!owner.matchesCurrent()) return
             // Preserve the visible prefix; rank only the newly fetched batch.
-            recommendationItems = (existing + ranked).distinctBy { MobsterFeedIdentity.key(it.url) }
+            val currentHiddenCreators = FeedEngagement.hiddenCreators(context)
+            recommendationItems = (recommendationItems + ranked).filterNot {
+                FeedEngagement.creatorFilterKey(it.platform, it.uploader) in currentHiddenCreators
+            }.distinctBy { MobsterFeedIdentity.key(it.url) }
             recommendationEmptyPages = if (ranked.isEmpty()) recommendationEmptyPages + 1 else 0
             recommendationFailure = !result.optBoolean("ok") && ranked.isEmpty()
             result.optJSONObject("adaptive_ranker")?.let { FeedEngagement.saveAdaptiveRankerModel(context, it) }
