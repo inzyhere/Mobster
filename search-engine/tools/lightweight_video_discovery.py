@@ -221,7 +221,8 @@ def targeted_sample(work,crawl,*,client=None,sleep=time.sleep,now=None):
     work=Path(work)
     work.mkdir(parents=True,exist_ok=True)
     path=work/"cdx-sampling.json"
-    now=int(time.time()) if now is None else now
+    live_clock=now is None
+    now=int(time.time()) if live_clock else now
     client=client or build_opener(ProxyHandler({}),NoRedirect())
     state={"crawl":crawl,"mode":"targeted_prefix","status":"sampling",
            "queries_attempted":0,"queries_completed":0,"record_metrics":{},"pending":[]}
@@ -250,12 +251,14 @@ def targeted_sample(work,crawl,*,client=None,sleep=time.sleep,now=None):
             if exc.code==404:
                 state["queries_completed"]+=1
                 continue
-            state.update(status="deferred",next_due=now+retry_delay(exc,now))
+            failed_at=int(time.time()) if live_clock else now
+            state.update(status="deferred",next_due=failed_at+retry_delay(exc,failed_at))
             print(json.dumps({"lightweight_cdx":"deferred","http_status":exc.code,
                               "error_type":type(exc).__name__}),flush=True)
             break
         except (OSError,ValueError,EOFError,HTTPException) as exc:
-            state.update(status="deferred",next_due=now+3600)
+            failed_at=int(time.time()) if live_clock else now
+            state.update(status="deferred",next_due=failed_at+3600)
             print(json.dumps({"lightweight_cdx":"deferred","error_type":type(exc).__name__}),flush=True)
             break
     state["pending"]=balanced(lanes)
