@@ -188,10 +188,19 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
         if dataset_crawl=='latest':
             dataset_crawl=latest_collection()
             print(json.dumps({'selected_collection':dataset_crawl}),flush=True)
-        if lightweight_cdx=='latest':
-            lightweight_cdx=latest_collection()
         if lightweight_cdx and not auto_discover:
             raise ValueError('lightweight CDX requires automatic discovery')
+        cdx_selection_status="disabled" if not lightweight_cdx else "ok"
+        if lightweight_cdx=='latest':
+            try:
+                lightweight_cdx=latest_collection()
+            except (OSError,ValueError,EOFError) as exc:
+                # An unavailable optional collection directory must not stop
+                # publisher discovery or the already persisted crawl frontier.
+                lightweight_cdx=None
+                cdx_selection_status="unavailable"
+                print(json.dumps({"cdx_collection_status":"unavailable",
+                                  "error_type":type(exc).__name__}),flush=True)
         for n in range(cycles):
             if min(shutil.disk_usage(data).free,shutil.disk_usage(work).free)<512*1024**2:
                 raise RuntimeError("disk reserve reached")
@@ -257,7 +266,8 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
                     if snapshot.parent!=(work/"exports").resolve():
                         raise ValueError("unexpected snapshot location")
                     publication=run_publish(snapshot,set(hosts),dsn,encoder=encoder)
-                last={"cycle":n+1,"status":"ok",**result,**publication,"archive_status":archive_status}
+                last={"cycle":n+1,"status":"ok",**result,**publication,"archive_status":archive_status,
+                      "cdx_collection_status":cdx_selection_status}
             except Exception as exc:
                 last={"cycle":n+1,"status":"error","stage":stage,"error_type":type(exc).__name__,
                       "database_applied":False if stage!="publication" else None}
