@@ -10,6 +10,8 @@ from urllib.parse import urlencode
 from backend.mobster.migrations import apply_migrations, migration_status
 from backend.mobster.search_gateway import SearchGateway
 from backend.mobster.video_demand import Discovery, insufficient
+from backend.mobster.video_crawl_runner import register
+from backend.mobster.video_index import import_documents
 from backend.mobster.video_discovery_providers import keyword, providers, Provider
 from backend.mobster.video_frontier import enqueue, claim, finish, run_one
 from backend.mobster.video_safety_review import apply_reviews, coverage
@@ -205,6 +207,20 @@ class DurableTests(unittest.TestCase):
             finish(db, claim(db), parse(page(contentRating=None)), 2)
             self.assertEqual(coverage(db)['unknown'], 1)
             self.assertEqual(coverage(db)['general'], 0)
+
+    def test_existing_unreviewed_document_is_prioritized_even_during_outage(self):
+        with self.connect() as db:
+            register(db, ORIGIN, watch=True, ratings=True)
+            import_documents(db, [(identity(URL), URL, ORIGIN, 'media.example.org',
+                                   'Ocean currents', ORIGIN+'/picture.jpg', 180, None, None, None)])
+        self.service.sources = ()
+        with patch.object(self.service, 'start'):
+            self.assertEqual(self.search()['discovery'], 'discovering')
+            self.service.workers.shutdown(wait=True)
+            with self.connect() as db:
+                self.assertEqual(db.execute('SELECT priority FROM mobster_video_watch_job').fetchone(), (2,))
+            self.assertTrue(run_one(self.connect, lambda *_: (parse(page()), 2)))
+            self.assertEqual([r['url'] for r in self.search()['results']], [URL])
 
     def test_operator_block_wins_and_suggestions_do_not_launch(self):
         with patch.object(self.service, 'dispatch') as dispatch:

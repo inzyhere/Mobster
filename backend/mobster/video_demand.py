@@ -16,7 +16,7 @@ import uuid
 
 from .video_discovery_providers import keyword, providers, public_words
 from .video_frontier import enqueue, run_one
-from .video_search import episode, rank
+from .video_search import episode, rank, row, tokens, _EPISODE
 from .video_watch import target
 
 
@@ -128,9 +128,44 @@ class Discovery:
         task.add_done_callback(lambda _: self.slots.release())
         return task
 
+    def prioritize(self, key, generation, query):
+        # Rust snapshots and approved sitemaps can already contain an exact
+        # match that is missing a current decision. Revisit it ahead of
+        # unrelated background work, even when all network providers fail.
+        terms = tokens(_EPISODE.sub(' ', query)) or tokens(query)
+        if not terms:
+            return
+        with self.connect() as db, db.cursor() as cur:
+            cur.execute("SET LOCAL statement_timeout='750ms'")
+            cur.execute("""SELECT d.title,d.watch_url FROM mobster_video_search_document d
+                JOIN mobster_video_crawl_source s ON s.origin='https://'||d.domain
+                WHERE s.enabled AND s.watch_allowed
+                  AND d.title_tokens @@ plainto_tsquery('simple',%s)
+                  AND NOT EXISTS (SELECT 1 FROM mobster_general_video_search_document g
+                                  WHERE g.canonical_key=d.canonical_key
+                                    AND g.admission_kind='primary_watch'
+                                    AND g.observed_at>=now()-interval '30 days')
+                ORDER BY d.observed_at DESC,d.canonical_key LIMIT 24""", (' '.join(terms[:24]),))
+            matches = [row(title, url, provider='index') for title, url in cur.fetchall()]
+            urls = [r['url'] for r in rank(query, filter(None, matches))]
+            if not urls:
+                return
+            cur.execute("""SELECT 1 FROM mobster_video_demand
+                WHERE fingerprint=%s AND generation=%s AND expires_at>now() FOR UPDATE""",
+                        (key, generation))
+            if not cur.fetchone():
+                return
+            count = enqueue(db, urls, 2, key)
+        if count:
+            self.wake.set()
+
     def discover(self, key, generation, query):
         state = 'unavailable'
         try:
+            try:
+                self.prioritize(key, generation, query)
+            except Exception:
+                logging.warning("Local validation scheduling deferred")
             word = keyword(query)
             if not word:
                 state = 'limited'
