@@ -274,16 +274,20 @@ internal fun MobsterPlaybackMiniPlayer(
         if (motion.progress == 1f && !motion.dragging) open()
     }
     BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
-        val compactWidth = minOf(if (aspect < 1f) 160.dp else 210.dp, maxWidth)
-        val compactHeight = minOf(compactWidth / aspect, maxHeight)
-        val expandedVideoHeight = minOf(maxWidth / aspect, maxHeight * .65f)
-        val travel = with(density) { (maxHeight - compactHeight).toPx() }.coerceAtLeast(1f)
+        val availableHeight = (maxHeight - 2.dp).coerceAtLeast(0.dp)
+        val compactWidth = minOf(if (aspect < 1f) 160.dp else 210.dp, maxWidth,
+            availableHeight * aspect)
+        val compactHeight = minOf(compactWidth / aspect, availableHeight)
+        val expandedVideoHeight = minOf(maxWidth / aspect, availableHeight)
+            .coerceAtLeast(compactHeight)
+        val travel = with(density) { (expandedVideoHeight - compactHeight).toPx() }
+            .coerceAtLeast(with(density) { 96.dp.toPx() })
         val p = motion.progress
         val width = compactWidth + (maxWidth - compactWidth) * p
         val height = compactHeight + (expandedVideoHeight - compactHeight) * p + 2.dp
         val videoHeight = compactHeight + (expandedVideoHeight - compactHeight) * p
         Surface(Modifier.align(Alignment.BottomEnd).width(width).height(height)
-            .graphicsLayer { translationY = motion.downwardOverdrag },
+            .graphicsLayer { translationY = motion.downwardOverdrag }.clipToBounds(),
             shape = RoundedCornerShape(12.dp * (1f - p)), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxWidth().height(videoHeight).background(Color.Black)) {
@@ -305,17 +309,13 @@ internal fun MobsterPlaybackMiniPlayer(
                     Box(Modifier.matchParentSize()
                         .clickable { motion.settle(p < .5f) }
                         .mobsterPlayerDrag(motion, travel, onDismiss = { close() }))
-                    Row(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = .25f)),
+                    Row(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = .35f)),
                         horizontalArrangement = Arrangement.SpaceBetween) {
                         IconButton(onClick = { toggle() }) {
                             Icon(if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                                 if (isPlaying) "Pause" else "Play", tint = Color.White)
                         }
                         Row {
-                            IconButton(onClick = { motion.settle(p < .5f) }) {
-                                Icon(if (p < .5f) Icons.Outlined.OpenInFull else Icons.Outlined.KeyboardArrowDown,
-                                    if (p < .5f) "Expand player" else "Minimize", tint = Color.White)
-                            }
                             IconButton(onClick = { close() }) { Icon(Icons.Outlined.Close, "Close player", tint = Color.White) }
                         }
                     }
