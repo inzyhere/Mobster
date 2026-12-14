@@ -318,7 +318,7 @@ private fun PlayerScreen(
     val suppressionOwner by MobsterSession.accountId.collectAsState()
     var hiddenCreators by remember(url, suppressionOwner) { mutableStateOf(FeedEngagement.hiddenCreators(context)) }
     var recommendationItems by remember(url) { mutableStateOf(upNext.filter {
-        isValidPlayerUrl(it.url) && FeedEngagement.creatorFilterKey(it.platform, it.uploader) !in hiddenCreators && MobsterFeedIdentity.key(it.url) != MobsterFeedIdentity.key(url)
+        isValidPlayerUrl(it.url) && !isCreatorSuppressed(hiddenCreators, it.platform, it.uploader, it.channelId) && MobsterFeedIdentity.key(it.url) != MobsterFeedIdentity.key(url)
     }.distinctBy { MobsterFeedIdentity.key(it.url) }) }
     val suppressionRevision by MobsterCreatorSuppression.changes.collectAsState()
     LaunchedEffect(url, suppressionOwner) {
@@ -328,7 +328,7 @@ private fun PlayerScreen(
         if (MobsterSession.accountId.value == suppressionOwner) {
             hiddenCreators = FeedEngagement.hiddenCreators(context)
             recommendationItems = recommendationItems.filterNot {
-                FeedEngagement.creatorFilterKey(it.platform, it.uploader) in hiddenCreators
+                isCreatorSuppressed(hiddenCreators, it.platform, it.uploader, it.channelId)
             }
         }
     }
@@ -399,7 +399,7 @@ private fun PlayerScreen(
     fun launchQueuedVideo(item: PlayerQueueItem, remaining: List<PlayerQueueItem>) {
         if (nextNavigationStarted) return
         val hidden = FeedEngagement.hiddenCreators(context)
-        if (!returnToPlaylist && FeedEngagement.creatorFilterKey(item.platform, item.uploader) in hidden) return
+        if (!returnToPlaylist && isCreatorSuppressed(hidden, item.platform, item.uploader, item.channelId)) return
         nextNavigationStarted = true
         val nextIntent = Intent(VideoRequest.ACTION).apply {
             putExtra(VideoRequest.EXTRA_PLAYER_URL, item.url)
@@ -415,7 +415,7 @@ private fun PlayerScreen(
             putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, recommendationSurface)
             putExtra(VideoRequest.EXTRA_RETURN_TO_PLAYLIST, returnToPlaylist)
             putExtra(VideoRequest.EXTRA_PLAYER_QUEUE_JSON, encodePlayerQueue(if (returnToPlaylist) remaining else remaining.filterNot {
-                FeedEngagement.creatorFilterKey(it.platform, it.uploader) in hidden
+                isCreatorSuppressed(hidden, it.platform, it.uploader, it.channelId)
             }))
         }
         runCatching {
@@ -430,7 +430,7 @@ private fun PlayerScreen(
         if (!autoplayNext) return
         val hidden = FeedEngagement.hiddenCreators(context)
         val eligible = if (returnToPlaylist) recommendationItems else recommendationItems.filterNot {
-            FeedEngagement.creatorFilterKey(it.platform, it.uploader) in hidden
+            isCreatorSuppressed(hidden, it.platform, it.uploader, it.channelId)
         }
         eligible.firstOrNull()?.let { launchQueuedVideo(it, eligible.drop(1)) }
     }
@@ -448,7 +448,7 @@ private fun PlayerScreen(
             val currentKey = MobsterFeedIdentity.key(url)
             val currentHiddenCreators = FeedEngagement.hiddenCreators(context)
             val eligible = items.filter {
-                isValidPlayerUrl(it.url) && FeedEngagement.creatorFilterKey(it.platform, it.uploader) !in currentHiddenCreators && MobsterFeedIdentity.key(it.url) != currentKey &&
+                isValidPlayerUrl(it.url) && !isCreatorSuppressed(currentHiddenCreators, it.platform, it.uploader, it.channelId) && MobsterFeedIdentity.key(it.url) != currentKey &&
                     MobsterFeedIdentity.key(it.url) !in blockedKeys
             }.distinctBy { MobsterFeedIdentity.key(it.url) }
             val byUrl = eligible.associateBy { it.url }
@@ -533,7 +533,7 @@ private fun PlayerScreen(
             // Preserve the visible prefix; rank only the newly fetched batch.
             val currentHiddenCreators = FeedEngagement.hiddenCreators(context)
             recommendationItems = (recommendationItems + ranked).filterNot {
-                FeedEngagement.creatorFilterKey(it.platform, it.uploader) in currentHiddenCreators
+                isCreatorSuppressed(currentHiddenCreators, it.platform, it.uploader, it.channelId)
             }.distinctBy { MobsterFeedIdentity.key(it.url) }
             recommendationEmptyPages = if (ranked.isEmpty()) recommendationEmptyPages + 1 else 0
             recommendationFailure = !result.optBoolean("ok") && ranked.isEmpty()
@@ -967,7 +967,7 @@ private fun PlayerScreen(
                             Icon(Icons.Outlined.Download, contentDescription = "Download video")
                         }
                     }
-                    WatchFeedback(url, title, uploader, platform, recommendationSurface) {
+                    WatchFeedback(url, title, uploader, platform, recommendationSurface, channelId) {
                         MobsterPlaybackService.stopForSurfaceChange()
                         onBack()
                     }
