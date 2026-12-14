@@ -30,15 +30,11 @@ internal class MobsterPlayerMotion(initiallyExpanded: Boolean, private val scope
         animation?.cancel()
         origin = progress
         dragging = true
-        downwardOverdrag = 0f
     }
     fun drag(deltaY: Float, travelPx: Float) {
-        if (travelPx <= 0f) return
-        val next = progress - deltaY / travelPx
-        downwardOverdrag = if (next < 0f)
-            (downwardOverdrag - next * travelPx).coerceAtMost(travelPx * .2f)
-        else if (next == 0f) downwardOverdrag else 0f
-        progress = next.coerceIn(0f, 1f)
+        val next = mobsterDragPosition(progress, downwardOverdrag, deltaY, travelPx)
+        progress = next.progress
+        downwardOverdrag = next.overdragPx
     }
     fun settle(expanded: Boolean, after: () -> Unit = {}) {
         animation?.cancel()
@@ -58,7 +54,7 @@ internal class MobsterPlayerMotion(initiallyExpanded: Boolean, private val scope
         }
     }
     fun end(dismissDistancePx: Float, onDismiss: (() -> Unit)? = null, onCollapsed: (() -> Unit)? = null, velocityDp: Float = 0f) {
-        if (origin < .05f && (downwardOverdrag >= dismissDistancePx || velocityDp > 1000f) && onDismiss != null) {
+        if (onDismiss != null && mobsterShouldDismiss(origin, progress, downwardOverdrag, dismissDistancePx, velocityDp)) {
             animation?.cancel()
             dragging = false
             animation = scope.launch {
@@ -81,6 +77,32 @@ internal class MobsterPlayerMotion(initiallyExpanded: Boolean, private val scope
     }
     fun cancel() = settle(origin >= .5f)
 }
+
+internal data class MobsterDragPosition(val progress: Float, val overdragPx: Float)
+
+/** A single signed travel coordinate keeps reversing a compact overdrag continuous. */
+internal fun mobsterDragPosition(
+    progress: Float, overdragPx: Float, deltaY: Float, travelPx: Float
+): MobsterDragPosition {
+    if (travelPx <= 0f || !travelPx.isFinite() || !deltaY.isFinite())
+        return MobsterDragPosition(progress, overdragPx)
+    val positionPx = (progress * travelPx - overdragPx - deltaY)
+        .coerceIn(-travelPx * .2f, travelPx)
+    return MobsterDragPosition(
+        (positionPx / travelPx).coerceIn(0f, 1f),
+        (-positionPx).coerceAtLeast(0f)
+    )
+}
+
+/** A fling while still expanding must collapse, not close the playback session. */
+internal fun mobsterShouldDismiss(
+    origin: Float, progress: Float, overdragPx: Float, distancePx: Float, velocityDp: Float
+): Boolean = origin < .05f && progress == 0f && overdragPx > 0f &&
+    (overdragPx >= distancePx || velocityDp > 1000f) && velocityDp >= -700f
+
+/** The distance threshold must be reachable even for a short mini-player travel. */
+internal fun mobsterDismissDistance(travelPx: Float, density: Float): Float =
+    minOf(48f * density, travelPx * .2f).coerceAtLeast(0f)
 
 internal fun mobsterExpandedAfterDrag(origin: Float, progress: Float, velocityDp: Float = 0f): Boolean =
     when {
@@ -123,7 +145,7 @@ internal fun Modifier.mobsterPlayerDrag(
                 if (motion.dragStartedExpanded && displacement < -56f * density && swipeUp != null) {
                     motion.settle(true)
                     swipeUp?.invoke()
-                } else motion.end(48f * density, dismiss, collapsed, velocity.calculateVelocity().y / density)
+                } else motion.end(mobsterDismissDistance(travel, density), dismiss, collapsed, velocity.calculateVelocity().y / density)
             },
             onDragCancel = { motion.cancel() }
         )

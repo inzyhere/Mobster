@@ -6,8 +6,11 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
+// JSON ordering has no SDK-specific behavior; use the suite's API 34 baseline.
+@Config(sdk = [34], manifest = Config.NONE)
 class MobsterCombinedProviderOrderTest {
     private val api=MobsterProviderFeedApi
     private val lane=MobsterProviderFeedApi.Lane(MobsterProviderFeedApi.Source.HOME_VIDEO,"jazz")

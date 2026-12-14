@@ -26,7 +26,7 @@ internal object MobsterHomePublication {
     fun published() { changes.value++ }
 }
 
-internal data class MobsterHomeAsset(val id: String, val kind: String, val title: String, val creator: String)
+internal data class MobsterHomeAsset(val id: String, val kind: String, val title: String, val creator: String, val creatorId: String = "")
 
 /** Ranked native catalogue. No signed URL is written to the discovery cache. */
 internal suspend fun loadMobsterHomeAssets(owner: String): List<MobsterHomeAsset> {
@@ -38,7 +38,7 @@ internal suspend fun loadMobsterHomeAssets(owner: String): List<MobsterHomeAsset
         val kind = row.optString("mediaType")
         if (row.optString("sourceType") != "catalogue_asset" || kind !in setOf("image","video","audio")) return@mapNotNull null
         val id = runCatching { UUID.fromString(row.getString("contentId")).toString() }.getOrNull() ?: return@mapNotNull null
-        MobsterHomeAsset(id, kind, row.optString("title").take(300), row.optString("creatorName").take(160))
+        MobsterHomeAsset(id, kind, row.optString("title").take(300), row.optString("creatorName").take(160), row.optString("creatorId"))
     }.distinctBy { it.id }.take(6)
 }
 
@@ -81,6 +81,7 @@ internal fun MobsterHomeAssetCard(owner: String, asset: MobsterHomeAsset) {
                             .putExtra(VideoRequest.EXTRA_PLAYER_TITLE, asset.title)
                             .putExtra(VideoRequest.EXTRA_PLAYER_UPLOADER, asset.creator)
                             .putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, "Mobster")
+                            .putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID, asset.creatorId)
                             .putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, if (asset.kind == "audio") "music" else "home")
                         launchMobsterAudioOrActivity(context, intent)
                     }

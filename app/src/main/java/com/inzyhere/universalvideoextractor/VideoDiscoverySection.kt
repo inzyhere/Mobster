@@ -361,6 +361,9 @@ fun VideoDiscoverySection(
     }
     var message by remember { mutableStateOf(if (navigationSnapshot == null) "Loading your feed…" else "Restored your feed") }
     val interestOwner by MobsterSession.accountId.collectAsState()
+    LaunchedEffect(interestOwner, homeScreenResumed) {
+        if (homeScreenResumed) interestOwner?.let { MobsterCreatorSuppression.refresh(context, it) }
+    }
     var nativeMedia by remember(interestOwner) { mutableStateOf<List<MobsterHomeAsset>>(emptyList()) }
     var nativeRefresh by remember(interestOwner) { mutableIntStateOf(0) }
     val publicationRevision by MobsterHomePublication.revision.collectAsState()
@@ -416,6 +419,21 @@ fun VideoDiscoverySection(
     var manuallyClosedVideo by remember { mutableStateOf("") }
     var stagedVideos by remember(requestGeneration, feedQuery) { mutableStateOf<MobsterStagedBatch<FeedVideo>?>(null) }
     var stagingBusy by remember { mutableStateOf(false) }
+    val suppressionRevision by MobsterCreatorSuppression.changes.collectAsState()
+    LaunchedEffect(interestOwner, suppressionRevision, videos, feedQuery) {
+        // Suppression is a recommendation preference, not a ban on explicit searches.
+        if (feedQuery.isNotBlank()) return@LaunchedEffect
+        val hidden = FeedEngagement.hiddenCreators(context)
+        val filtered = videos.filterNot { isCreatorSuppressed(hidden, it.platform, it.uploader, it.channelId) }
+        if (filtered.size != videos.size) {
+            if (activePlayer?.let { isCreatorSuppressed(hidden, it.platform, it.uploader, it.channelId) } == true) {
+                activePlayer = null
+                if (!VideoPresentation.active) MobsterPlaybackService.stopForSurfaceChange()
+            }
+            videos = filtered
+            stagedVideos = null
+        }
+    }
     // Recompute only local category labels. Existing rows and the scroll anchor
     // stay untouched; new pages use the current engagement profile.
     LaunchedEffect(navigationCache, interestOwner, homeScreenResumed, initialFeedQuery) {
@@ -1379,7 +1397,7 @@ fun VideoDiscoverySection(
                 }
             }
         }
-        items(nativeMedia, key = { "native-asset:" + it.id }) { asset ->
+        items(nativeMedia.filterNot { isCreatorSuppressed(FeedEngagement.hiddenCreators(context), "Mobster", it.creator, it.creatorId) }, key = { "native-asset:" + it.id }) { asset ->
             interestOwner?.let { owner -> MobsterHomeAssetCard(owner, asset) }
         }
         items(videos, key = { it.url }) { video ->

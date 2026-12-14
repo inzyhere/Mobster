@@ -943,6 +943,26 @@ def _creator_filter_key(item):
     return ":".join(str(item.get(field) or "").strip().lower() for field in ("platform", "uploader"))
 
 
+def _stable_creator_filter_key(item):
+    provider = str(item.get("platform") or "").strip().lower()
+    creator = str(item.get("channel_id") or item.get("creator_id") or "").strip()
+    if not provider or len(provider) > 80 or not creator or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in creator):
+        return None
+    try:
+        encoded = creator.encode("utf-8")
+    except UnicodeError:
+        return None
+    if len(encoded) > 98:
+        return None
+    if provider in {"youtube.com", "www.youtube.com", "youtu.be"}:
+        provider = "youtube"
+    return provider + ":@id:" + encoded.hex()
+
+
+def _creator_suppressed(item, hidden):
+    return _creator_filter_key(item) in hidden or _stable_creator_filter_key(item) in hidden
+
+
 def rank_candidates(videos, profile=None, surface="home", *, use_neural=True, offline_neural=False):
     """Rank candidates using local feedback plus optional VidMate reference weights.
 
@@ -1068,7 +1088,7 @@ def rank_candidates(videos, profile=None, surface="home", *, use_neural=True, of
     scored = []
     for index, item in enumerate(videos):
         url = str(item.get("url") or "")
-        if url in blocked_urls or _creator_filter_key(item) in hidden:
+        if url in blocked_urls or _creator_suppressed(item, hidden):
             continue
         title_tokens = set(_tokens(item.get("title", "")))
         creator_tokens = set(_tokens(item.get("uploader", "")))
@@ -1234,7 +1254,7 @@ def rank_candidates_json(candidates_json, profile_json="{}", surface="home", exc
         if not isinstance(item, dict):
             continue
         url = str(item.get("url") or "")
-        if url in blocked or url in seen or _creator_filter_key(item) in hidden:
+        if url in blocked or url in seen or _creator_suppressed(item, hidden):
             continue
         seen.add(url)
         eligible.append(item)

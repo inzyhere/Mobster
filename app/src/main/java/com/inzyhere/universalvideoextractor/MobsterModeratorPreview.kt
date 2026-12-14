@@ -73,9 +73,10 @@ internal fun MobsterModeratorPreview(owner: String, asset: String, onDismiss: ()
                             player.prepare()
                             onDispose { player.removeListener(listener) }
                         }
-                        AndroidView(factory = { PlayerView(it).apply { this.player = player; useController = true } },
-                            update = { it.player = player }, modifier = Modifier.fillMaxWidth().height(220.dp),
-                            onRelease = { it.player = null })
+                        AndroidView(factory = { PlayerView(it).apply { useController = true } },
+                            update = { MobsterVideoSurface.attach(it, player, MobsterVideoSurface.Role.RESTRICTED) },
+                            modifier = Modifier.fillMaxWidth().height(220.dp),
+                            onRelease = { MobsterVideoSurface.detach(it) })
                         }
                     }
                 }

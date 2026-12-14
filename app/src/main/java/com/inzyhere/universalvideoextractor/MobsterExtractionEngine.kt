@@ -6,6 +6,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Semaphore
@@ -1061,8 +1063,9 @@ internal object MobsterExtractionEngine {
                     is Attempt.Unsupported -> providerFailures.remove(failureKey(adapter, request))
                     is Attempt.Failure -> {
                         lastFailure = result
-                        if (result.retryable && result.code != "provider_queue_timeout") recordFailure(adapter, request)
-                        else terminalFailure = result
+                        if (result.retryable) {
+                            if (result.code != "provider_queue_timeout") recordFailure(adapter, request)
+                        } else terminalFailure = result
                     }
                 }
             }
@@ -1081,16 +1084,18 @@ internal object MobsterExtractionEngine {
             val result = try {
                 // Bound queue admission separately from provider execution. This
                 // keeps local contention from consuming the provider's full timeout.
-                withTimeout(adapterQueueTimeoutMs) { permits.acquire() }
-                permitAcquiredAt = System.nanoTime()
-                try {
-                    withTimeout(adapterTimeoutMs) { adapter.extract(request) }
-                        .also { adapterFinishedAt = System.nanoTime() }
-                } finally {
-                    permits.release()
+                withTimeout(adapterQueueTimeoutMs) {
+                    permits.acquire()
+                    // Record ownership inside the timeout scope so a timeout at
+                    // scope exit cannot strand a successfully acquired permit.
+                    permitAcquiredAt = System.nanoTime()
                 }
+                withTimeout(adapterTimeoutMs) { adapter.extract(request) }
+                    .also { adapterFinishedAt = System.nanoTime() }
             } catch (cancelled: CancellationException) {
                 if (cancelled !is TimeoutCancellationException) throw cancelled
+                // A caller's timeout is cancellation, not a provider failure.
+                currentCoroutineContext().ensureActive()
                 adapterFinishedAt = System.nanoTime()
                 if (permitAcquiredAt == 0L) {
                     Attempt.Failure("provider_queue_timeout", adapter.id + " queue wait timed out", true)
@@ -1104,6 +1109,8 @@ internal object MobsterExtractionEngine {
                     "Provider extraction failed (" + error.javaClass.simpleName + ")",
                     true
                 )
+            } finally {
+                if (permitAcquiredAt != 0L) permits.release()
             }
             val outcome = when (result) {
                 is Attempt.Success -> if (result.descriptor.isPlayable()) "playable" else "invalid_result"

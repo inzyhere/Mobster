@@ -157,9 +157,10 @@ private fun ActiveLivePlayer(player: ExoPlayer, owner: String, room: MobsterNati
     Box(modifier.fillMaxWidth(),contentAlignment = Alignment.Center) {
         if (error == null) {
             AndroidView(factory = { ctx -> PlayerView(ctx).apply {
-                this.player = player
                 useController = true
-            } }, modifier = Modifier.fillMaxSize(), update = { it.player = player }, onRelease = { it.player = null })
+            } }, modifier = Modifier.fillMaxSize(),
+                update = { MobsterVideoSurface.attach(it, player, MobsterVideoSurface.Role.RESTRICTED) },
+                onRelease = { MobsterVideoSurface.detach(it) })
             if (buffering) CircularProgressIndicator()
         } else {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
