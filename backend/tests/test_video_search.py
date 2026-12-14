@@ -136,3 +136,13 @@ class VideoSearchTests(unittest.TestCase):
         exact=row("カレー","https://example.org/watch/exact",provider="Index")
         longer=row("バターチキンカレー","https://example.org/watch/long",provider="Index")
         self.assertEqual(rank("カレー",[longer,exact])[0]["url"],exact["url"])
+
+
+    def test_mixed_cjk_terms_preserve_names_and_numeric_intent(self):
+        from backend.mobster.video_search import relevance
+        good=row("バターチキンカレー recipe 2026","https://example.org/watch/good",provider="Index")
+        wrong_year=row("バターチキンカレー recipe 2025","https://example.org/watch/year",provider="Index")
+        wrong_word=row("バターチキンカレー recipes 2026","https://example.org/watch/word",provider="Index")
+        self.assertIsNotNone(relevance("カレー recipe 2026",good))
+        self.assertIsNone(relevance("カレー recipe 2026",wrong_year))
+        self.assertIsNone(relevance("カレー recipe 2026",wrong_word))
