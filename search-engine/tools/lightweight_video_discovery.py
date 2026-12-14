@@ -121,6 +121,7 @@ def sample(work,crawl,*,now=None,client=None,read_range=request_range,sleep=time
     lanes=defaultdict(list)
     try:
         _,total=read_range(client,manifest,0,WINDOW)
+        state.update(windows_read=0,blocks_read=0,manifest_bytes=total,status="sampling")
         cursor=state["cursor"]
         for i in range(ROUNDS):
             n=cursor+i
@@ -132,23 +133,28 @@ def sample(work,crawl,*,now=None,client=None,read_range=request_range,sleep=time
             offset=min(total-1,lower+(width*(2*(pass_no%17)+1))//34)
             sleep(2)
             raw,_=read_range(client,manifest,offset,WINDOW,size=total)
+            state["windows_read"]+=1
             blocks=block_records(raw,starts_at_zero=offset==0,ends_at_eof=offset+len(raw)==total)
             if blocks:
                 name,begin,length=blocks[(pass_no+stratum)%len(blocks)]
                 sleep(2)
                 body,_=read_range(client,prefix+name,begin,length)
-                for u in extract_block(body):
+                extracted=extract_block(body)
+                state["blocks_read"]+=1
+                for u in extracted:
                     h=candidate_host(u)
                     if u not in lanes[h] and len(lanes[h])<PER_HOST:
                         lanes[h].append(u)
             state["cursor"]=n+1
             state["pending"]=balanced(lanes)
             atomic_write(path,json.dumps(state).encode())
+        state["status"]="ok" if state["blocks_read"] else "no_valid_blocks"
         state["next_due"]=now+1800
-        print(json.dumps({"lightweight_cdx":"ok","candidates":len(state["pending"]),
+        print(json.dumps({"lightweight_cdx":state["status"],"candidates":len(state["pending"]),
                           "hosts":len(lanes),"strata":STRATA,"cursor":state["cursor"]}),flush=True)
     except (OSError,ValueError,EOFError,HTTPException) as exc:
         state["pending"]=balanced(lanes)
+        state["status"]="deferred"
         state["next_due"]=now+3600
         print(json.dumps({"lightweight_cdx":"deferred","error_type":type(exc).__name__,
                           "http_status":getattr(exc,"code",None),"candidates":len(state["pending"])}),flush=True)

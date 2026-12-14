@@ -99,24 +99,31 @@ def discover_catalogue(path,*,now=None,request=public_json):
             rows=directory["data"]
             if len(rows)>DIRECTORY_PAGE:
                 raise ValueError("directory page exceeds budget")
-            hosts=list(dict.fromkeys(h for item in rows if isinstance(item,dict)
-                                     and (h:=host_name(item.get("host")))))
+            hosts=list(dict.fromkeys(h for item in rows
+                                     if (h:=host_name(item.get("host") if isinstance(item,dict) else item))))
+            if rows and not hosts:
+                raise ValueError("directory has no recognized host entries")
             for host in hosts:
                 state["publishers"].setdefault(host,{"offset":0,"next_due":0})
             state["directory_offset"]=offset+len(rows) if rows and offset+len(rows)<directory["total"] else 0
             state["directory_due"]=now+DIRECTORY_REFRESH
+            state["directory_status"]="ok"
             print(json.dumps({"federated_stage":"directory","status":"ok",
                               "reported_total":directory["total"],"page_hosts":len(hosts),
                               "known_hosts":len(state["publishers"])}),flush=True)
         except (OSError,ValueError,EOFError,HTTPException) as exc:
             state["directory_due"]=now+DIRECTORY_REFRESH
+            state["directory_status"]="unavailable"
             failure_report("directory",urlsplit(DIRECTORY).hostname,exc)
         atomic_write(path,json.dumps(state).encode())
     # Fair rotation over the persistent registry, not only the last directory page.
     due=sorted(((host,publisher) for host,publisher in state["publishers"].items()
                 if now>=publisher["next_due"]),
                key=lambda pair:(pair[1].get("last_selected",0),pair[1]["next_due"],pair[0]))
+    state["catalogue_attempted"]=0
+    state["catalogue_completed"]=0
     for host,publisher in due[:HOSTS_PER_ROUND]:
+        state["catalogue_attempted"]+=1
         publisher["last_selected"]=now
         start=publisher["offset"]
         try:
@@ -125,6 +132,7 @@ def discover_catalogue(path,*,now=None,request=public_json):
             if len(page["data"])>PAGE:
                 raise ValueError("catalogue page exceeds budget")
             candidates=local_urls(host,page["data"])
+            state["catalogue_completed"]+=1
             state["pending"].extend(candidates)
             more=bool(page["data"]) and start+len(page["data"])<page["total"]
             publisher.update(offset=start+len(page["data"]) if more else 0,
