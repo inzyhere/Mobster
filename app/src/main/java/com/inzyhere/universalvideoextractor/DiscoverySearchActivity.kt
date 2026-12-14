@@ -144,7 +144,7 @@ private data class MobsterIndexedVideo(
     val id: String, val title: String, val url: String, val domain: String, val thumbnail: String,
     val creator: String, val duration: Int, val relevance: Int
 )
-private data class MobsterVideoPage(val results: List<MobsterIndexedVideo>, val hasMore: Boolean, val partial: Boolean, val nextCursor: String?)
+private data class MobsterVideoPage(val results: List<MobsterIndexedVideo>, val hasMore: Boolean, val partial: Boolean, val nextCursor: String?, val personalized: Boolean = false)
 
 /** Device-local account-scoped engagement. Explicit query relevance always wins. */
 private fun personalizeIndexedVideos(rows: List<MobsterIndexedVideo>, query: String, profile: JSONObject): List<MobsterIndexedVideo> {
@@ -178,7 +178,7 @@ private fun personalizeIndexedVideos(rows: List<MobsterIndexedVideo>, query: Str
         { it.relevance }, { it.title }, { it.creator }, { it.url })
 }
 
-private suspend fun searchMobsterVideoIndex(query: String, page: Int, suggestionsOnly: Boolean = false, cursor: String? = null): MobsterVideoPage =
+private suspend fun searchMobsterVideoIndex(query: String, page: Int, suggestionsOnly: Boolean = false, cursor: String? = null, owner: String? = null): MobsterVideoPage =
     withContext(Dispatchers.IO) {
         val baseUrl = BuildConfig.MOBSTER_SEARCH_API_BASE_URL.trim().trimEnd('/')
         require(baseUrl.startsWith("https://"))
@@ -187,8 +187,10 @@ private suspend fun searchMobsterVideoIndex(query: String, page: Int, suggestion
             "&cursor=" + Uri.encode(it)
         }.orEmpty()
         require(page == 0 || cursor != null)
-        val url = URL("$baseUrl/v1/search?q=${Uri.encode(query)}&page=$page&limit=20&kind=${if (suggestionsOnly) "suggest" else "video"}$continuation")
-        val connection = (url.openConnection() as HttpURLConnection).apply {
+        val path = "/search?q=${Uri.encode(query)}&page=$page&limit=20&kind=${if (suggestionsOnly) "suggest" else "video"}$continuation"
+        require(owner == null || !suggestionsOnly)
+        val payload = if (owner != null) MobsterSearchAccountApi.search(owner,path + "&personalized=1") else {
+        val connection = (URL("$baseUrl/v1$path").openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             instanceFollowRedirects = false
             connectTimeout = 8_000
@@ -210,7 +212,9 @@ private suspend fun searchMobsterVideoIndex(query: String, page: Int, suggestion
                 }
                 output.toString(Charsets.UTF_8.name())
             }
-            val payload = JSONObject(body)
+            JSONObject(body)
+        } finally { connection.disconnect() }
+        }
             require(payload.optString("query") == query && payload.optInt("page",-1) == page &&
                 payload.opt("has_more") is Boolean)
             val array = payload.getJSONArray("results")
@@ -241,8 +245,7 @@ private suspend fun searchMobsterVideoIndex(query: String, page: Int, suggestion
                 !payload.isNull("next_cursor") && it.length in 1..2048 && it.matches(Regex("[A-Za-z0-9_-]+"))
             }
             require(more == (next != null))
-            MobsterVideoPage(parsed,more,payload.optBoolean("partial"),next)
-        } finally { connection.disconnect() }
+            MobsterVideoPage(parsed,more,payload.optBoolean("partial"),next,payload.optBoolean("personalized"))
     }
 
 private fun webSearchConfigured(): Boolean = BuildConfig.MOBSTER_SEARCH_API_BASE_URL.startsWith("https://")
@@ -336,6 +339,24 @@ private fun DiscoverySearchScreen(
     var directoryCursor by remember(videoSearchOwner) { mutableStateOf<String?>(null) }
     var directoryHasMore by remember(videoSearchOwner) { mutableStateOf(false) }
     var directoryError by remember(videoSearchOwner) { mutableStateOf("") }
+    var directoryPersonalizedOwner by remember(videoSearchOwner) { mutableStateOf<String?>(null) }
+    var syncedHistory by remember(videoSearchOwner) { mutableStateOf<MobsterSearchAccountApi.History?>(null) }
+    var historyBusy by remember(videoSearchOwner) { mutableStateOf(false) }
+    var historyError by remember(videoSearchOwner) { mutableStateOf("") }
+    LaunchedEffect(videoSearchOwner) {
+        val owner = videoSearchOwner ?: return@LaunchedEffect
+        if (!MobsterSearchAccountApi.available(owner)) return@LaunchedEffect
+        historyBusy = true
+        try {
+            val state = MobsterSearchAccountApi.history(owner)
+            if (MobsterSession.accountId.value == owner) syncedHistory = state
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (_: Exception) {
+            if (MobsterSession.accountId.value == owner) historyError = "Search history sync unavailable."
+        } finally {
+            if (MobsterSession.accountId.value == owner) historyBusy = false
+        }
+    }
     var globalResults by remember { mutableStateOf(emptyList<DiscoverySearchResult>()) }
     var musicContinuation by remember { mutableStateOf("{}") }
     var playlists by remember { mutableStateOf(emptyList<DiscoveryPlaylistResult>()) }
@@ -352,8 +373,8 @@ private fun DiscoverySearchScreen(
         onDispose { auth.removeAuthStateListener(listener) }
     }
     val engagementEventsRevision by MobsterCloudInteractions.engagementEventsRevisionFlow.collectAsState()
-    var history by remember { mutableStateOf(FeedEngagement.searchHistory(context)) }
-    LaunchedEffect(signedInUid, engagementEventsRevision) {
+    var history by remember(videoSearchOwner) { mutableStateOf(FeedEngagement.searchHistory(context)) }
+    LaunchedEffect(videoSearchOwner, signedInUid, engagementEventsRevision) {
         MobsterCloudInteractions.awaitEngagementEvents()
         history = FeedEngagement.searchHistory(context)
     }
@@ -363,6 +384,10 @@ private fun DiscoverySearchScreen(
     var page by remember { mutableStateOf(0) }
     var consecutiveEmptyPages by remember { mutableStateOf(0) }
     var searchGeneration by remember { mutableStateOf(0) }
+    LaunchedEffect(videoSearchOwner) {
+        searchGeneration += 1
+        loading = false
+    }
     var status by remember { mutableStateOf("") }
     var hasSearched by remember { mutableStateOf(false) }
     var selectedProvider by remember { mutableStateOf("All providers") }
@@ -542,6 +567,24 @@ private fun DiscoverySearchScreen(
     }
 
 
+    fun changeSyncedHistory(action: String, term: String? = null) {
+        val owner = videoSearchOwner ?: return
+        if (!MobsterSearchAccountApi.available(owner) || historyBusy) return
+        historyBusy = true
+        historyError = ""
+        scope.launch {
+            try {
+                val updated = MobsterSearchAccountApi.history(owner,action,term)
+                if (MobsterSession.accountId.value == owner) syncedHistory = updated
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                if (MobsterSession.accountId.value == owner) historyError = "Search history sync unavailable."
+            } finally {
+                if (MobsterSession.accountId.value == owner) historyBusy = false
+            }
+        }
+    }
+
     fun runSearch(term: String, tab: String = selectedTab, append: Boolean = false, attempt: Int = 0) {
         val clean = term.trim()
         if (clean.isBlank() || (append && loading)) return
@@ -569,6 +612,16 @@ private fun DiscoverySearchScreen(
                 status = ""
                 return
             }
+            val owner = videoSearchOwner
+            val profile = FeedEngagement.profile(context)
+            if (!append) {
+                directoryPersonalizedOwner = owner?.takeIf {
+                    MobsterSearchAccountApi.available(it) &&
+                        profile.optDouble("personalization_strength",0.65) > 0.0
+                }
+                if (syncedHistory?.enabled == true) changeSyncedHistory("record",clean)
+            }
+            val requestOwner = directoryPersonalizedOwner
             val requestId = searchGeneration
             val requestedPage = if (append) directoryPage + 1 else 0
             val requestedCursor = if (append) directoryCursor ?: return else null
@@ -576,13 +629,18 @@ private fun DiscoverySearchScreen(
             status = if (append) "Loading…" else "Searching videos…"
             scope.launch {
                 try {
-                    val owner = MobsterSession.accountId.value
-                    val profile = FeedEngagement.profile(context)
-                    val response = searchMobsterVideoIndex(clean, requestedPage, cursor = requestedCursor)
+                    if (MobsterSession.accountId.value != owner) return@launch
+                    val response = searchMobsterVideoIndex(clean, requestedPage, cursor = requestedCursor, owner = requestOwner)
                     if (MobsterSession.accountId.value != owner) return@launch
                     if (requestId != searchGeneration || query.trim() != clean || selectedTab != "Web") return@launch
-                    directoryResults = (if (append) directoryResults + personalizeIndexedVideos(response.results, clean, profile)
-                        else personalizeIndexedVideos(response.results, clean, profile)).distinctBy { it.id }
+                    val ordered = if (response.personalized) {
+                        // Keep server ordering; retain local explicit URL blocks.
+                        val blocks = profile.optJSONArray("blocked_urls")
+                        val blocked = if (blocks == null) emptySet() else
+                            (0 until blocks.length()).map { blocks.optString(it) }.toSet()
+                        response.results.filterNot { it.url in blocked }
+                    } else personalizeIndexedVideos(response.results,clean,profile)
+                    directoryResults = (if (append) directoryResults + ordered else ordered).distinctBy { it.id }
                     directoryPage = requestedPage
                     directoryCursor = response.nextCursor
                     directoryHasMore = response.hasMore
@@ -592,13 +650,13 @@ private fun DiscoverySearchScreen(
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
-                    if (requestId == searchGeneration && query.trim() == clean && selectedTab == "Web") {
+                    if (MobsterSession.accountId.value == owner && requestId == searchGeneration && query.trim() == clean && selectedTab == "Web") {
                         directoryError = if (directoryResults.isNotEmpty()) "Couldn't load more results."
                             else "Video search unavailable."
                         status = "Video search unavailable"
                     }
                 } finally {
-                    if (requestId == searchGeneration) loading = false
+                    if (MobsterSession.accountId.value == owner && requestId == searchGeneration) loading = false
                 }
             }
             return
@@ -1045,7 +1103,32 @@ private fun DiscoverySearchScreen(
         }
 
         if (!hasSearched && suggestions.isEmpty() && query.isBlank()) {
-            if (history.isNotEmpty()) {
+            if (MobsterSearchAccountApi.available(videoSearchOwner)) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Sync video search history", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    TextButton(enabled = !historyBusy, onClick = {
+                        changeSyncedHistory(if (syncedHistory?.enabled == true) "disable" else "enable")
+                    }) { Text(if (syncedHistory?.enabled == true) "Turn off" else "Turn on") }
+                }
+                if (historyError.isNotBlank()) Text(historyError,
+                    Modifier.padding(horizontal = MobsterSpacing.md), style = MaterialTheme.typography.bodySmall)
+                if (syncedHistory?.enabled == true) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Synced searches", style = MaterialTheme.typography.titleSmall)
+                        TextButton(enabled = !historyBusy, onClick = { changeSyncedHistory("clear") }) { Text("Clear synced") }
+                    }
+                    syncedHistory?.queries.orEmpty().take(5).forEach { term ->
+                        Text(term, Modifier.fillMaxWidth().clickable { runSearch(term,"Web") }
+                            .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            if (history.isNotEmpty() && syncedHistory?.enabled != true) {
                 Row(
                     Modifier.fillMaxWidth().padding(start = MobsterSpacing.md, end = MobsterSpacing.sm, top = MobsterSpacing.lg),
                     verticalAlignment = Alignment.CenterVertically,
