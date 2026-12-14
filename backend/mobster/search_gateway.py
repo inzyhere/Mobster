@@ -252,11 +252,12 @@ class SearchGateway:
                     raise InvalidVideoCursor("cursor unavailable")
                 state,seen=self.cursor_codec.resolve_with_seen(params["cursor"],scope,page,names)
             each=limit//len(retrieval); extra=limit%len(retrieval)
-            # Skip duplicate-only retrieval windows without changing the
+            # Skip empty or duplicate-only retrieval windows without changing the
             # public page number. All attempts share the normal time budget.
             deadline=time.monotonic()+6.5
             duplicates_suppressed=0
             skipped_windows=0
+            skipped_empty_windows=0
             partial=False
             ranked=[]
             following=state
@@ -291,11 +292,14 @@ class SearchGateway:
                     ranked=unique
                 duplicates_suppressed+=removed
                 more=page<MAX_PAGE and any(not v[2] for v in following.values())
-                if ranked or not removed or not more or failed or attempt==2:
+                if ranked or not self.cursor_codec or not more or failed or attempt==2:
                     break
                 if deadline-time.monotonic()<0.25:
                     break
-                skipped_windows+=1
+                if removed:
+                    skipped_windows+=1
+                else:
+                    skipped_empty_windows+=1
             more=page<MAX_PAGE and any(not v[2] for v in following.values())
             personalized = False
             if owner is not None and ranked:
@@ -314,6 +318,7 @@ class SearchGateway:
             return self.reply(start_response,"200 OK",{"query":query,"page":page,
                 "personalized":personalized,"duplicates_suppressed":duplicates_suppressed,
                 "skipped_duplicate_windows":skipped_windows,
+                "skipped_empty_windows":skipped_empty_windows,
                 "has_more":more,"next_cursor":next_cursor,
                 "results":ranked,"partial":partial or any(v[1] for v in following.values()),
                 "source_label":"Mobster Video Search"})
