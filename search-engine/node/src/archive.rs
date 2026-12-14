@@ -81,7 +81,7 @@ where
     use std::io::SeekFrom;
 
     let _lock = lock_archive(archive_path)?;
-    recover_archive_locked(archive_path)?;
+    recover_for_append_or_replay(archive_path)?;
     let file = OpenOptions::new().read(true).open(archive_path)
         .with_context(|| format!("open WARC archive {} for replay", archive_path.display()))?;
     let archive_len = file.metadata()?.len();
@@ -240,6 +240,47 @@ fn validate_warc_member(bytes: &[u8]) -> bool {
 pub fn recover_archive(archive_path: &Path) -> Result<RecoveryReport> {
     let _lock = lock_archive(archive_path)?;
     recover_archive_locked(archive_path)
+}
+
+// Process-local memo only: never trust a persisted offset after a restart.
+// All callers hold the existing sidecar lock. Metadata changes (including
+// same-length rewrites) invalidate the memo and trigger complete validation.
+#[cfg(unix)]
+type ArchiveStamp = (u64,u64,u64,i64,i64,i64,i64);
+#[cfg(unix)]
+static VERIFIED_ARCHIVE: std::sync::Mutex<Option<(ArchiveStamp,u64)>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(unix)]
+fn archive_stamp(path: &Path) -> std::io::Result<ArchiveStamp> {
+    use std::os::unix::fs::MetadataExt;
+    let m=fs::metadata(path)?;
+    Ok((m.dev(),m.ino(),m.len(),m.mtime(),m.mtime_nsec(),m.ctime(),m.ctime_nsec()))
+}
+
+fn remember_verified_archive(path: &Path, count: u64) {
+    #[cfg(unix)]
+    if let Ok(mut cache)=VERIFIED_ARCHIVE.lock() {
+        *cache=archive_stamp(path).ok().map(|stamp|(stamp,count));
+    }
+    #[cfg(not(unix))]
+    let _=(path,count);
+}
+
+fn recover_for_append_or_replay(archive_path: &Path) -> Result<RecoveryReport> {
+    #[cfg(unix)]
+    if let Ok(stamp)=archive_stamp(archive_path) {
+        if let Ok(cache)=VERIFIED_ARCHIVE.lock() {
+            if let Some((previous,count))=*cache {
+                if previous==stamp {
+                    return Ok(RecoveryReport {complete_members:count,valid_bytes:stamp.2,truncated_bytes:0});
+                }
+            }
+        }
+    }
+    let report=recover_archive_locked(archive_path)?;
+    remember_verified_archive(archive_path,report.complete_members);
+    Ok(report)
 }
 
 fn recover_archive_locked(archive_path: &Path) -> Result<RecoveryReport> {
@@ -522,7 +563,7 @@ fn append_response_internal(
     }
     // A stable sidecar lock serializes recovery and append across processes.
     let _lock = lock_archive(archive_path)?;
-    recover_archive_locked(archive_path)?;
+    let recovered=recover_for_append_or_replay(archive_path)?;
     if let Some(key) = import_key {
         if archive_contains_import_key_locked(archive_path, key)? {
             return Ok(false);
@@ -550,6 +591,7 @@ fn append_response_internal(
         .with_context(|| format!("open WARC parent directory {}", parent.display()))?
         .sync_all()
         .context("sync WARC parent directory after append")?;
+    remember_verified_archive(archive_path,recovered.complete_members.saturating_add(1));
     Ok(true)
 }
 
@@ -665,6 +707,17 @@ mod tests {
                 target,
             ).is_err());
         }
+    }
+
+    #[test]
+    fn append_recovery_memo_invalidates_on_external_tail_change() {
+        let dir=tempdir().unwrap();
+        let path=dir.path().join("memo.warc.gz");
+        append_response(&path,"https://example.org/one","HTTP/1.1 200 OK",&[],b"one").unwrap();
+        OpenOptions::new().append(true).open(&path).unwrap().write_all(b"partial").unwrap();
+        append_response(&path,"https://example.org/two","HTTP/1.1 200 OK",&[],b"two").unwrap();
+        assert_eq!(for_each_response(&path, |_| Ok(())).unwrap(),2);
+        assert_eq!(recover_archive(&path).unwrap().complete_members,2);
     }
 
     #[test]

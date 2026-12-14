@@ -13,7 +13,7 @@ import shutil
 import sqlite3
 import tempfile
 import time
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, unquote, parse_qsl
 
 from video_crawl_round import crawl_round
 
@@ -49,8 +49,17 @@ def inventory(lines):
     return Counter(host for url in dict.fromkeys(lines) if (host := candidate_host(url)))
 
 
+def is_navigation(url):
+    p=urlsplit(url)
+    return (bool(set(unquote(p.path).casefold().split("/")) &
+                 {"search","category","categories","tag","tags","hashtags","playlist","playlists"})
+            or any(k.casefold() in {"search","search_query","title_op","sort","order","page","offset"}
+                   for k,_ in parse_qsl(p.query,keep_blank_values=True)))
+
+
 def select(lines, approved):
-    return [url for url in dict.fromkeys(lines) if candidate_host(url) in approved]
+    return [url for url in dict.fromkeys(lines)
+            if candidate_host(url) in approved and not is_navigation(url)]
 
 
 def frontier_status(data, approved, now=None):

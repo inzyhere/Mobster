@@ -1294,11 +1294,22 @@ fn extract_html_video_metadata_for_page(input: &str, page_url: Option<&str>) -> 
 
 const PRIMARY_VIDEO_MARKER: &str = "primary-video-v1";
 
+/// Reject explicit search/navigation URLs while retaining real video IDs
+/// and ordinary watch-page parameters. Discovery may still use sitemaps.
+fn video_navigation_url(url: &Url) -> bool {
+    let path=url.path().to_ascii_lowercase();
+    if path.split('/').any(|p| matches!(p,"search"|"category"|"categories"|"tag"|"tags"|"hashtags"|"playlist"|"playlists")) {
+        return true;
+    }
+    url.query_pairs().any(|(key,_)| matches!(key.to_ascii_lowercase().as_str(),
+        "search"|"search_query"|"title_op"|"sort"|"order"|"page"|"offset"))
+}
+
 /// Only fetched, single-video watch pages qualify; generic embedded videos do not.
 fn primary_video_page(input: &str, url: &str, entries: &[(String, VideoMetadata)]) -> bool {
     if entries.len()!=1 || !html_has_video_metadata(input) { return false; }
     let Ok(parsed)=Url::parse(url) else { return false };
-    if parsed.scheme()!="https" { return false; }
+    if parsed.scheme()!="https" || video_navigation_url(&parsed) { return false; }
     let host=parsed.host_str().unwrap_or("").to_ascii_lowercase();
     let blocked_hosts=["wikipedia.org","wikimedia.org","blogspot.com","wordpress.com","reddit.com","quora.com","medium.com"];
     if blocked_hosts.iter().any(|h| host==*h || host.ends_with(&format!(".{h}"))) { return false; }
@@ -1712,6 +1723,7 @@ fn ingest_warc_from(index: &Index, fields: &Fields, input: &Path, start_offset: 
         if (searchable_body.is_empty() && content_type != "video") || video_entries.is_empty() { return Ok(()); }
         let primary_video = is_html && content_type=="video"
             && primary_video_page(&raw,&indexed_url,&video_entries)
+            && Url::parse(&normalized_url).is_ok_and(|url| !video_navigation_url(&url))
             && indexed_host==host;
 
         // Delete old page records once per URL, before adding any new entries.
@@ -3535,6 +3547,18 @@ mod tests {
     use super::*;
 
 
+
+    #[test]
+    fn search_navigation_is_not_a_watch_page() {
+        for raw in ["https://example.org/search/videos/a?search_query=Beach",
+                    "https://example.org/video/hashtags/Classicalworks",
+                    "https://example.org/video/rs?page=3",
+                    "https://example.org/video/rs/BGP?title_op=word"] {
+            assert!(video_navigation_url(&Url::parse(raw).unwrap()));
+        }
+        assert!(!video_navigation_url(&Url::parse("https://example.org/watch?v=abc").unwrap()));
+        assert!(!video_navigation_url(&Url::parse("https://example.org/sitemap.xml").unwrap()));
+    }
 
     #[test]
     fn cjk_title_grams_match_inner_words_without_spaces() {

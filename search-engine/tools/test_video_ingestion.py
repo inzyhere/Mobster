@@ -15,6 +15,13 @@ class VideoIngestionTests(unittest.TestCase):
         self.assertEqual(inventory(urls)["example.org"],1)
         self.assertEqual(select(urls,{"example.org"}),[urls[0]])
 
+    def test_navigation_not_selected_for_crawl(self):
+        urls=["https://example.org/search/videos/a?search_query=Beach",
+              "https://example.org/video/hashtags/Classical",
+              "https://example.org/video/a?page=3",
+              "https://example.org/watch?v=abc"]
+        self.assertEqual(select(urls,{"example.org"}),[urls[-1]])
+
     def test_scope_and_resume_status(self):
         with TemporaryDirectory() as tmp:
             data=Path(tmp)

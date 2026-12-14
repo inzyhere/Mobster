@@ -361,6 +361,7 @@ fn enqueue_discovered_links(
     let now = unix_now();
     for link in links {
         let Ok(parsed) = crate::url_safety::canonicalize_discovery_url(&link) else { continue };
+        if crate::video_navigation_url(&parsed) { continue; }
         let Some(host) = parsed.host_str() else { continue };
         let path = parsed.path().to_ascii_lowercase();
         if [".m3u8", ".mpd", ".mp4", ".webm", ".mp3", ".m4a", ".jpg", ".png", ".pdf", ".zip"]

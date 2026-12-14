@@ -102,9 +102,18 @@ def row(title,url,*,thumbnail=None,duration=0,published=None,creator=None,provid
         "source_label":provider,"playback_policy":"source_page_only"}
 
 
+def video_navigation_url(url):
+    p=urlsplit(url)
+    parts=set(unquote(p.path).casefold().split("/"))
+    if parts & {"search","category","categories","tag","tags","hashtags","playlist","playlists"}:
+        return True
+    return any(k.casefold() in {"search","search_query","title_op","sort","order","page","offset"}
+               for k,_ in parse_qsl(p.query,keep_blank_values=True))
+
+
 def specific_video_metadata(title,url,thumbnail):
     """Conservative branding/navigation rejection, not a playback or safety check."""
-    if not isinstance(title,str) or not title.strip():
+    if not isinstance(title,str) or not title.strip() or video_navigation_url(url):
         return False
     host=urlsplit(url).hostname or ""
     title_key="".join(c for c in title.casefold() if c.isalnum())
