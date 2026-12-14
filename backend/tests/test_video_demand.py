@@ -89,12 +89,27 @@ class WatchTests(unittest.TestCase):
         with patch.dict(os.environ, {'MOBSTER_TAVILY_API_KEY':'fixture',
                                     'MOBSTER_FREE_URL_DISCOVERY':'tavily'}, clear=True):
             self.assertIn('tavily', [p.name for p in providers()])
-            with patch.object(adapters, '_request', return_value={'results':[]}) as request:
+            usage = {'account': {'current_plan':'Researcher', 'plan_usage':10,
+                                 'plan_limit':1000, 'paygo_usage':0, 'paygo_limit':0},
+                     'key': {'usage':10, 'limit':100}}
+            with patch.object(adapters, '_request', side_effect=[usage, {'results':[]}]) as request:
                 self.assertEqual(list(tavily('ocean')), [])
+                self.assertEqual(request.call_args_list[0].args[0], 'https://api.tavily.com/usage')
                 self.assertEqual(request.call_args.args[1]['Authorization'], 'Bearer fixture')
                 body=json.loads(request.call_args.args[2])
                 self.assertEqual(body['search_depth'], 'basic')
                 self.assertFalse(body['auto_parameters'])
+            for changes in ({'paygo_limit':None}, {'paygo_limit':100},
+                            {'plan_usage':999}, {'current_plan':'Bootstrap'}):
+                denied = {**usage, 'account': {**usage['account'], **changes}}
+                with patch.object(adapters, '_request', return_value=denied) as request:
+                    with self.assertRaises(ValueError):
+                        tavily('ocean')
+                    self.assertEqual(request.call_count, 1)
+            with patch.object(adapters, '_request', return_value={**usage, 'key':{'usage':10,'limit':10}}) as request:
+                with self.assertRaises(ValueError):
+                    tavily('ocean')
+                self.assertEqual(request.call_count, 1)
         with patch.dict(os.environ, {'MOBSTER_TAVILY_API_KEY':'fixture',
                                     'MOBSTER_TAVILY_KEY':'different',
                                     'MOBSTER_FREE_URL_DISCOVERY':'tavily'}, clear=True):
