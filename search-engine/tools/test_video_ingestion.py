@@ -27,7 +27,7 @@ class VideoIngestionTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             data=Path(tmp)
             with closing(sqlite3.connect(data/"frontier.sqlite")) as db, db:
-                db.execute("CREATE TABLE frontier(host,depth,state,next_fetch_at,lease_until,url TEXT DEFAULT '')")
+                db.execute("CREATE TABLE frontier(host,depth,state,next_fetch_at,lease_until,url TEXT DEFAULT '',completed_at INTEGER)")
                 db.execute("CREATE TABLE origin_schedule(host,next_allowed_at)")
                 db.executemany("INSERT INTO frontier(host,depth,state,next_fetch_at,lease_until) VALUES(?,?,?,?,?)",[
                     ("example.org",0,"queued",10,None),
@@ -55,3 +55,24 @@ class VideoIngestionTests(unittest.TestCase):
                            ["https://example.org/watch/1"],{"example.org"},run=run)
             self.assertEqual(len(calls),1)
             self.assertTrue(calls[0][1]["seed_only"])
+
+
+    def test_idle_frontier_reports_stale_reviewed_pages_due_for_recrawl(self):
+        from video_ingestion import RECRAWL_AGE_SECONDS
+        with TemporaryDirectory() as tmp:
+            data=Path(tmp)
+            now=2*RECRAWL_AGE_SECONDS
+            cutoff=now-RECRAWL_AGE_SECONDS
+            with closing(sqlite3.connect(data/"frontier.sqlite")) as db, db:
+                db.execute("CREATE TABLE frontier(host,depth,state,next_fetch_at,lease_until,url,completed_at)")
+                db.execute("CREATE TABLE origin_schedule(host,next_allowed_at)")
+                db.executemany("INSERT INTO frontier VALUES(?,?,?,?,?,?,?)",[
+                    ("example.org",0,"done",0,None,"https://example.org/w/stale",cutoff),
+                    ("example.org",0,"done",0,None,"https://example.org/w/fresh",cutoff+1),
+                    ("example.org",0,"done",0,None,"https://example.org/w/unknown",None),
+                    ("other.org",1,"done",0,None,"https://other.org/w/unreviewed",cutoff)])
+            self.assertEqual(frontier_status(data,{"example.org"},now=now),
+                             dict(ready=1,pending=0,done=3,failed=0))
+            with closing(sqlite3.connect(data/"frontier.sqlite")) as db, db:
+                db.execute("INSERT INTO origin_schedule VALUES('example.org',?)",(now+1,))
+            self.assertEqual(frontier_status(data,{"example.org"},now=now)["ready"],0)
