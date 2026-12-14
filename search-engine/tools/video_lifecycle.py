@@ -23,6 +23,7 @@ from video_dataset_rotation import rotate
 from common_crawl_cdx_manifest import latest_collection
 from bulk_video_archive import bootstrap
 from federated_video_catalogue import discover_catalogue
+from lightweight_video_discovery import sample as sample_cdx
 from mobster.crawled_video_snapshot import directory_manifest, directory_batches, import_snapshot
 
 
@@ -167,7 +168,7 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
               run_cycle=cycle,run_publish=publish,sleep=time.sleep,auto_discover=False,
               dataset_crawl=None,dataset_mib=768,dataset_partitions=4,existing_samples=(),
               archive_parquet=(),archive_limit=120,archive_mib=24,run_archive=bootstrap,
-              federated=False,run_catalogue=discover_catalogue):
+              federated=False,run_catalogue=discover_catalogue,lightweight_cdx=None,run_cdx=sample_cdx):
     if not 1<=cycles<=96 or not 300<=interval<=86400:
         raise ValueError("invalid cycle/interval bounds")
     if encoder is not None and not dsn:
@@ -187,6 +188,10 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
         if dataset_crawl=='latest':
             dataset_crawl=latest_collection()
             print(json.dumps({'selected_collection':dataset_crawl}),flush=True)
+        if lightweight_cdx=='latest':
+            lightweight_cdx=latest_collection()
+        if lightweight_cdx and not auto_discover:
+            raise ValueError('lightweight CDX requires automatic discovery')
         for n in range(cycles):
             if min(shutil.disk_usage(data).free,shutil.disk_usage(work).free)<512*1024**2:
                 raise RuntimeError("disk reserve reached")
@@ -228,8 +233,17 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
                     extra.extend(catalogue_urls)
                     print(json.dumps({"federated_candidates":len(catalogue_urls)}),flush=True)
                     stage="discovery"
+                cdx_urls=[]
+                if lightweight_cdx:
+                    stage="lightweight_cdx"
+                    cdx_work=work/"lightweight-cdx"/lightweight_cdx
+                    cdx_urls=run_cdx(cdx_work,lightweight_cdx)
+                    options["cdx_work"]=cdx_work
+                    options["cdx_candidates"]=cdx_urls
+                    extra.extend(cdx_urls)
+                    stage="discovery"
                 if auto_discover:
-                    hosts,selected,added=expand_scope(data,work,hosts,extra,[*catalogue_urls,*archive_urls])
+                    hosts,selected,added=expand_scope(data,work,hosts,extra,[*catalogue_urls,*archive_urls,*cdx_urls])
                     options["sitemap_hosts"]=selected
                     print(json.dumps({"automatic_scope":len(hosts),"new_hosts":added,
                                       "sitemap_hosts":len(selected)}),flush=True)
@@ -273,6 +287,7 @@ def main():
     p.add_argument("--embeddings",action="store_true")
     p.add_argument("--auto-discover",action="store_true",help="automatically expand bounded provisional crawl scope")
     p.add_argument("--federated-catalogue",action="store_true",help="include public federated publisher catalogue discovery")
+    p.add_argument("--lightweight-cdx",help="sample small public CDX index ranges; latest or collection ID")
     p.add_argument("--dataset-crawl",help="opt in to downloading additional URL-index partitions")
     p.add_argument("--dataset-mib",type=int,default=768)
     p.add_argument("--dataset-partitions",type=int,default=4)
@@ -283,6 +298,7 @@ def main():
     args=p.parse_args()
     if args.federated_catalogue and not args.auto_discover: p.error("federated catalogue requires --auto-discover")
     if args.archive_parquet and not args.auto_discover: p.error("archive bootstrap requires --auto-discover")
+    if args.lightweight_cdx and not args.auto_discover: p.error('lightweight CDX requires --auto-discover')
     if args.dataset_crawl and not args.auto_discover: p.error("dataset rotation requires --auto-discover")
     if len(args.candidates)>8: p.error("at most eight candidate files")
     if args.embeddings and not args.apply_rehearsal: p.error("embeddings require rehearsal publication")
@@ -297,7 +313,7 @@ def main():
               dataset_crawl=args.dataset_crawl,dataset_mib=args.dataset_mib,
               dataset_partitions=args.dataset_partitions,existing_samples=args.existing_sample,
               archive_parquet=args.archive_parquet,archive_limit=args.archive_limit,archive_mib=args.archive_mib,
-              federated=args.federated_catalogue)
+              federated=args.federated_catalogue,lightweight_cdx=args.lightweight_cdx)
 
 
 if __name__=="__main__":

@@ -14,6 +14,7 @@ from discover_video_publishers import approved_hosts, atomic_write, discover, ac
 from video_ingestion import candidate_host, is_navigation, read_lines, ingest, frontier_status
 from mobster.video_search import public_url, document_page
 from federated_video_catalogue import acknowledge_catalogue
+from lightweight_video_discovery import acknowledge as acknowledge_cdx
 
 WATCH = re.compile(r"/(?:watch|watch-online|video|videos|episode|episodes|shorts|reels|talks|w)/[^/?]+", re.I)
 MAX_INVENTORY = 200
@@ -105,7 +106,7 @@ def merge_seeds(sources, approved, *, metadata_candidates=()):
 
 def cycle(binary,data,work,hosts,extra,*,max_maps=2,pages=100,seconds=120,rounds=1,
           run_discovery=discover,run_ingestion=ingest,sitemap_hosts=None,archive_candidates=(),
-          catalogue_path=None,catalogue_candidates=()):
+          catalogue_path=None,catalogue_candidates=(),cdx_work=None,cdx_candidates=()):
     data,work=Path(data).resolve(),Path(work).resolve()
     if data==work or data in work.parents:
         raise ValueError("work directory must be outside crawler data")
@@ -120,7 +121,7 @@ def cycle(binary,data,work,hosts,extra,*,max_maps=2,pages=100,seconds=120,rounds
         # Only scan the bounded active discovery batch for new link promotions.
         active=approved if sitemap_hosts is None else set(sitemap_hosts)
         observed=reviewed_frontier_candidates(data,active)
-        seeds=merge_seeds([observed,extra],approved,metadata_candidates=[*catalogue_candidates,*archive_candidates,*sitemap])
+        seeds=merge_seeds([cdx_candidates,observed,extra],approved,metadata_candidates=[*catalogue_candidates,*archive_candidates,*sitemap])
         atomic_write(work/"combined-seeds.txt",("".join(u+"\n" for u in seeds)).encode())
         result=None
         acknowledged=0
@@ -132,6 +133,8 @@ def cycle(binary,data,work,hosts,extra,*,max_maps=2,pages=100,seconds=120,rounds
             acknowledged=acknowledge(work/"publisher-state",accepted)
             if catalogue_path is not None:
                 acknowledge_catalogue(catalogue_path,set(accepted))
+            if cdx_work is not None:
+                acknowledge_cdx(cdx_work,set(accepted))
         review=publisher_inventory(data,approved,extra)
         atomic_write(work/"publisher-review.json",json.dumps(review,ensure_ascii=False,indent=2).encode())
         summary={"approved_hosts":len(hosts),"sitemap_candidates":len(sitemap),

@@ -1,0 +1,164 @@
+"""Bounded stratified sampling of public Common Crawl ZipNum index ranges."""
+import gzip
+import hashlib
+import io
+import json
+import re
+import time
+from collections import defaultdict
+from pathlib import Path
+from http.client import HTTPException
+from urllib.parse import urlsplit, unquote
+from urllib.request import Request, build_opener, ProxyHandler
+
+from common_crawl_index_sample import BASE, CRAWL, NoRedirect
+from discover_video_publishers import atomic_write
+from open_web_video_seeds import WATCH, DOCUMENT
+from mobster.video_search import public_url, document_page
+from video_ingestion import candidate_host, is_navigation
+
+WINDOW=65536
+BLOCK_MAX=2*1024*1024
+EXPANDED_MAX=16*1024*1024
+STRATA=32
+ROUNDS=4
+MAX_CANDIDATES=1200
+PER_HOST=8
+
+
+def request_range(client,path,start,length,*,size=None):
+    req=Request(BASE+path,headers={"Range":f"bytes={start}-{start+length-1}",
+                    "Accept-Encoding":"identity","User-Agent":"MobsterIndexSample/1.0"})
+    with client.open(req,timeout=30) as r:
+        if r.status!=206 or r.headers.get("Content-Encoding","identity").lower()!="identity":
+            raise ValueError("expected partial response")
+        match=re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)",r.headers.get("Content-Range",""))
+        if not match:
+            raise ValueError("missing range metadata")
+        a,b,total=map(int,match.groups())
+        if a!=start or b!=min(start+length-1,total-1) or total<=b or (size is not None and total!=size):
+            raise ValueError("incorrect range")
+        raw=r.read(length+1)
+        if len(raw)!=b-a+1:
+            raise ValueError("incorrect range body size")
+        return raw,total
+
+
+def block_records(raw,*,starts_at_zero=False,ends_at_eof=False):
+    lines=raw.split(b"\n")
+    if not starts_at_zero:
+        lines=lines[1:]
+    if not ends_at_eof:
+        lines=lines[:-1]
+    records=[]
+    for line in lines:
+        parts=line.split(b"\t")
+        if len(parts)!=5:
+            continue
+        _,filename,offset,length,_=parts
+        if not re.fullmatch(rb"cdx-\d+\.gz",filename):
+            continue
+        if not offset.isdigit() or not length.isdigit() or len(offset)>18 or len(length)>10:
+            continue
+        offset,length=int(offset),int(length)
+        if 0<length<=BLOCK_MAX:
+            records.append((filename.decode("ascii"),offset,length))
+    return records
+
+
+def balanced(lanes):
+    keys=sorted(lanes,key=lambda h:hashlib.sha256(h.encode()).digest())
+    return [lanes[h][i] for i in range(PER_HOST) for h in keys if i<len(lanes[h])][:MAX_CANDIDATES]
+
+
+def extract_block(raw):
+    with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
+        expanded=stream.read(EXPANDED_MAX+1)
+    if len(expanded)>EXPANDED_MAX:
+        raise ValueError("expanded CDX block exceeds limit")
+    lanes=defaultdict(list)
+    seen=set()
+    for line in expanded.splitlines():
+        try:
+            _,_,payload=line.split(b" ",2)
+            item=json.loads(payload)
+        except (ValueError,UnicodeError):
+            continue
+        if not isinstance(item,dict) or str(item.get("status"))!="200" or item.get("mime")!="text/html":
+            continue
+        url=public_url(item.get("url"))
+        if not url or url in seen or document_page(url) or is_navigation(url):
+            continue
+        p=urlsplit(url)
+        path=unquote(p.path).lower()
+        if re.search(DOCUMENT,path) or not (re.search(WATCH,path) or
+               (path=="/watch" and re.search(r"(^|&)v=[\w-]+(&|$)",p.query))):
+            continue
+        if path.endswith((".mp4",".m3u8",".mpd",".pdf",".webm")):
+            continue
+        host=candidate_host(url)
+        if host and len(lanes[host])<PER_HOST:
+            lanes[host].append(url)
+            seen.add(url)
+    return balanced(lanes)
+
+
+def sample(work,crawl,*,now=None,client=None,read_range=request_range,sleep=time.sleep):
+    if not CRAWL.fullmatch(crawl):
+        raise ValueError("invalid Common Crawl collection")
+    work=Path(work)
+    work.mkdir(parents=True,exist_ok=True)
+    path=work/"cdx-sampling.json"
+    now=int(time.time()) if now is None else now
+    state=json.loads(path.read_text()) if path.exists() else {"crawl":crawl,"cursor":0,"pending":[],"next_due":0}
+    if state.get("crawl")!=crawl or not isinstance(state.get("pending"),list) or len(state["pending"])>MAX_CANDIDATES:
+        raise ValueError("invalid sampler checkpoint")
+    if state["pending"] or now<state["next_due"]:
+        return state["pending"]
+    client=client or build_opener(ProxyHandler({}),NoRedirect())
+    prefix=f"cc-index/collections/{crawl}/indexes/"
+    manifest=prefix+"cluster.idx"
+    lanes=defaultdict(list)
+    try:
+        _,total=read_range(client,manifest,0,WINDOW)
+        cursor=state["cursor"]
+        for i in range(ROUNDS):
+            n=cursor+i
+            stratum=(n*13)%STRATA
+            pass_no=n//STRATA
+            lower=total*stratum//STRATA
+            upper=total*(stratum+1)//STRATA
+            width=max(1,upper-lower)
+            offset=min(total-1,lower+(width*(2*(pass_no%17)+1))//34)
+            sleep(2)
+            raw,_=read_range(client,manifest,offset,WINDOW,size=total)
+            blocks=block_records(raw,starts_at_zero=offset==0,ends_at_eof=offset+len(raw)==total)
+            if blocks:
+                name,begin,length=blocks[(pass_no+stratum)%len(blocks)]
+                sleep(2)
+                body,_=read_range(client,prefix+name,begin,length)
+                for u in extract_block(body):
+                    h=candidate_host(u)
+                    if u not in lanes[h] and len(lanes[h])<PER_HOST:
+                        lanes[h].append(u)
+            state["cursor"]=n+1
+            state["pending"]=balanced(lanes)
+            atomic_write(path,json.dumps(state).encode())
+        state["next_due"]=now+1800
+        print(json.dumps({"lightweight_cdx":"ok","candidates":len(state["pending"]),
+                          "hosts":len(lanes),"strata":STRATA,"cursor":state["cursor"]}),flush=True)
+    except (OSError,ValueError,EOFError,HTTPException) as exc:
+        state["pending"]=balanced(lanes)
+        state["next_due"]=now+3600
+        print(json.dumps({"lightweight_cdx":"deferred","error_type":type(exc).__name__,
+                          "http_status":getattr(exc,"code",None),"candidates":len(state["pending"])}),flush=True)
+    atomic_write(path,json.dumps(state).encode())
+    return state["pending"]
+
+
+def acknowledge(work,accepted):
+    path=Path(work)/"cdx-sampling.json"
+    if path.exists() and accepted:
+        state=json.loads(path.read_text())
+        state["pending"]=[u for u in state["pending"] if u not in accepted]
+        atomic_write(path,json.dumps(state).encode())
