@@ -81,6 +81,25 @@ class WatchTests(unittest.TestCase):
         with patch.dict(os.environ, {'MOBSTER_BRAVE_SEARCH_KEY':'unused'}, clear=True):
             self.assertEqual([p.name for p in providers()], ['sepia', 'archive'])
 
+    def test_tavily_deployed_key_requires_grant_and_keeps_basic_search(self):
+        from backend.mobster.video_discovery_providers import tavily
+        from backend.mobster import video_discovery_providers as adapters
+        with patch.dict(os.environ, {'MOBSTER_TAVILY_API_KEY':'fixture'}, clear=True):
+            self.assertEqual([p.name for p in providers()], ['sepia', 'archive'])
+        with patch.dict(os.environ, {'MOBSTER_TAVILY_API_KEY':'fixture',
+                                    'MOBSTER_FREE_URL_DISCOVERY':'tavily'}, clear=True):
+            self.assertIn('tavily', [p.name for p in providers()])
+            with patch.object(adapters, '_request', return_value={'results':[]}) as request:
+                self.assertEqual(list(tavily('ocean')), [])
+                self.assertEqual(request.call_args.args[1]['Authorization'], 'Bearer fixture')
+                body=json.loads(request.call_args.args[2])
+                self.assertEqual(body['search_depth'], 'basic')
+                self.assertFalse(body['auto_parameters'])
+        with patch.dict(os.environ, {'MOBSTER_TAVILY_API_KEY':'fixture',
+                                    'MOBSTER_TAVILY_KEY':'different',
+                                    'MOBSTER_FREE_URL_DISCOVERY':'tavily'}, clear=True):
+            self.assertNotIn('tavily', [p.name for p in providers()])
+
     def test_format_and_language_variants(self):
         cases = [('ocean interviews', 'Ocean interview'),
                  ('camera tutorials in hindi', 'Camera ट्यूटोरियल हिंदी')]
