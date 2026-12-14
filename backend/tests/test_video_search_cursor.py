@@ -125,3 +125,33 @@ class VideoCursorTests(unittest.TestCase):
             codec=gateway.cursor_codec
             state=codec.resolve(second["next_cursor"],codec.scope("camera",1,["rust"]),2,["rust"])
             self.assertEqual(state["rust"][0],4)
+
+
+    def test_filtered_empty_windows_continue_with_signed_offsets(self):
+        from backend.mobster.video_search import row
+        gateway=SearchGateway(MagicMock(),enabled=True,cursor_secret=b"x"*32)
+        irrelevant=row("Cooking rice","https://example.org/watch/rice",provider="Index")
+        relevant=row("Camera tutorial","https://example.org/watch/camera",provider="Index")
+        with patch("backend.mobster.search_gateway.gather",side_effect=[
+                ({"rust":([irrelevant],True)},[]),
+                ({"rust":([],True)},[]),
+                ({"rust":([relevant],True)},[])]) as gather:
+            body=json.loads(gateway({"PATH_INFO":"/search","REQUEST_METHOD":"GET",
+                "QUERY_STRING":"q=camera&limit=1"},MagicMock())[0])
+        self.assertEqual(gather.call_count,3)
+        self.assertEqual(body["results"][0]["url"],relevant["url"])
+        self.assertEqual(body["skipped_empty_windows"],2)
+        self.assertEqual(body["skipped_duplicate_windows"],0)
+        codec=gateway.cursor_codec
+        state=codec.resolve(body["next_cursor"],codec.scope("camera",1,["rust"]),1,["rust"])
+        self.assertEqual(state["rust"][0],3)
+
+    def test_legacy_offset_only_search_does_not_skip_windows(self):
+        gateway=SearchGateway(MagicMock(),enabled=True)
+        with patch("backend.mobster.search_gateway.gather",
+                   return_value=({"rust":([],True)},[])) as gather:
+            body=json.loads(gateway({"PATH_INFO":"/search","REQUEST_METHOD":"GET",
+                "QUERY_STRING":"q=camera&limit=1"},MagicMock())[0])
+        self.assertEqual(gather.call_count,1)
+        self.assertTrue(body["has_more"])
+        self.assertIsNone(body["next_cursor"])
