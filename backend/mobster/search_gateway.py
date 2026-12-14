@@ -202,7 +202,8 @@ class SearchGateway:
                 with self.index_connection_factory() as db:
                     with db.cursor() as cur:
                         cur.execute("SET LOCAL statement_timeout='1500ms'")
-                    return search_index(db,query,position,count,**({'safe_only':True} if self.safe_only else {}))
+                    return search_index(db,query,position,count,**({'safe_only':True} if self.safe_only else {}),
+                                        **({'suggestions':True} if params.get('kind')=='suggest' else {}))
             index_lanes=[]
             if self.index_connection_factory is not None:
                 index_lanes.append(("index",durable))
@@ -213,7 +214,7 @@ class SearchGateway:
                 if not index_lanes: rows=[]
                 else:
                     completed,_=gather([(name,lambda fn=fn:fn(limit,0)) for name,fn in index_lanes],deadline=2.5)
-                    rows=rank(query,[r for batch,_ in completed.values() for r in batch])[:limit]
+                    rows=rank(query,[r for batch,_ in completed.values() for r in batch],suggestions=True)[:limit]
                 return self.reply(start_response,"200 OK",{"query":query,"page":page,
                     "has_more":False,"results":rows,"source_label":"Mobster Video Search"})
             # Serve our own index only. Provider APIs are offline ingestion
