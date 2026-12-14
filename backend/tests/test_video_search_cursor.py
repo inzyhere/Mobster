@@ -64,3 +64,45 @@ class VideoCursorTests(unittest.TestCase):
             self.assertEqual([c.args[1:] for c in durable.call_args_list],
                              [("suits",0,10),("suits",0,10)])
             self.assertIn("page=1",gateway.opener.open.call_args.args[0].full_url)
+
+
+    def test_v2_window_bounds_and_legacy_v1_compatibility(self):
+        import base64
+        from backend.mobster.video_search_cursor import MAX_CURSOR,MAX_SEEN
+        codec=VideoSearchCursor(b"x"*32,clock=lambda:1000)
+        names=["index","rust","vector","semantic"]
+        scope=codec.scope("camera",20,names,owner="account-a")
+        state=codec.initial(names)
+        tags=[codec.fingerprint(scope,str(i)) for i in range(MAX_SEEN+20)]
+        token=codec.issue(scope,1,state,seen=tags)
+        self.assertLessEqual(len(token),MAX_CURSOR)
+        self.assertEqual(codec.resolve_with_seen(token,scope,1,names),(state,tags[-MAX_SEEN:]))
+        other=codec.scope("camera",20,names,owner="account-b")
+        self.assertNotEqual(codec.fingerprint(scope,"id"),codec.fingerprint(other,"id"))
+        with self.assertRaises(InvalidVideoCursor):
+            codec.resolve_with_seen(token,other,1,names)
+        raw=json.dumps([1,2800,scope,1,state],separators=(",",":"),sort_keys=True).encode()
+        legacy=base64.urlsafe_b64encode(raw+codec._mac(raw)).decode().rstrip("=")
+        self.assertEqual(codec.resolve_with_seen(legacy,scope,1,names),(state,[]))
+
+    def test_gateway_suppresses_cross_page_canonical_duplicates(self):
+        from backend.mobster.video_search import row
+        gateway=SearchGateway(MagicMock(),enabled=True,cursor_secret=b"x"*32)
+        a=row("Camera review","https://youtu.be/abcdefghijk",provider="Index")
+        alias=row("Camera review","https://www.youtube.com/watch?v=abcdefghijk",provider="Index")
+        b=row("Camera tutorial","https://example.org/watch/b",provider="Index")
+        start=MagicMock()
+        def request(**params):
+            return json.loads(gateway({"PATH_INFO":"/search","REQUEST_METHOD":"GET",
+                                       "QUERY_STRING":urlencode(params)},start)[0])
+        with patch("backend.mobster.search_gateway.gather",side_effect=[
+                ({"rust":([a],True)},[]),({"rust":([alias],True)},[]),
+                ({"rust":([b],False)},[])]):
+            first=request(q="camera",limit=1)
+            second=request(q="camera",limit=1,page=1,cursor=first["next_cursor"])
+            self.assertEqual(second["results"],[])
+            self.assertEqual(second["duplicates_suppressed"],1)
+            self.assertTrue(second["has_more"])
+            third=request(q="camera",limit=1,page=2,cursor=second["next_cursor"])
+            self.assertEqual(third["results"][0]["url"],b["url"])
+            self.assertFalse(third["has_more"])
