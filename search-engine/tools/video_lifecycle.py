@@ -23,7 +23,7 @@ from video_dataset_rotation import rotate
 from common_crawl_cdx_manifest import latest_collection
 from bulk_video_archive import bootstrap
 from federated_video_catalogue import discover_with_bootstrap
-from lightweight_video_discovery import sample as sample_cdx
+from lightweight_video_discovery import rotating_sample as sample_cdx
 from mobster.crawled_video_snapshot import directory_manifest, directory_batches, import_snapshot
 
 
@@ -373,7 +373,7 @@ def main():
     p.add_argument("--embeddings",action="store_true")
     p.add_argument("--auto-discover",action="store_true",help="automatically expand bounded provisional crawl scope")
     p.add_argument("--federated-catalogue",action="store_true",help="include public federated publisher catalogue discovery")
-    p.add_argument("--lightweight-cdx",help="sample small public CDX index ranges; latest or collection ID")
+    p.add_argument("--lightweight-cdx",help="rotate bounded public CDX range and publisher-prefix discovery; latest or collection ID")
     p.add_argument("--dataset-crawl",help="opt in to downloading additional URL-index partitions")
     p.add_argument("--dataset-mib",type=int,default=768)
     p.add_argument("--dataset-partitions",type=int,default=4)
