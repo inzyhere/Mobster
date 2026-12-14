@@ -218,5 +218,6 @@ def load_search_profile(account_id):
 search_api = SearchGateway(api, authenticate_bearer=authenticate_bearer,
                            profile_loader=load_search_profile, enabled=os.environ.get("MOBSTER_SEARCH_GATEWAY_ENABLED", "false").strip().lower() == "true",
                            index_connection_factory=connect_database, cursor_secret=CURSOR_SECRET,
+                           vector_enabled=os.environ.get("MOBSTER_VIDEO_VECTOR_SEARCH_ENABLED","false").strip().lower()=="true",
                            rust_enabled=os.environ.get("MOBSTER_RUST_VIDEO_SEARCH_ENABLED","false").strip().lower()=="true")
 app = PrefixAndHealthMiddleware(DatabaseRateLimitMiddleware(search_api, connect_database, CURSOR_SECRET))

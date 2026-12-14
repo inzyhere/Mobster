@@ -96,10 +96,11 @@ def validate_response(raw, params):
 
 
 class SearchGateway:
-    def __init__(self, application, *, enabled=False, index_connection_factory=None, rust_enabled=True, cursor_secret=None, authenticate_bearer=None, profile_loader=None):
+    def __init__(self, application, *, enabled=False, index_connection_factory=None, rust_enabled=True, cursor_secret=None, authenticate_bearer=None, profile_loader=None, vector_enabled=False):
         self.application = application
         self.authenticate_bearer = authenticate_bearer
         self.profile_loader = profile_loader
+        self.vector_enabled = vector_enabled
         self.enabled = enabled
         self.index_connection_factory = index_connection_factory
         self.rust_enabled = rust_enabled
@@ -212,7 +213,18 @@ class SearchGateway:
                     "has_more":False,"results":rows,"source_label":"Mobster Video Search"})
             # Serve our own index only. Provider APIs are offline ingestion
             # tools, not query-time dependencies or substitutes for crawling.
-            retrieval=index_lanes
+            retrieval=list(index_lanes)
+            # Rehearsal-only optional lane: never replace the base lexical lane,
+            # never consume autocomplete or explicit episode requests.
+            from .video_search import episode
+            if self.vector_enabled and self.index_connection_factory is not None and not episode(query) and limit>=2:
+                def vector(count,position):
+                    from .video_search_vectors import recall
+                    with self.index_connection_factory() as db:
+                        with db.cursor() as cur:
+                            cur.execute("SET LOCAL statement_timeout='1500ms'")
+                        return recall(db,query,position,count)
+                retrieval.append(("vector",vector))
             if not retrieval:
                 return self.reply(start_response,"503 Service Unavailable",{"code":"index_unavailable"})
             # Fixed allocation preserves lane pagination and total result bounds.
