@@ -1377,7 +1377,10 @@ class PostgresFeedRepository:
         """
         if not account_id:
             return {}, {}
-        return self._ranking_profile([], account_id, None, "home")
+        profile, catalogue = self._ranking_profile([], account_id, None, "home")
+        from .creator_suppression_service import get_suppressions
+        profile["hidden_creators"] = get_suppressions(self.connection, account_id)["keys"]
+        return profile, catalogue
 
     def _ranking_profile(self, candidates, account_id, session_id, surface):
         content_ids = [item["contentId"] for item in candidates]
@@ -1488,11 +1491,16 @@ class PostgresFeedRepository:
                            WHERE (b.blocker_account_id = %s::uuid AND b.blocked_account_id = c.creator_account_id)
                               OR (b.blocker_account_id = c.creator_account_id AND b.blocked_account_id = %s::uuid)))
                          AND (%s::uuid IS NULL OR NOT EXISTS (
+                           SELECT 1 FROM mobster_creator_suppression s
+                           WHERE s.account_id = %s::uuid AND s.creator_key IN (
+                             'mobster:@id:' || encode(convert_to(c.creator_account_id::text, 'UTF8'), 'hex'),
+                             'mobster:' || lower(btrim(a.username)))))
+                         AND (%s::uuid IS NULL OR NOT EXISTS (
                            SELECT 1 FROM feed_item_feedback f
                            WHERE f.account_id = %s::uuid AND f.content_id = c.content_id
                              AND f.is_active = TRUE AND f.feedback_type IN ('dislike','not_interested')))
                        ORDER BY r.created_at DESC, r.room_id DESC LIMIT %s""",
-                        (cursor_time, cursor_time, cursor_id, owner, owner, owner, owner, owner, limit + 1))
+                        (cursor_time, cursor_time, cursor_id, owner, owner, owner, owner, owner, owner, owner, limit + 1))
             rows = cur.fetchall()
         has_more = len(rows) > limit
         rows = rows[:limit]
@@ -1649,6 +1657,17 @@ class PostgresFeedRepository:
             account_id, account_id, account_id,
             account_id, account_id, (len(pending) if pending else window_limit + 1),
         )
+        if account_id and surface in {"home", "shorts", "topic", "music"} and not music_query and not creator_id:
+            # Apply before LIMIT, including signed pending windows and hybrid recall.
+            # An explicit creator page or search is not a recommendation.
+            query = query.replace("GROUP BY c.content_id, a.username, sp.attachment_content_id",
+                """AND NOT EXISTS (
+                    SELECT 1 FROM mobster_creator_suppression s
+                    WHERE s.account_id = %s::uuid AND s.creator_key IN (
+                        'mobster:@id:' || encode(convert_to(c.creator_account_id::text, 'UTF8'), 'hex'),
+                        'mobster:' || lower(btrim(a.username))))
+                   GROUP BY c.content_id, a.username, sp.attachment_content_id""")
+            params = (*params[:-1], account_id, params[-1])
         if injected:
             if pending:
                 from .recommendation import vector_index
