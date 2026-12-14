@@ -79,3 +79,36 @@ class CrawlTests(unittest.TestCase):
         self.assertEqual(pending,[])
         self.assertIn(ORIGIN+"/maps.xml",seen)
         self.assertTrue(any(e.get("http_status")==404 for e in events))
+
+
+    def test_validated_dual_stack_fallback_keeps_tls_hostname(self):
+        from unittest.mock import MagicMock
+        from backend.mobster.video_sitemap_crawler import PinnedHTTPS
+        ipv6="2606:4700::1111"
+        ipv4="93.184.216.34"
+        with patch("backend.mobster.video_sitemap_crawler.socket.getaddrinfo",
+            return_value=[(10,1,6,"",(ipv6,443,0,0)),(2,1,6,"",(ipv4,443))]):
+            addresses=public_addresses("example.org")
+        self.assertEqual(addresses,[ipv6,ipv4])
+        raw=MagicMock()
+        with patch("backend.mobster.video_sitemap_crawler.socket.create_connection",
+                   side_effect=[TimeoutError(),raw]) as tcp, \
+             patch("backend.mobster.video_sitemap_crawler.ssl.create_default_context") as context:
+            connection=PinnedHTTPS("example.org",addresses)
+            connection.connect()
+            self.assertEqual(tcp.call_count,2)
+            context.return_value.wrap_socket.assert_called_once_with(raw,server_hostname="example.org")
+
+    def test_tls_error_never_retries_another_address(self):
+        import ssl
+        from unittest.mock import MagicMock
+        from backend.mobster.video_sitemap_crawler import PinnedHTTPS
+        raw=MagicMock()
+        with patch("backend.mobster.video_sitemap_crawler.socket.create_connection",return_value=raw) as tcp, \
+             patch("backend.mobster.video_sitemap_crawler.ssl.create_default_context") as context:
+            context.return_value.wrap_socket.side_effect=ssl.SSLCertVerificationError("invalid certificate")
+            connection=PinnedHTTPS("example.org",["93.184.216.34","1.1.1.1"])
+            with self.assertRaises(ssl.SSLCertVerificationError):
+                connection.connect()
+            tcp.assert_called_once()
+            raw.close.assert_called_once()
