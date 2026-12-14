@@ -361,6 +361,9 @@ fun VideoDiscoverySection(
     }
     var message by remember { mutableStateOf(if (navigationSnapshot == null) "Loading your feed…" else "Restored your feed") }
     val interestOwner by MobsterSession.accountId.collectAsState()
+    LaunchedEffect(interestOwner, homeScreenResumed) {
+        if (homeScreenResumed) interestOwner?.let { MobsterCreatorSuppression.refresh(context, it) }
+    }
     var nativeMedia by remember(interestOwner) { mutableStateOf<List<MobsterHomeAsset>>(emptyList()) }
     var nativeRefresh by remember(interestOwner) { mutableIntStateOf(0) }
     val publicationRevision by MobsterHomePublication.revision.collectAsState()
