@@ -2070,8 +2070,10 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
             # Rotate each platform through distinct short-form topics. Web
             # providers use public-index results; YouTube uses its own Shorts
             # search plus the HTML/index fallback when yt-dlp returns empty.
-            lane_index = (rotation_epoch + (lane_page % len(shorts_lanes))
-                          + source_index * 5) % len(shorts_lanes)
+            # When providers outnumber topics, reserve at least one fresh
+            # topic for the next page instead of exhausting the mix every time.
+            topic_window = max(1, len(shorts_lanes) - 1)
+            lane_index = (rotation_epoch + lane_page + source_index % topic_window) % len(shorts_lanes)
             effective_query = shorts_lanes[lane_index]
             effective_offset = (lane_page // len(shorts_lanes)) * per_source
         elif generic_music:
@@ -2587,7 +2589,7 @@ def _safe_context_headers(headers_json):
 
 def _media_headers(media_format, info, context_headers=None):
     """Forward only ordinary playback headers needed by the native HTTP data source."""
-    allowed = {"user-agent", "referer", "origin", "accept", "accept-language", "cookie"}
+    allowed = {"user-agent", "referer", "origin", "accept", "accept-language"}
     merged = {}
     sources = (
         info.get("http_headers") or {},
@@ -2863,6 +2865,58 @@ def _playback_format_selector(height_limit=0, force_avc=False, fallback=False):
     )
 
 
+def _stream_target(track):
+    """Return a Media3 input, never a DASH fragment or a downloader recipe."""
+    if track.get("has_drm") or track.get("protocol") in ("mhtml", "data"):
+        return None
+    url = str(track.get("url") or "")
+    protocol = str(track.get("protocol") or "").lower()
+    path = urlparse(url).path.lower()
+    mime = ""
+    if "m3u8" in protocol or path.endswith(".m3u8"):
+        mime = "application/x-mpegURL"
+    elif "dash" in protocol or path.endswith(".mpd"):
+        # http_dash_segments.url is often a base URL for individual fragments.
+        url = track.get("manifest_url") or (url if path.endswith(".mpd") else "")
+        mime = "application/dash+xml"
+    elif track.get("fragments"):
+        return None
+    parsed = urlparse(url)
+    if parsed.scheme not in ("https", "http") or not parsed.hostname or parsed.username is not None:
+        return None
+    return url, mime
+
+
+def _audio_playback(info, page_url, request_headers):
+    """Select a full public audio stream, including extensionless HLS playlists."""
+    choices = []
+    for track in (info.get("formats") or []) + [info]:
+        if track.get("acodec") == "none":
+            continue
+        ext = str(track.get("ext") or "").lower()
+        if track.get("vcodec") != "none" and not (
+                not track.get("vcodec") and ext in ("mp3", "m4a", "aac", "opus", "ogg", "flac", "wav")):
+            continue
+        target = _stream_target(track)
+        if not target or target[0] == page_url:
+            continue
+        url, mime = target
+        # Prefer complete tracks over previews and a seekable file over a playlist
+        # at equivalent quality. Some SoundCloud MP3 entries omit the codec.
+        preview = "preview" in str(track.get("format_id", "")).lower()
+        rank = (not preview, url.startswith("https://"), track.get("abr") or track.get("tbr") or 0, not mime)
+        choices.append((rank, track, url, mime))
+    if not choices:
+        return None
+    _, selected, url, mime = max(choices, key=lambda choice: choice[0])
+    return {
+        "ok": True, "mode": "audio", "url": url, "audio_url": url, "video_url": "",
+        "mime_type": mime, "title": info.get("title") or "",
+        "http_headers": _media_headers(selected, info, request_headers),
+        **_live_playback_metadata(info),
+    }
+
+
 def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_video_codec=None,
                         max_video_height=None, audio_only=False):
     """Resolve permitted media, optionally limiting fallback to a lower progressive rendition."""
@@ -2896,11 +2950,9 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
             peertube_media = _peertube_direct_playback(page_url, request_headers)
             if peertube_media:
                 return json.dumps(peertube_media)
-        height_selector = "[height<=%d]" % (height_limit or 1080)
         options = {
             "quiet": True, "no_warnings": True, "skip_download": True,
             "noplaylist": True,
-            "cachedir": False,
             # Prefer broadly hardware-decodable AVC. A recovery request may lower
             # the ceiling to another real rendition exposed by the provider.
             "format": _playback_format_selector(height_limit),
@@ -2911,7 +2963,11 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
             "file_access_retries": 1,
         }
         if audio_only:
+            # Like download analysis and scsearch, reuse yt-dlp's public extractor
+            # metadata cache. Forcing a fresh SoundCloud bootstrap on every tap
+            # can consume the entire resolution budget before fetching the track.
             options["format"] = "bestaudio/best"
+            options["socket_timeout"] = 8
         elif force_avc:
             # Decoder recovery is allowed to request a strict AVC-only stream.
             # If the source has no compatible rendition, fail clearly instead
@@ -2923,7 +2979,7 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
             options["fragment_retries"] = 0
         if qjs_path and os.path.isfile(qjs_path):
             options["js_runtimes"] = {"quickjs": {"path": qjs_path}}
-        if request_headers:
+        if not audio_only and request_headers:
             options["http_headers"] = request_headers
 
         # Some public extractors intermittently fail while resolving a format
@@ -2932,7 +2988,10 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
         # Explicit access denials, login walls, DRM and anti-bot challenges are
         # returned immediately; a fallback must never become an access bypass.
         fallback_options = dict(options)
-        if not force_avc and not audio_only:
+        if audio_only:
+            # The default selector is also used by the working download analysis.
+            fallback_options.pop("format", None)
+        elif not force_avc:
             fallback_options["format"] = _playback_format_selector(height_limit, fallback=True)
         info = None
         last_error = None
@@ -2967,24 +3026,18 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
         if info.get("_type") == "playlist" or info.get("entries") is not None:
             return json.dumps({"ok": False, "url": "", "video_url": "", "audio_url": "",
                                "error": "This link points to a channel or playlist, not a single video."})
-        formats = info.get("formats") or []
+        if info.get("has_drm"):
+            raise ValueError("DRM-protected media")
         if audio_only:
-            candidates = [f for f in formats + [info]
-                          if f.get("url") and f.get("url") != page_url
-                          and f.get("acodec") not in (None, "none")
-                          and f.get("vcodec") == "none"]
-            if candidates:
-                candidates.sort(key=lambda f: (f.get("abr") or 0, f.get("tbr") or 0), reverse=True)
-                track = candidates[0]
-                return json.dumps({"ok": True, "url": track["url"], "video_url": "", "audio_url": "",
-                    "title": info.get("title") or "", "http_headers": _media_headers(track, info, request_headers),
-                    "mode": "audio", **_live_playback_metadata(info)})
+            audio = _audio_playback(info, page_url, request_headers)
+            if audio:
+                return json.dumps(audio)
             # A combined public media source remains playable with video disabled.
+        formats = [f for f in info.get("formats") or [] if _stream_target(f)]
         manifests = [
             f for f in formats
             if f.get("url") and f.get("url") != page_url and
-            ("m3u8" in str(f.get("protocol", "")).lower() or
-             "dash" in str(f.get("protocol", "")).lower()) and
+            _stream_target(f)[1] and f.get("vcodec") != "none" and
             (not force_avc or str(f.get("vcodec") or "").lower().startswith("avc1")) and
             (not height_limit or (f.get("height") and int(f.get("height") or 0) <= height_limit))
         ]
@@ -2997,30 +3050,32 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
         # Adaptive manifests avoid binding long-form playback to one fixed bitrate.
         # Short clips keep progressive delivery for a quicker first frame.
         prefer_adaptive = bool(info.get("is_live")) or duration > 180
-        if manifests and prefer_adaptive:
-            manifests.sort(key=lambda f: (f.get("height") or 0, f.get("tbr") or 0), reverse=True)
-            manifest = manifests[0]
-            # When a lower ceiling is requested, use the selected variant URL
-            # rather than a top-level master URL that could re-expose higher tracks.
-            manifest_url = (
-                manifest.get("url") if height_limit else None
-            ) or info.get("manifest_url") or manifest.get("manifest_url") or manifest["url"]
-            manifest_protocol = str(manifest.get("protocol") or "").lower()
-            manifest_mime = (
-                "application/dash+xml" if "dash" in manifest_protocol or
-                urlparse(manifest_url).path.lower().endswith(".mpd")
-                else "application/x-mpegURL"
-            )
+        def manifest_result():
+            manifest = max(manifests, key=lambda f: (f.get("height") or 0, f.get("tbr") or 0))
+            variant, mime = _stream_target(manifest)
+            # Keep a master playlist when it carries a separate audio group.
+            # Prefer the selected rendition’s master when there are several.
+            master = manifest.get("manifest_url") or info.get("manifest_url")
+            url = master if master and not height_limit and master.startswith(("https://", "http://")) else variant
             return json.dumps({
-                "ok": True, "url": manifest_url, "video_url": "", "audio_url": "",
+                "ok": True, "url": url, "video_url": "", "audio_url": "",
                 "title": info.get("title") or "", "description": info.get("description") or "",
                 "subtitles": _subtitle_tracks(info),
                 "http_headers": _media_headers(manifest, info, request_headers),
-                "mode": "manifest", "mime_type": manifest_mime,
+                "mode": "manifest", "mime_type": mime,
                 "height": manifest.get("height") or info.get("height") or 0,
                 **_live_playback_metadata(info)
             })
-        requested = info.get("requested_formats") or []
+
+        if manifests and prefer_adaptive:
+            return manifest_result()
+
+        # Only join standalone files. Adaptive fragments require their manifest.
+        def standalone(track):
+            target = _stream_target(track)
+            return target and not target[1] and target[0] != page_url
+
+        requested = [f for f in info.get("requested_formats") or [] if standalone(f)]
         if len(requested) >= 2:
             video = next((f for f in requested if f.get("vcodec") not in (None, "none")
                           and (not force_avc or str(f.get("vcodec") or "").lower().startswith("avc1"))), None)
@@ -3043,24 +3098,24 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
         # requested_formats metadata. Pair them explicitly instead of returning
         # info.url when that URL is only a silent video track.
         video_only = [
-            f for f in formats if f.get("url")
+            f for f in formats if standalone(f)
             and f.get("vcodec") not in (None, "none")
             and f.get("acodec") in (None, "none")
             and (not force_avc or str(f.get("vcodec") or "").lower().startswith("avc1"))
             and (not height_limit or (f.get("height") and int(f.get("height") or 0) <= height_limit))
         ]
-        audio_only = [
-            f for f in formats if f.get("url")
+        audio_tracks = [
+            f for f in formats if standalone(f)
             and f.get("acodec") not in (None, "none")
             and f.get("vcodec") in (None, "none")
         ]
-        if video_only and audio_only:
+        if video_only and audio_tracks:
             video_only.sort(key=lambda f: (
                 str(f.get("vcodec") or "").startswith("avc1"),
                 f.get("height") or 0, f.get("tbr") or 0
             ), reverse=True)
-            audio_only.sort(key=lambda f: (f.get("abr") or 0, f.get("tbr") or 0), reverse=True)
-            video, audio = video_only[0], audio_only[0]
+            audio_tracks.sort(key=lambda f: (f.get("abr") or 0, f.get("tbr") or 0), reverse=True)
+            video, audio = video_only[0], audio_tracks[0]
             return json.dumps({
                 "ok": True, "url": "", "video_url": video["url"], "audio_url": audio["url"],
                 "title": info.get("title") or "", "description": info.get("description") or "",
@@ -3099,25 +3154,8 @@ def resolve_playback_url(page_url, qjs_path=None, headers_json=None, preferred_v
                 **_live_playback_metadata(info)})
 
         if manifests:
-            manifests.sort(key=lambda f: (f.get("height") or 0, f.get("tbr") or 0), reverse=True)
-            manifest = manifests[0]
-            manifest_url = info.get("manifest_url") or manifest.get("manifest_url") or manifest["url"]
-            manifest_protocol = str(manifest.get("protocol") or "").lower()
-            manifest_mime = (
-                "application/dash+xml" if "dash" in manifest_protocol or
-                urlparse(manifest_url).path.lower().endswith(".mpd")
-                else "application/x-mpegURL"
-            )
-            return json.dumps({
-                "ok": True, "url": manifest_url, "video_url": "", "audio_url": "",
-                "title": info.get("title") or "", "description": info.get("description") or "",
-                "subtitles": _subtitle_tracks(info),
-                "http_headers": _media_headers(manifest, info, request_headers),
-                "mode": "manifest", "mime_type": manifest_mime,
-                "height": manifest.get("height") or info.get("height") or 0,
-                **_live_playback_metadata(info)
-            })
-        if (info.get("url") and info.get("url") != page_url
+            return manifest_result()
+        if (standalone(info)
                 and info.get("vcodec") != "none" and info.get("acodec") != "none"
                 and (not force_avc or str(info.get("vcodec") or "").lower().startswith("avc1"))
                 and (not height_limit or (info.get("height") and int(info.get("height") or 0) <= height_limit))):

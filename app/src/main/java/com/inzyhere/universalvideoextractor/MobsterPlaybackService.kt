@@ -26,7 +26,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import com.chaquo.python.Python
 import java.security.MessageDigest
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -167,6 +166,7 @@ class MobsterPlaybackService : MediaSessionService() {
     private val audioUiSession = MutableStateFlow<AudioUiSession?>(null)
     private var audioLoadJob: Job? = null
     private var audioGeneration = 0L
+    private var refreshableAudioGeneration = -1L
     private var audioStartupStarted = 0L
     private var audioStartupKey: String? = null
     private var metricPlayedKey: String? = null
@@ -212,7 +212,7 @@ class MobsterPlaybackService : MediaSessionService() {
         val next = session.queue.firstOrNull() ?: return
         val nativeNext = MobsterMusicFeedApi.contentId(next.url) != null
         if (!nativeNext && (localAudioUri(next) != null ||
-                MobsterPlaybackRouter.route(next.url) is MobsterPlaybackRouter.Route.OfficialPlayer)) return
+                MobsterPlaybackRouter.youtubeVideoId(next.url) != null)) return
         val pending = warmAudio
         if (pending != null && SystemClock.elapsedRealtime() - pending.issuedAt > MobsterAudioWarmupPolicy.MAX_AGE_MS) {
             clearAudioWarmup()
@@ -235,7 +235,7 @@ class MobsterPlaybackService : MediaSessionService() {
                 val payload = if (nativeNext) MobsterMusicFeedApi.resolve(next.url, owner)
                     else JSONObject(PlaybackStreamResolver.resolve(
                         this@MobsterPlaybackService, next.url, "{}", audioOnly = true))
-                normalizeResolvedAudio(payload)
+                MobsterAudioStream.normalize(payload)
                 if (!payload.optBoolean("ok") || !payload.optString("audio_url").startsWith("https://") ||
                     payload.optBoolean("is_live")) return@launch
                 coroutineContext.ensureActive()
@@ -249,7 +249,7 @@ class MobsterPlaybackService : MediaSessionService() {
                     MobsterAudioWarmupPolicy.MAX_AGE_MS + 5_000L) return@launch
                 payload.put("title", next.title).put("artist", next.artist.ifBlank { next.uploader })
                     .put("thumbnail", next.thumbnail)
-                val item = resolvedAudioItem(payload, next.url)
+                val item = MobsterAudioStream.mediaItem(payload, next.url)
                 // Native catalogue grants are short-lived; speculative bytes use
                 // the manager's bounded in-memory allocator, not the disk cache.
                 val source = if (nativeNext) androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
@@ -362,15 +362,17 @@ class MobsterPlaybackService : MediaSessionService() {
                         return@launch
                     }
                     if (!result.optBoolean("ok")) {
-                        val message = if (result.optString("error_code") == "official_player_required")
-                            "This source requires its official video player. Separate audio is unavailable."
-                        else "Audio stream unavailable."
+                        val code = result.optString("error_code", "unknown")
+                        android.util.Log.w("MobsterPlaybackMetrics", "surface=music resolution_failed code=$code")
+                        val message = MobsterAudioStream.failureMessage(code)
                         audioUiSession.value = audioUiSession.value?.copy(loading = false, error = message)
                         return@launch
                     }
-                    normalizeResolvedAudio(result)
                     result.put("title", track.title).put("artist", track.artist.ifBlank { track.uploader })
                         .put("thumbnail", track.thumbnail)
+                    // A warmed or just-resolved CDN URL can expire before the
+                    // first read. One fresh resolution is allowed for this selection.
+                    if (!retry) refreshableAudioGeneration = generation
                     localBinder.playAudioResolved(result.toString(), session.playbackKey, managedAudio = true)
                 }
                 if (generation == audioGeneration)
@@ -412,7 +414,7 @@ class MobsterPlaybackService : MediaSessionService() {
 
     private fun advanceAudio(completed: Boolean) {
         val session = audioUiSession.value ?: return
-        if (session.loading || session.error.isNotBlank()) return
+        if (completed && (session.loading || session.error.isNotBlank())) return
         if (completed && (!activeAudioOnly || activePlaybackKey != session.playbackKey)) return
         if (completed && (session.repeatMode == 1 ||
                     (session.repeatMode == 2 && session.queue.isEmpty() && session.history.isEmpty()))) {
@@ -597,7 +599,7 @@ class MobsterPlaybackService : MediaSessionService() {
             restoreJob = null
             persistPlaybackPosition()
             val resolved = JSONObject(payload)
-            normalizeResolvedAudio(resolved)
+            MobsterAudioStream.normalize(resolved)
             // Use a separately resolved audio rendition instead of merging and
             // downloading a video track which the user never watches.
             val audioUrl = resolved.optString("audio_url")
@@ -607,7 +609,7 @@ class MobsterPlaybackService : MediaSessionService() {
             if (pending != null && managed == null) preloadManager.remove(pending.source)
             val source = managed ?: if (audioUrl.startsWith("https://") || audioUrl.startsWith("http://")) {
                 val map = resolvedAudioHeaders(resolved)
-                val audioItem = resolvedAudioItem(resolved, playbackKey)
+                val audioItem = MobsterAudioStream.mediaItem(resolved, playbackKey)
                 if (MobsterMusicFeedApi.contentId(playbackKey) != null || MobsterCommunityMedia.isReference(playbackKey)) {
                     // Account-scoped grants must not populate the public disk cache.
                     androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
@@ -945,6 +947,25 @@ class MobsterPlaybackService : MediaSessionService() {
                     "MobsterPlaybackMetrics",
                     "surface=full player_error=${error.errorCodeName}"
                 )
+                val session = audioUiSession.value ?: return
+                if (!activeAudioOnly || activePlaybackKey != session.playbackKey ||
+                    session.loading || session.localUri != null) return
+                val generation = audioGeneration
+                if (refreshableAudioGeneration == generation && MobsterAudioStream.shouldRefresh(error)) {
+                    refreshableAudioGeneration = -1L
+                    // Wait for Media3 to finish transitioning to IDLE. A new user
+                    // selection, owner change or stop must win over this callback.
+                    Handler(Looper.getMainLooper()).post {
+                        val current = audioUiSession.value ?: return@post
+                        if (audioGeneration == generation && activeAudioOnly &&
+                            activePlaybackKey == current.playbackKey && current.playbackKey == session.playbackKey &&
+                            current.feedOwner == MobsterSession.accountId.value && player.playerError === error) {
+                            loadAudio(current, retry = true)
+                        }
+                    }
+                } else {
+                    audioUiSession.value = session.copy(error = "The stream stopped. Retry or skip this track.")
+                }
             }
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
                 persistPlaybackPosition()
@@ -1193,16 +1214,6 @@ class MobsterPlaybackService : MediaSessionService() {
         }
     }
 
-    private fun normalizeResolvedAudio(resolved: JSONObject) {
-        // The Python adapter returns audio-only tracks as url + mode=audio.
-        // Do not infer an audio rendition from a generic combined media URL.
-        if (resolved.optString("audio_url").isBlank() &&
-            (resolved.optString("mode") == "audio" || resolved.optString("mime_type").startsWith("audio/"))) {
-            val url = resolved.optString("url")
-            if (url.startsWith("https://") || url.startsWith("http://")) resolved.put("audio_url", url)
-        }
-    }
-
     private fun resolvedAudioHeaders(resolved: JSONObject): Map<String, String> {
         val headers = resolved.optJSONObject("audio_headers") ?: resolved.optJSONObject("http_headers") ?: JSONObject()
         return buildMap {
@@ -1210,15 +1221,6 @@ class MobsterPlaybackService : MediaSessionService() {
             while (keys.hasNext()) { val key = keys.next(); put(key, headers.optString(key)) }
         }
     }
-
-    private fun resolvedAudioItem(resolved: JSONObject, playbackKey: String): MediaItem =
-        MediaItem.Builder().setMediaId(playbackKey).setUri(resolved.getString("audio_url"))
-            .apply { resolved.optString("mime_type").takeIf { it.startsWith("audio/") }?.let { setMimeType(it) } }
-            .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder()
-                .setTitle(resolved.optString("title")).setArtist(resolved.optString("artist"))
-                .setArtworkUri(resolved.optString("thumbnail").takeIf {
-                    it.startsWith("https://") || it.startsWith("http://")
-                }?.let(android.net.Uri::parse)).build()).build()
 
     private fun createResolvedMediaSource(
         json: JSONObject,

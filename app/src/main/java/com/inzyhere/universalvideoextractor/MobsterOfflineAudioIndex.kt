@@ -19,7 +19,7 @@ internal object MobsterOfflineAudioIndex {
     private fun scopeAllowed(source: String, owner: String?): Boolean {
         if (MobsterMusicFeedApi.contentId(source) != null)
             return owner != null && MobsterSession.accountId.value == owner
-        return owner == null && MobsterPlaybackRouter.route(source) !is MobsterPlaybackRouter.Route.OfficialPlayer &&
+        return owner == null && MobsterPlaybackRouter.youtubeVideoId(source) == null &&
             MobsterPlaybackRouter.route(source) !is MobsterPlaybackRouter.Route.Invalid
     }
 

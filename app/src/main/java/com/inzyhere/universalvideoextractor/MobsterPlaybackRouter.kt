@@ -11,11 +11,6 @@ import android.net.Uri
 internal object MobsterPlaybackRouter {
 
     sealed interface Route {
-        data class OfficialPlayer(
-            val providerId: String,
-            val mediaId: String
-        ) : Route
-
         data class NativeMedia(
             val delivery: Delivery,
             val mimeType: String?
@@ -43,7 +38,7 @@ internal object MobsterPlaybackRouter {
             uri.userInfo != null || !standardPort
         ) return Route.Invalid
 
-        youtubeVideoId(rawUrl)?.let { return Route.OfficialPlayer("youtube", it) }
+        if (youtubeVideoId(rawUrl) != null) return Route.ResolveProvider("youtube")
 
         // An Internet Archive details page can have an item identifier that
         // looks like a media filename. Route details pages to the metadata
