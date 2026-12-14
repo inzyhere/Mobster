@@ -330,8 +330,14 @@ impl Frontier {
             |row| row.get(0),
         ).optional()?;
         if existing.is_some() {
+            // Explicit reviewed seed admission may promote an already discovered
+            // URL into the depth-zero lane without resetting its lease or retry.
+            let promoted = if depth == 0 {
+                tx.execute("UPDATE frontier SET depth=0 WHERE url=?1 AND host=?2 AND depth>0
+                            AND state!='leased'", params![url,host])?
+            } else {0};
             tx.commit()?;
-            return Ok(false);
+            return Ok(promoted>0);
         }
         let host_count: i64 = tx.query_row(
             "SELECT COUNT(*) FROM frontier WHERE host = ?1 AND state IN ('queued', 'leased')",
@@ -969,7 +975,21 @@ mod tests {
     }
 
     #[test]
-    fn leases_are_atomic_and_expired_leases_are_recovered() {
+    fn reviewed_seed_promotes_discovered_url_without_resetting_state() {
+        let dir=tempdir().unwrap();
+        let mut f=Frontier::open(&dir.path().join("frontier.sqlite")).unwrap();
+        let url="https://example.org/watch/one";
+        f.enqueue(url,"example.org",2,10,10).unwrap();
+        assert!(f.claim_due_through_depth(10,30,1,Some(0)).unwrap().is_empty());
+        assert!(f.enqueue(url,"example.org",0,20,10).unwrap());
+        let jobs=f.claim_due_through_depth(20,30,1,Some(0)).unwrap();
+        assert_eq!(jobs.len(),1);
+        assert_eq!(jobs[0].depth,0);
+        assert!(!f.enqueue(url,"example.org",0,21,10).unwrap());
+    }
+
+    #[test]
+        fn leases_are_atomic_and_expired_leases_are_recovered() {
         let dir = tempdir().unwrap();
         let mut frontier = Frontier::open(&dir.path().join("frontier.sqlite")).unwrap();
         frontier.enqueue("https://example.org/a", "example.org", 0, 10, 10).unwrap();
