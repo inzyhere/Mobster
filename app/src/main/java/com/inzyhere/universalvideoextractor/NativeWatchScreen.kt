@@ -87,6 +87,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
@@ -317,17 +318,17 @@ private fun PlayerScreen(
     var endSuggestionDismissed by remember(url) { mutableStateOf(false) }
     val suppressionOwner by MobsterSession.accountId.collectAsState()
     var hiddenCreators by remember(url, suppressionOwner) { mutableStateOf(FeedEngagement.hiddenCreators(context)) }
-    var recommendationItems by remember(url) { mutableStateOf(upNext.filter {
-        isValidPlayerUrl(it.url) && !isCreatorSuppressed(hiddenCreators, it.platform, it.uploader, it.channelId) && MobsterFeedIdentity.key(it.url) != MobsterFeedIdentity.key(url)
+    var recommendationItems by remember(url, suppressionOwner, returnToPlaylist) { mutableStateOf(upNext.filter {
+        isValidPlayerUrl(it.url) && (returnToPlaylist || !isCreatorSuppressed(hiddenCreators, it.platform, it.uploader, it.channelId)) && MobsterFeedIdentity.key(it.url) != MobsterFeedIdentity.key(url)
     }.distinctBy { MobsterFeedIdentity.key(it.url) }) }
     val suppressionRevision by MobsterCreatorSuppression.changes.collectAsState()
     LaunchedEffect(url, suppressionOwner) {
         suppressionOwner?.let { MobsterCreatorSuppression.refresh(context, it) }
     }
-    LaunchedEffect(url, suppressionOwner, suppressionRevision) {
+    LaunchedEffect(url, suppressionOwner, suppressionRevision, returnToPlaylist) {
         if (MobsterSession.accountId.value == suppressionOwner) {
             hiddenCreators = FeedEngagement.hiddenCreators(context)
-            recommendationItems = recommendationItems.filterNot {
+            if (!returnToPlaylist) recommendationItems = recommendationItems.filterNot {
                 isCreatorSuppressed(hiddenCreators, it.platform, it.uploader, it.channelId)
             }
         }
@@ -1709,8 +1710,8 @@ internal fun ResolvedMediaPlayer(
                 if (isLiveStream) {
                     Surface(
                         modifier = Modifier.align(
-                            if (isFullscreen) Alignment.TopEnd else Alignment.TopStart
-                        ).padding(12.dp).then(
+                            Alignment.TopStart
+                        ).zIndex(1f).padding(12.dp).then(
                             if (canSeekToLive) Modifier.clickable { player.seekToDefaultPosition() }
                             else Modifier
                         ),
