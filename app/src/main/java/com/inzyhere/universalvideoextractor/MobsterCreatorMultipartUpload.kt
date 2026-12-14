@@ -7,6 +7,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import org.json.JSONArray
 import java.io.InputStream
 import java.net.URL
 import java.security.MessageDigest
@@ -22,19 +23,28 @@ internal object MobsterCreatorMultipartUpload {
     private const val ROOT = "/me/storage/uploads"
     private const val BUFFER = 64 * 1024
 
-    private suspend fun hash(context: Context, owner: String, uri: Uri, size: Long): ByteArray {
+    private const val TERA_PART = 8 * 1024 * 1024
+
+    private suspend fun hash(context: Context, owner: String, uri: Uri, size: Long, blocks: JSONArray? = null): ByteArray {
         val digest = MessageDigest.getInstance("SHA-256")
+        val partHash = blocks?.let { MessageDigest.getInstance("MD5") }
         var read = 0L
         context.contentResolver.openInputStream(uri)?.use { input ->
             val buffer = ByteArray(BUFFER)
             while (true) {
                 currentCoroutineContext().ensureActive()
                 check(MobsterSession.accountId.value == owner)
-                val n = input.read(buffer)
+                val n = input.read(buffer, 0, minOf(BUFFER, TERA_PART - (read % TERA_PART).toInt()))
                 if (n < 0) break
                 read += n
                 check(read <= size) { "Source changed." }
                 digest.update(buffer, 0, n)
+                if (partHash != null && n > 0) {
+                    partHash.update(buffer, 0, n)
+                    if (read % TERA_PART == 0L || read == size) {
+                        blocks.put(partHash.digest().joinToString("") { "%02x".format(it.toInt() and 255) })
+                    }
+                }
             }
         } ?: error("Cannot read media.")
         check(read == size) { "Source changed." }
@@ -57,18 +67,19 @@ internal object MobsterCreatorMultipartUpload {
 
     suspend fun transfer(
         context: Context, owner: String, uri: Uri, size: Long, mime: String,
-        connectionId: String, uploadId: String, expectedHash: ByteArray,
+        connectionId: String, uploadId: String, expectedHash: ByteArray, terabox: Boolean,
         onProgress: (Float) -> Unit,
     ): JSONObject = withContext(Dispatchers.IO) {
         require(uri.scheme == "content" && size > 0 && expectedHash.size == 32)
         require(MobsterSession.accountId.value == owner)
         val id = UUID.fromString(uploadId).toString()
         val connection = UUID.fromString(connectionId).toString()
-        check(MessageDigest.isEqual(expectedHash, hash(context, owner, uri, size))) { "Source changed." }
+        val blocks = if (terabox) JSONArray() else null
+        check(MessageDigest.isEqual(expectedHash, hash(context, owner, uri, size, blocks))) { "Source changed." }
         val root = "$ROOT/$id"
         val state = MobsterSession.authenticated("POST", ROOT, JSONObject()
             .put("uploadId", id).put("connectionId", connection).put("sizeBytes", size)
-            .put("mimeType", mime), expectedId = owner)
+            .put("mimeType", mime).apply { if (blocks != null) put("blockMd5", blocks) }, expectedId = owner)
         check(state.getString("uploadId") == id)
         if (state.optString("state") == "completed") return@withContext state
         check(state.optString("state") == "uploading") { "Upload requires recovery." }
@@ -92,6 +103,19 @@ internal object MobsterCreatorMultipartUpload {
                 val length = minOf(chunk, size - sent)
                 if (number in completed) {
                     skipExactly(input, length)
+                } else if (terabox) {
+                    check(chunk == TERA_PART.toLong())
+                    val bytes = ByteArray(length.toInt())
+                    var offset = 0
+                    while (offset < bytes.size) {
+                        currentCoroutineContext().ensureActive()
+                        val n = input.read(bytes, offset, minOf(BUFFER, bytes.size - offset))
+                        check(n > 0) { "Source changed." }
+                        offset += n
+                    }
+                    val receipt = MobsterSession.authenticated("POST", "$root/chunk",
+                        expectedId = owner, chunk = bytes, part = number)
+                    check(receipt.getInt("partNumber") == number && receipt.getLong("sizeBytes") == length)
                 } else {
                     val grant = MobsterSession.authenticated("POST", "$root/part",
                         JSONObject().put("partNumber", number), expectedId = owner)

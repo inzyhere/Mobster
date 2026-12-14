@@ -1,8 +1,4 @@
-"""Version-pinned delivery for published creator-owned catalogue assets.
-
-This adapter is opt-in via backend injection, not environment configuration.
-It serves native public catalogue items and eligible social attachments, not downloads.
-"""
+"""Recheck catalogue eligibility before issuing a short-lived playback grant."""
 import re
 from urllib.parse import urlsplit
 
@@ -39,7 +35,7 @@ class CreatorCatalogueDelivery:
         self.existing, self.multipart = existing, multipart
 
     def resolve_published_asset(self,connection,content_id,*,purpose,expires_in_seconds,
-                                feed_item=None,account_id=None):
+                                feed_item=None,account_id=None, _terabox_upload=None):
         try:
             asset = _owner(content_id)
             viewer = _owner(account_id) if account_id is not None else None
@@ -47,7 +43,7 @@ class CreatorCatalogueDelivery:
                 cur.execute("""SELECT 1 FROM mobster_creator_upload_publication WHERE content_id=%s""",(asset,))
                 native = cur.fetchone() is not None
             if not native:
-                if self.existing is None:
+                if self.existing is None or _terabox_upload is not None:
                     return None
                 return self.existing.resolve_published_asset(connection,content_id,purpose=purpose,
                     expires_in_seconds=expires_in_seconds,feed_item=feed_item,account_id=account_id)
@@ -115,6 +111,18 @@ class CreatorCatalogueDelivery:
             owner,upload,version,mime,_ = row
             target,subject,state,_,bucket_id = load_multipart_target(connection,owner,upload)
             if state!="completed":
+                return None
+            if target.provider == "terabox":
+                from .terabox_delivery import grant
+                cloud = self.multipart.terabox
+                if not cloud.approved(subject) or bucket_id != cloud.namespace:
+                    return None
+                if _terabox_upload is not None:
+                    if target.upload_id != _terabox_upload:
+                        return None
+                    return target, subject, bucket_id, version, mime
+                return grant(cloud, asset, viewer, feed_item, target, expires_in_seconds)
+            if _terabox_upload is not None:
                 return None
             self.multipart._verified(target.owner,target.connection_id,target.provider,subject)
             transfer = self.multipart._transfer(target.owner,target.connection_id,target.provider,

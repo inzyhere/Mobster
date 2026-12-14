@@ -1,15 +1,11 @@
-"""Transactional creator publication using the existing ranked catalogue.
-
-Only the backend may inject the delivery readiness check. No production
-capacity verifier or deployment wiring is provided by this module.
-"""
+"""Transactional creator publication using the existing ranked catalogue."""
 import hashlib
 import json
 import re
 import uuid
 
 from .creator_cloud_onboarding import CloudConsentError, _owner
-from .creator_multipart_service import MultipartConflict, MultipartUnavailable
+from .creator_multipart_service import MultipartConflict, MultipartUnavailable, RejectedMedia
 from .creator_multipart_store import load_multipart_target
 from .direct_publication import inspect_creator_direct
 from .public_media_policy import STATEMENT
@@ -64,12 +60,29 @@ class CreatorPublicationService:
             if self.delivery_ready(transfer,target,version) is not True:
                 raise MultipartUnavailable("version-specific delivery unavailable")
             try:
-                detected = inspect_creator_direct(transfer,target,version,digest,mime)
+                if target.provider == "terabox":
+                    detected = transfer.verify(db, target, version, digest, mime)
+                else:
+                    detected = inspect_creator_direct(transfer,target,version,digest,mime)
+            except RejectedMedia as failure:
+                with db.cursor() as cur:
+                    cur.execute("""INSERT INTO mobster_creator_upload_publication
+                        (upload_id,request_sha256,media_sha256,version_id,state,failure_code)
+                        VALUES (%s,%s,%s,%s,'rejected',%s)""",
+                        (upload_id, request_hash, digest, version, str(failure)))
+                return {"uploadId":upload_id, "state":"rejected", "reason":str(failure),
+                        "publicationState":"not_published", "replayed":False}
             except Exception:
                 raise MultipartUnavailable("media storage integrity unavailable; retry later") from None
             media_type = detected.split("/",1)[0]
             content_id = str(uuid.uuid4())
             with db.cursor() as cur:
+                if target.provider == "terabox":
+                    cur.execute("""SELECT 1 FROM mobster_creator_cloud_connection
+                        WHERE connection_id=%s AND owner_account_id=%s AND state='authorized'
+                        FOR SHARE""", (target.connection_id, owner))
+                    if not cur.fetchone():
+                        raise MultipartUnavailable("creator disconnected")
                 cur.execute("""INSERT INTO content_item
                     (content_id,creator_account_id,source_type,media_type,mime_type,title,
                      visibility,publication_state,rights_state,moderation_state,safety_state,
