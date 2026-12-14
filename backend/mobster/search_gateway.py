@@ -202,8 +202,14 @@ class SearchGateway:
                 with self.index_connection_factory() as db:
                     with db.cursor() as cur:
                         cur.execute("SET LOCAL statement_timeout='1500ms'")
-                    return search_index(db,query,position,count,**({'safe_only':True} if self.safe_only else {}),
+                    result=search_index(db,query,position,count,**({'safe_only':True} if self.safe_only else {}),
                                         **({'suggestions':True} if params.get('kind')=='suggest' else {}))
+                    # Default coverage signal is a shared public topic count,
+                    # never an account history event or arbitrary query text.
+                    if self.safe_only and page==0 and position==0 and count>=3 and params.get("kind")!="suggest":
+                        from .video_discovery_topics import record_gap
+                        record_gap(db,query,len(result[0]))
+                    return result
             index_lanes=[]
             if self.index_connection_factory is not None:
                 index_lanes.append(("index",durable))
