@@ -37,3 +37,19 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(second["sequence"],2)
             self.assertEqual(second["eligible"],7)
             self.assertEqual(second["failures"],0)
+
+
+    def test_local_only_supervisor_never_requires_production_dsn(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            def crawl(*args,**kwargs):
+                self.assertIsNone(kwargs["dsn"])
+                self.assertTrue(kwargs["auto_discover"])
+                self.assertTrue(kwargs["federated"])
+                self.assertEqual(kwargs["lightweight_cdx"],"latest")
+                return {"database_applied":False,"eligible":3}
+            result=supervise(root/"binary",root/"data",root/"work",root/"hosts",[],None,
+                             once=True,run=crawl,clock=lambda:100,lightweight_cdx="latest")
+            self.assertEqual(result["status"],"ok")
+            self.assertFalse(result["publication"])
+            self.assertEqual(result["eligible"],3)
