@@ -13,13 +13,14 @@ import org.json.JSONObject
 
 /**
  * Bounded personalization for the active native account.
- * Optional encrypted local persistence; no automatic cloud-learning upload or polling.
+ * Default encrypted local persistence and read-only account library ranking signals.
  * All callers must supply the captured Mobster UUID.
  */
 internal object MobsterNativeEngagement {
     private const val MAX_EVENTS = 1000
     private var owner: String? = null
     private val events = ArrayList<JSONObject>()
+    private val accountSignals = ArrayList<JSONObject>()
     private var mutation = 0L
     private var privacyEpoch = 0L
 
@@ -95,6 +96,7 @@ internal object MobsterNativeEngagement {
     fun clearLocalSignals(id: String): Boolean {
         if (!valid(id)) return false
         events.clear()
+        accountSignals.clear()
         mutation++
         privacyEpoch++
         if (!persisted.value) return true
@@ -114,6 +116,7 @@ internal object MobsterNativeEngagement {
         val previous = owner
         owner = id
         events.clear()
+        accountSignals.clear()
         mutation++
         privacyEpoch++
         persisted.value = false
@@ -123,11 +126,13 @@ internal object MobsterNativeEngagement {
             if (id == null || (previous != null && previous != id)) {
                 store.erase()
             } else {
-                val restored = store.load(id)
-                if (restored != null) {
-                    events.addAll(restored.takeLast(MAX_EVENTS))
-                    persisted.value = true
-                }
+                store.load(id)?.let { events.addAll(it.takeLast(MAX_EVENTS)) }
+            }
+            // No account file for guests. A signed-in account automatically
+            // receives its own encrypted cache; an old owner is erased first.
+            if (id != null) {
+                persisted.value = true
+                scheduleFlush()
             }
         } catch (_: Exception) {
             failed.value = true
@@ -140,8 +145,20 @@ internal object MobsterNativeEngagement {
         owner == id && MobsterSession.accountId.value == id
 
     @Synchronized
-    fun rows(id: String): List<JSONObject> =
-        if (valid(id)) events.map { JSONObject(it.toString()) } else emptyList()
+    fun rows(id: String): List<JSONObject> {
+        if (!valid(id)) return emptyList()
+        val localKeys = events.map { it.optString("type") to it.optString("url") }.toSet()
+        return (accountSignals.filterNot { (it.optString("type") to it.optString("url")) in localKeys } + events)
+            .sortedBy { it.optLong("at") }.takeLast(MAX_EVENTS).map { JSONObject(it.toString()) }
+    }
+
+    @Synchronized
+    fun updateAccountSignals(id: String, expectedPrivacyEpoch: Long, rows: List<JSONObject>): Boolean {
+        if (!valid(id) || privacyEpoch != expectedPrivacyEpoch) return false
+        accountSignals.clear()
+        accountSignals.addAll(rows.takeLast(200).map { JSONObject(it.toString()) })
+        return true
+    }
 
     @Synchronized
     fun record(id: String, event: JSONObject) {
@@ -217,6 +234,8 @@ internal object MobsterNativeEngagement {
     fun clearWatch(id: String, url: String? = null) {
         if (!valid(id)) return
         events.removeAll { it.optString("type") in setOf("watch_start", "watch_duration", "watch_complete", "replay") &&
+            (url == null || it.optString("url") == url) }
+        accountSignals.removeAll { it.optString("type") == "watch_start" &&
             (url == null || it.optString("url") == url) }
         mutation++
         privacyEpoch++
