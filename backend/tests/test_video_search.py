@@ -115,3 +115,24 @@ class VideoSearchTests(unittest.TestCase):
         self.assertIsNone(relevance("料理",candidate))
         english=row("Carpet", "https://example.org/watch/2",provider="Index")
         self.assertIsNone(relevance("car",english))
+
+
+    def test_exact_title_outranks_prefix_with_extra_words(self):
+        exact=row("Moon phases","https://example.org/watch/exact",provider="Index")
+        longer=row("Moon phases for beginners","https://example.org/watch/long",provider="Index")
+        self.assertEqual([v["url"] for v in rank("moon phases",[longer,exact])],
+                         [exact["url"],longer["url"]])
+
+    def test_explicit_episode_format_is_not_penalized_for_short_duration(self):
+        from backend.mobster.video_search import relevance
+        short=row("Suits S01E06 review","https://example.org/watch/short",duration=120,provider="Index")
+        long=row("Suits S01E06 review","https://example.org/watch/long",duration=1200,provider="Index")
+        full=row("Suits S01E06","https://example.org/watch/full",duration=2400,provider="Index")
+        self.assertEqual(relevance("suits s1e6 review",short),relevance("suits s1e6 review",long))
+        self.assertGreater(relevance("suits s1e6 review",short),relevance("suits s1e6 review",full))
+        self.assertGreater(relevance("suits s1e6",full),relevance("suits s1e6",short))
+
+    def test_cjk_exact_title_above_substring(self):
+        exact=row("カレー","https://example.org/watch/exact",provider="Index")
+        longer=row("バターチキンカレー","https://example.org/watch/long",provider="Index")
+        self.assertEqual(rank("カレー",[longer,exact])[0]["url"],exact["url"])
