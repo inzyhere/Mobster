@@ -42,10 +42,43 @@ def sample_paths(paths, count):
     return [paths[(2*i+1)*len(paths)//(2*count)] for i in range(count)]
 
 
-def acquire(crawl, destination, count=1, max_mib=512, *, opener=None):
+def choose_partitions(paths, count, budget, size_of):
+    """Try spaced partitions first; inspect at most 32 object headers.
+
+    Never download data here. Return exactly count files or report the
+    smallest measured feasible total, rather than suggesting count=0.
+    """
+    primary = sample_paths(paths, count)
+    candidates = list(dict.fromkeys(primary + sample_paths(paths, min(len(paths), max(8, count * 2)))))
+    measured = []
+    for path in candidates:
+        size = size_of(path)
+        if type(size) is not int or size <= 0:
+            raise ValueError("missing partition size")
+        measured.append((path, size))
+        # Keep preferred spread whenever it fits; use the smallest inspected
+        # alternatives only if the initial sample is too large.
+        if len(measured) >= count:
+            preferred = measured[:count]
+            if sum(size for _, size in preferred) <= budget:
+                return preferred
+            fitting = sorted(measured, key=lambda pair: (pair[1], pair[0]))[:count]
+            if sum(size for _, size in fitting) <= budget:
+                return sorted(fitting)
+    smallest = sum(size for _, size in sorted(measured, key=lambda pair: pair[1])[:count])
+    minimum_mib = (smallest + MIB - 1) // MIB
+    raise ValueError(
+        f"No {count}-partition sample fits {budget // MIB} MiB among "
+        f"{len(measured)} inspected objects. Smallest measured total: "
+        f"{minimum_mib} MiB. No dataset downloaded. Use a budget at least "
+        f"{minimum_mib} MiB only if storage/data allow, or use the small CDX smoke path."
+    )
+
+
+def acquire(crawl, destination, count=1, max_mib=512, *, opener=None, plan_only=False):
     if not CRAWL.fullmatch(crawl) or not 1<=max_mib<=2048 or not 1<=count<=16:
         raise ValueError("invalid download bounds")
-    if destination.exists():
+    if not plan_only and destination.exists():
         raise ValueError("use a new destination directory")
     client=opener or build_opener(ProxyHandler({}),NoRedirect())
     def request(path, method="GET"):
@@ -53,16 +86,14 @@ def acquire(crawl, destination, count=1, max_mib=512, *, opener=None):
             "User-Agent":"MobsterIndexSample/1.0","Accept-Encoding":"identity"}),timeout=30)
     with request(f"crawl-data/{crawl}/cc-index-table.paths.gz") as response:
         raw=response.read(MAX_MANIFEST+1)
-    selected=sample_paths(paths_from_manifest(raw,crawl),count)
-    sizes=[]
-    for path in selected:
+    def size_of(path):
         with request(path,"HEAD") as response:
-            size=int(response.headers["Content-Length"])
-        if size<=0:
-            raise ValueError("missing partition size")
-        sizes.append(size)
-    if sum(sizes)>max_mib*MIB:
-        raise ValueError("sample exceeds explicit download budget; choose fewer partitions")
+            return int(response.headers["Content-Length"])
+    chosen=choose_partitions(paths_from_manifest(raw,crawl),count,max_mib*MIB,size_of)
+    selected,sizes=zip(*chosen)
+    if plan_only:
+        return {"crawl":crawl,"partitions":[{"source":BASE+p,"bytes":n}
+                for p,n in chosen],"bytes":sum(sizes),"plan_only":True,"indexed":False}
     destination.mkdir(parents=True,exist_ok=False)
     records=[]
     for path,size in zip(selected,sizes):
@@ -100,8 +131,9 @@ def main():
     parser.add_argument("--output",type=Path,required=True)
     parser.add_argument("--partitions",type=int,default=1)
     parser.add_argument("--max-mib",type=int,default=512)
+    parser.add_argument("--plan-only",action="store_true",help="inspect object sizes without downloading partitions")
     args=parser.parse_args()
-    print(json.dumps(acquire(args.crawl,args.output,args.partitions,args.max_mib)))
+    print(json.dumps(acquire(args.crawl,args.output,args.partitions,args.max_mib,plan_only=args.plan_only)))
 
 
 if __name__=="__main__":
