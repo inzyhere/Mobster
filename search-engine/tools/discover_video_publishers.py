@@ -7,6 +7,7 @@ Persist per-publisher candidate URLs and sitemap progress atomically.
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import fcntl
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -79,7 +80,7 @@ def discover_one(host, directory, max_maps, *, now=None, fetch=harvest):
     try:
         docs, following, done, requests = fetch(origin,pending,seen,max_maps=max_maps,
                                                 on_error=errors.append)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, HTTPException) as exc:
         state["next_run"] = now + 3600
         atomic_write(path,json.dumps(state).encode())
         return state["urls"], {"host":host,"status":"unavailable","error":type(exc).__name__}
@@ -102,13 +103,13 @@ def discover_one(host, directory, max_maps, *, now=None, fetch=harvest):
                   "maps":requests,"new":len(set(urls)-set(previous)),"total":len(urls)}
 
 
-def approved_hosts(path):
+def approved_hosts(path, *, max_hosts=MAX_HOSTS):
     hosts=list(dict.fromkeys(read_lines(path)))
-    if not 1<=len(hosts)<=MAX_HOSTS or any(
+    if not 1<=len(hosts)<=max_hosts or any(
             len(h)>253 or candidate_host("https://"+h)!=h or not public_url("https://"+h)
             or any(not (c.isascii() and (c.isalnum() or c in ".-")) for c in h)
             for h in hosts):
-        raise ValueError("provide 1..32 reviewed exact public hostnames")
+        raise ValueError(f"provide 1..{max_hosts} exact public hostnames")
     return hosts
 
 

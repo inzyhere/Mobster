@@ -11,12 +11,53 @@ import os
 from pathlib import Path
 import shutil
 import time
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qsl
 
 from discover_video_publishers import approved_hosts, atomic_write
-from video_discovery_cycle import cycle
+from video_discovery_cycle import cycle, publisher_inventory, group
+from mobster.video_search import public_url, document_page
 from video_ingestion import read_lines
 from mobster.crawled_video_snapshot import directory_manifest, directory_batches, import_snapshot
+
+
+MAX_SCOPE=256
+NEW_HOSTS_PER_CYCLE=12
+
+
+def expand_scope(data,work,base,extra):
+    """Persist provisional crawl scope, not a content trust/approval list.
+
+    All fetches still require Rust/Python public DNS, robots and redirect
+    policy; only the existing strict live video marker can enter the index.
+    """
+    path=work/"automatic-crawl-hosts.txt"
+    previous=approved_hosts(path,max_hosts=MAX_SCOPE) if path.exists() else []
+    hosts=list(dict.fromkeys(base+previous))
+    if len(hosts)>MAX_SCOPE:
+        raise ValueError("automatic crawl scope exceeds limit")
+    seen={group(h) for h in hosts}
+    added=[]
+    for item in publisher_inventory(data,set(hosts),extra):
+        host=item["host"]
+        url=item["example_url"]
+        if group(host) in seen or not public_url(url) or document_page(url):
+            continue
+        if item["candidate_observations"]<2 and not item["observed_linking_publishers"]:
+            continue
+        if len(hosts)>=MAX_SCOPE or len(added)>=NEW_HOSTS_PER_CYCLE:
+            break
+        hosts.append(host)
+        added.append(host)
+        seen.add(group(host))
+    atomic_write(path,("".join(h+"\n" for h in hosts)).encode())
+    # Rotate persisted batches of at most 32 origins; new additions get
+    # discovery priority without losing the historical crawl/import scope.
+    cursor_path=work/"automatic-sitemap-cursor.txt"
+    offset=int(cursor_path.read_text())%len(hosts) if cursor_path.exists() else 0
+    rotation=hosts[offset:]+hosts[:offset]
+    selected=list(dict.fromkeys(added+rotation))[:32]
+    atomic_write(cursor_path,str((offset+32-len(added))%len(hosts)).encode())
+    return hosts,selected,added
 
 
 def checked_database_url(expected_host):
@@ -26,6 +67,8 @@ def checked_database_url(expected_host):
             or parsed.hostname!=expected_host or not expected_host.endswith(".neon.tech")
             or not parsed.username or not parsed.password):
         raise ValueError("explicit matching rehearsal Neon endpoint required")
+    if any(k not in {'sslmode','channel_binding'} for k,v in parse_qsl(parsed.query,keep_blank_values=True)):
+        raise ValueError('unsupported database connection options')
     # Endpoint selection is an operator responsibility, not a branch identity proof.
     return dsn
 
@@ -64,7 +107,7 @@ def publish(snapshot, approved, dsn, *, encoder=None, batches=2):
 
 def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900,
               pages=100,seconds=120,max_maps=2,dsn=None,encoder=None,
-              run_cycle=cycle,run_publish=publish,sleep=time.sleep):
+              run_cycle=cycle,run_publish=publish,sleep=time.sleep,auto_discover=False):
     if not 1<=cycles<=96 or not 300<=interval<=86400:
         raise ValueError("invalid cycle/interval bounds")
     if encoder is not None and not dsn:
@@ -84,7 +127,13 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
             extra=[u for path in candidate_files for u in read_lines(path)]
             stage="discovery"
             try:
-                result=run_cycle(binary,data,work,hosts,extra,max_maps=max_maps,pages=pages,seconds=seconds)
+                options=dict(max_maps=max_maps,pages=pages,seconds=seconds)
+                if auto_discover:
+                    hosts,selected,added=expand_scope(data,work,hosts,extra)
+                    options["sitemap_hosts"]=selected
+                    print(json.dumps({"automatic_scope":len(hosts),"new_hosts":added,
+                                      "sitemap_hosts":len(selected)}),flush=True)
+                result=run_cycle(binary,data,work,hosts,extra,**options)
                 publication={"database_applied":False,"embeddings_written":0}
                 if dsn and result["latest_snapshot"]:
                     stage="publication"
@@ -93,7 +142,7 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
                         raise ValueError("unexpected snapshot location")
                     publication=run_publish(snapshot,set(hosts),dsn,encoder=encoder)
                 last={"cycle":n+1,"status":"ok",**result,**publication}
-            except (OSError, ValueError, RuntimeError) as exc:
+            except Exception as exc:
                 last={"cycle":n+1,"status":"error","stage":stage,"error_type":type(exc).__name__,
                       "database_applied":False if stage=="discovery" else None}
                 atomic_write(work/"lifecycle-status.json",json.dumps(last).encode())
@@ -120,6 +169,7 @@ def main():
     p.add_argument("--apply-rehearsal",action="store_true")
     p.add_argument("--rehearsal-host")
     p.add_argument("--embeddings",action="store_true")
+    p.add_argument("--auto-discover",action="store_true",help="automatically expand bounded provisional crawl scope")
     args=p.parse_args()
     if len(args.candidates)>8: p.error("at most eight candidate files")
     if args.embeddings and not args.apply_rehearsal: p.error("embeddings require rehearsal publication")
@@ -130,7 +180,7 @@ def main():
         encoder=make_encoder(os.environ["MOBSTER_E5_LOCAL_PATH"],os.environ["MOBSTER_E5_REVISION"])
     lifecycle(args.binary,args.data,args.work,args.approved_hosts,args.candidates,
               cycles=args.cycles,interval=args.interval,pages=args.pages,seconds=args.seconds,
-              max_maps=args.max_maps,dsn=dsn,encoder=encoder)
+              max_maps=args.max_maps,dsn=dsn,encoder=encoder,auto_discover=args.auto_discover)
 
 
 if __name__=="__main__":

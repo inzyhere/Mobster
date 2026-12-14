@@ -97,7 +97,7 @@ def merge_seeds(sources, approved):
 
 
 def cycle(binary,data,work,hosts,extra,*,max_maps=2,pages=100,seconds=120,rounds=1,
-          run_discovery=discover,run_ingestion=ingest):
+          run_discovery=discover,run_ingestion=ingest,sitemap_hosts=None):
     data,work=Path(data).resolve(),Path(work).resolve()
     if data==work or data in work.parents:
         raise ValueError("work directory must be outside crawler data")
@@ -107,7 +107,7 @@ def cycle(binary,data,work,hosts,extra,*,max_maps=2,pages=100,seconds=120,rounds
     with (work/".cycle.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         approved=set(hosts)
-        sitemap=run_discovery(hosts,work/"publisher-state",work/"sitemap-seeds.txt",
+        sitemap=run_discovery(hosts if sitemap_hosts is None else sitemap_hosts,work/"publisher-state",work/"sitemap-seeds.txt",
                               max_maps=max_maps)
         observed=reviewed_frontier_candidates(data,approved)
         seeds=merge_seeds([observed,sitemap,extra],approved)

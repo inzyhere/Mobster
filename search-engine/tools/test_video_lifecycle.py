@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from video_lifecycle import lifecycle, checked_database_url
+from video_lifecycle import lifecycle, checked_database_url, expand_scope
 
 
 class LifecycleTests(unittest.TestCase):
@@ -22,6 +22,18 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(len(calls),2)
             self.assertEqual(out["cycle"],2)
             self.assertFalse(out["database_applied"])
+
+    def test_automatic_scope_is_persisted_and_bounded(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            extra=[f"https://p{i}.org/watch/{j}" for i in range(40) for j in range(2)]
+            first,batch,added=expand_scope(root,root,["base.org"],extra)
+            self.assertEqual(len(added),12)
+            self.assertEqual(len(first),13)
+            second,batch,added=expand_scope(root,root,["base.org"],extra)
+            self.assertTrue(set(first)<=set(second))
+            self.assertEqual(len(second),25)
+            self.assertLessEqual(len(batch),32)
 
     def test_endpoint_mismatch_and_default_environment(self):
         with patch.dict("os.environ",{"DATABASE_URL":"postgresql://a:b@production.neon.tech/db"},clear=True):
