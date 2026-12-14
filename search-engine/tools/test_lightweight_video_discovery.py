@@ -32,3 +32,14 @@ class LightweightTests(unittest.TestCase):
             self.assertEqual(len(calls),n)
             acknowledge(work,set(urls))
             self.assertEqual(json.loads((work/"cdx-sampling.json").read_text())["pending"],[])
+
+    def test_record_metrics_and_retry_after(self):
+        from urllib.error import HTTPError
+        from lightweight_video_discovery import retry_delay
+        metrics={}
+        raw=gzip.compress(b'key 20260101000000 {"url":"https://example.org/video/one","status":"200","mime":"text/html"}')
+        self.assertEqual(extract_block(raw,metrics=metrics),["https://example.org/video/one"])
+        self.assertEqual(metrics["video_shaped"],1)
+        self.assertEqual(metrics["raw_records"],1)
+        error=HTTPError("https://data.commoncrawl.org/",503,"busy",{"Retry-After":"7200"},None)
+        self.assertEqual(retry_delay(error,100),7200)

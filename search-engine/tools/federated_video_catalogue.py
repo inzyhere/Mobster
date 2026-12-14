@@ -24,26 +24,86 @@ class CataloguePolicyDenied(ValueError):
     pass
 
 
+class CatalogueStageError(ValueError):
+    def __init__(self,stage,cause):
+        super().__init__(stage)
+        self.stage=stage
+        self.cause=cause
+
+
 def failure_report(stage,host,error):
     report={"federated_stage":stage,"host":host,"status":"unavailable",
             "error_type":type(error).__name__}
+    if isinstance(error,CatalogueStageError):
+        report["failure_stage"]=error.stage
+        error=error.cause
+        report["error_type"]=type(error).__name__
     if isinstance(error,PublisherHTTPError):
         report["http_status"]=error.status
     print(json.dumps(report),flush=True)
 
 
-def public_json(origin,path,*,fetcher=fetch,sleep=time.sleep):
-    allowed,_,delay=robots_policy(fetcher(origin+"/robots.txt",origin,MAX_ROBOTS))
-    url=origin+path
-    if not allowed(url):
-        raise CataloguePolicyDenied("publisher robots policy denied catalogue")
-    sleep(delay)
-    raw=fetcher(url,origin,MAX_JSON,accept="application/json")
-    payload=json.loads(raw)
+def paginated(payload):
     if (not isinstance(payload,dict) or not isinstance(payload.get("data"),list)
             or type(payload.get("total")) is not int or payload["total"]<0):
-        raise ValueError("invalid catalogue response")
+        raise ValueError("invalid paginated catalogue response")
     return payload
+
+
+def directory_page(payload,offset):
+    # Host directories may return a complete list, whereas /videos is paginated.
+    # Bound the received list and page locally if the service ignores pagination.
+    if isinstance(payload,dict) and isinstance(payload.get("hosts"),list):
+        rows=payload["hosts"]
+        total=len(rows)
+        complete=True
+    elif isinstance(payload,list):
+        rows=payload
+        total=len(rows)
+        complete=True
+    else:
+        payload=paginated(payload)
+        rows,total=payload["data"],payload["total"]
+        complete=len(rows)==total
+    if len(rows)>10000 or total<len(rows):
+        raise ValueError("invalid directory bounds")
+    if complete:
+        if offset>=len(rows):
+            offset=0
+        rows=rows[offset:offset+DIRECTORY_PAGE]
+    elif len(rows)>DIRECTORY_PAGE:
+        raise ValueError("inconsistent directory page")
+    next_offset=offset+len(rows) if rows and offset+len(rows)<total else 0
+    return rows,total,next_offset
+
+
+def public_json(origin,path,*,fetcher=fetch,sleep=time.sleep):
+    try:
+        robots=fetcher(origin+"/robots.txt",origin,MAX_ROBOTS)
+    except (OSError,ValueError,EOFError,HTTPException) as exc:
+        raise CatalogueStageError("robots_fetch",exc) from None
+    try:
+        allowed,_,delay=robots_policy(robots)
+    except ValueError as exc:
+        raise CatalogueStageError("robots_parse",exc) from None
+    url=origin+path
+    if not allowed(url):
+        raise CatalogueStageError("robots_denied",CataloguePolicyDenied()) from None
+    sleep(delay)
+    try:
+        raw=fetcher(url,origin,MAX_JSON,accept="application/json")
+    except (OSError,ValueError,EOFError,HTTPException) as exc:
+        raise CatalogueStageError("api_fetch",exc) from None
+    try:
+        payload=json.loads(raw)
+    except (ValueError,UnicodeError) as exc:
+        raise CatalogueStageError("json_decode",exc) from None
+    if origin==DIRECTORY:
+        return payload
+    try:
+        return paginated(payload)
+    except ValueError as exc:
+        raise CatalogueStageError("catalogue_shape",exc) from None
 
 
 def host_name(value):
@@ -96,20 +156,21 @@ def discover_catalogue(path,*,now=None,request=public_json):
         try:
             directory=request(DIRECTORY,"/api/v1/instances/hosts?"+urlencode(
                 {"start":offset,"count":DIRECTORY_PAGE}))
-            rows=directory["data"]
-            if len(rows)>DIRECTORY_PAGE:
-                raise ValueError("directory page exceeds budget")
+            try:
+                rows,total,next_offset=directory_page(directory,offset)
+            except ValueError as exc:
+                raise CatalogueStageError("directory_shape",exc) from None
             hosts=list(dict.fromkeys(h for item in rows
                                      if (h:=host_name(item.get("host") if isinstance(item,dict) else item))))
             if rows and not hosts:
-                raise ValueError("directory has no recognized host entries")
+                raise CatalogueStageError("host_entries",ValueError())
             for host in hosts:
                 state["publishers"].setdefault(host,{"offset":0,"next_due":0})
-            state["directory_offset"]=offset+len(rows) if rows and offset+len(rows)<directory["total"] else 0
+            state["directory_offset"]=next_offset
             state["directory_due"]=now+DIRECTORY_REFRESH
             state["directory_status"]="ok"
             print(json.dumps({"federated_stage":"directory","status":"ok",
-                              "reported_total":directory["total"],"page_hosts":len(hosts),
+                              "reported_total":total,"page_hosts":len(hosts),
                               "known_hosts":len(state["publishers"])}),flush=True)
         except (OSError,ValueError,EOFError,HTTPException) as exc:
             state["directory_due"]=now+DIRECTORY_REFRESH

@@ -14,7 +14,7 @@ from lightweight_video_discovery import sample
 from video_ingestion import candidate_host
 
 
-def probe(crawl,*,run_catalogue=discover_catalogue,run_cdx=sample,resolve=latest_collection):
+def probe(crawl,*,run_catalogue=discover_catalogue,run_cdx=sample,resolve=latest_collection,cdx_cursor=0):
     # No existing production/rehearsal state is read or modified.
     with TemporaryDirectory(prefix="mobster-discovery-probe-") as temp:
         root=Path(temp)
@@ -36,7 +36,7 @@ def probe(crawl,*,run_catalogue=discover_catalogue,run_cdx=sample,resolve=latest
                     if not isinstance(row,dict):
                         continue
                     safe={k:row[k] for k in (
-                        "federated_stage","lightweight_cdx","status","error_type",
+                        "federated_stage","lightweight_cdx","status","error_type","failure_stage",
                         "http_status","reported_total","page_hosts","known_hosts",
                         "rows","candidates","next_offset","cursor","strata") if k in row}
                     if safe:
@@ -45,7 +45,7 @@ def probe(crawl,*,run_catalogue=discover_catalogue,run_cdx=sample,resolve=latest
                         "candidate_count":len(urls),"publisher_count":len({candidate_host(u) for u in urls}),
                         "diagnostics":diagnostics}
                 for key in ("directory_status","catalogue_attempted","catalogue_completed",
-                            "windows_read","blocks_read","manifest_bytes","cursor"):
+                            "windows_read","blocks_read","manifest_bytes","cursor","record_metrics","next_due"):
                     if key in state:
                         result[key]=state[key]
                 if state.get("status") in ("deferred","no_valid_blocks") or state.get("directory_status")=="unavailable":
@@ -65,7 +65,7 @@ def probe(crawl,*,run_catalogue=discover_catalogue,run_cdx=sample,resolve=latest
             cdx={"source":"cdx","status":"error","error_type":type(exc).__name__,
                  "candidate_count":0,"publisher_count":0}
         else:
-            cdx=lane("cdx",lambda:run_cdx(root/"cdx",collection),root/"cdx"/"cdx-sampling.json")
+            cdx=lane("cdx",lambda:run_cdx(root/"cdx",collection,**({"initial_cursor":cdx_cursor} if cdx_cursor else {})),root/"cdx"/"cdx-sampling.json")
             cdx["collection"]=collection
         return {"federated":federation,"cdx":cdx,
                 "both_sources_produced_candidates":all(x["candidate_count"]>0 for x in (federation,cdx)),
@@ -75,8 +75,11 @@ def probe(crawl,*,run_catalogue=discover_catalogue,run_cdx=sample,resolve=latest
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--crawl",default="latest")
+    parser.add_argument("--cdx-cursor",type=int,default=0)
     args=parser.parse_args()
-    report=probe(args.crawl)
+    if not 0<=args.cdx_cursor<=1000000:
+        parser.error("invalid cursor")
+    report=probe(args.crawl,cdx_cursor=args.cdx_cursor)
     print(json.dumps(report,indent=2))
     if not report["both_sources_produced_candidates"]:
         raise SystemExit(2)

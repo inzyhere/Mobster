@@ -48,3 +48,19 @@ class FederatedDiscoveryTests(unittest.TestCase):
     def test_mature_catalogue_rows_are_not_added_to_general_discovery(self):
         self.assertEqual(local_urls("example.org",[{"isLocal":True,"privacy":{"id":1},
                          "nsfw":True,"url":"https://example.org/w/a"}]),[])
+
+    def test_full_host_directory_paginates_locally(self):
+        from federated_video_catalogue import directory_page
+        rows=[f"p{i}.example.org" for i in range(65)]
+        page,total,following=directory_page({"hosts":rows},20)
+        self.assertEqual(page,rows[20:40])
+        self.assertEqual((total,following),(65,40))
+        self.assertEqual(directory_page({"total":65,"data":rows},60),(rows[60:],65,0))
+
+    def test_explicit_robots_failure_stage(self):
+        from federated_video_catalogue import public_json,CatalogueStageError
+        def fetcher(*args,**kwargs):
+            return b"<html>not robots</html>"
+        with self.assertRaises(CatalogueStageError) as exc:
+            public_json(DIRECTORY,"/api/v1/instances/hosts",fetcher=fetcher)
+        self.assertEqual(exc.exception.stage,"robots_parse")

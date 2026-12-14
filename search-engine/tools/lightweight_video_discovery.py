@@ -10,6 +10,8 @@ from pathlib import Path
 from http.client import HTTPException
 from urllib.parse import urlsplit, unquote
 from urllib.request import Request, build_opener, ProxyHandler
+from urllib.error import HTTPError
+from email.utils import parsedate_to_datetime
 
 from common_crawl_index_sample import BASE, CRAWL, NoRedirect
 from discover_video_publishers import atomic_write
@@ -71,7 +73,11 @@ def balanced(lanes):
     return [lanes[h][i] for i in range(PER_HOST) for h in keys if i<len(lanes[h])][:MAX_CANDIDATES]
 
 
-def extract_block(raw):
+def extract_block(raw,*,metrics=None):
+    if metrics is None:
+        metrics={}
+    def count(key):
+        metrics[key]=metrics.get(key,0)+1
     with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
         expanded=stream.read(EXPANDED_MAX+1)
     if len(expanded)>EXPANDED_MAX:
@@ -79,14 +85,24 @@ def extract_block(raw):
     lanes=defaultdict(list)
     seen=set()
     for line in expanded.splitlines():
+        count('raw_records')
         try:
             _,_,payload=line.split(b" ",2)
             item=json.loads(payload)
         except (ValueError,UnicodeError):
             continue
-        if not isinstance(item,dict) or str(item.get("status"))!="200" or item.get("mime")!="text/html":
+        if not isinstance(item,dict):
             continue
+        count("parsed_records")
+        if str(item.get("status"))!="200":
+            continue
+        count("http_200")
+        if item.get("mime")!="text/html":
+            continue
+        count("html_records")
         url=public_url(item.get("url"))
+        if url:
+            count("public_urls")
         if not url or url in seen or document_page(url) or is_navigation(url):
             continue
         p=urlsplit(url)
@@ -96,6 +112,7 @@ def extract_block(raw):
             continue
         if path.endswith((".mp4",".m3u8",".mpd",".pdf",".webm")):
             continue
+        count("video_shaped")
         host=candidate_host(url)
         if host and len(lanes[host])<PER_HOST:
             lanes[host].append(url)
@@ -103,14 +120,26 @@ def extract_block(raw):
     return balanced(lanes)
 
 
-def sample(work,crawl,*,now=None,client=None,read_range=request_range,sleep=time.sleep):
-    if not CRAWL.fullmatch(crawl):
+def retry_delay(error,now):
+    if not isinstance(error,HTTPError):
+        return 3600
+    value=(error.headers or {}).get("Retry-After","").strip()
+    try:
+        delay=int(value) if value.isdigit() else int(parsedate_to_datetime(value).timestamp()-now)
+        return max(3600,delay)
+    except (TypeError,ValueError,OverflowError):
+        return 3600
+
+
+def sample(work,crawl,*,now=None,client=None,read_range=request_range,sleep=time.sleep,initial_cursor=0):
+    if not CRAWL.fullmatch(crawl) or type(initial_cursor) is not int or not 0<=initial_cursor<=1000000:
         raise ValueError("invalid Common Crawl collection")
     work=Path(work)
     work.mkdir(parents=True,exist_ok=True)
     path=work/"cdx-sampling.json"
-    now=int(time.time()) if now is None else now
-    state=json.loads(path.read_text()) if path.exists() else {"crawl":crawl,"cursor":0,"pending":[],"next_due":0}
+    live_clock=now is None
+    now=int(time.time()) if live_clock else now
+    state=json.loads(path.read_text()) if path.exists() else {"crawl":crawl,"cursor":initial_cursor,"pending":[],"next_due":0}
     if state.get("crawl")!=crawl or not isinstance(state.get("pending"),list) or len(state["pending"])>MAX_CANDIDATES:
         raise ValueError("invalid sampler checkpoint")
     if state["pending"] or now<state["next_due"]:
@@ -119,9 +148,10 @@ def sample(work,crawl,*,now=None,client=None,read_range=request_range,sleep=time
     prefix=f"cc-index/collections/{crawl}/indexes/"
     manifest=prefix+"cluster.idx"
     lanes=defaultdict(list)
+    state.update(windows_read=0,blocks_read=0,record_metrics={},status="sampling")
     try:
         _,total=read_range(client,manifest,0,WINDOW)
-        state.update(windows_read=0,blocks_read=0,manifest_bytes=total,status="sampling")
+        state["manifest_bytes"]=total
         cursor=state["cursor"]
         for i in range(ROUNDS):
             n=cursor+i
@@ -139,7 +169,7 @@ def sample(work,crawl,*,now=None,client=None,read_range=request_range,sleep=time
                 name,begin,length=blocks[(pass_no+stratum)%len(blocks)]
                 sleep(2)
                 body,_=read_range(client,prefix+name,begin,length)
-                extracted=extract_block(body)
+                extracted=extract_block(body,metrics=state["record_metrics"])
                 state["blocks_read"]+=1
                 for u in extracted:
                     h=candidate_host(u)
@@ -155,7 +185,8 @@ def sample(work,crawl,*,now=None,client=None,read_range=request_range,sleep=time
     except (OSError,ValueError,EOFError,HTTPException) as exc:
         state["pending"]=balanced(lanes)
         state["status"]="deferred"
-        state["next_due"]=now+3600
+        failed_at=int(time.time()) if live_clock else now
+        state["next_due"]=failed_at+retry_delay(exc,failed_at)
         print(json.dumps({"lightweight_cdx":"deferred","error_type":type(exc).__name__,
                           "http_status":getattr(exc,"code",None),"candidates":len(state["pending"])}),flush=True)
     atomic_write(path,json.dumps(state).encode())
