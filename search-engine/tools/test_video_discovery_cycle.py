@@ -73,3 +73,28 @@ class DiscoveryCycleTests(unittest.TestCase):
                           run_discovery=lambda *a,**k:[],run_ingestion=ingest)
             self.assertEqual(calls,[[]])
             self.assertEqual(out["latest_snapshot"],"example-snapshot")
+
+
+    def test_observed_links_survive_sitemap_cooldown(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            data=root/"data"
+            data.mkdir()
+            with closing(sqlite3.connect(data/"frontier.sqlite")) as db, db:
+                db.execute("CREATE TABLE host_link_edges(source_host,destination_host,last_seen_at)")
+                db.execute("CREATE TABLE frontier(url,host,depth,state,discovered_at)")
+                db.executemany("INSERT INTO frontier VALUES(?,?,?,?,?)",[
+                    ("https://a.org/watch/next","a.org",1,"queued",100),
+                    ("https://a.org/blog/watch/article","a.org",1,"queued",101),
+                    ("https://unknown.org/watch/one","unknown.org",1,"queued",102)])
+            def discover(hosts,*args,**kwargs):
+                self.assertEqual(hosts,[])
+                return []
+            def ingest(binary,data,exports,seeds,approved,**kwargs):
+                self.assertEqual(seeds,["https://a.org/watch/next"])
+                return {"snapshot":"example-snapshot"}
+            from unittest.mock import patch
+            with patch("video_discovery_cycle.frontier_status",return_value={"ready":0}):
+                out=cycle(root/"node",data,root/"work",["a.org"],[],
+                          sitemap_hosts=[],run_discovery=discover,run_ingestion=ingest)
+            self.assertEqual(out["reviewed_link_candidates"],1)
