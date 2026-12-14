@@ -81,7 +81,7 @@ class PinnedHTTPS(http.client.HTTPSConnection):
             raise
 
 
-def fetch(url, origin, max_bytes):
+def fetch(url, origin, max_bytes, *, accept="application/xml,text/xml,text/plain,application/gzip"):
     if not same_origin(url,origin):
         raise ValueError("outside approved publisher")
     p=urlsplit(url)
@@ -91,7 +91,7 @@ def fetch(url, origin, max_bytes):
         target=(p.path or "/")+("?" + p.query if p.query else "")
         connection.request("GET",target,
             headers={"User-Agent":AGENT+"/1.0","Accept-Encoding":"identity",
-                     "Accept":"application/xml,text/xml,text/plain,application/gzip"})
+                     "Accept":accept})
         response=connection.getresponse()
         if response.status!=200:
             raise PublisherHTTPError(response.status,response.getheader("Location"))

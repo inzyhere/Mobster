@@ -70,7 +70,7 @@ def supervise(binary, data, work, hosts, candidates, dsn_file, *,
                 dsn = production_dsn(dsn_file)
                 result = run(binary, data, work, hosts, candidates, cycles=1,
                              interval=interval, pages=150, seconds=300, max_maps=2,
-                             dsn=dsn, auto_discover=True, archive_parquet=selected)
+                             dsn=dsn, auto_discover=True, archive_parquet=selected, federated=True)
                 failures = 0
                 delay = interval
                 record = {"status":"ok", "publication":bool(result.get("database_applied")),

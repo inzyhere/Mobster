@@ -13,6 +13,7 @@ import time
 from discover_video_publishers import approved_hosts, atomic_write, discover, acknowledge
 from video_ingestion import candidate_host, is_navigation, read_lines, ingest
 from mobster.video_search import public_url, document_page
+from federated_video_catalogue import acknowledge_catalogue
 
 WATCH = re.compile(r"/(?:watch|watch-online|video|videos|episode|episodes|shorts|reels|talks|w)/[^/?]+", re.I)
 MAX_INVENTORY = 200
@@ -103,7 +104,8 @@ def merge_seeds(sources, approved, *, metadata_candidates=()):
 
 
 def cycle(binary,data,work,hosts,extra,*,max_maps=2,pages=100,seconds=120,rounds=1,
-          run_discovery=discover,run_ingestion=ingest,sitemap_hosts=None,archive_candidates=()):
+          run_discovery=discover,run_ingestion=ingest,sitemap_hosts=None,archive_candidates=(),
+          catalogue_path=None,catalogue_candidates=()):
     data,work=Path(data).resolve(),Path(work).resolve()
     if data==work or data in work.parents:
         raise ValueError("work directory must be outside crawler data")
@@ -116,14 +118,17 @@ def cycle(binary,data,work,hosts,extra,*,max_maps=2,pages=100,seconds=120,rounds
         sitemap=run_discovery(hosts if sitemap_hosts is None else sitemap_hosts,work/"publisher-state",work/"sitemap-seeds.txt",
                               max_maps=max_maps,require_ack=True)
         observed=reviewed_frontier_candidates(data,approved)
-        seeds=merge_seeds([observed,extra],approved,metadata_candidates=[*archive_candidates,*sitemap])
+        seeds=merge_seeds([observed,extra],approved,metadata_candidates=[*catalogue_candidates,*archive_candidates,*sitemap])
         atomic_write(work/"combined-seeds.txt",("".join(u+"\n" for u in seeds)).encode())
         result=None
         acknowledged=0
         if seeds:
             result=run_ingestion(binary,data,work/"exports",seeds,approved,
                                  rounds=rounds,pages=pages,seconds=seconds)
-            acknowledged=acknowledge(work/"publisher-state",result.get("acknowledged_seeds",[]))
+            accepted=result.get("acknowledged_seeds",[])
+            acknowledged=acknowledge(work/"publisher-state",accepted)
+            if catalogue_path is not None:
+                acknowledge_catalogue(catalogue_path,set(accepted))
         review=publisher_inventory(data,approved,extra)
         atomic_write(work/"publisher-review.json",json.dumps(review,ensure_ascii=False,indent=2).encode())
         summary={"approved_hosts":len(hosts),"sitemap_candidates":len(sitemap),

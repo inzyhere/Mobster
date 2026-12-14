@@ -20,6 +20,7 @@ from video_ingestion import read_lines
 from video_dataset_rotation import rotate
 from common_crawl_cdx_manifest import latest_collection
 from bulk_video_archive import bootstrap
+from federated_video_catalogue import discover_catalogue
 from mobster.crawled_video_snapshot import directory_manifest, directory_batches, import_snapshot
 
 
@@ -117,7 +118,8 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
               pages=100,seconds=120,max_maps=2,dsn=None,encoder=None,
               run_cycle=cycle,run_publish=publish,sleep=time.sleep,auto_discover=False,
               dataset_crawl=None,dataset_mib=768,dataset_partitions=4,existing_samples=(),
-              archive_parquet=(),archive_limit=120,archive_mib=24,run_archive=bootstrap):
+              archive_parquet=(),archive_limit=120,archive_mib=24,run_archive=bootstrap,
+              federated=False,run_catalogue=discover_catalogue):
     if not 1<=cycles<=96 or not 300<=interval<=86400:
         raise ValueError("invalid cycle/interval bounds")
     if encoder is not None and not dsn:
@@ -168,8 +170,18 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
                     options["archive_candidates"]=archive_urls
                     extra.extend(archive_urls)
                     stage="discovery"
+                catalogue_urls=[]
+                if federated and auto_discover:
+                    stage="federated_discovery"
+                    catalogue_path=work/"federated-catalogue.json"
+                    catalogue_urls=run_catalogue(catalogue_path)
+                    options["catalogue_path"]=catalogue_path
+                    options["catalogue_candidates"]=catalogue_urls
+                    extra.extend(catalogue_urls)
+                    print(json.dumps({"federated_candidates":len(catalogue_urls)}),flush=True)
+                    stage="discovery"
                 if auto_discover:
-                    hosts,selected,added=expand_scope(data,work,hosts,extra,archive_urls)
+                    hosts,selected,added=expand_scope(data,work,hosts,extra,[*catalogue_urls,*archive_urls])
                     options["sitemap_hosts"]=selected
                     print(json.dumps({"automatic_scope":len(hosts),"new_hosts":added,
                                       "sitemap_hosts":len(selected)}),flush=True)
@@ -210,6 +222,7 @@ def main():
     p.add_argument("--rehearsal-host")
     p.add_argument("--embeddings",action="store_true")
     p.add_argument("--auto-discover",action="store_true",help="automatically expand bounded provisional crawl scope")
+    p.add_argument("--federated-catalogue",action="store_true",help="include public federated publisher catalogue discovery")
     p.add_argument("--dataset-crawl",help="opt in to downloading additional URL-index partitions")
     p.add_argument("--dataset-mib",type=int,default=768)
     p.add_argument("--dataset-partitions",type=int,default=4)
@@ -218,6 +231,7 @@ def main():
     p.add_argument("--archive-limit",type=int,default=120)
     p.add_argument("--archive-mib",type=int,default=24)
     args=p.parse_args()
+    if args.federated_catalogue and not args.auto_discover: p.error("federated catalogue requires --auto-discover")
     if args.archive_parquet and not args.auto_discover: p.error("archive bootstrap requires --auto-discover")
     if args.dataset_crawl and not args.auto_discover: p.error("dataset rotation requires --auto-discover")
     if len(args.candidates)>8: p.error("at most eight candidate files")
@@ -232,7 +246,8 @@ def main():
               max_maps=args.max_maps,dsn=dsn,encoder=encoder,auto_discover=args.auto_discover,
               dataset_crawl=args.dataset_crawl,dataset_mib=args.dataset_mib,
               dataset_partitions=args.dataset_partitions,existing_samples=args.existing_sample,
-              archive_parquet=args.archive_parquet,archive_limit=args.archive_limit,archive_mib=args.archive_mib)
+              archive_parquet=args.archive_parquet,archive_limit=args.archive_limit,archive_mib=args.archive_mib,
+              federated=args.federated_catalogue)
 
 
 if __name__=="__main__":
