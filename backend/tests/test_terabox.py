@@ -17,7 +17,7 @@ from mobster.creator_cloud_store import CredentialVault
 from mobster.http_api import create_feed_app
 from mobster.migrations import apply_migrations
 from mobster.terabox import PART, TeraBox, configure_terabox, domain, request
-from mobster.terabox_delivery import byte_range
+from mobster.terabox_delivery import byte_range, checked_blocks
 from mobster.terabox_transfer import BLOCK
 
 CONFIG = dict(CLIENT_ID="client", CLIENT_SECRET="client-secret", PRIVATE_SECRET="signing-secret",
@@ -50,6 +50,60 @@ class ProtocolTests(unittest.TestCase):
         for key in ("COMMERCIAL_USE_APPROVED", "FREE_ONLY_VERIFIED", "PUBLIC_PLAYBACK_APPROVED"):
             self.assertFalse(TeraBox(Mock(), Mock(), dict(CONFIG, **{key: "false"})).approved("123"))
         self.assertFalse(TeraBox(Mock(), Mock(), CONFIG).approved("124"))
+
+    def test_relay_only_fetches_first_block_until_consumer_advances(self):
+        payload = b"x" * BLOCK
+        digest = hashlib.sha256(payload).hexdigest()
+        target = Mock(size_bytes=10 * BLOCK)
+        transfer = Mock()
+        def read(_target, _version, start, end):
+            return (payload for _ in range((end - start + 1) // BLOCK))
+        transfer.read.side_effect = read
+        chunks = checked_blocks(transfer, target, "77", 0, target.size_bytes - 1, [digest] * 10)
+        self.assertEqual(next(chunks), payload)
+        transfer.read.assert_called_once_with(target, "77", 0, BLOCK - 1)
+        chunks.close()
+        self.assertEqual(transfer.read.call_count, 1)
+
+    def test_relay_bounded_windows_preserve_cross_block_ranges(self):
+        payload = b"x" * BLOCK
+        digest = hashlib.sha256(payload).hexdigest()
+        target = Mock(size_bytes=10 * BLOCK)
+        transfer = Mock()
+        transfer.read.side_effect = lambda t, v, a, b: (
+            payload for _ in range((b - a + 1) // BLOCK))
+        first, last = BLOCK - 4, 9 * BLOCK + 3
+        result = b"".join(checked_blocks(transfer, target, "77", first, last, [digest] * 10))
+        self.assertEqual(result, b"x" * (last - first + 1))
+        self.assertEqual([call.args[3] - call.args[2] + 1 for call in transfer.read.call_args_list],
+                         [BLOCK, 4 * BLOCK, 4 * BLOCK, BLOCK])
+
+    def test_terabox_keeps_existing_provider_dispatch(self):
+        from types import SimpleNamespace
+        from mobster.creator_multipart_service import CreatorMultipartService
+        from mobster.creator_publication import CreatorPublicationService
+        from mobster.creator_catalogue_delivery import CreatorCatalogueDelivery
+        connect, store, verify, resolve, ready = (Mock() for _ in range(5))
+        store.read_authorization.return_value = ("backblaze_b2", "subject", {})
+        service = CreatorMultipartService(connect, store, verify, resolver=resolve)
+        publisher = CreatorPublicationService(service, Mock(), ready)
+        delivery = CreatorCatalogueDelivery(None, service)
+        api = SimpleNamespace(connection_factory=connect, creator_multipart_service=service,
+                              creator_publication_service=publisher, media_delivery=delivery)
+        cloud = Mock()
+        configure_terabox(api, cloud)
+        self.assertIs(api.creator_multipart_service, service)
+        self.assertIs(api.creator_publication_service, publisher)
+        self.assertIs(api.media_delivery, delivery)
+        self.assertIs(service.verify_capacity("owner", "cid"), verify.return_value)
+        self.assertIs(service.resolve(store, "owner", "cid", expected_provider="backblaze_b2"),
+                      resolve.return_value)
+        ready.return_value = True
+        self.assertTrue(publisher.delivery_ready(Mock(), Mock(provider="backblaze_b2"), "v1"))
+        store.read_authorization.return_value = ("terabox", "subject", {})
+        self.assertIs(service.verify_capacity("owner", "cid"), cloud.capacity.return_value)
+        configure_terabox(api, cloud)
+        self.assertIs(api.media_delivery, delivery)
 
     def test_ranges(self):
         self.assertEqual(byte_range("bytes=-4", 10), (6, 9))
