@@ -134,7 +134,8 @@ internal fun rememberMobsterPlayerControlsVisibility(
     isPlaying: Boolean,
     isFullscreen: Boolean,
     autoHideDelayMs: Long = 3_000L,
-    initiallyVisible: Boolean = true
+    initiallyVisible: Boolean = true,
+    holdVisible: Boolean = false
 ): MobsterPlayerControlsVisibilityState {
     val state = remember(playerKey, initiallyVisible) { MobsterPlayerControlsVisibilityState(initiallyVisible) }
     LaunchedEffect(isFullscreen) {
@@ -143,8 +144,8 @@ internal fun rememberMobsterPlayerControlsVisibility(
     LaunchedEffect(isPlaying) {
         if (!isPlaying) state.reveal()
     }
-    LaunchedEffect(isFullscreen, state.visible, state.timerKey(), isPlaying, autoHideDelayMs) {
-        if (state.visible && isPlaying) {
+    LaunchedEffect(isFullscreen, state.visible, state.timerKey(), isPlaying, autoHideDelayMs, holdVisible) {
+        if (!holdVisible && state.visible && isPlaying) {
             delay(autoHideDelayMs)
             state.hide()
         }
@@ -172,7 +173,8 @@ internal fun MobsterPlayerChrome(
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
     isLive: Boolean = false,
-    seekEnabled: Boolean = true
+    seekEnabled: Boolean = true,
+    onScrubbingChanged: (Boolean) -> Unit = {}
 ) {
     Box(modifier) {
         if (isFullscreen && controlsVisible && mediaTitle.isNotBlank()) {
@@ -258,7 +260,7 @@ internal fun MobsterPlayerChrome(
         if (controlsVisible && showFullscreenButton) {
             IconButton(
                 onClick = onToggleFullscreen,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 30.dp)
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 50.dp)
             ) {
                 Icon(
                     if (isFullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
@@ -277,6 +279,7 @@ internal fun MobsterPlayerChrome(
                 deferUntilRelease = true,
                 seekEnabled = seekEnabled,
                 isLive = isLive,
+                onScrubbingChanged = onScrubbingChanged,
                 modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             )
@@ -316,9 +319,11 @@ internal fun MobsterSlimSeekBar(
     modifier: Modifier = Modifier,
     deferUntilRelease: Boolean = false,
     seekEnabled: Boolean = true,
-    isLive: Boolean = durationMs <= 0L
+    isLive: Boolean = durationMs <= 0L,
+    onScrubbingChanged: (Boolean) -> Unit = {}
 ) {
     val latestSeek by rememberUpdatedState(onSeek)
+    val latestScrubbing by rememberUpdatedState(onScrubbingChanged)
     var preview by remember(durationMs, seekEnabled) { mutableStateOf<Long?>(null) }
     val shownPosition = preview ?: positionMs
     val progress = if (durationMs > 0L) {
@@ -343,6 +348,7 @@ internal fun MobsterSlimSeekBar(
                         if (deferUntilRelease) preview = target else latestSeek(target)
                     }
                     try {
+                        if (deferUntilRelease) latestScrubbing(true)
                         update(down.position.x)
                         down.consume()
                         while (true) {
@@ -362,6 +368,7 @@ internal fun MobsterSlimSeekBar(
                         }
                     } finally {
                         preview = null
+                        if (deferUntilRelease) latestScrubbing(false)
                     }
                 }
             }
