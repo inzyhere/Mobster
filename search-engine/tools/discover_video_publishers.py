@@ -28,6 +28,17 @@ MAX_PER_HOST = 300
 MAX_BUFFER = 5000
 MAX_STATE = 16 * 1024 * 1024
 REFRESH_SECONDS = 86400
+MIN_REFRESH_SECONDS = 21600
+MAX_REFRESH_SECONDS = 172800
+
+
+def failure_delay(failures):
+    return min(86400,3600*2**min(max(failures-1,0),5))
+
+
+def refresh_delay(yield_score):
+    # Candidate discovery yield, not a ranking or playback signal.
+    return MIN_REFRESH_SECONDS if yield_score>=40 else (REFRESH_SECONDS if yield_score>=1 else MAX_REFRESH_SECONDS)
 
 
 def atomic_write(path, data):
@@ -84,7 +95,9 @@ def discover_one(host, directory, max_maps, *, now=None, fetch=harvest, require_
     if buffer:
         urls=buffer[:MAX_PER_HOST]
         remaining=buffer[MAX_PER_HOST:]
-        state.update(urls=urls,buffer=remaining,next_run=now+(60 if remaining or state["pending"] else REFRESH_SECONDS))
+        delay=60 if remaining else (failure_delay(state.get("failures",0))
+              if state.get("failures",0) else (60 if state["pending"] else refresh_delay(state.get("yield_score",1))))
+        state.update(urls=urls,buffer=remaining,next_run=now+delay)
         atomic_write(path,json.dumps(state).encode())
         return urls,{"host":host,"status":"backlog","new":len(urls),"total":len(urls),"remaining":len(remaining)}
     # At the start of a new cycle refresh candidates, not prior database rows.
@@ -96,7 +109,8 @@ def discover_one(host, directory, max_maps, *, now=None, fetch=harvest, require_
         docs, following, done, requests = fetch(origin,pending,seen,max_maps=max_maps,
                                                 on_error=errors.append)
     except (OSError, ValueError, HTTPException) as exc:
-        state["next_run"] = now + 3600
+        failures=min(10,int(state.get("failures",0))+1)
+        state.update(failures=failures,next_run=now+failure_delay(failures))
         atomic_write(path,json.dumps(state).encode())
         return state["urls"], {"host":host,"status":"unavailable","error":type(exc).__name__}
     discovered = []
@@ -117,9 +131,14 @@ def discover_one(host, directory, max_maps, *, now=None, fetch=harvest, require_
     if errors and not urls:
         urls=state["urls"]
     complete=not following
+    failures=min(10,int(state.get("failures",0))+1) if errors else 0
+    score=(3*int(state.get("yield_score",0))+min(len(set(discovered)),300)+3)//4
+    # Cooldowns override refresh priority after a publisher error.
+    delay=failure_delay(failures) if errors else (refresh_delay(score) if complete else 60)
     state={"origin":origin,"pending":None if complete else following,
            "seen":[] if complete else done,"urls":urls,"buffer":buffer,
-           "next_run":now+(60 if buffer else (REFRESH_SECONDS if complete else (3600 if errors else 60)))}
+           "yield_score":score,"failures":failures,
+           "next_run":now+(60 if buffer else delay)}
     atomic_write(path,json.dumps(state).encode())
     return urls, {"host":host,"status":"partial" if errors else "ok",
                   "maps":requests,"new":len(set(urls)-set(previous)),"total":len(urls),"remaining":len(buffer)}

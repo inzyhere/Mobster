@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from video_lifecycle import lifecycle, checked_database_url, expand_scope
+from video_lifecycle import lifecycle, checked_database_url, expand_scope, update_discovery_schedule
 
 
 class LifecycleTests(unittest.TestCase):
@@ -80,3 +80,24 @@ class LifecycleTests(unittest.TestCase):
                 visited.update(batch)
             self.assertEqual(set(hosts),visited)
             self.assertEqual(len(hosts),257)
+
+    def test_due_cooldowns_and_fair_discovery_lane(self):
+        import sqlite3
+        import json
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            hosts=[f"p{i}.org" for i in range(60)]
+            (root/"automatic-crawl-hosts.txt").write_text("\n".join(hosts)+"\n")
+            expand_scope(root,root,[hosts[0]],[],now=100)
+            state_dir=root/"publisher-state"
+            state_dir.mkdir()
+            (state_dir/(hosts[0]+".json")).write_text(json.dumps({
+                "origin":"https://"+hosts[0],"urls":[],"next_run":1000,"yield_score":100}))
+            update_discovery_schedule(root,[hosts[0]])
+            with sqlite3.connect(root/"publisher-registry.sqlite") as db:
+                db.execute("UPDATE publisher SET yield_score=100 WHERE id>40")
+            _,batch,_=expand_scope(root,root,[hosts[0]],[],now=200)
+            self.assertNotIn(hosts[0],batch)
+            self.assertTrue(set(hosts[40:])&set(batch))
+            self.assertTrue(set(hosts[1:40])&set(batch))
+            self.assertEqual(len(batch),32)

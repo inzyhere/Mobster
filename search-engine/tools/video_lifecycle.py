@@ -15,7 +15,7 @@ import shutil
 import time
 from urllib.parse import urlsplit, parse_qsl
 
-from discover_video_publishers import approved_hosts, atomic_write
+from discover_video_publishers import approved_hosts, atomic_write, load_state
 from video_discovery_cycle import cycle, publisher_inventory, group
 from mobster.video_search import public_url, document_page
 from video_ingestion import read_lines, candidate_host
@@ -31,12 +31,13 @@ NEW_HOSTS_PER_CYCLE=12
 ACTIVE_SITEMAP_HOSTS=32
 
 
-def expand_scope(data,work,base,extra,archive_urls=()):
+def expand_scope(data,work,base,extra,archive_urls=(),*,now=None):
     """Grow a durable registry; rotate bounded active sitemap batches.
 
     Historical hosts remain eligible for frontier recovery and snapshot checks.
     New hosts receive only provisional crawl scope, not index admission.
     """
+    now=int(time.time()) if now is None else now
     work=Path(work)
     work.mkdir(parents=True,exist_ok=True)
     legacy=work/"automatic-crawl-hosts.txt"
@@ -46,7 +47,12 @@ def expand_scope(data,work,base,extra,archive_urls=()):
             last_selected INTEGER NOT NULL DEFAULT 0)""")
         db.execute("""CREATE TABLE IF NOT EXISTS registry_meta(
             key TEXT PRIMARY KEY,value INTEGER NOT NULL)""")
+        columns={row[1] for row in db.execute("PRAGMA table_info(publisher)")}
+        for column in ("next_due","yield_score"):
+            if column not in columns:
+                db.execute(f"ALTER TABLE publisher ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
         db.execute("CREATE INDEX IF NOT EXISTS publisher_rotation ON publisher(last_selected,id)")
+        db.execute("CREATE INDEX IF NOT EXISTS publisher_due ON publisher(next_due,last_selected,id)")
         if not db.execute("SELECT 1 FROM registry_meta WHERE key='cycle'").fetchone():
             previous=approved_hosts(legacy,max_hosts=LEGACY_SCOPE) if legacy.exists() else []
             db.executemany("INSERT OR IGNORE INTO publisher(host) VALUES(?)",
@@ -75,17 +81,40 @@ def expand_scope(data,work,base,extra,archive_urls=()):
             added.append(host)
             exact.add(host)
             groups.add(group(host))
-        # Reserve the remaining slots for the least recently selected existing
-        # hosts. Sequence numbers persist even if the clock moves backwards.
+        # Preserve a fair lane for low-yield publishers. Only due publishers
+        # qualify, with newly discovered origins receiving bounded priority.
+        slots=ACTIVE_SITEMAP_HOSTS-len(added)
         oldest=[h for h, in db.execute(
-            "SELECT host FROM publisher ORDER BY last_selected,id LIMIT ?",
-            (ACTIVE_SITEMAP_HOSTS+len(added),))]
-        selected=list(dict.fromkeys(added+oldest))[:ACTIVE_SITEMAP_HOSTS]
+            "SELECT host FROM publisher WHERE next_due<=? ORDER BY last_selected,id LIMIT ?",
+            (now,ACTIVE_SITEMAP_HOSTS+len(added)))]
+        productive=[h for h, in db.execute(
+            "SELECT host FROM publisher WHERE next_due<=? ORDER BY yield_score DESC,last_selected,id LIMIT ?",
+            (now,ACTIVE_SITEMAP_HOSTS+len(added)))]
+        fair=[h for h in oldest if h not in added][:(slots+1)//2]
+        selected=list(dict.fromkeys(added+fair+productive+oldest))[:ACTIVE_SITEMAP_HOSTS]
         db.execute("UPDATE registry_meta SET value=value+1 WHERE key='cycle'")
         sequence=db.execute("SELECT value FROM registry_meta WHERE key='cycle'").fetchone()[0]
         db.executemany("UPDATE publisher SET last_selected=? WHERE host=?",
                        [(sequence,h) for h in selected])
     return hosts,selected,added
+
+
+def update_discovery_schedule(work,hosts):
+    """Mirror durable publisher checkpoint outcomes into the scheduler."""
+    registry=work/"publisher-registry.sqlite"
+    if not registry.exists():
+        return
+    with closing(sqlite3.connect(registry,timeout=5)) as db, db:
+        for host in hosts:
+            path=work/"publisher-state"/(host+".json")
+            if not path.exists():
+                continue
+            state=load_state(path,"https://"+host)
+            # Unacknowledged URLs require queue admission, not a new fetch.
+            due=0 if state["urls"] else int(state["next_run"])
+            score=max(0,min(300,int(state.get("yield_score",0))))
+            db.execute("UPDATE publisher SET next_due=?,yield_score=? WHERE host=?",
+                       (due,score,host))
 
 
 def checked_database_url(expected_host):
@@ -205,6 +234,8 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
                     print(json.dumps({"automatic_scope":len(hosts),"new_hosts":added,
                                       "sitemap_hosts":len(selected)}),flush=True)
                 result=run_cycle(binary,data,work,hosts,extra,**options)
+                if auto_discover:
+                    update_discovery_schedule(work,selected)
                 publication={"database_applied":False,"embeddings_written":0}
                 if dsn and result["latest_snapshot"]:
                     stage="publication"

@@ -80,3 +80,18 @@ class PublisherDiscoveryTests(unittest.TestCase):
             final,_=discover_one("example.org",root,1,now=400,fetch=fetch,require_ack=True)
             self.assertEqual(final,["https://example.org/watch/300"])
             self.assertEqual(len(calls),1)
+
+    def test_failure_cooldown_increases_and_recovers(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            def fail(*a,**k):
+                raise OSError("temporary")
+            discover_one("example.org",root,1,now=100,fetch=fail)
+            state=json.loads((root/"example.org.json").read_text())
+            self.assertEqual(state["next_run"],3700)
+            discover_one("example.org",root,1,now=3700,fetch=fail)
+            state=json.loads((root/"example.org.json").read_text())
+            self.assertEqual(state["next_run"],10900)
+            discover_one("example.org",root,1,now=10900,fetch=lambda *a,**k:([],[],[],1))
+            state=json.loads((root/"example.org.json").read_text())
+            self.assertEqual(state["failures"],0)
