@@ -123,3 +123,57 @@ class LifecycleTests(unittest.TestCase):
                               run_catalogue=catalogue,run_cycle=crawl)
             self.assertEqual(out["cdx_collection_status"],"unavailable")
             self.assertFalse(out["database_applied"])
+
+
+    def test_failed_publication_recovers_existing_export_without_crawl(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            hosts=root/"hosts"
+            hosts.write_text("example.org\n")
+            work=root/"work"
+            snapshot=work/"exports"/"snapshot-1"
+            snapshot.mkdir(parents=True)
+            dsn="postgresql://user:secret@rehearsal.neon.tech/db"
+            args=(root/"binary",root/"data",work,hosts,[])
+            def crawl(*args,**kwargs):
+                return {"latest_snapshot":str(snapshot)}
+            def failed_publish(*args,**kwargs):
+                raise OSError("temporarily unavailable")
+            with self.assertRaises(RuntimeError):
+                lifecycle(*args,dsn=dsn,run_cycle=crawl,run_publish=failed_publish)
+            checkpoint=work/"pending-publication.json"
+            self.assertTrue(checkpoint.exists())
+            self.assertNotIn("secret",checkpoint.read_text())
+            def publish(path,scope,connection,**kwargs):
+                self.assertEqual(path,snapshot)
+                self.assertEqual(scope,{"example.org"})
+                self.assertEqual(connection,dsn)
+                return {"eligible":3,"database_applied":True,"embeddings_written":0}
+            result=lifecycle(*args,dsn=dsn,
+                             run_cycle=lambda *a,**k:self.fail("unexpected recrawl"),
+                             run_publish=publish)
+            self.assertTrue(result["publication_recovered"])
+            self.assertEqual(result["eligible"],3)
+            self.assertFalse(checkpoint.exists())
+
+    def test_pending_export_cannot_be_retargeted_or_published_in_local_mode(self):
+        from video_lifecycle import save_pending_publication
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            hosts=root/"hosts"
+            hosts.write_text("example.org\n")
+            work=root/"work"
+            snapshot=work/"exports"/"snapshot-1"
+            snapshot.mkdir(parents=True)
+            save_pending_publication(work,"postgresql://u:p@rehearsal.neon.tech/db",snapshot)
+            args=(root/"binary",root/"data",work,hosts,[])
+            def no_publish(*a,**k):
+                self.fail("unexpected publication")
+            with self.assertRaises(RuntimeError):
+                lifecycle(*args,dsn="postgresql://u:p@other.neon.tech/db",
+                          run_cycle=lambda *a,**k:self.fail("unexpected crawl"),
+                          run_publish=no_publish)
+            result=lifecycle(*args,run_cycle=lambda *a,**k:{"latest_snapshot":None},
+                             run_publish=no_publish)
+            self.assertFalse(result["database_applied"])
+            self.assertTrue((work/"pending-publication.json").exists())
