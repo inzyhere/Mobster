@@ -5,7 +5,7 @@ use std::{collections::HashSet, path::Path};
 const MAX_FRONTIER_ITEMS: i64 = 1_000_000;
 const MAX_URL_BYTES: usize = 2_048;
 const MAX_HOST_BYTES: usize = 253;
-const MAX_DEPTH: u32 = 32;
+pub(crate) const MAX_DEPTH: u32 = 32;
 const MAX_LEASE_SECONDS: i64 = 3_600;
 const MAX_CLAIM_BATCH: usize = 100;
 
