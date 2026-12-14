@@ -20,7 +20,6 @@ internal object MobsterPlaybackRouter {
             val providerId: String
         ) : Route
 
-        data object WebPageFallback : Route
         data object Invalid : Route
     }
 
@@ -79,6 +78,8 @@ internal object MobsterPlaybackRouter {
         }
 
         val provider = when {
+            host == "facebook.com" || host.endsWith(".facebook.com") || host == "fb.watch" -> "facebook"
+            host == "instagram.com" || host.endsWith(".instagram.com") -> "instagram"
             host == "reddit.com" || host == "redd.it" -> "reddit-public"
             host == "archive.org" -> "internet-archive"
             host == "peertube.org" || host.endsWith(".peertube.org") -> "peertube"

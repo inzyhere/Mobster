@@ -934,6 +934,15 @@ def semantic_topic_candidates(profile, surface="home", limit=5):
     return recalled
 
 
+def _hidden_creators(profile):
+    values = profile.get("hidden_creators")
+    return {v for v in values if isinstance(v, str)} if isinstance(values, (list, tuple, set)) else set()
+
+
+def _creator_filter_key(item):
+    return ":".join(str(item.get(field) or "").strip().lower() for field in ("platform", "uploader"))
+
+
 def rank_candidates(videos, profile=None, surface="home", *, use_neural=True, offline_neural=False):
     """Rank candidates using local feedback plus optional VidMate reference weights.
 
@@ -966,6 +975,7 @@ def rank_candidates(videos, profile=None, surface="home", *, use_neural=True, of
         if str(value or "").strip()
     }
     seen_urls = set(profile.get("seen_urls", []) or [])
+    hidden = _hidden_creators(profile)
     blocked_urls = set(profile.get("blocked_urls", []) or [])
     query = str(profile.get("active_query") or "")
     # Users control the trade-off between broad discovery and personal relevance.
@@ -1058,7 +1068,7 @@ def rank_candidates(videos, profile=None, surface="home", *, use_neural=True, of
     scored = []
     for index, item in enumerate(videos):
         url = str(item.get("url") or "")
-        if url in blocked_urls:
+        if url in blocked_urls or _creator_filter_key(item) in hidden:
             continue
         title_tokens = set(_tokens(item.get("title", "")))
         creator_tokens = set(_tokens(item.get("uploader", "")))
@@ -1216,6 +1226,7 @@ def rank_candidates_json(candidates_json, profile_json="{}", surface="home", exc
     if not isinstance(blocked, (list, tuple, set)):
         blocked = []
     blocked = {value for value in blocked if isinstance(value, str)}
+    hidden = _hidden_creators(profile)
     blocked.add(str(exclude_url or ""))
     eligible = []
     seen = set()
@@ -1223,7 +1234,7 @@ def rank_candidates_json(candidates_json, profile_json="{}", surface="home", exc
         if not isinstance(item, dict):
             continue
         url = str(item.get("url") or "")
-        if url in blocked or url in seen:
+        if url in blocked or url in seen or _creator_filter_key(item) in hidden:
             continue
         seen.add(url)
         eligible.append(item)

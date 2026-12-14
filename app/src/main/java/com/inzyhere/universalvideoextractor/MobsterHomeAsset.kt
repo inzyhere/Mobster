@@ -76,13 +76,12 @@ internal fun MobsterHomeAssetCard(owner: String, asset: MobsterHomeAsset) {
                 subtitle = asset.creator.ifBlank { "Mobster" },
                 onClick = if (asset.kind == "image") null else ({
                     if (MobsterSession.accountId.value == owner) {
-                        val intent = Intent(context, if (asset.kind == "audio")
-                            MobsterAudioPlayerActivity::class.java else VideoPlayerActivity::class.java)
-                            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, reference)
-                            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, asset.title)
-                            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, asset.creator)
-                            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, "Mobster")
-                            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_SURFACE, if (asset.kind == "audio") "music" else "home")
+                        val intent = (if (asset.kind == "audio") Intent(context, MobsterAudioPlayerActivity::class.java) else Intent(VideoRequest.ACTION))
+                            .putExtra(VideoRequest.EXTRA_PLAYER_URL, reference)
+                            .putExtra(VideoRequest.EXTRA_PLAYER_TITLE, asset.title)
+                            .putExtra(VideoRequest.EXTRA_PLAYER_UPLOADER, asset.creator)
+                            .putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, "Mobster")
+                            .putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, if (asset.kind == "audio") "music" else "home")
                         launchMobsterAudioOrActivity(context, intent)
                     }
                 })

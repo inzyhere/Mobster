@@ -111,10 +111,10 @@ internal fun MobsterSavedMusicScreen(owner: String, onBack: () -> Unit) {
                 if (native) MobsterMusicFeedApi.page(account, null, "feed")
                 if (MobsterSession.accountId.value != account) return@launch
                 val intent = Intent(context, MobsterAudioPlayerActivity::class.java)
-                    .putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, track.url)
-                    .putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, track.title)
-                    .putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, track.thumbnail)
-                    .putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, track.platform)
+                    .putExtra(VideoRequest.EXTRA_PLAYER_URL, track.url)
+                    .putExtra(VideoRequest.EXTRA_PLAYER_TITLE, track.title)
+                    .putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, track.thumbnail)
+                    .putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, track.platform)
                     .putExtra(MobsterAudioPlayerActivity.EXTRA_ARTIST, track.artist)
                 val queue = rows.dropWhile { it.url != track.url }.drop(1)
                 if (native) intent.putExtra(MobsterAudioPlayerActivity.EXTRA_FEED_QUEUE, MobsterMusicFeedApi.encodeQueue(queue))
@@ -126,7 +126,7 @@ internal fun MobsterSavedMusicScreen(owner: String, onBack: () -> Unit) {
                             put(JSONObject().put("uri", it.url).put("title", it.title))
                         }
                     }.toString())
-                } else intent.putExtra(VideoPlayerActivity.EXTRA_PLAYER_QUEUE_JSON,
+                } else intent.putExtra(VideoRequest.EXTRA_PLAYER_QUEUE_JSON,
                     encodePlayerQueue(queue.filter { it.url.startsWith("http") }))
                 launchMobsterAudioOrActivity(context, intent)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }

@@ -142,12 +142,12 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier) {
                     items(dayEntries, key = { it.url }) { entry ->
                         HistoryRow(entry,
                             onPlay = {
-                                context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
-                                    putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, entry.url)
-                                    putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, entry.title)
-                                    putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, entry.thumbnail)
-                                    putExtra(VideoPlayerActivity.EXTRA_PLAYER_UPLOADER, entry.uploader)
-                                    putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, entry.platform)
+                                launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
+                                    putExtra(VideoRequest.EXTRA_PLAYER_URL, entry.url)
+                                    putExtra(VideoRequest.EXTRA_PLAYER_TITLE, entry.title)
+                                    putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, entry.thumbnail)
+                                    putExtra(VideoRequest.EXTRA_PLAYER_UPLOADER, entry.uploader)
+                                    putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, entry.platform)
                                 })
                             },
                             onRemove = { WatchHistoryStore.remove(context, entry.url) },

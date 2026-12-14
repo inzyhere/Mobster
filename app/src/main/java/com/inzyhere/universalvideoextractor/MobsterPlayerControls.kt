@@ -29,7 +29,7 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Replay10
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
  * Shared caption and overflow-action row. Provider-specific menu items are
  * supplied by the playback adapter, while placement and interaction stay common.
  */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 internal fun MobsterPlayerTopActions(
     controlsVisible: Boolean,
@@ -91,15 +92,12 @@ internal fun MobsterPlayerTopActions(
                             tint = Color.White
                         )
                     }
-                    DropdownMenu(
-                        expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false }
-                    ) {
-                        menuContent { menuExpanded = false }
-                    }
                 }
             }
         }
+    }
+    if (menuExpanded) ModalBottomSheet(onDismissRequest = { menuExpanded = false }) {
+        menuContent { menuExpanded = false }
     }
 }
 
@@ -242,7 +240,7 @@ internal fun MobsterPlayerChrome(
             )
         }
 
-        if (isFullscreen && controlsVisible && !seekFeedback && !simpleFeedback && gestureFeedback.isBlank()) {
+        if (controlsVisible && !seekFeedback && !simpleFeedback && gestureFeedback.isBlank()) {
             MobsterPlayerCenterButton(
                 isPlaying = isPlaying,
                 onClick = onPlayPause,

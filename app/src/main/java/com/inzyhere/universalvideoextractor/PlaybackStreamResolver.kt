@@ -242,7 +242,6 @@ internal object PlaybackStreamResolver {
                     }
                     Log.d("MobsterPlaybackMetrics", "source_route=provider adapter=${route.providerId}")
                 }
-                MobsterPlaybackRouter.Route.WebPageFallback -> Unit
             }
         }
         // Playback extraction is intentionally public-media-only. Strip browser

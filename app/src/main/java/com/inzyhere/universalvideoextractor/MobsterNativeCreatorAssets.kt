@@ -111,10 +111,10 @@ internal fun MobsterNativeCreatorAssets(owner: String, creator: String, onBack: 
                             if (MobsterSession.accountId.value == owner) {
                                 val id = row.getString("assetId")
                                 if (type == "image") image = id
-                                else context.startActivity(Intent(context, VideoPlayerActivity::class.java).apply {
-                                    putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, MobsterCommunityMedia.reference(id, asset = true))
-                                    putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, row.optString("title"))
-                                    putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, "Mobster")
+                                else launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
+                                    putExtra(VideoRequest.EXTRA_PLAYER_URL, MobsterCommunityMedia.reference(id, asset = true))
+                                    putExtra(VideoRequest.EXTRA_PLAYER_TITLE, row.optString("title"))
+                                    putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, "Mobster")
                                 })
                             }
                         }) { Text(if (type == "image") "View image" else "Play") }

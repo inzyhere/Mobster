@@ -189,6 +189,17 @@ object FeedEngagement {
         profile.put("seen_urls", JSONArray(bounded))
     }
 
+    internal fun hiddenCreators(context: Context): Set<String> =
+        engagementPrefs(context).getStringSet("hidden_creators", emptySet()).orEmpty()
+
+    internal fun hideCreator(context: Context, platform: String, name: String) {
+        val key = creatorFilterKey(platform, name)
+        engagementPrefs(context).edit().putStringSet("hidden_creators", hiddenCreators(context) + key).apply()
+    }
+
+    internal fun creatorFilterKey(platform: String, name: String) =
+        platform.trim().lowercase() + ":" + name.trim().lowercase()
+
     fun profile(context: Context): JSONObject {
         val rows = currentEventRows()
         val watched = JSONArray()
@@ -287,6 +298,7 @@ object FeedEngagement {
         }
         val followedCreatorKeys = if (nativeOwner == null) MobsterCloudInteractions.creatorFollowKeys() else emptyList()
         val profile = JSONObject()
+            .put("hidden_creators", JSONArray(hiddenCreators(context).toList()))
             .put("followed_creators", followedCreators)
             .put("followed_creator_keys", JSONArray(followedCreatorKeys.toList()))
             .put("personalization_strength", personalizationStrength)

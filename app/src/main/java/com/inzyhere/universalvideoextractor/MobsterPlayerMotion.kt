@@ -7,12 +7,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.CoroutineScope
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
- * A single normalized progress coordinate for audio, native video and official
- * video. Finger deltas are applied directly; only settling uses an animation.
+ * A single normalized progress coordinate for audio and video. Finger deltas are applied directly; only settling uses an animation.
  * 0 = compact, 1 = expanded. No playback commands belong in this state.
  */
 internal class MobsterPlayerMotion(initiallyExpanded: Boolean, private val scope: CoroutineScope) {
@@ -57,8 +57,8 @@ internal class MobsterPlayerMotion(initiallyExpanded: Boolean, private val scope
             after()
         }
     }
-    fun end(dismissDistancePx: Float, onDismiss: (() -> Unit)? = null, onCollapsed: (() -> Unit)? = null) {
-        if (origin < .05f && downwardOverdrag >= dismissDistancePx && onDismiss != null) {
+    fun end(dismissDistancePx: Float, onDismiss: (() -> Unit)? = null, onCollapsed: (() -> Unit)? = null, velocityDp: Float = 0f) {
+        if (origin < .05f && (downwardOverdrag >= dismissDistancePx || velocityDp > 1000f) && onDismiss != null) {
             animation?.cancel()
             dragging = false
             animation = scope.launch {
@@ -72,7 +72,7 @@ internal class MobsterPlayerMotion(initiallyExpanded: Boolean, private val scope
             }
             return
         }
-        val expanded = mobsterExpandedAfterDrag(origin, progress)
+        val expanded = mobsterExpandedAfterDrag(origin, progress, velocityDp)
         if (expanded) {
             settle(true)
         } else {
@@ -82,8 +82,13 @@ internal class MobsterPlayerMotion(initiallyExpanded: Boolean, private val scope
     fun cancel() = settle(origin >= .5f)
 }
 
-internal fun mobsterExpandedAfterDrag(origin: Float, progress: Float): Boolean =
-    if (origin >= .5f) progress > .72f else progress >= .28f
+internal fun mobsterExpandedAfterDrag(origin: Float, progress: Float, velocityDp: Float = 0f): Boolean =
+    when {
+        velocityDp < -700f -> true
+        velocityDp > 700f -> false
+        origin >= .5f -> progress > .72f
+        else -> progress >= .28f
+    }
 
 @Composable
 internal fun rememberMobsterPlayerMotion(key: Any?, initiallyExpanded: Boolean = false): MobsterPlayerMotion {
@@ -96,16 +101,30 @@ internal fun Modifier.mobsterPlayerDrag(
     motion: MobsterPlayerMotion,
     travelPx: Float,
     onDismiss: (() -> Unit)? = null,
-    onCollapsed: (() -> Unit)? = null
+    onCollapsed: (() -> Unit)? = null,
+    onSwipeUp: (() -> Unit)? = null
 ): Modifier {
     val travel by rememberUpdatedState(travelPx)
     val dismiss by rememberUpdatedState(onDismiss)
+    val swipeUp by rememberUpdatedState(onSwipeUp)
     val collapsed by rememberUpdatedState(onCollapsed)
     return pointerInput(motion) {
+        var displacement = 0f
+        val velocity = VelocityTracker()
         detectVerticalDragGestures(
-            onDragStart = { motion.begin() },
-            onVerticalDrag = { change, delta -> change.consume(); motion.drag(delta, travel) },
-            onDragEnd = { motion.end(48f * density, dismiss, collapsed) },
+            onDragStart = { displacement = 0f; velocity.resetTracking(); motion.begin() },
+            onVerticalDrag = { change, delta ->
+                displacement += delta
+                velocity.addPosition(change.uptimeMillis, androidx.compose.ui.geometry.Offset(0f, displacement))
+                change.consume()
+                motion.drag(delta, travel)
+            },
+            onDragEnd = {
+                if (motion.dragStartedExpanded && displacement < -56f * density && swipeUp != null) {
+                    motion.settle(true)
+                    swipeUp?.invoke()
+                } else motion.end(48f * density, dismiss, collapsed, velocity.calculateVelocity().y / density)
+            },
             onDragCancel = { motion.cancel() }
         )
     }

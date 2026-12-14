@@ -235,11 +235,11 @@ internal fun MobsterCombinedDiscoveryResults(owner: String?, query: String, modi
         val index = queue.indexOfFirst { it.url == track.url }
         if (index < 0) return
         context.startActivity(Intent(context,MobsterAudioPlayerActivity::class.java)
-            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL,track.url)
-            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE,track.title)
+            .putExtra(VideoRequest.EXTRA_PLAYER_URL,track.url)
+            .putExtra(VideoRequest.EXTRA_PLAYER_TITLE,track.title)
             .putExtra(MobsterAudioPlayerActivity.EXTRA_ARTIST,track.artist)
             .putExtra(MobsterAudioPlayerActivity.EXTRA_CREATOR_ID,track.channelId)
-            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL,track.thumbnail)
+            .putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL,track.thumbnail)
             .putExtra(MobsterAudioPlayerActivity.EXTRA_FEED_QUEUE,MobsterMusicFeedApi.encodeQueue(queue.drop(index+1))))
     }
     LazyColumn(modifier.fillMaxWidth(),state=list,verticalArrangement=Arrangement.spacedBy(8.dp)) {

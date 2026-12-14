@@ -5,6 +5,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MobsterPlayerMotionTest {
+    @Test fun velocityCanReverseTheDragDecision() {
+        assertTrue(mobsterExpandedAfterDrag(0f, .1f, -950f))
+        assertFalse(mobsterExpandedAfterDrag(1f, .9f, 950f))
+        assertFalse(mobsterExpandedAfterDrag(0f, .1f, -200f))
+    }
     @Test fun shortDragReturnsToOrigin() {
         assertFalse(mobsterExpandedAfterDrag(0f, .20f))
         assertTrue(mobsterExpandedAfterDrag(1f, .80f))

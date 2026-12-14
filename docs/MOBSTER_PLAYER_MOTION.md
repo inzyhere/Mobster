@@ -1,9 +1,19 @@
-# Player motion architecture
+# Native video presentation
 
-All three player chrome paths use the shared MobsterPlayerMotion gesture/settle model. Continuous drag progress directly interpolates panel bounds; a spring settles only on release or tap. The host retains an active drag node until release, including at anchor endpoints. Compact downward overdrag can dismiss; short gestures return to the original anchor. Artwork still handles audio seek/volume; the header handles audio collapse.
+Regular video uses the player and media session in MobsterPlaybackService. VideoPresentation adds a Compose view to the requesting activity. The internal watch request never goes through Android intent resolution. Music retains its own layout and queue. Shorts pauses its coordinator while the watch view is active.
 
-Music feed, search, saved library, downloads and compatible Home audio launches target the current ready Compose host; unsupported or unavailable hosts fall back to the existing activity. Music mini expands in place and reuses MobsterAudioContent with startSession=false. The service remains authoritative for playback, queue, and playhead. Native video mini expands in place with the same PlayerView and shared reaction/creator/recommendation content. The existing dedicated video page remains available for full custom controls. Official YouTube host resizes the same visible embed and keeps the mandatory provider controls and minimum dimensions; drag outside the embed on its title row.
+## Source and view lifetimes
 
-Existing fallback activities and detailed native/official video playback, playlist navigation and landscape fullscreen have not all been eliminated. Those routes may still hand off playback or recreate a provider view. The full activity header now follows the shared drag progress before handoff. Device verification is required for smoothness, gesture cancellation, playback position and WebView/SurfaceView behavior. No claim of exact YouTube internal implementation.
+PlaybackStreamResolver checks direct media, account-scoped grants and the public adapter registry. VideoSource constructs a single or merged Media3 source with the correct headers per track. Provider availability depends on public access, supported codecs and the extractor. A failed extraction offers retry. The browser is for browsing and link discovery.
 
-References: https://developer.android.com/develop/ui/compose/touch-input/pointer-input/drag-composables and https://support.google.com/youtube/answer/9162927.
+NativeWatchScreen keeps its player view mounted across compact, expanded and fullscreen states. Inline cards and navigation mini players may replace the view. Before reusing the session, the binder checks the page, catalog identity, playback state and errors. Reattachment must preserve pause, track selection and playback rate.
+
+ForegroundMedia binds the same engine for protected live rooms and moderation. These sources have foreground-only access and do not publish a session or a restore descriptor.
+
+## Interaction checks
+
+MobsterPlayerMotion applies drag deltas immediately. Velocity and distance determine the release anchor. A downward swipe from compact can dismiss the session. A new drag cancels the settling spring.
+
+On a device, verify view attachment and frame continuity while paused, buffering, seeking and playing. Repeat with captions and a quality limit. Check landscape entry and exit, returning from search, closing the mini player, account changes, Music takeover and Shorts audio focus. Robolectric tests cover the binder and gesture decisions but cannot verify hardware rendering or audio output.
+
+[Media3 sessions](https://developer.android.com/media/media3/session/background-playback) · [Compose gestures](https://developer.android.com/develop/ui/compose/touch-input/pointer-input/drag-composables)

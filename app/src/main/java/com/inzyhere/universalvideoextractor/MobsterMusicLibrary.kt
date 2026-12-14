@@ -40,7 +40,7 @@ internal fun mobsterLocalAudioIntent(context: Context, item: SavedMediaItem,
                                     queue: List<SavedMediaItem> = emptyList()): Intent =
     Intent(context, MobsterAudioPlayerActivity::class.java)
         .setData(item.uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        .putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, item.name.substringBeforeLast('.'))
+        .putExtra(VideoRequest.EXTRA_PLAYER_TITLE, item.name.substringBeforeLast('.'))
         .putExtra(MobsterAudioPlayerActivity.EXTRA_LOCAL_QUEUE, JSONArray().apply {
             queue.filter { isMobsterAudio(it) && it.uri != item.uri }.take(100).forEach {
                 put(JSONObject().put("uri", it.uri.toString()).put("title", it.name.substringBeforeLast('.')))
@@ -263,24 +263,24 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
     fun playExternal(index: Int) {
         val track = externalTracks.getOrNull(index) ?: return
         launchMobsterAudioOrActivity(context, Intent(context, MobsterAudioPlayerActivity::class.java)
-            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, track.url)
-            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, track.title)
-            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, track.thumbnail)
-            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_PLATFORM, track.platform)
+            .putExtra(VideoRequest.EXTRA_PLAYER_URL, track.url)
+            .putExtra(VideoRequest.EXTRA_PLAYER_TITLE, track.title)
+            .putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, track.thumbnail)
+            .putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, track.platform)
             .putExtra(MobsterAudioPlayerActivity.EXTRA_ARTIST, track.artist)
             .putExtra(MobsterAudioPlayerActivity.EXTRA_ALBUM, track.album)
-            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_QUEUE_JSON,
+            .putExtra(VideoRequest.EXTRA_PLAYER_QUEUE_JSON,
                 encodePlayerQueue(externalTracks.drop(index + 1).take(20))))
     }
     fun playRecommended(index: Int) {
         if (cachedPreview) return
         val track = recommendations.getOrNull(index) ?: return
         launchMobsterAudioOrActivity(context, Intent(context, MobsterAudioPlayerActivity::class.java)
-            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_URL, track.url)
-            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_TITLE, track.title)
+            .putExtra(VideoRequest.EXTRA_PLAYER_URL, track.url)
+            .putExtra(VideoRequest.EXTRA_PLAYER_TITLE, track.title)
             .putExtra(MobsterAudioPlayerActivity.EXTRA_ARTIST, track.artist)
             .putExtra(MobsterAudioPlayerActivity.EXTRA_CREATOR_ID, track.channelId)
-            .putExtra(VideoPlayerActivity.EXTRA_PLAYER_THUMBNAIL, track.thumbnail)
+            .putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, track.thumbnail)
             .putExtra(MobsterAudioPlayerActivity.EXTRA_FEED_QUEUE, MobsterMusicFeedApi.encodeQueue(recommendations.drop(index + 1))))
     }
     LaunchedEffect(context) {

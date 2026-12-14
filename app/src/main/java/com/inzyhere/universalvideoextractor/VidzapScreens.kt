@@ -428,9 +428,9 @@ fun DownloadsScreen() {
                                         val intent = if (isMobsterAudio(item)) {
                                             mobsterLocalAudioIntent(context, item)
                                         } else if (isVideo) {
-                                            Intent(context, LocalVideoPlayerActivity::class.java).apply {
-                                                putExtra(LocalVideoPlayerActivity.EXTRA_MEDIA_URI, item.uri.toString())
-                                                putExtra(LocalVideoPlayerActivity.EXTRA_MEDIA_TITLE, item.name)
+                                            Intent(VideoRequest.ACTION).apply {
+                                                putExtra(VideoRequest.EXTRA_PLAYER_URL, item.uri.toString())
+                                                putExtra(VideoRequest.EXTRA_PLAYER_TITLE, item.name)
                                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                             }
                                         } else {
@@ -479,9 +479,9 @@ fun DownloadsScreen() {
                                                 val intent = if (isMobsterAudio(item)) {
                                                     mobsterLocalAudioIntent(context, item)
                                                 } else if (isVideo) {
-                                                    Intent(context, LocalVideoPlayerActivity::class.java).apply {
-                                                        putExtra(LocalVideoPlayerActivity.EXTRA_MEDIA_URI, item.uri.toString())
-                                                        putExtra(LocalVideoPlayerActivity.EXTRA_MEDIA_TITLE, item.name)
+                                                    Intent(VideoRequest.ACTION).apply {
+                                                        putExtra(VideoRequest.EXTRA_PLAYER_URL, item.uri.toString())
+                                                        putExtra(VideoRequest.EXTRA_PLAYER_TITLE, item.name)
                                                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                                     }
                                                 } else {
