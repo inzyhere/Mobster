@@ -71,3 +71,23 @@ class LightweightTests(unittest.TestCase):
             self.assertEqual(state["status"],"deferred")
             self.assertEqual(state["record_metrics"]["wrong_host"],1)
             self.assertEqual(state["record_metrics"]["document_or_navigation"],1)
+
+
+    def test_acknowledged_candidates_do_not_consume_future_sampling_budget(self):
+        from lightweight_video_discovery import seed_digest
+        with TemporaryDirectory() as tmp:
+            work=Path(tmp)
+            def read(client,path,offset,length,**kw):
+                if path.endswith("cluster.idx"):
+                    return b"partial\norg,example)/ 20260101000000\tcdx-00001.gz\t100\t150\t1\npartial",10000000
+                records=[{"url":"https://example.org/video/"+str(i),"status":"200","mime":"text/html"} for i in range(12)]
+                return gzip.compress(b"\n".join(b"key timestamp "+json.dumps(row).encode() for row in records)),10000
+            options=dict(read_range=read,sleep=lambda _:None)
+            first=sample(work,"CC-MAIN-2026-47",now=100,**options)
+            self.assertEqual(len(first),8)
+            acknowledge(work,set(first))
+            state=json.loads((work/"cdx-sampling.json").read_text())
+            self.assertEqual(set(state["recent_admitted"]),{seed_digest(url) for url in first})
+            second=sample(work,"CC-MAIN-2026-47",now=2000,**options)
+            self.assertEqual(len(second),4)
+            self.assertFalse(set(first)&set(second))
