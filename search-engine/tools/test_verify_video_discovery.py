@@ -27,3 +27,23 @@ class DiscoveryProbeTests(unittest.TestCase):
         result=probe("latest",run_catalogue=lambda path:[],resolve=resolve)
         self.assertEqual(result["federated"]["status"],"no_candidates")
         self.assertEqual(result["cdx"]["status"],"error")
+
+
+    def test_federated_only_exports_unique_safe_seeds_without_cdx(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        def catalogue(path):
+            return ["https://example.org/video/one","https://example.org/video/one",
+                    "https://example.org/blog/one","https://example.org/search?q=video"]
+        def unavailable(*args,**kwargs):
+            self.fail("CDX must be skipped during backoff")
+        with TemporaryDirectory() as tmp:
+            output=Path(tmp)/"seeds.txt"
+            result=probe("latest",run_catalogue=catalogue,run_cdx=unavailable,
+                         resolve=unavailable,federated_only=True,seed_output=output)
+            self.assertEqual(result["cdx"]["status"],"skipped")
+            self.assertTrue(result["seed_file_written"])
+            self.assertEqual(result["unique_candidate_count"],1)
+            self.assertEqual(output.read_text(),"https://example.org/video/one\n")
+            with self.assertRaises(FileExistsError):
+                probe("latest",run_catalogue=catalogue,federated_only=True,seed_output=output)
