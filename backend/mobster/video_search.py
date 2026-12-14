@@ -253,7 +253,11 @@ def relevance(query,candidate):
     if requested and observed and observed!=requested: return None
     if not requested:
         cjk=_cjk_title_match(query,title)
-        if cjk is not None: return 75 if cjk else None
+        if cjk is not None:
+            if not cjk: return None
+            normalized_query=unicodedata.normalize("NFKC",query).casefold().strip()
+            normalized_title=unicodedata.normalize("NFKC",title).casefold().strip()
+            return 90 if normalized_query==normalized_title else 75
     q=tokens(_EPISODE.sub(" ",query)); t=tokens(_EPISODE.sub(" ",title))
     if not q: q=tokens(query)
     if not q: return None
@@ -268,6 +272,10 @@ def relevance(query,candidate):
     # Match whole consecutive tokens, not substrings such as 'car' in 'carpet'.
     phrase=any(t[i:i+len(q)]==q for i in range(len(t)-len(q)+1))
     score=round(60*coverage)+15*int(phrase)+10*int(prefix)
+    # Exact normalized titles outrank longer titles that merely start with
+    # the query. Keep equal scores stable for upstream quality signals.
+    if not requested and t==q:
+        score+=10
     if requested:
         score+=50 if observed==requested else 0
         if observed==requested:
@@ -275,11 +283,19 @@ def relevance(query,candidate):
             observed_entity=tokens(title[:_EPISODE.search(title).start()])
             if requested_entity and observed_entity==requested_entity: score+=30
             elif requested_entity and observed_entity and observed_entity!=requested_entity: score-=15
-        # Prefer a full episode over short clips only for explicit episode intent.
+        # A request for an episode review/trailer/clip is not a full-episode
+        # request. Do not penalize the format the user explicitly searched for.
+        formats={"review","recap","reaction","trailer","clip","explained"}
+        requested_formats=formats & set(q)
+        observed_formats=formats & set(t)
         d=duration_seconds(candidate.get("duration"))
-        if observed==requested and d>=900: score+=10
-        elif d and d<300: score-=10
-        if re.search(r"\b(review|recap|reaction|trailer|clip|explained)\b",title,re.I): score-=20
+        if requested_formats:
+            if requested_formats<=observed_formats: score+=20
+            else: score-=20
+        else:
+            if observed==requested and d>=900: score+=10
+            elif d and d<300: score-=10
+            if observed_formats: score-=20
     return max(0,score)
 
 
