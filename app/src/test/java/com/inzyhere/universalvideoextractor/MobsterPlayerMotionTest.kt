@@ -56,4 +56,12 @@ class MobsterPlayerMotionTest {
         assertTrue(mobsterShouldDismiss(0f, 0f, 60f, 48f, 0f))
         assertTrue(mobsterShouldDismiss(0f, 0f, 10f, 48f, 1500f))
     }
+    @Test fun compactDismissalIsReachableAtShortTravel() {
+        for (travel in listOf(96f, 140f, 500f, 1200f)) {
+            val position = mobsterDragPosition(0f, 0f, travel, travel)
+            val threshold = mobsterDismissDistance(travel, 1f)
+            assertTrue(threshold <= position.overdragPx)
+            assertTrue(mobsterShouldDismiss(0f, position.progress, position.overdragPx, threshold, 0f))
+        }
+    }
 }
