@@ -32,6 +32,20 @@ class VideoIndexTests(unittest.TestCase):
         self.assertFalse(more)
         self.assertEqual(cur.execute.call_args.args[1],("suits",1,1,6,1,6,"suits",11,0))
 
+    def test_cjk_query_retrieves_inner_title_words(self):
+        db=MagicMock()
+        cur=db.cursor.return_value.__enter__.return_value
+        cur.fetchall.return_value=[("絶対！バターチキンカレー","https://example.org/watch/1",
+                                    "https://example.org/img.jpg",30,None)]
+        results,more=search_index(db,"カレー",0,10)
+        sql,args=cur.execute.call_args.args
+        self.assertIn("regexp_split_to_array",sql)
+        self.assertIn("strpos(normalize(title,NFKC),%s)>0",sql)
+        self.assertEqual(args[0],sorted(set("カレー")))
+        self.assertEqual(args[1:3],("カレー","カレー"))
+        self.assertEqual(len(results),1)
+        self.assertFalse(more)
+
     def test_durable_lane_rejects_old_navigation_metadata(self):
         db=MagicMock()
         cur=db.cursor.return_value.__enter__.return_value
