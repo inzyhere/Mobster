@@ -22,6 +22,7 @@ MAX_TRACK_BYTES = 262144
 MAX_JSON_BYTES = 2 * 1024**2
 DEFAULT_DAILY_BYTES = 256 * 1024**2
 MAX_DAILY_BYTES = 2 * 1024**3
+MAX_WINDOWS_PER_BATCH = 3
 
 
 def timestamp(ms):
@@ -94,23 +95,25 @@ def merge_window(partial, weights, language, vtt, window_ms):
 
 def transcribe_window(source, folder, runtime, start_ms, expected_duration):
     """Decode bounded local PCM on the media timeline; infer only the next window."""
-    probe = subprocess.run(["ffprobe","-v","error","-protocol_whitelist","file",
-        "-select_streams","a:0","-show_entries","stream=index","-of","json",str(source)],
-        capture_output=True,timeout=30,check=True)
-    if not json.loads(probe.stdout).get("streams"):
-        if start_ms:
-            raise ValueError("source audio disappeared")
-        return "no_speech",None,None,0,None
     audio=Path(folder)/"audio.wav"
     chunk=Path(folder)/"window.wav"
     output=Path(folder)/"transcript"
-    # First_pts pads leading audio delay and keeps discontinuities on the
-    # media timeline. Bound even malformed or unexpectedly long input.
-    subprocess.run(["ffmpeg","-nostdin","-v","error","-y","-protocol_whitelist","file",
-        "-threads","1","-max_alloc","67108864","-i",str(source),"-map","0:a:0",
-        "-vn","-sn","-dn","-af","aresample=16000:async=1:first_pts=0",
-        "-ac","1","-ar","16000","-c:a","pcm_s16le","-t",str(MAX_SECONDS+1),str(audio)],
-        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=180,check=True)
+    # Folder is private to this claimed batch. Reuse only its fully decoded PCM.
+    if not audio.is_file():
+        probe = subprocess.run(["ffprobe","-v","error","-protocol_whitelist","file",
+            "-select_streams","a:0","-show_entries","stream=index","-of","json",str(source)],
+            capture_output=True,timeout=30,check=True)
+        if not json.loads(probe.stdout).get("streams"):
+            if start_ms:
+                raise ValueError("source audio disappeared")
+            return "no_speech",None,None,0,None
+        # First_pts pads leading audio delay and keeps discontinuities on the
+        # media timeline. Bound even malformed or unexpectedly long input.
+        subprocess.run(["ffmpeg","-nostdin","-v","error","-y","-protocol_whitelist","file",
+            "-threads","1","-max_alloc","67108864","-i",str(source),"-map","0:a:0",
+            "-vn","-sn","-dn","-af","aresample=16000:async=1:first_pts=0",
+            "-ac","1","-ar","16000","-c:a","pcm_s16le","-t",str(MAX_SECONDS+1),str(audio)],
+            stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=180,check=True)
     with wave.open(str(audio),"rb") as wav:
         if (wav.getframerate(),wav.getnchannels(),wav.getsampwidth())!=(16000,1,2):
             raise ValueError("unexpected PCM format")
@@ -212,7 +215,7 @@ def download_terabox(cloud, owner, upload, provider_version, size, digest, desti
     transfer.link(target,provider_version)
 
 
-def process_one(connection,storage,runtime,*,terabox=None):
+def process_one(connection,storage,runtime,*,terabox=None,should_stop=lambda: False):
     platform=getattr(storage,"PROVIDER",None)=="neon_object_storage"
     if not runtime or not (platform or terabox):
         return False
@@ -288,59 +291,78 @@ def process_one(connection,storage,runtime,*,terabox=None):
             RETURNING attempts,processed_ms,audio_duration_ms,partial_vtt,language_weights""",(cid,digest,version,token))
         attempt,start_ms,duration,partial,weights=cur.fetchone()
     connection.commit()
-    language=vtt=None
-    end_ms=start_ms
-    reset_attempts=False
-    try:
-        with tempfile.TemporaryDirectory(prefix="mobster-captions-") as folder:
-            source=Path(folder)/"video"
-            if provider=="neon_object_storage":
-                if storage.get_object_version(key,digest)!=version:
+    # One source transfer per bounded batch; commit each successful window
+    # before starting the next one. A process crash loses only the current window.
+    with tempfile.TemporaryDirectory(prefix="mobster-captions-") as folder:
+        source=Path(folder)/"video"
+        downloaded=False
+        for index in range(MAX_WINDOWS_PER_BATCH):
+            language=vtt=None
+            end_ms=start_ms
+            reset_attempts=False
+            try:
+                if provider=="neon_object_storage":
+                    if storage.get_object_version(key,digest)!=version:
+                        raise ValueError("source changed")
+                    if not downloaded:
+                        download_bounded(storage,key,source,size,digest)
+                elif provider=="terabox" and terabox is not None:
+                    if not downloaded:
+                        download_terabox(terabox,owner,key,provider_version,size,digest,source)
+                else:
+                    raise ValueError("source provider unavailable")
+                downloaded=True
+                outcome,segment_language,segment_vtt,new_end,new_duration=transcribe_window(
+                    source,folder,runtime,start_ms,duration)
+                if provider=="neon_object_storage" and storage.get_object_version(key,digest)!=version:
                     raise ValueError("source changed")
-                download_bounded(storage,key,source,size,digest)
-            elif provider=="terabox" and terabox is not None:
-                download_terabox(terabox,owner,key,provider_version,size,digest,source)
-            else:
-                raise ValueError("source provider unavailable")
-            outcome,segment_language,segment_vtt,new_end,new_duration=transcribe_window(
-                source,folder,runtime,start_ms,duration)
-        if provider=="neon_object_storage" and storage.get_object_version(key,digest)!=version:
-            raise ValueError("source changed")
-        if outcome=="window":
-            merged,new_weights=merge_window(partial,weights,segment_language,segment_vtt,new_end-start_ms)
-            partial,weights,end_ms,duration=merged,new_weights,new_end,new_duration
-            reset_attempts=True
-            if end_ms<duration:
-                state="pending"
-            elif partial:
-                state="ready"
-                language=max(weights,key=lambda key:(weights[key],key))
-                vtt=partial
-            else:
-                state="no_speech"
-        else:
-            state=outcome
-    except OverflowError:
-        state="unsupported"
-    except Exception:
-        state,language,vtt=("failed" if attempt>=3 else "pending"),None,None
-    with connection.cursor() as cur:
-        cur.execute("""SELECT 1 FROM mobster_caption_source
-            WHERE content_id=%s AND source_sha256=%s AND source_version=%s
-              AND provider=%s AND owner_id=%s""",(cid,digest,version,provider,owner))
-        if not cur.fetchone():
-            state,language,vtt="failed",None,None
-        if state!="pending":
-            partial,weights="",{}
-        cur.execute("""UPDATE mobster_video_caption SET state=%s,language=%s,webvtt=%s,
-            processed_ms=%s,audio_duration_ms=%s,partial_vtt=%s,language_weights=%s::jsonb,
-            attempts=CASE WHEN %s THEN 0 ELSE attempts END,
-            lease_token=NULL,lease_until=NULL,
-            next_attempt_at=now()+CASE WHEN %s THEN interval '1 minute' ELSE interval '1 hour' END,
-            updated_at=now()
-            WHERE content_id=%s AND lease_token=%s AND lease_until>now()""",
-            (state,language,vtt,end_ms,duration,partial,json.dumps(weights),
-             reset_attempts,reset_attempts,cid,token))
+                if outcome=="window":
+                    merged,new_weights=merge_window(partial,weights,segment_language,segment_vtt,new_end-start_ms)
+                    partial,weights,end_ms,duration=merged,new_weights,new_end,new_duration
+                    reset_attempts=True
+                    if end_ms<duration:
+                        state="pending"
+                    elif partial:
+                        state="ready"
+                        language=max(weights,key=lambda key:(weights[key],key))
+                        vtt=partial
+                    else:
+                        state="no_speech"
+                else:
+                    state=outcome
+            except OverflowError:
+                state="unsupported"
+            except Exception:
+                state,language,vtt=("failed" if attempt>=3 else "pending"),None,None
+
+            with connection.cursor() as cur:
+                # Recheck the current publication and connection before storing
+                # any cues and before allowing another local inference window.
+                cur.execute("""SELECT 1 FROM mobster_caption_source
+                    WHERE content_id=%s AND source_sha256=%s AND source_version=%s
+                      AND provider=%s AND owner_id=%s""",(cid,digest,version,provider,owner))
+                if not cur.fetchone():
+                    state,language,vtt="failed",None,None
+                continuing=(state=="pending" and reset_attempts and
+                            index+1<MAX_WINDOWS_PER_BATCH and not should_stop())
+                if state!="pending":
+                    partial,weights="",{}
+                cur.execute("""UPDATE mobster_video_caption SET state=%s,language=%s,webvtt=%s,
+                    processed_ms=%s,audio_duration_ms=%s,partial_vtt=%s,language_weights=%s::jsonb,
+                    attempts=CASE WHEN %s THEN 1 WHEN %s THEN 0 ELSE attempts END,
+                    lease_token=CASE WHEN %s THEN lease_token ELSE NULL END,
+                    lease_until=CASE WHEN %s THEN now()+interval '30 minutes' ELSE NULL END,
+                    next_attempt_at=now()+CASE WHEN %s THEN interval '1 minute' ELSE interval '1 hour' END,
+                    updated_at=now()
+                    WHERE content_id=%s AND lease_token=%s AND lease_until>now()""",
+                    ("processing" if continuing else state,language,vtt,end_ms,duration,partial,json.dumps(weights),
+                     continuing,reset_attempts,continuing,continuing,reset_attempts,cid,token))
+                applied=cur.rowcount==1
+            connection.commit()
+            if not applied or not continuing:
+                break
+            start_ms=end_ms
+            attempt=1
     return True
 
 
