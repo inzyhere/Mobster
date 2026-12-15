@@ -214,7 +214,8 @@ internal object PlaybackStreamResolver {
         // Native media has a stable account API identity. Never pass it to external
         // extractors or cache a signed grant across accounts.
         if (MobsterCommunityMedia.isReference(pageUrl)) {
-            return@withContext MobsterCommunityMedia.resolvePlayback(pageUrl)
+            return@withContext MobsterCommunityMedia.resolvePlayback(pageUrl,
+                if (audioOnly) 0 else null)
         }
         // A catalogue identity must be resolved from its exact Stremio stream ID;
         // never let a direct-media shortcut or provider router bypass that identity.
