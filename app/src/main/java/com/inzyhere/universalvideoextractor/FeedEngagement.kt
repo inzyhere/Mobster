@@ -169,7 +169,7 @@ object FeedEngagement {
         val rows = currentEventRows()
         for (i in 0 until rows.length()) {
             val event = rows.optJSONObject(i) ?: continue
-            if (event.optString("url") == url && event.optString("type") in setOf("watch_start", "watch_duration", "watch_complete", "replay")) return true
+            if (event.optString("url") == url && qualifiedWatchEvidence(event)) return true
         }
         return false
     }

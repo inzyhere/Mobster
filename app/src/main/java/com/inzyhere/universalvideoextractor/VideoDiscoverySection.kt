@@ -1717,13 +1717,11 @@ fun VideoDiscoverySection(
                         Toast.makeText(context, if (saved) "Saved to your collection" else "Removed from saved videos", Toast.LENGTH_SHORT).show()
                     },
                     onPlay = play@{
-                        FeedEngagement.record(context, "watch_start", video.url, video.title, video.uploader, video.platform, feedQuery, duration = video.duration.toLong(), surface = if (liveSurface) "live" else "home", position = playbackRows.indexOf(video), thumbnail = video.thumbnail)
                         if (liveSurface && video.isLive) {
                             leaveVideoSurface()
                             openCommunityViewer(rowKey)
                             return@play
                         }
-                        rememberWatched(context, video.title)
                         // Explicit user play overrides a previous "Open original" suppression.
                         suppressedAutoPlayUrl = ""
                         manuallyClosedVideo = ""
@@ -2371,15 +2369,6 @@ private fun FeedVideoOverflowMenu(
 private fun homeFeedCategories(): List<String> = listOf(
     "Music", "Comedy", "Technology", "Sports", "Movies", "Travel", "Cooking recipes", "Gaming"
 )
-
-private fun rememberWatched(context: Context, title: String) {
-    val prefs = MobsterFeedOwner.capture().preferences(context, "mobster_discovery")
-    val history = prefs.getString("watched_titles", "").orEmpty().split("\n")
-        .filter { it.isNotBlank() }.toMutableList()
-    history.remove(title)
-    history.add(0, title)
-    prefs.edit().putString("watched_titles", history.take(50).joinToString("\n")).apply()
-}
 
 private fun shareFeedVideo(context: Context, video: FeedVideo) {
     FeedEngagement.record(context, "share_intent", video.url, video.title,
