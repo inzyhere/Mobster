@@ -219,7 +219,13 @@ def process_one(connection,storage,runtime,*,terabox=None):
     limit=traffic_limit()
     if not limit:
         return False
-    creator_limit=min(terabox.limit,terabox.remaining()) if terabox else 0
+    creator_limit=0
+    if terabox:
+        try:
+            creator_limit=min(terabox.limit,terabox.remaining())
+        except Exception:
+            # Provider metadata outages must not prevent platform inference.
+            terabox=None
     token=str(uuid.uuid4())
     with connection.cursor() as cur:
         cur.execute("SELECT pg_try_advisory_xact_lock(hashtextextended(%s,0))",
