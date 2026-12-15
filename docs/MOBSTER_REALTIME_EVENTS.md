@@ -334,3 +334,41 @@ all card reaction UI, background push, durable cross-process consumer
 state, full paging behavior, and consolidated Android, Postgres and
 network tests. Added unread-summary unit coverage, not executed. No
 migration or production activation in this phase.
+
+
+## Phase 8 — follower feed invalidations and reply notices (080)
+
+Migration 080 adds a coalesced per-content follower queue. Public content
+publication and visibility lifecycle changes enqueue one bounded job rather
+than synchronously writing to every follower. The shared gateway relay
+claims one job at a time, rechecks current publication, moderation, rights,
+availability, creator and attachment eligibility, then selects up to 100
+active current followers with bidirectional block checks. It stages only
+generic content invalidations in the existing durable relay; cursor
+advancement and staged records commit together. The queue keyset advances
+in UUID order and a new content transition resets the job. A job that is
+no longer eligible is discarded, not broadcast. This is new-publication
+invalidation, not guaranteed removal delivery, a historical backfill or
+forced insertion into every personalized feed. The existing feed ranker,
+visibility checks and local suppression remain authoritative. No push or
+persistent inbox item is generated for each new publication.
+
+The existing social-post notification inbox gains comment_reply, grouped
+by recipient, actor and post. An approved reply can notify an eligible
+parent author, but not the actor or the post creator already covered by
+the existing post-comment producer. Pending replies produce no notice.
+The inbox and unread summary recheck the currently approved parent and
+reply, post and attachment visibility, active accounts and blocks.
+Removal signals invalidate the parent author's inbox. Android displays
+the new kind in the existing notification screen. This increment uses the
+existing social-post foreign key; external discussions and standalone
+catalogue comment replies still need their own notification references.
+Reply grouping intentionally avoids repeated actor/post spam.
+
+Follower staging uses the existing disabled-by-default producer config.
+Reply notification triggers begin on migration application independently
+of that config, like the existing inbox. Rehearse migration before
+production; monitor backlog, lock contention and delivery delay.
+Tests added but not executed. Remaining: full feed-card reaction
+synchronization, more notification kinds/preferences, background push,
+and consolidated verification. No production changes in this increment.
