@@ -14,6 +14,7 @@ class VidzapApplication : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
         MobsterSession.initialize(this)
+        MobsterExternalSubscriptions.start()
         MobsterAccountRecommendationSignals.start()
         MobsterCloudInteractions.start(this)
         // The recommendation worker uses account-scoped interaction signals and
@@ -62,6 +63,7 @@ class VidzapApplication : Application(), Configuration.Provider {
                 if (startedActivities == 0) {
                     MobsterPlaybackService.restoreVideoSession()
                     MobsterNativePush.schedule()
+                    MobsterExternalSubscriptions.refreshAsync()
                 }
                 startedActivities++
                 MobsterNativePush.setForeground(true)

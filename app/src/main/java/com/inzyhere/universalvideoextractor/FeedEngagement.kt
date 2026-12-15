@@ -305,6 +305,8 @@ object FeedEngagement {
             .put("hidden_creators", JSONArray(hiddenCreators(context).toList()))
             .put("followed_creators", followedCreators)
             .put("followed_creator_keys", JSONArray(followedCreatorKeys.toList()))
+            .put("external_subscription_keys", JSONArray(MobsterExternalSubscriptions.cached(nativeOwner).map { it.key }))
+            .put("external_subscriptions", JSONArray(MobsterExternalSubscriptions.cached(nativeOwner).map { JSONObject().put("key",it.key).put("name",it.name) }))
             .put("personalization_strength", personalizationStrength)
             .put("watched_titles", watched).put("searched_queries", searched)
             .put("liked_titles", currentLiked).put("disliked_titles", currentDisliked)

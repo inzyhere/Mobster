@@ -102,6 +102,7 @@ def normalize_video(row, surface):
     # native catalogue UUIDs or allow them to resolve native playback grants.
     return {"id": "peertube:" + native_id, "provider": "peertube",
             "title": title, "creator": creator, "sourcePage": page,
+            "creatorUrl": source_url(account.get("url")) if isinstance(account,dict) else None,
             "mediaType": "video", "liveState": live_state,
             "availabilityState": "unknown", "playbackPolicy": "source_page_only",
             "license": LICENSES[licence["id"]], "licenseVerified": False}
