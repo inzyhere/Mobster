@@ -46,6 +46,12 @@ import androidx.compose.material3.Switch
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import coil.compose.AsyncImage
 import org.json.JSONArray
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -673,6 +679,11 @@ private fun PlayerScreen(
     // during fullscreen, restoring the captured values without altering host insets.
     DisposableEffect(fullscreen, activity) {
         val decor = activity?.window?.decorView
+        val controller = activity?.window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+        val originalBehavior = controller?.systemBarsBehavior
+        val originalInsets = decor?.let { ViewCompat.getRootWindowInsets(it) }
+        val statusVisible = originalInsets?.isVisible(WindowInsetsCompat.Type.statusBars()) ?: true
+        val navigationVisible = originalInsets?.isVisible(WindowInsetsCompat.Type.navigationBars()) ?: true
         if (fullscreen) {
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
             decor?.systemUiVisibility = (originalSystemUiVisibility
@@ -682,11 +693,18 @@ private fun PlayerScreen(
                 or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                 or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                 or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
+            controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller?.hide(WindowInsetsCompat.Type.systemBars())
         }
         onDispose {
             if (fullscreen) {
                 activity?.requestedOrientation = originalRequestedOrientation
                 decor?.systemUiVisibility = originalSystemUiVisibility
+                if (originalBehavior != null) controller?.systemBarsBehavior = originalBehavior
+                if (statusVisible) controller?.show(WindowInsetsCompat.Type.statusBars())
+                else controller?.hide(WindowInsetsCompat.Type.statusBars())
+                if (navigationVisible) controller?.show(WindowInsetsCompat.Type.navigationBars())
+                else controller?.hide(WindowInsetsCompat.Type.navigationBars())
             }
         }
     }
@@ -703,6 +721,7 @@ private fun PlayerScreen(
             .height(smallHeight + (maxHeight - smallHeight) * expansion)
             .graphicsLayer { translationY = motion.downwardOverdrag }
             .clip(RoundedCornerShape(12.dp * margin))
+            .onGloballyPositioned { VideoPresentation.updateInteractiveBounds(context, it.boundsInWindow()) }
             .background(if (fullscreen) Color.Black else MaterialTheme.colorScheme.background)) {
             if (!fullscreen) {
                 // Clip shrinking chrome so no invisible hit areas survive in compact mode.
