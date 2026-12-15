@@ -352,7 +352,8 @@ internal class ShortsPlaybackCoordinator(context: Context) {
             .setSubtitleConfigurations(listOfNotNull(MobsterNativeCaption.configuration(payload,mediaId)))
             .build()
         val source = MediaPlaybackCache.mediaSourceFactory(appContext, playbackIdentity = mediaId,
-            sessionGeneration = sessionGeneration).createMediaSource(item)
+            sessionGeneration = sessionGeneration,
+            nativeHlsDeadlineMs = payload.optLong("native_hls_deadline_ms", 0L).takeIf { it > 0L }).createMediaSource(item)
         val position = player.currentPosition.coerceAtLeast(0L)
         val resume = player.playWhenReady && playbackRequested
         val volume = player.volume
