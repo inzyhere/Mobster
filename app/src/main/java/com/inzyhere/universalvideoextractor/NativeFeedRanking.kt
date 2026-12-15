@@ -12,12 +12,17 @@ import org.json.JSONObject
  * same local model as provider videos. Never send grants to the ranker. */
 internal data class FeedCandidate(val url: String, val title: String, val creator: String,
     val provider: String, val creatorId: String, val seconds: Int, val views: Long, val likes: Long,
-    val mediaType:String = "video", val channelUrl:String = "")
+    val mediaType:String = "video", val channelUrl:String = "", val following:Boolean=false)
 
 internal suspend fun rankMixedPage(context: Context, items: List<FeedCandidate>, surface: String): List<String> =
     withContext(Dispatchers.Default) {
         val hidden = FeedEngagement.hiddenCreators(context)
         val profile = FeedEngagement.profile(context)
+        // Native server-authoritative following flags are scoped to native creators.
+        val followed=profile.optJSONArray("followed_creator_ids") ?: JSONArray()
+        val ids=(0 until followed.length()).mapTo(linkedSetOf()) { followed.optString(it) }
+        items.filter { it.provider=="Mobster" && it.following && it.creatorId.isNotBlank() }.forEach { ids.add(it.creatorId) }
+        profile.put("followed_creator_ids",JSONArray(ids.toList()))
         val blocked = profile.optJSONArray("blocked_urls") ?: JSONArray()
         val blockedUrls = (0 until blocked.length()).mapTo(hashSetOf()) { blocked.optString(it) }
         val eligible = items.filterNot { it.url in blockedUrls ||
@@ -38,3 +43,14 @@ internal suspend fun rankMixedPage(context: Context, items: List<FeedCandidate>,
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { eligible.map { it.url } }
     }
+
+/** Preserve displayed history, but allow newly retrieved content to compete with the unseen tail. */
+internal fun planMixedHomeRanking(previous:List<String>,visible:Set<String>,available:List<String>):Pair<List<String>,List<String>> {
+    val allowed=available.toHashSet()
+    val prior=previous.filter { it in allowed }.distinct()
+    val last=prior.indexOfLast { it in visible }
+    val prefix=if(last>=0) prior.take(last+1) else emptyList()
+    val kept=prefix.toHashSet()
+    val tail=(prior+available).distinct().filterNot { it in kept }
+    return prefix to tail
+}
