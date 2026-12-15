@@ -35,6 +35,7 @@ internal object MobsterNativeEngagement {
         events.addAll(rows.takeLast(MAX_EVENTS).map { JSONObject(it.toString()) })
         mutation++
         privacyEpoch++
+        MobsterRankingChanges.invalidate()
         scheduleFlush()
         return true
     }
@@ -99,6 +100,7 @@ internal object MobsterNativeEngagement {
         accountSignals.clear()
         mutation++
         privacyEpoch++
+        MobsterRankingChanges.invalidate()
         if (!persisted.value) return true
         flush()
         return !failed.value
@@ -119,6 +121,7 @@ internal object MobsterNativeEngagement {
         accountSignals.clear()
         mutation++
         privacyEpoch++
+        MobsterRankingChanges.invalidate()
         persisted.value = false
         failed.value = false
         try {
@@ -160,8 +163,12 @@ internal object MobsterNativeEngagement {
     @Synchronized
     fun updateAccountSignals(id: String, expectedPrivacyEpoch: Long, rows: List<JSONObject>): Boolean {
         if (!valid(id) || privacyEpoch != expectedPrivacyEpoch) return false
-        accountSignals.clear()
-        accountSignals.addAll(rows.takeLast(200).map { JSONObject(it.toString()) })
+        val next=rows.takeLast(200)
+        if(accountSignals.map { it.toString() }!=next.map { it.toString() }) {
+            accountSignals.clear()
+            accountSignals.addAll(next.map { JSONObject(it.toString()) })
+            MobsterRankingChanges.invalidate()
+        }
         return true
     }
 
@@ -197,6 +204,7 @@ internal object MobsterNativeEngagement {
             .put("position", event.optInt("position", -1).coerceAtLeast(-1))
         events.add(row)
         mutation++
+        MobsterRankingChanges.feedback(row)
         if (events.size > MAX_EVENTS) events.subList(0, events.size - MAX_EVENTS).clear()
         scheduleFlush()
     }
@@ -238,6 +246,7 @@ internal object MobsterNativeEngagement {
             (term == null || it.optString("title") == term) }
         mutation++
         privacyEpoch++
+        MobsterRankingChanges.invalidate()
         scheduleFlush()
     }
 
@@ -250,6 +259,7 @@ internal object MobsterNativeEngagement {
             (url == null || it.optString("url") == url) }
         mutation++
         privacyEpoch++
+        MobsterRankingChanges.invalidate()
         scheduleFlush()
     }
 

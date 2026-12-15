@@ -298,6 +298,8 @@ internal fun ShortsFeedScreen(
     var lastPage by remember { mutableIntStateOf(-1) }
 
     val nativeAccount by MobsterSession.accountId.collectAsState()
+    val adaptiveRevision=rememberAdaptiveRankingRevision(screenResumed && initialVideos.isEmpty() && onBack==null,nativeAccount)
+    val adaptiveSubscriptions by MobsterExternalSubscriptions.state.collectAsState()
     var nativeCursor by remember(nativeAccount) { mutableStateOf<NativePage?>(null) }
     var imageCursor by remember(nativeAccount) { mutableStateOf<NativePage?>(null) }
     var liveCursor by remember(nativeAccount) { mutableStateOf<MobsterNativeLiveApi.Page?>(null) }
@@ -651,6 +653,38 @@ internal fun ShortsFeedScreen(
             lastPage = pager.currentPage
         }
      }
+
+    // Reuse the existing ranking bridge; don't reset the pager or its player.
+    // Keep the exposed history and the current preload window unchanged.
+    val exposedPages=remember(nativeAccount,requestGeneration,initialVideos) { linkedSetOf<String>() }
+    LaunchedEffect(pager,exposedPages) {
+        snapshotFlow { listOfNotNull(videos.getOrNull(pager.currentPage)?.url,
+            videos.getOrNull(pager.settledPage)?.url) }.collect { exposedPages.addAll(it) }
+    }
+    LaunchedEffect(adaptiveRevision,adaptiveSubscriptions,nativeAccount,requestGeneration,loading,screenResumed) {
+        if(!screenResumed || loading || initialVideos.isNotEmpty() || onBack!=null || videos.size<3) return@LaunchedEffect
+        val owner=MobsterFeedOwner.capture()
+        val snapshot=videos
+        val keys=snapshot.map { it.url }
+        val observed=exposedPages+listOfNotNull(snapshot.getOrNull(pager.currentPage)?.url,
+            snapshot.getOrNull(pager.settledPage)?.url)
+        val prefix=protectedFeedPrefix(keys,observed,playbackTuning.preloadDepth)
+        val window=keys.drop(prefix.size).take(120)
+        if(window.size<2) return@LaunchedEffect
+        val byKey=snapshot.associateBy { it.url }
+        val ordered=rankMixedPage(context,window.mapNotNull(byKey::get).map {
+            FeedCandidate(it.url,it.title,it.uploader,it.platform,it.channelId,it.duration,0,it.likeCount,
+                mediaType=it.mediaType,channelUrl=it.channelUrl,
+                following=it.imagePost?.row?.optBoolean("following")==true,
+                language=it.language.ifBlank { it.imagePost?.row?.optString("language").orEmpty() })
+        },"shorts")
+        if(!owner.matchesCurrent() || videos!=snapshot || loading || pager.isScrollInProgress) return@LaunchedEffect
+        val latest=exposedPages+listOfNotNull(snapshot.getOrNull(pager.currentPage)?.url,
+            snapshot.getOrNull(pager.settledPage)?.url)
+        val protected=protectedFeedPrefix(keys,latest,playbackTuning.preloadDepth)
+        val updated=applyAdaptiveFeedOrder(keys,protected,window,ordered).mapNotNull(byKey::get)
+        if(updated!=videos) videos=updated
+    }
 
     val selectedMixed = videos.getOrNull(pager.settledPage)
     DisposableEffect(selectedMixed?.url,selectedMixed?.isClip) {

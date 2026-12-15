@@ -50,8 +50,7 @@ internal suspend fun rankMixedPage(context: Context, items: List<FeedCandidate>,
 internal fun planMixedHomeRanking(previous:List<String>,visible:Set<String>,available:List<String>):Pair<List<String>,List<String>> {
     val allowed=available.toHashSet()
     val prior=previous.filter { it in allowed }.distinct()
-    val last=prior.indexOfLast { it in visible }
-    val prefix=if(last>=0) prior.take(last+1) else emptyList()
+    val prefix=protectedFeedPrefix(prior,visible)
     val kept=prefix.toHashSet()
     val tail=(prior+available).distinct().filterNot { it in kept }
     return prefix to tail

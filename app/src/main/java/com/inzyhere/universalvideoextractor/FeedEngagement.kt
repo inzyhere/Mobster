@@ -59,6 +59,7 @@ object FeedEngagement {
 
     fun clearAnonymousSessionEvents() {
         synchronized(anonymousEvents) { anonymousEvents.clear() }
+        MobsterRankingChanges.invalidate()
     }
 
     private fun currentEventRows(): JSONArray {
@@ -124,6 +125,7 @@ object FeedEngagement {
                 while (anonymousEvents.size > 1000) anonymousEvents.removeAt(0)
             }
         }
+        MobsterRankingChanges.feedback(event)
         val shouldCheckDownloadSuggestion = type in setOf("save", "watch_complete", "replay") ||
             (type == "watch_duration" && value >= 30L && value % 30L == 0L)
         if (shouldCheckDownloadSuggestion) DownloadRecommendationWorker.scheduleCheck(context)
@@ -201,6 +203,7 @@ object FeedEngagement {
         val owner = MobsterSession.accountId.value
         if (owner != null) MobsterCreatorSuppression.hide(context, owner, key)
         else engagementPrefs(context).edit().putStringSet("hidden_creators", hiddenCreators(context) + key).apply()
+        MobsterRankingChanges.invalidate()
     }
 
     internal fun creatorFilterKey(platform: String, name: String) =
