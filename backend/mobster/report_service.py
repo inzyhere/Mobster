@@ -102,7 +102,8 @@ def report_queue(connection, account_id, *, limit=25):
         cur.execute("""SELECT r.report_id,r.post_id,r.comment_id,r.reason,r.created_at,
             CASE WHEN r.comment_id IS NULL THEN COALESCE(sp.body_text,ci.title) ELSE c.body END,
             CASE WHEN r.comment_id IS NULL THEN COALESCE(sp.publication_state,ci.publication_state) ELSE c.state END,
-            COALESCE(sp.post_type,ci.media_type,'external_video')
+            COALESCE(sp.post_type,ci.media_type,'external_video'),
+            c.attachment_content_id,c.gallery_attachment_id
             FROM mobster_content_report r LEFT JOIN content_item ci ON ci.content_id=r.post_id
             LEFT JOIN social_post sp ON sp.post_id = r.post_id
             LEFT JOIN mobster_post_comment c ON c.comment_id = r.comment_id
@@ -112,7 +113,9 @@ def report_queue(connection, account_id, *, limit=25):
         rows = cur.fetchall()
     return {"items":[{"reportId":str(r[0]),"postId":str(r[1]),
         "commentId":str(r[2]) if r[2] else None,"reason":r[3],"createdAt":r[4].isoformat(),
-        "body":r[5],"contentState":r[6],"postType":r[7]} for r in rows]}
+        "body":r[5],"contentState":r[6],"postType":r[7],
+        "attachmentId":str(r[8] or r[9]) if r[8] or r[9] else None,
+        "attachmentSource":"comment_gallery" if r[9] else "catalogue"} for r in rows]}
 
 
 def review_report(connection, account_id, payload):

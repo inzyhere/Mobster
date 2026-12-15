@@ -119,3 +119,12 @@ class GalleryIntegrationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             gallery_grant(self.db,self.viewer,self.comment,self.storage)
         self.assertFalse(list_comments(self.db,self.owner,self.post)["items"])
+
+
+    def test_moderation_preview_requires_independent_permission(self):
+        from backend.mobster.comment_gallery import moderator_attachment_grant
+        from backend.mobster.feed_repository import ModeratorAccessDenied
+        submit_gallery_comment(self.db,self.owner,self.payload,self.storage)
+        self.db.commit()
+        with self.assertRaises(ModeratorAccessDenied):
+            moderator_attachment_grant(self.db,self.viewer,self.comment,{},self.storage,None)

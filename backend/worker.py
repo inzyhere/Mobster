@@ -28,6 +28,7 @@ try:
     from mobster.neon_object_storage import NeonObjectStorage
     from mobster.upload_outbox_worker import UploadOutboxWorker
     from mobster.storage_lifecycle import cleanup_abandoned
+    from mobster.comment_media_cleanup import cleanup_comment_media
     from mobster.native_live_chat_reports import cleanup_chat
     from mobster.worker_readiness import check_worker_dependencies, tools_ready
     from mobster.upload_safety_adapters import create_clamav_scanner, create_ffprobe_extractor
@@ -35,6 +36,7 @@ except ModuleNotFoundError:
     from backend.mobster.neon_object_storage import NeonObjectStorage
     from backend.mobster.upload_outbox_worker import UploadOutboxWorker
     from backend.mobster.storage_lifecycle import cleanup_abandoned
+    from backend.mobster.comment_media_cleanup import cleanup_comment_media
     from backend.mobster.native_live_chat_reports import cleanup_chat
     from backend.mobster.worker_readiness import check_worker_dependencies, tools_ready
     from backend.mobster.upload_safety_adapters import create_clamav_scanner, create_ffprobe_extractor
@@ -165,6 +167,8 @@ def main() -> None:
     # Explicit operator opt-in: existing media is never swept by this job.
     cleanup_enabled = os.environ.get("MOBSTER_ENABLE_STAGING_CLEANUP", "false").lower() == "true"
     next_cleanup = 0.0
+    comment_cleanup_enabled = os.environ.get("MOBSTER_ENABLE_COMMENT_MEDIA_CLEANUP", "false").lower() == "true"
+    next_comment_cleanup = 0.0
     chat_cleanup_enabled = os.environ.get("MOBSTER_ENABLE_LIVE_CHAT_CLEANUP", "false").lower() == "true"
     next_chat_cleanup = 0.0
     last_tool_warning = -3600.0
@@ -179,6 +183,14 @@ def main() -> None:
                     logger.info("Live chat retention cleanup: %s", result)
             except Exception:
                 logger.exception("Live chat retention cleanup failed")
+        if not args.drain and comment_cleanup_enabled and time.monotonic() >= next_comment_cleanup:
+            next_comment_cleanup = time.monotonic() + 3600
+            try:
+                with psycopg.connect(database_url, connect_timeout=10) as comment_connection:
+                    result = cleanup_comment_media(comment_connection, storage)
+                    logger.info("Comment media cleanup: %s", result)
+            except Exception:
+                logger.exception("Comment media cleanup failed; reservations retained")
         if not tools_ready(scanner, extractor):
             if time.monotonic() - last_tool_warning >= 300:
                 logger.warning("Upload tools unavailable; waiting without claiming jobs")
