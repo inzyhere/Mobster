@@ -531,11 +531,8 @@ fun MeScreen(
                                 }
                             }
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text("Your Mobster account", style = MaterialTheme.typography.titleMedium,
+                                Text("Me", style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold)
-                                Text(if (nativeAccount != null) "Signed in" else "Sign in to your account.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Button(onClick = {
                                 context.startActivity(Intent(context, MobsterAuthenticationActivity::class.java))
@@ -633,7 +630,7 @@ fun MeScreen(
                             onClick = onOpenSettings)
                     }
                     MeQuickAction(Icons.Outlined.MusicNote, "Saved music") { showSavedMusic = true }
-                    MeQuickAction(Icons.Outlined.Groups, "Community & posts") { showCommunity = true }
+                    if (signedInUid != null) MeQuickAction(Icons.Outlined.Forum, "Posts") { showCommunity = true }
                 }
                 }
             }
