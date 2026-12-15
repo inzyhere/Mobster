@@ -49,6 +49,13 @@ class PushOutboxTests(unittest.TestCase):
         self.assertIsNone(args[0])
         self.assertGreaterEqual(args[2],120)
 
+    def test_extreme_retry_after_never_overflows_sql_interval(self):
+        self.cur.fetchone.return_value=("binding",)
+        finish(self.db,JOB,"retry",10**30)
+        sql,args=self.cur.execute.call_args.args
+        self.assertIn("GREATEST(expires_at,clock_timestamp())",sql)
+        self.assertEqual(args[2:4],(900,900))
+
     def test_last_retry_exhausts_budget(self):
         self.cur.fetchone.return_value=("binding",)
         finish(self.db,Job("notice","binding","owner","lease",5),"retry")

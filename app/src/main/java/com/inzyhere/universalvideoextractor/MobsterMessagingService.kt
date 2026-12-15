@@ -50,7 +50,7 @@ class MobsterMessagingService : FirebaseMessagingService() {
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
-        MobsterNativePush.schedule()
+        MobsterNativePush.schedule(followUp = true)
     }
 
     override fun onMessageReceived(message: RemoteMessage) {

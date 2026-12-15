@@ -203,7 +203,7 @@ private fun MobsterNotificationPreferencesDialog(owner:String,onDismiss:()->Unit
                         MobsterSession.authenticated("POST","/me/notifications/preferences",patch,expectedId=owner)
                         if(MobsterSession.accountId.value==owner) {
                             if(choices["pushEnabled"]==false) MobsterNativePush.invalidate()
-                            MobsterNativePush.schedule()
+                            MobsterNativePush.schedule(followUp = true)
                             onSaved()
                         }
                     } catch(cancelled:CancellationException) { throw cancelled }
