@@ -1253,6 +1253,9 @@ internal fun ResolvedMediaPlayer(
     var resolvedHeight by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
     var preferredMaxVideoHeight by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
     var nativeQualityOverride by remember(pageUrl, contentContext) { mutableStateOf<String?>(null) }
+    var requestedNativeQuality by remember(pageUrl, contentContext) { mutableStateOf<Int?>(null) }
+    var resolvedNativeQuality by remember(pageUrl, contentContext) { mutableStateOf<Int?>(null) }
+    var nativeRecoveryAttempts by remember(pageUrl, contentContext) { mutableIntStateOf(0) }
     var pendingQualitySeekPositionMs by remember(pageUrl, requestHeadersJson, localProgressKey, initialPositionMs) {
         val saved = LocalPlaybackProgressStore.get(context, localProgressKey)
         mutableStateOf(initialPositionMs.takeIf { it > 0L } ?: saved?.takeIf {
@@ -1354,7 +1357,9 @@ internal fun ResolvedMediaPlayer(
             )
             val preparedQuality = nativeQualityOverride
             nativeQualityOverride = null
-            val raw = preparedQuality ?: PlaybackStreamResolver.resolve(
+            val raw = preparedQuality ?: if (MobsterCommunityMedia.isReference(pageUrl)) {
+                MobsterCommunityMedia.resolvePlayback(pageUrl, requestedNativeQuality)
+            } else PlaybackStreamResolver.resolve(
                 context,
                 pageUrl,
                 resolverHeaders,
@@ -1375,6 +1380,7 @@ internal fun ResolvedMediaPlayer(
             )
             if (json.optBoolean("ok")) {
                 streamUrl = json.optString("url")
+                if (MobsterCommunityMedia.isReference(pageUrl)) resolvedNativeQuality = json.optInt("selected_quality",0)
                 videoTrackUrl = json.optString("video_url")
                 audioTrackUrl = json.optString("audio_url")
                 resolvedMimeType = json.optString("mime_type")
@@ -1657,8 +1663,30 @@ internal fun ResolvedMediaPlayer(
                         resolvedHeight > 240 -> 240
                         else -> 0
                     }
-                    val shouldRefreshNetwork = recoverableNetworkFailure && automaticNetworkRecoveryAttempts < 2
-                    val shouldRefreshDecoder = decoderFailure && automaticDecoderRecoveryAttempts < 1
+                    // Native grant refresh must preserve the selected mode. Retry
+                    // adaptive once, then use the original if HLS itself fails.
+                    if (MobsterCommunityMedia.isReference(pageUrl) &&
+                        nativeRecoveryAttempts < 2 && (recoverableNetworkFailure ||
+                            decoderFailure || adaptiveManifest ||
+                            player.currentMediaItem?.localConfiguration?.uri?.let(MobsterCommunityMedia::isAdaptiveUri) == true)) {
+                        val currentQuality = resolvedNativeQuality ?: if (
+                            player.currentMediaItem?.localConfiguration?.uri?.let(MobsterCommunityMedia::isAdaptiveUri) == true
+                        ) MobsterCommunityMedia.AUTO_QUALITY else 0
+                        nativeRecoveryAttempts++
+                        requestedNativeQuality = if (nativeRecoveryAttempts == 1 && !decoderFailure)
+                            currentQuality else 0
+                        error = "Refreshing the stream…"
+                        streamUrl = ""
+                        videoTrackUrl = ""
+                        audioTrackUrl = ""
+                        attachedExistingSource = false
+                        resolveAttempt += 1
+                        return
+                    }
+                    val shouldRefreshNetwork = recoverableNetworkFailure && automaticNetworkRecoveryAttempts < 2 &&
+                        !MobsterCommunityMedia.isReference(pageUrl)
+                    val shouldRefreshDecoder = decoderFailure && automaticDecoderRecoveryAttempts < 1 &&
+                        !MobsterCommunityMedia.isReference(pageUrl)
                     val mediaItemIsLive = resolvedIsLive ||
                         (player.isCommandAvailable(Player.COMMAND_GET_CURRENT_MEDIA_ITEM) &&
                             player.isCurrentMediaItemLive)
@@ -2111,16 +2139,22 @@ internal fun ResolvedMediaPlayer(
             }
         )
         if (showQualityDialog && ownsCurrentMedia && MobsterCommunityMedia.isReference(pageUrl)) {
-            MobsterNativeQualitySheet(pageUrl, onDismiss = { showQualityDialog = false }) { raw ->
+            MobsterNativeQualitySheet(pageUrl, onDismiss = { showQualityDialog = false },
+                selectedQuality = resolvedNativeQuality ?: if (
+                    player.currentMediaItem?.localConfiguration?.uri?.let(MobsterCommunityMedia::isAdaptiveUri) == true
+                ) MobsterCommunityMedia.AUTO_QUALITY else null) { raw ->
                 if (!ownsPlayback()) return@MobsterNativeQualitySheet
                 recoveryPlayWhenReady = player.playWhenReady
                 recoveryVolume = player.volume
                 recoveryParameters = player.trackSelectionParameters.buildUpon()
+                    .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
                     .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
                     .setMaxVideoBitrate(Int.MAX_VALUE)
                     .build()
                 pendingQualitySeekPositionMs = player.currentPosition.coerceAtLeast(0L)
                 nativeQualityOverride = raw
+                requestedNativeQuality = JSONObject(raw).optInt("selected_quality",0)
+                nativeRecoveryAttempts = 0
                 preferredMaxVideoHeight = 0
                 showQualityDialog = false
                 resolveAttempt += 1
