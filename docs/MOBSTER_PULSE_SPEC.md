@@ -206,3 +206,44 @@ Test with small and large audiences, different stream genres, mobile screen size
 ## 12. Explicit exclusions
 
 No live-stream like/dislike buttons, generic emoji reaction bar, applause counter, chat replacement, creator analytics dashboard, audience ranking, artificial crowd activity, streaks, or engagement-pressure mechanics.
+
+
+## Native Pulse v2 migration — first backend slice (074)
+
+The native room API is opt-in behind MOBSTER_NATIVE_PULSE_ENABLED and the
+existing native live control gate. It uses authenticated native accounts and
+the existing room eligibility check (broadcasting, fresh heartbeat, active
+creator/viewer, block checks). No Firebase identity translation or import
+of expired historical emotions.
+
+GET /v1/live/rooms/{roomId}/pulse returns current aggregate moments and only
+the requesting viewer's own participation boolean. POST on the same route
+creates a moment using a client UUID and expression. POST
+/{momentId}/join changes or joins an expression, /{momentId}/leave withdraws
+with an empty JSON object, and /pause accepts a creator-authorized boolean.
+The moment has 30-second activity expiry and a 90-second hard expiry. Counts
+and expression breakdown remain hidden below five active participants.
+Creator pause deletes current moments; resuming does not resurrect them.
+Per-account room mutation throttles and idempotent same-expression updates
+are independent of login sessions.
+
+The native schema stores one private current expression per participant;
+withdrawal clears the expression without extending expiry. No shared
+aggregate row is rewritten on each join. Snapshot reads derive the aggregate
+from private rows and do not expose identities. This is not the final
+high-fan-out design: snapshot recomputation, contention, abuse bounds,
+threshold differencing, and cleanup throughput require load/privacy tests
+and coalesced materialization before large-audience use. Reads consider
+the latest 64 unexpired candidates and return up to eight current moments.
+The opt-in existing worker cleanup (MOBSTER_ENABLE_PULSE_CLEANUP) removes
+expired moments and rate rows in bounded batches. Enable and verify cleanup
+before serving any native Pulse traffic; expiry visibility is immediate,
+physical deletion is asynchronous.
+
+Native rooms only in this increment. External verified YouTube/PeerTube
+identity adapters, Android native overlay migration, the versioned realtime
+subscription contract, room switching and app-wide event gateway remain
+pending. Legacy Firebase Pulse remains unchanged during this compatibility
+period. No Pulse data is used for ranking, recommendations, notifications,
+ads or moderation enforcement. Migration 074 and regression tests require
+execution before activation. No production flags changed.
