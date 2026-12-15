@@ -1555,6 +1555,14 @@ private fun ShortInlinePlayer(
     var recoveringNative by remember(pageUrl) { mutableStateOf(false) }
     val recoveryScope = rememberCoroutineScope()
     val activeNow by rememberUpdatedState(isActive)
+    val currentNativeSession by MobsterSession.sessionGeneration.collectAsState()
+    LaunchedEffect(currentNativeSession) {
+        if (MediaPlaybackCache.isAccountScoped(pageUrl) && prepared && !coordinator.hasSource(pageUrl)) {
+            prepared = false
+            firstFrameRendered = false
+            nativeRecovery.reset()
+        }
+    }
 
     val resolverHeadersJson = remember(pageUrl) {
         JSONObject().apply {
@@ -1591,6 +1599,9 @@ private fun ShortInlinePlayer(
                 maxVideoHeight = fallbackHeight
             )
             val result = JSONObject(raw)
+            val nativeGeneration = result.optLong("native_session_generation", -1L).takeIf { it >= 0L }
+            if (result.optBoolean("ok") && MediaPlaybackCache.isAccountScoped(pageUrl) &&
+                nativeGeneration != MobsterSession.sessionGeneration.value) return@LaunchedEffect
             android.util.Log.i(
                 "MobsterPlaybackMetrics",
                 "stage=resolve_complete surface=shorts attempt=$resolverRefreshToken " +
@@ -1668,9 +1679,9 @@ private fun ShortInlinePlayer(
                 mediaItem = MediaItem.Builder().setMediaId(pageUrl).setUri(videoTrack)
                     .setMimeType(MobsterInstantPlaybackEngine.inferMimeType(videoTrack, result.optString("mime_type")))
                     .setSubtitleConfigurations(subtitleConfigurations).build()
-                val videoSource = MediaPlaybackCache.mediaSourceFactory(context, videoHeaders, playbackIdentity = pageUrl)
+                val videoSource = MediaPlaybackCache.mediaSourceFactory(context, videoHeaders, playbackIdentity = pageUrl, sessionGeneration = nativeGeneration)
                     .createMediaSource(mediaItem)
-                val audioSource = MediaPlaybackCache.mediaSourceFactory(context, audioHeaders, playbackIdentity = pageUrl)
+                val audioSource = MediaPlaybackCache.mediaSourceFactory(context, audioHeaders, playbackIdentity = pageUrl, sessionGeneration = nativeGeneration)
                     .createMediaSource(MediaItem.fromUri(audioTrack))
                 mediaSource = MergingMediaSource(true, videoSource, audioSource)
                 android.util.Log.d(
@@ -1684,14 +1695,14 @@ private fun ShortInlinePlayer(
                     .setMimeType(if (progressiveMp4) MimeTypes.VIDEO_MP4 else
                         MobsterInstantPlaybackEngine.inferMimeType(stream, result.optString("mime_type")))
                     .setSubtitleConfigurations(subtitleConfigurations).build()
-                mediaSource = MediaPlaybackCache.mediaSourceFactory(context, streamHeaders, playbackIdentity = pageUrl)
+                mediaSource = MediaPlaybackCache.mediaSourceFactory(context, streamHeaders, playbackIdentity = pageUrl, sessionGeneration = nativeGeneration)
                     .createMediaSource(mediaItem)
                 // Only explicitly finite, progressive MP4 sources get a second
                 // independent MediaSource. Merged/live streams
                 // keep the existing single-player preload path.
                 if (video.duration in 1..180 && !result.optBoolean("is_live") &&
                     progressiveMp4 && !MobsterCommunityMedia.isReference(pageUrl)) {
-                    standbyFactory = { MediaPlaybackCache.mediaSourceFactory(context, streamHeaders, playbackIdentity = pageUrl).createMediaSource(mediaItem) }
+                    standbyFactory = { MediaPlaybackCache.mediaSourceFactory(context, streamHeaders, playbackIdentity = pageUrl, sessionGeneration = nativeGeneration).createMediaSource(mediaItem) }
                 }
                 android.util.Log.d(
                     "MobsterPlaybackMetrics",
@@ -1714,7 +1725,7 @@ private fun ShortInlinePlayer(
                     (SystemClock.elapsedRealtime() - resolverStartedAtMs)
             )
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            coordinator.register(mediaItem, mediaSource, index, standbyFactory)
+            coordinator.register(mediaItem, mediaSource, index, standbyFactory, nativeGeneration)
             prepared = true
             buffering = true
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -1868,9 +1879,11 @@ private fun ShortInlinePlayer(
                         buffering = true
                         val failedItem = player.currentMediaItem
                         val retryGeneration = manualRetryGeneration
+                        val sessionGeneration = MobsterSession.sessionGeneration.value
                         fun stillFailedSource() = activeNow && coordinator.activeMediaId == pageUrl &&
                             coordinator.player === player && player.currentMediaItem == failedItem &&
                             player.playerError === error && manualRetryGeneration == retryGeneration &&
+                            MobsterSession.sessionGeneration.value == sessionGeneration &&
                             MobsterSession.accountId.value == owner && evidenceOwner.matchesCurrent()
                         recoveryScope.launch {
                             try {
