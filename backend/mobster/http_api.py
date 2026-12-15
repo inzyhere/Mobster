@@ -1345,12 +1345,21 @@ class FeedHttpApi:
             elif asset_download_route:
                 if not account_id:
                     raise PermissionError("sign-in is required to download an uploaded asset")
-                if self.upload_storage is None:
-                    raise UploadStorageUnavailable("no storage provider is configured")
-                from .asset_download_service import create_owner_download_url
-                result = create_owner_download_url(
-                    connection, self.upload_storage, account_id,
-                    asset_download_match.group(1), expires_in_seconds=300)
+                query = parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True)
+                if query:
+                    if query not in ({"published": ["1"]}, {"published": ["1"], "post": ["1"]}):
+                        raise ValueError("invalid published download parameters")
+                    from .asset_download_service import create_published_owner_download
+                    result = create_published_owner_download(
+                        connection, self.media_delivery, account_id,
+                        asset_download_match.group(1), post=query.get("post") == ["1"])
+                else:
+                    if self.upload_storage is None:
+                        raise UploadStorageUnavailable("no storage provider is configured")
+                    from .asset_download_service import create_owner_download_url
+                    result = create_owner_download_url(
+                        connection, self.upload_storage, account_id,
+                        asset_download_match.group(1), expires_in_seconds=300)
             elif asset_publish_route:
                 if not account_id:
                     raise PermissionError("sign-in is required to publish catalogue assets")
