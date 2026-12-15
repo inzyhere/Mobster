@@ -1025,12 +1025,33 @@ class MobsterPlaybackService : MediaSessionService() {
                 resetHomePreloadWindow()
             }
         }
+        val initialSessionGeneration = MobsterSession.sessionGeneration.value
         restoreScope.launch {
-            MobsterSession.accountId.collect { owner ->
+            var observedGeneration = initialSessionGeneration
+            MobsterSession.sessionGeneration.collect { generation ->
+                if (generation == observedGeneration) return@collect
+                observedGeneration = generation
                 val session = audioUiSession.value
-                if (session != null && (MobsterMusicFeedApi.contentId(session.track.url) != null ||
-                    MobsterCommunityMedia.isReference(session.track.url)) && session.feedOwner != owner) {
+                val hasNativeQueue = session != null &&
+                    (MediaPlaybackCache.isAccountScoped(session.track.url) ||
+                        session.queue.any { MediaPlaybackCache.isAccountScoped(it.url) } ||
+                        session.history.any { MediaPlaybackCache.isAccountScoped(it.url) })
+                if (restrictedOwner.value != null || hasNativeQueue ||
+                    activePlaybackKey?.let(MediaPlaybackCache::isAccountScoped) == true) {
                     localBinder.stopPlayback()
+                } else {
+                    // Preserve active public playback; discard only native speculative sources.
+                    val iterator = preloadedHomeSources.entries.iterator()
+                    while (iterator.hasNext()) {
+                        val entry = iterator.next()
+                        if (MediaPlaybackCache.isAccountScoped(entry.key)) {
+                            preloadManager.remove(entry.value.source)
+                            iterator.remove()
+                        }
+                    }
+                    clearAudioWarmup()
+                    preloadManager.invalidate()
+                    MobsterVideoHandoff.clearNative()
                 }
             }
         }
