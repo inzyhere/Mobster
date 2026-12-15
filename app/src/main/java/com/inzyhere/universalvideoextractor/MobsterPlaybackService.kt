@@ -543,7 +543,11 @@ class MobsterPlaybackService : MediaSessionService() {
             persistPlaybackPosition()
             activePlaybackKey = playbackKey
             val state = preferences.edit().putString(KEY_ACTIVE_PLAYBACK_KEY, playbackKey)
-            if (restoreDescriptor.isNotBlank()) {
+            if (MobsterCommunityMedia.isReference(playbackKey)) {
+                // A private native grant is not a restorable transport descriptor.
+                state.putString(KEY_ACTIVE_PLAYBACK_DESCRIPTOR, encryptPlaybackDescriptor(JSONObject()
+                    .put("page_url",playbackKey).toString()))
+            } else if (restoreDescriptor.isNotBlank()) {
                 state.putString(KEY_ACTIVE_PLAYBACK_DESCRIPTOR, encryptPlaybackDescriptor(restoreDescriptor))
             } else state.remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR)
             state.putBoolean(KEY_PLAY_WHEN_READY, startPlaying).apply()

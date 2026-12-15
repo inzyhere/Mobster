@@ -47,8 +47,7 @@ progressive and HLS renditions can duplicate storage and encoding costs.
 A full 192 MiB package may be impractical under small free quotas. The worker
 does not guarantee free provider capacity or handle BYOS sources yet.
 
-Authenticated adaptive VOD delivery is implemented below; Media3 adaptive
-selection, refresh/fallback and end-to-end verification remain pending.
+Authenticated adaptive VOD delivery and Android player integration are implemented below; end-to-end verification remains pending.
 
 
 ## Authorized adaptive delivery
@@ -73,8 +72,7 @@ segment bytes. Manifest/redirect responses are private and noncacheable.
 
 Capabilities expire after 300 seconds; segment grants last 60 seconds and
 cannot outlive the parent capability. This is a media-grant lifetime, not a
-login/session limit. The client still needs automatic renewal on late seeks,
-pause/resume or expired grants without prompting the user to sign in again.
+login/session limit. The client has bounded error-triggered grant refresh without prompting the user to sign in again when the existing account session is valid. Proactive renewal is not implemented.
 A previously issued segment URL may remain usable until its short expiry.
 Signed capabilities are bearer URLs (not encrypted); redact capability paths
 from access logs, analytics and error reporting before activation. Neither
@@ -85,5 +83,30 @@ Initial API protections: 120 HLS requests/minute per client address and
 request budgets, not an assertion that free infrastructure can sustain that
 load. Per-segment database and source/object HEAD checks require load testing
 and optimization. No production flags or provider settings were changed.
-No new migration. Android adaptive playback and expiry recovery are not
-integrated by this increment.
+No new migration. Android adaptive playback and error-triggered recovery are integrated, but not device-tested.
+
+
+## Android adaptive playback
+
+Native video resolution requests an optional adaptive grant by default. A master
+is accepted only from the configured HTTPS account API origin, with the native
+HLS path, expected MIME type and bounded grant lifetime. Missing HLS falls back
+to the original. Audio-only resolution remains progressive. The quality sheet
+offers Auto only when the backend returns a valid master, and Original and
+verified progressive renditions remain independently selectable. Media3's HLS
+adaptive track selection uses actual manifest representations and the existing
+bandwidth/decoder guard. Native HLS requests bypass disk caching, and native
+playback restoration persists only the stable reference, not the grant URL.
+
+Regular/fullscreen and active Shorts recovery request fresh grants through the
+current account session, retaining the captured playhead, play/pause and volume
+where the existing player handoff supports it. Recovery is bounded: retry the
+current quality, then fall back to Original. A failed or withdrawn grant is not
+a reason to bypass authentication. Reopening an expired stream can buffer;
+seamless renewal, background service-only recovery, account-switch behavior
+and actual adaptive track transitions still require device and load testing.
+
+Activation remains disabled. Before enabling production, verify migrations,
+provider storage, rate limits, capability log redaction, Android compilation,
+device playback and recovery. No paid service, deploy or APK is part of this
+increment.

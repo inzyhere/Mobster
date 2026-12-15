@@ -1447,6 +1447,10 @@ private fun ShortInlinePlayer(
     var prepareStartedAt by remember(pageUrl) { mutableStateOf(0L) }
     var resolverRefreshToken by remember(pageUrl) { mutableIntStateOf(0) }
     var manualRetryGeneration by remember(pageUrl) { mutableIntStateOf(0) }
+    var nativeRecoveryAttempts by remember(pageUrl) { mutableIntStateOf(0) }
+    var recoveringNative by remember(pageUrl) { mutableStateOf(false) }
+    val recoveryScope = rememberCoroutineScope()
+    val activeNow by rememberUpdatedState(isActive)
 
     val resolverHeadersJson = remember(pageUrl) {
         JSONObject().apply {
@@ -1720,6 +1724,38 @@ private fun ShortInlinePlayer(
                     MobsterFeedMetrics.record(MobsterFeedMetrics.Surface.SHORTS, MobsterFeedMetrics.Metric.PLAYBACK_ERROR, 1)
                     android.util.Log.e("MobsterShorts", "Shorts playback failed host=${runCatching { Uri.parse(pageUrl).host }.getOrNull() ?: "unknown"} error=${error.javaClass.simpleName}")
                     buffering = false
+                    if (MobsterCommunityMedia.isReference(pageUrl)) {
+                        if (recoveringNative) return
+                        val owner = MobsterSession.accountId.value
+                        if (owner == null || nativeRecoveryAttempts >= 2) {
+                            failure = "This video couldn't be played after recovery attempts."
+                            return
+                        }
+                        recoveringNative = true
+                        buffering = true
+                        recoveryScope.launch {
+                            try {
+                                var switched = false
+                                while (!switched && nativeRecoveryAttempts < 2 && activeNow &&
+                                    coordinator.activeMediaId == pageUrl && MobsterSession.accountId.value == owner) {
+                                    nativeRecoveryAttempts++
+                                    val tier = if (nativeRecoveryAttempts == 1) coordinator.activeQuality else 0
+                                    val raw = MobsterCommunityMedia.resolvePlayback(pageUrl,tier)
+                                    if (!activeNow || coordinator.activeMediaId != pageUrl ||
+                                        MobsterSession.accountId.value != owner) return@launch
+                                    switched = coordinator.switchNativeQuality(pageUrl,index,raw,recovery=true)
+                                }
+                                if (!switched && activeNow && coordinator.activeMediaId == pageUrl) {
+                                    failure = "This video couldn't be played after recovery attempts."
+                                }
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                            catch (_: Exception) {
+                                if (activeNow && coordinator.activeMediaId == pageUrl)
+                                    failure = "This video couldn't be played after recovery attempts."
+                            } finally { recoveringNative = false }
+                        }
+                        return
+                    }
                     if (resolverRefreshToken < 2 && shouldRefreshShortStream(error)) {
                         android.util.Log.w(
                             "MobsterPlaybackMetrics",
@@ -1762,6 +1798,7 @@ private fun ShortInlinePlayer(
                             firstFrameRendered = false
                             buffering = true
                             resolverRefreshToken = 0
+                            nativeRecoveryAttempts = 0
                             manualRetryGeneration += 1
                         }) { Text("Retry") }
                         TextButton(onClick = {
