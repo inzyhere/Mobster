@@ -45,6 +45,9 @@ class DatabaseRateLimitMiddleware:
             return ("creator-storage-control", 30, 60)
         if path in {"/moderation/live-chat","/moderation/live-chat-reports"} and method in {"GET","POST"}:
             return ("native-live-chat-review-read" if method == "GET" else "native-live-chat-review-write", 30, 60)
+        if path.startswith("/live/external/") and "/pulse/" in path and method=="POST":
+            return ("external-pulse-read" if path.endswith("/snapshot") else "external-pulse-write",
+                    60 if path.endswith("/snapshot") else 30,60)
         if path.startswith("/live/rooms/") and "/pulse" in path and method in {"GET","POST"}:
             return ("native-pulse-read" if method == "GET" else "native-pulse-write", 60 if method == "GET" else 30, 60)
         if path.startswith("/live/rooms/") and "/chat" in path and method in {"GET","POST"}:
