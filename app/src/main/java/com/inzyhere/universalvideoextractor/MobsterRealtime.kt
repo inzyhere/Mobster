@@ -140,11 +140,13 @@ internal object MobsterRealtime {
                 })
                 socket=ws
                 while(current(owner,epoch)) {
-                    when(val signal=withTimeout(if(authenticated) 90000L else 25000L) { inbox.receive() }) {
+                    when(val signal=if(authenticated) inbox.receive() else withTimeout(25000L) { inbox.receive() }) {
                         Signal.Open -> {
                             val resume=JSONObject().put("type","resume").put("cursor",cursor ?: JSONObject.NULL)
                             if(subscriptions.isNotEmpty()) resume.put("scopes",JSONArray(subscriptions.map { it.json() }))
                             check(ws.send(resume.toString()))
+                            authenticated=true
+                            state.value=state.value.copy(online=true)
                         }
                         is Signal.Text -> {
                             if(!current(owner,epoch)) return
@@ -200,7 +202,7 @@ internal object MobsterRealtime {
                         is Signal.End -> {
                             // Explicit expired native credentials may be rotated.
                             // A proxy/disabled gateway 403 is not proof of expiry.
-                            if(signal.code==4401) rejected=token
+                            if(signal.code==4401) { rejected=token; backoff=maxOf(backoff,5000L) }
                             if(signal.code in setOf(403,404,503,4400)) backoff=maxOf(backoff,30000L)
                             break
                         }
