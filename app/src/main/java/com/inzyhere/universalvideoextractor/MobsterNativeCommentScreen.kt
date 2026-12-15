@@ -116,8 +116,12 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Text(row.optString("body"), Modifier.padding(top = 4.dp),
+                val commentBody = row.optString("body")
+                if (commentBody.isNotBlank()) Text(commentBody, Modifier.padding(top = 4.dp),
                     style = MaterialTheme.typography.bodyMedium)
+                else if (row.optJSONObject("attachment") == null) Text("Attachment unavailable",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
                 row.optJSONObject("attachment")?.let { media ->
                     CommentAttachment(owner, media.getString("assetId"), imageLoader,
                         media.optString("mimeType") == "image/gif")
@@ -262,7 +266,8 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                         }
                     })
             }
-            IconButton(enabled = !busy && draft.isNotBlank(), onClick = {
+            val canSend = !busy && (draft.isNotBlank() || attachment != null)
+            IconButton(enabled = canSend, onClick = {
                 val thread = parent.takeIf { replying }
                 val body = JSONObject().put("action","create").put("postId",post).put("body",draft.trim())
                     .put("parentId", thread?.getString("commentId"))
@@ -291,7 +296,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                 }
             }) {
                 Icon(Icons.Outlined.Send, "Send comment",
-                    tint = if (!busy && draft.isNotBlank()) MaterialTheme.colorScheme.primary
+                    tint = if (canSend) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
