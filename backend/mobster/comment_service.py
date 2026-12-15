@@ -64,6 +64,56 @@ def _check_parent(cur, post, owner, parent):
         raise ValueError("parent unavailable")
 
 
+def _annotate_likes(cur, owner, items):
+    for item in items:
+        item.update(liked=False, likeCount=0)
+    approved = [item["commentId"] for item in items if item["state"] == "approved"]
+    if not approved:
+        return
+    cur.execute("""SELECT l.comment_id, count(*), bool_or(l.account_id=%s::uuid)
+        FROM mobster_comment_like l
+        JOIN fluxhub_account a ON a.account_id=l.account_id AND a.account_status='active'
+        WHERE l.comment_id=ANY(%s::uuid[])
+          AND NOT EXISTS (SELECT 1 FROM account_block b
+              WHERE (b.blocker_account_id=%s AND b.blocked_account_id=l.account_id)
+                 OR (b.blocked_account_id=%s AND b.blocker_account_id=l.account_id))
+        GROUP BY l.comment_id""", (owner, approved, owner, owner))
+    counts = {str(row[0]): (int(row[1]), bool(row[2])) for row in cur.fetchall()}
+    for item in items:
+        item["likeCount"], item["liked"] = counts.get(item["commentId"], (0, False))
+
+
+def _change_like(connection, owner, payload):
+    if set(payload) != {"action", "postId", "commentId", "liked"} or type(payload["liked"]) is not bool:
+        raise ValueError("invalid comment reaction")
+    post, identifier = _id(payload["postId"]), _id(payload["commentId"])
+    liked = payload["liked"]
+    with connection.cursor() as cur:
+        _eligible(cur, owner, post)
+        cur.execute("""SELECT c.parent_id FROM mobster_post_comment c
+            JOIN fluxhub_account a ON a.account_id=c.author_id
+            WHERE c.comment_id=%s AND c.post_id=%s AND c.state='approved'
+              AND a.account_status='active'
+              AND NOT EXISTS (SELECT 1 FROM account_block b
+                  WHERE (b.blocker_account_id=%s AND b.blocked_account_id=c.author_id)
+                     OR (b.blocked_account_id=%s AND b.blocker_account_id=c.author_id))
+            FOR SHARE OF c,a""", (identifier, post, owner, owner))
+        row = cur.fetchone()
+        if row is None:
+            raise ValueError("comment unavailable")
+        if row[0] is not None:
+            _check_parent(cur, post, owner, str(row[0]))
+        if liked:
+            cur.execute("""INSERT INTO mobster_comment_like(comment_id, account_id)
+                VALUES (%s,%s) ON CONFLICT DO NOTHING""", (identifier, owner))
+        else:
+            cur.execute("DELETE FROM mobster_comment_like WHERE comment_id=%s AND account_id=%s",
+                        (identifier, owner))
+        result = {"commentId": identifier, "state": "approved"}
+        _annotate_likes(cur, owner, [result])
+    return result
+
+
 def list_comments(connection, account_id, post_id, *, limit=20, cursor=None, parent_id=None):
     owner, post = _id(account_id), _id(post_id)
     _limit(limit)
@@ -105,6 +155,7 @@ def list_comments(connection, account_id, post_id, *, limit=20, cursor=None, par
                 params + [limit + 1])
         rows = cur.fetchall()
         items = [_item(row) for row in rows[:limit]]
+        _annotate_likes(cur, owner, items)
         if items and parent_id is None:
             cur.execute("""SELECT r.parent_id, count(*) FROM mobster_post_comment r
                 JOIN fluxhub_account a ON a.account_id=r.author_id
@@ -127,6 +178,8 @@ def change_comment(connection, account_id, payload):
     if not isinstance(payload, dict):
         raise ValueError("comment action required")
     action = payload.get("action")
+    if action == "like":
+        return _change_like(connection, owner, payload)
     if action == "remove" and set(payload) == {"action","commentId"}:
         identifier = _id(payload["commentId"])
         with connection.cursor() as cur:
