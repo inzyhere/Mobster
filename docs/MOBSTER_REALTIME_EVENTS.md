@@ -129,3 +129,46 @@ Current scope is account invalidation delivery only. Room subscriptions,
 public content fan-out, remaining producers, Android connection/reconnect
 implementation, notification UI and background push remain pending.
 No deployed WSS endpoint or real PostgreSQL integration test is claimed.
+
+
+## Phase 3 — additional committed feature producers (077)
+
+Migration 077 adds opt-in transactional staging for real changes to feedback,
+follows/unfollows, comment submissions and moderation transitions, comment
+likes, platform upload lifecycle, creator-cloud publication outcome and avatar.
+Existing 076 notification/content triggers and library/profile/block API
+producers are unchanged. A duplicate request that changes no watched row
+does not enqueue a new trigger event. The private actor receives library
+invalidation; public like changes also invalidate eligible creator content.
+Dislikes/not-interested do not generate a creator notification. Pending comments
+are author-only; approved visibility transitions invalidate eligible creator
+and parent-author comment views, with block checks. Reply invalidations are
+not new persistent inbox entries. The inbox now rechecks an active follow.
+Existing notification deduplication and moderation gates remain authoritative.
+
+New staging is disabled by default. Rehearse migration 077 and run the ASGI
+gateway against the same rehearsal database, then explicitly enable staging:
+UPDATE mobster_realtime_producer_config SET enabled=true WHERE singleton;
+Disable staging before intentionally stopping the relay for an extended time.
+Committed pending rows are drained even when new staging is disabled.
+Monitor queue count/oldest age, database storage and relay lag; the pending
+queue is not size-capped, so sustained outage must be handled operationally.
+No production flag or database has been changed.
+
+The same direct PostgreSQL listener receives pending wakeups. A separate
+bounded task drains up to 256 rows per transaction, coalesces account/topic
+pairs within the claimed batch, appends journal entries and deletes exactly
+the claimed rows in the same transaction. Failed transactions retain their
+rows. Transaction advisory locking coordinates replicas, and 30-second
+repair wakes recover missed hints. Capture in the original transaction and
+journal materialization are separate commits; the outbox is durable between
+them. Existing direct producers remain separate; cross-transaction ordering
+is journal order, not global business-event chronology. Run concurrent
+Postgres rehearsal, lock/deadlock and retention tests before activation.
+
+Still required: authorized viewer/content subscriptions (including
+external discussions), follower feed publication fan-out, persistent reply
+and additional notification types, remaining settings/music/processing
+signals, live chat/Pulse realtime, Android consumers and background push.
+The new producers are private invalidations, not a complete realtime
+public feed or notification delivery system. Unit tests added, not executed.

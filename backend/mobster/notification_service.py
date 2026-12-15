@@ -71,7 +71,10 @@ def inbox(connection, account_id, *, limit=20, cursor=None):
                   FROM mobster_notification n JOIN fluxhub_account a ON a.account_id = n.actor_id
                   WHERE n.recipient_id = %s AND n.dismissed_at IS NULL
                     AND a.account_status = 'active'
-                    AND (n.kind = 'new_follower' OR EXISTS (
+                    AND ((n.kind = 'new_follower' AND EXISTS (
+                        SELECT 1 FROM account_follow f
+                        WHERE f.follower_account_id = n.actor_id AND f.followed_account_id = n.recipient_id
+                    )) OR EXISTS (
                         SELECT 1 FROM social_post sp
                         JOIN content_item ci ON ci.content_id = sp.post_id
                          WHERE sp.post_id = n.post_id AND sp.creator_account_id = n.recipient_id
