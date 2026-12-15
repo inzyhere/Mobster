@@ -795,13 +795,16 @@ class FeedHttpApi:
             if gallery_submit or gallery_match:
                 if not account_id:
                     raise PermissionError("sign-in is required")
-                from .comment_gallery import MAX_REQUEST_BYTES, submit_gallery_comment, gallery_grant
+                from .comment_gallery import (MAX_REQUEST_BYTES, submit_gallery_comment, gallery_grant,
+                    moderator_attachment_grant)
                 if gallery_submit:
                     result = submit_gallery_comment(connection, account_id,
                         self._read_json(environ, MAX_REQUEST_BYTES), self.upload_storage)
+                elif gallery_match.group(1) == "moderation":
+                    result = moderator_attachment_grant(connection, account_id, gallery_match.group(2),
+                        self._read_json(environ), self.upload_storage, self.media_delivery)
                 else:
-                    result = gallery_grant(connection, account_id, gallery_match.group(2),
-                        self.upload_storage, moderation=gallery_match.group(1) == "moderation")
+                    result = gallery_grant(connection, account_id, gallery_match.group(2), self.upload_storage)
                 connection.commit()
                 return self._response(start_response, "200 OK", result)
 
