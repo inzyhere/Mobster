@@ -179,7 +179,7 @@ def process_one(connection, storage, *, source_limit=DEFAULT_SOURCE_LIMIT):
 def resolve_poster(connection, storage, asset_id, source_sha, expires_in):
     with connection.cursor() as cur:
         cur.execute("""SELECT thumbnail_sha256,object_version FROM mobster_video_thumbnail
-            WHERE content_id=%s AND source_sha256=%s AND state='ready' AND reserved_bytes>0""",(asset_id,source_sha))
+            WHERE content_id=%s AND source_sha256=%s AND state='ready' AND reserved_bytes>0 AND stale_since IS NULL""",(asset_id,source_sha))
         row = cur.fetchone()
     if not row:
         return None
