@@ -300,3 +300,37 @@ fan-out, background push, presence UI, runtime/device and migration tests.
 No Android build or production WSS activation performed. The current
 disabled gateway may reject connection attempts; clients back off and
 retain REST functionality. Unit cursor tests added, not executed.
+
+
+## Phase 7 — Android view synchronization and unread badge
+
+The active native comment screen subscribes to a discussion, or the opened
+reply thread, on the shared connection. Authorized snapshots replace the
+corresponding first page (including comment reactions and reply counts).
+They do not overwrite an in-flight local mutation. Subsequent pages are
+loaded through the existing REST cursor. An unavailable snapshot clears
+the visible discussion; no unfiltered public counter is exposed. The
+existing REST loading and manual retry remain. The server's top-level
+likeCount is not yet wired to every feed-card reaction UI.
+
+Account topic generations now refresh native Home content, Community posts,
+Me profile/avatar, library, followers/following/blocked lists and upload
+status when their relevant destinations are active. Refreshes are coalesced
+and deferred around existing operations. Existing upload auto-publication
+repair remains; no new high-frequency upload polling. Owner invalidation
+is not follower feed fan-out. Not every external or legacy surface is
+covered.
+
+The existing authenticated notification endpoint accepts summary=1 and
+returns unreadCount capped at 100, using exactly the inbox's current
+visibility predicate. Home/Community display 99+ above 99; no badge is
+shown when unknown or zero. The inbox refreshes on relevant account
+invalidations and retains its authorized REST mutation path. Live chat
+displays only the server-supplied coarse connected Mobster account band,
+never a fabricated or provider-total viewer count.
+
+Remaining: public feed fan-out, further notification kinds/preferences,
+all card reaction UI, background push, durable cross-process consumer
+state, full paging behavior, and consolidated Android, Postgres and
+network tests. Added unread-summary unit coverage, not executed. No
+migration or production activation in this phase.
