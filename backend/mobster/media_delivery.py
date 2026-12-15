@@ -32,8 +32,7 @@ class NeonMediaDeliveryAdapter:
         self, connection, content_id, *, purpose: str, expires_in_seconds: int,
         feed_item=None, account_id=None,
     ) -> str | dict | None:
-        if purpose not in {"media", "download"}:
-            # Thumbnails are not generated yet. Never pretend the original is a thumbnail.
+        if purpose not in {"media", "download", "thumbnail"}:
             return None
         try:
             asset_id = str(uuid.UUID(str(content_id)))
@@ -165,7 +164,12 @@ class NeonMediaDeliveryAdapter:
             current_version = self.storage.get_object_version(object_key, verified_hash)
             if current_version != stored_version:
                 return None
-            if download:
+            if purpose == "thumbnail":
+                if asset_media_type != "video":
+                    return None
+                from .video_thumbnail import resolve_poster
+                url = resolve_poster(connection, self.storage, asset_id, verified_hash, expires_in_seconds)
+            elif download:
                 extension = {
                     "audio/mpeg": "mp3", "audio/mp3": "mp3", "audio/flac": "flac",
                     "audio/ogg": "ogg", "application/ogg": "ogg", "audio/mp4": "m4a",
