@@ -107,7 +107,7 @@ internal object MobsterNativeEngagement {
         "impression", "watch_start", "watch_duration", "watch_complete", "replay", "search",
         "like", "unlike", "dislike", "undislike", "save", "unsave", "not_interested",
         "undo_not_interested", "swipe_away", "satisfied", "not_satisfied",
-        "undo_satisfaction", "share_intent"
+        "undo_satisfaction", "share_intent", "image_view_duration", "text_view_duration"
     )
 
     @Synchronized
@@ -181,6 +181,8 @@ internal object MobsterNativeEngagement {
                 "topic" to 300, "query" to 300, "thumbnail" to 2048)) {
             row.put(field, event.optString(field).take(limit))
         }
+        event.optString("media_type").takeIf { it in setOf("image","text","audio","video","live") }
+            ?.let { row.put("media_type",it) }
         row.put("duration", event.optLong("duration").coerceAtLeast(0L))
             .put("value", event.optLong("value").coerceAtLeast(0L))
             .put("position", event.optInt("position", -1).coerceAtLeast(-1))

@@ -4,7 +4,7 @@ package com.inzyhere.universalvideoextractor
  * Resume position, seeking and buffering are not consumption. Distinct media
  * intervals are merged for completion; repeated segments cannot inflate it.
  */
-internal class WatchEvidenceMeter {
+internal class WatchEvidenceMeter(private val maxSampleGapMs:Long=2500L) {
     private var previousTime = -1L
     private var previousPosition = 0L
     private var previousSpeed = 1f
@@ -22,7 +22,7 @@ internal class WatchEvidenceMeter {
     fun sample(now:Long, position:Long, playing:Boolean, speed:Float = 1f) {
         val elapsed = now - previousTime
         val advance = position - previousPosition
-        if(previousTime >= 0 && previousPlaying && playing && elapsed in 1L..2500L &&
+        if(previousTime >= 0 && previousPlaying && playing && elapsed in 1L..maxSampleGapMs &&
             speed.isFinite() && speed in .25f..4f && speed == previousSpeed &&
             previousPosition >= 0 && advance > 0 && advance <= elapsed*speed.toDouble()+250.0) {
             activeMs = (activeMs + minOf(elapsed,(advance/speed.toDouble()).toLong())).coerceAtMost(86_400_000L)
@@ -49,9 +49,9 @@ internal class WatchEvidenceMeter {
         if(intervals.size<128) intervals.add(left to right)
     }
 
-    fun takeReport(force:Boolean=false):Long? {
+    fun takeReport(force:Boolean=false,minimumSeconds:Long=5L):Long? {
         val seconds=activeMs/1000
-        if(seconds<=reportedSeconds || (!force && seconds-reportedSeconds<5L)) return null
+        if(seconds<=reportedSeconds || (!force && seconds-reportedSeconds<minimumSeconds)) return null
         reportedSeconds=seconds
         return seconds
     }

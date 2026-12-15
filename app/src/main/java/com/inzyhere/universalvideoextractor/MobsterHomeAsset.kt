@@ -161,6 +161,7 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
                            onFollow: (() -> Unit)? = null, onWithdraw: (() -> Unit)? = null,
                            videoCard: (@Composable (@Composable () -> Unit, () -> Unit) -> Unit)? = null,
                            immersiveImage:Boolean=false,
+                           recommendationSurface:String="home",
                            onHide: (Boolean) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -216,7 +217,7 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
                     else MobsterSession.authenticated("POST", "/community/likes", body, expectedId = owner)
                 check(result.getString("postId") == post.id && MobsterSession.accountId.value == owner)
                 if (!libraryVote) FeedEngagement.record(context, if (action == "none") (if (liked) "unlike" else "undislike") else action,
-                    post.reference, post.title, post.creator, "Mobster")
+                    post.reference, post.title, post.creator, "Mobster",surface=recommendationSurface,mediaType=post.kind)
                 if (action == "not_interested") onHide(false) else applyReaction(result)
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { Toast.makeText(context, "Could not save feedback. Try again.", Toast.LENGTH_SHORT).show() }
