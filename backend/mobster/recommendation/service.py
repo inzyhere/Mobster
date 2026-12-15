@@ -4,6 +4,7 @@ This module is deliberately framework-neutral. The API layer must hydrate all
 candidate/event metadata from trusted database records before calling it.
 """
 import base64
+import unicodedata
 from datetime import datetime, timezone
 
 from . import engine, community_affinity, vector_index
@@ -211,9 +212,12 @@ def native_music_query_order(keys, originals, query):
     Hashed metadata similarity is lexical evidence, not pretrained semantics.
     No invented regional popularity, external provider requests or new model.
     """
-    q=search_tokens(query)
-    if not q:
+    def normalized(value):
+        return " ".join(unicodedata.normalize("NFKC",str(value or "")).casefold().split())
+    exact_query=normalized(query)
+    if not exact_query:
         return list(keys)
+    q=search_tokens(query)
     qset=set(q)
     qvector=vector_index.encode_title(query)
     def score(pair):
@@ -228,17 +232,17 @@ def native_music_query_order(keys, originals, query):
                            " ".join(str(tag) for tag in tags[:12]),str(row.get("language") or "")])
         # Exact title, then exact artist, then title phrase/prefix, then
         # full title/artist token coverage, then other admitted metadata.
-        if title==q:
+        if normalized(row.get("title"))==exact_query:
             tier=5
-        elif artist==q:
+        elif normalized(row.get("creatorName") or row.get("creator_name"))==exact_query:
             tier=4
-        elif title[:len(q)]==q or any(title[i:i+len(q)]==q for i in range(len(title)-len(q)+1)):
+        elif q and (title[:len(q)]==q or any(title[i:i+len(q)]==q for i in range(len(title)-len(q)+1))):
             tier=3
-        elif qset <= set(title+artist):
+        elif qset and qset <= set(title+artist):
             tier=2
         else:
             tier=1
-        lex=len(qset & set(title+artist))/len(qset)
+        lex=len(qset & set(title+artist))/max(1,len(qset))
         vector=vector_index.encode_title(metadata)
         similarity=max(0.,sum(a*b for a,b in zip(qvector,vector))) if qvector and vector else 0.
         # The existing ranker already incorporates engagement, retention,
