@@ -54,6 +54,7 @@ _VISIBLE_INBOX = """FROM mobster_notification n JOIN fluxhub_account a ON a.acco
                     AND CASE n.kind
                         WHEN 'new_follower' THEN COALESCE(pref.followers,true)
                         WHEN 'post_like' THEN COALESCE(pref.likes,true)
+                        WHEN 'comment_like' THEN COALESCE(pref.comment_likes,true)
                         WHEN 'post_comment' THEN COALESCE(pref.comments,true)
                         WHEN 'comment_reply' THEN COALESCE(pref.replies,true)
                         ELSE false END
@@ -61,7 +62,7 @@ _VISIBLE_INBOX = """FROM mobster_notification n JOIN fluxhub_account a ON a.acco
                     AND ((n.kind = 'new_follower' AND EXISTS (
                         SELECT 1 FROM account_follow f
                         WHERE f.follower_account_id = n.actor_id AND f.followed_account_id = n.recipient_id
-                    )) OR EXISTS (
+                    )) OR (n.kind='comment_like' AND mobster_comment_like_visible(n.comment_id,n.recipient_id,n.actor_id)) OR EXISTS (
                         SELECT 1 FROM social_post sp
                         JOIN content_item ci ON ci.content_id = sp.post_id
                          WHERE sp.post_id = n.post_id
