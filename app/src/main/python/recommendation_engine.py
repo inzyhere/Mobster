@@ -271,10 +271,14 @@ def _event_examples(profile, surface, now_ms=None):
                 "uploader": str(event.get("creator") or ""),
                 "platform": str(event.get("platform") or "Web video"),
                 "duration": max(0, _safe_int(event.get("duration"))),
+                "media_type": str(event.get("media_type") or "video").strip().lower(),
                 "topic": str(event.get("query") or event.get("topic") or ""),
                 "context_query": str(event.get("query") or event.get("topic") or ""),
             },
             "positive": 0.0, "negative": 0.0, "max_watch": 0,
+            "image_active_seconds": 0, "image_opened": False,
+            "image_zoomed": False, "image_closed": False,
+            "text_opened": False, "text_expanded": False, "text_active_seconds": 0,
             "duration": 0, "at": 0, "position": -1,
             "reaction": None, "saved": False, "not_interested": False, "satisfaction": None,
         })
@@ -285,6 +289,8 @@ def _event_examples(profile, surface, now_ms=None):
             item["uploader"] = str(event["creator"])
         if event.get("platform"):
             item["platform"] = str(event["platform"])
+        if event.get("media_type"):
+            item["media_type"] = str(event["media_type"]).strip().lower()
         row["duration"] = max(row["duration"], max(0, _safe_int(event.get("duration"))))
         row["max_watch"] = max(row["max_watch"], max(0, _safe_int(event.get("value")))
                                if event.get("type") == "watch_duration" else 0)
@@ -331,6 +337,24 @@ def _event_examples(profile, surface, now_ms=None):
             # The player emits periodic seconds; the maximum is interpreted after
             # all events have been collapsed, not counted as hundreds of labels.
             pass
+        elif kind == "image_open":
+            row["image_opened"] = True
+        elif kind == "image_view_duration":
+            row["image_active_seconds"] = max(
+                row["image_active_seconds"], max(0, _safe_int(event.get("value")))
+            )
+        elif kind == "image_zoom":
+            row["image_zoomed"] = True
+        elif kind == "image_close":
+            row["image_closed"] = True
+        elif kind == "text_open":
+            row["text_opened"] = True
+        elif kind == "text_view_duration":
+            row["text_active_seconds"] = max(
+                row["text_active_seconds"], max(0, _safe_int(event.get("value")))
+            )
+        elif kind == "text_expand":
+            row["text_expanded"] = True
 
     examples = []
     # The pairwise trainer uses a chronological holdout. Sort collapsed
@@ -350,6 +374,38 @@ def _event_examples(profile, surface, now_ms=None):
             row["positive"] += 3.5
         elif row["satisfaction"] == "negative":
             row["negative"] += 3.5
+        if row["item"].get("media_type") == "text":
+            # Reading/expansion are distinct from media playback duration.
+            active_seconds = row["text_active_seconds"]
+            if row["text_opened"]:
+                row["positive"] += 0.05
+            if active_seconds >= 20:
+                row["positive"] += 0.75
+            elif active_seconds >= 10:
+                row["positive"] += 0.50
+            elif active_seconds >= 5:
+                row["positive"] += 0.25
+            if row["text_expanded"]:
+                row["positive"] += 0.50
+        if row["item"].get("media_type") == "image":
+            # Image engagement is evaluated independently of video watch time.
+            # A visible, active view is stronger than merely opening the viewer;
+            # zoom is a modest high-intent signal, not proof of satisfaction.
+            active_seconds = row["image_active_seconds"]
+            if row["image_opened"]:
+                row["positive"] += 0.12
+            if active_seconds >= 20:
+                row["positive"] += 1.0
+            elif active_seconds >= 10:
+                row["positive"] += 0.65
+            elif active_seconds >= 5:
+                row["positive"] += 0.35
+            elif active_seconds >= 2:
+                row["positive"] += 0.15
+            if row["image_zoomed"]:
+                row["positive"] += 0.65
+            if row["image_closed"] and active_seconds < 2 and not row["image_zoomed"]:
+                row["negative"] += 0.25
         duration = row["duration"]
         watched = row["max_watch"]
         ratio = min(1.0, watched / float(duration)) if duration > 0 else 0.0

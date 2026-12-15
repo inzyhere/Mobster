@@ -91,7 +91,8 @@ object FeedEngagement {
         duration: Long = 0L,
         surface: String = "home",
         position: Int = -1,
-        thumbnail: String = ""
+        thumbnail: String = "",
+        mediaType: String = ""
     ) {
         val rows = currentEventRows()
         val lastAt = if (rows.length() > 0) rows.optJSONObject(rows.length() - 1)?.optLong("at") ?: 0L else 0L
@@ -107,6 +108,7 @@ object FeedEngagement {
             .put("creator", creator).put("platform", platform).put("topic", topic)
             .put("query", topic).put("value", value).put("duration", duration)
             .put("surface", surface).put("position", position).put("thumbnail", thumbnail).put("at", eventAt)
+        if (mediaType in setOf("image","text","audio","video","live")) event.put("media_type",mediaType)
         val nativeOwner = MobsterSession.accountId.value
         if (nativeOwner != null) {
             MobsterNativeEngagement.record(nativeOwner, event)
@@ -274,7 +276,8 @@ object FeedEngagement {
                     "impression", "watch_start", "watch_duration", "watch_complete",
                     "replay", "like", "unlike", "dislike", "undislike", "save", "unsave",
                     "not_interested", "undo_not_interested", "swipe_away",
-                    "satisfied", "not_satisfied", "undo_satisfaction", "share_intent"
+                    "satisfied", "not_satisfied", "undo_satisfaction", "share_intent",
+                    "image_view_duration", "text_view_duration"
                 )) feedbackEvents.put(JSONObject(event.toString()))
         }
         val personalizationStrength = engagementPrefs(context)

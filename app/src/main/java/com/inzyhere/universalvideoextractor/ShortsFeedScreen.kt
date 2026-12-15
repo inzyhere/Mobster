@@ -691,7 +691,19 @@ internal fun ShortsFeedScreen(
                         }
                     } else if (active && owner!=null) {
                         video.imagePost?.let { post ->
-                            NativePostCard(owner,post,immersiveImage=true) { all ->
+                            LaunchedEffect(owner,post.id) {
+                                val evidenceOwner=MobsterFeedOwner.capture()
+                                val meter=StaticPostEvidence()
+                                while(evidenceOwner.matchesCurrent()) {
+                                    val seconds=meter.sample(SystemClock.elapsedRealtime(),
+                                        post.id.takeUnless { pager.isScrollInProgress })
+                                    if(seconds!=null) FeedEngagement.record(context,"image_view_duration",
+                                        post.reference,post.title,post.creator,"Mobster",value=seconds,
+                                        surface="shorts",position=index,mediaType="image")
+                                    delay(1000)
+                                }
+                            }
+                            NativePostCard(owner,post,immersiveImage=true,recommendationSurface="shorts") { all ->
                                 playbackCoordinator.resetFeed()
                                 videos=videos.filterNot { it.url==video.url || (all && it.channelId==video.channelId && it.platform=="Mobster") }
                                 lastPage=-1

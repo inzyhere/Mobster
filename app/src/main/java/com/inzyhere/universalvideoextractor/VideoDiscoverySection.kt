@@ -1374,25 +1374,41 @@ fun VideoDiscoverySection(
         }
     }
 
-    // Static media exposure is not video watch time. Record genuine visible
-    // impressions separately; explicit post interactions feed the same model.
-    LaunchedEffect(listState,displayVideoRows,feedQuery,homeScreenResumed,liveSurface) {
+    // One viewport sampler: static impressions and bounded dwell, never watch time.
+    val staticRows by rememberUpdatedState(displayVideoRows)
+    val audioPlaying by MobsterPlaybackService.musicSessionActive.collectAsState()
+    LaunchedEffect(listState,feedQuery,homeScreenResumed,liveSurface,interestOwner,activePlayer,VideoPresentation.active,audioPlaying) {
         if(liveSurface || !homeScreenResumed) return@LaunchedEffect
-        snapshotFlow {
+        val evidenceOwner=MobsterFeedOwner.capture()
+        val meter=StaticPostEvidence()
+        var previous=emptySet<String>()
+        while(evidenceOwner.matchesCurrent()) {
             val layout=listState.layoutInfo
-            layout.visibleItemsInfo.mapNotNull { info ->
-                val row=displayVideoRows[info.key as? String] ?: return@mapNotNull null
-                val post=row.second?.takeIf { it.kind in setOf("image","text","audio") } ?: return@mapNotNull null
-                val visiblePixels=(minOf(info.offset+info.size,layout.viewportEndOffset)-
+            val visible=layout.visibleItemsInfo.mapNotNull { info ->
+                val post=staticRows[info.key as? String]?.second?.takeIf { it.kind in setOf("image","text","audio") }
+                    ?: return@mapNotNull null
+                val viewport=(layout.viewportEndOffset-layout.viewportStartOffset).coerceAtLeast(0)
+                val pixels=(minOf(info.offset+info.size,layout.viewportEndOffset)-
                     maxOf(info.offset,layout.viewportStartOffset)).coerceAtLeast(0)
-                if(visiblePixels*2>=minOf(info.size,layout.viewportEndOffset-layout.viewportStartOffset))
-                    info.index to post else null
+                if(viewport>0 && info.size>0 && pixels*2>=minOf(info.size,viewport))
+                    Triple(info.index,post,pixels) else null
             }
-        }.distinctUntilChanged().collect { visible ->
-            visible.forEach { (position,post) ->
+            visible.filter { it.second.id !in previous }.forEach { (position,post,_) ->
                 FeedEngagement.record(context,"impression",post.reference,post.title,post.creator,
-                    "Mobster",feedQuery,surface="home",position=position)
+                    "Mobster",feedQuery,surface="home",position=position,mediaType=post.kind)
             }
+            previous=visible.map { it.second.id }.toSet()
+            val focused=visible.maxByOrNull { it.third }?.takeIf {
+                it.second.kind in setOf("image","text") && !listState.isScrollInProgress &&
+                    activePlayer==null && !VideoPresentation.active && !audioPlaying
+            }
+            val seconds=meter.sample(SystemClock.elapsedRealtime(),focused?.second?.id)
+            if(seconds!=null && focused!=null) {
+                val (position,post,_)=focused
+                FeedEngagement.record(context,post.kind+"_view_duration",post.reference,post.title,post.creator,
+                    "Mobster",value=seconds,surface="home",position=position,mediaType=post.kind)
+            }
+            delay(1000)
         }
     }
 

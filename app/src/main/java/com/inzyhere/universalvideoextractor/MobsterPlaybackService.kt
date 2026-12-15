@@ -106,10 +106,8 @@ class MobsterPlaybackService : MediaSessionService() {
     private var restoreJob: Job? = null
     private var musicSignalKey: String? = null
     private var musicSignalOwner: String? = null
-    private var musicListenMs = 0L
-    private var musicLastTick = 0L
-    private var musicLastReportedMs = 0L
-    private var musicWasPlaying = false
+    private var musicEvidence = WatchEvidenceMeter(maxSampleGapMs=3500L)
+    private var musicStarted = false
     private fun sendMusicEvent(key: String, event: String, duration: Long = 0L, owner: String? = MobsterSession.accountId.value) {
         if (MobsterMusicFeedApi.contentId(key) == null) return
         restoreScope.launch {
@@ -118,26 +116,30 @@ class MobsterPlaybackService : MediaSessionService() {
         }
     }
     private fun recordMusicListening(force: Boolean = false) {
-        val key = activePlaybackKey
-        val owner = audioUiSession.value?.feedOwner
-        val now = SystemClock.elapsedRealtime()
-        if (musicSignalKey != key || musicSignalOwner != owner) {
-            musicSignalKey = key; musicSignalOwner = owner
-            musicListenMs = 0L; musicLastReportedMs = 0L; musicLastTick = now
-            musicWasPlaying = false
+        val key=activePlaybackKey
+        val session=audioUiSession.value
+        val owner=session?.feedOwner
+        if (musicSignalKey!=key || musicSignalOwner!=owner) {
+            musicSignalKey=key; musicSignalOwner=owner
+            musicEvidence=WatchEvidenceMeter(maxSampleGapMs=3500L)
+            musicStarted=false
         }
-        if (key != null && activeAudioOnly && MobsterMusicFeedApi.contentId(key) != null &&
-            owner == MobsterSession.accountId.value) {
-            if (musicWasPlaying) musicListenMs = (musicListenMs +
-                (now - musicLastTick).coerceIn(0L, 3000L)).coerceAtMost(86400000L)
-            if (musicListenMs - musicLastReportedMs >= 15000L ||
-                (force && musicListenMs > musicLastReportedMs)) {
-                sendMusicEvent(key, "watch_duration", musicListenMs, owner)
-                musicLastReportedMs = musicListenMs
-            }
+        if (key==null || !activeAudioOnly || session?.playbackKey!=key ||
+            MobsterMusicFeedApi.contentId(key)==null || owner!=MobsterSession.accountId.value ||
+            player.currentMediaItem?.mediaId!=key) {
+            musicEvidence.discontinuity()
+            return
         }
-        musicLastTick = now
-        musicWasPlaying = player.isPlaying
+        val playing=player.isPlaying
+        musicEvidence.sample(SystemClock.elapsedRealtime(),player.currentPosition,playing,player.playbackParameters.speed)
+        if(playing && !musicStarted) {
+            musicStarted=true
+            sendMusicEvent(key,"watch_start",owner=owner)
+        }
+        musicEvidence.takeReport(force,minimumSeconds=15L)?.let {
+            sendMusicEvent(key,"watch_duration",it*1000L,owner)
+        }
+        if(!playing) musicEvidence.discontinuity()
     }
     private val checkpoint = object : Runnable {
         override fun run() {
@@ -302,6 +304,8 @@ class MobsterPlaybackService : MediaSessionService() {
     private fun loadAudio(session: AudioUiSession, retry: Boolean = false,
                           restartAtBeginning: Boolean = false) {
         recordMusicListening(force = true)
+        musicEvidence.discontinuity()
+        if(restartAtBeginning) { musicEvidence=WatchEvidenceMeter(maxSampleGapMs=3500L); musicStarted=false }
         val warmed = takeAudioWarmup(session, retry)
         clearAudioWarmup(preserveHandoff = warmed != null)
         warmHandoff?.let { preloadManager.remove(it.source) }
@@ -903,6 +907,9 @@ class MobsterPlaybackService : MediaSessionService() {
         player.setPlaybackSpeed(savedSpeed)
         mediaSession = MediaSession.Builder(this, player).build()
         player.addListener(object : Player.Listener {
+            override fun onPositionDiscontinuity(oldPosition:Player.PositionInfo,newPosition:Player.PositionInfo,reason:Int) {
+                musicEvidence.discontinuity()
+            }
             override fun onIsPlayingChanged(isPlayingNow: Boolean) {
                 recordMusicListening(force = !isPlayingNow)
                 if (isPlayingNow) {
@@ -913,7 +920,6 @@ class MobsterPlaybackService : MediaSessionService() {
                         audioStartupKey = null
                     }
                 }
-                if (isPlayingNow && activeAudioOnly) activePlaybackKey?.let { sendMusicEvent(it, "watch_start", owner = audioUiSession.value?.feedOwner) }
                 isPlaying = isPlayingNow
                 persistPlaybackPosition()
             }
@@ -949,7 +955,10 @@ class MobsterPlaybackService : MediaSessionService() {
                         .remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR).remove(KEY_PLAY_WHEN_READY).apply()
                     val finishedKey = activePlaybackKey
                     recordMusicListening(force = true)
-                    if (activeAudioOnly && finishedKey != null) sendMusicEvent(finishedKey, "watch_complete", owner = audioUiSession.value?.feedOwner)
+                    if (activeAudioOnly && finishedKey != null && musicSignalKey==finishedKey &&
+                        audioUiSession.value?.playbackKey==finishedKey && musicSignalOwner==MobsterSession.accountId.value &&
+                        player.currentMediaItem?.mediaId==finishedKey && musicEvidence.takeCompletion(player.duration))
+                        sendMusicEvent(finishedKey, "watch_complete", owner = musicSignalOwner)
                     val generation = audioGeneration
                     progressHandler.post {
                         if (generation == audioGeneration && activePlaybackKey == finishedKey &&
