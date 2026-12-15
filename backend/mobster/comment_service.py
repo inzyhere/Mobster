@@ -46,6 +46,7 @@ def _limit(limit):
 def _item(row):
     return {"commentId": str(row[0]), "authorId": str(row[1]),
             "authorName": row[2] or ("Mobster member" if row[3].startswith("m_") else row[3]),
+            "username": "" if row[3].startswith("m_") else row[3],
             "avatarAssetId": str(row[8]) if row[8] else None,
             "parentId": row[7], "body": row[4], "state": row[5], "createdAt": row[6].isoformat()}
 
