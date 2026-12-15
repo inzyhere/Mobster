@@ -828,16 +828,7 @@ class MobsterPlaybackService : MediaSessionService() {
                 adaptiveTuning = updated
                 if (updated != previous && ::preloadManager.isInitialized) {
                     homePreloadPolicy.tuning = updated
-                    if (::dynamicLoadControl.isInitialized) {
-                        dynamicLoadControl.updatePolicy(
-                            updated.minBufferMs,
-                            updated.maxBufferMs,
-                            updated.playbackBufferMs,
-                            updated.rebufferMs,
-                            if (updated.preloadDepth >= 2) 12 * 1024 * 1024 else 8 * 1024 * 1024,
-                            prioritizeTimeOverSize = true
-                        )
-                    }
+                    adaptiveQualityController?.refreshPolicy()
                     val center = homePreloadPolicy.currentIndex
                     if (center != C.INDEX_UNSET) {
                         val iterator = preloadedHomeSources.entries.iterator()
