@@ -21,7 +21,8 @@ import org.json.JSONObject
 import java.util.UUID
 
 @Composable
-internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
+internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit,
+                                      createMode: MobsterCreateMode? = null) {
     var showCreatorStorage by remember(owner) { mutableStateOf(false) }
     if (showCreatorStorage) {
         BackHandler { showCreatorStorage = false }
@@ -198,7 +199,9 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) runOperation {
-            selected = MobsterNativeUpload.inspect(context, uri, maxUploadBytes)
+            val file = MobsterNativeUpload.inspect(context, uri, maxUploadBytes)
+            require(createMode == null || file.mime in createMode.mimeTypes) { "Choose the selected media type." }
+            selected = file
         }
     }
     BackHandler(enabled = uploading) { pauseUpload() }
@@ -209,7 +212,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
             TextButton(onClick = onBack, enabled = !busy) { Text("Back") }
             TextButton(onClick = { runOperation { load() } }, enabled = !busy) { Text("Refresh") }
         }
-        Text("My uploads", style = MaterialTheme.typography.headlineSmall)
+        Text(createMode?.label ?: "My uploads", style = MaterialTheme.typography.headlineSmall)
         TextButton(enabled = !busy, onClick = { showCreatorStorage = true }) { Text("Connect storage") }
         if (creatorChoices.isNotEmpty() || selectedConnection != null) {
             val destination = creatorChoices.firstOrNull { it.optString("connectionId") == selectedConnection }
@@ -250,7 +253,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit) {
         } else "Uploads temporarily unavailable",
             style = MaterialTheme.typography.bodySmall)
         OutlinedButton(enabled = !busy && maxUploadBytes > 0L, onClick = {
-            picker.launch(arrayOf("image/jpeg","image/png","image/gif","image/webp","video/mp4","video/webm","audio/mpeg","audio/mp3"))
+            picker.launch(createMode?.mimeTypes?.toTypedArray() ?: arrayOf("image/jpeg","image/png","image/gif","image/webp","video/mp4","video/webm","audio/mpeg","audio/mp3"))
         }) {
             Icon(Icons.Outlined.CloudUpload, null)
             Spacer(Modifier.width(8.dp))
