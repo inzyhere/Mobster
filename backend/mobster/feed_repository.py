@@ -1653,7 +1653,13 @@ class PostgresFeedRepository:
                      AND (%s <> 'music' OR (c.media_type = 'audio' AND c.source_type = 'catalogue_asset' AND c.visibility = 'public' AND c.rights_state = 'cleared'))
                      AND (%s::text IS NULL OR
                           to_tsvector('simple', c.title) @@ plainto_tsquery('simple', %s)
-                          OR strpos(lower(a.username), %s) > 0)
+                          OR strpos(lower(a.username), %s) > 0
+                          OR strpos(lower(c.title), %s) = 1
+                          OR EXISTS (
+                              SELECT 1 FROM content_item_topic search_topic
+                              JOIN content_topic label ON label.topic_id=search_topic.topic_id
+                              WHERE search_topic.content_id=c.content_id
+                                AND to_tsvector('simple',label.canonical_keyword) @@ plainto_tsquery('simple',%s)))
                      AND (%s::uuid IS NULL OR c.creator_account_id = %s::uuid)
                      AND (%s <> 'topic' OR EXISTS (
                          SELECT 1 FROM content_item_topic filter_topic
@@ -1676,7 +1682,7 @@ class PostgresFeedRepository:
             account_id, account_id,
             pending or None, pending or None, pending or None,
             cursor_time, cursor_time, cursor_time, cursor_id,
-            surface, surface, music_query, music_query, music_query, creator_id, creator_id,
+            surface, surface, music_query, music_query, music_query, music_query, music_query, creator_id, creator_id,
             surface, topic_id,
             account_id, account_id, account_id,
             account_id, account_id, (len(pending) if pending else window_limit + 1),

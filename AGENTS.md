@@ -65,6 +65,8 @@ See `docs/MOBSTER_HASSLE_FREE_PRODUCT_RULE.md` for the binding product direction
 
 ## Search and discovery
 
+- Use the supplied Endless Feed and Cold-Start Music Recommendation & Search Ranking guides as architecture references for Mobster's own feeds and in-app search. Keep query intent ahead of personalization; never change external providers' search operations or ranking contracts to implement Mobster personalization. Internal retrieval lanes are not separate user-facing feeds. See `docs/MOBSTER_ALGORITHM_GUIDE_IMPLEMENTATION.md` for implementation boundaries and verification gaps.
+
 - Treat web search as a core Mobster feature. Support internet-wide discovery across providers without a fixed provider list.
 - Maintain Mobster's own search directory and listing system. Exclude embedded Google search interfaces and avoid relying on unreliable public APIs as permanent infrastructure.
 - Preserve search quality under the ₹0 budget. Keep search failures isolated from playback, downloads, and authentication.
