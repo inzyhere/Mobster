@@ -270,3 +270,36 @@ verified unchanged; zero synthetic accounts/content remained. Three new
 Python regression tests authored but not executed. No migration, production
 mutation, deployment, new dependency, APK or CI dispatch. Full storage
 integration and playback startup benchmarks remain pending.
+
+## On-demand playback source verification checkpoint
+
+Catalogue and public-post video playback grants now bind the existing Neon
+delivery adapter to one response, one connection, one viewer and one
+asset/post/media context. Original media must be authorized, its immutable
+object inspected and its URL successfully issued before optional thumbnail,
+rendition or HLS grants can reuse that verification. No downloads, guest
+grants, other adapters or other media types use the scope. Existing optional
+derivative helpers and savepoints are retained.
+
+Reuse is checked against a two-second monotonic window measured from the
+start of the latest source verification. Later optional calls rerun all
+source gates and the storage fingerprint check; a changed or denied source
+disables further optional grants in the scope. No persistent cache, cross-
+request grant reuse, new storage service or new permission predicate. Each
+derivative retains its own checks. This is a bounded reuse policy, not
+instantaneous revocation of issued URLs or a hard network timeout.
+
+When original, thumbnail, renditions and HLS grants all begin within that
+window, source verification calls structurally decrease from four to one
+(three fewer source SQL reads and storage HEAD requests). Derivative queries,
+HEAD requests and signing are not included; actual latency is unmeasured.
+
+The exact new scope source excerpt (SHA-256
+04877bb6f7efd70eb7adb38cfaf9877710c17d3aabac88f75e5cdcb3654cf7cd)
+passed eight isolated mocked-adapter scenarios: four-grant reuse, context
+and purpose rejection, boundary refresh, changed-source denial, denied
+primary, failed primary signing, separate response isolation and other-
+adapter compatibility. Three repository regression tests added but not
+executed as part of the full backend suite. No live storage, concurrent
+revocation or playback startup benchmark performed. No schema change,
+production mutation, deployment, APK or CI dispatch.
