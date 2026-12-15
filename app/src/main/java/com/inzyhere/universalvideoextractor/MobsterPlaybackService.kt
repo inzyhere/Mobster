@@ -583,8 +583,8 @@ class MobsterPlaybackService : MediaSessionService() {
                 .build()
             player.setAudioAttributes(AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
-            // Restore playback intent before preparing the replacement transport.
-            player.playWhenReady = startPlaying
+            // Never briefly resume the outgoing paused media while swapping sources.
+            player.playWhenReady = false
             player.setMediaSource(managedSource ?: source)
             releaseActiveWarmAudio()
             mediaItem?.let { item ->
@@ -603,6 +603,7 @@ class MobsterPlaybackService : MediaSessionService() {
                 "stage=prepare_start surface=home playback_key_hash=" +
                     playbackKey.hashCode().toUInt().toString(16)
             )
+            player.playWhenReady = startPlaying
             player.prepare()
         }
 
@@ -751,11 +752,12 @@ class MobsterPlaybackService : MediaSessionService() {
                         .build()
                 )
                 .build()
-            player.playWhenReady = startPlaying
+            player.playWhenReady = false
             player.setMediaItem(item)
             releaseActiveWarmAudio()
             val saved = startPositionMs ?: preferences.getLong(positionKey(playbackKey), 0L)
             if (saved > 0L || startPositionMs != null) player.seekTo(saved.coerceAtLeast(0L))
+            player.playWhenReady = startPlaying
             player.prepare()
         }
         fun stopPlayback() {
