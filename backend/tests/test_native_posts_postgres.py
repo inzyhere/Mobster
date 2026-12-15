@@ -114,6 +114,40 @@ class NativePosts(unittest.TestCase):
             set_post_like(self.db,self.viewer,dict(postId=post,notInterested=True))
         self.assertFalse(self.repo.get_ranked_feed(account_id=self.viewer)["items"])
 
+    def test_comment_likes_are_idempotent_and_visibility_gated(self):
+        post = self.asset("video")
+        other = self.asset("video")
+        parent = uid()
+        change_comment(self.db, self.author, dict(action="create",postId=post,commentId=parent,body="Hello"))
+        def react(user, liked=True, target=post, comment=parent):
+            return change_comment(self.db,user,dict(action="like",postId=target,commentId=comment,liked=liked))
+        with self.assertRaises(ValueError):
+            react(self.viewer)
+        self.db.execute("UPDATE mobster_post_comment SET state='approved' WHERE comment_id=%s",(parent,))
+        with self.assertRaises(ValueError):
+            react(self.viewer,target=other)
+        with self.assertRaises(ValueError):
+            react(self.viewer,liked="true")
+        for _ in range(2):
+            result = react(self.viewer)
+            self.assertTrue(result["liked"])
+            self.assertEqual(result["likeCount"],1)
+        self.assertTrue(list_comments(self.db,self.viewer,post)["items"][0]["liked"])
+        self.assertFalse(list_comments(self.db,self.author,post)["items"][0]["liked"])
+        self.assertEqual(react(self.author)["likeCount"],2)
+        self.assertEqual(react(self.viewer,False)["likeCount"],1)
+        self.assertEqual(react(self.viewer,False)["likeCount"],1)
+        child = uid()
+        change_comment(self.db,self.viewer,dict(action="create",postId=post,commentId=child,body="Reply",parentId=parent))
+        self.db.execute("UPDATE mobster_post_comment SET state='approved' WHERE comment_id=%s",(child,))
+        self.assertTrue(react(self.author,comment=child)["liked"])
+        self.assertEqual(list_comments(self.db,self.viewer,post,parent_id=parent)["items"][0]["likeCount"],1)
+        change_comment(self.db,self.author,dict(action="remove",commentId=parent))
+        with self.assertRaises(ValueError):
+            react(self.viewer,comment=child)
+        with self.assertRaises(ValueError):
+            react(self.viewer)
+
     def test_player_and_post_share_reactions(self):
         from backend.mobster.library_service import change_entry, reaction_state
         post = self.asset("video")
