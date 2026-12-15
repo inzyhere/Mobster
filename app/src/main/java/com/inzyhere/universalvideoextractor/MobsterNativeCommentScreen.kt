@@ -216,8 +216,8 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                             else "Comment submitted for review."
                         if (thread != null) {
                             val threadId = thread.getString("commentId")
-                            load()
-                            val refreshed = rows.firstOrNull { it.optString("commentId") == threadId } ?: thread
+                            val refreshed = JSONObject(thread.toString()).put("replyCount", thread.optInt("replyCount") + 1)
+                            rows = rows.map { if (it.optString("commentId") == threadId) refreshed else it }
                             load(thread = refreshed)
                         } else load()
                     }
@@ -241,8 +241,8 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                     if (parent != null && replies.any { it.optString("commentId") == id }) {
                         parent?.let { thread ->
                             val threadId = thread.getString("commentId")
-                            load()
-                            val refreshed = rows.firstOrNull { it.optString("commentId") == threadId } ?: thread
+                            val refreshed = JSONObject(thread.toString()).put("replyCount", (thread.optInt("replyCount") - 1).coerceAtLeast(0))
+                            rows = rows.map { if (it.optString("commentId") == threadId) refreshed else it }
                             load(thread = refreshed)
                         }
                     } else { parent = null; replying = false; load() }
