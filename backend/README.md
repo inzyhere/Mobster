@@ -90,3 +90,53 @@ accessible without credentials and pass the public media checks. A provider
 can disable extraction or embedding. A missing result is never proof of playback.
 Direct search and playback can offer the platform's HTTPS embed on user action.
 The app keeps platform attribution and requests playable streams on demand.
+
+## Schema release gate — migrations 061–089
+
+Read-only audit (2026-12-15, canonical source `33f4a2d`): the repository contains
+89 consecutive migrations. Both the FluxHub production branch and
+`mobster-native-migration-rehearsal` record 001–060 with identical ledgers.
+All 60 production checksums match the canonical migration bodies under the
+existing runner's normalization (including the explicitly permitted legacy 014
+digest). No missing historical version, unknown version or unchecked checksum
+was found. Versions 061–089 are pending; do not rewrite or mark them applied.
+
+| Versions | Scope |
+| --- | --- |
+| 061–066 | Comment reactions, attachments, discussion targets and retention |
+| 067–073 | Video posters, captions, renditions and HLS |
+| 074–075 | Native and external Pulse scopes |
+| 076–080 | Realtime journals, producers, scopes, presence and follower notices |
+| 081–087 | Notification defaults, push devices/outbox, comment, publication and Live notices |
+| 088–089 | External subscriptions and native Music relevance |
+
+The pending files contain constraint/index replacements, trigger definitions and
+data backfills. Migration 085 explicitly updates notification preference rows.
+Migration 089 requires pg_trgm and defines
+`mobster_music_search_tier(text,text,text,boolean)`, currently absent on both
+audited branches. Do not enable the new backend on the old schema.
+
+Rehearsal and release procedure:
+
+1. Confirm the intended isolated Neon rehearsal branch, its current ledger and
+   a direct, non-pooled migration DSN. Do not print or commit credentials.
+2. Run the existing `mobster.migrations.migration_status` against the checked-out
+   canonical source. Require no unknown, unchecked or checksum-mismatched
+   versions and no out-of-order gap. Do not manually insert ledger records.
+3. After explicit approval for the rehearsal target, call the existing
+   `apply_migrations` on its dedicated connection. It holds a session advisory
+   lock and applies each validated file and ledger record atomically. On failure,
+   inspect the actual ledger; previously committed versions remain applied.
+4. Require `migration_status` to report ready, expectedVersion=89,
+   appliedVersion=89, and empty pending/unknown/unchecked/checksumMismatch lists
+   for this source snapshot. Run a second apply and require an empty result.
+5. Run database integration and feature smoke tests covering comment threads,
+   attachments, media derivatives, Pulse, realtime events and notifications,
+   external subscriptions, and Music relevance. Verify account isolation and
+   preservation of existing data. Keep external push delivery disabled in
+   rehearsal. Validate the pool separately against the intended runtime DSN.
+6. Production migration and deployment require separate explicit approval,
+   a recovery checkpoint and verification of /ready and authenticated routes.
+
+Audit completed; rehearsal execution, feature smoke tests and production release
+are not complete. No schema or data changes were made by this audit.
