@@ -57,7 +57,8 @@ _VISIBLE_INBOX = """FROM mobster_notification n JOIN fluxhub_account a ON a.acco
                     )) OR EXISTS (
                         SELECT 1 FROM social_post sp
                         JOIN content_item ci ON ci.content_id = sp.post_id
-                         WHERE sp.post_id = n.post_id AND sp.creator_account_id = n.recipient_id
+                         WHERE sp.post_id = n.post_id
+                          AND (n.kind = 'comment_reply' OR sp.creator_account_id = n.recipient_id)
                           AND sp.visibility = 'public' AND sp.publication_state = 'published'
                           AND ci.visibility = 'public' AND ci.publication_state = 'published'
                           AND ci.moderation_state = 'approved' AND ci.deleted_at IS NULL
@@ -68,7 +69,24 @@ _VISIBLE_INBOX = """FROM mobster_notification n JOIN fluxhub_account a ON a.acco
                                 AND f.account_id = n.actor_id AND f.feedback_type = 'like' AND f.is_active))
                             OR (n.kind = 'post_comment' AND EXISTS (
                               SELECT 1 FROM mobster_post_comment c WHERE c.post_id = sp.post_id
-                                AND c.author_id = n.actor_id AND c.state = 'approved')))))
+                                AND c.author_id = n.actor_id AND c.state = 'approved'))
+                            OR (n.kind = 'comment_reply' AND EXISTS (
+                              SELECT 1 FROM mobster_post_comment c
+                              JOIN mobster_post_comment p ON p.comment_id=c.parent_id AND p.post_id=c.post_id
+                              WHERE c.post_id=sp.post_id AND c.author_id=n.actor_id AND c.state='approved'
+                                AND p.author_id=n.recipient_id AND p.state='approved' AND p.parent_id IS NULL
+                                AND NOT EXISTS (SELECT 1 FROM account_block b
+                                  WHERE (b.blocker_account_id=n.recipient_id AND b.blocked_account_id=sp.creator_account_id)
+                                     OR (b.blocked_account_id=n.recipient_id AND b.blocker_account_id=sp.creator_account_id))
+                                AND EXISTS (SELECT 1 FROM fluxhub_account creator
+                                    WHERE creator.account_id=sp.creator_account_id AND creator.account_status='active')
+                                AND (sp.post_type='text' OR (ci.rights_state='cleared' AND EXISTS (
+                                    SELECT 1 FROM content_item asset WHERE asset.content_id=sp.attachment_content_id
+                                      AND asset.creator_account_id=sp.creator_account_id AND asset.media_type=sp.post_type
+                                      AND asset.source_type='catalogue_asset' AND asset.visibility='public'
+                                      AND asset.publication_state='published' AND asset.moderation_state='approved'
+                                      AND asset.rights_state='cleared' AND asset.safety_state IN ('clean','unscanned')
+                                      AND asset.availability_state='available' AND asset.deleted_at IS NULL))))))))
                     AND NOT EXISTS (SELECT 1 FROM account_block b
                        WHERE (b.blocker_account_id = n.recipient_id AND b.blocked_account_id = n.actor_id)
                           OR (b.blocked_account_id = n.recipient_id AND b.blocker_account_id = n.actor_id))"""
