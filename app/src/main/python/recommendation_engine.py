@@ -177,35 +177,7 @@ def _feature_vector(item, profile=None, surface="home", query="", now=None):
 
     # Social and content-understanding signals are optional and evidence-based.
     # Missing provider or Mobster social metadata contributes exactly zero.
-    followed_names = profile.get("_followed_creator_name_set")
-    if not isinstance(followed_names, set):
-        followed_names = {
-            _normalise_name(value) for value in (profile.get("followed_creators") or [])
-            if str(value or "").strip()
-        }
-    followed_ids = profile.get("_followed_creator_id_set")
-    if not isinstance(followed_ids, set):
-        followed_ids = {
-            str(value).strip() for value in (profile.get("followed_creator_ids") or [])
-            if str(value or "").strip()
-        }
-    followed_keys = profile.get("_followed_creator_key_set")
-    if not isinstance(followed_keys, set):
-        followed_keys = {
-            str(value).strip() for value in (profile.get("followed_creator_keys") or [])
-            if str(value or "").strip()
-        }
-    channel_id = str(item.get("channel_id") or item.get("creator_id") or "").strip()
-    channel_url = str(item.get("channel_url") or "").strip()
-    creator_key = str(item.get("platform") or "Web video") + ":" + (
-        channel_id or channel_url or str(item.get("uploader") or "")
-    )
-    features["followed_creator"] = 1.0 if (
-        (creator and creator in followed_names) or
-        (channel_id and channel_id in followed_ids) or
-        creator_key in followed_keys or
-        external_creator_identity.from_item(item) in (profile.get("_external_subscription_set") or set(profile.get("external_subscription_keys") or []))
-    ) else 0.0
+    features["followed_creator"] = float(external_creator_identity.is_followed(item, profile))
     features["friend_share_signal"] = min(1.0, max(0.0,
         math.log1p(_safe_int(item.get("friend_share_count"))) / math.log(11.0)))
     features["friend_like_signal"] = min(1.0, max(0.0,
@@ -1111,19 +1083,8 @@ def rank_candidates(videos, profile=None, surface="home", *, use_neural=True, of
                 positive += 2.0
         positive += max(-5, min(8, _safe_int(creator_affinity.get(creator, 0))))
         positive += max(-5, min(8, _safe_int(topic_affinity.get(topic, 0))))
-        # Explicit follows are stronger than inferred creator similarity.
-        channel_id = str(item.get("channel_id") or item.get("creator_id") or "")
-        candidate_creator_key = str(item.get("platform") or "Web video") + ":" + (
-            str(item.get("channel_id") or item.get("creator_id") or
-                item.get("channel_url") or creator)
-        )
-        if (
-            (creator and _normalise_name(creator) in followed_creator_names) or
-            (channel_id and channel_id in followed_creator_ids) or
-            candidate_creator_key in followed_creator_keys or
-            external_creator_identity.from_item(item) in external_subscription_keys
-        ):
-            # One follow relationship earns one boost even if name and ID both match.
+        # Use the identical explicit-relationship contract as the learned features.
+        if external_creator_identity.is_followed(item, feature_profile):
             positive += 3.5
         positive += sum(weight for terms, weight in topic_weights if terms & title_tokens)
         negative = sum(disliked[t] * 2.8 + skipped[t] * 1.1
