@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import MagicMock, patch
 
-from backend.mobster.media_delivery import NeonMediaDeliveryAdapter
+from backend.mobster.media_delivery import NeonMediaDeliveryAdapter, playback_grant_scope
 
 
 ASSET = "33333333-3333-4333-8333-333333333333"
@@ -263,6 +263,58 @@ class MediaDeliveryTests(unittest.TestCase):
         self.adapter.resolve_feed_page_urls(connection,
             [(0, ASSET, self.catalogue_item, ("media",))], expires_in_seconds=300)
         self.assertNotIn("mobster_video_thumbnail", cur.execute.call_args.args[0])
+
+    def test_playback_scope_reuses_only_original_video_verification(self):
+        row = (*self.row[:3], "video/mp4", "video")
+        db = FakeConnection(row)
+        item = dict(self.catalogue_item, mediaType="video")
+        scope = playback_grant_scope(self.adapter, db, ASSET, item, CREATOR)
+        with patch("backend.mobster.media_delivery.time.monotonic", return_value=10), \
+                patch("backend.mobster.video_thumbnail.resolve_poster",
+                      return_value="https://storage.example/poster"), \
+                patch("backend.mobster.video_rendition.resolve_renditions", return_value=[{"quality": 360}]), \
+                patch("backend.mobster.hls_delivery.ready_package", return_value={"packageId": POST}):
+            def grant(purpose, context=item, viewer=CREATOR):
+                return scope.resolve_published_asset(db, ASSET, purpose=purpose,
+                    expires_in_seconds=300, feed_item=context, account_id=viewer)
+            self.assertIsNone(grant("thumbnail"))
+            self.assertIsNotNone(grant("media"))
+            self.assertIsNotNone(grant("thumbnail"))
+            self.assertEqual(grant("renditions", dict(item, renditionQuality=360)), [{"quality": 360}])
+            self.assertEqual(grant("hls"), {"packageId": POST})
+            self.assertIsNone(grant("download"))
+            self.assertIsNone(grant("thumbnail", dict(item, contentId=POST)))
+            self.assertIsNone(grant("thumbnail", viewer=None))
+        self.assertEqual(db.value.executions, 1)
+        self.assertEqual(len(self.storage.version_checks), 1)
+
+    def test_playback_scope_rechecks_after_window_and_denies_changed_source(self):
+        db = FakeConnection((*self.row[:3], "video/mp4", "video"))
+        item = dict(self.catalogue_item, mediaType="video")
+        scope = playback_grant_scope(self.adapter, db, ASSET, item, CREATOR)
+        with patch("backend.mobster.media_delivery.time.monotonic", side_effect=[10, 13, 13]), \
+                patch("backend.mobster.video_thumbnail.resolve_poster") as poster:
+            def grant(purpose):
+                return scope.resolve_published_asset(db, ASSET, purpose=purpose,
+                    expires_in_seconds=300, feed_item=item, account_id=CREATOR)
+            self.assertIsNotNone(grant("media"))
+            self.storage.current_version = "changed"
+            self.assertIsNone(grant("thumbnail"))
+            self.assertIsNone(grant("thumbnail"))
+            poster.assert_not_called()
+        self.assertEqual(db.value.executions, 2)
+
+    def test_playback_scope_does_not_escape_request_or_replace_other_adapters(self):
+        db = FakeConnection((*self.row[:3], "video/mp4", "video"))
+        item = dict(self.catalogue_item, mediaType="video")
+        for _ in range(2):
+            scope = playback_grant_scope(self.adapter, db, ASSET, item, CREATOR)
+            self.assertIsNotNone(scope.resolve_published_asset(db, ASSET, purpose="media",
+                expires_in_seconds=300, feed_item=item, account_id=CREATOR))
+        self.assertEqual(db.value.executions, 2)
+        other = MagicMock()
+        self.assertIs(playback_grant_scope(other, db, ASSET, item, CREATOR), other)
+        self.assertIs(playback_grant_scope(self.adapter, db, ASSET, item, None), self.adapter)
 
     def test_inline_download_is_not_allowed(self):
         with self.assertRaises(ValueError):
