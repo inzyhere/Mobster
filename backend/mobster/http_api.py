@@ -310,7 +310,7 @@ class FeedHttpApi:
         is_account_search = path == "/community/accounts/search"
         is_block_route = path == "/me/block"
         is_follow_route = path == "/me/follow"
-        is_notification_route = path in {"/me/notifications", "/me/notifications/preferences"}
+        is_notification_route = path in {"/me/notifications", "/me/notifications/preferences", "/me/notifications/devices"}
         share_match = re.fullmatch(r"/community/posts/([0-9a-fA-F-]{36})", path)
         is_community_route = path in {"/community/posts", "/me/posts"} or share_match is not None
         is_engagement_sync_route = path == "/me/engagement"
@@ -980,6 +980,26 @@ class FeedHttpApi:
             if is_notification_route:
                 if not account_id:
                     raise PermissionError("sign-in is required")
+                if path == "/me/notifications/devices":
+                    from .push_devices import register, revoke
+                    if method != "POST":
+                        return self._response(start_response, "405 Method Not Allowed",
+                            self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
+                    if environ.get("QUERY_STRING"):
+                        raise ValueError("invalid device query")
+                    payload = self._read_json(environ, max_body_bytes=8192)
+                    match = re.fullmatch(r"Bearer\s+([^\s]+)", self._header(environ, "Authorization"), flags=re.IGNORECASE)
+                    if not match:
+                        raise PermissionError("sign-in is required")
+                    if payload.get("action") == "revoke":
+                        result = revoke(connection, account_id, match.group(1), payload)
+                    else:
+                        if os.getenv("MOBSTER_NATIVE_PUSH_REGISTRATION_ENABLED", "false").lower() != "true":
+                            return self._response(start_response, "503 Service Unavailable",
+                                self._problem(request_id, 503, "push_unavailable", "Push registration unavailable"))
+                        result = register(connection, account_id, match.group(1), payload)
+                    connection.commit()
+                    return self._response(start_response, "200 OK", result)
                 if path == "/me/notifications/preferences":
                     from .notification_preferences import preferences, change_preferences
                     if environ.get("QUERY_STRING"):
