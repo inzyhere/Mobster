@@ -25,14 +25,16 @@ private const val POSTER_MAX_REQUESTS = 24
 private class PosterSource(private val url: URL) : MediaDataSource() {
     private var length = -1L
     private var remaining = POSTER_MAX_REQUESTS
+    private val deadline = SystemClock.elapsedRealtime() + 20_000L
     private var closed = false
     private val blocks = object : LinkedHashMap<Long, ByteArray>(4, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, ByteArray>?): Boolean = size > 4
     }
 
     private fun fetch(offset: Long): ByteArray {
-        check(!closed && remaining-- > 0)
-        check(url.protocol == "https" && url.userInfo == null && url.ref == null)
+        check(!closed && remaining-- > 0 && SystemClock.elapsedRealtime() < deadline)
+        check(url.protocol == "https" && url.userInfo == null && url.ref == null &&
+            url.host.isNotBlank() && url.port in setOf(-1, 443))
         val end = if (length > 0L) minOf(length - 1L, offset + POSTER_BLOCK_BYTES - 1L)
             else offset + POSTER_BLOCK_BYTES - 1L
         val http = url.openConnection() as HttpsURLConnection
