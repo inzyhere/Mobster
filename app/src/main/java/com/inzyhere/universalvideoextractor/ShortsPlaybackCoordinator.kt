@@ -121,6 +121,8 @@ internal class ShortsPlaybackCoordinator(context: Context) {
     private var lastStandbyAttempt: String? = null
     private var released = false
     private var playbackRequested = false
+    var activeQuality: Int by mutableStateOf(0)
+        private set
     private val decoderInstances by lazy { ShortsPoolPolicy.decoderInstances() }
     private val adaptiveQualityController =
         MobsterAdaptiveQualityController(appContext, primary, "shorts", dynamicLoadControl)
@@ -273,6 +275,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
                 player = primary
                 discardStandby()
                 activeMediaId = null
+                activeQuality = 0
             }
             preloadManager.remove(previous.mediaSource)
         }
@@ -289,8 +292,51 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         Log.d("MobsterPlaybackMetrics", "shorts_source_registered index=$index sources=${preloadManager.sourceCount}")
     }
 
+    /** Replace only the active native item using an already-authorized fresh grant.
+     * No network work here; retain paused state, position, volume and text selection.
+     */
+    fun switchNativeQuality(mediaId: String, index: Int, raw: String): Boolean {
+        if (released || activeMediaId != mediaId || player.currentMediaItem?.mediaId != mediaId ||
+            !MobsterCommunityMedia.isReference(mediaId) || !player.isCurrentMediaItemSeekable ||
+            player.isCurrentMediaItemLive) return false
+        val previous = registered[mediaId] ?: return false
+        if (previous.index != index) return false
+        val payload = org.json.JSONObject(raw)
+        val quality = payload.optInt("selected_quality", -1)
+        if (!payload.optBoolean("ok") || quality !in setOf(0,144,240,360,480,720,1080))
+            return false
+        val uri = android.net.Uri.parse(payload.optString("url"))
+        if (uri.scheme != "https" || uri.host.isNullOrBlank() || uri.userInfo != null ||
+            uri.fragment != null || uri.port !in setOf(-1,443)) return false
+        val mime = payload.optString("mime_type")
+        if (mime !in setOf(MimeTypes.VIDEO_MP4, MimeTypes.VIDEO_WEBM)) return false
+        val item = MediaItem.Builder().setMediaId(mediaId).setUri(uri).setMimeType(mime)
+            .setSubtitleConfigurations(listOfNotNull(MobsterNativeCaption.configuration(payload,mediaId)))
+            .build()
+        val source = MediaPlaybackCache.mediaSourceFactory(appContext).createMediaSource(item)
+        val position = player.currentPosition.coerceAtLeast(0L)
+        val resume = player.playWhenReady && playbackRequested
+        val volume = player.volume
+        val parameters = player.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+            .setMaxVideoSize(Int.MAX_VALUE,Int.MAX_VALUE)
+            .setMaxVideoBitrate(Int.MAX_VALUE)
+            .build()
+        // Register removes the old source and any matching standby. The new
+        // source is prepared on primary even when the outgoing clip was paused.
+        register(item,source,index)
+        activate(mediaId,index,resume,volume==0f,preparePaused=true,
+            startPositionMs=position,restoreParameters=parameters,restoreVolume=volume)
+        if (activeMediaId != mediaId) return false
+        activeQuality=quality
+        return true
+    }
+
     /** Promote only a ready, matching standby; otherwise retain the original Media3 path. */
-    fun activate(mediaId: String, index: Int, playWhenReady: Boolean, muted: Boolean): Boolean {
+    fun activate(mediaId: String, index: Int, playWhenReady: Boolean, muted: Boolean,
+                 preparePaused: Boolean = false, startPositionMs: Long? = null,
+                 restoreParameters: androidx.media3.common.TrackSelectionParameters? = null,
+                 restoreVolume: Float? = null): Boolean {
         if (released) return false
         var sourceChanged = false
         val entry = registered[mediaId]
@@ -304,14 +350,14 @@ internal class ShortsPlaybackCoordinator(context: Context) {
             trimToWindow(index)
             return false
         }
-        if (playWhenReady && entry != null && activeMediaId != mediaId) {
+        if ((playWhenReady || preparePaused) && entry != null && activeMediaId != mediaId) {
             playbackRequested = false
             player.playWhenReady = false
             player.pause()
             player.stop()
             player.clearMediaItems()
             val spare = standby
-            val promote = player === primary && spare != null && standbyId == mediaId &&
+            val promote = startPositionMs == null && player === primary && spare != null && standbyId == mediaId &&
                 spare.playbackState == Player.STATE_READY && poolAllowed()
             if (promote && spare != null) {
                 player = spare
@@ -323,7 +369,9 @@ internal class ShortsPlaybackCoordinator(context: Context) {
                 player = primary
                 discardStandby()
                 val preloaded = preloadManager.getMediaSource(entry.mediaItem)
+                primary.playWhenReady = false
                 primary.setMediaSource(preloaded ?: entry.mediaSource)
+                startPositionMs?.let { primary.seekTo(it) }
                 primary.prepare()
                 Log.d("MobsterPlaybackMetrics", "surface=shorts source_handoff_preloaded=${preloaded != null} index=$index")
             }
@@ -332,7 +380,8 @@ internal class ShortsPlaybackCoordinator(context: Context) {
             val textSelection = player.trackSelectionParameters.buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, defaultSubtitle == null)
             defaultSubtitle?.language?.takeIf { it.isNotBlank() }?.let { textSelection.setPreferredTextLanguage(it) }
-            player.trackSelectionParameters = textSelection.build()
+            player.trackSelectionParameters = restoreParameters ?: textSelection.build()
+            activeQuality = 0
             activeMediaId = mediaId
             sourceChanged = true
         }
@@ -343,10 +392,11 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         preloadManager.invalidate()
         if (playWhenReady) {
             playbackRequested = true
-            player.volume = if (muted) 0f else 1f
+            player.volume = restoreVolume ?: if (muted) 0f else 1f
             player.playWhenReady = true
             player.play()
         } else if (activeMediaId == mediaId) {
+            restoreVolume?.let { player.volume = it }
             pause()
         }
         trimToWindow(index)
@@ -403,6 +453,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         registered.values.forEach { preloadManager.remove(it.mediaSource) }
         registered.clear()
         activeMediaId = null
+        activeQuality = 0
         lastStandbyAttempt = null
         preloadPolicy.currentIndex = C.INDEX_UNSET
         preloadManager.invalidate()
