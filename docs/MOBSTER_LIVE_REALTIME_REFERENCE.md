@@ -79,3 +79,45 @@ WebSocket server; an appropriate realtime gateway/runtime is required.
 
 This document records the reference and implementation requirements only.
 No realtime service or live deployment is enabled by this change.
+
+
+## Owner amendment — Community, Pulse and living the live moment
+
+The owner explicitly directs that the original Pulse/Pulses product concept
+and the idea of "living the live moment with audience" be brought back in
+full, combined with the Live feed in a single Community surface. Pulse and
+Live must share the realtime event-delivery foundation, not become unrelated
+feeds or separate polling stacks. Community is a shared live-moment experience,
+not merely a static social post list. The existing Pulse implementation and
+historical product specifications must be audited before implementation;
+the exact original Pulse feature contract has not yet been recovered, so do
+not silently replace it with a newly invented definition or conflate the
+product feature with the Pulse live-media transport.
+
+Navigation: remove the earth/globe icon from the Home screen and place the
+Community entry in that exact slot. Remove the obsolete globe entry, rather
+than adding a duplicate navigation item. Create (+) still replaces Live in
+bottom navigation; Go Live remains inside Create. The Community destination
+hosts the unified Pulse/Live feed, with the immersive viewing reference
+above for actual live broadcasts. Audit the Me screen and remove redundant
+UI, descriptions and duplicate actions; preserve necessary account, security,
+profile and functional controls. Do not delete unrelated backend features
+merely because a navigation affordance is removed.
+
+Realtime delivery: share authenticated room/moment event contracts, ordered
+events, reconnect/replay, presence, audience reactions, chat, moderation,
+and supported state updates across Pulse and Live. Only real authoritative
+events and audience information may appear. Reuse the existing ranking/feed
+foundation where appropriate, with cursor pagination and bounded prefetch.
+Use WSS as primary event delivery, with validated advanced transport only
+where supported; Pulse live-media transport policy remains unchanged.
+No forced re-login, new paid service, or fake realtime state.
+
+Execution order overrides any earlier roadmap ordering: complete the already
+pending development work (including Create/publishing integration and
+outstanding media work) first. Only then implement the unified Community
+feed, restore the original Pulse experience, connect Live with shared realtime
+delivery, replace the globe affordance and simplify Me. Verify and test the
+complete changes; keep the canonical branch as the source of truth.
+This is a deferred product requirement, not an instruction to start that
+implementation or activate infrastructure now.
