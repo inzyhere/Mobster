@@ -165,6 +165,7 @@ internal object PlaybackStreamResolver {
     internal fun cacheTtlMs(payload: JSONObject, nowEpochMs: Long): Long {
         val urls = listOf(
             payload.optString("url"),
+            payload.optString("stream_url"),
             payload.optString("video_url"),
             payload.optString("audio_url")
         ).filter { it.startsWith("https://") || it.startsWith("http://") }
