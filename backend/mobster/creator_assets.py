@@ -79,7 +79,7 @@ def list_assets(connection, account_id, creator_id, *, limit=20, cursor=None):
             if len(rows) > limit else None}
 
 
-def resolve_asset(connection, account_id, asset_id, delivery, *, include_thumbnail=False, include_caption=False):
+def resolve_asset(connection, account_id, asset_id, delivery, *, include_thumbnail=False, include_caption=False, include_qualities=False, quality=None):
     owner, asset = _id(account_id), _id(asset_id)
     with connection.cursor() as cur:
         cur.execute("""SELECT c.media_type, c.mime_type FROM content_item c
@@ -105,6 +105,10 @@ def resolve_asset(connection, account_id, asset_id, delivery, *, include_thumbna
     except ValueError:
         return None
     result = {"assetId": asset, "mediaType": kind, "mimeType": mime, "url": url, "expiresInSeconds": 300}
+    if (include_qualities or quality is not None) and kind == "video":
+        from .video_rendition import add_quality_grant
+        add_quality_grant(connection,delivery,result,asset,
+            {"sourceType":"catalogue_asset","contentId":asset,"mediaType":kind},owner,quality)
     if include_caption and kind == "video":
         from .video_caption import optional_caption
         result["caption"] = optional_caption(connection, asset, owner)
