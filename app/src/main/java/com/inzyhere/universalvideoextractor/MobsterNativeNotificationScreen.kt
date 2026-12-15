@@ -23,6 +23,7 @@ internal fun MobsterNativeNotificationScreen(owner: String, onBack: () -> Unit) 
     var busy by remember(owner) { mutableStateOf(true) }
     var error by remember(owner) { mutableStateOf("") }
     var loaded by remember(owner) { mutableStateOf(false) }
+    var showPreferences by remember(owner) { mutableStateOf(false) }
 
     suspend fun load(next: String? = null) {
         val path = "/me/notifications?limit=20" + (next?.let { "&cursor=" + Uri.encode(it) } ?: "")
@@ -62,11 +63,20 @@ internal fun MobsterNativeNotificationScreen(owner: String, onBack: () -> Unit) 
         load()
     }
 
+    if (showPreferences) MobsterNotificationPreferencesDialog(owner,onDismiss={showPreferences=false},onSaved={
+        showPreferences=false
+        run { load() }
+    })
     Column(Modifier.fillMaxSize().padding(MobsterSpacing.md),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             MobsterBackAction(onBack)
-            TextButton(enabled = !busy, onClick = { run { load() } }) { Text("Refresh") }
+            Row {
+                IconButton(enabled=!busy,onClick={showPreferences=true}) {
+                    Icon(Icons.Outlined.Settings,"Notification preferences")
+                }
+                TextButton(enabled = !busy, onClick = { run { load() } }) { Text("Refresh") }
+            }
         }
         Text("Notifications", style = MaterialTheme.typography.headlineSmall)
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -115,4 +125,71 @@ internal fun MobsterNativeNotificationScreen(owner: String, onBack: () -> Unit) 
             }
         }
     }
+}
+
+
+@Composable
+private fun MobsterNotificationPreferencesDialog(owner:String,onDismiss:()->Unit,onSaved:()->Unit) {
+    val scope=rememberCoroutineScope()
+    val categories=remember { linkedMapOf("likes" to "Likes","comments" to "Comments",
+        "replies" to "Replies","followers" to "New followers") }
+    var baseline by remember(owner) { mutableStateOf<Map<String,Boolean>?>(null) }
+    var choices by remember(owner) { mutableStateOf<Map<String,Boolean>>(emptyMap()) }
+    var busy by remember(owner) { mutableStateOf(true) }
+    var error by remember(owner) { mutableStateOf("") }
+    var retry by remember(owner) { mutableIntStateOf(0) }
+    val account by MobsterSession.accountId.collectAsState()
+    LaunchedEffect(account) { if(account!=owner) onDismiss() }
+    LaunchedEffect(owner,retry) {
+        busy=true
+        error=""
+        try {
+            val response=MobsterSession.authenticated("GET","/me/notifications/preferences",expectedId=owner)
+            if(MobsterSession.accountId.value!=owner) return@LaunchedEffect
+            val loaded=categories.keys.associateWith { response.getBoolean(it) }
+            baseline=loaded
+            choices=loaded
+        } catch(cancelled:CancellationException) { throw cancelled }
+        catch(_:Exception) { error="Could not load preferences." }
+        finally { busy=false }
+    }
+    AlertDialog(onDismissRequest={if(!busy) onDismiss()},
+        title={Text("Notification preferences")},
+        text={
+            Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if(baseline!=null) {
+                    Text("Choose which activity appears in your inbox.",style=MaterialTheme.typography.bodySmall)
+                    categories.forEach { (key,label) ->
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,
+                            verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+                            Text(label,Modifier.weight(1f))
+                            Switch(checked=choices[key]==true,enabled=!busy,onCheckedChange={
+                                choices=choices+(key to it)
+                            })
+                        }
+                    }
+                }
+                if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error)
+                if(baseline==null && !busy) TextButton(onClick={retry++}) { Text("Retry") }
+            }
+        },
+        confirmButton={
+            TextButton(enabled=!busy && baseline!=null && choices!=baseline,onClick={
+                val original=baseline ?: return@TextButton
+                val patch=JSONObject()
+                choices.forEach { (key,value) -> if(original[key]!=value) patch.put(key,value) }
+                busy=true
+                error=""
+                scope.launch {
+                    try {
+                        MobsterSession.authenticated("POST","/me/notifications/preferences",patch,expectedId=owner)
+                        if(MobsterSession.accountId.value==owner) onSaved()
+                    } catch(cancelled:CancellationException) { throw cancelled }
+                    catch(_:Exception) { error="Could not confirm changes. Retry." }
+                    finally { busy=false }
+                }
+            }) { Text("Save") }
+        },
+        dismissButton={TextButton(enabled=!busy,onClick=onDismiss) { Text("Cancel") }})
 }
