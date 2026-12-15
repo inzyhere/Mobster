@@ -87,6 +87,51 @@ def recent_ranking_events_query(account_id, session_id, surface):
             " ORDER BY occurred_at ASC, event_row_id ASC"), tuple(params)
 
 
+def bounded_candidate_topics_query(query, *, music_search=False):
+    """Hydrate topics only for the already selected, bounded candidate window.
+
+    Content, account and social-post joins are unique by primary key. Topic
+    eligibility/search predicates stay inside selection; only output aggregation
+    moves outside LIMIT. Preserve positional row and relevance-cursor contracts.
+    """
+    projection = """COALESCE(array_agg(DISTINCT t.canonical_keyword)
+                                   FILTER (WHERE t.topic_id IS NOT NULL), ARRAY[]::text[]) AS topics,
+                          COALESCE(array_agg(DISTINCT cit.topic_id)
+                                   FILTER (WHERE cit.topic_id IS NOT NULL), ARRAY[]::uuid[]) AS topic_ids,
+                          """
+    group = "GROUP BY c.content_id, a.username, sp.attachment_content_id"
+    if music_search:
+        group += ", search_rank.tier"
+    replacements = (
+        (projection, ""),
+        ("LEFT JOIN content_item_topic cit ON cit.content_id = c.content_id\n                   LEFT JOIN content_topic t ON t.topic_id = cit.topic_id\n                   ", ""),
+        (group, ""),
+    )
+    for old, new in replacements:
+        if query.count(old) != 1:
+            raise RuntimeError("bounded candidate query contract changed")
+        query = query.replace(old, new)
+    tier_column = ", selected.tier" if music_search else ""
+    order = "selected.tier DESC, " if music_search else ""
+    return """WITH selected AS MATERIALIZED (""" + query + """)
+        SELECT selected.content_id, selected.creator_account_id, selected.username,
+               selected.source_type, selected.media_type, selected.mime_type, selected.title,
+               selected.body_text, selected.language, selected.duration_ms, selected.has_thumbnail,
+               selected.view_count, selected.content_quality_score, selected.playability_score,
+               selected.is_short, selected.published_at, topics.names, topics.ids,
+               selected.attachment_content_id""" + tier_column + """
+        FROM selected
+        CROSS JOIN LATERAL (
+            SELECT COALESCE(array_agg(DISTINCT t.canonical_keyword)
+                       FILTER (WHERE t.topic_id IS NOT NULL), ARRAY[]::text[]) AS names,
+                   COALESCE(array_agg(DISTINCT cit.topic_id), ARRAY[]::uuid[]) AS ids
+            FROM content_item_topic cit
+            LEFT JOIN content_topic t ON t.topic_id = cit.topic_id
+            WHERE cit.content_id = selected.content_id
+        ) topics
+        ORDER BY """ + order + "selected.published_at DESC, selected.content_id DESC"
+
+
 class PostgresFeedRepository:
     """Persistence adapter. The caller owns commit/rollback and connection lifetime."""
 
@@ -1751,7 +1796,7 @@ class PostgresFeedRepository:
                 extra_condition + "\n                   GROUP BY c.content_id, a.username, sp.attachment_content_id")
             params = (*params[:-1], injected, params[-1])
         with self.connection.cursor() as cur:
-            cur.execute(query, params)
+            cur.execute(bounded_candidate_topics_query(query, music_search=bool(music_query)), params)
             rows = cur.fetchall()
         has_more = bool(decoded.get("o")) if pending else len(rows) > window_limit
         rows = rows if pending else rows[:window_limit]
@@ -1802,7 +1847,7 @@ class PostgresFeedRepository:
                             "AND " + vector_index._PUBLIC + "\n                   GROUP BY c.content_id, a.username, sp.attachment_content_id")
                         extra_params = (*params[:2], extra_ids, extra_ids, extra_ids,
                                         *params[5:-1], len(extra_ids))
-                        cur.execute(strict_query, extra_params)
+                        cur.execute(bounded_candidate_topics_query(strict_query), extra_params)
                         extra_rows = cur.fetchall()
                         extras = [candidate_record(row) for row in extra_rows]
                         # Ledger applies only when moving past the current window.
