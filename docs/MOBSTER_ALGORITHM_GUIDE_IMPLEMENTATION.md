@@ -509,3 +509,35 @@ database removal, upgrade behavior and player integration remain unverified;
 this is not secure physical erasure of flash storage. No APK build,
 production mutation, migration, new dependency, deployment or CI dispatch.
 Proactive HLS renewal remains a separate task.
+
+## Long-session playback source retention
+
+Home direct video submissions previously added managed sources without
+applying the same trimming path used by speculative registrations. Distance
+alone also did not bound registries when multiple source identities shared
+a rank, and Shorts had no count bound before the first visible rank was
+established. Home and Shorts now share a pure retention decision: maximum
+six registered entries per registry after trimming, with the attached source
+protected even outside the current rank window. Existing distance limits
+remain; nearer ranks win, with insertion order breaking ties in favor of
+newer entries. Before an authoritative center exists, use count-only
+retention rather than inventing a visible rank.
+
+Home trims after attaching the new source, after speculative registration,
+and after tuning changes. Shorts trims registration, rank transitions and
+tuning changes; evicting an inactive standby also releases it through the
+existing lifecycle. No extra player, preload manager or allocator added.
+The six-entry bound is a conservative policy choice, not a measured
+memory budget; separate audio warm-up and Shorts standby resources keep
+their existing limits. This does not establish that native Media3 memory
+or all decoder resources are bounded by six.
+
+Exact PlaybackSourceRetention.kt Git blob
+5bcf888ff86421d519b5196e282b513626828561 was reconstructed locally, hash
+verified, compiled with kotlinc, and passed eight executable checks:
+empty registry, unset center, active-source protection, colliding ranks,
+nearest-rank priority, single-entry capacity, integer extremes, and 10,000
+simulated handoffs. Five repository JUnit cases added, not executed as
+JUnit. No Android compilation, heap/decoder profiling, or real Media3
+handoff test. Proactive HLS renewal remains pending. No production mutation,
+migration, new dependency, deployment, APK or CI dispatch.
