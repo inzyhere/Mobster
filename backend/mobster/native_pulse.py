@@ -1,0 +1,198 @@
+"""Ephemeral native-room audience expression; no public participant records."""
+import os
+from datetime import timedelta
+from .native_live_control import identifier, exact_keys, LiveNotFound, LiveConflict
+from .native_live_chat import LiveChat
+
+EXPRESSIONS=frozenset(("excited","amused","surprised","curious","confused",
+                      "appreciative","disagreeing","frustrated"))
+PRIVACY_FLOOR=5
+
+
+def enabled():
+    return os.getenv("MOBSTER_NATIVE_PULSE_ENABLED","false").lower()=="true"
+
+
+def expression(value):
+    if not isinstance(value,str) or value not in EXPRESSIONS:
+        raise ValueError("invalid Pulse expression")
+    return value
+
+
+def public_moment(mid,started,expires,counts,joined):
+    total=sum(counts.values())
+    visible=total>=PRIVACY_FLOOR
+    return {"momentId":str(mid),"startedAt":started.isoformat(),"expiresAt":expires.isoformat(),
+            "participantCount":total if visible else 0,
+            "expressionCounts":counts if visible else {},
+            "audienceVisible":visible,"joined":bool(joined)}
+
+
+class NativePulse:
+    def __init__(self,connection):
+        self.connection=connection
+
+    def _room(self,cur,owner,room):
+        creator=LiveChat(self.connection)._eligible(cur,owner,room)
+        cur.execute("SELECT paused FROM mobster_pulse_room_pause WHERE room_id=%s",(room,))
+        row=cur.fetchone()
+        return creator,bool(row and row[0])
+
+    def _actor(self,cur,owner,room):
+        # Serialize only actions by the same account in this room. No shared
+        # moment counter is written on each viewer action.
+        cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
+                    ("mobster:pulse:"+room+":"+owner,))
+
+    def _rate(self,cur,owner,room,seconds):
+        cur.execute("""INSERT INTO mobster_pulse_rate(room_id,account_id,last_action_at)
+            VALUES (%s,%s,statement_timestamp()) ON CONFLICT(room_id,account_id)
+            DO UPDATE SET last_action_at=EXCLUDED.last_action_at
+            WHERE mobster_pulse_rate.last_action_at<=statement_timestamp()-%s*interval '1 second'
+            RETURNING account_id""",(room,owner,seconds))
+        if not cur.fetchone():
+            raise LiveConflict("Pulse action rate limited")
+
+    def _moment(self,cur,room,mid):
+        # Shared lock protects against cleanup; joins do not update this row.
+        cur.execute("""SELECT started_at,hard_expires_at FROM mobster_pulse_moment
+            WHERE room_id=%s AND moment_id=%s AND hard_expires_at>statement_timestamp()
+            FOR SHARE""",(room,mid))
+        row=cur.fetchone()
+        if not row:
+            raise LiveNotFound("Pulse moment unavailable")
+        cur.execute("""SELECT LEAST(%s,COALESCE(max(activity_at),%s)+interval '30 seconds')
+            >statement_timestamp() FROM mobster_pulse_participant WHERE moment_id=%s""",
+            (row[1],row[0],mid))
+        if not cur.fetchone()[0]:
+            raise LiveNotFound("Pulse moment faded")
+
+    def snapshot(self,owner,room):
+        owner,room=identifier(owner),identifier(room)
+        with self.connection.cursor() as cur:
+            creator,paused=self._room(cur,owner,room)
+            if paused:
+                return {"roomId":room,"paused":True,"canManage":creator==owner,"items":[]}
+            # Bound the read to recent moments and use one consistent SQL snapshot.
+            # The final realtime gateway must coalesce aggregate computation rather
+            # than recompute it for every subscribed viewer.
+            cur.execute("""WITH moments AS (
+                SELECT moment_id,started_at,hard_expires_at FROM mobster_pulse_moment
+                WHERE room_id=%s AND hard_expires_at>statement_timestamp()
+                ORDER BY started_at DESC,moment_id DESC LIMIT 64
+            ), active AS (
+                SELECT m.moment_id,m.started_at,LEAST(m.hard_expires_at,
+                    COALESCE(max(p.activity_at),m.started_at)+interval '30 seconds') expires
+                FROM moments m LEFT JOIN mobster_pulse_participant p ON p.moment_id=m.moment_id
+                GROUP BY m.moment_id,m.started_at,m.hard_expires_at
+                HAVING LEAST(m.hard_expires_at,COALESCE(max(p.activity_at),m.started_at)+interval '30 seconds')
+                    >statement_timestamp()
+                ORDER BY m.started_at DESC,m.moment_id DESC LIMIT 8
+            )
+            SELECT m.moment_id,m.started_at,m.expires,p.expression,count(a.account_id),
+                COALESCE(bool_or(a.account_id=%s),false)
+            FROM active m LEFT JOIN mobster_pulse_participant p
+                ON p.moment_id=m.moment_id AND p.expression IS NOT NULL
+            LEFT JOIN fluxhub_account a ON a.account_id=p.account_id AND a.account_status='active'
+            GROUP BY m.moment_id,m.started_at,m.expires,p.expression
+            ORDER BY m.started_at DESC,m.moment_id DESC""",(room,owner))
+            rows=cur.fetchall()
+        moments={}
+        for mid,started,expires,feeling,count,joined in rows:
+            item=moments.setdefault(mid,[started,expires,{},False])
+            if feeling in EXPRESSIONS and count:
+                item[2][feeling]=count
+            item[3]=item[3] or joined
+        return {"roomId":room,"paused":False,"canManage":creator==owner,
+                "items":[public_moment(mid,*data) for mid,data in moments.items()]}
+
+    def create(self,owner,room,payload):
+        owner,room=identifier(owner),identifier(room)
+        exact_keys(payload,("momentId","expression"))
+        mid=identifier(payload["momentId"])
+        feeling=expression(payload["expression"])
+        with self.connection.cursor() as cur:
+            self._actor(cur,owner,room)
+            _,paused=self._room(cur,owner,room)
+            if paused:
+                raise LiveConflict("Pulse paused")
+            cur.execute("SELECT room_id,initiator_id FROM mobster_pulse_moment WHERE moment_id=%s",(mid,))
+            existing=cur.fetchone()
+            if existing:
+                if tuple(map(str,existing))!=(room,owner):
+                    raise LiveConflict("Pulse identifier already used")
+                return {"momentId":mid}
+            self._rate(cur,owner,room,4)
+            cur.execute("""INSERT INTO mobster_pulse_moment(moment_id,room_id,initiator_id,started_at,hard_expires_at)
+                VALUES (%s,%s,%s,statement_timestamp(),statement_timestamp()+interval '90 seconds')
+                ON CONFLICT DO NOTHING RETURNING started_at""",(mid,room,owner))
+            row=cur.fetchone()
+            if not row:
+                raise LiveConflict("Pulse identifier already used")
+            cur.execute("""INSERT INTO mobster_pulse_participant(moment_id,account_id,expression,activity_at)
+                VALUES (%s,%s,%s,%s)""",(mid,owner,feeling,row[0]))
+        return {"momentId":mid}
+
+    def join(self,owner,room,mid,payload):
+        owner,room,mid=identifier(owner),identifier(room),identifier(mid)
+        exact_keys(payload,("expression",))
+        feeling=expression(payload["expression"])
+        with self.connection.cursor() as cur:
+            self._actor(cur,owner,room)
+            _,paused=self._room(cur,owner,room)
+            if paused:
+                raise LiveConflict("Pulse paused")
+            self._moment(cur,room,mid)
+            cur.execute("""SELECT expression FROM mobster_pulse_participant
+                WHERE moment_id=%s AND account_id=%s""",(mid,owner))
+            old=cur.fetchone()
+            if old and old[0]==feeling:
+                return {"momentId":mid,"joined":True}
+            self._rate(cur,owner,room,1)
+            cur.execute("""INSERT INTO mobster_pulse_participant(moment_id,account_id,expression,activity_at)
+                VALUES (%s,%s,%s,statement_timestamp()) ON CONFLICT(moment_id,account_id)
+                DO UPDATE SET expression=EXCLUDED.expression,activity_at=EXCLUDED.activity_at""",
+                (mid,owner,feeling))
+        return {"momentId":mid,"joined":True}
+
+    def leave(self,owner,room,mid):
+        owner,room,mid=identifier(owner),identifier(room),identifier(mid)
+        with self.connection.cursor() as cur:
+            self._actor(cur,owner,room)
+            # Withdrawal is allowed after pause, end or block. Never extend TTL.
+            cur.execute("""UPDATE mobster_pulse_participant p SET expression=NULL
+                FROM mobster_pulse_moment m WHERE m.moment_id=p.moment_id
+                AND m.room_id=%s AND m.moment_id=%s AND p.account_id=%s
+                AND p.expression IS NOT NULL""",(room,mid,owner))
+        return {"momentId":mid,"left":True}
+
+    def pause(self,owner,room,payload):
+        owner,room=identifier(owner),identifier(room)
+        exact_keys(payload,("paused",))
+        if type(payload["paused"]) is not bool:
+            raise ValueError("invalid Pulse pause")
+        with self.connection.cursor() as cur:
+            # Serialize with room eligibility's shared lock before changing pause.
+            cur.execute("SELECT room_id FROM native_live_room WHERE room_id=%s FOR UPDATE",(room,))
+            creator,_=self._room(cur,owner,room)
+            if creator!=owner:
+                raise PermissionError("room creator required")
+            cur.execute("""INSERT INTO mobster_pulse_room_pause(room_id,paused) VALUES (%s,%s)
+                ON CONFLICT(room_id) DO UPDATE SET paused=EXCLUDED.paused""",(room,payload["paused"]))
+            if payload["paused"]:
+                cur.execute("DELETE FROM mobster_pulse_moment WHERE room_id=%s",(room,))
+        return {"roomId":room,"paused":payload["paused"]}
+
+
+def cleanup(connection):
+    with connection.cursor() as cur:
+        cur.execute("""WITH expired AS (SELECT moment_id FROM mobster_pulse_moment
+            WHERE hard_expires_at<=now() ORDER BY hard_expires_at LIMIT 200 FOR UPDATE SKIP LOCKED)
+            DELETE FROM mobster_pulse_moment m USING expired e WHERE m.moment_id=e.moment_id""")
+        moments=cur.rowcount
+        cur.execute("""WITH expired AS (SELECT room_id,account_id FROM mobster_pulse_rate
+            WHERE last_action_at<now()-interval '2 minutes' ORDER BY last_action_at
+            LIMIT 1000 FOR UPDATE SKIP LOCKED)
+            DELETE FROM mobster_pulse_rate r USING expired e
+            WHERE r.room_id=e.room_id AND r.account_id=e.account_id""")
+        return {"moments":moments,"rateRecords":cur.rowcount}
