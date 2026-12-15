@@ -141,6 +141,10 @@ class Gateway:
                     await db.execute("LISTEN mobster_realtime_scope")
                     self.listening=True
                     self.wake()
+                    for group in self.scope_subscribers.values():
+                        for dirty,signal in group:
+                            dirty.set()
+                            signal.set()
                     self.pending_wakeup.set()
                     delay=1
                     async for notice in db.notifies():
