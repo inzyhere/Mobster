@@ -340,7 +340,7 @@ internal fun ShortsFeedScreen(
             val prefs = requestOwner.preferences(context, "mobster_shorts")
             val cacheKey = "shorts_page_$nextPage"
             run {
-                val cached = if (append) null else withContext(Dispatchers.IO) { prefs.getString(cacheKey, null) }
+                val cached = if (append) null else withContext(Dispatchers.IO) { MobsterDiscoveryPageCache.read(prefs,cacheKey) }
                 if (!currentRequest()) return
                 if (!cached.isNullOrBlank()) runCatching {
                     val cachedJson = JSONObject(cached)
@@ -526,7 +526,8 @@ internal fun ShortsFeedScreen(
                         addedCount > 0 || consecutiveEmptyPages < 3
                     )
                     val durableItems = JSONArray().apply {
-                        merged.filter { it.isClip }.takeLast(400).forEach { item ->
+                        merged.asReversed().asSequence().filter { it.isClip && MobsterFeedRestore.publicPage(it.url) }
+                            .take(64).toList().asReversed().forEach { item ->
                             put(JSONObject().put("url", item.url).put("title", item.title)
                                 .put("thumbnail", item.thumbnail).put("uploader", item.uploader)
                                 .put("platform", item.platform).put("duration", item.duration)
@@ -539,9 +540,8 @@ internal fun ShortsFeedScreen(
                         }
                     }
                     prefs.edit().putInt("last_page", nextPage)
-                        .putString("shorts_items", durableItems.toString())
-                        .putString(cacheKey, json.toString())
-                        .putLong(cacheKey + "_at", System.currentTimeMillis()).apply()
+                        .putString("shorts_items", MobsterDiscoveryPageCache.safeRows(durableItems).toString()).apply()
+                    MobsterDiscoveryPageCache.write(prefs,cacheKey,"shorts_page_",json)
                     if (videos.isEmpty()) error = "No short videos are available right now. Pull to refresh."
                     if (addedCount <= 0 && canRotateDiscovery &&
                         consecutiveEmptyPages >= 3) {
