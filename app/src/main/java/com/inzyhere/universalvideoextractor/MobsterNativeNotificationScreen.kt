@@ -83,13 +83,14 @@ internal fun MobsterNativeNotificationScreen(owner: String, onBack: () -> Unit) 
                             icon = when (kind) {
                                 "new_follower" -> Icons.Outlined.PersonAdd
                                 "post_like" -> Icons.Outlined.ThumbUp
-                                "post_comment" -> Icons.Outlined.ChatBubbleOutline
+                                "post_comment", "comment_reply" -> Icons.Outlined.ChatBubbleOutline
                                 else -> Icons.Outlined.Notifications
                             },
                             title = when (kind) {
                                 "new_follower" -> actorName + " followed you."
                                 "post_like" -> actorName + " liked your post."
                                 "post_comment" -> actorName + " commented on your post."
+                                "comment_reply" -> actorName + " replied to your comment."
                                 else -> "New account activity."
                             },
                             subtitle = entry.optString("createdAt").take(10),
