@@ -137,37 +137,36 @@ def verified_status(connect,key,provider,native_id):
         v.strip().lower() for v in os.getenv("PEERTUBE_LIVE_INSTANCE_ALLOWLIST","").split(",")
     }:
         return "unverifiable"
-    # Session lock held on one connection across the reservation commit.
+    # Transaction-scoped lock works with pooled Postgres connections. Reserve
+    # provider capacity in a separate committed transaction before network I/O.
     with connect() as db:
         with db.cursor() as cur:
-            cur.execute("SELECT status FROM mobster_pulse_live_check WHERE stream_key=%s AND expires_at>now()",(key,))
+            cur.execute("SELECT status FROM mobster_pulse_live_check WHERE stream_key=%s AND expires_at>clock_timestamp()",(key,))
             row=cur.fetchone()
             if row:
                 return row[0]
-            cur.execute("SELECT pg_try_advisory_lock(hashtextextended(%s,0))",("mobster:pulse:verify:"+key,))
+            cur.execute("SELECT pg_try_advisory_xact_lock(hashtextextended(%s,0))",("mobster:pulse:verify:"+key,))
             if not cur.fetchone()[0]:
                 return "unverifiable"
-            try:
-                cur.execute("SELECT status FROM mobster_pulse_live_check WHERE stream_key=%s AND expires_at>now()",(key,))
-                row=cur.fetchone()
-                if row:
-                    return row[0]
-                cur.execute("""INSERT INTO mobster_pulse_provider_budget(provider,utc_day,checks)
-                    VALUES (%s,(now() AT TIME ZONE 'UTC')::date,1)
-                    ON CONFLICT(provider,utc_day) DO UPDATE SET checks=mobster_pulse_provider_budget.checks+1
-                    WHERE mobster_pulse_provider_budget.checks<%s RETURNING checks""",(provider,limits[provider]))
-                reserved=cur.fetchone()
-                db.commit()
-                if not reserved:
-                    return "unverifiable"
-                status=verify(provider,native_id)
-                if status not in STATUSES:
-                    status="unverifiable"
-                cur.execute("""INSERT INTO mobster_pulse_live_check(stream_key,status,expires_at)
-                    VALUES (%s,%s,now()+interval '15 seconds')
-                    ON CONFLICT(stream_key) DO UPDATE SET status=EXCLUDED.status,expires_at=EXCLUDED.expires_at""",(key,status))
-                db.commit()
-                return status
-            finally:
-                db.rollback()
-                cur.execute("SELECT pg_advisory_unlock(hashtextextended(%s,0))",("mobster:pulse:verify:"+key,))
+            cur.execute("SELECT status FROM mobster_pulse_live_check WHERE stream_key=%s AND expires_at>clock_timestamp()",(key,))
+            row=cur.fetchone()
+            if row:
+                return row[0]
+            with connect() as budget_db:
+                with budget_db.cursor() as budget:
+                    budget.execute("""INSERT INTO mobster_pulse_provider_budget(provider,utc_day,checks)
+                        VALUES (%s,(clock_timestamp() AT TIME ZONE 'UTC')::date,1)
+                        ON CONFLICT(provider,utc_day) DO UPDATE SET checks=mobster_pulse_provider_budget.checks+1
+                        WHERE mobster_pulse_provider_budget.checks<%s RETURNING checks""",(provider,limits[provider]))
+                    reserved=budget.fetchone()
+                budget_db.commit()
+            if not reserved:
+                return "unverifiable"
+            status=verify(provider,native_id)
+            if status not in STATUSES:
+                status="unverifiable"
+            cur.execute("""INSERT INTO mobster_pulse_live_check(stream_key,status,expires_at)
+                VALUES (%s,%s,clock_timestamp()+interval '15 seconds')
+                ON CONFLICT(stream_key) DO UPDATE SET status=EXCLUDED.status,expires_at=EXCLUDED.expires_at""",(key,status))
+            db.commit()
+            return status
