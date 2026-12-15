@@ -693,7 +693,7 @@ fun VideoDiscoverySection(
         // Render the last successful page immediately, then revalidate it from the network.
         // A short TTL avoids treating cached discovery results as permanently fresh.
         run {
-            val cached = if (force || append) null else withContext(Dispatchers.IO) {
+            val cached = if (liveSurface || force || append) null else withContext(Dispatchers.IO) {
                 prefs.getString(cacheKey, null)
             }
             if (!currentRequest()) return
@@ -1036,6 +1036,7 @@ fun VideoDiscoverySection(
         refreshing = true
         refreshMode = true
         requestGeneration += 1
+        if (liveSurface) { videos=emptyList(); playlists=emptyList() }
         val nextLane = if (isGenericHomeDiscoveryQuery(feedQuery) && videos.isNotEmpty())
             (page.coerceIn(0, MobsterFeedDiskStore.MAX_PAGE) + 1) % (MobsterFeedDiskStore.MAX_PAGE + 1)
         else 0
@@ -1297,7 +1298,7 @@ fun VideoDiscoverySection(
     LaunchedEffect(listState, mixedRows, feedQuery, videoItemsStartIndex, liveSurface) {
         var previouslyVisible = emptySet<String>()
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
-            displayVideoRows[info.key]?.first?.let { video -> playbackRows.indexOf(video) to video }
+            (info.key as? String)?.let(displayVideoRows::get)?.first?.let { video -> playbackRows.indexOf(video) to video }
         } }.collect { visible ->
             val currentUrls = visible.map { it.second.url }.toSet()
             visible.forEach { (position, video) ->
@@ -1506,7 +1507,7 @@ fun VideoDiscoverySection(
                 },enabled=!communityLoading) { Text("Retry native rooms") }
             }
         }
-        if (message.isNotBlank() && mixedRows.isEmpty() && playlists.isEmpty()) {
+        if (message.isNotBlank() && displayKeys.isEmpty() && playlists.isEmpty()) {
             item {
                 Text(message, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
