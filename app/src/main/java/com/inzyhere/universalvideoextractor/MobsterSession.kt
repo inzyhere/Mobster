@@ -291,11 +291,9 @@ internal object MobsterSession {
             }
             throw failure
         } finally {
-            if (method != "GET" && method != "HEAD") withContext(NonCancellable) {
-                lock.withLock {
-                    if (readFence.sameSession(stamp)) readFence.mutationStarted()
-                }
-            }
+            // Invalidate overlapping snapshots without waiting for another
+            // long network operation under the mutex on cancellation.
+            if (method != "GET" && method != "HEAD") readFence.mutationStarted()
         }
     }
 
