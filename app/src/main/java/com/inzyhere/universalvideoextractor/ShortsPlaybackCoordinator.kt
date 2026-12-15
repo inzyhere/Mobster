@@ -43,7 +43,8 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         val mediaItem: MediaItem,
         val mediaSource: MediaSource,
         val index: Int,
-        val standbyFactory: (() -> MediaSource)?
+        val standbyFactory: (() -> MediaSource)?,
+        val quality: Int
     )
 
     private class FeedPreloadPolicy(@Volatile var tuning: MobsterInstantPlaybackEngine.Tuning) : TargetPreloadStatusControl<Int> {
@@ -259,7 +260,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
 
     /** Register a fully configured source. Duplicate URLs update their feed ranking. */
     fun register(mediaItem: MediaItem, mediaSource: MediaSource, index: Int,
-                 standbyFactory: (() -> MediaSource)? = null) {
+                 standbyFactory: (() -> MediaSource)? = null, quality: Int = 0) {
         if (released) return
         val mediaId = mediaItem.mediaId.ifBlank { mediaItem.localConfiguration?.uri?.toString().orEmpty() }
         if (mediaId.isBlank()) return
@@ -279,7 +280,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
             }
             preloadManager.remove(previous.mediaSource)
         }
-        registered[mediaId] = RegisteredSource(mediaItem, mediaSource, index, standbyFactory)
+        registered[mediaId] = RegisteredSource(mediaItem, mediaSource, index, standbyFactory, quality)
         preloadManager.add(mediaSource, index)
         preloadManager.invalidate()
         // Before the first page activates there is no authoritative center index.
@@ -324,12 +325,10 @@ internal class ShortsPlaybackCoordinator(context: Context) {
             .build()
         // Register removes the old source and any matching standby. The new
         // source is prepared on primary even when the outgoing clip was paused.
-        register(item,source,index)
+        register(item,source,index,quality=quality)
         activate(mediaId,index,resume,volume==0f,preparePaused=true,
             startPositionMs=position,restoreParameters=parameters,restoreVolume=volume)
-        if (activeMediaId != mediaId) return false
-        activeQuality=quality
-        return true
+        return activeMediaId == mediaId && activeQuality == quality
     }
 
     /** Promote only a ready, matching standby; otherwise retain the original Media3 path. */
@@ -381,7 +380,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, defaultSubtitle == null)
             defaultSubtitle?.language?.takeIf { it.isNotBlank() }?.let { textSelection.setPreferredTextLanguage(it) }
             player.trackSelectionParameters = restoreParameters ?: textSelection.build()
-            activeQuality = 0
+            activeQuality = entry.quality
             activeMediaId = mediaId
             sourceChanged = true
         }
