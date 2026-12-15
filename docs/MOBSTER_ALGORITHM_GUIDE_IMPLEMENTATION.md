@@ -303,3 +303,29 @@ adapter compatibility. Three repository regression tests added but not
 executed as part of the full backend suite. No live storage, concurrent
 revocation or playback startup benchmark performed. No schema change,
 production mutation, deployment, APK or CI dispatch.
+
+## HLS package inventory and segment expiry checkpoint
+
+Package eligibility and complete verified object-ledger retrieval now use a
+single PostgreSQL statement snapshot. The existing source/version, viewer,
+block, readiness, reservation, object-version and deletion predicates remain.
+The bounded 200-row inventory is still compared exactly (paths, sizes, hashes)
+against the validated package manifest, rather than accepting counts alone.
+Package validation statements change from two to one. Original-media
+authorization, the segment-specific current ledger lookup and both source and
+segment storage fingerprint checks remain independent.
+
+Segment requests with less than 60 seconds of parent capability lifetime
+remaining are rejected before HLS authorization opens its database connection
+(the outer API rate limiter still applies). The direct segment helper checks
+expiry before its database read, after storage inspection and after signing.
+No change to token format, TTL, manifest paths, rate limits or storage grants.
+
+Real PostgreSQL rehearsal rollback probe passed six cases: complete ledger,
+deleted object, missing object version, differing digest, stale package and
+blocked viewer. Thirteen isolated Python tests passed on exact SHA-256-verified
+source excerpts of ready_package and segment_url/serve, using mocked DB,
+storage, token reader and inventory validation dependencies. Four repository
+regression tests added; full backend suite unavailable. No real HLS storage
+redirect, client renewal or streaming latency benchmark performed. No
+production mutation, migration, dependency, deployment, APK or CI dispatch.
