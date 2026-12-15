@@ -115,7 +115,7 @@ internal object MobsterSession {
                 http.requestMethod = method
                 http.connectTimeout = 15000
                 http.readTimeout = when {
-                    chunk != null || (path.startsWith("/me/storage/uploads/") && path.endsWith("/publish")) -> 180000
+                    path == "/community/comment-media" || chunk != null || (path.startsWith("/me/storage/uploads/") && path.endsWith("/publish")) -> 180000
                     method == "POST" && path.startsWith("/uploads/") && path.endsWith("/finalize") -> 180000
                     path.startsWith("/me/storage/") || path == "/me/uploads/policy" -> 60000
                     else -> 20000
@@ -135,7 +135,9 @@ internal object MobsterSession {
                 body?.let {
                     http.doOutput = true
                     http.setRequestProperty("Content-Type", "application/json")
-                    http.outputStream.use { stream -> stream.write(it.toString().toByteArray(Charsets.UTF_8)) }
+                    val bytes = it.toString().toByteArray(Charsets.UTF_8)
+                    if (path == "/community/comment-media") http.setFixedLengthStreamingMode(bytes.size)
+                    http.outputStream.use { stream -> stream.write(bytes) }
                 }
                 val status = http.responseCode
                 if (status !in 200..299) {
@@ -175,7 +177,7 @@ internal object MobsterSession {
                               idempotencyKey: String? = null, feedSession: String? = null,
                               chunk: ByteArray? = null, part: Int = 0): JSONObject = withContext(Dispatchers.IO) {
         // Serialize refresh, but don't hold up unrelated requests during cloud transfers.
-        val transfer = path.startsWith("/me/storage/") || path == "/me/uploads/policy"
+        val transfer = path.startsWith("/me/storage/") || path == "/me/uploads/policy" || path == "/community/comment-media"
         val token = lock.withLock {
             val requestedOwner = expectedId ?: throw AccountError(401, "Sign in to your Mobster account.")
             var saved = session?.takeIf { it.getString("accountId") == requestedOwner }
