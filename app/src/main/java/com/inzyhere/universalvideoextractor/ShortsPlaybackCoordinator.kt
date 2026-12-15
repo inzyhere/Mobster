@@ -117,6 +117,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
     var player: ExoPlayer by mutableStateOf(primary)
         private set
     private var standby: ExoPlayer? = null
+    private var standbyLoadControl: MobsterDynamicLoadControl? = null
     private var standbyId: String? = null
     private var standbyFailed = false
     private var lastStandbyAttempt: String? = null
@@ -125,15 +126,34 @@ internal class ShortsPlaybackCoordinator(context: Context) {
     var activeQuality: Int by mutableStateOf(0)
         private set
     private val decoderInstances by lazy { ShortsPoolPolicy.decoderInstances() }
-    private val adaptiveQualityController =
-        MobsterAdaptiveQualityController(appContext, primary, "shorts", dynamicLoadControl)
+    private val adaptiveOwner = ShortsAdaptiveOwner<ExoPlayer, MobsterAdaptiveQualityController> {
+        it.release()
+    }.apply {
+        bind(primary) { MobsterAdaptiveQualityController(appContext, primary, "shorts", dynamicLoadControl) }
+    }
+
+    private fun bindActiveAdaptiveController() {
+        val active = player
+        val control = if (active === primary) dynamicLoadControl else checkNotNull(standbyLoadControl)
+        adaptiveOwner.bind(active) {
+            MobsterAdaptiveQualityController(appContext, active, "shorts", control)
+        }.refreshPolicy()
+    }
+
+    private fun selectPlayer(next: ExoPlayer) {
+        if (player === next) return
+        adaptiveOwner.clear()
+        player = next
+    }
 
     private fun discardStandby() {
         val spare = standby ?: return
         if (spare === player) return
         standby = null
+        standbyLoadControl = null
         standbyId = null
         preloadPolicy.standbyIndex = C.INDEX_UNSET
+        adaptiveOwner.clearIfOwnedBy(spare)
         spare.playWhenReady = false
         spare.release()
         preloadManager.invalidate()
@@ -165,12 +185,14 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         discardStandby()
         lastStandbyAttempt = next.key
         try {
+            val spareControl = MobsterDynamicLoadControl(1_000, 3_000, 350, 900,
+                3 * 1024 * 1024, prioritizeTimeOverSize = false)
             val spare = ExoPlayer.Builder(appContext, DefaultRenderersFactory(appContext)
                 .setEnableDecoderFallback(true))
-                .setLoadControl(MobsterDynamicLoadControl(1_000, 3_000, 350, 900,
-                    3 * 1024 * 1024, prioritizeTimeOverSize = false))
+                .setLoadControl(spareControl)
                 .build()
             standby = spare
+            standbyLoadControl = spareControl
             standbyId = next.key
             preloadPolicy.standbyIndex = next.value.index
             preloadManager.invalidate()
@@ -184,7 +206,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
                 .setMaxVideoSize(854, 854).setMaxVideoBitrate(1_500_000).build()
             spare.addListener(object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
-                    if (standby !== spare) return
+                    if (standby !== spare || player === spare) return
                     standbyFailed = true
                     Log.w("MobsterPlaybackMetrics", "surface=shorts standby_error code=${error.errorCode}")
                     // Release outside the Media3 listener dispatch. An active
@@ -217,7 +239,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
                 if (updated != tuning) {
                     tuning = updated
                     preloadPolicy.tuning = updated
-                    adaptiveQualityController.refreshPolicy()
+                    adaptiveOwner.controller?.refreshPolicy()
                     if (!poolAllowed()) discardStandby()
                     preloadManager.invalidate()
                     if (preloadPolicy.currentIndex != C.INDEX_UNSET) {
@@ -274,8 +296,9 @@ internal class ShortsPlaybackCoordinator(context: Context) {
                 player.pause()
                 player.stop()
                 player.clearMediaItems()
-                player = primary
+                selectPlayer(primary)
                 discardStandby()
+                bindActiveAdaptiveController()
                 activeMediaId = null
                 activeQuality = 0
             }
@@ -364,13 +387,13 @@ internal class ShortsPlaybackCoordinator(context: Context) {
             val promote = startPositionMs == null && player === primary && spare != null && standbyId == mediaId &&
                 spare.playbackState == Player.STATE_READY && poolAllowed()
             if (promote && spare != null) {
-                player = spare
+                selectPlayer(spare)
                 preloadPolicy.standbyIndex = C.INDEX_UNSET
                 spare.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                     .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
                 Log.d("MobsterPlaybackMetrics", "surface=shorts standby_promoted index=$index")
             } else {
-                player = primary
+                selectPlayer(primary)
                 discardStandby()
                 val preloaded = preloadManager.getMediaSource(entry.mediaItem)
                 primary.playWhenReady = false
@@ -385,6 +408,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, defaultSubtitle == null)
             defaultSubtitle?.language?.takeIf { it.isNotBlank() }?.let { textSelection.setPreferredTextLanguage(it) }
             player.trackSelectionParameters = restoreParameters ?: textSelection.build()
+            bindActiveAdaptiveController()
             activeQuality = entry.quality
             activeMediaId = mediaId
             sourceChanged = true
@@ -469,8 +493,9 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         pause()
         player.stop()
         player.clearMediaItems()
-        player = primary
+        selectPlayer(primary)
         discardStandby()
+        bindActiveAdaptiveController()
         registered.values.forEach { preloadManager.remove(it.mediaSource) }
         registered.clear()
         activeMediaId = null
@@ -496,14 +521,14 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         if (released) return
         released = true
         tuningScope.cancel()
+        adaptiveOwner.clear()
         playbackRequested = false
         player.playWhenReady = false
         player.pause()
         player.stop()
         player.clearMediaItems()
-        player = primary
+        selectPlayer(primary)
         discardStandby()
-        adaptiveQualityController.release()
         preloadManager.release()
         primary.release()
         registered.clear()
