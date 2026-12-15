@@ -86,7 +86,7 @@ def list_text_posts(connection, account_id, *, own=False, limit=20, cursor=None,
             if len(rows) > limit else None}
 
 
-def resolve_post_media(connection, account_id, post_id, delivery, *, include_thumbnail=False, include_caption=False):
+def resolve_post_media(connection, account_id, post_id, delivery, *, include_thumbnail=False, include_caption=False, include_qualities=False, quality=None):
     """Resolve a stable public post ID to a short-lived grant, only on demand."""
     from urllib.parse import urlsplit
     owner, post = str(uuid.UUID(str(account_id))), str(uuid.UUID(str(post_id)))
@@ -126,6 +126,10 @@ def resolve_post_media(connection, account_id, post_id, delivery, *, include_thu
         return None
     result = {"postId": post, "mediaType": kind, "mimeType": mime, "url": url,
               "expiresInSeconds": 300}
+    if (include_qualities or quality is not None) and kind == "video":
+        from .video_rendition import add_quality_grant
+        add_quality_grant(connection,delivery,result,str(asset),
+            {"sourceType":"social_post","contentId":post,"mediaType":kind},owner,quality)
     if include_caption and kind == "video":
         from .video_caption import optional_caption
         result["caption"] = optional_caption(connection, str(asset), owner)
