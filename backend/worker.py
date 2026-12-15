@@ -174,7 +174,8 @@ def main() -> None:
             try:
                 with psycopg.connect(database_url, connect_timeout=10) as caption_connection:
                     caption_connection.execute("SET LOCAL statement_timeout = '15s'")
-                    processed = process_caption(caption_connection, storage, runtime, terabox=cloud)
+                    processed = process_caption(caption_connection, storage, runtime, terabox=cloud,
+                                                should_stop=shutdown.is_set)
                     logger.info("Video caption maintenance: processed=%s", processed)
             except Exception:
                 logger.exception("Video caption maintenance failed")
