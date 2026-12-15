@@ -7,6 +7,7 @@ current object-version fingerprint against the version scanned and finalized by 
 from __future__ import annotations
 
 import re
+import time
 import uuid
 from urllib.parse import urlsplit
 from .music_offline_policy import listener_downloads_enabled, LISTENER_CONDITION
@@ -391,3 +392,70 @@ class NeonMediaDeliveryAdapter:
             connection, content_id, purpose="download", expires_in_seconds=300,
             feed_item={"contentId": content_id, "sourceType": "catalogue_asset", "mediaType": "audio"},
             account_id=account_id)
+
+class _PlaybackGrantScope:
+    """One on-demand video response, bound to the original authorized source.
+
+    Never retain a scope on a service, connection, or across HTTP requests.
+    Existing optional derivative helpers retain their own savepoints.
+    """
+
+    _REUSE_SECONDS = 2.0
+
+    def __init__(self, delivery, connection, asset, item, viewer):
+        self._delivery = delivery
+        self._connection = connection
+        self._asset = asset
+        self._context = {key: item.get(key) for key in ("sourceType", "contentId", "mediaType")}
+        self._viewer = viewer
+        self._verified = None
+        self._checked_at = 0.0
+        self._started = False
+
+    def resolve_published_asset(self, connection, content_id, *, purpose,
+                                expires_in_seconds, feed_item=None, account_id=None):
+        if (connection is not self._connection or content_id != self._asset
+                or account_id != self._viewer or not isinstance(feed_item, dict)
+                or any(feed_item.get(k) != v for k, v in self._context.items())
+                or purpose not in {"media", "thumbnail", "renditions", "hls"}):
+            return None
+        if purpose == "media":
+            if self._started:
+                return None
+            self._started = True
+            checked = time.monotonic()
+            verified = self._delivery._verified_asset(
+                connection, content_id, feed_item, account_id)
+            if verified is None:
+                return None
+            url = self._delivery._issue_verified_url(
+                connection, verified, purpose, expires_in_seconds, feed_item, account_id)
+            if url is not None:
+                self._verified, self._checked_at = verified, checked
+            return url
+        if self._verified is None:
+            return None
+        # A slow derivative or storage request must not indefinitely extend a
+        # prior authorization. Refresh every gate and require the same source.
+        if time.monotonic() - self._checked_at >= self._REUSE_SECONDS:
+            checked = time.monotonic()
+            current = self._delivery._verified_asset(
+                connection, content_id, feed_item, account_id)
+            if current != self._verified:
+                self._verified = None
+                return None
+            self._checked_at = checked
+        return self._delivery._issue_verified_url(
+            connection, self._verified, purpose, expires_in_seconds, feed_item, account_id)
+
+
+def playback_grant_scope(delivery, connection, asset, item, viewer):
+    """Use the existing adapter's verification once for a local video response.
+
+    Other adapters (including subclasses with their own policy) retain their
+    existing grant API. This scope cannot issue downloads or cross-item grants.
+    """
+    if (type(delivery) is NeonMediaDeliveryAdapter and viewer is not None
+            and item.get("mediaType") == "video"):
+        return _PlaybackGrantScope(delivery, connection, asset, item, viewer)
+    return delivery
