@@ -78,6 +78,17 @@ def _owned(cur,pid,token,state):
     return cur.fetchone() is not None
 
 
+def _expire_claims(cur):
+    cur.execute("""WITH expired AS (
+        SELECT package_id FROM mobster_hls_package
+        WHERE state IN ('processing','staging') AND lease_until<=now()
+        FOR UPDATE SKIP LOCKED)
+        UPDATE mobster_hls_package p SET
+        state=CASE WHEN p.state='staging' OR p.attempts>=3 THEN 'failed' ELSE 'pending' END,
+        lease_token=NULL,lease_until=NULL,next_attempt_at=now()
+        FROM expired e WHERE p.package_id=e.package_id""")
+
+
 def process_one(connection,storage,*,should_stop=lambda:False):
     if (should_stop() or getattr(storage,"PROVIDER",None)!="neon_object_storage"
             or not shutil.which("ffmpeg") or not shutil.which("ffprobe")):
@@ -88,10 +99,7 @@ def process_one(connection,storage,*,should_stop=lambda:False):
             return False
         # An interrupted upload is never re-encoded over a previously reserved
         # key. Its entire planned inventory remains available for cleanup.
-        cur.execute("""UPDATE mobster_hls_package SET
-            state=CASE WHEN state='staging' OR attempts>=3 THEN 'failed' ELSE 'pending' END,
-            lease_token=NULL,lease_until=NULL,next_attempt_at=now()
-            WHERE state IN ('processing','staging') AND lease_until<=now()""")
+        _expire_claims(cur)
         cur.execute("""SELECT 1 FROM mobster_hls_package WHERE state IN ('processing','staging')
             AND lease_until>now() LIMIT 1""")
         if cur.fetchone():
@@ -219,6 +227,7 @@ def cleanup_one(connection,storage):
     with connection.cursor() as cur:
         if not _lock(cur):
             return "busy"
+        _expire_claims(cur)
         cur.execute("""SELECT p.package_id::text,p.content_id::text,p.owner_id::text,
             p.source_sha256,p.source_version,p.state,p.reserved_bytes,p.stale_since
             FROM mobster_hls_package p
