@@ -360,6 +360,7 @@ private fun ExtractorScreen(
     val context = LocalContext.current
     val downloadScope = rememberCoroutineScope()
     val nativeFeedOwner by MobsterSession.accountId.collectAsState()
+    MobsterRealtimeLease(nativeFeedOwner)
     val legacyAuth = remember { com.google.firebase.auth.FirebaseAuth.getInstance() }
     var legacyFeedOwner by remember(legacyAuth) { mutableStateOf(legacyAuth.currentUser?.uid) }
     DisposableEffect(legacyAuth) {
