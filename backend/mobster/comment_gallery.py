@@ -117,7 +117,7 @@ def submit_gallery_comment(connection, account_id, payload, storage):
     return {"commentId": identifier, "state": "pending"}
 
 
-def gallery_grant(connection, account_id, identifier, storage, *, moderation=False):
+def gallery_grant(connection, account_id, identifier, storage, *, moderation=False, report_id=None):
     viewer, identifier = _id(account_id), _id(identifier)
     with connection.cursor() as cur:
         if moderation:
@@ -136,8 +136,15 @@ def gallery_grant(connection, account_id, identifier, storage, *, moderation=Fal
             raise ValueError("comment attachment unavailable")
         key,mime,digest,version,author,post,parent,state = row
         if moderation:
-            if state != "pending" or author == viewer:
+            if (state != ("approved" if report_id else "pending")) or author == viewer:
                 raise ValueError("comment attachment unavailable")
+            if report_id:
+                cur.execute("""SELECT 1 FROM mobster_content_report
+                    WHERE report_id=%s AND comment_id=%s AND post_id=%s
+                      AND state='pending' AND reporter_id<>%s FOR SHARE""",
+                    (_id(report_id),identifier,post,viewer))
+                if not cur.fetchone():
+                    raise ValueError("report preview unavailable")
             _eligible(cur, author, post)
             if parent:
                 _check_parent(cur, post, author, parent)
@@ -163,3 +170,39 @@ def gallery_grant(connection, account_id, identifier, storage, *, moderation=Fal
         raise UploadStorageUnavailable("comment attachment unavailable") from exc
     return {"assetId": identifier, "mediaType": "image", "mimeType": mime,
             "url": url, "expiresInSeconds": lifetime}
+
+
+def moderator_attachment_grant(connection, account_id, identifier, payload, storage, delivery):
+    """Preview only a reviewable comment, or a report assigned to no conflicted reviewer."""
+    from .comment_service import _check_attachment
+    from .creator_assets import resolve_asset
+    reviewer, identifier = _id(account_id), _id(identifier)
+    if not isinstance(payload,dict) or set(payload) not in (set(), {"reportId"}):
+        raise ValueError("invalid review preview request")
+    report_id = _id(payload["reportId"]) if "reportId" in payload else None
+    with connection.cursor() as cur:
+        _moderator(cur, reviewer)
+        cur.execute("""SELECT author_id::text,post_id::text,state,attachment_content_id::text,
+                              gallery_attachment_id::text
+            FROM mobster_post_comment WHERE comment_id=%s FOR SHARE""",(identifier,))
+        row = cur.fetchone()
+        if not row or row[0] == reviewer or row[2] != ("approved" if report_id else "pending"):
+            raise ValueError("comment attachment unavailable")
+        author, post, state, asset, gallery = row
+        if report_id:
+            cur.execute("""SELECT 1 FROM mobster_content_report
+                WHERE report_id=%s AND comment_id=%s AND post_id=%s
+                  AND state='pending' AND reporter_id<>%s FOR SHARE""",
+                (report_id,identifier,post,reviewer))
+            if not cur.fetchone():
+                raise ValueError("report preview unavailable")
+        _eligible(cur,author,post)
+        if asset:
+            _check_attachment(cur,author,asset)
+    if gallery:
+        return gallery_grant(connection,reviewer,gallery,storage,moderation=True,report_id=report_id)
+    if asset:
+        result = resolve_asset(connection,reviewer,asset,delivery)
+        if result is not None and result["mediaType"] == "image":
+            return result
+    raise ValueError("comment attachment unavailable")
