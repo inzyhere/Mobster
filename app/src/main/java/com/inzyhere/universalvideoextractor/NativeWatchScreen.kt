@@ -389,6 +389,18 @@ private fun PlayerScreen(
     val accountProfileRevision by YouTubeAccountSession.profileRevision.collectAsState()
     val mobsterCreatorFollows by MobsterCloudInteractions.creatorFollowsFlow.collectAsState()
     val actionScope = rememberCoroutineScope()
+    val ownedNativeDownload = MobsterCommunityMedia.isReference(url) &&
+        nativeLibraryOwner != null && nativeLibraryOwner == channelId
+    fun requestVideoDownload() {
+        if (!MobsterCommunityMedia.isReference(url)) {
+            showDownloadOptions = true
+        } else if (ownedNativeDownload) {
+            val owner = nativeLibraryOwner ?: return
+            actionScope.launch {
+                NativeMusicDownload.enqueueWithFeedback(context, PlayerQueueItem(url, title), owner)
+            }
+        }
+    }
     val isYouTubeCreator = platform.contains("youtube", true)
     val creatorKey = "$platform:" + channelId.ifBlank { channelUrl }.ifBlank { uploader }
     var creatorActionBusy by remember(creatorKey) { mutableStateOf(false) }
@@ -782,7 +794,8 @@ private fun PlayerScreen(
                         if (fullscreen) fullscreen = false
                         else { motion.settle(true); fullscreen = true }
                     },
-                    onDownload = { showDownloadOptions = true },
+                    onDownload = { requestVideoDownload() },
+                    allowNativeDownload = ownedNativeDownload,
                     presentationMotion = motion,
                     onMetadata = { description = it },
                     onVideoAspect = { sourceAspect = it },
@@ -1001,7 +1014,7 @@ private fun PlayerScreen(
                             Icon(Icons.Outlined.Share, contentDescription = null)
                             Text("Share")
                         }
-                        if (!MobsterCommunityMedia.isReference(url)) IconButton(onClick = { showDownloadOptions = true }) {
+                        if (!MobsterCommunityMedia.isReference(url) || ownedNativeDownload) IconButton(onClick = { requestVideoDownload() }) {
                             Icon(Icons.Outlined.Download, contentDescription = "Download video")
                         }
                     }
@@ -1175,7 +1188,8 @@ internal fun ResolvedMediaPlayer(
     initialPositionMs: Long = 0L,
     presentationMotion: MobsterPlayerMotion? = null,
     onClosePlayer: (() -> Unit)? = null,
-    onVideoAspect: (Float) -> Unit = {}
+    onVideoAspect: (Float) -> Unit = {},
+    allowNativeDownload: Boolean = false
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -2008,7 +2022,8 @@ internal fun ResolvedMediaPlayer(
                                 if (ownsPlayback()) showQualityDialog = true
                             }
                         )
-                        if (isFullscreen && isValidPlayerUrl(pageUrl) && !MobsterCommunityMedia.isReference(pageUrl)) {
+                        if (isFullscreen && ((isValidPlayerUrl(pageUrl) && !MobsterCommunityMedia.isReference(pageUrl)) ||
+                            allowNativeDownload)) {
                             DropdownMenuItem(
                                 text = { Text("Download") },
                                 leadingIcon = { Icon(Icons.Outlined.Download, null) },
