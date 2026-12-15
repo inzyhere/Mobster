@@ -1,0 +1,153 @@
+"""Generate one bounded poster from a verified immutable platform video.
+
+This is a derivative, not a safety verdict. Never fetch a URL supplied by users.
+"""
+import hashlib
+import os
+import re
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+from .comment_image import normalize_comment_image
+
+MAX_POSTER_BYTES = 256 * 1024
+DEFAULT_SOURCE_LIMIT = 128 * 1024**2
+HASH = re.compile(r"[0-9a-f]{64}")
+
+
+def poster_key(content_id, source_sha):
+    import uuid
+    if not isinstance(source_sha,str) or not HASH.fullmatch(source_sha):
+        raise ValueError("invalid source digest")
+    return "private/mobster/video-posters/" + str(uuid.UUID(str(content_id))) + "/" + source_sha
+
+
+def extract_poster(source, destination):
+    # Restricted local inputs, no audio, one frame, bounded output and runtime.
+    for seek in ("1", "0"):
+        Path(destination).unlink(missing_ok=True)
+        result = subprocess.run(
+            ["ffmpeg","-nostdin","-v","error","-y","-protocol_whitelist","file",
+             "-max_alloc","67108864","-threads","1","-ss",seek,"-i",str(source),
+             "-map","0:V:0","-an","-sn","-dn","-frames:v","1",
+             "-vf","scale=640:640:force_original_aspect_ratio=decrease",
+             "-filter_threads","1","-threads","1","-q:v","5","-fs",str(MAX_POSTER_BYTES),
+             "-f","image2",str(destination)],
+            stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+            timeout=35,check=False)
+        if result.returncode == 0 and Path(destination).is_file():
+            with open(destination,"rb") as stream:
+                data = stream.read(MAX_POSTER_BYTES+1)
+            if 0 < len(data) <= MAX_POSTER_BYTES:
+                clean = normalize_comment_image(data,"image/jpeg")
+                if len(clean) <= MAX_POSTER_BYTES:
+                    return clean
+    raise ValueError("poster extraction unavailable")
+
+
+def download_bounded(storage, key, destination, size, digest):
+    response = storage.client.get_object(Bucket=storage.bucket,Key=key)
+    body = response["Body"]
+    total = 0
+    sha = hashlib.sha256()
+    deadline = time.monotonic()+90
+    try:
+        if response.get("ContentLength") != size:
+            raise ValueError("source size changed")
+        with open(destination,"wb") as output:
+            for chunk in body.iter_chunks(chunk_size=1024**2):
+                total += len(chunk)
+                if total > size or time.monotonic()>deadline:
+                    raise ValueError("source transfer exceeded bound")
+                sha.update(chunk)
+                output.write(chunk)
+        if total != size or sha.hexdigest() != digest:
+            raise ValueError("source integrity mismatch")
+    finally:
+        body.close()
+
+
+def process_one(connection, storage, *, source_limit=DEFAULT_SOURCE_LIMIT):
+    if type(source_limit) is not int or not 1 <= source_limit <= 512*1024**2:
+        raise ValueError("invalid poster source limit")
+    # Serialize this low-throughput maintenance lane across workers.
+    # Commit or rollback releases the lock; no abandoned processing state.
+    with connection.cursor() as cur:
+        cur.execute("SELECT pg_try_advisory_xact_lock(hashtextextended(%s,0))",
+                    ("mobster:video-poster-worker:v1",))
+        if not cur.fetchone()[0]:
+            return False
+        cur.execute("""SELECT c.content_id::text,u.storage_object_key,u.verified_sha256,
+                              u.object_version,u.actual_size_bytes
+            FROM content_item c JOIN fluxhub_upload_session u ON u.content_id=c.content_id
+            JOIN fluxhub_account a ON a.account_id=c.creator_account_id
+            LEFT JOIN mobster_video_thumbnail t ON t.content_id=c.content_id
+            WHERE c.source_type='catalogue_asset' AND c.media_type='video'
+              AND c.mime_type IN ('video/mp4','video/webm')
+              AND c.visibility='public' AND c.publication_state='published'
+              AND c.rights_state='cleared' AND c.moderation_state='approved'
+              AND c.safety_state IN ('clean','unscanned') AND c.availability_state='available'
+              AND c.deleted_at IS NULL AND a.account_status='active'
+              AND u.creator_account_id=c.creator_account_id AND u.state='verified'
+              AND u.storage_provider='neon_object_storage'
+              AND u.actual_size_bytes BETWEEN 1 AND %s
+              AND u.storage_object_key='private/fluxhub/immutable/' || c.content_id::text || '/' || u.verified_sha256
+              AND u.object_version IS NOT NULL
+              AND (t.content_id IS NULL OR (t.source_sha256=u.verified_sha256 AND t.state='pending'
+                    AND t.attempts<3 AND t.next_attempt_at<=now()))
+            ORDER BY c.published_at DESC,c.content_id LIMIT 1 FOR UPDATE OF c SKIP LOCKED""",(source_limit,))
+        row = cur.fetchone()
+        if not row:
+            return False
+        cid,key,digest,version,size = row
+        cur.execute("""INSERT INTO mobster_video_thumbnail(content_id,source_sha256)
+            VALUES (%s,%s) ON CONFLICT (content_id) DO NOTHING""",(cid,digest))
+        cur.execute("""UPDATE mobster_video_thumbnail SET attempts=attempts+1
+            WHERE content_id=%s AND source_sha256=%s AND state='pending' RETURNING attempts""",(cid,digest))
+        attempt = cur.fetchone()[0]
+        try:
+            if storage.get_object_version(key,digest)!=version:
+                raise ValueError("source changed")
+            with tempfile.TemporaryDirectory(prefix="mobster-poster-") as folder:
+                source = Path(folder)/"video"
+                download_bounded(storage,key,source,int(size),digest)
+                data = extract_poster(source,Path(folder)/"poster.jpg")
+            fingerprint = hashlib.sha256(data).hexdigest()
+            dest = poster_key(cid,digest)
+            storage.client.put_object(Bucket=storage.bucket,Key=dest,Body=data,
+                ContentType="image/jpeg",CacheControl="private, no-store")
+            # Read the small derivative back, bounded by the generated byte count.
+            with tempfile.TemporaryDirectory(prefix="mobster-poster-check-") as folder:
+                download_bounded(storage,dest,Path(folder)/"poster.jpg",len(data),fingerprint)
+            poster_version = storage.get_object_version(dest,fingerprint)
+            if storage.get_object_version(key,digest)!=version:
+                raise ValueError("source changed")
+        except Exception:
+            cur.execute("""UPDATE mobster_video_thumbnail SET state=%s,
+                next_attempt_at=now()+interval '1 hour' WHERE content_id=%s""",
+                ("failed" if attempt>=3 else "pending",cid))
+            return True
+        cur.execute("""UPDATE mobster_video_thumbnail SET state='ready',
+            thumbnail_sha256=%s,object_version=%s WHERE content_id=%s""",
+            (fingerprint,poster_version,cid))
+        cur.execute("UPDATE content_item SET has_thumbnail=TRUE WHERE content_id=%s",(cid,))
+        return True
+
+
+def resolve_poster(connection, storage, asset_id, source_sha, expires_in):
+    with connection.cursor() as cur:
+        cur.execute("""SELECT thumbnail_sha256,object_version FROM mobster_video_thumbnail
+            WHERE content_id=%s AND source_sha256=%s AND state='ready'""",(asset_id,source_sha))
+        row = cur.fetchone()
+    if not row:
+        return None
+    digest,version = row
+    key = poster_key(asset_id,source_sha)
+    if not isinstance(digest,str) or not HASH.fullmatch(digest):
+        return None
+    if storage.get_object_version(key,digest)!=version:
+        return None
+    url,_ = storage.create_media_url(key,"image/jpeg",expires_in=min(expires_in,300))
+    return url
