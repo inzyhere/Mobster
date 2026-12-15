@@ -19,6 +19,11 @@ MAX_OUTPUT = 64*1024**2
 LOCK = "mobster:rendition-worker:v1"
 
 
+def output_limit(quality):
+    # Upper bound for the configured bitrate, audio, MP4 overhead and muxing slack.
+    return min(MAX_OUTPUT, (QUALITIES[quality]+96000)*MAX_DURATION//8*5//4+2*1024**2)
+
+
 def rendition_key(cid,digest,version,quality):
     if not isinstance(digest,str) or not HASH.fullmatch(digest) or quality not in QUALITIES:
         raise ValueError("invalid rendition identity")
@@ -58,6 +63,7 @@ def encode(source,destination,quality):
     if min(w,h)<=quality or duration>MAX_DURATION or max(w,h)/min(w,h)>3:
         return None
     rate=QUALITIES[quality]
+    limit=output_limit(quality)
     scale=f"scale=trunc(iw*{quality}/min(iw\\,ih)/2)*2:trunc(ih*{quality}/min(iw\\,ih)/2)*2,setsar=1"
     subprocess.run(["ffmpeg","-nostdin","-v","error","-y","-protocol_whitelist","file",
         "-max_alloc","67108864","-threads","1","-i",str(source),
@@ -65,7 +71,7 @@ def encode(source,destination,quality):
         "-sn","-dn","-vf",scale,"-filter_threads","1","-c:v","libx264","-pix_fmt","yuv420p",
         "-preset","veryfast","-threads","2","-b:v",str(rate),"-maxrate",str(rate),
         "-bufsize",str(rate*2),"-c:a","aac","-b:a","96000","-ac","2",
-        "-movflags","+faststart","-fs",str(MAX_OUTPUT),str(destination)],
+        "-movflags","+faststart","-fs",str(limit),str(destination)],
         stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
         timeout=240,check=True)
     ow,oh,od,codec,oa=probe(destination)
@@ -74,7 +80,7 @@ def encode(source,destination,quality):
     if (min(ow,oh)!=quality or ow>w or oh>h or codec!="h264"
             or bool(audio)!=bool(oa) or (oa and oa!=["aac"])
             or abs(od-duration)>max(.15,min(.5,duration*.02))
-            or not 1<=size<=MAX_OUTPUT):
+            or not 1<=size<=limit):
         raise ValueError("rendition verification failed")
     digest=hashlib.sha256()
     with destination.open("rb") as stream:
@@ -124,11 +130,11 @@ def process_one(connection,storage):
         ident=(cid,digest,version,quality)
         if not existing:
             owner_limit,total_limit=quota_limits()
-            if not reserve_capacity(cur,owner,MAX_OUTPUT,owner_limit=owner_limit,total_limit=total_limit):
+            if not reserve_capacity(cur,owner,output_limit(quality),owner_limit=owner_limit,total_limit=total_limit):
                 return False
             cur.execute("""INSERT INTO mobster_video_rendition
                 (content_id,owner_id,source_sha256,source_version,quality,state,reserved_bytes)
-                VALUES (%s,%s,%s,%s,%s,'pending',%s)""",(cid,owner,digest,version,quality,MAX_OUTPUT))
+                VALUES (%s,%s,%s,%s,%s,'pending',%s)""",(cid,owner,digest,version,quality,output_limit(quality)))
         cur.execute("""UPDATE mobster_video_rendition SET attempts=attempts+1,
             next_attempt_at=now()+interval '30 minutes'
             WHERE content_id=%s AND source_sha256=%s AND source_version=%s AND quality=%s
