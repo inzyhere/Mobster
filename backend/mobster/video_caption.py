@@ -142,6 +142,7 @@ def transcribe_window(source, folder, runtime, start_ms, expected_duration):
         wav.setframerate(16000)
         wav.writeframes(raw)
     executable,model=runtime
+    Path(str(output)+".json").unlink(missing_ok=True)
     subprocess.run([executable,"-m",model,"-f",str(chunk),"-l","auto",
         "-t","2","-ng","-oj","-of",str(output)],stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,timeout=900,check=True)
@@ -179,8 +180,7 @@ def reserve_traffic(cur, size, limit):
     return cur.rowcount==1
 
 
-def download_terabox(cloud, owner, upload, provider_version, size, digest, destination):
-    """Use only the existing approved relay. No arbitrary URL or token export."""
+def creator_source_transfer(cloud, owner, upload, provider_version, size):
     from .creator_multipart_store import load_multipart_target
     from .terabox_transfer import Transfer
     with cloud.connect() as db:
@@ -188,10 +188,19 @@ def download_terabox(cloud, owner, upload, provider_version, size, digest, desti
     if (target.provider!="terabox" or state!="completed" or target.size_bytes!=size
             or namespace!=cloud.namespace or not cloud.approved(subject)
             or not isinstance(provider_version,str) or not provider_version.isdigit()
-            or size>cloud.limit or size>cloud.remaining()):
+            or size>cloud.limit):
         raise ValueError("approved creator source unavailable")
     transfer=Transfer(cloud,owner,target.connection_id,expected_provider="terabox",
         expected_subject=subject,expected_bucket=target.bucket,expected_bucket_id=namespace)
+    return transfer,target,subject,namespace
+
+
+def download_terabox(cloud, owner, upload, provider_version, size, digest, destination):
+    """Use only the existing approved relay. No arbitrary URL or token export."""
+    from .creator_multipart_store import load_multipart_target
+    if size>cloud.remaining():
+        raise ValueError("creator relay budget unavailable")
+    transfer,target,subject,namespace=creator_source_transfer(cloud,owner,upload,provider_version,size)
     # The provider adapter verifies exact fs_id/path/size and charges its own
     # shared traffic budget before reading the range. Verify the complete hash.
     observed=hashlib.sha256()
@@ -217,7 +226,7 @@ def download_terabox(cloud, owner, upload, provider_version, size, digest, desti
 
 def process_one(connection,storage,runtime,*,terabox=None,should_stop=lambda: False):
     platform=getattr(storage,"PROVIDER",None)=="neon_object_storage"
-    if not runtime or not (platform or terabox):
+    if should_stop() or not runtime or not (platform or terabox):
         return False
     limit=traffic_limit()
     if not limit:
@@ -309,6 +318,9 @@ def process_one(connection,storage,runtime,*,terabox=None,should_stop=lambda: Fa
                 elif provider=="terabox" and terabox is not None:
                     if not downloaded:
                         download_terabox(terabox,owner,key,provider_version,size,digest,source)
+                    else:
+                        transfer,target,_,_=creator_source_transfer(terabox,owner,key,provider_version,size)
+                        transfer.link(target,provider_version)
                 else:
                     raise ValueError("source provider unavailable")
                 downloaded=True
