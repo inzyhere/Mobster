@@ -355,3 +355,28 @@ longer directly update the shared load control. Device measurements, actual
 buffering behavior, promoted Shorts standby adaptive ownership and native
 grant renewal remain pending. No production mutation, schema change,
 deployment, APK build or CI dispatch.
+
+## Shorts adaptive controller ownership checkpoint
+
+A promoted standby previously kept its warm-up-only load control and
+854-pixel/1.5 Mbps track envelope while the primary player retained the
+adaptive controller. The existing Shorts coordinator now retains the
+standby's load control and transfers the existing adaptive controller
+role to the active player on promotion or return to primary. The
+previous listener/analytics controller is detached before a new one
+attaches; a same-player bind retains the controller. Warm-up remains
+conservative, and its failure listener ignores errors after promotion.
+Reset, active source replacement, standby disposal and release use the
+same ownership lifecycle. No additional player is constructed and no
+active source is rebuilt merely to transfer adaptive ownership.
+
+The exact pure Kotlin ownership helper (Git blob
+cf5b3e25fa8986450ba7bf16feb7aad174a9155e) compiled and passed isolated
+lifecycle checks for ordering, repeated binds, stale disposal, failed
+attach, recovery and idempotent clear, plus 10,000 balanced simulated
+handoffs. Three repository JUnit cases authored but not run. Static
+inspection confirmed ownership transfer at promotion, primary return,
+reset and release. Actual Media3 listener timing, promoted-device
+buffering, combined allocator pressure and grant renewal still require
+device verification. Existing standby/preload eligibility and player
+count are unchanged. No production mutation, deployment, APK or CI.
