@@ -338,7 +338,7 @@ internal fun ShortsFeedScreen(
         var liveRequest: kotlinx.coroutines.Deferred<MobsterNativeLiveApi.Page?>? = null
         try {
             val prefs = requestOwner.preferences(context, "mobster_shorts")
-            val cacheKey = "shorts_page_$nextPage"
+            val cacheKey = "shorts_page_v2_$nextPage"
             run {
                 val cached = if (append) null else withContext(Dispatchers.IO) { MobsterDiscoveryPageCache.read(prefs,cacheKey) }
                 if (!currentRequest()) return

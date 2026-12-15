@@ -630,6 +630,7 @@ fun VideoDiscoverySection(
     var initialPagePrefetchStarted by remember { mutableStateOf(false) }
     var manuallyClosedVideo by remember { mutableStateOf("") }
     val suppressionRevision by MobsterCreatorSuppression.changes.collectAsState()
+    val retentionOrder by rememberUpdatedState(displayKeys)
     // Only compact the settled generic Home list. Keyed LazyColumn rows keep
     // the viewport anchored; Discover retains its index-bound decoder window.
     LaunchedEffect(interestOwner,feedQuery,requestGeneration,homeScreenResumed,liveSurface) {
@@ -638,12 +639,15 @@ fun VideoDiscoverySection(
             if(loading || listState.isScrollInProgress || activePlayer!=null ||
                 VideoPresentation.active || MobsterPlaybackService.isPlaying ||
                 showNativeRooms || showOpenDiscovery || communitySelection!=null) emptyList()
-            else retiredHomePrefix(displayKeys,listState.layoutInfo.visibleItemsInfo
+            else retiredHomePrefix(retentionOrder,listState.layoutInfo.visibleItemsInfo
                 .mapNotNull { it.key as? String }.toSet())
         }.distinctUntilChanged().collect { prefix ->
             if(prefix.isEmpty() || loading || listState.isScrollInProgress ||
-                activePlayer!=null || VideoPresentation.active || MobsterPlaybackService.isPlaying) return@collect
-            val remove=prefix.toHashSet()
+                activePlayer!=null || VideoPresentation.active || MobsterPlaybackService.isPlaying ||
+                showNativeRooms || showOpenDiscovery || communitySelection!=null) return@collect
+            val latest=retiredHomePrefix(retentionOrder,listState.layoutInfo.visibleItemsInfo
+                .mapNotNull { it.key as? String }.toSet()).toHashSet()
+            val remove=prefix.filter { it in latest }.toHashSet()
             val removedProvider=videos.filter { it.url in remove }
             val removedNative=nativeMedia.filter { it.reference in remove || "native:"+it.id in remove }
             if(removedProvider.isEmpty() && removedNative.isEmpty()) return@collect
@@ -1386,7 +1390,7 @@ fun VideoDiscoverySection(
             val layout = listState.layoutInfo
             val center = (layout.viewportStartOffset + layout.viewportEndOffset) / 2
             layout.visibleItemsInfo.mapNotNull { info ->
-                val video = mixedRows.getOrNull(info.index - videoItemsStartIndex)?.first ?: return@mapNotNull null
+                val video = (info.key as? String)?.let(displayVideoRows::get)?.first ?: return@mapNotNull null
                 video to abs((info.offset + info.size / 2) - center)
             }.minByOrNull { it.second }?.first
         }.distinctUntilChanged().debounce(180).collect { candidate ->

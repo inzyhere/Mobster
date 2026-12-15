@@ -25,6 +25,7 @@ internal object MobsterDiscoveryPageCache {
         val result=JSONArray()
         if(source==null) return result
         val seen=HashSet<String>()
+        var chars=2
         for(i in 0 until source.length()) {
             if(result.length()>=MAX_ROWS) break
             val row=source.optJSONObject(i) ?: continue
@@ -40,18 +41,20 @@ internal object MobsterDiscoveryPageCache {
             for(field in listOf("duration","width","height","view_count","like_count","channel_follower_count"))
                 safe.put(field,row.optLong(field).coerceIn(0L,2_000_000_000L))
             // Keep each saved payload under the transport cap, including Unicode/JSON escaping.
-            if(result.toString().length+safe.toString().length+2>MAX_CHARS-256) break
+            val length=safe.toString().length+1
+            if(chars+length>MAX_CHARS-256) break
             result.put(safe)
+            chars+=length
         }
         return result
     }
 
     fun read(prefs:SharedPreferences,key:String):String? = synchronized(lock) {
         val now=System.currentTimeMillis()
-        val at=prefs.getLong(key+"_at",0L)
-        val raw=prefs.getString(key,null)
+        val at=runCatching { prefs.getLong(key+"_at",0L) }.getOrDefault(0L)
+        val raw=runCatching { prefs.getString(key,null) }.getOrNull()
         if(raw==null || raw.length>MAX_CHARS || at<=0 || now<at || now-at>TTL) {
-            if(raw!=null) prefs.edit().remove(key).remove(key+"_at").apply()
+            prefs.edit().remove(key).remove(key+"_at").apply()
             return@synchronized null
         }
         runCatching {
@@ -70,7 +73,8 @@ internal object MobsterDiscoveryPageCache {
             JSONObject().put("ok",true).put("has_more",input.optBoolean("has_more",true))
                 .put("videos",rows).toString().takeIf { it.length<=MAX_CHARS } else null
         val all=prefs.all
-        val entries=all.keys.filter { it.startsWith(prefix) && !it.endsWith("_at") }
+        val entries=all.keys.filter { it.startsWith(prefix+"v2_") && !it.endsWith("_at") &&
+            (all[it] as? String)?.length?.let { length -> length<=MAX_CHARS }==true }
             .associateWith { all[it+"_at"] as? Long ?: 0L }.toMutableMap()
         if(payload!=null) entries[key]=now else entries.remove(key)
         val keep=retainedPageCacheKeys(entries,now,ttl=TTL)
