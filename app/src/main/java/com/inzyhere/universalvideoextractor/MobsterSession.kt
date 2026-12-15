@@ -194,7 +194,7 @@ internal object MobsterSession {
         // Serialize refresh, but don't hold up unrelated requests during cloud transfers.
         val transfer = path.startsWith("/me/storage/") || path == "/me/uploads/policy" || path == "/community/comment-media"
         val token = lock.withLock {
-            if (requestGuard != null && !requestGuard()) throw kotlinx.coroutines.CancellationException("Stale request")
+            if (requestGuard != null && !requestGuard()) throw AccountError(409, "Stale request", "stale_push_request")
             val requestedOwner = expectedId ?: throw AccountError(401, "Sign in to your Mobster account.")
             var saved = session?.takeIf { it.getString("accountId") == requestedOwner }
                 ?: throw AccountError(401, "Sign in to your Mobster account.")
@@ -204,7 +204,7 @@ internal object MobsterSession {
                 // navigating away can leave a consumed token on disk.
                 saved = rotateAndSave(saved, requestedOwner)
             }
-            if (requestGuard != null && !requestGuard()) throw kotlinx.coroutines.CancellationException("Stale request")
+            if (requestGuard != null && !requestGuard()) throw AccountError(409, "Stale request", "stale_push_request")
             if (transfer) return@withLock saved.getString("accessToken")
             try {
                 return@withContext call(method, path, body, saved.getString("accessToken"), idempotencyKey, feedSession)

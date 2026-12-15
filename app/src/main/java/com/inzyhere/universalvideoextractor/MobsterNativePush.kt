@@ -193,7 +193,7 @@ class MobsterNativePushWorker(context: Context, params: WorkerParameters): Corou
         } catch(cancelled:CancellationException) {
             throw cancelled
         } catch(failure:AccountError) {
-            if(failure.status==401 || failure.status==400 || failure.code=="push_unavailable") return Result.success()
+            if(failure.status==401 || failure.status==400 || failure.code=="push_unavailable" || failure.code=="stale_push_request") return Result.success()
             return if(runAttemptCount<5) Result.retry() else Result.failure()
         } catch(_:Exception) {
             return if(runAttemptCount<5) Result.retry() else Result.failure()
