@@ -15,6 +15,7 @@ from collections import defaultdict
 from .realtime_events import account_uuid, cursor_value, enabled, replay
 from .realtime_producers import drain
 from .realtime_followers import drain_followers
+from .publication_notifications import drain_publication_notices
 from . import realtime_scopes as scopes
 from . import realtime_presence as presence
 
@@ -207,6 +208,16 @@ class Gateway:
                         self.pending_wakeup.set()
                 except Exception:
                     LOG.warning("Realtime follower relay unavailable")
+                try:
+                    for _ in range(4):
+                        processed=await asyncio.get_running_loop().run_in_executor(
+                            self.executor,drain_publication_notices,self.connect)
+                        if not processed:
+                            break
+                    else:
+                        self.pending_wakeup.set()
+                except Exception:
+                    LOG.warning("Publication notification relay unavailable")
                 for _ in range(8):
                     count=await asyncio.get_running_loop().run_in_executor(
                         self.executor,drain,self.connect)
