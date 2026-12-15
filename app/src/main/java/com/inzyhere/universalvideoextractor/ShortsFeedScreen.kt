@@ -1497,6 +1497,7 @@ private fun ShortInlinePlayer(
             val videoHeaders = readSafePlaybackHeaders(result.optJSONObject("video_headers"))
             val audioHeaders = readSafePlaybackHeaders(result.optJSONObject("audio_headers"))
             val subtitleConfigurations = buildList {
+                MobsterNativeCaption.configuration(result, pageUrl)?.let { add(it) }
                 val subtitleArray = result.optJSONArray("subtitles")
                 if (subtitleArray != null) for (subtitleIndex in 0 until subtitleArray.length()) {
                     val track = subtitleArray.optJSONObject(subtitleIndex) ?: continue
