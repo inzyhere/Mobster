@@ -182,11 +182,15 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
     }?.value.takeIf { realtime.owner==owner && realtime.online }
     LaunchedEffect(owner,post.id,reactionSnapshot) {
         if (busy || reactionSnapshot.isNullOrEmpty() || MobsterSession.accountId.value!=owner) return@LaunchedEffect
-        val result=runCatching {
-            val items=JSONObject(reactionSnapshot).getJSONArray("items")
-            (0 until items.length()).map { items.getJSONObject(it) }
-                .firstOrNull { it.optString("postId")==post.id }
+        val items=runCatching {
+            val array=JSONObject(reactionSnapshot).getJSONArray("items")
+            List(array.length()) { array.getJSONObject(it) }
         }.getOrNull() ?: return@LaunchedEffect
+        val result=items.firstOrNull { it.optString("postId")==post.id }
+        if (result==null) {
+            onHide(false)
+            return@LaunchedEffect
+        }
         applyReaction(result)
         commentCount=result.optLong("commentCount").coerceAtLeast(0L)
     }
