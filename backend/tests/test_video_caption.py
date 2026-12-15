@@ -134,7 +134,7 @@ class CaptionSourceTests(unittest.TestCase):
             patch("backend.mobster.creator_multipart_store.load_multipart_target",return_value=current), \
             patch("backend.mobster.terabox_transfer.Transfer") as factory:
             transfer=factory.return_value
-            transfer.read.side_effect=lambda *args: iter([b"abc"])
+            transfer.read.side_effect=lambda *args: (chunk for chunk in [b"abc"])
             dest=Path(folder)/"source"
             download_terabox(cloud,"owner","upload","42",3,hashlib.sha256(b"abc").hexdigest(),dest)
             self.assertEqual(dest.read_bytes(),b"abc")
