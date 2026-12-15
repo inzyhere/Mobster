@@ -22,7 +22,8 @@ internal class VideoSource(
     val audio: String,
     val audioHeaders: Map<String, String>,
     val subtitles: List<MediaItem.SubtitleConfiguration>,
-    val nativeSessionGeneration: Long? = null
+    val nativeSessionGeneration: Long? = null,
+    val nativeHlsDeadlineMs: Long? = null
 ) {
     val separate = video.isNotBlank() && audio.isNotBlank()
 
@@ -58,10 +59,10 @@ internal fun MobsterPlaybackService.LocalBinder.submitVideo(
             .setSubtitleConfigurations(subtitles).build()
         val primary = MediaPlaybackCache.mediaSourceFactory(context.applicationContext,
             if (separate) videoHeaders else headers, playbackIdentity = page,
-            sessionGeneration = nativeSessionGeneration).createMediaSource(item)
+            sessionGeneration = nativeSessionGeneration, nativeHlsDeadlineMs = nativeHlsDeadlineMs).createMediaSource(item)
         val media = if (separate) {
             val sound = MediaPlaybackCache.mediaSourceFactory(context.applicationContext, audioHeaders, playbackIdentity = page,
-                sessionGeneration = nativeSessionGeneration)
+                sessionGeneration = nativeSessionGeneration, nativeHlsDeadlineMs = nativeHlsDeadlineMs)
                 .createMediaSource(MediaItem.fromUri(audio))
             MergingMediaSource(true, primary, sound)
         } else primary
