@@ -41,4 +41,10 @@ class MobsterRealtimeMailboxTest {
         assertEquals(0L, realtimeOpeningRemainingMs(26_000L, 26_000L))
         assertEquals(0L, realtimeOpeningRemainingMs(26_000L, 30_000L))
     }
+    @Test fun initialFrameOnlyRequiredForResetOrScope() {
+        assertTrue(realtimeNeedsInitialFrame(null, false))
+        assertTrue(realtimeNeedsInitialFrame(null, true))
+        assertTrue(realtimeNeedsInitialFrame("0", true))
+        assertFalse(realtimeNeedsInitialFrame("0", false))
+    }
 }
