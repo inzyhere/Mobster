@@ -81,16 +81,24 @@ def _annotate_attachments(cur, items):
     ids = [item["commentId"] for item in items]
     if not ids:
         return
-    cur.execute("""SELECT m.comment_id,c.content_id,c.mime_type FROM mobster_post_comment m
+    # Both attachment types are mutually exclusive by the comment constraint.
+    # Read the bounded page in a single snapshot; retain both verification gates.
+    cur.execute("""SELECT m.comment_id,c.content_id,c.mime_type,false AS gallery
+        FROM mobster_post_comment m
         JOIN content_item c ON c.content_id=m.attachment_content_id AND c.creator_account_id=m.author_id
-        WHERE m.comment_id=ANY(%s::uuid[]) AND """ + ASSET_GATE + " AND " + _ATTACHMENT_GATE, (ids,))
-    found = {str(row[0]): {"assetId": str(row[1]), "mimeType": row[2]} for row in cur.fetchall()}
-    cur.execute("""SELECT c.comment_id,m.media_id,m.mime_type FROM mobster_post_comment c
+        WHERE m.comment_id=ANY(%s::uuid[]) AND """ + ASSET_GATE + " AND " + _ATTACHMENT_GATE + """
+        UNION ALL
+        SELECT c.comment_id,m.media_id,m.mime_type,true AS gallery
+        FROM mobster_post_comment c
         JOIN mobster_comment_media m ON m.media_id=c.gallery_attachment_id
           AND m.author_id=c.author_id AND m.post_id=c.post_id
-        WHERE c.comment_id=ANY(%s::uuid[]) AND m.object_version IS NOT NULL""", (ids,))
-    found.update({str(row[0]): {"assetId": str(row[1]), "mimeType": row[2],
-                               "source": "comment_gallery"} for row in cur.fetchall()})
+        WHERE c.comment_id=ANY(%s::uuid[]) AND m.object_version IS NOT NULL""", (ids, ids))
+    found = {}
+    for comment_id, asset_id, mime, gallery in cur.fetchall():
+        attachment = {"assetId": str(asset_id), "mimeType": mime}
+        if gallery:
+            attachment["source"] = "comment_gallery"
+        found[str(comment_id)] = attachment
     for item in items:
         item["attachment"] = found.get(item["commentId"])
 
