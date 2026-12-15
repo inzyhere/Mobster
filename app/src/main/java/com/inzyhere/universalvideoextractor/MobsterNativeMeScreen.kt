@@ -44,6 +44,7 @@ internal fun MobsterNativeMeScreen(
                 "moderation" -> MobsterNativeReportQueue(accountId, onBack = { collection = null })
                 "account-search" -> MobsterNativeAccountSearch(accountId, onBack = { collection = null })
                 "hidden-creators" -> MobsterHiddenCreatorsScreen(accountId, onBack = { collection = null })
+                "subscriptions" -> MobsterExternalSubscriptionsScreen(accountId, onBack = { collection = null })
                 "public-profile" -> MobsterNativePublicProfile(accountId, accountId, onBack = { collection = null })
                 "followers", "following", "blocked" -> MobsterNativeRelationshipsScreen(
                     accountId, accountId, kind, onBack = { collection = null })
@@ -159,6 +160,7 @@ internal fun MobsterNativeMeScreen(
             NativeMeDestination(Icons.Outlined.PlaylistPlay, "Saved playlists") { collection = "saved-playlists" }
             NativeMeDestination(Icons.Outlined.MusicNote, "Saved music") { collection = "saved-music" }
             NativeMeDestination(Icons.Outlined.ThumbUp, "Liked videos") { collection = "liked" }
+            NativeMeDestination(Icons.Outlined.Person, "Subscriptions") { collection = "subscriptions" }
         }
         HorizontalDivider()
         Text("Your content", style = MaterialTheme.typography.titleMedium)

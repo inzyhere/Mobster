@@ -5,6 +5,8 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
@@ -51,6 +53,12 @@ internal object MobsterExternalSubscriptions {
                 if(owner!=null) refresh(owner)
             }
         }
+        scope.launch {
+            MobsterRealtime.view.map { it.owner to (it.revisions["relationships"] ?: 0L) }
+                .distinctUntilChanged().collectLatest { (owner,revision) ->
+                    if(owner!=null && revision>0L) refresh(owner)
+                }
+        }
     }
 
     fun refreshAsync() {
@@ -63,6 +71,7 @@ internal object MobsterExternalSubscriptions {
         try {
             val result=linkedMapOf<String,Entry>()
             var cursor:String?=null
+            val visited=mutableSetOf<String>()
             do {
                 val path=PATH+(cursor?.let { "?after="+Uri.encode(it) } ?: "")
                 val response=MobsterSession.authenticated("GET",path,expectedId=owner)
@@ -74,7 +83,7 @@ internal object MobsterExternalSubscriptions {
                     result[item.key]=item
                 }
                 val next=response.optString("nextCursor").takeIf { !response.isNull("nextCursor") && it.isNotBlank() }
-                require(next==null || (cursor==null || next>cursor))
+                require(next==null || visited.add(next))
                 cursor=next
             } while(cursor!=null)
             if(MobsterSession.accountId.value==owner) mutable.value=State(owner,result.values.toList())
