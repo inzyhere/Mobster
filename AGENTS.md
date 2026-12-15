@@ -8,6 +8,18 @@ Build Mobster for millions of ordinary users. Evaluate decisions from their pers
 - Avoid unnecessary features, settings, buttons, and complexity. Keep implementation details out of the user experience.
 - Deliver functional features. Exclude prototypes, placeholders, and fake-data simulations from the product.
 
+## Mandatory product rule: fewer destinations, less friction
+
+- Make Mobster as hassle-free as possible. Keep the experience neat, clean and minimal; use product judgment to place features where they are useful instead of exposing the architecture to users.
+- Do not introduce a separate feed or navigation tab for every format, provider, following/subscription relationship, live stream or Pulse feature. Prefer a shared ranked experience and contextual actions.
+- A vertical immersive feed may combine eligible Shorts, live broadcasts with Pulse, and image posts/carousels. Use the appropriate renderer and controls for each item; images do not need video controls. Pulse remains live-only, ephemeral and excluded from ranking.
+- Use native following and Mobster-owned external subscriptions as candidate retrieval and ranking signals within existing discovery surfaces. Do not build a dedicated Following feed by default. Keep the subscription list for relationship management, not as another feed.
+- Maintain useful distinct workflows only when they materially reduce friction (for example dedicated audio playback, search, creation, account/library). Avoid duplicate routes, unnecessary filters, toggles, menus and parallel discovery surfaces.
+- Notifications are on by default, with no in-app category preference UI. Respect OS notification permissions and settings; deliver meaningful activity rather than ephemeral reaction spam.
+- Before adding a destination, identify what existing destination or contextual interaction can serve the same need. Before removing or merging a destination, preserve its useful functionality, accessibility, playback continuity and backend contracts. Validate the actual UX and performance; do not claim a redesign is implemented solely because it is documented.
+
+See `docs/MOBSTER_HASSLE_FREE_PRODUCT_RULE.md` for the binding product direction. This rule supersedes earlier proposals that call for additional dedicated feeds by default.
+
 ## Budget and infrastructure
 
 - The total budget is ₹0. Use free APIs and infrastructure. Exclude dependencies that require future payment and reliance on Render's limited free tier.

@@ -4,6 +4,10 @@
 **Scope:** Mobster's live-stream viewing experience, including eligible currently-live broadcasts from supported external providers. This does not require the stream to be hosted by Mobster.  
 **Branch:** `feature/mobster-discovery-feed`
 
+## Navigation constraint
+
+Pulse belongs inside the live viewing experience, including eligible live cards in a mixed immersive vertical feed alongside Shorts and image posts. Do not create a dedicated Pulse feed or an extra Live feed simply to expose Pulse. Mount Pulse only for verified live content; never carry it onto image posts or recorded videos. The [hassle-free product rule](MOBSTER_HASSLE_FREE_PRODUCT_RULE.md) governs navigation. Preserve the existing privacy, ephemerality, accessibility and no-ranking boundaries.
+
 ## 1. Product promise
 
 Pulse makes a livestream feel like a shared live event. A viewer should feel that they are *inside the moment with other people*, not alone in front of a video. The audience is part of the experience, in the way a concert crowd is part of a performance.
