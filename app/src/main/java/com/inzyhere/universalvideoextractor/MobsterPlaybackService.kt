@@ -646,8 +646,9 @@ class MobsterPlaybackService : MediaSessionService() {
                     ?: homePreloadPolicy.currentIndex.takeIf { it != C.INDEX_UNSET } ?: 0
                 homePreloadPolicy.currentIndex = index
                 preloadManager.setCurrentPlayingIndex(index)
-                preloadManager.invalidate()
             }
+            trimHomeSources()
+            preloadManager.invalidate()
             val targetPosition = startPositionMs ?: if (resumeSavedPosition)
                 preferences.getLong(positionKey(playbackKey), 0L) else null
             targetPosition?.let { player.seekTo(it.coerceAtLeast(0L)) }
@@ -862,19 +863,7 @@ class MobsterPlaybackService : MediaSessionService() {
                 if (updated != previous && ::preloadManager.isInitialized) {
                     homePreloadPolicy.tuning = updated
                     adaptiveQualityController?.refreshPolicy()
-                    val center = homePreloadPolicy.currentIndex
-                    if (center != C.INDEX_UNSET) {
-                        val iterator = preloadedHomeSources.entries.iterator()
-                        while (iterator.hasNext()) {
-                            val entry = iterator.next()
-                            if (entry.key != activePlaybackKey &&
-                                kotlin.math.abs(entry.value.index - center) > updated.preloadDepth
-                            ) {
-                                preloadManager.remove(entry.value.source)
-                                iterator.remove()
-                            }
-                        }
-                    }
+                    trimHomeSources()
                     preloadManager.invalidate()
                     android.util.Log.i(
                         "MobsterPlaybackMetrics",
@@ -1284,6 +1273,19 @@ class MobsterPlaybackService : MediaSessionService() {
         )
     }
 
+    // Called after active source attachment, never while evicting the outgoing
+    // player source before the handoff has been committed.
+    private fun trimHomeSources() {
+        val evictions = playbackSourceEvictions(
+            preloadedHomeSources.mapValues { it.value.index }, activePlaybackKey,
+            homePreloadPolicy.currentIndex.takeUnless { it == C.INDEX_UNSET },
+            currentPlaybackTuning().preloadDepth
+        )
+        evictions.forEach { key ->
+            preloadedHomeSources.remove(key)?.let { preloadManager.remove(it.source) }
+        }
+    }
+
     private fun registerHomePreload(pageUrl: String, title: String, payload: String, index: Int) {
         if (!::preloadManager.isInitialized || activeAudioOnly || index < 0 || destroying ||
             MobsterInstantPlaybackEngine.speculationPaused()) return
@@ -1326,17 +1328,8 @@ class MobsterPlaybackService : MediaSessionService() {
                 fingerprint, nowMs + ttlMs, scopedGeneration)
             preloadManager.add(source, index)
             preloadManager.setCurrentPlayingIndex(homePreloadPolicy.currentIndex)
+            trimHomeSources()
             preloadManager.invalidate()
-            val iterator = preloadedHomeSources.entries.iterator()
-            while (iterator.hasNext()) {
-                val entry = iterator.next()
-                if (kotlin.math.abs(entry.value.index - homePreloadPolicy.currentIndex) > currentPlaybackTuning().preloadDepth &&
-                    entry.key != activePlaybackKey
-                ) {
-                    preloadManager.remove(entry.value.source)
-                    iterator.remove()
-                }
-            }
             android.util.Log.d(
                 "MobsterPlaybackMetrics",
                 "surface=home source_registered index=" + index +
