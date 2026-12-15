@@ -327,33 +327,6 @@ fun VideoDiscoverySection(
         MobsterFeedRestore.index(it.rows, it.anchor) { row -> row.url }
     } ?: 0
     val listState = rememberLazyListState(restoredIndex, navigationSnapshot?.offset ?: 0)
-    androidx.compose.runtime.DisposableEffect(navigationCache, navigationKey) {
-        onDispose {
-            if (!liveSurface && !loading && videos.isNotEmpty()) {
-                val anchor = listState.layoutInfo.visibleItemsInfo.firstOrNull { visible ->
-                    videos.any { it.url == visible.key }
-                }?.key as? String
-                val safeRows = MobsterFeedRestore.window(videos.filter {
-                    MobsterFeedRestore.publicPage(it.url)
-                }, anchor) { it.url }.map { it.copy(thumbnail = MobsterFeedRestore.publicArtwork(it.thumbnail),
-                        creatorAvatar = "", sourceUrl = "", channelUrl = "", licenseUrl = "") }
-                if (safeRows.isNotEmpty()) navigationCache?.write(navigationKey,
-                    HomeNavigationSnapshot(safeRows, feedQuery, page, hasMore,
-                        anchor?.takeIf { key -> safeRows.any { it.url == key } },
-                        if (anchor == listState.layoutInfo.visibleItemsInfo.firstOrNull()?.key)
-                            listState.firstVisibleItemScrollOffset else 0))
-            }
-        }
-    }
-    MobsterFeedCheckpoint(navigationKey, !liveSurface && navigationCache != null) {
-        if (!loading && feedQuery == initialFeedQuery && videos.isNotEmpty()) {
-            val visible = listState.layoutInfo.visibleItemsInfo.firstOrNull { info -> videos.any { it.url == info.key } }
-            val anchor = visible?.key as? String
-            navigationCache?.disk?.write(navigationKey, MobsterFeedDiskStore.Snapshot(
-                videos.map { row -> MobsterFeedDiskStore.Row(row.url, row.title, row.uploader, row.platform, row.thumbnail, row.duration) },
-                anchor, if (visible?.index == listState.firstVisibleItemIndex) listState.firstVisibleItemScrollOffset else 0, page))
-        }
-    }
     var discoveryHeaderVisible by remember { mutableStateOf(true) }
     LaunchedEffect(listState) {
         var previousIndex = 0
@@ -550,6 +523,41 @@ fun VideoDiscoverySection(
         else if(!rankReady) displayVideoRows.keys.toList()
         else rankedKeys.mapNotNull { id -> if(id in displayRoomRows) id else rankToDisplay[id]?.takeIf { it in displayVideoRows } }
     if(liveSurface && previousCommunityOrder!=displayKeys) SideEffect { previousCommunityOrder=displayKeys }
+    // Checkpoint the displayed order, never transient rooms or private grants.
+    fun homeSnapshot(limit:Int):FeedSnapshotSelection<FeedVideo> {
+        val visible=listState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }
+        val index=visible.firstNotNullOfOrNull { key -> displayKeys.indexOf(key).takeIf { it>=0 } } ?: 0
+        return selectFeedSnapshot(displayKeys,index,limit) { key ->
+            val row=displayVideoRows[key]?.first
+            row?.takeIf { !it.isLive && it.liveStatus !in setOf("is_live","is_upcoming","post_live") &&
+                MobsterFeedRestore.publicPage(it.url) }?.copy(
+                thumbnail=MobsterFeedRestore.publicArtwork(row.thumbnail),
+                creatorAvatar="",sourceUrl="",channelUrl="",licenseUrl="")
+        }
+    }
+    fun homeOffset(anchor:String?):Int =
+        if(anchor!=null && anchor==listState.layoutInfo.visibleItemsInfo.firstOrNull()?.key)
+            listState.firstVisibleItemScrollOffset else 0
+    val saveHomeMemory by rememberUpdatedState<()->Unit>({
+        if(!liveSurface && !loading && feedQuery==initialFeedQuery) {
+            val saved=homeSnapshot(MobsterFeedRestore.MAX_ROWS)
+            val anchor=saved.anchor?.url
+            if(saved.rows.isNotEmpty()) navigationCache?.write(navigationKey,
+                HomeNavigationSnapshot(saved.rows,feedQuery,page,hasMore,anchor,homeOffset(anchor)))
+        }
+    })
+    androidx.compose.runtime.DisposableEffect(navigationCache,navigationKey) {
+        onDispose { saveHomeMemory() }
+    }
+    MobsterFeedCheckpoint(navigationKey,!liveSurface && navigationCache!=null) {
+        if(!loading && feedQuery==initialFeedQuery) {
+            val saved=homeSnapshot(MobsterFeedDiskStore.MAX_ROWS)
+            val anchor=saved.anchor?.url
+            if(saved.rows.isNotEmpty()) navigationCache?.disk?.write(navigationKey,MobsterFeedDiskStore.Snapshot(
+                saved.rows.map { row -> MobsterFeedDiskStore.Row(row.url,row.title,row.uploader,row.platform,
+                    row.thumbnail,row.duration,row.width,row.height) },anchor,homeOffset(anchor),page))
+        }
+    }
     fun openCommunityViewer(selected: String) {
         val rows=displayKeys.mapNotNull { rowKey ->
             val room=displayRoomRows[rowKey]
@@ -620,8 +628,6 @@ fun VideoDiscoverySection(
     // Further pages are requested from the scroll buffer, never from playback.
     var initialPagePrefetchStarted by remember { mutableStateOf(false) }
     var manuallyClosedVideo by remember { mutableStateOf("") }
-    var stagedVideos by remember(requestGeneration, feedQuery) { mutableStateOf<MobsterStagedBatch<FeedVideo>?>(null) }
-    var stagingBusy by remember { mutableStateOf(false) }
     val suppressionRevision by MobsterCreatorSuppression.changes.collectAsState()
     LaunchedEffect(interestOwner, suppressionRevision, videos, feedQuery) {
         // Suppression is a recommendation preference, not a ban on explicit searches.
@@ -634,7 +640,6 @@ fun VideoDiscoverySection(
                 if (!VideoPresentation.active) MobsterPlaybackService.stopForSurfaceChange()
             }
             videos = filtered
-            stagedVideos = null
         }
     }
     // Recompute only local category labels. Existing rows and the scroll anchor
@@ -664,8 +669,7 @@ fun VideoDiscoverySection(
                 legacyOwner != FirebaseAuth.getInstance().currentUser?.uid) return@LaunchedEffect
             if (categories != null && categories != learnedCategories) {
                 learnedCategories = categories
-                stagedVideos = null
-            }
+                }
             delay(15_000L)
         }
     }
@@ -1215,11 +1219,13 @@ fun VideoDiscoverySection(
 
     // Warm only nearby static posters; live manifests remain on-demand.
     MobsterArtworkLookahead(homeScreenResumed && !liveSurface, requestGeneration, 640, 360) {
-        val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-        if (last < 0) emptyList() else MobsterArtworkBudget.upcoming(
-            last - videoItemsStartIndex, mixedRows.size,
-            if (playbackTuning.fastNetwork) 4 else 2
-        ).mapNotNull { mixedRows.getOrNull(it)?.first?.thumbnail }
+        val last=listState.layoutInfo.visibleItemsInfo.asReversed().firstNotNullOfOrNull { info ->
+            (info.key as? String)?.let { displayKeys.indexOf(it).takeIf { index -> index>=0 } }
+        } ?: -1
+        if(last<0) emptyList() else MobsterArtworkBudget.upcoming(last,displayKeys.size,
+            if(playbackTuning.fastNetwork) 4 else 2).mapNotNull { index ->
+            displayVideoRows[displayKeys[index]]?.first?.takeUnless { MobsterCommunityMedia.isReference(it.url) }?.thumbnail
+        }
     }
 
     // Resolve the active player's immediate successor only. Scrolling without
@@ -1239,6 +1245,8 @@ fun VideoDiscoverySection(
             .mapNotNull { index -> playbackRows.getOrNull(index)?.takeUnless {
                 it.isLive || MobsterCommunityMedia.isReference(it.url) || MobsterPlaybackRouter.youtubeVideoId(it.url) != null
             }?.let { index to it } }
+        // A re-ranked successor at the same index must evict the old warm source.
+        MobsterPlaybackService.retainHomeSuccessor(activeUrl,candidates.firstOrNull()?.second?.url)
         kotlinx.coroutines.coroutineScope {
             candidates.map { (candidateIndex, candidate) ->
                 async {
@@ -1455,43 +1463,15 @@ fun VideoDiscoverySection(
             val last = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
             val nearTail = MobsterFeedLookahead.needsPage(layout.totalItemsCount, last,
                 if (liveSurface) MobsterFeedLookahead.LIVE else MobsterFeedLookahead.HOME)
-            if (homeScreenResumed && !showNativeRooms && !showOpenDiscovery && communitySelection==null && !loading && !retryScheduled && !stagingBusy && hasMore &&
+            if (homeScreenResumed && !showNativeRooms && !showOpenDiscovery && communitySelection==null && !loading && !retryScheduled && hasMore &&
                 videos.isNotEmpty() && (!initialPagePrefetchStarted || nearTail))
                 Triple(requestGeneration, feedQuery, page + 1) else null
         }.filterNotNull().distinctUntilChanged().collect { (generation, search, next) ->
-            if (generation == requestGeneration && homeScreenResumed && !showNativeRooms && !showOpenDiscovery && communitySelection==null && !loading && !retryScheduled && !stagingBusy) {
+            if (generation == requestGeneration && homeScreenResumed && !showNativeRooms && !showOpenDiscovery && communitySelection==null && !loading && !retryScheduled) {
                 initialPagePrefetchStarted = true
                 load(search, next, append = true)
             }
         }
-    }
-
-    MobsterStagingPoll(Pair(requestGeneration, feedQuery), homeScreenResumed && !liveSurface,
-        eligible = {
-            val batch = stagedVideos
-            if (batch != null && !MobsterFeedStaging.fresh(android.os.SystemClock.elapsedRealtime(), batch.issued, liveSurface))
-                stagedVideos = null
-            !loading && !retryScheduled && !stagingBusy && !showOpenDiscovery && !showNativeRooms &&
-                stagedVideos == null && videos.isNotEmpty() && feedQuery == initialFeedQuery &&
-                MobsterAudioWarmupPolicy.networkAllowed(context)
-        }) {
-        val generation = requestGeneration
-        val term = feedQuery
-        val nativeOwner = MobsterSession.accountId.value
-        val legacyOwner = FirebaseAuth.getInstance().currentUser?.uid
-        val interestSnapshot = learnedCategories
-        stagingBusy = true
-        try {
-            val response = MobsterFeedStaging.discovery(context, term, navigationKey, videos.map { it.url })
-            if (response.optBoolean("ok") && generation == requestGeneration && feedQuery == term &&
-                nativeOwner == MobsterSession.accountId.value && legacyOwner == FirebaseAuth.getInstance().currentUser?.uid &&
-                interestSnapshot == learnedCategories && homeScreenResumed && !showOpenDiscovery && !showNativeRooms) {
-                val rows = MobsterFeedStaging.unseen(parseDiscoveryVideos(response).filter {
-                    MobsterFeedRestore.publicPage(it.url)
-                }, videos) { MobsterFeedIdentity.key(it.url) }
-                if (rows.isNotEmpty()) stagedVideos = MobsterStagedBatch(rows)
-            }
-        } finally { stagingBusy = false }
     }
 
     val providerOwner by MobsterSession.accountId.collectAsState()
@@ -1872,22 +1852,6 @@ fun VideoDiscoverySection(
             }
         }
     }
-    }
-    stagedVideos?.let { batch ->
-        MobsterNewContentBanner(batch.rows.size, !loading && !stagingBusy && !retryScheduled,
-            onShow = {
-                stagedVideos = null
-                if (MobsterFeedStaging.fresh(android.os.SystemClock.elapsedRealtime(), batch.issued, liveSurface)) {
-                    val newRows = MobsterFeedStaging.unseen(batch.rows, videos) { MobsterFeedIdentity.key(it.url) }
-                    if (newRows.isNotEmpty()) {
-                        val first = videoItemsStartIndex + mixedRows.size
-                        videos = videos + newRows
-                        scope.launch { listState.scrollToItem(first) }
-                    }
-                }
-            }, onDismiss = { stagedVideos = null },
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = 104.dp),
-            noun = if (liveSurface) "live candidates" else "videos")
     }
     androidx.compose.material.pullrefresh.PullRefreshIndicator(
         refreshing = refreshing,

@@ -138,7 +138,8 @@ internal object MobsterInstantPlaybackEngine {
             memoryInfo.availMem >= 300L * 1024L * 1024L
         // Two ahead is reserved for devices with memory headroom and measured
         // network capacity. Metered/data-saver/low-memory conditions stay conservative.
-        val depth = if (enoughMemory && fastNetwork) 2 else 1
+        val lowRam = runCatching { activityManager.isLowRamDevice }.getOrDefault(true)
+        val depth = if (enoughMemory && fastNetwork && unmetered && !lowRam) 2 else 1
         return if (depth == 2) {
             Tuning(
                 preloadDepth = 2,

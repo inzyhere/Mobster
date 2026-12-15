@@ -247,24 +247,27 @@ internal fun ShortsFeedScreen(
     val selectedUrl = navigationSnapshot?.anchor ?: initialVideos.getOrNull(initialIndex)?.let(::shortsDedupKey)
     val deduplicatedIndex = videos.indexOfFirst { shortsDedupKey(it) == selectedUrl }
     val pager = rememberPagerState(initialPage = deduplicatedIndex.coerceAtLeast(0), pageCount = { videos.size })
-    DisposableEffect(navigationCache, initialVideos) {
+    fun clipSnapshot(limit:Int):FeedSnapshotSelection<ShortFeedVideo> =
+        selectFeedSnapshot(videos,pager.settledPage,limit) { row ->
+            row.takeIf { it.isClip && MobsterFeedRestore.publicPage(it.url) }?.copy(
+                thumbnail=MobsterFeedRestore.publicArtwork(row.thumbnail),
+                creatorAvatar="",sourceUrl="",channelUrl="",licenseUrl="")
+        }
+    DisposableEffect(navigationCache,initialVideos) {
         onDispose {
-            if (!loading && videos.isNotEmpty()) {
-                val anchor = videos.getOrNull(pager.settledPage)?.let(::shortsDedupKey)
-                val safeRows = MobsterFeedRestore.window(videos.filter {
-                    it.isClip && MobsterFeedRestore.publicPage(it.url)
-                }, anchor, identity = ::shortsDedupKey).map { it.copy(thumbnail = MobsterFeedRestore.publicArtwork(it.thumbnail),
-                        creatorAvatar = "", sourceUrl = "", channelUrl = "", licenseUrl = "") }
-                if (safeRows.isNotEmpty()) navigationCache?.write("shorts",
-                    ShortsNavigationSnapshot(safeRows, page, hasMore, anchor))
+            if(!loading && videos.isNotEmpty()) {
+                val saved=clipSnapshot(MobsterFeedRestore.MAX_ROWS)
+                if(saved.rows.isNotEmpty()) navigationCache?.write("shorts",
+                    ShortsNavigationSnapshot(saved.rows,page,hasMore,saved.anchor?.let(::shortsDedupKey)))
             }
         }
     }
-    MobsterFeedCheckpoint("shorts", navigationCache != null) {
-        if (!loading && videos.isNotEmpty()) {
-            navigationCache?.disk?.write("shorts", MobsterFeedDiskStore.Snapshot(
-                videos.filter { it.isClip }.map { row -> MobsterFeedDiskStore.Row(row.url, row.title, row.uploader, row.platform, row.thumbnail, row.duration, row.width, row.height) },
-                videos.getOrNull(pager.settledPage)?.takeIf { it.isClip }?.url, 0, page))
+    MobsterFeedCheckpoint("shorts",navigationCache!=null) {
+        if(!loading && videos.isNotEmpty()) {
+            val saved=clipSnapshot(MobsterFeedDiskStore.MAX_ROWS)
+            if(saved.rows.isNotEmpty()) navigationCache?.disk?.write("shorts",MobsterFeedDiskStore.Snapshot(
+                saved.rows.map { row -> MobsterFeedDiskStore.Row(row.url,row.title,row.uploader,row.platform,
+                    row.thumbnail,row.duration,row.width,row.height) },saved.anchor?.url,0,page))
         }
     }
     val musicActive by MobsterPlaybackService.musicSessionActive.collectAsState()

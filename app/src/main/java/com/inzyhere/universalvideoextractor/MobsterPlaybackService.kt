@@ -1502,6 +1502,24 @@ class MobsterPlaybackService : MediaSessionService() {
             }
         }
 
+        /** Drop obsolete speculative Home sources without touching the active player or Music. */
+        internal fun retainHomeSuccessor(activeUrl:String, nextUrl:String?) {
+            val service=runningInstance ?: return
+            if(!service::player.isInitialized || !service::preloadManager.isInitialized ||
+                service.activeAudioOnly || service.activePlaybackKey!=activeUrl) return
+            val iterator=service.preloadedHomeSources.entries.iterator()
+            var changed=false
+            while(iterator.hasNext()) {
+                val entry=iterator.next()
+                if(entry.key!=activeUrl && entry.key!=nextUrl) {
+                    service.preloadManager.remove(entry.value.source)
+                    iterator.remove()
+                    changed=true
+                }
+            }
+            if(changed) service.preloadManager.invalidate()
+        }
+
         /** Main-thread, best-effort warmup: never create/restart a stopped service. */
         internal fun submitHomePreload(activeUrl: String, pageUrl: String, title: String,
                                        payload: String, index: Int, activeIndex: Int) {
