@@ -436,6 +436,10 @@ fun VideoDiscoverySection(
     var nativeMedia by remember(interestOwner) { mutableStateOf<List<NativePost>>(emptyList()) }
     var nativeRefresh by remember(interestOwner) { mutableIntStateOf(0) }
     val publicationRevision by MobsterHomePublication.revision.collectAsState()
+    val remoteContentRevision=MobsterRealtimeRevision(interestOwner,"content","relationships")
+    MobsterRealtimeRefresh(interestOwner,remoteContentRevision,!homeScreenResumed || liveSurface || communitySelection!=null) {
+        nativeRefresh++
+    }
     var nativePageState by remember(interestOwner, feedQuery, publicationRevision, nativeRefresh) {
         mutableStateOf<NativePage?>(null)
     }
