@@ -227,6 +227,10 @@ class FeedHttpApi:
         live_grant_route = bool(live_grant_match or live_edge_match)
         live_chat_match = re.fullmatch(r"/live/rooms/([0-9a-f-]{36})/chat(?:/(remove|moderation|report))?", path)
         pulse_match = re.fullmatch(r"/live/rooms/([0-9a-f-]{36})/pulse(?:/(pause|[0-9a-f-]{36}/(?:join|leave)))?", path)
+        external_pulse_match = re.fullmatch(r"/live/external/(live_[0-9a-f]{64})/pulse/(snapshot|create|[0-9a-f-]{36}/(?:join|leave))",path)
+        if external_pulse_match and method!="POST":
+            return self._response(start_response,"405 Method Not Allowed",
+                self._problem(request_id,405,"method_not_allowed","Method Not Allowed"))
         if pulse_match and method not in ({"GET","POST"} if pulse_match.group(2) is None else {"POST"}):
             return self._response(start_response,"405 Method Not Allowed",
                 self._problem(request_id,405,"method_not_allowed","Method Not Allowed"))
@@ -357,7 +361,7 @@ class FeedHttpApi:
             return self._response(start_response, "405 Method Not Allowed", self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
         if (music_playback_match or music_download_match or music_eligibility_match or music_library_match or music_playlist_tracks_match or music_creator_route or music_open_route or video_provider_route) and method != "GET":
             return self._response(start_response, "405 Method Not Allowed", self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
-        if path not in {"/feed", "/feed/events", "/feed/feedback", "/social/posts", "/topics"} and not is_rights_route and not is_review_route and not is_review_queue_route and not is_content_review_route and not is_content_review_queue_route and not asset_rights_submit_route and not asset_rights_review_route and not asset_rights_queue_route and not asset_moderation_route and not asset_moderation_queue_route and not asset_status_route and not asset_download_route and not asset_publish_route and not is_upload_create_route and not is_upload_finalize_route and not is_auth_route and not is_account_security_route and not is_owner_uploads_route and not is_my_profile_route and not is_account_profile_route and not is_username_claim_route and not is_library_route and not is_engagement_sync_route and not is_creator_suppression_route and not is_community_route and not is_notification_route and not is_follow_route and not is_post_like_route and not is_comment_route and not discussion_resolve and not gallery_submit and not gallery_match and not is_comment_review_route and not is_community_media_route and not is_relationship_read and not is_block_route and not is_account_search and not is_asset_grant and not is_avatar_route and not is_report_route and not is_report_review_route and not is_withdraw_route and not is_review_access_route and not is_safety_queue_route and not is_preview_route and not music_playback_match and not music_download_match and not music_eligibility_match and not music_policy_match and not music_policy_queue and not music_library_match and not music_playlist_route and not music_playlist_tracks_match and not music_creator_route and not music_open_route and not video_provider_route and not provider_batch_route and not live_control_route and not pulse_match:
+        if path not in {"/feed", "/feed/events", "/feed/feedback", "/social/posts", "/topics"} and not is_rights_route and not is_review_route and not is_review_queue_route and not is_content_review_route and not is_content_review_queue_route and not asset_rights_submit_route and not asset_rights_review_route and not asset_rights_queue_route and not asset_moderation_route and not asset_moderation_queue_route and not asset_status_route and not asset_download_route and not asset_publish_route and not is_upload_create_route and not is_upload_finalize_route and not is_auth_route and not is_account_security_route and not is_owner_uploads_route and not is_my_profile_route and not is_account_profile_route and not is_username_claim_route and not is_library_route and not is_engagement_sync_route and not is_creator_suppression_route and not is_community_route and not is_notification_route and not is_follow_route and not is_post_like_route and not is_comment_route and not discussion_resolve and not gallery_submit and not gallery_match and not is_comment_review_route and not is_community_media_route and not is_relationship_read and not is_block_route and not is_account_search and not is_asset_grant and not is_avatar_route and not is_report_route and not is_report_review_route and not is_withdraw_route and not is_review_access_route and not is_safety_queue_route and not is_preview_route and not music_playback_match and not music_download_match and not music_eligibility_match and not music_policy_match and not music_policy_queue and not music_library_match and not music_playlist_route and not music_playlist_tracks_match and not music_creator_route and not music_open_route and not video_provider_route and not provider_batch_route and not live_control_route and not pulse_match and not external_pulse_match:
             return self._response(start_response, "404 Not Found",
                                   self._problem(request_id, 404, "not_found", "Not Found"))
         if (path in {"/feed", "/feed/feedback", "/topics", "/moderation/rights-declarations", "/moderation/social-posts", "/moderation/asset-rights-declarations", "/moderation/catalogue-assets"} and method != "GET") or ((asset_status_route or asset_download_route) and method != "GET") or (
@@ -395,6 +399,48 @@ class FeedHttpApi:
                     result = chat.review(account_id, payload) if reports else chat.review_global(account_id, payload)
                 connection.commit()
                 return self._response(start_response, "200 OK", result)
+            if external_pulse_match:
+                from .native_pulse import ExternalPulse, enabled as pulse_enabled
+                from .external_pulse_status import identity, verified_status
+                if not pulse_enabled() or os.getenv("MOBSTER_EXTERNAL_PULSE_ENABLED","false").lower()!="true":
+                    return self._response(start_response,"503 Service Unavailable",
+                        self._problem(request_id,503,"pulse_unavailable","Pulse unavailable"))
+                if not account_id:
+                    raise PermissionError("sign-in required")
+                if environ.get("QUERY_STRING",""):
+                    raise ValueError("invalid Pulse query")
+                key,operation=external_pulse_match.groups()
+                payload=self._read_json(environ)
+                if not isinstance(payload,dict) or not {"provider","providerStreamId"}<=set(payload):
+                    raise ValueError("missing external stream identity")
+                provider,native_id=identity(key,payload["provider"],payload["providerStreamId"])
+                fields={k:v for k,v in payload.items() if k not in {"provider","providerStreamId"}}
+                if operation in {"snapshot"} or operation.endswith("/leave"):
+                    if fields:
+                        raise ValueError("invalid Pulse fields")
+                elif operation=="create":
+                    if set(fields)!={"momentId","expression"}:
+                        raise ValueError("invalid Pulse fields")
+                elif set(fields)!={"expression"}:
+                    raise ValueError("invalid Pulse fields")
+                status="unverifiable" if operation.endswith("/leave") else verified_status(
+                    self.connection_factory,key,provider,native_id)
+                if not operation.endswith("/leave") and status!="live":
+                    code={"ended":"stream_not_live","upcoming":"stream_not_live",
+                          "unavailable":"stream_unavailable"}.get(status,"stream_unverifiable")
+                    return self._response(start_response,"409 Conflict",
+                        self._problem(request_id,409,code,"External live stream unavailable"))
+                connection=self.connection_factory()
+                pulse=ExternalPulse(connection,key,status)
+                if operation=="snapshot":
+                    result=pulse.snapshot(account_id,pulse.scope)
+                elif operation=="create":
+                    result=pulse.create(account_id,pulse.scope,fields)
+                else:
+                    moment,action=operation.split("/")
+                    result=pulse.join(account_id,pulse.scope,moment,fields) if action=="join" else pulse.leave(account_id,pulse.scope,moment)
+                connection.commit()
+                return self._response(start_response,"200 OK",result)
             if pulse_match:
                 from .native_pulse import NativePulse, enabled as pulse_enabled
                 if not live_control_enabled() or not pulse_enabled():
