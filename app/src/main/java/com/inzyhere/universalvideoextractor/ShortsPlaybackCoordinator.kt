@@ -260,7 +260,12 @@ internal class ShortsPlaybackCoordinator(context: Context) {
 
     /** Register a fully configured source. Duplicate URLs update their feed ranking. */
     fun register(mediaItem: MediaItem, mediaSource: MediaSource, index: Int,
-                 standbyFactory: (() -> MediaSource)? = null, quality: Int = 0) {
+                 standbyFactory: (() -> MediaSource)? = null) {
+        registerWithQuality(mediaItem,mediaSource,index,standbyFactory,0)
+    }
+
+    private fun registerWithQuality(mediaItem: MediaItem, mediaSource: MediaSource, index: Int,
+                                    standbyFactory: (() -> MediaSource)?, quality: Int) {
         if (released) return
         val mediaId = mediaItem.mediaId.ifBlank { mediaItem.localConfiguration?.uri?.toString().orEmpty() }
         if (mediaId.isBlank()) return
@@ -325,7 +330,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
             .build()
         // Register removes the old source and any matching standby. The new
         // source is prepared on primary even when the outgoing clip was paused.
-        register(item,source,index,quality=quality)
+        registerWithQuality(item,source,index,null,quality)
         activate(mediaId,index,resume,volume==0f,preparePaused=true,
             startPositionMs=position,restoreParameters=parameters,restoreVolume=volume)
         return activeMediaId == mediaId && activeQuality == quality
