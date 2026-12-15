@@ -17,10 +17,7 @@ import org.json.JSONObject
 @Composable
 internal fun MobsterNativeNotificationScreen(owner: String, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
-    MobsterRealtimeLease(owner)
-    val realtime by MobsterRealtime.view.collectAsState()
-    val revision = realtime.revisions["notifications"].takeIf { realtime.owner==owner } ?: 0L
-    var appliedRevision by remember(owner) { mutableLongStateOf(-1L) }
+    val revision = MobsterRealtimeRevision(owner,"notifications","relationships","content","comments")
     var items by remember(owner) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var cursor by remember(owner) { mutableStateOf<String?>(null) }
     var busy by remember(owner) { mutableStateOf(true) }
@@ -38,11 +35,10 @@ internal fun MobsterNativeNotificationScreen(owner: String, onBack: () -> Unit) 
         loaded = true
     }
 
-    LaunchedEffect(owner,revision,busy) {
-        if (appliedRevision==revision || (busy && loaded)) return@LaunchedEffect
-        try { load(); appliedRevision=revision; error="" }
+    LaunchedEffect(owner) {
+        try { load(); error="" }
         catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { error = "Could not load notifications."; appliedRevision=revision }
+        catch (_: Exception) { error = "Could not load notifications." }
         finally { busy = false }
     }
 
@@ -57,6 +53,8 @@ internal fun MobsterNativeNotificationScreen(owner: String, onBack: () -> Unit) 
             finally { busy = false }
         }
     }
+
+    MobsterRealtimeRefresh(owner,revision,busy) { run { load() } }
 
     fun update(id: String, action: String) = run {
         MobsterSession.authenticated("POST", "/me/notifications",
