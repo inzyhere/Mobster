@@ -140,3 +140,42 @@ Rehearsal and release procedure:
 
 Audit completed; rehearsal execution, feature smoke tests and production release
 are not complete. No schema or data changes were made by this audit.
+
+### Rehearsal result (2026-12-15)
+
+With explicit approval, migrations 061–089 were applied on the existing
+`mobster-native-migration-rehearsal` branch only, using four guarded
+transactional batches with ledger checks, transaction advisory locks and
+checksums calculated from the canonical SQL bodies. The rehearsal ledger now
+contains 001–089; all 29 new checksums independently match, and historical
+001–060 match the previously audited production ledger. No missing or unknown
+versions, unchecked checksums, invalid indexes, unvalidated constraints or
+disabled user triggers were observed. Production remains at 060.
+
+Subsequent real PostgreSQL smoke probes passed using synthetic, transactionally
+rolled-back fixtures:
+
+- Discussion target creation, attachment-only comment creation and retirement
+  after attachment deletion; comment-like notification creation, visibility,
+  self-notification rejection and blocked-actor exclusion.
+- Follow invalidation staging; publication queue admission, follower-only
+  visibility, scheduled-to-trusted-broadcast transition and Live job admission,
+  and rejection of ended rooms. The initial probe without a trusted ingest
+  receipt correctly did not create a Live job; the corrected probe supplied
+  the existing monotonic start receipt.
+- Native and external Pulse scopes, participants and 90-second expiry
+  constraint; external subscription relationship event; 300 journal emissions
+  retaining the latest 256 consecutive events without cross-account leakage.
+- Native Music relevance query before/after bounded topic hydration returned
+  identical rows with real SQL fixtures: exact title (tier 6) precedes a newer
+  partial title (tier 4), and a matching video is excluded.
+
+Post-probe checks confirmed zero synthetic probe accounts/content, nine
+existing catalogue rows and the original disabled realtime producer setting.
+The probes did not commit test rows or send external notifications; identity
+sequences can advance even when a transaction rolls back.
+
+This is database-level validation, not execution of the Python backend
+integration suite. No API deployment, device playback, WebSocket transport,
+push delivery or pool reuse verification was performed. Production migration
+and deployment still require explicit approval and the release gates above.
