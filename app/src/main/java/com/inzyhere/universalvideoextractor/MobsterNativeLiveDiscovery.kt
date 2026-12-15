@@ -49,19 +49,19 @@ internal fun MobsterNativeLiveDiscovery(onDismiss: () -> Unit,
     }
     Dialog(onDismissRequest = { close() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(Modifier.fillMaxSize().padding(16.dp)) {
+            val selectedRoom = watching
+            if (selectedRoom != null && owner != null && !managing) {
+                key(owner,selectedRoom.roomId) {
+                    MobsterImmersiveLiveViewer(owner!!,selectedRoom,onClose={close()})
+                }
+            } else Column(Modifier.fillMaxSize().padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(if (managing) "Live studio" else "Mobster Live rooms", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                     if (owner != null && !managing && watching == null) TextButton(onClick = { managing = true }) { Text("Studio") }
                     IconButton(onClick = { close() }) { Icon(Icons.Outlined.Close, if (watching != null) "Close playback" else "Close rooms") }
                 }
-                val selected = watching
                 if (managing && owner != null) {
                     key(owner) { MobsterLiveStudio(owner!!, Modifier.weight(1f)) }
-                } else if (selected != null && owner != null) {
-                    key(owner, selected.roomId) {
-                        MobsterProtectedLivePlayer(owner!!, selected, Modifier.weight(1f))
-                    }
                 } else {
                     if (!MobsterLivePlayback.configured) Text("Room discovery only · Streaming not configured",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
