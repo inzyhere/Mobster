@@ -1727,6 +1727,9 @@ internal fun ResolvedMediaPlayer(
             player.addListener(trackListener)
             onDispose { player.removeListener(trackListener) }
         }
+        LaunchedEffect(ownsCurrentMedia) {
+            if (!ownsCurrentMedia) showQualityDialog = false
+        }
         LaunchedEffect(player, pageUrl, autoplayMuted, attachedExistingSource) {
             if (ownsPlayback()) {
                 if (attachedExistingSource || recoveryVolume != null) muted = player.volume == 0f
@@ -1799,12 +1802,12 @@ internal fun ResolvedMediaPlayer(
             }
             Box(surfaceModifier) {
 
-                if (isLiveStream) {
+                if (ownsCurrentMedia && isLiveStream) {
                     Surface(
                         modifier = Modifier.align(
                             Alignment.TopStart
                         ).zIndex(1f).padding(12.dp).then(
-                            if (canSeekToLive) Modifier.clickable { player.seekToDefaultPosition() }
+                            if (canSeekToLive) Modifier.clickable { if (ownsPlayback()) player.seekToDefaultPosition() }
                             else Modifier
                         ),
                         color = MobsterPalette.BrandRed,
@@ -1898,7 +1901,7 @@ internal fun ResolvedMediaPlayer(
                 MobsterPlayerTopActions(
                     controlsVisible = fullscreenControlsVisible,
                     captionsEnabled = subtitlesEnabled,
-                    showPlayerMenu = showPlayerMenu && isFullscreen,
+                    showPlayerMenu = ownsCurrentMedia && showPlayerMenu && isFullscreen,
                     showCaptions = false,
                     onToggleCaptions = {
                         revealFullscreenControls()
@@ -1926,8 +1929,10 @@ internal fun ResolvedMediaPlayer(
                         Row(Modifier.horizontalScroll(rememberScrollState())) {
                             listOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { rate ->
                                 TextButton(onClick = {
-                                    player.setPlaybackSpeed(rate)
-                                    speed = rate
+                                    if (ownsPlayback()) {
+                                        player.setPlaybackSpeed(rate)
+                                        speed = rate
+                                    }
                                     closeMenu()
                                 }) { Text("${rate}×") }
                             }
@@ -1946,8 +1951,10 @@ internal fun ResolvedMediaPlayer(
                             leadingIcon = { Icon(if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp, null) },
                             onClick = {
                                 closeMenu()
-                                muted = !muted
-                                player.volume = if (muted) 0f else 1f
+                                if (ownsPlayback()) {
+                                    muted = player.volume > 0f
+                                    player.volume = if (muted) 0f else 1f
+                                }
                             }
                         )
                         DropdownMenuItem(
@@ -1955,7 +1962,7 @@ internal fun ResolvedMediaPlayer(
                             leadingIcon = { Icon(Icons.Outlined.ClosedCaption, null) },
                             onClick = {
                                 closeMenu()
-                                showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_TEXT, "Subtitles") {
+                                if (ownsPlayback()) showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_TEXT, "Subtitles") {
                                     Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
                                 }
                             }
@@ -1964,7 +1971,7 @@ internal fun ResolvedMediaPlayer(
                             text = { Text("Video quality") },
                             onClick = {
                                 closeMenu()
-                                showQualityDialog = true
+                                if (ownsPlayback()) showQualityDialog = true
                             }
                         )
                         if (isFullscreen && isValidPlayerUrl(pageUrl) && !MobsterCommunityMedia.isReference(pageUrl)) {
