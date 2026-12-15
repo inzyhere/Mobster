@@ -51,7 +51,8 @@ private fun JSONObject.valueOrEmpty(key: String) = if (isNull(key)) "" else optS
 private val fileTitle = Regex("""(?i).*\.(jpe?g|png|gif|webp|mp4|webm|mp3|mov|m4a|wav)$""")
 
 /** One representation across ranked feed, creator pages and community. */
-internal class NativePost(val row: JSONObject) {
+internal class NativePost(val row: JSONObject, private val exposureOwner:String?=null,
+                          private val exposureToken:String?=null) {
     val asset = row.optString("sourceType") == "catalogue_asset" || row.has("assetId")
     val id = UUID.fromString(row.optString("postId").takeUnless { asset }
         ?: row.optString("contentId", row.optString("assetId"))).toString()
@@ -68,6 +69,20 @@ internal class NativePost(val row: JSONObject) {
     val reference = MobsterCommunityMedia.reference(id, asset)
     val public = row.optString("publicationState", "published") == "published" &&
         row.optString("moderationState", "approved") == "approved" && row.optString("visibility", "public") == "public"
+    /** Send only actual feed exposures through their original account-bound session. */
+    suspend fun reportStaticView(owner:String,surface:String,seconds:Long,position:Int) {
+        val token=exposureToken ?: return
+        if(owner!=exposureOwner || MobsterSession.accountId.value!=owner || !public ||
+            kind !in setOf("image","text") || surface !in setOf("home","shorts") || seconds !in 1L..20L) return
+        val event=JSONObject().put("eventId",UUID.randomUUID().toString()).put("contentId",id)
+            .put("eventType",kind+"_view_duration").put("occurredAt",Instant.now().toString())
+            .put("activeDurationMs",seconds*1000L).put("surface",surface).put("position",position.coerceIn(0,10000))
+        try {
+            MobsterSession.authenticated("POST","/feed/events",
+                JSONObject().put("events",org.json.JSONArray().put(event)),expectedId=owner,feedSession=token)
+        } catch(cancelled:CancellationException) { throw cancelled }
+        catch(_:Exception) { /* Local evidence remains available; never retry under a different session. */ }
+    }
     val images = buildList {
         add(id to asset)
         val gallery = row.optJSONArray("attachmentContentIds")
@@ -83,11 +98,13 @@ internal suspend fun nativePage(owner: String, surface: String, previous: Native
         (previous?.cursor?.let { "&cursor=" + Uri.encode(it) } ?: "")
     val data = MobsterSession.authenticated("GET", path, expectedId = owner, feedSession = previous?.token)
     check(MobsterSession.accountId.value == owner)
+    val token=data.getString("feedSessionToken")
+    require(token.length in 20..256)
     val items = data.getJSONArray("items")
     val posts = (0 until items.length()).mapNotNull {
-        runCatching { NativePost(items.getJSONObject(it)) }.getOrNull()
+        runCatching { NativePost(items.getJSONObject(it),owner,token) }.getOrNull()
     }.filter { it.public && it.kind in setOf("text", "image", "audio", "video") }
-    return NativePage(posts, data.getString("feedSessionToken"),
+    return NativePage(posts, token,
         data.valueOrEmpty("nextCursor").takeUnless { it.isBlank() || it == previous?.cursor })
 }
 

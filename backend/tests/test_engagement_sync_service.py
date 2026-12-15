@@ -70,6 +70,27 @@ class EngagementSyncTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 sync.encode_snapshot(events)
 
+    def test_static_evidence_round_trips(self):
+        for media in ("image", "text"):
+            event = dict(EVENT, type=media+"_view_duration", media_type=media, value=20)
+            self.assertEqual(json.loads(sync.encode_snapshot([event])), [event])
+
+    def test_static_evidence_rejects_wrong_format_or_unbounded_duration(self):
+        event = dict(EVENT, type="image_view_duration", media_type="image", value=10)
+        for invalid in (dict(event, media_type="video"), dict(event, value=21),
+                        dict(event, value=True), dict(event, media_type=[]),
+                        dict(event, url="mobster-audio:"+OWNER)):
+            with self.assertRaises(ValueError):
+                sync.encode_snapshot([invalid])
+
+    def test_stable_audio_identity_only(self):
+        event = dict(EVENT, url="mobster-audio:"+OWNER, media_type="audio")
+        self.assertEqual(json.loads(sync.encode_snapshot([event])), [event])
+        for invalid in (dict(event, url="mobster-audio:"+OWNER+"?grant=secret"),
+                        dict(event, url="file:///private/audio"), dict(event, media_type="image")):
+            with self.assertRaises(ValueError):
+                sync.encode_snapshot([invalid])
+
     def test_payload_cannot_select_another_owner(self):
         with self.assertRaises(ValueError):
             sync.change_state(self.connection, OWNER,

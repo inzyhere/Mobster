@@ -1408,6 +1408,7 @@ fun VideoDiscoverySection(
                 val (position,post,_)=focused
                 FeedEngagement.record(context,post.kind+"_view_duration",post.reference,post.title,post.creator,
                     "Mobster",value=seconds,surface="home",position=position,mediaType=post.kind)
+                evidenceOwner.native?.let { owner -> scope.launch { post.reportStaticView(owner,"home",seconds,position) } }
             }
             delay(1000)
         }

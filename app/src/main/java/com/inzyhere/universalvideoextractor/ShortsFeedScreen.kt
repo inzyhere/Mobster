@@ -697,9 +697,12 @@ internal fun ShortsFeedScreen(
                                 while(evidenceOwner.matchesCurrent()) {
                                     val seconds=meter.sample(SystemClock.elapsedRealtime(),
                                         post.id.takeUnless { pager.isScrollInProgress })
-                                    if(seconds!=null) FeedEngagement.record(context,"image_view_duration",
-                                        post.reference,post.title,post.creator,"Mobster",value=seconds,
-                                        surface="shorts",position=index,mediaType="image")
+                                    if(seconds!=null) {
+                                        FeedEngagement.record(context,"image_view_duration",
+                                            post.reference,post.title,post.creator,"Mobster",value=seconds,
+                                            surface="shorts",position=index,mediaType="image")
+                                        scope.launch { post.reportStaticView(owner,"shorts",seconds,index) }
+                                    }
                                     delay(1000)
                                 }
                             }

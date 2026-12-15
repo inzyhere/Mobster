@@ -34,7 +34,7 @@ internal object MobsterEngagementSync {
     }
 
     fun snapshot(owner: String): JSONArray {
-        val rows = MobsterNativeEngagement.rows(owner)
+        val rows = MobsterNativeEngagement.snapshotRows(owner)
         val newest = ArrayList<JSONObject>()
         // Keep a margin for JSON encoding differences and request framing.
         var remaining = 30 * 1024
@@ -43,10 +43,17 @@ internal object MobsterEngagementSync {
             row.remove("thumbnail")
             val url = row.optString("url")
             val parsed = runCatching { java.net.URI(url) }.getOrNull()
-            if (url.isNotEmpty() && (parsed == null ||
+            val nativeAudio = MobsterMusicFeedApi.contentId(url)?.let { url=="mobster-audio:"+it } == true
+            if (url.isNotEmpty() && !nativeAudio && (parsed == null ||
                 parsed.scheme !in setOf("http", "https") || parsed.host.isNullOrBlank() ||
                 parsed.userInfo != null || url.any { it.isWhitespace() })) continue
             if (url.isEmpty() && row.optString("type") != "search") continue
+            val media = row.optString("media_type")
+            if (media.isNotEmpty() && media !in setOf("image","text","audio","video","live")) continue
+            if (nativeAudio && media.isNotEmpty() && media!="audio") continue
+            val kind=row.optString("type")
+            if(kind in setOf("image_view_duration","text_view_duration") &&
+                (nativeAudio || media!=kind.substringBefore("_") || row.optLong("value") !in 1L..20L)) continue
             if (row.toString().contains("\\u0000")) continue
             row.put("position", row.optInt("position", -1).coerceIn(-1, 1000000))
             row.put("value", row.optLong("value").coerceIn(0L, 9007199254740991L))
