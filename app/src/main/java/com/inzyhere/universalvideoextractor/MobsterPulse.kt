@@ -105,6 +105,7 @@ private fun NativePulseOverlay(owner: String, streamId: String, provider: String
         val expiryMillis = runCatching { moment.expiresAt?.let { Instant.parse(it).toEpochMilli() } }.getOrNull()
         expiryMillis != null && expiryMillis > clockNowMillis
     }
+    var compactMomentIndex by remember { mutableStateOf(0) }
     var startPickerVisible by remember { mutableStateOf(false) }
     var joinPickerMomentId by remember { mutableStateOf<String?>(null) }
     var joinedMomentIds by remember { mutableStateOf(emptySet<String>()) }
@@ -229,7 +230,8 @@ private fun NativePulseOverlay(owner: String, streamId: String, provider: String
         ) {
             val shownMoments = if (compact && joinPickerMomentId != null)
                 visibleMoments.filter { it.momentId == joinPickerMomentId }.take(1)
-                else visibleMoments.take(if (compact) 1 else 4)
+                else if (compact && visibleMoments.isNotEmpty()) listOf(visibleMoments[compactMomentIndex % visibleMoments.size])
+                else visibleMoments.take(4)
             shownMoments.forEach { moment ->
                 val expressions = moment.expressionCounts.entries
                     .filter { it.value > 0 }
@@ -315,6 +317,11 @@ private fun NativePulseOverlay(owner: String, streamId: String, provider: String
                         fontWeight = FontWeight.Bold
                     )
                 }
+                if (compact && visibleMoments.size > 1) TextButton(enabled = !busy, onClick = {
+                    joinPickerMomentId=null
+                    startPickerVisible=false
+                    compactMomentIndex=(compactMomentIndex+1)%visibleMoments.size
+                }) { Text("Other moments") }
                 if (canManage) TextButton(enabled = !busy, onClick = {
                     busy=true
                     scope.launch {
