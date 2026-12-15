@@ -231,6 +231,11 @@ def list_comments(connection, account_id, post_id, *, limit=20, cursor=None, par
             if len(rows) > limit else None}
 
 
+def _lock_submission(cur, identifier):
+    cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                ("mobster:comment-media:" + identifier,))
+
+
 def change_comment(connection, account_id, payload):
     owner = _id(account_id)
     if not isinstance(payload, dict):
@@ -255,7 +260,11 @@ def change_comment(connection, account_id, payload):
     if not body and not attachment:
         raise ValueError("comment requires text or an attachment")
     with connection.cursor() as cur:
+        _lock_submission(cur, identifier)
         _eligible(cur, owner, post)
+        cur.execute("SELECT 1 FROM mobster_comment_media WHERE media_id=%s", (identifier,))
+        if cur.fetchone():
+            raise ValueError("comment submission unavailable")
         parent = _id(payload["parentId"]) if "parentId" in payload else None
         if attachment:
             _check_attachment(cur, owner, attachment)
@@ -282,7 +291,7 @@ def change_comment(connection, account_id, payload):
 
 def _moderator(cur, reviewer):
     cur.execute("""SELECT 1 FROM fluxhub_moderator WHERE account_id = %s
-                   AND active = TRUE AND can_review_content = TRUE""", (reviewer,))
+                   AND active = TRUE AND can_review_content = TRUE FOR SHARE""", (reviewer,))
     if not cur.fetchone():
         raise ModeratorAccessDenied("content moderation permission required")
 
@@ -302,7 +311,7 @@ def moderation_queue(connection, account_id, *, limit=25):
                        "attachmentSource": "comment_gallery" if r[6] else "catalogue"} for r in rows]}
 
 
-def review_comment(connection, account_id, payload):
+def review_comment(connection, account_id, payload, *, storage=None):
     reviewer = _id(account_id)
     if not isinstance(payload, dict) or set(payload) != {"commentId","decision"}:
         raise ValueError("commentId and decision required")
@@ -312,7 +321,7 @@ def review_comment(connection, account_id, payload):
         raise ValueError("invalid moderation decision")
     with connection.cursor() as cur:
         _moderator(cur, reviewer)
-        cur.execute("""SELECT post_id, author_id, state, attachment_content_id, gallery_attachment_id FROM mobster_post_comment
+        cur.execute("""SELECT post_id, author_id, state, attachment_content_id, gallery_attachment_id, parent_id FROM mobster_post_comment
                        WHERE comment_id = %s FOR UPDATE""", (identifier,))
         row = cur.fetchone()
         if not row or row[2] != "pending":
@@ -321,14 +330,27 @@ def review_comment(connection, account_id, payload):
         if author == reviewer:
             raise ModeratorAccessDenied("cannot review your own comment")
         recipient = _eligible(cur, author, post) if decision == "approved" else None
+        if decision == "approved":
+            cur.execute("SELECT 1 FROM fluxhub_account WHERE account_id=%s AND account_status='active' FOR SHARE", (author,))
+            if not cur.fetchone():
+                raise ValueError("comment author unavailable")
+            if row[5]:
+                _check_parent(cur, post, author, str(row[5]))
         if decision == "approved" and row[3]:
             _check_attachment(cur, author, str(row[3]))
         if decision == "approved" and row[4]:
-            cur.execute("""SELECT 1 FROM mobster_comment_media WHERE media_id=%s
+            cur.execute("""SELECT storage_key, normalized_sha256, object_version FROM mobster_comment_media WHERE media_id=%s
                 AND author_id=%s AND post_id=%s AND object_version IS NOT NULL FOR SHARE""",
                 (row[4],author,post))
-            if not cur.fetchone():
+            media = cur.fetchone()
+            if not media:
                 raise ValueError("comment attachment unavailable")
+            from .upload_service import UploadStorageUnavailable
+            try:
+                if storage is None or storage.get_object_version(media[0], media[1]) != media[2]:
+                    raise ValueError("comment attachment changed")
+            except Exception as exc:
+                raise UploadStorageUnavailable("comment attachment integrity unavailable") from exc
         cur.execute("""INSERT INTO mobster_comment_review (comment_id, reviewer_id, decision)
                        VALUES (%s, %s, %s)""", (identifier, reviewer, decision))
         cur.execute("""UPDATE mobster_post_comment SET state = %s,
