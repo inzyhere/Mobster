@@ -253,9 +253,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
                     adaptiveOwner.controller?.refreshPolicy()
                     if (!poolAllowed()) discardStandby()
                     preloadManager.invalidate()
-                    if (preloadPolicy.currentIndex != C.INDEX_UNSET) {
-                        trimToWindow(preloadPolicy.currentIndex)
-                    }
+                    trimToWindow(preloadPolicy.currentIndex)
                     Log.i(
                         "MobsterPlaybackMetrics",
                         "surface=shorts preload_policy_updated depth=${updated.preloadDepth}"
@@ -320,14 +318,10 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         registered[mediaId] = RegisteredSource(mediaItem, mediaSource, index, standbyFactory, quality, sessionGeneration)
         preloadManager.add(mediaSource, index)
         preloadPolicy.enabled = playbackRequested && !MobsterInstantPlaybackEngine.speculationPaused()
+        // Before the first active page, apply the hard count bound without
+        // treating an out-of-order resolution as the authoritative center.
+        trimToWindow(preloadPolicy.currentIndex)
         preloadManager.invalidate()
-        // Before the first page activates there is no authoritative center index.
-        // Trimming around whichever async resolution finishes last can evict the
-        // actual first-visible source when offscreen pages resolve out of order.
-        // The first activate() establishes the center and applies the bounded window.
-        if (preloadPolicy.currentIndex != C.INDEX_UNSET) {
-            trimToWindow(preloadPolicy.currentIndex)
-        }
         Log.d("MobsterPlaybackMetrics", "shorts_source_registered index=$index sources=${preloadManager.sourceCount}")
     }
 
@@ -528,14 +522,14 @@ internal class ShortsPlaybackCoordinator(context: Context) {
     }
 
     private fun trimToWindow(centerIndex: Int) {
-        val iterator = registered.entries.iterator()
-        while (iterator.hasNext()) {
-            val entry = iterator.next()
-            if (entry.key != activeMediaId && kotlin.math.abs(entry.value.index - centerIndex) > minOf(MAX_RETAINED_DISTANCE, preloadDepth)) {
-                if (standbyId == entry.key) discardStandby()
-                preloadManager.remove(entry.value.mediaSource)
-                iterator.remove()
-            }
+        val evictions = playbackSourceEvictions(
+            registered.mapValues { it.value.index }, activeMediaId,
+            centerIndex.takeUnless { it == C.INDEX_UNSET },
+            minOf(MAX_RETAINED_DISTANCE, preloadDepth)
+        )
+        evictions.forEach { key ->
+            if (standbyId == key) discardStandby()
+            registered.remove(key)?.let { preloadManager.remove(it.mediaSource) }
         }
     }
 
