@@ -53,7 +53,8 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.AlertDialog
@@ -254,7 +255,9 @@ fun VideoDiscoverySection(
     onSearch: () -> Unit = {},
     onOpenNotifications: () -> Unit = {},
     onOpenMovies: () -> Unit = {},
-    onOpenMusic: (() -> Unit)? = null
+    onOpenMusic: (() -> Unit)? = null,
+    onOpenCommunity: (() -> Unit)? = null,
+    onBackFromCommunity: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -305,6 +308,7 @@ fun VideoDiscoverySection(
     // cannot overwrite the feed the user most recently requested.
     var showOpenDiscovery by remember(initialFeedQuery) { mutableStateOf(false) }
     var showNativeRooms by remember(initialFeedQuery) { mutableStateOf(false) }
+    var communityRoom by remember(initialFeedQuery) { mutableStateOf<MobsterNativeLiveApi.Room?>(null) }
     var requestGeneration by remember { mutableIntStateOf(0) }
     var providerContinuation by remember { mutableStateOf("{}") }
     var page by remember { mutableIntStateOf(navigationSnapshot?.page ?: 0) }
@@ -398,8 +402,8 @@ fun VideoDiscoverySection(
     var rankedKeys by remember(interestOwner, feedQuery, nativeRefresh, publicationRevision) {
         mutableStateOf<List<String>>(emptyList())
     }
-    val rowsByKey = remember(videos, nativeMedia, nativeEnabled) {
-        mixNativeRows(videos, if (nativeEnabled) nativeMedia else emptyList())
+    val rowsByKey = remember(videos, nativeMedia, nativeEnabled, liveSurface) {
+        mixNativeRows(if (liveSurface) videos.filter { it.isLive } else videos, if (nativeEnabled) nativeMedia else emptyList())
             .associateBy { it.first?.url ?: it.second!!.reference }
     }
     LaunchedEffect(rowsByKey) {
@@ -432,7 +436,7 @@ fun VideoDiscoverySection(
     // loading placeholders, and playlists). Compute the true first video index
     // instead of assuming a fixed offset; the old hard-coded -4 skipped the
     // first visible videos and prevented Home autoplay on a normal feed.
-    val videoItemsStartIndex = 0 +
+    val videoItemsStartIndex = (if (liveSurface) 1 else 0) +
         (if (message.isNotBlank() && mixedRows.isEmpty() && playlists.isEmpty()) 1 else 0) +
         (if (videos.isEmpty() && playlists.isEmpty() && loading) 1 else 0) +
         playlists.size
@@ -1247,7 +1251,7 @@ fun VideoDiscoverySection(
     // Use one stable collector. Changing loading or page cannot cancel the
     // request that is currently populating the buffer.
     if (liveSurface && showNativeRooms) {
-        MobsterNativeLiveDiscovery(onDismiss = { showNativeRooms = false })
+        MobsterNativeLiveDiscovery(onDismiss = { showNativeRooms = false; communityRoom = null }, initialRoom = communityRoom)
     }
     if (showOpenDiscovery) {
         MobsterOpenVideoDiscovery(
@@ -1334,10 +1338,12 @@ fun VideoDiscoverySection(
                         .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Image(painterResource(R.drawable.ic_mobster), contentDescription = null,
+                    if (liveSurface && onBackFromCommunity != null) {
+                        IconButton(onClick = onBackFromCommunity) { Icon(Icons.Outlined.ArrowBack, "Back") }
+                    } else Image(painterResource(R.drawable.ic_mobster), contentDescription = null,
                         modifier = Modifier.size(28.dp))
                     Text(
-                        "Mobster",
+                        if (liveSurface) "Community" else "Mobster",
                         modifier = Modifier.padding(start = MobsterSpacing.sm).weight(1f),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
@@ -1347,11 +1353,11 @@ fun VideoDiscoverySection(
                         leaveVideoSurface()
                         showNativeRooms = true
                     }) { Text("Rooms") }
-                    IconButton(onClick = {
+                    if (!liveSurface && onOpenCommunity != null) IconButton(onClick = {
                         leaveVideoSurface()
-                        showOpenDiscovery = true
+                        onOpenCommunity()
                     }) {
-                        Icon(Icons.Outlined.Public, contentDescription = "Discover open videos")
+                        Icon(Icons.Outlined.Groups, contentDescription = "Community")
                     }
                     IconButton(onClick = onOpenNotifications) {
                         Icon(Icons.Outlined.Notifications, contentDescription = "Notifications")
@@ -1418,6 +1424,11 @@ fun VideoDiscoverySection(
         ),
         verticalArrangement = Arrangement.spacedBy(MobsterSpacing.lg)
     ) {
+        if (liveSurface) item(key = "community-native-live") {
+            MobsterCommunityLiveRooms(revision = requestGeneration,
+                onBrowse = { leaveVideoSurface(); communityRoom = null; showNativeRooms = true },
+                onWatch = { room -> leaveVideoSurface(); communityRoom = room; showNativeRooms = true })
+        }
         if (message.isNotBlank() && mixedRows.isEmpty() && playlists.isEmpty()) {
             item {
                 Text(message, style = MaterialTheme.typography.bodySmall,
