@@ -47,6 +47,43 @@ progressive and HLS renditions can duplicate storage and encoding costs.
 A full 192 MiB package may be impractical under small free quotas. The worker
 does not guarantee free provider capacity or handle BYOS sources yet.
 
-Still required: authenticated master and variant manifest delivery, short-lived
-segment grants with source revalidation, Media3 adaptive selection and fallback,
-and end-to-end verification. No live streaming endpoint is added by 073.
+Authenticated adaptive VOD delivery is implemented below; Media3 adaptive
+selection, refresh/fallback and end-to-end verification remain pending.
+
+
+## Authorized adaptive delivery
+
+Set MOBSTER_ENABLE_HLS_DELIVERY=true and MOBSTER_HLS_PUBLIC_ORIGIN to the
+configured HTTPS Mobster API origin (no path) only after rehearsal. The
+existing authenticated native asset/post grant accepts adaptive=1 and includes
+an optional adaptive object (master URL, MIME type, expiry), in addition to
+the original progressive grant and optional captions. Missing HLS never
+invalidates ordinary playback. Only ready, complete packages matching the
+current verified Neon original are eligible.
+
+The master URL contains a domain-separated signed bearer capability binding
+package, asset, viewer, exact post/catalogue context and expiry. No account
+bearer or storage credential is embedded. Each master, variant and segment
+request reuses original delivery authorization, current source identity,
+active viewer and block checks. Manifests are reconstructed from the validated
+inventory with relative references. Each requested segment must be present,
+not deleted, and match its recorded object-version fingerprint. The API
+returns a 307 redirect to a private signed storage URL instead of relaying
+segment bytes. Manifest/redirect responses are private and noncacheable.
+
+Capabilities expire after 300 seconds; segment grants last 60 seconds and
+cannot outlive the parent capability. This is a media-grant lifetime, not a
+login/session limit. The client still needs automatic renewal on late seeks,
+pause/resume or expired grants without prompting the user to sign in again.
+A previously issued segment URL may remain usable until its short expiry.
+Signed capabilities are bearer URLs (not encrypted); redact capability paths
+from access logs, analytics and error reporting before activation. Neither
+storage nor HLS URLs should be placed in persistent client caches.
+
+Initial API protections: 120 HLS requests/minute per client address and
+1,200/minute globally, with fail-closed rate limiting. These are provisional
+request budgets, not an assertion that free infrastructure can sustain that
+load. Per-segment database and source/object HEAD checks require load testing
+and optimization. No production flags or provider settings were changed.
+No new migration. Android adaptive playback and expiry recovery are not
+integrated by this increment.
