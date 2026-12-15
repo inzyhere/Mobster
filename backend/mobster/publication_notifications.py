@@ -10,7 +10,9 @@ def drain_publication_notices(connect):
         with db.cursor() as cur:
             cur.execute("SET LOCAL statement_timeout='5000ms'")
             cur.execute("""SELECT content_id,admitted_at,after_account FROM mobster_publication_notice_job
-                WHERE completed_at IS NULL ORDER BY admitted_at,content_id LIMIT 1 FOR UPDATE SKIP LOCKED""")
+                WHERE completed_at IS NULL AND (admitted_at<=clock_timestamp()-interval '2 minutes'
+                    OR EXISTS (SELECT 1 FROM content_item c WHERE c.content_id=mobster_publication_notice_job.content_id AND c.source_type='social_post'))
+                ORDER BY admitted_at,content_id LIMIT 1 FOR UPDATE SKIP LOCKED""")
             job=cur.fetchone()
             if not job:
                 db.rollback()
@@ -18,8 +20,10 @@ def drain_publication_notices(connect):
             content,admitted,after=job
             cur.execute("""SELECT c.creator_account_id FROM content_item c
                 JOIN fluxhub_account a ON a.account_id=c.creator_account_id
-                JOIN social_post sp ON sp.post_id=c.content_id
-                WHERE c.content_id=%s AND c.source_type='social_post' AND """+PUBLIC_CONTENT,(content,))
+                LEFT JOIN social_post sp ON sp.post_id=c.content_id
+                WHERE c.content_id=%s AND (c.source_type<>'catalogue_asset' OR (c.media_type='video'
+        AND NOT EXISTS (SELECT 1 FROM social_post attached
+            WHERE attached.creator_account_id=c.creator_account_id AND attached.attachment_content_id=c.content_id))) AND """+PUBLIC_CONTENT,(content,))
             row=cur.fetchone()
             followers=[]
             if row:

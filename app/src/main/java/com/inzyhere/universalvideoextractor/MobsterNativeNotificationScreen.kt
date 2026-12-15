@@ -82,7 +82,7 @@ internal fun MobsterNativeNotificationScreen(owner: String, onBack: () -> Unit) 
                         MobsterListRow(
                             icon = when (kind) {
                                 "new_follower" -> Icons.Outlined.PersonAdd
-                                "creator_publication" -> Icons.Outlined.Notifications
+                                "creator_publication", "creator_live" -> Icons.Outlined.Notifications
                                 "post_like", "comment_like" -> Icons.Outlined.ThumbUp
                                 "post_comment", "comment_reply" -> Icons.Outlined.ChatBubbleOutline
                                 else -> Icons.Outlined.Notifications
@@ -90,6 +90,7 @@ internal fun MobsterNativeNotificationScreen(owner: String, onBack: () -> Unit) 
                             title = when (kind) {
                                 "new_follower" -> actorName + " followed you."
                                 "creator_publication" -> actorName + " published something new."
+                                "creator_live" -> actorName + " is live."
                                 "post_like" -> actorName + " liked your post."
                                 "comment_like" -> actorName + " liked your comment."
                                 "post_comment" -> actorName + " commented on your post."
