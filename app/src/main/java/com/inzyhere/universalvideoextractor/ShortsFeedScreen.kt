@@ -778,6 +778,7 @@ internal fun ShortsFeedScreen(
                 key = { index -> videos.getOrNull(index)?.let(::shortsDedupKey) ?: "short-page-$index" }
             ) { index ->
                 val video = videos.getOrNull(index) ?: return@VerticalPager
+                val absoluteIndex = feedBaseIndex + index
                 val active = index == pager.settledPage && screenResumed && !musicActive && !VideoPresentation.active
                 if (!video.isClip) {
                     val owner=nativeAccount
@@ -791,7 +792,7 @@ internal fun ShortsFeedScreen(
                         }
                     } else if (active && owner!=null) {
                         video.imagePost?.let { post ->
-                            LaunchedEffect(owner,post.id) {
+                            LaunchedEffect(owner,post.id,absoluteIndex) {
                                 val evidenceOwner=MobsterFeedOwner.capture()
                                 val meter=StaticPostEvidence()
                                 while(evidenceOwner.matchesCurrent()) {
@@ -800,8 +801,8 @@ internal fun ShortsFeedScreen(
                                     if(seconds!=null) {
                                         FeedEngagement.record(context,"image_view_duration",
                                             post.reference,post.title,post.creator,"Mobster",value=seconds,
-                                            surface="shorts",position=feedBaseIndex+index,mediaType="image")
-                                        scope.launch { post.reportStaticView(owner,"shorts",seconds,feedBaseIndex+index) }
+                                            surface="shorts",position=absoluteIndex,mediaType="image")
+                                        scope.launch { post.reportStaticView(owner,"shorts",seconds,absoluteIndex) }
                                     }
                                     delay(1000)
                                 }
@@ -824,7 +825,7 @@ internal fun ShortsFeedScreen(
                     (index >= pager.currentPage && index <= pager.currentPage + playbackTuning.preloadDepth))
                 ShortVideoPage(
                     video = video,
-                    index = feedBaseIndex + index,
+                    index = absoluteIndex,
                     playbackCoordinator = playbackCoordinator,
                     isActive = active,
                     shouldPrepare = shouldPrepare && !musicActive && !VideoPresentation.active,
