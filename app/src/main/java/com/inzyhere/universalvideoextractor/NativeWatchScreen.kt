@@ -1512,14 +1512,7 @@ internal fun ResolvedMediaPlayer(
                     if (!ownsPlayback()) return
                     firstFrameRendered = true
                     playbackBuffering = false
-                    pendingQualitySeekPositionMs?.let { savedPosition ->
-                        if (!player.isCurrentMediaItemLive) {
-                            val target = if (player.duration > 0L) savedPosition.coerceIn(0L, player.duration)
-                                else savedPosition.coerceAtLeast(0L)
-                            player.seekTo(target)
-                        }
-                        pendingQualitySeekPositionMs = null
-                    }
+                    // The service restores the playhead before prepare; never seek after the first frame.
                     val now = SystemClock.elapsedRealtime()
                     val host = runCatching { Uri.parse(pageUrl).host.orEmpty() }.getOrDefault("unknown")
                     android.util.Log.i(
@@ -1678,19 +1671,24 @@ internal fun ResolvedMediaPlayer(
                         if (player.isPlaying) currentPlaybackStarted()
                     }
                 } else if (Uri.parse(pageUrl).scheme in setOf("file", "content")) {
-                    playbackBinder?.playLocalMedia(Uri.parse(pageUrl), mediaTitle, pageUrl)
+                    playbackBinder?.playLocalMedia(Uri.parse(pageUrl), mediaTitle, pageUrl,
+                        startPositionMs = pendingQualitySeekPositionMs,
+                        startPlaying = recoveryPlayWhenReady ?: true)
                 } else {
                     mediaSourceSubmittedAtMs = SystemClock.elapsedRealtime()
                     playbackBinder?.submitVideo(context, VideoSource(
                         pageUrl, mediaTitle, thumbnailUrl, contentContext, resolvedMimeType,
                         streamUrl, httpHeaders, videoTrackUrl, videoHeaders, audioTrackUrl,
                         audioHeaders, subtitleConfigurations
-                    ), forceSourceReplacement = resolveAttempt > 0)
+                    ), forceSourceReplacement = resolveAttempt > 0,
+                        startPositionMs = pendingQualitySeekPositionMs.takeUnless { resolvedIsLive },
+                        startPlaying = recoveryPlayWhenReady ?: true,
+                        resumeSavedPosition = !resolvedIsLive)
                 }
                 if (!attachedExistingSource && ownsPlayback()) {
                     recoveryParameters?.let { player.trackSelectionParameters = it }
                     recoveryVolume?.let { player.volume = it }
-                    recoveryPlayWhenReady?.let { player.playWhenReady = it }
+                    pendingQualitySeekPositionMs = null
                 }
             } catch (playbackError: Exception) {
                 android.util.Log.e("MobsterPlayer", "Could not prepare media source host=${runCatching { Uri.parse(pageUrl).host }.getOrNull() ?: "unknown"} error=${playbackError.javaClass.simpleName}")
