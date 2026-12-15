@@ -58,3 +58,55 @@ class VideoPosterTests(unittest.TestCase):
             self.assertIsNone(optional_thumbnail_url(db,delivery,asset,item,viewer))
         delivery.resolve_published_asset.side_effect = RuntimeError("provider unavailable")
         self.assertIsNone(optional_thumbnail_url(db,delivery,asset,item,viewer))
+
+
+class PosterLifecycleTests(unittest.TestCase):
+    def setUp(self):
+        from unittest.mock import MagicMock
+        self.db = MagicMock()
+        self.cur = self.db.cursor.return_value.__enter__.return_value
+        self.storage = Mock(PROVIDER="neon_object_storage")
+        self.cid, self.owner = str(uuid.uuid4()), str(uuid.uuid4())
+        self.digest = "a"*64
+
+    def test_first_stale_observation_only_marks(self):
+        from backend.mobster.video_thumbnail import cleanup_one
+        self.cur.fetchone.side_effect = [(True,),
+            (self.cid,self.digest,self.owner,"ready",262144,None),None,None]
+        self.assertEqual(cleanup_one(self.db,self.storage),"marked")
+        self.storage.delete_object.assert_not_called()
+
+    def test_expired_detached_poster_deleted_by_exact_key(self):
+        from backend.mobster.video_thumbnail import cleanup_one
+        self.cur.fetchone.side_effect = [(True,),
+            (self.cid,self.digest,self.owner,"ready",262144,object()),None,None]
+        self.assertEqual(cleanup_one(self.db,self.storage),"cleaned")
+        self.storage.delete_object.assert_called_once_with(poster_key(self.cid,self.digest))
+        self.assertIn("DELETE FROM mobster_video_thumbnail",self.cur.execute.call_args.args[0])
+
+    def test_failed_job_retains_tombstone(self):
+        from backend.mobster.video_thumbnail import cleanup_one
+        self.cur.fetchone.side_effect = [(True,),
+            (self.cid,self.digest,self.owner,"failed",262144,object()),(1,),(1,)]
+        self.assertEqual(cleanup_one(self.db,self.storage),"cleaned")
+        self.assertIn("reserved_bytes=0",self.cur.execute.call_args.args[0])
+        self.assertFalse(any("DELETE FROM mobster_video_thumbnail" in call.args[0]
+                             for call in self.cur.execute.call_args_list))
+
+    def test_republished_video_keeps_derivative(self):
+        from backend.mobster.video_thumbnail import cleanup_one
+        self.cur.fetchone.side_effect = [(True,),
+            (self.cid,self.digest,self.owner,"ready",262144,object()),(1,),(1,)]
+        self.assertEqual(cleanup_one(self.db,self.storage),"retained")
+        self.storage.delete_object.assert_not_called()
+
+    def test_remote_failure_does_not_release_reservation(self):
+        from backend.mobster.video_thumbnail import cleanup_one
+        self.cur.fetchone.side_effect = [(True,),
+            (self.cid,self.digest,self.owner,"ready",262144,object()),None,None]
+        self.storage.delete_object.side_effect = OSError("provider unavailable")
+        with self.assertRaises(OSError):
+            cleanup_one(self.db,self.storage)
+        self.assertFalse(any("DELETE FROM mobster_video_thumbnail" in call.args[0]
+                             or "reserved_bytes=0" in call.args[0]
+                             for call in self.cur.execute.call_args_list))

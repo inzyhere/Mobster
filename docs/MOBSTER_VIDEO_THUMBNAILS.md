@@ -8,7 +8,7 @@ poster after upload. Feed requests reuse existing publication and block checks
 before returning a short-lived URL for the derivative. Original media delivery
 does not depend on thumbnail generation.
 
-Apply migration 067 in rehearsal before deployment. Enable
+Apply migrations 067 and 068 in rehearsal before deployment. Enable
 MOBSTER_ENABLE_VIDEO_THUMBNAILS=true only on an already configured worker after
 checking storage and compute capacity. No new worker service is provisioned.
 One candidate per minute; at most three generation attempts, with one-hour
@@ -17,9 +17,10 @@ MOBSTER_THUMBNAIL_SOURCE_LIMIT_BYTES up to 512 MiB. This is a poster-worker
 resource bound, not an upload restriction. Larger videos retain existing
 client fallback. Posters are at most 640 pixels on either side and 256 KiB.
 
-Before production enablement: implement derivative storage budget and cleanup
-for detached or withdrawn sources, verify worker load and database lock
-duration, and rehearse migration and tests. BYOS source extraction, profile
-and upload-library thumbnail delivery, and direct on-device fallback upload
-are outside this increment. The worker is off by default; no paid service,
-migration execution or release is implied.
+Before production enablement, verify worker load, database lock duration, migration and regression tests. BYOS source extraction and large-file server generation remain separate work. Shared Android NativePoster already covers published profile and upload-library cards with a bounded source fallback.
+
+## Derivative lifecycle (068)
+
+Each thumbnail reserves 256 KiB against the existing account and global platform storage budgets, before any object write. This deliberately conservative upper bound remains charged after ambiguous writes and even if the source is physically deleted. Existing rows are backfilled with their creator and charged the same maximum. No upload limits or provider settings are increased.
+
+Set `MOBSTER_ENABLE_VIDEO_THUMBNAIL_CLEANUP=true` on the existing worker only after rehearsal. It examines one candidate per minute, marks stale or failed derivatives, waits 24 hours from first observation, and deletes only the exact deterministic poster key. A failed delete keeps the reservation. A terminal failed job retains a zero-byte tombstone while its source remains eligible so cleanup cannot restart its retry budget. Temporarily withdrawn content that returns to eligibility can recover its poster; grant issuance is suspended while marked stale. Both flags default to false. No bucket enumeration, original deletion, new worker provisioning, paid service or live activation is implied. Provider objects that were already orphaned before this ledger existed are not discoverable by this cleanup.

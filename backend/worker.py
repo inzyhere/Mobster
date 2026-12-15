@@ -29,7 +29,7 @@ try:
     from mobster.upload_outbox_worker import UploadOutboxWorker
     from mobster.storage_lifecycle import cleanup_abandoned
     from mobster.comment_media_cleanup import cleanup_comment_media
-    from mobster.video_thumbnail import process_one as process_thumbnail, DEFAULT_SOURCE_LIMIT
+    from mobster.video_thumbnail import process_one as process_thumbnail, cleanup_one as cleanup_thumbnail, DEFAULT_SOURCE_LIMIT
     from mobster.native_live_chat_reports import cleanup_chat
     from mobster.worker_readiness import check_worker_dependencies, tools_ready
     from mobster.upload_safety_adapters import create_clamav_scanner, create_ffprobe_extractor
@@ -38,7 +38,7 @@ except ModuleNotFoundError:
     from backend.mobster.upload_outbox_worker import UploadOutboxWorker
     from backend.mobster.storage_lifecycle import cleanup_abandoned
     from backend.mobster.comment_media_cleanup import cleanup_comment_media
-    from backend.mobster.video_thumbnail import process_one as process_thumbnail, DEFAULT_SOURCE_LIMIT
+    from backend.mobster.video_thumbnail import process_one as process_thumbnail, cleanup_one as cleanup_thumbnail, DEFAULT_SOURCE_LIMIT
     from backend.mobster.native_live_chat_reports import cleanup_chat
     from backend.mobster.worker_readiness import check_worker_dependencies, tools_ready
     from backend.mobster.upload_safety_adapters import create_clamav_scanner, create_ffprobe_extractor
@@ -173,6 +173,8 @@ def main() -> None:
     next_comment_cleanup = 0.0
     thumbnail_enabled = os.environ.get("MOBSTER_ENABLE_VIDEO_THUMBNAILS", "false").lower() == "true"
     next_thumbnail = 0.0
+    thumbnail_cleanup_enabled = os.environ.get("MOBSTER_ENABLE_VIDEO_THUMBNAIL_CLEANUP", "false").lower() == "true"
+    next_thumbnail_cleanup = 0.0
     chat_cleanup_enabled = os.environ.get("MOBSTER_ENABLE_LIVE_CHAT_CLEANUP", "false").lower() == "true"
     next_chat_cleanup = 0.0
     last_tool_warning = -3600.0
@@ -195,6 +197,14 @@ def main() -> None:
                     logger.info("Comment media cleanup: %s", result)
             except Exception:
                 logger.exception("Comment media cleanup failed; reservations retained")
+        if not args.drain and thumbnail_cleanup_enabled and time.monotonic() >= next_thumbnail_cleanup:
+            next_thumbnail_cleanup = time.monotonic() + 60
+            try:
+                with psycopg.connect(database_url, connect_timeout=10) as poster_cleanup_connection:
+                    result = cleanup_thumbnail(poster_cleanup_connection, storage)
+                    logger.info("Video poster cleanup: %s", result)
+            except Exception:
+                logger.exception("Video poster cleanup failed; reservation retained")
         if not args.drain and thumbnail_enabled and time.monotonic() >= next_thumbnail:
             next_thumbnail = time.monotonic() + 60
             try:
