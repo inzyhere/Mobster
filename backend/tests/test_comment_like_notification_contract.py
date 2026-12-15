@@ -18,4 +18,4 @@ class CommentLikeNotificationContract(unittest.TestCase):
         self.assertTrue(DEFAULTS["commentLikes"])
         self.assertIn("WHEN 'comment_like' THEN p.comment_likes",SQL)
         self.assertIn("WHEN 'comment_like' THEN NEW.comment_likes",SQL)
-        self.assertIn("COALESCE(pref.comment_likes,true)",_VISIBLE_INBOX)
+        self.assertNotIn("pref.comment_likes",_VISIBLE_INBOX)

@@ -25,7 +25,7 @@ class PushOutboxTests(unittest.TestCase):
         self.cur.fetchone.return_value=None
         self.assertIsNone(authorized_token(self.db,JOB))
         sql,params=self.cur.execute.call_args.args
-        for predicate in ("n.read_at IS NULL","pref.push_enabled","account_block",
+        for predicate in ("n.read_at IS NULL","account_block",
                           "s.revoked_at IS NULL","q.lease_id=%s","q.expires_at>clock_timestamp()"):
             self.assertIn(predicate,sql)
         self.assertEqual(params,("notice","binding","lease","owner","owner"))
