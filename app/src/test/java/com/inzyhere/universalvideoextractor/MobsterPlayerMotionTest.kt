@@ -6,6 +6,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MobsterPlayerMotionTest {
+    @Test fun disposedMotionRejectsLateGestureCallbacks() {
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Job())
+        val motion = MobsterPlayerMotion(false, scope)
+        motion.dispose()
+        motion.begin()
+        motion.drag(-300f, 500f)
+        motion.settle(true) { throw AssertionError("Disposed animation completed") }
+        motion.end(48f, onDismiss = { throw AssertionError("Disposed gesture dismissed") })
+        motion.cancel()
+        assertFalse(motion.dragging)
+        assertEquals(0f, motion.progress, .001f)
+        scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
+
     @Test fun velocityCanReverseTheDragDecision() {
         assertTrue(mobsterExpandedAfterDrag(0f, .1f, -950f))
         assertFalse(mobsterExpandedAfterDrag(1f, .9f, 950f))

@@ -23,20 +23,24 @@ internal class MobsterPlayerMotion(initiallyExpanded: Boolean, private val scope
         private set
     val dragStartedExpanded: Boolean get() = origin >= .5f
     private var animation: Job? = null
+    private var disposed = false
     var downwardOverdrag by mutableFloatStateOf(0f)
         private set
 
     fun begin() {
+        if (disposed) return
         animation?.cancel()
         origin = progress
         dragging = true
     }
     fun drag(deltaY: Float, travelPx: Float) {
+        if (disposed) return
         val next = mobsterDragPosition(progress, downwardOverdrag, deltaY, travelPx)
         progress = next.progress
         downwardOverdrag = next.overdragPx
     }
     fun settle(expanded: Boolean, after: () -> Unit = {}) {
+        if (disposed) return
         animation?.cancel()
         dragging = false
         animation = scope.launch {
@@ -54,6 +58,7 @@ internal class MobsterPlayerMotion(initiallyExpanded: Boolean, private val scope
         }
     }
     fun end(dismissDistancePx: Float, onDismiss: (() -> Unit)? = null, onCollapsed: (() -> Unit)? = null, velocityDp: Float = 0f) {
+        if (disposed) return
         if (onDismiss != null && mobsterShouldDismiss(origin, progress, downwardOverdrag, dismissDistancePx, velocityDp)) {
             animation?.cancel()
             dragging = false
@@ -76,6 +81,11 @@ internal class MobsterPlayerMotion(initiallyExpanded: Boolean, private val scope
         }
     }
     fun cancel() = settle(origin >= .5f)
+    fun dispose() {
+        disposed = true
+        animation?.cancel()
+        animation = null
+    }
 }
 
 internal data class MobsterDragPosition(val progress: Float, val overdragPx: Float)
@@ -115,7 +125,11 @@ internal fun mobsterExpandedAfterDrag(origin: Float, progress: Float, velocityDp
 @Composable
 internal fun rememberMobsterPlayerMotion(key: Any?, initiallyExpanded: Boolean = false): MobsterPlayerMotion {
     val scope = rememberCoroutineScope()
-    return remember(key, scope) { MobsterPlayerMotion(initiallyExpanded, scope) }
+    val motion = remember(key, scope) { MobsterPlayerMotion(initiallyExpanded, scope) }
+    DisposableEffect(motion) {
+        onDispose { motion.dispose() }
+    }
+    return motion
 }
 
 @Composable
@@ -132,20 +146,28 @@ internal fun Modifier.mobsterPlayerDrag(
     val collapsed by rememberUpdatedState(onCollapsed)
     return pointerInput(motion) {
         var displacement = 0f
+        var gestureTravel = 1f
         val velocity = VelocityTracker()
         detectVerticalDragGestures(
-            onDragStart = { displacement = 0f; velocity.resetTracking(); motion.begin() },
+            onDragStart = {
+                displacement = 0f
+                // Insets or orientation can change during settling. Do not
+                // reinterpret previously accumulated finger movement.
+                gestureTravel = travel.takeIf { it.isFinite() && it > 0f } ?: 1f
+                velocity.resetTracking()
+                motion.begin()
+            },
             onVerticalDrag = { change, delta ->
                 displacement += delta
                 velocity.addPosition(change.uptimeMillis, androidx.compose.ui.geometry.Offset(0f, displacement))
                 change.consume()
-                motion.drag(delta, travel)
+                motion.drag(delta, gestureTravel)
             },
             onDragEnd = {
                 if (motion.dragStartedExpanded && displacement < -56f * density && swipeUp != null) {
                     motion.settle(true)
                     swipeUp?.invoke()
-                } else motion.end(mobsterDismissDistance(travel, density), dismiss, collapsed, velocity.calculateVelocity().y / density)
+                } else motion.end(mobsterDismissDistance(gestureTravel, density), dismiss, collapsed, velocity.calculateVelocity().y / density)
             },
             onDragCancel = { motion.cancel() }
         )

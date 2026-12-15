@@ -742,6 +742,17 @@ private fun PlayerScreen(
             Box(
                 modifier = (if (fullscreen) Modifier.fillMaxSize()
                     else Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                    // Keep the same gesture owner while the resolver, poster and
+                    // decoded player replace each other inside this container.
+                    .mobsterPlayerDrag(
+                        motion, travel,
+                        onDismiss = {
+                            MobsterPlaybackService.stopForSurfaceChange()
+                            onBack()
+                        },
+                        onCollapsed = { fullscreen = false },
+                        onSwipeUp = if (!fullscreen) ({ fullscreen = true }) else null
+                    )
             ) {
                 androidx.compose.runtime.key(url, contentContext) {
                 ResolvedMediaPlayer(
@@ -762,10 +773,8 @@ private fun PlayerScreen(
                         if (fullscreen) fullscreen = false
                         else { motion.settle(true); fullscreen = true }
                     },
-                    onPresentationCollapsed = { fullscreen = false },
                     onDownload = { showDownloadOptions = true },
                     presentationMotion = motion,
-                    presentationTravel = travel,
                     onMetadata = { description = it },
                     onPlayingChanged = {
                         playing = it
@@ -827,11 +836,7 @@ private fun PlayerScreen(
                 }
                 if (!fullscreen && (expansion < 1f || motion.dragging) && (!motion.dragging || !motion.dragStartedExpanded)) {
                     Box(Modifier.matchParentSize()
-                        .clickable(onClickLabel = "Expand video") { motion.settle(true) }
-                        .mobsterPlayerDrag(motion, travel, onDismiss = {
-                            MobsterPlaybackService.stopForSurfaceChange()
-                            onBack()
-                        }))
+                        .clickable(onClickLabel = "Expand video") { motion.settle(true) })
                     if (expansion < .1f) {
                         Row(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = .35f)),
                             horizontalArrangement = Arrangement.SpaceBetween) {
@@ -1159,8 +1164,6 @@ internal fun ResolvedMediaPlayer(
     attachActiveVideo: Boolean = false,
     initialPositionMs: Long = 0L,
     presentationMotion: MobsterPlayerMotion? = null,
-    presentationTravel: Float = 1f,
-    onPresentationCollapsed: (() -> Unit)? = null,
     onClosePlayer: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -1242,6 +1245,7 @@ internal fun ResolvedMediaPlayer(
         }
     }
     var gestureMessage by remember(pageUrl) { mutableStateOf("") }
+    var gestureFeedbackVersion by remember(pageUrl) { mutableIntStateOf(0) }
     LaunchedEffect(pageUrl, requestHeadersJson, contentContext, resolveAttempt,
         if (attachActiveVideo && resolveAttempt == 0) playbackBinder else null) {
         resolvedAttempt = -1
@@ -1423,12 +1427,7 @@ internal fun ResolvedMediaPlayer(
         (videoTrackUrl.isNotBlank() && audioTrackUrl.isNotBlank()))
     if (!resolved) {
         Box(
-            modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)
-                .then(if (presentationMotion != null) Modifier.mobsterPlayerDrag(
-                    presentationMotion, presentationTravel,
-                    onCollapsed = onPresentationCollapsed,
-                    onSwipeUp = if (!isFullscreen) onToggleFullscreen else null
-                ) else Modifier),
+            modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black),
             contentAlignment = Alignment.Center
         ) {
             if (thumbnailUrl.isNotBlank()) {
@@ -1765,10 +1764,10 @@ internal fun ResolvedMediaPlayer(
             fun revealFullscreenControls() {
                 controlsVisibility.reveal()
             }
-            LaunchedEffect(gestureMessage) {
+            LaunchedEffect(gestureFeedbackVersion) {
                 if (gestureMessage.startsWith("10s")) {
                     delay(700)
-                    if (gestureMessage.startsWith("10s")) gestureMessage = ""
+                    gestureMessage = ""
                 }
             }
             LaunchedEffect(player, pageUrl) {
@@ -1863,11 +1862,6 @@ internal fun ResolvedMediaPlayer(
                 // transparent Compose layer, so the native PlayerView cannot swallow it.
                 Box(
                     Modifier.align(Alignment.TopCenter).fillMaxWidth().fillMaxHeight(.78f)
-                        .then(if (presentationMotion != null) Modifier.mobsterPlayerDrag(
-                            presentationMotion, presentationTravel,
-                            onCollapsed = onPresentationCollapsed,
-                            onSwipeUp = if (!isFullscreen) onToggleFullscreen else null
-                        ) else Modifier)
                         .pointerInput(player, pageUrl, isFullscreen) {
                             detectTapGestures(
                                 onTap = {
@@ -1884,6 +1878,7 @@ internal fun ResolvedMediaPlayer(
                                         player.seekTo(target)
                                         currentPosition = target
                                         gestureMessage = if (forward) "10s ⏩⏩" else "10s ⏪⏪"
+                                        gestureFeedbackVersion++
                                     }
                                 }
                             )
