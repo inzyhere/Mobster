@@ -8,6 +8,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -57,6 +58,8 @@ internal object MobsterRealtime {
     private var generation=0L
     private var job:Job?=null
     private var revision=0L
+
+    init { main.launch { MobsterSession.accountId.collect { reconcile() } } }
 
     // Compose lease registration is main-thread-only. Multiple surfaces share
     // one connection; the most recently mounted active view wins.
