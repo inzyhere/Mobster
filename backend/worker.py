@@ -29,6 +29,7 @@ try:
     from mobster.upload_outbox_worker import UploadOutboxWorker
     from mobster.storage_lifecycle import cleanup_abandoned
     from mobster.comment_media_cleanup import cleanup_comment_media
+    from mobster.video_thumbnail import process_one as process_thumbnail, DEFAULT_SOURCE_LIMIT
     from mobster.native_live_chat_reports import cleanup_chat
     from mobster.worker_readiness import check_worker_dependencies, tools_ready
     from mobster.upload_safety_adapters import create_clamav_scanner, create_ffprobe_extractor
@@ -37,6 +38,7 @@ except ModuleNotFoundError:
     from backend.mobster.upload_outbox_worker import UploadOutboxWorker
     from backend.mobster.storage_lifecycle import cleanup_abandoned
     from backend.mobster.comment_media_cleanup import cleanup_comment_media
+    from backend.mobster.video_thumbnail import process_one as process_thumbnail, DEFAULT_SOURCE_LIMIT
     from backend.mobster.native_live_chat_reports import cleanup_chat
     from backend.mobster.worker_readiness import check_worker_dependencies, tools_ready
     from backend.mobster.upload_safety_adapters import create_clamav_scanner, create_ffprobe_extractor
@@ -169,6 +171,8 @@ def main() -> None:
     next_cleanup = 0.0
     comment_cleanup_enabled = os.environ.get("MOBSTER_ENABLE_COMMENT_MEDIA_CLEANUP", "false").lower() == "true"
     next_comment_cleanup = 0.0
+    thumbnail_enabled = os.environ.get("MOBSTER_ENABLE_VIDEO_THUMBNAILS", "false").lower() == "true"
+    next_thumbnail = 0.0
     chat_cleanup_enabled = os.environ.get("MOBSTER_ENABLE_LIVE_CHAT_CLEANUP", "false").lower() == "true"
     next_chat_cleanup = 0.0
     last_tool_warning = -3600.0
@@ -191,6 +195,16 @@ def main() -> None:
                     logger.info("Comment media cleanup: %s", result)
             except Exception:
                 logger.exception("Comment media cleanup failed; reservations retained")
+        if not args.drain and thumbnail_enabled and time.monotonic() >= next_thumbnail:
+            next_thumbnail = time.monotonic() + 60
+            try:
+                with psycopg.connect(database_url, connect_timeout=10) as thumbnail_connection:
+                    processed = process_thumbnail(thumbnail_connection, storage,
+                        source_limit=int(os.environ.get("MOBSTER_THUMBNAIL_SOURCE_LIMIT_BYTES",
+                                                       str(DEFAULT_SOURCE_LIMIT))))
+                    logger.info("Video poster maintenance: processed=%s", processed)
+            except Exception:
+                logger.exception("Video poster maintenance failed")
         if not tools_ready(scanner, extractor):
             if time.monotonic() - last_tool_warning >= 300:
                 logger.warning("Upload tools unavailable; waiting without claiming jobs")
