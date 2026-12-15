@@ -156,6 +156,9 @@ class NeonMediaDeliveryAdapter:
         """
         if len(requests) > 50:
             raise ValueError("too many inline feed items")
+        indices = [entry[0] for entry in requests]
+        if any(type(i) is not int or not 0 <= i < 50 for i in indices) or len(set(indices)) != len(indices):
+            raise ValueError("invalid inline feed positions")
         output = {}
         for start in range(0, len(requests), 8):
             contexts, entries = [], {}
