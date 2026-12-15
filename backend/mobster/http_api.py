@@ -1478,7 +1478,28 @@ class FeedHttpApi:
                     annotate_posts(connection, account_id, result.get("items", []))
                 # Media bytes stay private at rest. A configured adapter may issue
                 # short-lived HTTPS delivery URLs only for published eligible assets.
-                for item in result.get("items", []):
+                page_items = result.get("items", [])
+                batch = getattr(self.media_delivery, "resolve_feed_page_urls", None)
+                batch_urls = None
+                if callable(batch):
+                    requests = []
+                    for index, item in enumerate(page_items):
+                        asset = item.get("attachmentContentId") or item.get("contentId")
+                        if not asset or item.get("mediaType") == "text":
+                            continue
+                        if surface == "music" and not item.get("hasThumbnail"):
+                            continue
+                        purposes = ("thumbnail",) if surface == "music" else ("media", "thumbnail")
+                        requests.append((index, asset, item, purposes))
+                    try:
+                        batch_urls = batch(connection, requests, expires_in_seconds=300,
+                                           account_id=account_id)
+                        if not isinstance(batch_urls, dict):
+                            batch_urls = {}
+                    except Exception:
+                        # Never retry a failed bulk authorization through another path.
+                        batch_urls = {}
+                for index, item in enumerate(page_items):
                     item["mediaUrl"] = None
                     item["thumbnailUrl"] = None
                     if self.media_delivery is None or item.get("mediaType") == "text":
@@ -1495,7 +1516,11 @@ class FeedHttpApi:
                     # Retain compatibility with adapters exposing individual grants.
                     inline = getattr(self.media_delivery, "resolve_feed_asset_urls", None)
                     resolved_urls = None
-                    if callable(inline):
+                    if batch_urls is not None:
+                        resolved_urls = batch_urls.get(index, {})
+                        if not isinstance(resolved_urls, dict):
+                            resolved_urls = {}
+                    elif callable(inline):
                         try:
                             resolved_urls = inline(
                                 connection, asset_id, purposes=tuple(p for p, _ in purposes),
