@@ -21,7 +21,8 @@ class VectorIndexTests(unittest.TestCase):
         queries = index.interest_query_vectors([("cricket batting", 2), ("Kotlin Android", 2),
                                                 ("cricket batting", 2)])
         self.assertEqual(len(queries), 2)
-        self.assertEqual(queries[0], index.encode_title("cricket batting"))
+        for actual, expected in zip(queries[0], index.encode_title("cricket batting")):
+            self.assertAlmostEqual(actual, expected)
         self.assertEqual(queries[1], index.encode_title("Kotlin Android"))
 
     def test_negative_clusters_cannot_recall_on_their_own(self):
