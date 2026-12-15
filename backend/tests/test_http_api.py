@@ -527,6 +527,36 @@ class FeedHttpApiTests(unittest.TestCase):
             self.assertEqual(len(delivery.inline_calls), 1)
             self.assertEqual(delivery.calls, [])
 
+    def test_feed_page_adapter_is_preferred_and_urls_are_checked(self):
+        delivery = FakeInlineMediaDelivery({})
+        requests_seen = []
+        def batch(connection, requests, *, expires_in_seconds, account_id):
+            requests_seen.extend(requests)
+            return {0: {"media": "https://cdn.example.invalid/image.jpg",
+                        "thumbnail": "http://cdn.example.invalid/unsafe.jpg"}}
+        delivery.resolve_feed_page_urls = batch
+        app = FeedHttpApi(lambda: FakeConnection(), b"x" * 32, lambda token: None,
+            repository_factory=MediaFeedRepository, media_delivery=delivery)
+        item = self.request_with_app(app, "/feed")["items"][0]
+        self.assertEqual(item["mediaUrl"], "https://cdn.example.invalid/image.jpg")
+        self.assertIsNone(item["thumbnailUrl"])
+        self.assertEqual(requests_seen[0][:2], (0, "33333333-3333-4333-8333-333333333333"))
+        self.assertEqual(delivery.inline_calls, [])
+        self.assertEqual(delivery.calls, [])
+
+    def test_failed_page_adapter_never_replays_grants(self):
+        delivery = FakeInlineMediaDelivery({"media": "https://cdn.example.invalid/image.jpg"})
+        def fail(*args, **kwargs):
+            raise OSError("unavailable")
+        delivery.resolve_feed_page_urls = fail
+        app = FeedHttpApi(lambda: FakeConnection(), b"x" * 32, lambda token: None,
+            repository_factory=MediaFeedRepository, media_delivery=delivery)
+        item = self.request_with_app(app, "/feed")["items"][0]
+        self.assertIsNone(item["mediaUrl"])
+        self.assertIsNone(item["thumbnailUrl"])
+        self.assertEqual(delivery.inline_calls, [])
+        self.assertEqual(delivery.calls, [])
+
     def test_feed_media_delivery_rejects_plain_http_urls(self):
         delivery = FakeMediaDelivery("http://cdn.example.invalid/private.jpg")
         app = FeedHttpApi(
