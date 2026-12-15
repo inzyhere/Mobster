@@ -64,6 +64,12 @@ def _annotate_attachments(cur, items):
         JOIN content_item c ON c.content_id=m.attachment_content_id AND c.creator_account_id=m.author_id
         WHERE m.comment_id=ANY(%s::uuid[]) AND """ + ASSET_GATE + " AND " + _ATTACHMENT_GATE, (ids,))
     found = {str(row[0]): {"assetId": str(row[1]), "mimeType": row[2]} for row in cur.fetchall()}
+    cur.execute("""SELECT c.comment_id,m.media_id,m.mime_type FROM mobster_post_comment c
+        JOIN mobster_comment_media m ON m.media_id=c.gallery_attachment_id
+          AND m.author_id=c.author_id AND m.post_id=c.post_id
+        WHERE c.comment_id=ANY(%s::uuid[]) AND m.object_version IS NOT NULL""", (ids,))
+    found.update({str(row[0]): {"assetId": str(row[1]), "mimeType": row[2],
+                               "source": "comment_gallery"} for row in cur.fetchall()})
     for item in items:
         item["attachment"] = found.get(item["commentId"])
 
@@ -214,7 +220,7 @@ def change_comment(connection, account_id, payload):
     if action == "remove" and set(payload) == {"action","commentId"}:
         identifier = _id(payload["commentId"])
         with connection.cursor() as cur:
-            cur.execute("""UPDATE mobster_post_comment SET state = 'removed', body = '', attachment_content_id=NULL
+            cur.execute("""UPDATE mobster_post_comment SET state = 'removed', body = '', attachment_content_id=NULL, gallery_attachment_id=NULL
                            WHERE author_id = %s AND comment_id = %s""", (owner, identifier))
         return {"accepted": True}
     if action != "create" or set(payload) - {"parentId", "attachmentId"} != {"action","postId","commentId","body"}:
@@ -244,7 +250,8 @@ def change_comment(connection, account_id, payload):
         cur.execute("""SELECT state FROM mobster_post_comment c
                        WHERE comment_id = %s AND author_id = %s AND post_id = %s AND body = %s
                        AND (c.parent_id::text) IS NOT DISTINCT FROM %s::text
-                       AND c.attachment_content_id IS NOT DISTINCT FROM %s::uuid""",
+                       AND c.attachment_content_id IS NOT DISTINCT FROM %s::uuid
+                       AND c.gallery_attachment_id IS NULL""",
                     (identifier, owner, post, body, parent, attachment))
         row = cur.fetchone()
         if not row:
@@ -264,13 +271,14 @@ def moderation_queue(connection, account_id, *, limit=25):
     _limit(limit)
     with connection.cursor() as cur:
         _moderator(cur, reviewer)
-        cur.execute("""SELECT comment_id, post_id, author_id, body, created_at, attachment_content_id
+        cur.execute("""SELECT comment_id, post_id, author_id, body, created_at, attachment_content_id, gallery_attachment_id
                        FROM mobster_post_comment WHERE state = 'pending' AND author_id <> %s
                        ORDER BY created_at, comment_id LIMIT %s""", (reviewer, limit))
         rows = cur.fetchall()
     return {"items": [{"commentId": str(r[0]), "postId": str(r[1]), "authorId": str(r[2]),
                        "body": r[3], "createdAt": r[4].isoformat(),
-                       "attachmentId": str(r[5]) if r[5] else None} for r in rows]}
+                       "attachmentId": str(r[5] or r[6]) if r[5] or r[6] else None,
+                       "attachmentSource": "comment_gallery" if r[6] else "catalogue"} for r in rows]}
 
 
 def review_comment(connection, account_id, payload):
@@ -283,7 +291,7 @@ def review_comment(connection, account_id, payload):
         raise ValueError("invalid moderation decision")
     with connection.cursor() as cur:
         _moderator(cur, reviewer)
-        cur.execute("""SELECT post_id, author_id, state, attachment_content_id FROM mobster_post_comment
+        cur.execute("""SELECT post_id, author_id, state, attachment_content_id, gallery_attachment_id FROM mobster_post_comment
                        WHERE comment_id = %s FOR UPDATE""", (identifier,))
         row = cur.fetchone()
         if not row or row[2] != "pending":
@@ -294,12 +302,19 @@ def review_comment(connection, account_id, payload):
         recipient = _eligible(cur, author, post) if decision == "approved" else None
         if decision == "approved" and row[3]:
             _check_attachment(cur, author, str(row[3]))
+        if decision == "approved" and row[4]:
+            cur.execute("""SELECT 1 FROM mobster_comment_media WHERE media_id=%s
+                AND author_id=%s AND post_id=%s AND object_version IS NOT NULL FOR SHARE""",
+                (row[4],author,post))
+            if not cur.fetchone():
+                raise ValueError("comment attachment unavailable")
         cur.execute("""INSERT INTO mobster_comment_review (comment_id, reviewer_id, decision)
                        VALUES (%s, %s, %s)""", (identifier, reviewer, decision))
         cur.execute("""UPDATE mobster_post_comment SET state = %s,
                        body = CASE WHEN %s = 'removed' THEN '' ELSE body END,
-                       attachment_content_id = CASE WHEN %s = 'removed' THEN NULL ELSE attachment_content_id END
-                       WHERE comment_id = %s""", (decision, decision, decision, identifier))
+                       attachment_content_id = CASE WHEN %s = 'removed' THEN NULL ELSE attachment_content_id END,
+                       gallery_attachment_id = CASE WHEN %s = 'removed' THEN NULL ELSE gallery_attachment_id END
+                       WHERE comment_id = %s""", (decision, decision, decision, decision, identifier))
     if recipient and recipient != author:
         emit_post_comment(connection, recipient, author, post)
     return {"commentId": identifier, "state": decision}

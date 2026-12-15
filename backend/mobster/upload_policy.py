@@ -29,7 +29,12 @@ def platform_remaining(cur, owner):
     cur.execute("""SELECT COALESCE(sum(expected_size_bytes) FILTER
                          (WHERE creator_account_id=%s),0),
                          COALESCE(sum(expected_size_bytes),0)
-                  FROM fluxhub_upload_session WHERE staging_cleaned_at IS NULL""", (owner,))
+                  FROM (
+                    SELECT creator_account_id, expected_size_bytes FROM fluxhub_upload_session
+                    WHERE staging_cleaned_at IS NULL
+                    UNION ALL
+                    SELECT author_id, size_bytes FROM mobster_comment_media
+                  ) reserved""", (owner,))
     owner_used, total_used = cur.fetchone()
     return max(0, min(owner_limit-int(owner_used), total_limit-int(total_used)))
 

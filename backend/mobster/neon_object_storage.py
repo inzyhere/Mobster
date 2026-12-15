@@ -296,6 +296,22 @@ class NeonObjectStorage:
             raise ValueError("private upload object key is required")
         self.client.delete_object(Bucket=self.bucket, Key=object_key)
 
+    def put_comment_image(self, object_key, data, mime, digest):
+        """Store server-normalized bytes; no client-writable URL for this key."""
+        from .comment_image import MAX_BYTES, FORMATS
+        if (not object_key.startswith("private/mobster/comment-media/")
+                or not object_key.endswith("/" + digest)
+                or mime not in FORMATS or not 0 < len(data) <= MAX_BYTES
+                or hashlib.sha256(data).hexdigest() != digest):
+            raise ValueError("invalid comment image")
+        self.client.put_object(Bucket=self.bucket, Key=object_key, Body=data,
+                               ContentType=mime, CacheControl="private, no-store")
+        observed = self.inspect_completed_upload(None, object_key)
+        if (observed["sha256"] != digest or observed["actual_size_bytes"] != len(data)
+                or observed["detected_mime_type"] != mime):
+            raise ValueError("comment image integrity mismatch")
+        return observed["object_version"]
+
     def create_media_url(self, object_key, mime_type, expires_in=300):
         """Issue a short-lived inline URL for an already-authorized feed asset."""
         lifetime = max(60, min(int(expires_in), 300))
