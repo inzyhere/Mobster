@@ -34,6 +34,50 @@ class NeonMediaDeliveryAdapter:
     ) -> str | dict | list | None:
         if purpose not in {"media", "download", "thumbnail", "renditions", "hls"}:
             return None
+        if purpose in {"thumbnail", "renditions", "hls"} and (
+            not isinstance(feed_item, dict) or feed_item.get("mediaType") != "video"
+        ):
+            return None
+        if purpose in {"renditions", "hls"} and account_id is None:
+            return None
+        verified = self._verified_asset(
+            connection, content_id, feed_item, account_id, download=purpose == "download",
+        )
+        if verified is None:
+            return None
+        return self._issue_verified_url(
+            connection, verified, purpose, expires_in_seconds, feed_item, account_id,
+        )
+
+    def resolve_feed_asset_urls(
+        self, connection, content_id, *, purposes, expires_in_seconds: int,
+        feed_item=None, account_id=None,
+    ) -> dict:
+        """Authorize and inspect a single feed item once for its inline URLs.
+
+        Never share verification across items, viewers or requests. Download and
+        other grants continue through their dedicated authorization paths.
+        """
+        if not isinstance(feed_item, dict):
+            return {}
+        requested = tuple(dict.fromkeys(purposes))
+        if any(purpose not in {"media", "thumbnail"} for purpose in requested):
+            raise ValueError("invalid inline feed purpose")
+        requested = tuple(purpose for purpose in requested
+                          if purpose != "thumbnail" or feed_item.get("mediaType") == "video")
+        if not requested:
+            return {}
+        verified = self._verified_asset(connection, content_id, feed_item, account_id)
+        if verified is None:
+            return {}
+        return {
+            purpose: self._issue_verified_url(
+                connection, verified, purpose, expires_in_seconds, feed_item, account_id,
+            )
+            for purpose in requested
+        }
+
+    def _verified_asset(self, connection, content_id, feed_item, account_id, *, download=False):
         try:
             asset_id = str(uuid.UUID(str(content_id)))
         except (ValueError, TypeError, AttributeError):
@@ -47,7 +91,6 @@ class NeonMediaDeliveryAdapter:
             return None
 
         # Playback clearance is not a listener download entitlement.
-        download = purpose == "download"
         if download:
             if source_type != "catalogue_asset" or feed_item.get("mediaType") != "audio":
                 return None
@@ -161,9 +204,17 @@ class NeonMediaDeliveryAdapter:
         if download and not mime_type.startswith("audio/") and mime_type != "application/ogg":
             return None
         try:
-            current_version = self.storage.get_object_version(object_key, verified_hash)
-            if current_version != stored_version:
+            if self.storage.get_object_version(object_key, verified_hash) != stored_version:
                 return None
+        except Exception:
+            return None
+        return asset_id, object_key, stored_version, verified_hash, mime_type, asset_media_type
+
+    def _issue_verified_url(self, connection, verified, purpose, expires_in_seconds,
+                            feed_item, account_id):
+        asset_id, object_key, stored_version, verified_hash, mime_type, asset_media_type = verified
+        download = purpose == "download"
+        try:
             if purpose == "hls":
                 if asset_media_type != "video" or account_id is None:
                     return None

@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from backend.mobster.media_delivery import NeonMediaDeliveryAdapter
 
@@ -15,6 +16,7 @@ class FakeCursor:
         self.row = row
         self.sql = None
         self.params = None
+        self.executions = 0
 
     def __enter__(self):
         return self
@@ -23,6 +25,7 @@ class FakeCursor:
         return False
 
     def execute(self, sql, params):
+        self.executions += 1
         self.sql = sql
         self.params = params
 
@@ -106,6 +109,78 @@ class MediaDeliveryTests(unittest.TestCase):
         )
         self.assertIsNone(url)
         self.assertEqual(self.connection.value.params, None)
+
+    def test_inline_video_grants_share_one_verified_source(self):
+        row = (*self.row[:3], "video/mp4", "video")
+        connection = FakeConnection(row)
+        item = dict(self.catalogue_item, mediaType="video")
+        with patch("backend.mobster.video_thumbnail.resolve_poster",
+                   return_value="https://storage.example/poster") as poster:
+            urls = self.adapter.resolve_feed_asset_urls(
+                connection, ASSET, purposes=("media", "thumbnail"), expires_in_seconds=300,
+                feed_item=item, account_id=CREATOR,
+            )
+        self.assertEqual(urls, {"media": "https://storage.example/private-media",
+                                "thumbnail": "https://storage.example/poster"})
+        self.assertEqual(connection.value.executions, 1)
+        self.assertEqual(self.storage.version_checks, [(row[0], HASH)])
+        poster.assert_called_once_with(connection, self.storage, ASSET, HASH, 300)
+
+    def test_inline_image_skips_impossible_poster(self):
+        urls = self.adapter.resolve_feed_asset_urls(
+            self.connection, ASSET, purposes=("media", "thumbnail", "media"),
+            expires_in_seconds=300, feed_item=self.catalogue_item,
+        )
+        self.assertEqual(urls, {"media": "https://storage.example/private-media"})
+        self.assertEqual(self.connection.value.executions, 1)
+        self.assertEqual(len(self.storage.version_checks), 1)
+
+    def test_inline_video_missing_authorization_never_signs(self):
+        connection = FakeConnection(None)
+        item = dict(self.catalogue_item, mediaType="video")
+        self.assertEqual(self.adapter.resolve_feed_asset_urls(
+            connection, ASSET, purposes=("media", "thumbnail"), expires_in_seconds=300,
+            feed_item=item, account_id=CREATOR), {})
+        self.assertEqual(connection.value.executions, 1)
+        self.assertEqual(self.storage.version_checks, [])
+        self.assertEqual(self.storage.urls, [])
+
+    def test_inline_video_changed_source_never_signs(self):
+        connection = FakeConnection((*self.row[:3], "video/mp4", "video"))
+        item = dict(self.catalogue_item, mediaType="video")
+        self.storage.current_version = "changed"
+        with patch("backend.mobster.video_thumbnail.resolve_poster") as poster:
+            self.assertEqual(self.adapter.resolve_feed_asset_urls(
+                connection, ASSET, purposes=("media", "thumbnail"), expires_in_seconds=300,
+                feed_item=item, account_id=CREATOR), {})
+        poster.assert_not_called()
+        self.assertEqual(self.storage.urls, [])
+
+    def test_inline_poster_failure_preserves_original_grant(self):
+        connection = FakeConnection((*self.row[:3], "video/mp4", "video"))
+        item = dict(self.catalogue_item, mediaType="video")
+        with patch("backend.mobster.video_thumbnail.resolve_poster", side_effect=OSError):
+            urls = self.adapter.resolve_feed_asset_urls(
+                connection, ASSET, purposes=("media", "thumbnail"), expires_in_seconds=300,
+                feed_item=item, account_id=CREATOR)
+        self.assertEqual(urls, {"media": "https://storage.example/private-media", "thumbnail": None})
+        self.assertEqual(connection.value.executions, 1)
+
+    def test_inline_verification_is_never_reused_between_requests(self):
+        for viewer in (None, CREATOR):
+            self.adapter.resolve_feed_asset_urls(
+                self.connection, ASSET, purposes=("media",), expires_in_seconds=300,
+                feed_item=self.catalogue_item, account_id=viewer)
+        self.assertEqual(self.connection.value.executions, 2)
+        self.assertEqual(len(self.storage.version_checks), 2)
+        self.assertEqual(self.connection.value.params[-3:], (CREATOR,CREATOR,CREATOR))
+
+    def test_inline_download_is_not_allowed(self):
+        with self.assertRaises(ValueError):
+            self.adapter.resolve_feed_asset_urls(
+                self.connection, ASSET, purposes=("download",), expires_in_seconds=300,
+                feed_item=self.catalogue_item)
+        self.assertEqual(self.connection.value.executions, 0)
 
     def test_follower_post_context_is_bound_to_exact_attachment_and_viewer(self):
         item = {

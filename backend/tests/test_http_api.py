@@ -150,6 +150,20 @@ class FakeMediaDelivery:
         return self.url
 
 
+class FakeInlineMediaDelivery(FakeMediaDelivery):
+    def __init__(self, urls):
+        super().__init__(None)
+        self.urls = urls
+        self.inline_calls = []
+
+    def resolve_feed_asset_urls(self, connection, content_id, *, purposes,
+                                expires_in_seconds, feed_item=None, account_id=None):
+        self.inline_calls.append((content_id, purposes, expires_in_seconds, account_id))
+        if isinstance(self.urls, Exception):
+            raise self.urls
+        return self.urls
+
+
 class FakeRecoveryService:
     def __init__(self):
         self.delivered = []
@@ -482,6 +496,36 @@ class FeedHttpApiTests(unittest.TestCase):
         self.assertEqual(item["thumbnailUrl"], "https://cdn.example.invalid/signed/image.jpg")
         self.assertEqual(delivery.calls[0][0], "33333333-3333-4333-8333-333333333333")
         self.assertEqual(delivery.calls[0][2], 300)
+
+    def test_feed_inline_delivery_uses_one_call_and_validates_each_url(self):
+        delivery = FakeInlineMediaDelivery({
+            "media": "https://cdn.example.invalid/signed/image.jpg",
+            "thumbnail": "http://cdn.example.invalid/private.jpg",
+        })
+        app = FeedHttpApi(
+            lambda: FakeConnection(), b"x" * 32, lambda token: None,
+            repository_factory=MediaFeedRepository, media_delivery=delivery,
+        )
+        item = self.request_with_app(app, "/feed")["items"][0]
+        self.assertEqual(item["mediaUrl"], "https://cdn.example.invalid/signed/image.jpg")
+        self.assertIsNone(item["thumbnailUrl"])
+        self.assertEqual(delivery.inline_calls, [(
+            "33333333-3333-4333-8333-333333333333", ("media", "thumbnail"), 300, None,
+        )])
+        self.assertEqual(delivery.calls, [])
+
+    def test_feed_inline_delivery_failure_never_replays_individual_grants(self):
+        for unavailable in (OSError("storage unavailable"), None, {}):
+            delivery = FakeInlineMediaDelivery(unavailable)
+            app = FeedHttpApi(
+                lambda: FakeConnection(), b"x" * 32, lambda token: None,
+                repository_factory=MediaFeedRepository, media_delivery=delivery,
+            )
+            item = self.request_with_app(app, "/feed")["items"][0]
+            self.assertIsNone(item["mediaUrl"])
+            self.assertIsNone(item["thumbnailUrl"])
+            self.assertEqual(len(delivery.inline_calls), 1)
+            self.assertEqual(delivery.calls, [])
 
     def test_feed_media_delivery_rejects_plain_http_urls(self):
         delivery = FakeMediaDelivery("http://cdn.example.invalid/private.jpg")
