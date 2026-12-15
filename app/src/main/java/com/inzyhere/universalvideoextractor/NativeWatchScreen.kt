@@ -1458,8 +1458,8 @@ internal fun ResolvedMediaPlayer(
             (!MediaPlaybackCache.isAccountScoped(pageUrl) ||
                 resolvedNativeSession == MobsterSession.sessionGeneration.value)
         val evidenceOwner=MobsterFeedOwner.capture()
-        val evidence=remember(pageUrl,evidenceOwner) { WatchEvidenceMeter() }
-        var startedEvidence by remember(pageUrl,evidenceOwner) { mutableStateOf(false) }
+        val evidence=remember(pageUrl,contentContext,evidenceOwner) { WatchEvidenceMeter() }
+        var startedEvidence by remember(pageUrl,contentContext,evidenceOwner) { mutableStateOf(false) }
         fun reportWatch(force:Boolean=false) {
             if(!evidenceOwner.matchesCurrent() || !isValidPlayerUrl(pageUrl)) return
             evidence.takeReport(force)?.let { seconds ->
@@ -1468,7 +1468,7 @@ internal fun ResolvedMediaPlayer(
                     surface=recommendationSurface,thumbnail=thumbnailUrl)
             }
         }
-        LaunchedEffect(player,pageUrl,evidenceOwner) {
+        LaunchedEffect(player,pageUrl,contentContext,evidenceOwner) {
             evidence.discontinuity()
             var lastSavedAt=0L
             try {
@@ -1509,7 +1509,7 @@ internal fun ResolvedMediaPlayer(
             }
         }
         var playerFailure by remember(pageUrl) { mutableStateOf("") }
-        DisposableEffect(player, pageUrl, evidenceOwner, streamUrl, videoTrackUrl, audioTrackUrl, subtitleConfigurations, resolveAttempt, attachedExistingSource) {
+        DisposableEffect(player, pageUrl, contentContext, evidenceOwner, streamUrl, videoTrackUrl, audioTrackUrl, subtitleConfigurations, resolveAttempt, attachedExistingSource) {
             val listener = object : Player.Listener {
                 override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
                     publishVideoAspect(videoSize)
@@ -1751,7 +1751,7 @@ internal fun ResolvedMediaPlayer(
         var ownsCurrentMedia by remember(player, pageUrl) { mutableStateOf(ownsPlayback()) }
         var subtitlesEnabled by remember(player, pageUrl) { mutableStateOf(player.currentTracks.groups.any { it.type == C.TRACK_TYPE_TEXT && it.isSelected }) }
         var showQualityDialog by remember(pageUrl) { mutableStateOf(false) }
-        DisposableEffect(player, pageUrl) {
+        DisposableEffect(player, pageUrl, contentContext) {
             val trackListener = object : Player.Listener {
                 override fun onEvents(player: Player, events: Player.Events) {
                     ownsCurrentMedia = ownsPlayback()
@@ -1768,7 +1768,7 @@ internal fun ResolvedMediaPlayer(
         LaunchedEffect(ownsCurrentMedia) {
             if (!ownsCurrentMedia) showQualityDialog = false
         }
-        LaunchedEffect(player, pageUrl, autoplayMuted, attachedExistingSource) {
+        LaunchedEffect(player, pageUrl, contentContext, autoplayMuted, attachedExistingSource) {
             if (ownsPlayback()) {
                 if (attachedExistingSource || recoveryVolume != null) muted = player.volume == 0f
                 else {
@@ -1817,7 +1817,7 @@ internal fun ResolvedMediaPlayer(
                     gestureMessage = ""
                 }
             }
-            LaunchedEffect(player, pageUrl) {
+            LaunchedEffect(player, pageUrl, contentContext) {
                 var lastProgressCallbackSecond = -1L
                 while (true) {
                     ownsCurrentMedia = ownsPlayback()
