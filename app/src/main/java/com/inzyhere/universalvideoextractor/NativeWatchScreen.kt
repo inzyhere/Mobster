@@ -1104,13 +1104,20 @@ internal fun ResolvedMediaPlayer(
     }
     DisposableEffect(context, pageUrl, foregroundOnly) {
         val appContext = context.applicationContext
+        var disposed = false
+        var localBinder: MobsterPlaybackService.LocalBinder? = null
         val connection = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName, service: IBinder) {
-                connectedBinder = service as? MobsterPlaybackService.LocalBinder
+                if (disposed) return
+                localBinder = service as? MobsterPlaybackService.LocalBinder
+                connectedBinder = localBinder
             }
             override fun onServiceDisconnected(name: ComponentName) {
-                connectedBinder = null
-                playbackBinder = null
+                if (disposed) return
+                val previous = localBinder
+                localBinder = null
+                if (connectedBinder === previous) connectedBinder = null
+                if (playbackBinder === previous) playbackBinder = null
             }
         }
         val serviceIntent = Intent(appContext, MobsterPlaybackService::class.java)
@@ -1121,12 +1128,15 @@ internal fun ResolvedMediaPlayer(
             appContext.bindService(bindIntent, connection, Context.BIND_AUTO_CREATE)
         }.getOrDefault(false)
         onDispose {
-            if (foregroundOnly) connectedBinder?.let { binder ->
-                if (binder.currentPlaybackKey == pageUrl && !binder.isAudioOnlyPlayback) binder.stopPlayback()
+            disposed = true
+            val previous = localBinder
+            if (foregroundOnly) previous?.let { binder ->
+                if (binder.ownsVideo(pageUrl, contentContext)) binder.stopPlayback()
             }
+            localBinder = null
             if (bound) runCatching { appContext.unbindService(connection) }
-            connectedBinder = null
-            playbackBinder = null
+            if (connectedBinder === previous) connectedBinder = null
+            if (playbackBinder === previous) playbackBinder = null
         }
     }
     var discussionOpen by remember(pageUrl, contentContext, isFullscreen) { mutableStateOf(false) }
@@ -1442,8 +1452,9 @@ internal fun ResolvedMediaPlayer(
                 androidx.compose.material3.CircularProgressIndicator()
             }
         } else {
-        fun ownsPlayback() = playbackBinder?.currentPlaybackKey == pageUrl &&
-            playbackBinder?.isAudioOnlyPlayback == false &&
+        val surfaceBinder = playbackBinder
+        fun ownsPlayback() = surfaceBinder != null && playbackBinder === surfaceBinder &&
+            surfaceBinder.ownsVideo(pageUrl, contentContext) &&
             (!MediaPlaybackCache.isAccountScoped(pageUrl) ||
                 resolvedNativeSession == MobsterSession.sessionGeneration.value)
         val evidenceOwner=MobsterFeedOwner.capture()
@@ -1521,6 +1532,7 @@ internal fun ResolvedMediaPlayer(
                     )
                 }
                 override fun onPositionDiscontinuity(oldPosition:Player.PositionInfo,newPosition:Player.PositionInfo,reason:Int) {
+                    if (!ownsPlayback()) return
                     nativeRecovery.interrupt()
                     evidence.discontinuity()
                 }
@@ -1722,7 +1734,7 @@ internal fun ResolvedMediaPlayer(
                 resolvedAttempt = -1
             }
             onDispose {
-                if (!foregroundOnly && !resolvedIsLive && playbackBinder?.currentPlaybackKey == pageUrl) {
+                if (!foregroundOnly && !resolvedIsLive && ownsPlayback()) {
                     LocalPlaybackProgressStore.save(
                         context,
                         localProgressKey,
