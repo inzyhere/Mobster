@@ -70,7 +70,8 @@ internal fun MusicNowPlayingScreen(
     onDislike: (() -> Unit)? = null,
     onSave: (() -> Unit)? = null,
     onMinimize: (() -> Unit)? = null,
-    headerDrag: Modifier? = null
+    headerDrag: Modifier? = null,
+    creatorAction: (@Composable () -> Unit)? = null
 ) {
     val activity = LocalContext.current as? Activity
     val minimize = onMinimize ?: { activity?.finish(); Unit }
@@ -172,6 +173,7 @@ internal fun MusicNowPlayingScreen(
                     if (artist.isNotBlank()) Text(artist, color = secondary,
                         style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                creatorAction?.invoke()
                 if (onSave != null) IconButton(onClick = onSave) {
                     Icon(if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
                         if (saved) "Remove from saved music" else "Save music",

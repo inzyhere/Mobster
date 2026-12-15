@@ -385,9 +385,6 @@ private fun PlayerScreen(
         mutableStateOf(playerPreferences.getBoolean("autoplay_next", false))
     }
     var nextNavigationStarted by remember(url) { mutableStateOf(false) }
-    val accountToken by YouTubeAccountSession.accessToken.collectAsState()
-    val accountProfileRevision by YouTubeAccountSession.profileRevision.collectAsState()
-    val mobsterCreatorFollows by MobsterCloudInteractions.creatorFollowsFlow.collectAsState()
     val actionScope = rememberCoroutineScope()
     val ownedNativeDownload = MobsterCommunityMedia.isReference(url) &&
         nativeLibraryOwner != null && nativeLibraryOwner == channelId
@@ -401,29 +398,6 @@ private fun PlayerScreen(
             }
         }
     }
-    val isYouTubeCreator = platform.contains("youtube", true)
-    val creatorKey = "$platform:" + channelId.ifBlank { channelUrl }.ifBlank { uploader }
-    var creatorActionBusy by remember(creatorKey) { mutableStateOf(false) }
-    var creatorFollowed by remember(creatorKey) {
-        mutableStateOf(
-            if (isYouTubeCreator && channelId.isNotBlank()) {
-                YouTubeAccountClient.isSubscribed(context, channelId)
-            } else {
-                mobsterCreatorFollows.contains(creatorKey)
-            }
-        )
-    }
-
-    LaunchedEffect(mobsterCreatorFollows, creatorKey, isYouTubeCreator) {
-        if (!isYouTubeCreator) creatorFollowed = mobsterCreatorFollows.contains(creatorKey)
-    }
-    LaunchedEffect(accountToken, accountProfileRevision, channelId, isYouTubeCreator) {
-        if (isYouTubeCreator) {
-            creatorFollowed = accountToken != null && channelId.isNotBlank() &&
-                YouTubeAccountClient.isSubscribed(context, channelId)
-        }
-    }
-
     fun launchQueuedVideo(item: PlayerQueueItem, remaining: List<PlayerQueueItem>) {
         if (nextNavigationStarted) return
         val hidden = FeedEngagement.hiddenCreators(context)
@@ -609,61 +583,6 @@ private fun PlayerScreen(
         }
     }
 
-    fun toggleCreatorFollow() {
-        if (creatorActionBusy) return
-        if (isYouTubeCreator) {
-            val token = accountToken
-            if (token.isNullOrBlank()) {
-                Toast.makeText(context, "Connect YouTube in Me to subscribe to this channel.", Toast.LENGTH_LONG).show()
-                return
-            }
-            if (channelId.isBlank()) return
-            val next = !creatorFollowed
-            actionScope.launch {
-                creatorActionBusy = true
-                try {
-                    YouTubeAccountClient.setSubscription(token, channelId, next)
-                    YouTubeAccountClient.updateSubscriptionCache(context, channelId, next, uploader)
-                    creatorFollowed = next
-                    Toast.makeText(
-                        context,
-                        if (next) "Subscribed on YouTube" else "Unsubscribed on YouTube",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                } catch (error: Exception) {
-                    Toast.makeText(
-                        context,
-                        error.localizedMessage ?: "YouTube subscription failed.",
-                        Toast.LENGTH_LONG
-                    ).show()
-                } finally {
-                    creatorActionBusy = false
-                }
-            }
-        } else {
-            val next = !creatorFollowed
-            if (!MobsterCloudInteractions.ensureSignedIn(
-                    context,
-                    pendingAction = if (next) "creator_follow" else "creator_unfollow",
-                    url = url,
-                    title = title,
-                    creator = uploader,
-                    platform = platform,
-                    surface = recommendationSurface,
-                    creatorKey = creatorKey,
-                    creatorName = uploader,
-                    creatorUrl = channelUrl
-                )
-            ) {
-                Toast.makeText(context, "Sign in to follow creators across your devices.", Toast.LENGTH_LONG).show()
-            } else if (MobsterCloudInteractions.setCreatorFollow(
-                    context, creatorKey, uploader, platform, channelUrl, next
-                )
-            ) {
-                creatorFollowed = next
-            }
-        }
-    }
     val activity = audioHostActivity(context)
     val originalRequestedOrientation = remember(activity) {
         activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -923,31 +842,8 @@ private fun PlayerScreen(
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1
                             )
-                            if ((isYouTubeCreator && channelId.isNotBlank()) ||
-                                (!isYouTubeCreator && uploader.isNotBlank())
-                            ) {
-                                Surface(
-                                    onClick = ::toggleCreatorFollow,
-                                    enabled = !creatorActionBusy,
-                                    shape = RoundedCornerShape(50.dp),
-                                    color = if (creatorFollowed) MaterialTheme.colorScheme.surfaceVariant
-                                        else MaterialTheme.colorScheme.primary,
-                                    contentColor = if (creatorFollowed) MaterialTheme.colorScheme.onSurfaceVariant
-                                        else MaterialTheme.colorScheme.onPrimary
-                                ) {
-                                    Text(
-                                        when {
-                                            creatorActionBusy -> "…"
-                                            isYouTubeCreator && creatorFollowed -> "Subscribed"
-                                            isYouTubeCreator -> "Subscribe"
-                                            creatorFollowed -> "Following"
-                                            else -> "Follow"
-                                        },
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                }
-                            }
+                            MobsterCreatorFollowAction(platform,channelId,channelUrl,uploader,
+                                allowNative=MobsterCommunityMedia.isReference(url))
                         }
                     }
                     Row(

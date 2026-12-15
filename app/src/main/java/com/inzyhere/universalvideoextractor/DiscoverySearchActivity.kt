@@ -1801,6 +1801,7 @@ private fun SearchResultCard(
                         }.joinToString(" · ")
                         if (metadata.isNotBlank()) Text(metadata, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
+                    MobsterCreatorFollowAction(item.platform,item.channelId,item.channelUrl,item.uploader)
                     if (!item.isLive) MobsterDiscussionAction(item.url)
                     if (onDownload != null) IconButton(onClick = onDownload) { Icon(Icons.Outlined.Download, contentDescription = "Download") }
                 }
@@ -1830,6 +1831,7 @@ private fun MusicSearchTrackRow(item: DiscoverySearchResult, onPlay: () -> Unit,
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        MobsterCreatorFollowAction(item.platform,item.channelId,item.channelUrl,item.uploader.ifBlank { item.artist })
         if (MobsterMusicFeedApi.contentId(item.url) != null) {
             Text("Mobster", style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)

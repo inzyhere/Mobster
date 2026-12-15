@@ -1,0 +1,92 @@
+package com.inzyhere.universalvideoextractor
+
+import android.widget.Toast
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.util.UUID
+
+/** Same account-owned follow graph for playback and search. External identity
+ * never falls back to a display name, and native follows never use provider IDs. */
+internal data class CreatorFollowTarget(val externalKey:String?=null,val nativeId:String?=null) {
+    companion object {
+        fun resolve(platform:String,channelId:String,channelUrl:String,allowNative:Boolean):CreatorFollowTarget? {
+            if(platform.equals("Mobster",true)) {
+                if(!allowNative) return null
+                val id=runCatching { UUID.fromString(channelId).toString() }.getOrNull()
+                return id?.takeIf { it==channelId }?.let { CreatorFollowTarget(nativeId=it) }
+            }
+            return MobsterExternalSubscriptions.key(platform,channelId,channelUrl)?.let { CreatorFollowTarget(externalKey=it) }
+        }
+    }
+}
+
+@Composable
+internal fun MobsterCreatorFollowAction(platform:String,channelId:String,channelUrl:String,
+                                       name:String,allowNative:Boolean=false) {
+    val target=CreatorFollowTarget.resolve(platform,channelId,channelUrl,allowNative) ?: return
+    val owner by MobsterSession.accountId.collectAsState()
+    if(target.nativeId!=null && target.nativeId==owner) return
+    val context=LocalContext.current
+    val scope=rememberCoroutineScope()
+    val external by MobsterExternalSubscriptions.state.collectAsState()
+    val realtime by MobsterRealtime.view.collectAsState()
+    var busy by remember(owner,target) { mutableStateOf(false) }
+    var nativeFollowing by remember(owner,target) { mutableStateOf<Boolean?>(null) }
+    // A local mutation also re-reads the authoritative state; remote changes
+    // are delivered by the existing relationship invalidation stream.
+    var revision by remember(owner,target) { mutableIntStateOf(0) }
+    LaunchedEffect(owner,target,revision,realtime.owner,realtime.revisions["relationships"]) {
+        val account=owner ?: return@LaunchedEffect
+        val id=target.nativeId ?: return@LaunchedEffect
+        if(busy) return@LaunchedEffect
+        try {
+            val result=MobsterSession.authenticated("GET","/community/profiles/"+id,expectedId=account)
+            if(MobsterSession.accountId.value==account) nativeFollowing=result.getBoolean("following")
+        } catch(cancelled:CancellationException) { throw cancelled }
+        catch(_:Exception) { /* Never invent a following state. */ }
+    }
+    val following=if(target.nativeId!=null) nativeFollowing==true else
+        external.owner==owner && external.entries.any { it.key==target.externalKey }
+    val ready=owner==null || (if(target.nativeId!=null) nativeFollowing!=null else external.owner==owner)
+    val subscribe=platform.contains("youtube",true)
+    TextButton(enabled=ready && !busy,onClick={
+        val account=owner
+        if(account==null) {
+            Toast.makeText(context,"Sign in to Mobster to follow creators.",Toast.LENGTH_SHORT).show()
+        } else {
+            val next=!following
+            busy=true
+            scope.launch {
+                try {
+                    if(target.nativeId!=null) {
+                        val result=MobsterSession.authenticated("POST","/me/follow",
+                            JSONObject().put("targetId",target.nativeId).put("following",next),expectedId=account)
+                        if(MobsterSession.accountId.value==account) nativeFollowing=result.getBoolean("following")
+                    } else {
+                        MobsterExternalSubscriptions.change(account,requireNotNull(target.externalKey),name,next)
+                    }
+                } catch(cancelled:CancellationException) { throw cancelled }
+                catch(_:Exception) {
+                    if(MobsterSession.accountId.value==account)
+                        Toast.makeText(context,"Could not update subscription.",Toast.LENGTH_SHORT).show()
+                } finally {
+                    busy=false
+                    revision++
+                }
+            }
+        }
+    }) {
+        Text(when {
+            busy -> "…"
+            following && subscribe -> "Subscribed"
+            following -> "Following"
+            subscribe -> "Subscribe"
+            else -> "Follow"
+        },maxLines=1)
+    }
+}
