@@ -3,7 +3,9 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock, patch
 
-from backend.mobster.db_pool import ConnectionLease, DatabaseConnector, reset_connection
+from backend.mobster.db_pool import (
+    ConnectionLease, DatabaseConnector, DatabasePoolUnavailable, reset_connection,
+)
 
 
 class FakeConnection:
@@ -62,6 +64,30 @@ class DatabasePoolTests(unittest.TestCase):
         self.assertEqual(pool.putconn.call_count, 32)
         connect.close()
         pool.close.assert_called_once()
+
+    def test_checkout_failure_never_falls_back_to_direct_connection(self):
+        direct = Mock()
+        connect = DatabaseConnector("test-dsn", direct, enabled=True, pool_factory=FakePool)
+        connect().close()
+        pool = FakePool.created[0]
+        pool.getconn.side_effect = TimeoutError("pool full")
+        with self.assertRaises(DatabasePoolUnavailable):
+            connect()
+        direct.assert_not_called()
+
+    def test_pool_exhaustion_cannot_bypass_rate_limit(self):
+        from backend.mobster.rate_limit import DatabaseRateLimitMiddleware
+        application = Mock()
+        factory = Mock(side_effect=DatabasePoolUnavailable("pool full"))
+        middleware = DatabaseRateLimitMiddleware(application, factory, b"x" * 32)
+        start_response = Mock()
+        with patch.object(middleware, "_policy", return_value=("test", 1, 60)):
+            response = middleware({"PATH_INFO": "/feed", "REQUEST_METHOD": "GET",
+                                   "REMOTE_ADDR": "127.0.0.1"}, start_response)
+        self.assertIn(b'"status":503', b"".join(response))
+        self.assertEqual(start_response.call_args.args[0], "503 Service Unavailable")
+        self.assertIn(("Retry-After", "2"), start_response.call_args.args[1])
+        application.assert_not_called()
 
     def test_invalid_pool_sizes_rejected(self):
         for size in (0, 1, 17, "6", True):
