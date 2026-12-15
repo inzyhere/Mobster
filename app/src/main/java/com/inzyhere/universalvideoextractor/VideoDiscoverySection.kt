@@ -1445,6 +1445,10 @@ fun VideoDiscoverySection(
             @Composable
             fun VideoRow(footer: (@Composable () -> Unit)? = null, nativeLike: (() -> Unit)? = null) {
                 val video = external ?: return
+                fun handoffQueue() = playbackRows.dropWhile { it.url != video.url }.drop(1)
+                    .filter { !it.isLive && !it.isShort && (!it.isMusic || MobsterPlaybackRouter.youtubeVideoId(it.url) != null) }
+                    .take(20).map { PlayerQueueItem(url = it.url, title = it.title, thumbnail = it.thumbnail,
+                        uploader = it.uploader, platform = it.platform, channelId = it.channelId, channelUrl = it.channelUrl) }
                 FeedVideoCard(
                     video = video,
                     isPlaying = !VideoPresentation.active && activePlayer?.url == video.url,
@@ -1477,22 +1481,7 @@ fun VideoDiscoverySection(
                                 }
                                 putExtra(
                                     VideoRequest.EXTRA_PLAYER_QUEUE_JSON,
-                                    encodePlayerQueue(
-                                        playbackRows.dropWhile { it.url != video.url }.drop(1)
-                                            .filter { !it.isLive && !it.isShort && (!it.isMusic || MobsterPlaybackRouter.youtubeVideoId(it.url) != null) }
-                                            .take(20)
-                                            .map {
-                                                PlayerQueueItem(
-                                                    url = it.url,
-                                                    title = it.title,
-                                                    thumbnail = it.thumbnail,
-                                                    uploader = it.uploader,
-                                                    platform = it.platform,
-                                                    channelId = it.channelId,
-                                                    channelUrl = it.channelUrl
-                                                )
-                                            }
-                                    )
+                                    encodePlayerQueue(handoffQueue())
                                 )
                                 putExtra(VideoRequest.EXTRA_START_FULLSCREEN, true)
                             })
@@ -1554,6 +1543,12 @@ fun VideoDiscoverySection(
                         } else {
                             VideoPresentation.close()
                             MobsterPlaybackService.selectExplicitVideo(video.url)
+                            MobsterVideoHandoff.rememberNative(
+                                PlayerQueueItem(url = video.url, title = video.title, thumbnail = video.thumbnail,
+                                    uploader = video.uploader, platform = video.platform,
+                                    channelId = video.channelId, channelUrl = video.channelUrl),
+                                if (video.isLive) "live" else "home", handoffQueue()
+                            )
                             activePlayer = video
                         }
                     },
@@ -1915,6 +1910,7 @@ private fun FeedVideoCard(
                         modifier = Modifier.fillMaxSize(),
                         thumbnailUrl = video.thumbnail,
                         autoplayMuted = false,
+                        attachActiveVideo = true,
                         uploader = video.uploader,
                         platform = video.platform,
                         recommendationSurface = if (video.isLive) "live" else "home",
