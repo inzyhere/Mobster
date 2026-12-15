@@ -732,7 +732,10 @@ private fun ExtractorScreen(
             )
         }
         if (showCreate) {
-            MobsterCreateSheet(onDismiss = { showCreate = false }) { mode ->
+            MobsterCreateSheet(onDismiss = { showCreate = false }, onWatchLive = {
+                showCreate = false
+                activeTab = 6
+            }) { mode ->
                 showCreate = false
                 val owner = MobsterSession.accountId.value
                 if (owner == null) {
