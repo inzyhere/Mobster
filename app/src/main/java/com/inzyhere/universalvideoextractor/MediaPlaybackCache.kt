@@ -366,8 +366,27 @@ object MediaPlaybackCache {
         return ManifestAwareDataSourceFactory(measuredUpstream, cachedMedia)
     }
 
-    fun mediaSourceFactory(context: Context, headers: Map<String, String> = emptyMap()) =
-        DefaultMediaSourceFactory(dataSourceFactory(context, headers))
+    /** Native account grants must never enter either shared disk cache.
+     * DefaultDataSource also handles local/data subtitle tracks without HTTP.
+     * Retain the existing strict HTTPS redirect policy used by native audio.
+     */
+    fun accountScopedSourceFactory(context: Context, headers: Map<String, String> = emptyMap(),
+                                   readTimeoutMs: Int = 12_000) =
+        DefaultMediaSourceFactory(MeasuringDataSourceFactory(DefaultDataSource.Factory(
+            context.applicationContext,
+            DefaultHttpDataSource.Factory()
+                .setDefaultRequestProperties(headers)
+                .setConnectTimeoutMs(5_000)
+                .setReadTimeoutMs(readTimeoutMs)
+                .setAllowCrossProtocolRedirects(false)
+        )))
+
+    fun mediaSourceFactory(context: Context, headers: Map<String, String> = emptyMap(),
+                           playbackIdentity: String = "") =
+        if (MobsterCommunityMedia.isReference(playbackIdentity) ||
+            MobsterMusicFeedApi.contentId(playbackIdentity) != null)
+            accountScopedSourceFactory(context, headers)
+        else DefaultMediaSourceFactory(dataSourceFactory(context, headers))
 
     /** Keep public audio cache eviction independent from large video segments. */
     fun publicAudioSourceFactory(context: Context, headers: Map<String, String> = emptyMap()) =
