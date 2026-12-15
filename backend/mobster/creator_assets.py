@@ -93,6 +93,9 @@ def resolve_asset(connection, account_id, asset_id, delivery, *, include_thumbna
     if not row or delivery is None:
         return None
     kind, mime = row
+    from .media_delivery import playback_grant_scope
+    delivery = playback_grant_scope(delivery, connection, asset,
+        {"sourceType": "catalogue_asset", "contentId": asset, "mediaType": kind}, owner)
     url = delivery.resolve_published_asset(connection, asset, purpose="media", expires_in_seconds=300,
         feed_item={"sourceType": "catalogue_asset", "contentId": asset, "mediaType": kind},
         account_id=owner)
