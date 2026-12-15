@@ -55,7 +55,7 @@ class ProviderBatchTests(unittest.TestCase):
     def test_existing_quota_buckets(self):
         m=DatabaseRateLimitMiddleware(lambda *_: [b"ok"],lambda:None,SECRET)
         calls=[]
-        m._consume=lambda *args:(calls.append(args) or (True,1))
+        m._consume_many=lambda buckets:(calls.extend(buckets) or (True,1))
         for provider,path in (("peertube","/feed/providers/peertube"),("openverse","/feed/providers/openverse")):
             calls.clear()
             m({"PATH_INFO":path,"REQUEST_METHOD":"GET"},lambda *_:None)

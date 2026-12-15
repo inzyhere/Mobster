@@ -12,12 +12,12 @@ class MusicRateLimitTests(unittest.TestCase):
 
     def test_open_music_shared_quota(self):
         calls, statuses = [], []
-        def consume(key, limit, window):
-            calls.append((limit, window))
-            return len(calls) < 3, 60
+        def consume(buckets):
+            calls.extend((limit, window) for _, limit, window in buckets)
+            return False, 60
         middleware = DatabaseRateLimitMiddleware(
             lambda *_: self.fail("quota must prevent upstream request"), lambda: None, b"x" * 32)
-        middleware._consume = consume
+        middleware._consume_many = consume
         middleware({"PATH_INFO": "/music/discover/openverse", "REQUEST_METHOD": "GET"},
                    lambda status, headers: statuses.append(status))
         self.assertEqual(calls, [(6, 60), (3, 60), (60, 86400)])
@@ -29,7 +29,7 @@ class MusicRateLimitTests(unittest.TestCase):
             raise RuntimeError("database unavailable")
         middleware = DatabaseRateLimitMiddleware(
             lambda *_: self.fail("unlimited music request must not pass"), lambda: None, b"x" * 32)
-        middleware._consume = consume
+        middleware._consume_many = consume
         middleware({"PATH_INFO": "/feed", "REQUEST_METHOD": "GET", "QUERY_STRING": "surface=music"},
                    lambda status, headers: statuses.append(status))
         self.assertEqual(statuses, ["503 Service Unavailable"])

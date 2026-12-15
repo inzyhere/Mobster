@@ -7,7 +7,7 @@ class CreatorStorageRateLimitTests(unittest.TestCase):
     def setUp(self):
         self.app = Mock(return_value=[b"ok"])
         self.middleware = DatabaseRateLimitMiddleware(self.app, Mock(), b"k"*32)
-        self.middleware._consume = Mock(return_value=(True, 1))
+        self.middleware._consume_many = Mock(return_value=(True, 1))
 
     def call(self, path, method="POST"):
         start = Mock()
@@ -17,24 +17,24 @@ class CreatorStorageRateLimitTests(unittest.TestCase):
 
     def test_part_grants_have_separate_budget(self):
         self.call("/me/storage/uploads/id/part")
-        args = self.middleware._consume.call_args.args
-        self.assertEqual(args[1:], (120,60))
+        args = self.middleware._consume_many.call_args.args[0]
+        self.assertEqual(args[0][1:], (120,60))
         self.app.assert_called_once()
 
     def test_publication_has_global_budget(self):
         self.call("/me/storage/uploads/id/publish")
-        self.assertEqual(self.middleware._consume.call_count,2)
-        self.assertEqual(self.middleware._consume.call_args.args,
+        self.assertEqual(self.middleware._consume_many.call_count,1)
+        self.assertEqual(self.middleware._consume_many.call_args.args[0][-1],
             (self.middleware._bucket_key("creator-publication-global","all"),6,60))
 
     def test_global_budget_exhausted_blocks_publication(self):
-        self.middleware._consume.side_effect = [(True,1),(False,42)]
+        self.middleware._consume_many.return_value = (False,42)
         _,start = self.call("/me/storage/uploads/id/publish")
         self.assertEqual(start.call_args.args[0],"429 Too Many Requests")
         self.app.assert_not_called()
 
     def test_creator_routes_fail_closed_if_rate_database_unavailable(self):
-        self.middleware._consume.side_effect = RuntimeError("unavailable")
+        self.middleware._consume_many.side_effect = RuntimeError("unavailable")
         for path,method in (("/me/storage/uploads","POST"),
                             ("/me/uploads/policy","GET"),
                             ("/storage/cloudflare/callback","GET")):
