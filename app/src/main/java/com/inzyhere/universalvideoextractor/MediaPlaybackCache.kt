@@ -416,7 +416,8 @@ object MediaPlaybackCache {
      * DefaultDataSource also handles local/data subtitle tracks without HTTP.
      * Retain the existing strict HTTPS redirect policy used by native audio.
      */
-    private fun nativeHlsRewrite(identity: String, generation: Long): ((DataSpec) -> DataSpec)? {
+    private fun nativeHlsRewrite(identity: String, generation: Long,
+                                 deadlineMs: Long?): ((DataSpec) -> DataSpec)? {
         if (!MobsterCommunityMedia.isReference(identity)) return null
         val owner = MobsterSession.accountId.value
         val reference = URI(identity)
@@ -424,7 +425,7 @@ object MediaPlaybackCache {
         val renewal = NativeHlsRenewal(
             URI(BuildConfig.MOBSTER_ACCOUNT_API_URL.trimEnd('/')), owner.orEmpty(), kind,
             reference.path.substringAfterLast('/'), android.os.SystemClock::elapsedRealtime,
-            { System.currentTimeMillis() / 1000L }
+            { System.currentTimeMillis() / 1000L }, deadlineMs
         ) {
             if (owner == null || generation != MobsterSession.sessionGeneration.value ||
                 owner != MobsterSession.accountId.value) throw IOException("Playback account changed")
@@ -465,7 +466,7 @@ object MediaPlaybackCache {
     internal fun accountScopedDataSourceFactory(
         context: Context, headers: Map<String, String> = emptyMap(), readTimeoutMs: Int = 12_000,
         sessionGeneration: Long = MobsterSession.sessionGeneration.value,
-        playbackIdentity: String = ""
+        playbackIdentity: String = "", nativeHlsDeadlineMs: Long? = null
     ): DataSource.Factory = MeasuringDataSourceFactory(DefaultDataSource.Factory(
         context.applicationContext,
         DefaultHttpDataSource.Factory()
@@ -473,24 +474,25 @@ object MediaPlaybackCache {
             .setConnectTimeoutMs(5_000)
             .setReadTimeoutMs(readTimeoutMs)
             .setAllowCrossProtocolRedirects(false)
-    ), sessionGeneration, nativeHlsRewrite(playbackIdentity, sessionGeneration))
+    ), sessionGeneration, nativeHlsRewrite(playbackIdentity, sessionGeneration, nativeHlsDeadlineMs))
 
     fun accountScopedSourceFactory(context: Context, headers: Map<String, String> = emptyMap(),
                                    readTimeoutMs: Int = 12_000,
                                    sessionGeneration: Long = MobsterSession.sessionGeneration.value,
-                                   playbackIdentity: String = "") =
+                                   playbackIdentity: String = "", nativeHlsDeadlineMs: Long? = null) =
         DefaultMediaSourceFactory(accountScopedDataSourceFactory(context, headers, readTimeoutMs,
-            sessionGeneration, playbackIdentity))
+            sessionGeneration, playbackIdentity, nativeHlsDeadlineMs))
 
     internal fun isAccountScoped(playbackIdentity: String): Boolean =
         MobsterCommunityMedia.isReference(playbackIdentity) ||
             MobsterMusicFeedApi.contentId(playbackIdentity) != null
 
     fun mediaSourceFactory(context: Context, headers: Map<String, String> = emptyMap(),
-                           playbackIdentity: String = "", sessionGeneration: Long? = null) =
+                           playbackIdentity: String = "", sessionGeneration: Long? = null,
+                           nativeHlsDeadlineMs: Long? = null) =
         if (isAccountScoped(playbackIdentity)) accountScopedSourceFactory(context, headers,
             sessionGeneration = requireNotNull(sessionGeneration) { "Missing native playback session" },
-            playbackIdentity = playbackIdentity)
+            playbackIdentity = playbackIdentity, nativeHlsDeadlineMs = nativeHlsDeadlineMs)
         else DefaultMediaSourceFactory(dataSourceFactory(context, headers))
 
     /** Keep public audio cache eviction independent from large video segments. */
