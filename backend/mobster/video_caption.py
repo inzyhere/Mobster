@@ -13,7 +13,8 @@ from pathlib import Path
 from .video_thumbnail import download_bounded, SOURCE_GATE
 
 MAX_SOURCE = 128 * 1024**2
-MAX_SECONDS = 600
+MAX_SECONDS = 3600
+WINDOW_MS = 300000
 MAX_TRACK_BYTES = 262144
 MAX_JSON_BYTES = 2 * 1024**2
 
@@ -25,7 +26,9 @@ def timestamp(ms):
     return f"{hours:02}:{minutes:02}:{seconds:02}.{millis:03}"
 
 
-def parse_transcript(doc, duration_ms):
+def parse_transcript(doc, duration_ms, *, offset_ms=0):
+    if type(offset_ms) is not int or offset_ms<0 or offset_ms+duration_ms>MAX_SECONDS*1000:
+        raise ValueError("invalid caption offset")
     if (doc.get("model",{}).get("multilingual") is not True
             or doc.get("params",{}).get("translate") is not False):
         raise ValueError("original-language multilingual model required")
@@ -53,7 +56,7 @@ def parse_transcript(doc, duration_ms):
         start,end = max(start,previous),min(end,duration_ms)
         if end<=start:
             continue
-        cues.extend([timestamp(start)+" --> "+timestamp(end),html.escape(text,quote=False),""])
+        cues.extend([timestamp(start+offset_ms)+" --> "+timestamp(end+offset_ms),html.escape(text,quote=False),""])
         previous=end
     if len(cues)==2:
         return None,None
@@ -66,39 +69,80 @@ def parse_transcript(doc, duration_ms):
 def configured():
     executable = os.getenv("MOBSTER_WHISPER_BIN","whisper-cli")
     model = os.getenv("MOBSTER_WHISPER_MODEL","")
-    if not model or not Path(model).is_file() or not shutil.which(executable) or not shutil.which("ffmpeg"):
+    if not model or not Path(model).is_file() or not shutil.which(executable) or not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         return None
     return executable,model
 
 
-def transcribe(source, folder, runtime):
+def merge_window(partial, weights, language, vtt, window_ms):
+    """Keep a single bounded VTT header and deterministic dominant-language label."""
+    weights = dict(weights)
+    if vtt:
+        if not vtt.startswith("WEBVTT\n\n") or (partial and not partial.startswith("WEBVTT\n\n")):
+            raise ValueError("invalid window track")
+        partial = (partial + vtt[len("WEBVTT\n\n"):]) if partial else vtt
+        weights[language] = weights.get(language,0)+window_ms
+    if len(partial.encode("utf-8"))>MAX_TRACK_BYTES:
+        raise OverflowError("complete caption track exceeds delivery bound")
+    return partial,weights
+
+
+def transcribe_window(source, folder, runtime, start_ms, expected_duration):
+    """Decode bounded local PCM on the media timeline; infer only the next window."""
+    probe = subprocess.run(["ffprobe","-v","error","-protocol_whitelist","file",
+        "-select_streams","a:0","-show_entries","stream=index","-of","json",str(source)],
+        capture_output=True,timeout=30,check=True)
+    if not json.loads(probe.stdout).get("streams"):
+        if start_ms:
+            raise ValueError("source audio disappeared")
+        return "no_speech",None,None,0,None
     audio=Path(folder)/"audio.wav"
+    chunk=Path(folder)/"window.wav"
     output=Path(folder)/"transcript"
-    # Decode at most 601 seconds to distinguish an over-limit source from
-    # a full short track. Never publish a truncated track as complete.
-    run = subprocess.run(["ffmpeg","-nostdin","-v","error","-y","-protocol_whitelist","file",
+    # First_pts pads leading audio delay and keeps discontinuities on the
+    # media timeline. Bound even malformed or unexpectedly long input.
+    subprocess.run(["ffmpeg","-nostdin","-v","error","-y","-protocol_whitelist","file",
         "-threads","1","-max_alloc","67108864","-i",str(source),"-map","0:a:0",
-        "-vn","-sn","-dn","-ac","1","-ar","16000","-c:a","pcm_s16le",
-        "-t",str(MAX_SECONDS+1),str(audio)], stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,timeout=120,check=False)
-    if run.returncode!=0:
-        raise ValueError("audio extraction unavailable")
+        "-vn","-sn","-dn","-af","aresample=16000:async=1:first_pts=0",
+        "-ac","1","-ar","16000","-c:a","pcm_s16le","-t",str(MAX_SECONDS+1),str(audio)],
+        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=180,check=True)
     with wave.open(str(audio),"rb") as wav:
-        duration_ms=wav.getnframes()*1000//wav.getframerate()
-    if duration_ms>MAX_SECONDS*1000:
-        return "unsupported",None,None
-    if duration_ms==0:
-        return "no_speech",None,None
+        if (wav.getframerate(),wav.getnchannels(),wav.getsampwidth())!=(16000,1,2):
+            raise ValueError("unexpected PCM format")
+        total=wav.getnframes()
+        duration=(total+15)//16
+        if duration>MAX_SECONDS*1000:
+            return "unsupported",None,None,0,None
+        if not duration:
+            return "no_speech",None,None,0,None
+        if expected_duration is not None and expected_duration!=duration:
+            raise ValueError("source audio duration changed")
+        if not 0<=start_ms<duration:
+            raise ValueError("invalid caption checkpoint")
+        end_ms=min(duration,start_ms+WINDOW_MS)
+        start_sample=start_ms*16
+        end_sample=min(total,end_ms*16)
+        wav.setpos(start_sample)
+        raw=wav.readframes(end_sample-start_sample)
+        if len(raw)!=(end_sample-start_sample)*2:
+            raise ValueError("incomplete PCM window")
+    if not any(raw):
+        return "window",None,None,end_ms,duration
+    with wave.open(str(chunk),"wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(16000)
+        wav.writeframes(raw)
     executable,model=runtime
-    subprocess.run([executable,"-m",model,"-f",str(audio),"-l","auto",
+    subprocess.run([executable,"-m",model,"-f",str(chunk),"-l","auto",
         "-t","2","-ng","-oj","-of",str(output)],stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,timeout=900,check=True)
     with open(str(output)+".json","rb") as stream:
-        raw=stream.read(MAX_JSON_BYTES+1)
-    if len(raw)>MAX_JSON_BYTES:
+        payload=stream.read(MAX_JSON_BYTES+1)
+    if len(payload)>MAX_JSON_BYTES:
         raise ValueError("transcription output too large")
-    language,vtt=parse_transcript(json.loads(raw),duration_ms)
-    return ("ready",language,vtt) if vtt else ("no_speech",None,None)
+    language,vtt=parse_transcript(json.loads(payload),end_ms-start_ms,offset_ms=start_ms)
+    return "window",language,vtt,end_ms,duration
 
 
 def process_one(connection,storage,runtime):
@@ -112,7 +156,7 @@ def process_one(connection,storage,runtime):
             return False
         # Expired terminal attempts cannot leave an eternal processing row.
         cur.execute("""UPDATE mobster_video_caption SET state='failed',lease_token=NULL,
-            lease_until=NULL,updated_at=now()
+            lease_until=NULL,partial_vtt='',language_weights='{}',updated_at=now()
             WHERE state='processing' AND lease_until<=now() AND attempts>=3""")
         cur.execute("""SELECT 1 FROM mobster_video_caption
             WHERE state='processing' AND lease_until>now() LIMIT 1""")
@@ -143,20 +187,51 @@ def process_one(connection,storage,runtime):
                   AND mobster_video_caption.source_version=EXCLUDED.source_version
                   THEN mobster_video_caption.attempts+1 ELSE 1 END,
               lease_token=EXCLUDED.lease_token,lease_until=EXCLUDED.lease_until,
-              language=NULL,webvtt=NULL,updated_at=now()
-            RETURNING attempts""",(cid,digest,version,token))
-        attempt=cur.fetchone()[0]
+              language=NULL,webvtt=NULL,updated_at=now(),
+              processed_ms=CASE WHEN mobster_video_caption.source_sha256=EXCLUDED.source_sha256
+                  AND mobster_video_caption.source_version=EXCLUDED.source_version
+                  THEN mobster_video_caption.processed_ms ELSE 0 END,
+              audio_duration_ms=CASE WHEN mobster_video_caption.source_sha256=EXCLUDED.source_sha256
+                  AND mobster_video_caption.source_version=EXCLUDED.source_version
+                  THEN mobster_video_caption.audio_duration_ms ELSE NULL END,
+              partial_vtt=CASE WHEN mobster_video_caption.source_sha256=EXCLUDED.source_sha256
+                  AND mobster_video_caption.source_version=EXCLUDED.source_version
+                  THEN mobster_video_caption.partial_vtt ELSE '' END,
+              language_weights=CASE WHEN mobster_video_caption.source_sha256=EXCLUDED.source_sha256
+                  AND mobster_video_caption.source_version=EXCLUDED.source_version
+                  THEN mobster_video_caption.language_weights ELSE '{}'::jsonb END
+            RETURNING attempts,processed_ms,audio_duration_ms,partial_vtt,language_weights""",(cid,digest,version,token))
+        attempt,start_ms,duration,partial,weights=cur.fetchone()
     connection.commit()
     language=vtt=None
+    end_ms=start_ms
+    reset_attempts=False
     try:
         if storage.get_object_version(key,digest)!=version:
             raise ValueError("source changed")
         with tempfile.TemporaryDirectory(prefix="mobster-captions-") as folder:
             source=Path(folder)/"video"
             download_bounded(storage,key,source,int(size),digest)
-            state,language,vtt=transcribe(source,folder,runtime)
+            outcome,segment_language,segment_vtt,new_end,new_duration=transcribe_window(
+                source,folder,runtime,start_ms,duration)
         if storage.get_object_version(key,digest)!=version:
             raise ValueError("source changed")
+        if outcome=="window":
+            merged,new_weights=merge_window(partial,weights,segment_language,segment_vtt,new_end-start_ms)
+            partial,weights,end_ms,duration=merged,new_weights,new_end,new_duration
+            reset_attempts=True
+            if end_ms<duration:
+                state="pending"
+            elif partial:
+                state="ready"
+                language=max(weights,key=lambda key:(weights[key],key))
+                vtt=partial
+            else:
+                state="no_speech"
+        else:
+            state=outcome
+    except OverflowError:
+        state="unsupported"
     except Exception:
         state,language,vtt=("failed" if attempt>=3 else "pending"),None,None
     with connection.cursor() as cur:
@@ -167,10 +242,17 @@ def process_one(connection,storage,runtime):
             (cid,digest,version))
         if not cur.fetchone():
             state,language,vtt="failed",None,None
+        if state!="pending":
+            partial,weights="",{}
         cur.execute("""UPDATE mobster_video_caption SET state=%s,language=%s,webvtt=%s,
-            lease_token=NULL,lease_until=NULL,next_attempt_at=now()+interval '1 hour',updated_at=now()
+            processed_ms=%s,audio_duration_ms=%s,partial_vtt=%s,language_weights=%s::jsonb,
+            attempts=CASE WHEN %s THEN 0 ELSE attempts END,
+            lease_token=NULL,lease_until=NULL,
+            next_attempt_at=now()+CASE WHEN %s THEN interval '1 minute' ELSE interval '1 hour' END,
+            updated_at=now()
             WHERE content_id=%s AND lease_token=%s AND lease_until>now()""",
-            (state,language,vtt,cid,token))
+            (state,language,vtt,end_ms,duration,partial,json.dumps(weights),
+             reset_attempts,reset_attempts,cid,token))
     return True
 
 
