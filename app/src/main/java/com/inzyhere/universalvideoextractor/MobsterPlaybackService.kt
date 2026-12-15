@@ -259,11 +259,9 @@ class MobsterPlaybackService : MediaSessionService() {
                 val item = MobsterAudioStream.mediaItem(payload, next.url)
                 // Native catalogue grants are short-lived; speculative bytes use
                 // the manager's bounded in-memory allocator, not the disk cache.
-                val source = if (nativeNext) androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
-                    androidx.media3.datasource.DefaultHttpDataSource.Factory()
-                        .setConnectTimeoutMs(5_000).setReadTimeoutMs(5_000)
-                        .setAllowCrossProtocolRedirects(false)
-                ).createMediaSource(item)
+                val source = if (nativeNext || MobsterCommunityMedia.isReference(next.url))
+                    MediaPlaybackCache.accountScopedSourceFactory(this@MobsterPlaybackService,
+                        resolvedAudioHeaders(payload), readTimeoutMs = 5_000).createMediaSource(item)
                 else MediaPlaybackCache.publicAudioSourceFactory(this@MobsterPlaybackService,
                     resolvedAudioHeaders(payload)).createMediaSource(item)
                 val rank = if (activeWarmAudio?.rank == AUDIO_WARM_RANK) AUDIO_WARM_RANK + 1 else AUDIO_WARM_RANK
@@ -670,12 +668,8 @@ class MobsterPlaybackService : MediaSessionService() {
                 val audioItem = MobsterAudioStream.mediaItem(resolved, playbackKey)
                 if (MobsterMusicFeedApi.contentId(playbackKey) != null || MobsterCommunityMedia.isReference(playbackKey)) {
                     // Account-scoped grants must not populate the public disk cache.
-                    androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
-                        androidx.media3.datasource.DefaultHttpDataSource.Factory()
-                            .setDefaultRequestProperties(map)
-                            .setConnectTimeoutMs(5_000).setReadTimeoutMs(12_000)
-                            .setAllowCrossProtocolRedirects(false)
-                    ).createMediaSource(audioItem)
+                    MediaPlaybackCache.accountScopedSourceFactory(this@MobsterPlaybackService, map)
+                        .createMediaSource(audioItem)
                 } else MediaPlaybackCache.publicAudioSourceFactory(this@MobsterPlaybackService, map)
                     .createMediaSource(audioItem)
             } else createResolvedMediaSource(resolved)
@@ -1314,9 +1308,9 @@ class MobsterPlaybackService : MediaSessionService() {
         val videoUrl = json.optString("video_url")
         val audioUrl = json.optString("audio_url")
         return if (videoUrl.isNotBlank() && audioUrl.isNotBlank()) {
-            val video = MediaPlaybackCache.mediaSourceFactory(this, headers("video_headers"))
+            val video = MediaPlaybackCache.mediaSourceFactory(this, headers("video_headers"), playbackIdentity = item.mediaId)
                 .createMediaSource(item)
-            val audio = MediaPlaybackCache.mediaSourceFactory(this, headers("audio_headers"))
+            val audio = MediaPlaybackCache.mediaSourceFactory(this, headers("audio_headers"), playbackIdentity = item.mediaId)
                 .createMediaSource(MediaItem.fromUri(audioUrl))
             MergingMediaSource(true, video, audio)
         } else {
@@ -1324,7 +1318,8 @@ class MobsterPlaybackService : MediaSessionService() {
             require(url.startsWith("https://") || url.startsWith("http://")) {
                 "Resolved playback URL is invalid"
             }
-            MediaPlaybackCache.mediaSourceFactory(this, headers("http_headers").ifEmpty { headers("headers") })
+            MediaPlaybackCache.mediaSourceFactory(this, headers("http_headers").ifEmpty { headers("headers") },
+                playbackIdentity = item.mediaId)
                 .createMediaSource(item)
         }
     }
