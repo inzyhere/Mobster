@@ -1,0 +1,34 @@
+# Native automatic captions
+
+The optional worker processes verified published Neon video originals,
+including existing uploads, independently of publication. It extracts
+mono 16 kHz PCM audio locally, invokes whisper.cpp with language auto detection
+and translation disabled, validates multilingual-model output, and persists a
+version-bound UTF-8 WebVTT track in PostgreSQL. No audio is sent to an AI API.
+A database lease serializes inference and allows retry after interruption.
+The video stays playable while captions are pending or unavailable.
+
+## Rehearsal and activation
+
+Migration 069 is required. On an existing suitable worker, install a compatible
+whisper-cli binary and a multilingual model (not an English-only .en model).
+Set MOBSTER_WHISPER_BIN and MOBSTER_WHISPER_MODEL to the local binary and model,
+then explicitly enable MOBSTER_ENABLE_VIDEO_CAPTIONS=true after testing. No
+model download, paid API, new service or deployment is performed automatically.
+Check CPU and RAM before enabling; a free Render instance is not guaranteed to
+have sufficient resources. The feature defaults off.
+
+Initial bounds: one active inference lease across workers, 128 MiB source,
+10 minutes of extracted audio, two CPU threads, 900-second inference timeout,
+three attempts, maximum 256 KiB WebVTT per video. These are caption processing
+limits, not upload limits. Longer sources need a resumable segmentation plan.
+A video with no usable audio may currently exhaust retries. Silent or noisy
+audio can cause ASR hallucinations; the no_speech state means no accepted cues,
+not a validated speech detection verdict. Mixed-language speech may be assigned
+one dominant track language; code switching and Urdu/Hindi accuracy require
+real fixture testing. Transcripts are machine-generated, not verified text.
+
+Still required: authorized delivery API and Media3/Shorts integration,
+durable BYOS transcription, lifecycle pruning of withdrawn tracks, aggregate
+caption storage/compute budgeting, and migration and model inference rehearsal.
+Do not activate production before those gates are addressed.
