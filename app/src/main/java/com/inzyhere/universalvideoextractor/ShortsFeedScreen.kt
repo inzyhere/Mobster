@@ -1718,8 +1718,8 @@ private fun ShortInlinePlayer(
 
     Box(modifier) {
         if (!isActive) {
-            if (thumbnail.isNotBlank()) {
-                AsyncImage(model = thumbnail, contentDescription = null,
+            if ((thumbnail.isNotBlank() || MobsterCommunityMedia.isReference(pageUrl))) {
+                AsyncImage(model = if (MobsterCommunityMedia.isReference(pageUrl)) nativePoster(pageUrl) else thumbnail, contentDescription = null,
                     modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             }
         } else if (failure.isNotBlank()) {
@@ -1749,8 +1749,8 @@ private fun ShortInlinePlayer(
                 }
             }
         } else if (!prepared || !ownsNativePlayer) {
-            if (thumbnail.isNotBlank()) {
-                AsyncImage(model = thumbnail, contentDescription = null,
+            if ((thumbnail.isNotBlank() || MobsterCommunityMedia.isReference(pageUrl))) {
+                AsyncImage(model = if (MobsterCommunityMedia.isReference(pageUrl)) nativePoster(pageUrl) else thumbnail, contentDescription = null,
                     modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             }
             ShortsVideoLoader()
@@ -1768,8 +1768,8 @@ private fun ShortInlinePlayer(
                 update = { view -> view.player = activeNativePlayer },
                 onRelease = { view -> view.player = null }
             )
-            if (!firstFrameRendered && thumbnail.isNotBlank()) {
-                AsyncImage(model = thumbnail, contentDescription = null,
+            if (!firstFrameRendered && (thumbnail.isNotBlank() || MobsterCommunityMedia.isReference(pageUrl))) {
+                AsyncImage(model = if (MobsterCommunityMedia.isReference(pageUrl)) nativePoster(pageUrl) else thumbnail, contentDescription = null,
                     modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             }
             if (!firstFrameRendered || buffering) {
