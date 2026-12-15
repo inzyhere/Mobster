@@ -1029,7 +1029,14 @@ class MobsterPlaybackService : MediaSessionService() {
         }
         val pageUrl = json.optString("page_url")
         val contentContext = CatalogContentContext.fromJson(json.optJSONObject("content_context"))
+        if (MobsterCommunityMedia.isReference(pageUrl)) {
+            // Account-bound published media must be reopened through its normal
+            // authorized route, not through a stored transport grant.
+            clearSavedPlayback()
+            return
+        }
         if (pageUrl.startsWith("https://") || pageUrl.startsWith("http://")) {
+            val restorationOwner = MobsterFeedOwner.capture()
             // CDN URLs are commonly signed and short-lived. Re-extract from the
             // original page after process death instead of blindly replaying them.
             restoreJob = restoreScope.launch {
@@ -1037,10 +1044,6 @@ class MobsterPlaybackService : MediaSessionService() {
                     val resolverHeaders = buildMap {
                         put("Referer", pageUrl)
                         put("User-Agent", android.webkit.WebSettings.getDefaultUserAgent(this@MobsterPlaybackService))
-                        val cookie = runCatching {
-                            android.webkit.CookieManager.getInstance().getCookie(pageUrl)
-                        }.getOrNull().orEmpty()
-                        if (cookie.isNotBlank()) put("Cookie", cookie)
                     }
                     val raw = PlaybackStreamResolver.resolve(
                         this@MobsterPlaybackService,
@@ -1053,7 +1056,10 @@ class MobsterPlaybackService : MediaSessionService() {
                     require(fresh.optBoolean("ok")) {
                         fresh.optString("error", "The source could not provide a fresh stream.")
                     }
-                    if (activePlaybackKey != null && activePlaybackKey != key) return@launch
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    if (!restorationOwner.matchesCurrent() ||
+                        preferences.getString(KEY_ACTIVE_PLAYBACK_KEY, null) != key ||
+                        activePlaybackKey != null) return@launch
                     val source = createResolvedMediaSource(fresh)
                     val freshDescriptor = JSONObject()
                         .put("page_url", pageUrl)
@@ -1069,18 +1075,19 @@ class MobsterPlaybackService : MediaSessionService() {
                     preferences.edit().putString(
                         KEY_ACTIVE_PLAYBACK_DESCRIPTOR, encryptPlaybackDescriptor(freshDescriptor.toString())
                     ).apply()
+                    player.playWhenReady = false
                     activePlaybackKey = key
                     player.setMediaSource(source)
-                    player.seekTo(savedPosition)
+                    if (!fresh.optBoolean("is_live") &&
+                        !fresh.optString("live_status").equals("is_live", true)) player.seekTo(savedPosition)
                     player.prepare()
-                    player.playWhenReady = wasPlaying
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
                     android.util.Log.w("MobsterPlayback", "Fresh playback restoration failed type=${error.javaClass.simpleName}")
                     // Keep the encrypted source-page descriptor so a later user
                     // retry can resolve again; don't discard recoverable history.
-                    player.stop()
+                    if (activePlaybackKey == null && !ownsMusic()) player.stop()
                 }
             }
             return
@@ -1279,6 +1286,8 @@ class MobsterPlaybackService : MediaSessionService() {
 
     private fun pauseForBackgroundInternal() {
         if (!::player.isInitialized || ownsMusic()) return
+        restoreJob?.cancel()
+        restoreJob = null
         // Keep the video-only app-background policy; cancel in-flight queue
         // resolution so it cannot unexpectedly start after backgrounding.
         if (audioUiSession.value?.loading == true) cancelAudioQueue()
@@ -1298,13 +1307,7 @@ class MobsterPlaybackService : MediaSessionService() {
             return START_NOT_STICKY
         }
         if (intent?.action == ACTION_PAUSE_FOR_BACKGROUND) {
-            if (::player.isInitialized && !ownsMusic()) {
-                if (audioUiSession.value?.loading == true) cancelAudioQueue()
-                audioGeneration++
-                player.pause()
-                persistPlaybackPosition()
-                preferences.edit().putBoolean(KEY_PLAY_WHEN_READY, false).apply()
-            }
+            pauseForBackgroundInternal()
             return START_NOT_STICKY
         }
         if (intent?.action == ACTION_RESET_HOME_PRELOADS) {
@@ -1450,6 +1453,10 @@ class MobsterPlaybackService : MediaSessionService() {
         /** A new explicit selection replaces unrelated media immediately; surface handoffs do not. */
         internal fun selectExplicitVideo(key: String) {
             val service = runningInstance ?: return
+            // A pending process-restoration request is not an active media item.
+            // Cancel it even if the player has not been assigned a key yet.
+            service.restoreJob?.cancel()
+            service.restoreJob = null
             if (service::player.isInitialized &&
                 (service.ownsMusic() || service.activePlaybackKey != key) &&
                 (service.activePlaybackKey != null || service.ownsMusic())) {
