@@ -49,4 +49,20 @@ class NativePlaybackCacheIsolationTest {
             source.close()
         }
     }
+
+    @Test fun staleSessionTransportRejectsOpenBeforeUpstreamRead() {
+        val app = RuntimeEnvironment.getApplication()
+        val source = MediaPlaybackCache.accountScopedDataSourceFactory(app,
+            sessionGeneration = MobsterSession.sessionGeneration.value - 1).createDataSource()
+        try {
+            val error = runCatching {
+                source.open(DataSpec.Builder().setUri(Uri.parse("data:text/plain;base64,SGVsbG8=")).build())
+            }.exceptionOrNull()
+            assertTrue(error is java.io.IOException)
+            assertEquals("Playback account changed", error?.message)
+        } finally {
+            source.close()
+        }
+    }
+
 }
