@@ -16,7 +16,7 @@ class NotificationPreferenceTests(unittest.TestCase):
         self.assertFalse(DEFAULTS["pushEnabled"])
 
     def test_partial_update_does_not_overwrite_other_device_fields(self):
-        self.cur.fetchone.return_value=(False,True,True,True,False)
+        self.cur.fetchone.return_value=(False,True,True,True,False,True)
         result=change_preferences(self.db,OWNER,{"likes":False})
         sql,params=self.cur.execute.call_args_list[0].args
         self.assertIn("DO UPDATE SET likes=EXCLUDED.likes",sql)
@@ -35,6 +35,6 @@ class NotificationPreferenceTests(unittest.TestCase):
         self.db.cursor.assert_not_called()
 
     def test_inbox_and_summary_share_category_filter(self):
-        for kind,column in (("post_like","likes"),("post_comment","comments"),
+        for kind,column in (("post_like","likes"),("comment_like","comment_likes"),("post_comment","comments"),
                             ("comment_reply","replies"),("new_follower","followers")):
             self.assertIn("WHEN '"+kind+"' THEN COALESCE(pref."+column+",true)",_VISIBLE_INBOX)

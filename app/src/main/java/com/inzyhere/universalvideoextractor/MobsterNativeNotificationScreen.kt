@@ -99,13 +99,14 @@ internal fun MobsterNativeNotificationScreen(owner: String, onBack: () -> Unit) 
                         MobsterListRow(
                             icon = when (kind) {
                                 "new_follower" -> Icons.Outlined.PersonAdd
-                                "post_like" -> Icons.Outlined.ThumbUp
+                                "post_like", "comment_like" -> Icons.Outlined.ThumbUp
                                 "post_comment", "comment_reply" -> Icons.Outlined.ChatBubbleOutline
                                 else -> Icons.Outlined.Notifications
                             },
                             title = when (kind) {
                                 "new_follower" -> actorName + " followed you."
                                 "post_like" -> actorName + " liked your post."
+                                "comment_like" -> actorName + " liked your comment."
                                 "post_comment" -> actorName + " commented on your post."
                                 "comment_reply" -> actorName + " replied to your comment."
                                 else -> "New account activity."
@@ -138,7 +139,7 @@ internal fun MobsterNativeNotificationScreen(owner: String, onBack: () -> Unit) 
 @Composable
 private fun MobsterNotificationPreferencesDialog(owner:String,onDismiss:()->Unit,onSaved:()->Unit) {
     val scope=rememberCoroutineScope()
-    val categories=remember { linkedMapOf("likes" to "Likes","comments" to "Comments",
+    val categories=remember { linkedMapOf("likes" to "Post likes","commentLikes" to "Comment likes","comments" to "Comments",
         "replies" to "Replies","followers" to "New followers","pushEnabled" to "Background notifications") }
     val context=LocalContext.current
     var allowed by remember { mutableStateOf(Build.VERSION.SDK_INT<33 || ContextCompat.checkSelfPermission(context,Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED) }
@@ -159,7 +160,7 @@ private fun MobsterNotificationPreferencesDialog(owner:String,onDismiss:()->Unit
         try {
             val response=MobsterSession.authenticated("GET","/me/notifications/preferences",expectedId=owner)
             if(MobsterSession.accountId.value!=owner) return@LaunchedEffect
-            val loaded=categories.keys.associateWith { response.getBoolean(it) }
+            val loaded=categories.keys.associateWith { response.optBoolean(it,it!="pushEnabled") }
             baseline=loaded
             choices=loaded
         } catch(cancelled:CancellationException) { throw cancelled }

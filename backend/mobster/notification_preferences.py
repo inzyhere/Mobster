@@ -2,15 +2,15 @@
 from .notification_service import _id
 
 FIELDS={"likes":"likes","comments":"comments","replies":"replies",
-        "followers":"followers","pushEnabled":"push_enabled"}
+        "followers":"followers","pushEnabled":"push_enabled","commentLikes":"comment_likes"}
 DEFAULTS={"likes":True,"comments":True,"replies":True,"followers":True,
-          "pushEnabled":False}
+          "pushEnabled":False,"commentLikes":True}
 
 
 def preferences(connection, account_id):
     owner=_id(account_id)
     with connection.cursor() as cur:
-        cur.execute("""SELECT likes,comments,replies,followers,push_enabled
+        cur.execute("""SELECT likes,comments,replies,followers,push_enabled,comment_likes
             FROM mobster_notification_preference WHERE account_id=%s""",(owner,))
         row=cur.fetchone()
     return dict(zip(FIELDS,map(bool,row))) if row is not None else dict(DEFAULTS)
