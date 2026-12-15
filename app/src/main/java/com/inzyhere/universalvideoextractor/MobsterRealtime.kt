@@ -34,6 +34,11 @@ internal data class MobsterRealtimeScope(val kind: String, val id: String,
     }
 }
 
+internal fun realtimeSequence(raw:String):Long {
+    require(raw.isNotEmpty() && raw.all { it in '0'..'9' })
+    return raw.toLong().also { require(it>=0) }
+}
+
 internal object MobsterRealtime {
     val topics=setOf("notifications","library","relationships","profile","content","uploads","comments")
     data class View(val owner: String? = null, val online: Boolean = false,
@@ -102,10 +107,7 @@ internal object MobsterRealtime {
             url.encodedPath=="/" && url.query==null && url.fragment==null)
         return url.newBuilder().addPathSegments("v1/realtime").build().toString()
     }
-    private fun sequence(raw:String):Long {
-        require(raw.isNotEmpty() && raw.all { it in '0'..'9' })
-        return raw.toLong().also { require(it>=0) }
-    }
+
     private suspend fun connectLoop(owner:String,subscriptions:List<MobsterRealtimeScope>,epoch:Long) {
         var backoff=1000L
         var rejected:String?=null
@@ -155,7 +157,7 @@ internal object MobsterRealtime {
                                 "events" -> {
                                     require(frame.getInt("version")==1)
                                     val next=frame.getString("cursor")
-                                    val end=sequence(next)
+                                    val end=realtimeSequence(next)
                                     val changed=mutableSetOf<String>()
                                     val events=frame.getJSONArray("events")
                                     require(events.length()<=64)
@@ -165,10 +167,10 @@ internal object MobsterRealtime {
                                         for(i in 0 until names.length()) changed.add(names.getString(i))
                                         require(changed==topics)
                                     } else {
-                                        var previous=sequence(requireNotNull(cursor))
+                                        var previous=realtimeSequence(requireNotNull(cursor))
                                         for(i in 0 until events.length()) {
                                             val item=events.getJSONObject(i)
-                                            val seq=sequence(item.getString("sequence"))
+                                            val seq=realtimeSequence(item.getString("sequence"))
                                             require(previous<Long.MAX_VALUE && seq==previous+1)
                                             previous=seq
                                             changed.add(item.getString("topic"))
