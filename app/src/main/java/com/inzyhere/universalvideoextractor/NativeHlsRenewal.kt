@@ -16,6 +16,7 @@ internal class NativeHlsRenewal(
     private val item: String,
     private val elapsedMs: () -> Long,
     private val epochSeconds: () -> Long,
+    private val initialDeadlineMs: Long? = null,
     private val refresh: () -> Fresh?
 ) {
     data class Fresh(val url: String, val ttlSeconds: Int)
@@ -54,9 +55,10 @@ internal class NativeHlsRenewal(
         val original = current
         if (original == null) {
             current = requested
-            // Initial URL has no local issuance timestamp here. Use its signed
-            // wall-clock expiry conservatively; subsequent renewals use elapsed time.
-            deadlineMs = now + (requested.expiry - epochSeconds()).coerceIn(0L, 300L) * 1000L
+            // The resolver captures issuance before the network request.
+            // Legacy callers without that timestamp use signed wall-clock expiry.
+            deadlineMs = initialDeadlineMs?.coerceAtMost(now + 300_000L)
+                ?: (now + (requested.expiry - epochSeconds()).coerceIn(0L, 300L) * 1000L)
         } else if (original.scope != requested.scope) {
             throw IOException("Native HLS package changed")
         }
@@ -69,8 +71,8 @@ internal class NativeHlsRenewal(
                 catch (_: java.net.URISyntaxException) { null }
             }
             if (replacement != null && replacement.scope == requested.scope &&
-                replacement.relative == "master.m3u8" && replacement.expiry > requireNotNull(current).expiry &&
-                started + fresh!!.ttlSeconds * 1000L - now > 90_000L) {
+                replacement.relative == "master.m3u8" && replacement.expiry >= requireNotNull(current).expiry &&
+                started + fresh.ttlSeconds * 1000L - now > 90_000L) {
                 current = replacement
                 deadlineMs = started + fresh.ttlSeconds * 1000L
                 retryAfterMs = 0L
