@@ -148,3 +148,32 @@ participation or bypass provider verification. The final shared realtime
 event gateway must carry both live and Pulse state; no second independent
 event infrastructure should be introduced. Android compilation, room
 playback and production verification remain pending.
+
+
+## Native immersive viewer increment
+
+Native room selections from Community and the existing room browser open a
+full-width vertical pager. Adjacent eligible live rooms are discovered
+through existing account-bound feed continuations; only metadata is prepared.
+The settled page alone mounts the protected foreground player, room chat
+and Pulse state. The existing authorization, grant renewal, and playback
+error paths remain in force; no grant or extra player is pre-created for
+another room. AndroidView video surfaces let the Compose pager handle vertical
+gestures, while explicit Previous/Next actions remain accessible.
+
+Video remains the main canvas, with compact creator/title and controls,
+a translucent bottom chat area, keyboard-aware layout, and a compact Pulse
+overlay above chat. Pulse is the existing shared-moment experience, not a
+second generic reaction rail. Report/remove, moderated message visibility,
+and idempotent chat writes use the existing backend. The compact mode permits
+cycling through available moments rather than suppressing less popular
+expressions. Small/keyboard-constrained layouts prioritize the chat composer.
+Actual screen insets, swipe behavior, accessibility and visual fidelity
+require Android device testing.
+
+This increment covers native protected live playback; external providers
+still use the existing authorized player path. Viewer presence counts,
+pinned messages, realtime subscriptions/replay and live delivery without
+polling remain part of the final common realtime gateway. No synthetic
+counts, gift payments, additional hosting or protocol activation. Tests for
+room-list eligibility and stable ordering were added but not run in Gradle.

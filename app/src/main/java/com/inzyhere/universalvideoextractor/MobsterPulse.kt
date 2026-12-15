@@ -75,18 +75,19 @@ fun MobsterPulseOverlay(
     provider: String,
     providerStreamId: String,
     modifier: Modifier = Modifier,
-    nativeRoomId: String? = null
+    nativeRoomId: String? = null,
+    compact: Boolean = false
 ) {
     val owner by MobsterSession.accountId.collectAsState()
     val account=owner ?: return
     key(account,streamId,provider,providerStreamId,nativeRoomId) {
-        NativePulseOverlay(account,streamId,provider,providerStreamId,modifier,nativeRoomId)
+        NativePulseOverlay(account,streamId,provider,providerStreamId,modifier,nativeRoomId,compact)
     }
 }
 
 @Composable
 private fun NativePulseOverlay(owner: String, streamId: String, provider: String,
-                               providerStreamId: String, modifier: Modifier, nativeRoomId: String?) {
+                               providerStreamId: String, modifier: Modifier, nativeRoomId: String?, compact: Boolean) {
     val api=remember { MobsterNativePulseApi(owner,streamId,provider,providerStreamId,nativeRoomId) }
     val mutex=remember { Mutex() }
     val lifecycle=LocalLifecycleOwner.current.lifecycle
@@ -104,6 +105,7 @@ private fun NativePulseOverlay(owner: String, streamId: String, provider: String
         val expiryMillis = runCatching { moment.expiresAt?.let { Instant.parse(it).toEpochMilli() } }.getOrNull()
         expiryMillis != null && expiryMillis > clockNowMillis
     }
+    var compactMomentIndex by remember { mutableStateOf(0) }
     var startPickerVisible by remember { mutableStateOf(false) }
     var joinPickerMomentId by remember { mutableStateOf<String?>(null) }
     var joinedMomentIds by remember { mutableStateOf(emptySet<String>()) }
@@ -223,10 +225,14 @@ private fun NativePulseOverlay(owner: String, streamId: String, provider: String
             }
         }
         Column(
-            modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, end = 12.dp, bottom = 62.dp, top = 8.dp),
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, end = 12.dp, bottom = if (compact) 8.dp else 62.dp, top = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            visibleMoments.take(4).forEach { moment ->
+            val shownMoments = if (compact && joinPickerMomentId != null)
+                visibleMoments.filter { it.momentId == joinPickerMomentId }.take(1)
+                else if (compact && visibleMoments.isNotEmpty()) listOf(visibleMoments[compactMomentIndex % visibleMoments.size])
+                else visibleMoments.take(4)
+            shownMoments.forEach { moment ->
                 val expressions = moment.expressionCounts.entries
                     .filter { it.value > 0 }
                     .sortedByDescending { it.value }
@@ -234,7 +240,10 @@ private fun NativePulseOverlay(owner: String, streamId: String, provider: String
                 Surface(
                     modifier = Modifier
                         .sizeIn(maxWidth = 300.dp)
-                        .clickable { joinPickerMomentId = if (joinPickerMomentId == moment.momentId) null else moment.momentId },
+                        .clickable(enabled = !busy) {
+                            startPickerVisible=false
+                            joinPickerMomentId = if (joinPickerMomentId == moment.momentId) null else moment.momentId
+                        },
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
                     contentColor = MaterialTheme.colorScheme.onSurface,
                     shape = RoundedCornerShape(24.dp),
@@ -295,7 +304,7 @@ private fun NativePulseOverlay(owner: String, streamId: String, provider: String
 
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Surface(
-                    modifier = Modifier.clickable(enabled = !busy && !paused) { startPickerVisible = !startPickerVisible },
+                    modifier = Modifier.clickable(enabled = !busy && !paused) { joinPickerMomentId=null; startPickerVisible = !startPickerVisible },
                     color = MaterialTheme.colorScheme.primary.copy(alpha = 0.94f),
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                     shape = RoundedCornerShape(24.dp),
@@ -308,6 +317,11 @@ private fun NativePulseOverlay(owner: String, streamId: String, provider: String
                         fontWeight = FontWeight.Bold
                     )
                 }
+                if (compact && visibleMoments.size > 1) TextButton(enabled = !busy, onClick = {
+                    joinPickerMomentId=null
+                    startPickerVisible=false
+                    compactMomentIndex=(compactMomentIndex+1)%visibleMoments.size
+                }) { Text("Other moments") }
                 if (canManage) TextButton(enabled = !busy, onClick = {
                     busy=true
                     scope.launch {
