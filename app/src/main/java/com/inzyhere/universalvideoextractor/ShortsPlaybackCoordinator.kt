@@ -321,7 +321,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         if (quality == MobsterCommunityMedia.AUTO_QUALITY) {
             if (mime != MobsterCommunityMedia.HLS_MIME || !MobsterCommunityMedia.isAdaptiveUri(uri)) return false
         } else if (mime !in setOf(MimeTypes.VIDEO_MP4, MimeTypes.VIDEO_WEBM)) return false
-        val item = MediaItem.Builder().setMediaId(mediaId).setUri(uri).setMimeType(mime)
+        val item = MediaItem.Builder().setMediaId(mediaId).setUri(uri).setMimeType(if (quality == MobsterCommunityMedia.AUTO_QUALITY) MimeTypes.APPLICATION_M3U8 else mime)
             .setSubtitleConfigurations(listOfNotNull(MobsterNativeCaption.configuration(payload,mediaId)))
             .build()
         val source = MediaPlaybackCache.mediaSourceFactory(appContext).createMediaSource(item)
