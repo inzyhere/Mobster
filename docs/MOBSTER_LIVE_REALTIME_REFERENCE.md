@@ -177,3 +177,27 @@ pinned messages, realtime subscriptions/replay and live delivery without
 polling remain part of the final common realtime gateway. No synthetic
 counts, gift payments, additional hosting or protocol activation. Tests for
 room-list eligibility and stable ordering were added but not run in Gradle.
+
+
+## Unified Community discovery feed
+
+The Community entry now renders native current-live room metadata and the
+existing external live-discovery results in a single vertical feed. Each
+source keeps its existing ranking and pagination, with independent
+failure/retry state for native rooms. The merger interleaves newly available
+lanes without rearranging the already displayed prefix. Expired native
+schedules are removed and stale native observations route to the room browser
+rather than claiming verified current playback. External discovery remains
+provider metadata, not proof of live eligibility for Pulse. The server-side
+verification gate is unchanged. Scheduled rooms and unverified source-page
+discovery remain accessible through the Rooms and Sources actions rather
+than being mixed into the current-live list.
+
+Native cards open the protected immersive viewer; external cards explicitly
+open their existing authorized player with canonical Pulse identity when
+available. External providers are not yet part of the native vertical pager.
+Live discovery bypasses persisted feed restoration and staging of older
+candidates, and a refresh discards old live observations. Pulse activity
+never enters ranking. No new cross-provider ranking model, presence count,
+or realtime transport is claimed. Device behavior, source availability and
+consolidated compilation/tests remain pending.
