@@ -840,6 +840,22 @@ private fun ShortVideoPage(
     var subtitlesEnabled by remember(video.url) { mutableStateOf(false) }
     var manuallyPaused by remember(video.url) { mutableStateOf(false) }
     var moreExpanded by remember(video.url) { mutableStateOf(false) }
+    var qualityOpen by remember(video.url) { mutableStateOf(false) }
+    LaunchedEffect(isActive, playbackCoordinator.activeMediaId) {
+        if (!isActive || playbackCoordinator.activeMediaId != video.url) qualityOpen = false
+    }
+    if (qualityOpen && isActive && playbackCoordinator.activeMediaId == video.url) {
+        MobsterNativeQualitySheet(video.url, onDismiss = { qualityOpen = false },
+            selectedQuality = playbackCoordinator.activeQuality) { raw ->
+            if (isActive && playbackCoordinator.activeMediaId == video.url) {
+                val switched = runCatching {
+                    playbackCoordinator.switchNativeQuality(video.url,index,raw)
+                }.getOrDefault(false)
+                if (!switched) Toast.makeText(context, "Couldn't switch quality.", Toast.LENGTH_SHORT).show()
+            }
+            qualityOpen = false
+        }
+    }
     DisposableEffect(playbackCoordinator.player, playbackCoordinator.activeMediaId, video.url, isActive) {
         val player = playbackCoordinator.player
         val listener = object : Player.Listener {
@@ -1197,6 +1213,13 @@ private fun ShortVideoPage(
                         leadingIcon = { Icon(if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp, null) },
                         onClick = { moreExpanded = false; muted = !muted }
                     )
+                    if (isActive && playbackCoordinator.activeMediaId == video.url &&
+                        MobsterCommunityMedia.isReference(video.url)) {
+                        DropdownMenuItem(
+                            text = { Text("Video quality") },
+                            onClick = { moreExpanded = false; qualityOpen = true }
+                        )
+                    }
                     DropdownMenuItem(
                         text = { Text("Choose subtitle language") },
                         leadingIcon = { Icon(Icons.Outlined.ClosedCaption, null) },
