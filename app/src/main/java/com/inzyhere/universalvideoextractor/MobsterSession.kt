@@ -40,6 +40,8 @@ internal object MobsterSession {
     private const val keyAlias = "mobster-account-session-v1"
     private lateinit var file: AtomicFile
     private val lock = Mutex()
+    private val readFence = AccountReadFence()
+    private val readFlights = AccountReadFlights()
     private var session: JSONObject? = null
     private val owner = MutableStateFlow<String?>(null)
     val accountId = owner.asStateFlow()
@@ -105,11 +107,13 @@ internal object MobsterSession {
             throw failure
         }
         session = value
+        readFence.credentialChanged()
         MobsterNativeEngagement.bind(id)
         owner.value = id
     }
 
     private fun forget() {
+        readFence.sessionChanged()
         MobsterNativePush.invalidate()
         file.delete()
         session = null
@@ -119,6 +123,7 @@ internal object MobsterSession {
 
     suspend fun accept(value: JSONObject) = withContext(Dispatchers.IO) {
         lock.withLock {
+            readFence.sessionChanged()
             MobsterNativePush.invalidate()
             save(value)
             MobsterNativePush.schedule(followUp = true)
@@ -240,7 +245,13 @@ internal object MobsterSession {
                               idempotencyKey: String? = null, feedSession: String? = null,
                               chunk: ByteArray? = null, part: Int = 0,
                               requestGuard: (() -> Boolean)? = null): JSONObject = withContext(Dispatchers.IO) {
-        // Serialize refresh, but don't hold up unrelated requests during cloud transfers.
+        if (parallelAccountRead(method,path) && body == null && idempotencyKey == null &&
+            feedSession == null && chunk == null && requestGuard == null) {
+            return@withContext readMetadata(path,expectedId)
+        }
+        // Serialize refresh and ordinary mutations; existing cloud transfers
+        // remain outside the lock, fenced against account replacement.
+        var transferStamp: AccountReadFence.Stamp? = null
         val transfer = path.startsWith("/me/storage/") || path == "/me/uploads/policy" || path == "/community/comment-media"
         val token = lock.withLock {
             if (requestGuard != null && !requestGuard()) throw AccountError(409, "Stale request", "stale_push_request")
@@ -254,7 +265,11 @@ internal object MobsterSession {
                 saved = rotateAndSave(saved, requestedOwner)
             }
             if (requestGuard != null && !requestGuard()) throw AccountError(409, "Stale request", "stale_push_request")
-            if (transfer) return@withLock saved.getString("accessToken")
+            if (method != "GET" && method != "HEAD") readFence.mutationStarted()
+            if (transfer) {
+                transferStamp = readFence.stamp()
+                return@withLock saved.getString("accessToken")
+            }
             try {
                 return@withContext call(method, path, body, saved.getString("accessToken"), idempotencyKey, feedSession)
             } catch (failure: AccountError) {
@@ -262,15 +277,66 @@ internal object MobsterSession {
                 throw failure
             }
         }
+        val stamp = requireNotNull(transferStamp)
         check(accountId.value == expectedId)
         try {
-            call(method, path, body, token, idempotencyKey, feedSession, chunk, part)
+            val result = call(method, path, body, token, idempotencyKey, feedSession, chunk, part)
+            lock.withLock {
+                if (!readFence.sameSession(stamp) || accountId.value != expectedId) throw staleRead()
+            }
+            result
         } catch (failure: AccountError) {
             if (failure.status == 401 && failure.code == "unauthorized") lock.withLock {
-                if (session?.optString("accessToken") == token) forget()
+                if (readFence.sameSession(stamp) && session?.optString("accessToken") == token) forget()
             }
             throw failure
+        } finally {
+            // Invalidate overlapping snapshots without waiting for another
+            // long network operation under the mutex on cancellation.
+            if (method != "GET" && method != "HEAD") readFence.mutationStarted()
         }
+    }
+
+    private fun staleRead() = AccountError(409, "Account data changed. Refresh to retry.", "stale_read")
+
+    private suspend fun readMetadata(path: String, expectedId: String?): JSONObject {
+        val requestedOwner = expectedId ?: throw AccountError(401, "Sign in to your Mobster account.")
+        // At most one replacement attempt, and only on proven token rotation
+        // or a concurrent local mutation. Never replay a mutation or retry 429.
+        var originalStamp: AccountReadFence.Stamp? = null
+        repeat(2) {
+            val (token, stamp) = lock.withLock {
+                if (originalStamp?.let { !readFence.sameSession(it) } == true) throw staleRead()
+                var saved = session?.takeIf { it.getString("accountId") == requestedOwner }
+                    ?: throw AccountError(401, "Sign in to your Mobster account.")
+                if (Instant.parse(saved.getString("expiresAt")).isBefore(Instant.now().plusSeconds(30))) {
+                    saved = rotateAndSave(saved, requestedOwner)
+                }
+                saved.getString("accessToken") to readFence.stamp()
+            }
+            if (originalStamp == null) originalStamp = stamp
+            val raw = try {
+                readFlights.execute(AccountReadFlights.Key(stamp,path)) {
+                    call("GET",path,token=token).toString()
+                }
+            } catch (failure: AccountError) {
+                if (failure.status != 401 || failure.code != "unauthorized") throw failure
+                lock.withLock {
+                    if (!readFence.sameSession(stamp) || accountId.value != requestedOwner) throw staleRead()
+                    if (session?.optString("accessToken") == token) {
+                        forget()
+                        throw failure
+                    }
+                }
+                return@repeat
+            }
+            val fresh = lock.withLock {
+                if (!readFence.sameSession(stamp) || accountId.value != requestedOwner) throw staleRead()
+                readFence.sameData(stamp)
+            }
+            if (fresh) return JSONObject(raw)
+        }
+        throw staleRead()
     }
 
     /** Socket credentials stay in memory. Reuse the existing serialized, durable rotation. */
