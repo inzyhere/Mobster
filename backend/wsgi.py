@@ -9,6 +9,7 @@ import os
 import psycopg
 
 from mobster.auth_service import PasswordAuthService
+from mobster.db_pool import DatabaseConnector
 from mobster.firebase_identity import FirebaseIdentityVerifier, resolve_mobster_account_id
 from mobster.http_api import create_feed_app
 from mobster.terabox import configure_terabox
@@ -46,8 +47,13 @@ if os.environ.get("MOBSTER_APPLY_MIGRATIONS", "false").strip().lower() == "true"
     print(f"Mobster database migrations complete; newly applied versions: {applied_versions}", flush=True)
 
 
-def connect_database():
-    return psycopg.connect(DATABASE_URL, connect_timeout=10)
+# Lazy and opt-in: no PostgreSQL pool threads or sockets before worker fork.
+# Keep direct connections as the rollout fallback until the actual DSN is tested.
+_pool_enabled = os.environ.get("MOBSTER_DB_POOL_ENABLED", "false").strip().lower() == "true"
+connect_database = DatabaseConnector(
+    DATABASE_URL, psycopg.connect, enabled=_pool_enabled,
+    max_size=int(os.environ.get("MOBSTER_DB_POOL_MAX_SIZE", "6")) if _pool_enabled else 6,
+)
 
 
 # Mobster-owned sessions are checked first. Firebase ID tokens remain a
