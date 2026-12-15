@@ -131,6 +131,10 @@ internal object MobsterSession {
                     else -> 20000
                 }
                 http.setRequestProperty("Accept", "application/json")
+                if(method=="GET" && (path=="/feed" || path.startsWith("/feed?"))) {
+                    java.util.Locale.getDefault().language.takeIf { it.matches(Regex("[a-z]{2,3}")) && it!="und" }
+                        ?.let { http.setRequestProperty("Accept-Language",it) }
+                }
                 token?.let { http.setRequestProperty("Authorization", "Bearer " + it) }
                 idempotencyKey?.let { http.setRequestProperty("Idempotency-Key", it) }
                 feedSession?.let { http.setRequestProperty("X-Feed-Session", it) }

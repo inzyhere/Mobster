@@ -68,7 +68,7 @@ def interest_signals(profile, surface, tokenize, *, now=None):
             slot, weight = "save", 2.
         elif kind in ("watch_complete", "replay", "watch_duration"):
             watched, duration = _number(event.get("value")), _number(event.get("duration"))
-            if kind != "watch_duration" or watched >= 20 or (duration > 0 and watched >= duration * .5):
+            if kind != "watch_duration" or watched >= 20 or (duration > 0 and watched >= 5 and watched >= duration * .5):
                 slot, weight = "watch", 1.5
         elif kind == "swipe_away":
             slot, weight = "skip", -.5
@@ -95,7 +95,10 @@ def interest_signals(profile, surface, tokenize, *, now=None):
         explicit_negative = any(signals.get(slot, (0,))[0] < 0
                                 for slot in ("reaction", "satisfaction", "rejection"))
         scale = (1. if row["same"] else .25) / math.sqrt(len(terms))
-        for weight, at, _ in signals.values():
+        for slot, (weight, at, _) in signals.items():
+            # Leaving a substantially watched item is not an early skip.
+            if slot == "skip" and "watch" in signals:
+                continue
             if explicit_negative and weight > 0:
                 continue
             # Unknown timestamps do not masquerade as fresh session evidence.

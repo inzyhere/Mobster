@@ -29,6 +29,13 @@ class TemporalInterestTests(unittest.TestCase):
         tick = event("watch_duration", value=40, duration=60)
         self.assertEqual(self.score([tick]), self.score([tick]*50))
 
+    def test_short_progress_is_not_qualified_and_watched_swipe_is_neutral(self):
+        self.assertEqual(self.score([event("watch_duration",value=1,duration=2)]),0)
+        watched=event("watch_duration",value=15,duration=20)
+        self.assertGreater(self.score([watched]),0)
+        self.assertEqual(self.score([watched]),self.score([watched,event("swipe_away")]))
+        self.assertLess(self.score([event("swipe_away")]),0)
+
     def test_explicit_rejection_overrides_passive_completion_and_is_reversible(self):
         events = [event("watch_complete"), event("not_interested")]
         self.assertLess(self.score(events), 0)

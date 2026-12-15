@@ -95,7 +95,8 @@ internal data class ShortFeedVideo(
     val imagePost: NativePost? = null,
     val liveRoom: MobsterNativeLiveApi.Room? = null,
     val externalLive: CommunityLiveEntry.External? = null,
-    val liveObservedAt: Long = 0L
+    val liveObservedAt: Long = 0L,
+    val language:String = ""
 ) {
     init { require(listOf(imagePost,liveRoom,externalLive).count { it != null } <= 1) }
     val isClip: Boolean get() = imagePost == null && liveRoom == null && externalLive == null
@@ -190,7 +191,7 @@ private fun parseShortDiscoveryVideos(json: JSONObject): List<ShortFeedVideo> {
                     item.optString("channel_url"), item.optString("creator_avatar"),
                     item.optLong("like_count"), item.optString("source_url"),
                             item.optString("license"), item.optString("license_url"),
-                            item.optInt("width"), item.optInt("height")))
+                            item.optInt("width"), item.optInt("height"),language=item.optString("language")))
             }
         }
     }
@@ -340,26 +341,7 @@ internal fun ShortsFeedScreen(
                     // Stale-while-revalidate: show the last known Shorts page immediately,
                     // then refresh it in the background instead of a blank loading screen.
                     if (cachedJson.optBoolean("ok")) {
-                        val array = cachedJson.optJSONArray("videos")
-                        val restored = buildList {
-                            if (array != null) for (i in 0 until array.length()) {
-                                val item = array.optJSONObject(i) ?: continue
-                                val url = item.optString("url")
-                                val duration = item.optInt("duration")
-                                if(item.optBoolean("is_live") || item.optString("live_status") in setOf("is_live","is_upcoming","was_live","post_live")) continue
-                                if ((url.startsWith("https://") || url.startsWith("http://")) &&
-                                    isShortFeedCandidate(url, duration, item.optInt("width"), item.optInt("height"))) {
-                                    add(ShortFeedVideo(url, item.optString("title", "Short video"),
-                                        item.optString("thumbnail"), item.optString("uploader"),
-                                        item.optString("platform", "Video"), duration,
-                                        item.optLong("channel_follower_count"), item.optString("channel_id"),
-                                        item.optString("channel_url"), item.optString("creator_avatar"),
-                                        item.optLong("like_count"), item.optString("source_url"),
-                                        item.optString("license"), item.optString("license_url"),
-                            item.optInt("width"), item.optInt("height")))
-                                }
-                            }
-                        }
+                        val restored = parseShortDiscoveryVideos(cachedJson)
                         if (restored.isNotEmpty()) {
                             videos = (if (append) videos + restored else restored).distinctBy(::shortsDedupKey)
                             page = nextPage
@@ -490,7 +472,7 @@ internal fun ShortsFeedScreen(
                     val pool = batch.associateBy { it.url }
                     rankMixedPage(context, batch.map {
                         FeedCandidate(it.url, it.title, it.uploader, it.platform, it.channelId, it.duration, 0, it.likeCount,
-                            mediaType=it.mediaType,channelUrl=it.channelUrl)
+                            mediaType=it.mediaType,channelUrl=it.channelUrl,language=it.language.ifBlank { it.imagePost?.row?.optString("language").orEmpty() })
                     }, "shorts").mapNotNull(pool::get)
                 }
                 if (!currentRequest()) return
