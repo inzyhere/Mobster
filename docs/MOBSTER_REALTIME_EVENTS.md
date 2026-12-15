@@ -172,3 +172,56 @@ and additional notification types, remaining settings/music/processing
 signals, live chat/Pulse realtime, Android consumers and background push.
 The new producers are private invalidations, not a complete realtime
 public feed or notification delivery system. Unit tests added, not executed.
+
+
+## Phase 4 — authorized view subscriptions (078)
+
+The existing /v1/realtime connection now accepts an optional scopes array on
+the resume frame. Old account-only clients remain compatible. A connection
+may subscribe to one discussion (optionally one parentId for replies), one
+native chat or Pulse scope, or chat and Pulse together for the same native
+room. Example resume:
+
+    {"type":"resume","cursor":"42","scopes":[{"kind":"discussion","id":"<canonical UUID>"}]}
+
+Scope selection is immutable for this connection in v1; reconnect with the
+last acknowledged account cursor on a view change. There is no separate
+transport service. MOBSTER_REALTIME_SCOPES_ENABLED defaults to false.
+Migration 078 adds public approved-comment, comment-like, public-like,
+approved-chat and room-state wakeups gated by the existing producer config.
+Raw routing hints never go to clients. Each scope read rechecks the native
+token and uses existing discussion, native room and block visibility
+checks. Pending comments/chat are visible only to their author, as in REST.
+Dislikes remain private. A viewer's public like count excludes blocked and
+inactive accounts. A missing/denied/ended scope returns available:false.
+
+The server sends a scope frame with scope, revision (SHA-256 of the
+authorized snapshot), available and data if available. Client acknowledges
+after applying the snapshot:
+
+    {"type":"ack_scope","scope":{"kind":"discussion","id":"<canonical UUID>"},"revision":"<received revision>"}
+
+Scope snapshots are replacements for the currently subscribed first page
+(20 comments or selected reply page, 50 chat messages, bounded Pulse
+moments), not a durable message event stream or full pagination. Account
+journal replay and scope snapshots share one outstanding acknowledgement
+at a time. A new connection always sends an initial snapshot, even if the
+client has an account cursor. Unchanged snapshots are suppressed.
+Public wakeups coalesce to at most one read per second per scope; repair
+reads run every 20s for discussion, 10s for chat, and 5s for Pulse. Pending
+author-only changes can wait until repair. No Pulse mutation NOTIFY is
+created; fixed-cadence authorized snapshots protect against directly
+broadcasting individual participation timing. Below the privacy floor,
+nonparticipants do not receive the precise expiry timestamp in WSS; the
+client must remove moments on replacement snapshots and not infer a
+count from expiry. This does not solve all aggregate differencing or
+timing side channels, including the existing REST contract. Privacy
+and capacity rehearsal remain mandatory. The snapshot path is
+viewer-specific and has not been optimized for mass audience fan-out.
+
+External registered discussions use the existing discussion authorization;
+external live Pulse is not yet subscribed through WSS because it requires
+provider verification, not just a room UUID. Presence, follower feed
+fan-out, notification types, Android subscriber, background push and
+continuous viewer pagination remain pending. All flags/deployment remain
+unchanged. No database or live-network tests executed.
