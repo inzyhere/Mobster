@@ -6,6 +6,34 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MobsterPlayerMotionTest {
+    @Test fun sourceAspectAccountsForNonSquarePixelsAndInvalidMetadata() {
+        assertEquals(16f / 9f, mobsterWatchAspect(1920, 1080, 1f), .001f)
+        assertEquals(9f / 16f, mobsterWatchAspect(1080, 1920, 1f), .001f)
+        assertEquals(4f / 3f, mobsterWatchAspect(720, 576, 16f / 15f), .001f)
+        assertEquals(16f / 9f, mobsterWatchAspect(0, 0, 1f), .001f)
+        assertEquals(16f / 9f, mobsterWatchAspect(720, 576, Float.NaN), .001f)
+    }
+
+    @Test fun compactAndExpandedGeometryStayInsideWindowDuringTransition() {
+        for ((w, h) in listOf(360f to 800f, 800f to 360f, 200f to 160f, 1f to 1f)) {
+            val header = minOf(72f, h * .22f)
+            for (aspect in listOf(9f / 16f, 4f / 3f, 16f / 9f, 21f / 9f)) {
+                val g = mobsterWatchGeometry(w, h, aspect, header)
+                assertTrue(g.compactWidth > 0f)
+                assertEquals(aspect, g.compactWidth / g.compactHeight, .001f)
+                for (p in listOf(0f, .25f, .5f, .75f, 1f)) {
+                    val width = g.compactWidth + (w - g.compactWidth) * p
+                    val video = g.compactHeight + (g.expandedVideoHeight - g.compactHeight) * p
+                    val margin = 1f - p
+                    assertTrue(width + g.compactEndMargin * margin <= w + .001f)
+                    assertTrue(video + header * p + g.compactBottomMargin * margin <= h + .001f)
+                    assertTrue(g.compactHeight <= g.expandedVideoHeight + .001f)
+                }
+            }
+        }
+    }
+
+
     @Test fun disposedMotionRejectsLateGestureCallbacks() {
         val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Job())
         val motion = MobsterPlayerMotion(false, scope)
