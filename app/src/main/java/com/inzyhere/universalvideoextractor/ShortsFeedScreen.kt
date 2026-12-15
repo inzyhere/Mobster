@@ -247,6 +247,25 @@ internal fun ShortsFeedScreen(
     val selectedUrl = navigationSnapshot?.anchor ?: initialVideos.getOrNull(initialIndex)?.let(::shortsDedupKey)
     val deduplicatedIndex = videos.indexOfFirst { shortsDedupKey(it) == selectedUrl }
     val pager = rememberPagerState(initialPage = deduplicatedIndex.coerceAtLeast(0), pageCount = { videos.size })
+    // UI pages are relative to the retained window; decoder ranks are absolute
+    // within the current discovery generation.
+    var feedBaseIndex by remember(initialVideos) { mutableIntStateOf(0) }
+    var memoryPressure by remember { mutableStateOf(false) }
+    DisposableEffect(context.applicationContext, playbackCoordinator) {
+        val app = context.applicationContext
+        val callbacks = object : android.content.ComponentCallbacks2 {
+            override fun onConfigurationChanged(newConfig: android.content.res.Configuration) = Unit
+            override fun onLowMemory() {
+                memoryPressure = true
+                playbackCoordinator.evictInactiveSources()
+            }
+            override fun onTrimMemory(level: Int) {
+                if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) onLowMemory()
+            }
+        }
+        app.registerComponentCallbacks(callbacks)
+        onDispose { app.unregisterComponentCallbacks(callbacks) }
+    }
     fun clipSnapshot(limit:Int):FeedSnapshotSelection<ShortFeedVideo> =
         selectFeedSnapshot(videos,pager.settledPage,limit) { row ->
             row.takeIf { it.isClip && MobsterFeedRestore.publicPage(it.url) }?.copy(
@@ -302,6 +321,7 @@ internal fun ShortsFeedScreen(
     var lastPage by remember { mutableIntStateOf(-1) }
 
     val nativeAccount by MobsterSession.accountId.collectAsState()
+    val retiredPages = remember(nativeAccount, requestGeneration, initialVideos) { RetiredFeedIdentities() }
     val adaptiveRevision=rememberAdaptiveRankingRevision(screenResumed && initialVideos.isEmpty() && onBack==null,nativeAccount)
     val adaptiveSubscriptions by MobsterExternalSubscriptions.state.collectAsState()
     var nativeCursor by remember(nativeAccount) { mutableStateOf<NativePage?>(null) }
@@ -349,6 +369,11 @@ internal fun ShortsFeedScreen(
                     if (cachedJson.optBoolean("ok")) {
                         val restored = parseShortDiscoveryVideos(cachedJson)
                         if (restored.isNotEmpty()) {
+                            if (!append && feedBaseIndex != 0) {
+                                playbackCoordinator.resetFeed()
+                                feedBaseIndex = 0
+                                lastPage = -1
+                            }
                             videos = (if (append) videos + restored else restored).distinctBy(::shortsDedupKey)
                             page = nextPage
                             hasMore = cachedJson.optBoolean("has_more", true)
@@ -483,8 +508,9 @@ internal fun ShortsFeedScreen(
                 }
                 if (!currentRequest()) return
                 // A failed refresh must not discard a valid cached feed.
-                val merged = MobsterFeedIdentity.merge(if (append || incoming.isEmpty()) videos else emptyList(),
-                    incoming, ::shortsDedupKey)
+                val eligible = if (append) incoming.filterNot { shortsDedupKey(it) in retiredPages } else incoming
+                val merged = MobsterFeedIdentity.merge(if (append || eligible.isEmpty()) videos else emptyList(),
+                    eligible, ::shortsDedupKey)
                 val enrichmentToken = accountToken
                 val youtubeItems = incoming.filter { it.platform.contains("youtube", true) }
                 if (enrichmentToken != null && youtubeItems.isNotEmpty()) {
@@ -520,6 +546,11 @@ internal fun ShortsFeedScreen(
                     error = if (videos.isEmpty()) "Finding more short videos…" else ""
                 } else {
                     if (addedCount > 0) consecutiveEmptyPages = 0
+                    if (!append && eligible.isNotEmpty() && feedBaseIndex != 0) {
+                        playbackCoordinator.resetFeed()
+                        feedBaseIndex = 0
+                        lastPage = -1
+                    }
                     videos = merged
                     page = nextPage
                     hasMore = canRotateDiscovery && (
@@ -615,6 +646,7 @@ internal fun ShortsFeedScreen(
         prefs.edit().putInt("refresh_seed", freshPage).apply()
         requestGeneration += 1
         playbackCoordinator.resetFeed()
+        feedBaseIndex = 0
         videos = emptyList()
         page = freshPage
         hasMore = true
@@ -649,11 +681,11 @@ internal fun ShortsFeedScreen(
             if (lastPage >= 0) videos.getOrNull(lastPage)?.takeIf { it.isClip && !FeedEngagement.wasWatched(context,it.url) }?.let { previous ->
                 FeedEngagement.record(context, "swipe_away", previous.url, previous.title,
                     previous.uploader, previous.platform, duration = previous.duration.toLong(),
-                    surface = "shorts", position = lastPage, thumbnail = previous.thumbnail)
+                    surface = "shorts", position = feedBaseIndex + lastPage, thumbnail = previous.thumbnail)
             }
             if (current.isClip || current.imagePost != null) FeedEngagement.record(context, "impression", current.url, current.title,
                 current.uploader, current.platform, duration = current.duration.toLong(),
-                surface = "shorts", position = pager.currentPage, thumbnail = current.thumbnail)
+                surface = "shorts", position = feedBaseIndex + pager.currentPage, thumbnail = current.thumbnail)
             lastPage = pager.currentPage
         }
      }
@@ -664,6 +696,32 @@ internal fun ShortsFeedScreen(
     LaunchedEffect(pager,nativeAccount,requestGeneration,initialVideos) {
         snapshotFlow { listOfNotNull(videos.getOrNull(pager.currentPage)?.url,
             videos.getOrNull(pager.settledPage)?.url) }.collect { exposedPages.addAll(it) }
+    }
+    // Compact only the settled endless Discover pager, never an explicit search
+    // result queue. No suspend between validating the anchor and moving it.
+    LaunchedEffect(pager, nativeAccount, requestGeneration, initialVideos, onBack) {
+        if (initialVideos.isNotEmpty() || onBack != null) return@LaunchedEffect
+        fun removablePrefix(): Int {
+            if (!screenResumed || loading || retryScheduled) return 0
+            return retiredPagerPrefixCount(videos.size, pager.currentPage, pager.settledPage,
+                pager.targetPage, pager.isScrollInProgress, memoryPressure)
+        }
+        snapshotFlow { removablePrefix() }.distinctUntilChanged().collect { proposed ->
+            val count = minOf(proposed, removablePrefix())
+            if (count <= 0) return@collect
+            val anchor = pager.currentPage
+            val offset = pager.currentPageOffsetFraction
+            val removed = videos.take(count)
+            removed.forEach { retiredPages.retire(shortsDedupKey(it)) }
+            exposedPages.removeAll(removed.map { it.url }.toSet())
+            lastPage = if (lastPage >= count) lastPage - count else -1
+            feedBaseIndex += count
+            videos = videos.drop(count)
+            // Compose remeasures at the same keyed item in the smaller list.
+            // The absolute playback index remains feedBaseIndex + relative page.
+            pager.requestScrollToPage(anchor - count, offset)
+            memoryPressure = false
+        }
     }
     LaunchedEffect(adaptiveRevision,adaptiveSubscriptions,nativeAccount,requestGeneration,loading,screenResumed) {
         if(!screenResumed || loading || initialVideos.isNotEmpty() || onBack!=null || videos.size<3) return@LaunchedEffect
@@ -720,6 +778,7 @@ internal fun ShortsFeedScreen(
                 key = { index -> videos.getOrNull(index)?.let(::shortsDedupKey) ?: "short-page-$index" }
             ) { index ->
                 val video = videos.getOrNull(index) ?: return@VerticalPager
+                val absoluteIndex = feedBaseIndex + index
                 val active = index == pager.settledPage && screenResumed && !musicActive && !VideoPresentation.active
                 if (!video.isClip) {
                     val owner=nativeAccount
@@ -733,7 +792,7 @@ internal fun ShortsFeedScreen(
                         }
                     } else if (active && owner!=null) {
                         video.imagePost?.let { post ->
-                            LaunchedEffect(owner,post.id) {
+                            LaunchedEffect(owner,post.id,absoluteIndex) {
                                 val evidenceOwner=MobsterFeedOwner.capture()
                                 val meter=StaticPostEvidence()
                                 while(evidenceOwner.matchesCurrent()) {
@@ -742,8 +801,8 @@ internal fun ShortsFeedScreen(
                                     if(seconds!=null) {
                                         FeedEngagement.record(context,"image_view_duration",
                                             post.reference,post.title,post.creator,"Mobster",value=seconds,
-                                            surface="shorts",position=index,mediaType="image")
-                                        scope.launch { post.reportStaticView(owner,"shorts",seconds,index) }
+                                            surface="shorts",position=absoluteIndex,mediaType="image")
+                                        scope.launch { post.reportStaticView(owner,"shorts",seconds,absoluteIndex) }
                                     }
                                     delay(1000)
                                 }
@@ -766,7 +825,7 @@ internal fun ShortsFeedScreen(
                     (index >= pager.currentPage && index <= pager.currentPage + playbackTuning.preloadDepth))
                 ShortVideoPage(
                     video = video,
-                    index = index,
+                    index = absoluteIndex,
                     playbackCoordinator = playbackCoordinator,
                     isActive = active,
                     shouldPrepare = shouldPrepare && !musicActive && !VideoPresentation.active,
@@ -1505,8 +1564,13 @@ private fun ShortInlinePlayer(
         }.toString()
     }
 
-    LaunchedEffect(pageUrl, shouldPrepare, prepared, resolverRefreshToken, manualRetryGeneration) {
-        if (!shouldPrepare || prepared || failure.isNotBlank()) return@LaunchedEffect
+    LaunchedEffect(pageUrl, index, shouldPrepare, prepared, resolverRefreshToken, manualRetryGeneration) {
+        if (!shouldPrepare || failure.isNotBlank()) return@LaunchedEffect
+        if (prepared) {
+            // A warm source can be evicted while its composable survives.
+            if (!coordinator.hasSource(pageUrl)) prepared = false
+            return@LaunchedEffect
+        }
         try {
             val resolverStartedAtMs = SystemClock.elapsedRealtime()
             android.util.Log.i(

@@ -26,4 +26,46 @@ class FeedRetentionTest {
         val keep=retainedPageCacheKeys(entries,1012L,limit=8,ttl=100L)
         assertEquals((5..12).map { "page$it" }.toSet(),keep)
     }
+    @Test fun pagerCompactionPreservesAbsoluteIndexAndUnseenTail() {
+        val original=(0..699).toList()
+        val count=retiredPagerPrefixCount(original.size,600,600,600,false,false)
+        assertEquals(472,count)
+        val retained=original.drop(count)
+        assertEquals(600,retained[600-count])
+        assertEquals(600,count+(600-count))
+        assertEquals(original.drop(601),retained.drop(601-count))
+    }
+    @Test fun pagerCompactionWaitsForSettledAnchor() {
+        assertEquals(0,retiredPagerPrefixCount(700,600,599,600,false,false))
+        assertEquals(0,retiredPagerPrefixCount(700,600,600,601,false,false))
+        assertEquals(0,retiredPagerPrefixCount(700,600,600,600,true,false))
+        assertEquals(0,retiredPagerPrefixCount(700,700,700,700,false,true))
+        assertEquals(0,retiredPagerPrefixCount(512,400,400,400,false,false))
+    }
+    @Test fun memoryPressureKeepsBackwardWindowAndNeverDropsUnseenRows() {
+        assertEquals(68,retiredPagerPrefixCount(200,100,100,100,false,true))
+        assertEquals(0,retiredPagerPrefixCount(200,100,100,100,false,false))
+        assertEquals(0,retiredPagerPrefixCount(200,20,20,20,false,true))
+        assertEquals(0,retiredPagerPrefixCount(128,100,100,100,false,true))
+    }
+    @Test fun repeatedPagerRetirementKeepsIndexAndIdentityHistoryBounded() {
+        val ledger=RetiredFeedIdentities()
+        var base=0
+        var rows=(0 until 600).toList()
+        repeat(200) {
+            val anchor=rows.size-20
+            val absolute=base+anchor
+            val drop=retiredPagerPrefixCount(rows.size,anchor,anchor,anchor,false,false)
+            rows.take(drop).forEach { ledger.retire(it.toString()) }
+            base+=drop
+            rows=rows.drop(drop)
+            assertEquals(absolute,base+anchor-drop)
+            assertEquals(absolute,rows[anchor-drop])
+            val end=rows.last()+1
+            rows=rows+(end until end+500)
+        }
+        assertEquals(4096,ledger.size)
+        assertTrue((base-1).toString() in ledger)
+        assertFalse("0" in ledger)
+    }
 }

@@ -121,6 +121,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
     private var standbyFailed = false
     private var lastStandbyAttempt: String? = null
     private var released = false
+    private var pressureUntilMs = 0L
     private var playbackRequested = false
     var activeQuality: Int by mutableStateOf(0)
         private set
@@ -139,7 +140,8 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         preloadManager.invalidate()
     }
 
-    private fun poolAllowed(): Boolean = !standbyFailed && tuning.preloadDepth >= 2 &&
+    private fun poolAllowed(): Boolean = !standbyFailed &&
+        android.os.SystemClock.elapsedRealtime() >= pressureUntilMs && tuning.preloadDepth >= 2 &&
         ShortsPoolPolicy.eligible(appContext, tuning.fastNetwork, decoderInstances)
 
     private fun warmNext() {
@@ -424,6 +426,24 @@ internal class ShortsPlaybackCoordinator(context: Context) {
     }
 
     fun hasSource(mediaId: String): Boolean = registered.containsKey(mediaId)
+
+    /** Memory pressure is not a playback stop. Preserve the active primary or
+     * promoted standby source, and discard only resources not in active use. */
+    fun evictInactiveSources() {
+        if (released) return
+        pressureUntilMs = android.os.SystemClock.elapsedRealtime() + 30_000L
+        preloadPolicy.enabled = false
+        discardStandby()
+        lastStandbyAttempt = null
+        val iterator = registered.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (entry.key == activeMediaId) continue
+            preloadManager.remove(entry.value.mediaSource)
+            iterator.remove()
+        }
+        preloadManager.invalidate()
+    }
 
     fun deactivate(mediaId: String, retainStandby: Boolean = false) {
         if (released || activeMediaId != mediaId) return
