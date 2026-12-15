@@ -6,7 +6,7 @@ import json
 from urllib.parse import urlsplit
 
 from .comment_image import MAX_BYTES, FORMATS, normalize_comment_image
-from .comment_service import _eligible, _check_parent, _moderator
+from .comment_service import _eligible, _check_parent, _moderator, _lock_submission
 from .notification_service import _id
 from .storage_lifecycle import quota_limits, reserve_capacity
 from .upload_service import UploadStorageUnavailable, UploadTooLarge
@@ -38,8 +38,7 @@ def _decode(payload):
 
 
 def _lock(cur, identifier):
-    cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
-                ("mobster:comment-media:" + identifier,))
+    _lock_submission(cur, identifier)
 
 
 def submit_gallery_comment(connection, account_id, payload, storage):
@@ -52,6 +51,8 @@ def submit_gallery_comment(connection, account_id, payload, storage):
         _eligible(cur, owner, post)
         if parent:
             _check_parent(cur, post, owner, parent)
+    # End read transaction before acquiring the shared submission lock.
+    connection.commit()
     normalized = normalize_comment_image(raw, mime)
     digest = hashlib.sha256(normalized).hexdigest()
     key = "private/mobster/comment-media/" + owner + "/" + identifier + "/" + digest
