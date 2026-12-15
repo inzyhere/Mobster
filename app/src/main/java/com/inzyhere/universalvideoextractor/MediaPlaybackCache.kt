@@ -19,6 +19,12 @@ import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import java.io.File
 import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.URI
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
 import java.util.ArrayDeque
 import java.security.MessageDigest
 import java.util.concurrent.ExecutorService
@@ -86,16 +92,18 @@ private object MobsterDeliveryLatencyMetrics {
 @OptIn(UnstableApi::class)
 private class MeasuringDataSourceFactory(
     private val upstreamFactory: DataSource.Factory,
-    private val sessionGeneration: Long? = null
+    private val sessionGeneration: Long? = null,
+    private val rewrite: ((DataSpec) -> DataSpec)? = null
 ) : DataSource.Factory {
     override fun createDataSource(): DataSource =
-        MeasuringDataSource(upstreamFactory.createDataSource(), sessionGeneration)
+        MeasuringDataSource(upstreamFactory.createDataSource(), sessionGeneration, rewrite)
 }
 
 @OptIn(UnstableApi::class)
 private class MeasuringDataSource(
     private val upstream: DataSource,
-    private val sessionGeneration: Long? = null
+    private val sessionGeneration: Long? = null,
+    private val rewrite: ((DataSpec) -> DataSpec)? = null
 ) : DataSource {
     private fun requireCurrentSession() {
         if (sessionGeneration != null && sessionGeneration != MobsterSession.sessionGeneration.value)
@@ -111,7 +119,9 @@ private class MeasuringDataSource(
         requireCurrentSession()
         val startedAt = android.os.SystemClock.elapsedRealtime()
         return try {
-            upstream.open(dataSpec).also {
+            val request = rewrite?.invoke(dataSpec) ?: dataSpec
+            requireCurrentSession()
+            upstream.open(request).also {
                 requireCurrentSession()
                 MobsterDeliveryLatencyMetrics.record(
                     dataSpec.uri,
@@ -406,9 +416,56 @@ object MediaPlaybackCache {
      * DefaultDataSource also handles local/data subtitle tracks without HTTP.
      * Retain the existing strict HTTPS redirect policy used by native audio.
      */
+    private fun nativeHlsRewrite(identity: String, generation: Long): ((DataSpec) -> DataSpec)? {
+        if (!MobsterCommunityMedia.isReference(identity)) return null
+        val owner = MobsterSession.accountId.value
+        val reference = URI(identity)
+        val kind = if (reference.path.startsWith("/v1/community/assets/")) "catalogue_asset" else "social_post"
+        val renewal = NativeHlsRenewal(
+            URI(BuildConfig.MOBSTER_ACCOUNT_API_URL.trimEnd('/')), owner.orEmpty(), kind,
+            reference.path.substringAfterLast('/'), android.os.SystemClock::elapsedRealtime,
+            { System.currentTimeMillis() / 1000L }
+        ) {
+            if (owner == null || generation != MobsterSession.sessionGeneration.value ||
+                owner != MobsterSession.accountId.value) throw IOException("Playback account changed")
+            // Only a loader may wait for an authenticated grant, never the UI.
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
+                throw IOException("Native HLS renewal requires a loader thread")
+            try {
+                val raw = runBlocking {
+                    withTimeoutOrNull(12_000L) {
+                        MobsterCommunityMedia.resolvePlayback(identity, MobsterCommunityMedia.AUTO_QUALITY)
+                    }
+                } ?: return@NativeHlsRenewal null
+                val result = JSONObject(raw)
+                if (!result.optBoolean("ok") || result.optString("mime_type") != MobsterCommunityMedia.HLS_MIME ||
+                    result.optLong("native_session_generation", -1L) != generation ||
+                    generation != MobsterSession.sessionGeneration.value ||
+                    owner != MobsterSession.accountId.value) null
+                else NativeHlsRenewal.Fresh(result.getString("url"), result.optInt("native_hls_ttl_seconds"))
+            } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw InterruptedIOException("Native HLS renewal interrupted")
+            } catch (cancelled: CancellationException) {
+                throw InterruptedIOException("Native HLS renewal cancelled")
+            } catch (_: Exception) {
+                null
+            }
+        }
+        return { spec ->
+            if (!MobsterCommunityMedia.isAdaptiveUri(spec.uri)) spec
+            else {
+                val url = try { URI(spec.uri.toString()) }
+                    catch (_: java.net.URISyntaxException) { throw IOException("Invalid native HLS resource") }
+                spec.withUri(Uri.parse(renewal.resolve(url).toString()))
+            }
+        }
+    }
+
     internal fun accountScopedDataSourceFactory(
         context: Context, headers: Map<String, String> = emptyMap(), readTimeoutMs: Int = 12_000,
-        sessionGeneration: Long = MobsterSession.sessionGeneration.value
+        sessionGeneration: Long = MobsterSession.sessionGeneration.value,
+        playbackIdentity: String = ""
     ): DataSource.Factory = MeasuringDataSourceFactory(DefaultDataSource.Factory(
         context.applicationContext,
         DefaultHttpDataSource.Factory()
@@ -416,12 +473,14 @@ object MediaPlaybackCache {
             .setConnectTimeoutMs(5_000)
             .setReadTimeoutMs(readTimeoutMs)
             .setAllowCrossProtocolRedirects(false)
-    ), sessionGeneration)
+    ), sessionGeneration, nativeHlsRewrite(playbackIdentity, sessionGeneration))
 
     fun accountScopedSourceFactory(context: Context, headers: Map<String, String> = emptyMap(),
                                    readTimeoutMs: Int = 12_000,
-                                   sessionGeneration: Long = MobsterSession.sessionGeneration.value) =
-        DefaultMediaSourceFactory(accountScopedDataSourceFactory(context, headers, readTimeoutMs, sessionGeneration))
+                                   sessionGeneration: Long = MobsterSession.sessionGeneration.value,
+                                   playbackIdentity: String = "") =
+        DefaultMediaSourceFactory(accountScopedDataSourceFactory(context, headers, readTimeoutMs,
+            sessionGeneration, playbackIdentity))
 
     internal fun isAccountScoped(playbackIdentity: String): Boolean =
         MobsterCommunityMedia.isReference(playbackIdentity) ||
@@ -430,7 +489,8 @@ object MediaPlaybackCache {
     fun mediaSourceFactory(context: Context, headers: Map<String, String> = emptyMap(),
                            playbackIdentity: String = "", sessionGeneration: Long? = null) =
         if (isAccountScoped(playbackIdentity)) accountScopedSourceFactory(context, headers,
-            sessionGeneration = requireNotNull(sessionGeneration) { "Missing native playback session" })
+            sessionGeneration = requireNotNull(sessionGeneration) { "Missing native playback session" },
+            playbackIdentity = playbackIdentity)
         else DefaultMediaSourceFactory(dataSourceFactory(context, headers))
 
     /** Keep public audio cache eviction independent from large video segments. */
