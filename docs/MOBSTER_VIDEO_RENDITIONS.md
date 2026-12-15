@@ -31,7 +31,26 @@ run real codec, lifecycle, and storage tests, check resource and provider
 cost budgets before enabling. The worker uses existing infrastructure only;
 no new service is provisioned. A quota shortage can delay work; full source
 retrieval is repeated per tier, and simultaneous caption/rendition workers
-may compete for CPU. No live delivery is exposed yet. BYOS generation,
-longer sources, actual rendition grant API, adaptive HLS/DASH packaging
-and Media3 quality switching are subsequent work. Do not expose a quality
+may compete for CPU. Authorized progressive rendition grants and the regular/fullscreen player selector are integrated. BYOS generation, longer sources, adaptive HLS/DASH packaging and Shorts quality switching are subsequent work. Do not expose a quality
 until its derivative is ready and verified at delivery time.
+
+
+## Native playback quality API
+
+Existing authenticated asset and post media grants accept `qualities=1` for
+a verified list of available derivative metadata without derivative URLs.
+`quality=144` (or another supported tier) returns a fresh exact-tier grant
+only after original media authorization, source-version and rendition-version
+verification. The response includes selectedQuality; an unavailable tier
+returns the original with selectedQuality=0. Android preflights the requested
+quality before replacing the active source, and preserves playhead, play/pause,
+volume and track selection through the existing recovery mechanism. Original
+is explicitly selectable. Captions are delivered using the existing optional
+caption payload. Quality choices are loaded on demand, not on initial playback.
+
+No adaptive bitrate claim is made for independently encoded MP4s. The initial
+native regular/fullscreen selector has no automatic quality switching.
+Shorts needs separate coordinator-aware handoff, including paused playback
+and standby source replacement. Quality choice persistence across a new
+playback resolution is not yet implemented. Tests and Android runtime
+verification remain pending.

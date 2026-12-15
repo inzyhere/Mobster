@@ -31,8 +31,8 @@ class NeonMediaDeliveryAdapter:
     def resolve_published_asset(
         self, connection, content_id, *, purpose: str, expires_in_seconds: int,
         feed_item=None, account_id=None,
-    ) -> str | dict | None:
-        if purpose not in {"media", "download", "thumbnail"}:
+    ) -> str | dict | list | None:
+        if purpose not in {"media", "download", "thumbnail", "renditions"}:
             return None
         try:
             asset_id = str(uuid.UUID(str(content_id)))
@@ -164,6 +164,12 @@ class NeonMediaDeliveryAdapter:
             current_version = self.storage.get_object_version(object_key, verified_hash)
             if current_version != stored_version:
                 return None
+            if purpose == "renditions":
+                if asset_media_type != "video" or account_id is None:
+                    return None
+                from .video_rendition import resolve_renditions
+                return resolve_renditions(connection,self.storage,asset_id,verified_hash,
+                    stored_version,feed_item.get("renditionQuality"))
             if purpose == "thumbnail":
                 if asset_media_type != "video":
                     return None

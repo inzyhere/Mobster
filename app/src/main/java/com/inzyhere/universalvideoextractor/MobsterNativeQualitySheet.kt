@@ -1,0 +1,75 @@
+package com.inzyhere.universalvideoextractor
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun MobsterNativeQualitySheet(reference: String, onDismiss: () -> Unit,
+                                       onResolved: (String) -> Unit) {
+    val owner by MobsterSession.accountId.collectAsState()
+    val initialOwner = remember(reference) { owner }
+    val scope = rememberCoroutineScope()
+    val resolvedCallback by rememberUpdatedState(onResolved)
+    var options by remember(reference, initialOwner) { mutableStateOf(emptyList<Int>()) }
+    var loading by remember(reference, initialOwner) { mutableStateOf(true) }
+    var selecting by remember(reference, initialOwner) { mutableStateOf(false) }
+    var error by remember(reference, initialOwner) { mutableStateOf("") }
+    var retry by remember(reference, initialOwner) { mutableIntStateOf(0) }
+
+    LaunchedEffect(owner) {
+        if (owner == null || owner != initialOwner) onDismiss()
+    }
+    LaunchedEffect(reference, owner, retry) {
+        if (owner == null || owner != initialOwner) return@LaunchedEffect
+        loading = true
+        error = ""
+        try {
+            options = MobsterCommunityMedia.qualities(reference)
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { error = "Quality options are temporarily unavailable." }
+        finally { loading = false }
+    }
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Video quality", style = MaterialTheme.typography.titleLarge)
+            if (loading || selecting) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (error.isNotEmpty()) {
+                Text(error, color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = { retry++ }, enabled = !loading && !selecting) { Text("Retry") }
+            }
+            if (!loading && options.isEmpty() && error.isEmpty()) {
+                Text("Only the original quality is available.", style = MaterialTheme.typography.bodySmall)
+            }
+            (listOf(0) + options).forEach { tier ->
+                TextButton(enabled = !loading && !selecting && owner == initialOwner && owner != null,
+                    modifier = Modifier.fillMaxWidth(), onClick = {
+                    scope.launch {
+                        selecting = true
+                        error = ""
+                        try {
+                            val raw = MobsterCommunityMedia.resolvePlayback(reference, tier)
+                            val payload = JSONObject(raw)
+                            if (MobsterSession.accountId.value != initialOwner) return@launch
+                            if (payload.optBoolean("ok") && payload.optInt("selected_quality", -1) == tier) {
+                                resolvedCallback(raw)
+                            } else {
+                                error = "This quality is unavailable. Current playback is unchanged."
+                            }
+                        } catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { error = "Couldn't switch quality. Current playback is unchanged." }
+                        finally { selecting = false }
+                    }
+                }) { Text(if (tier == 0) "Original" else "${tier}p", Modifier.fillMaxWidth()) }
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}

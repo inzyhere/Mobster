@@ -59,3 +59,38 @@ class RenditionEncoderTests(unittest.TestCase):
                 self.assertEqual(w>h,geometry=="640x360")
                 self.assertEqual(n,dest.stat().st_size)
                 self.assertEqual(sha,hashlib.sha256(dest.read_bytes()).hexdigest())
+
+
+class RenditionDeliveryTests(unittest.TestCase):
+    def test_only_matching_verified_tiers_and_no_urls_in_listing(self):
+        from backend.mobster.video_rendition import resolve_renditions
+        db,storage=MagicMock(),MagicMock()
+        cur=db.cursor.return_value.__enter__.return_value
+        cur.fetchall.return_value=[(480,854,480,100,"a"*64,"changed"),
+                                   (240,426,240,100,"b"*64,"current")]
+        storage.get_object_version.return_value="current"
+        cid=str(uuid.uuid4())
+        options=resolve_renditions(db,storage,cid,"c"*64,"source-version")
+        self.assertEqual([item["quality"] for item in options],[240])
+        self.assertNotIn("url",options[0])
+        storage.create_media_url.assert_not_called()
+        cur.fetchall.return_value=[(240,426,240,100,"b"*64,"current")]
+        storage.create_media_url.return_value=("https://storage.example/240.mp4",300)
+        selected=resolve_renditions(db,storage,cid,"c"*64,"source-version",240)
+        self.assertEqual(selected[0]["url"],"https://storage.example/240.mp4")
+
+    def test_unavailable_quality_preserves_original(self):
+        from backend.mobster.video_rendition import add_quality_grant
+        db,delivery=MagicMock(),MagicMock()
+        delivery.resolve_published_asset.return_value=[]
+        result={"url":"https://storage.example/original","mimeType":"video/webm"}
+        add_quality_grant(db,delivery,result,"asset",{"contentId":"asset"},"viewer",240)
+        self.assertEqual(result["selectedQuality"],0)
+        self.assertEqual(result["url"],"https://storage.example/original")
+
+    def test_explicit_quality_query(self):
+        from backend.mobster.http_api import native_media_options
+        self.assertEqual(native_media_options("quality=240"),{"include_caption":True,"quality":240})
+        self.assertEqual(native_media_options("qualities=1"),{"include_qualities":True})
+        with self.assertRaises(ValueError):
+            native_media_options("quality=999")
