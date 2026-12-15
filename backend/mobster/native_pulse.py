@@ -1,6 +1,5 @@
 """Ephemeral native-room audience expression; no public participant records."""
 import os
-from datetime import timedelta
 from .native_live_control import identifier, exact_keys, LiveNotFound, LiveConflict
 from .native_live_chat import LiveChat
 
@@ -44,7 +43,15 @@ class NativePulse:
         cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
                     ("mobster:pulse:"+room+":"+owner,))
 
+    def _ensure_scope(self,cur,room):
+        cur.execute("""INSERT INTO mobster_pulse_scope(scope_id,native_room_id)
+            VALUES (%s,%s) ON CONFLICT(scope_id) DO NOTHING""",(room,room))
+        cur.execute("SELECT 1 FROM mobster_pulse_scope WHERE scope_id=%s AND native_room_id=%s",(room,room))
+        if not cur.fetchone():
+            raise LiveConflict("Pulse scope conflict")
+
     def _rate(self,cur,owner,room,seconds):
+        self._ensure_scope(cur,room)
         cur.execute("""INSERT INTO mobster_pulse_rate(room_id,account_id,last_action_at)
             VALUES (%s,%s,statement_timestamp()) ON CONFLICT(room_id,account_id)
             DO UPDATE SET last_action_at=EXCLUDED.last_action_at
@@ -195,4 +202,70 @@ def cleanup(connection):
             LIMIT 1000 FOR UPDATE SKIP LOCKED)
             DELETE FROM mobster_pulse_rate r USING expired e
             WHERE r.room_id=e.room_id AND r.account_id=e.account_id""")
-        return {"moments":moments,"rateRecords":cur.rowcount}
+        rates=cur.rowcount
+        cur.execute("""WITH expired AS (SELECT stream_key FROM mobster_pulse_live_check
+            WHERE expires_at<now()-interval '2 minutes' LIMIT 1000 FOR UPDATE SKIP LOCKED)
+            DELETE FROM mobster_pulse_live_check c USING expired e WHERE c.stream_key=e.stream_key""")
+        cur.execute("""DELETE FROM mobster_pulse_provider_budget WHERE utc_day<
+            (now() AT TIME ZONE 'UTC')::date-2""")
+        cur.execute("""WITH unused AS (
+            SELECT scope_id FROM mobster_pulse_scope s WHERE external_key IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM mobster_pulse_moment m WHERE m.room_id=s.scope_id)
+            AND NOT EXISTS (SELECT 1 FROM mobster_pulse_rate r WHERE r.room_id=s.scope_id)
+            LIMIT 200 FOR UPDATE OF s SKIP LOCKED)
+            DELETE FROM mobster_pulse_scope s USING unused u WHERE s.scope_id=u.scope_id
+            AND NOT EXISTS (SELECT 1 FROM mobster_pulse_moment m WHERE m.room_id=s.scope_id)
+            AND NOT EXISTS (SELECT 1 FROM mobster_pulse_rate r WHERE r.room_id=s.scope_id)""")
+        return {"moments":moments,"rateRecords":rates}
+
+
+class ExternalPulse(NativePulse):
+    """Same moment contract with a separately verified external stream scope."""
+    def __init__(self,connection,key,status):
+        from .external_pulse_status import scope_id
+        super().__init__(connection)
+        self.key=key
+        self.scope=scope_id(key)
+        self.status=status
+
+    def _room(self,cur,owner,room):
+        if room!=self.scope or self.status!="live":
+            raise LiveNotFound("external live stream unavailable")
+        cur.execute("SELECT 1 FROM fluxhub_account WHERE account_id=%s AND account_status='active'",(owner,))
+        if not cur.fetchone():
+            raise PermissionError("active account required")
+        return None,False
+
+    def _ensure_scope(self,cur,room):
+        if room!=self.scope:
+            raise ValueError("external Pulse scope mismatch")
+        cur.execute("""INSERT INTO mobster_pulse_scope(scope_id,external_key)
+            VALUES (%s,%s) ON CONFLICT(scope_id) DO NOTHING""",(room,self.key))
+        cur.execute("SELECT 1 FROM mobster_pulse_scope WHERE scope_id=%s AND external_key=%s FOR SHARE",
+                    (room,self.key))
+        if not cur.fetchone():
+            raise LiveConflict("Pulse scope conflict")
+
+    def leave(self,owner,room,mid):
+        # A UUID collision must never expose another stream's scope.
+        with self.connection.cursor() as cur:
+            cur.execute("SELECT 1 FROM mobster_pulse_scope WHERE scope_id=%s AND external_key=%s FOR SHARE",
+                        (room,self.key))
+            if not cur.fetchone():
+                return {"momentId":identifier(mid),"left":True}
+        return super().leave(owner,room,mid)
+
+    def snapshot(self,owner,room):
+        with self.connection.cursor() as cur:
+            self._room(cur,owner,room)
+            cur.execute("SELECT 1 FROM mobster_pulse_scope WHERE scope_id=%s AND external_key=%s",
+                        (room,self.key))
+            if not cur.fetchone():
+                return {"streamId":self.key,"paused":False,"canManage":False,"items":[]}
+        result=super().snapshot(owner,room)
+        result.pop("roomId",None)
+        result["streamId"]=self.key
+        return result
+
+    def pause(self,owner,room,payload):
+        raise PermissionError("external creator control unavailable")
