@@ -221,3 +221,11 @@ The native Me root now groups library and creator actions, with less-used
 account tools collapsed. Existing privacy, moderation, library and publishing
 routes are retained; redundant guest sign-in text and duplicate Community
 label removed. No backend, schema or deployment changes.
+
+## Foreground lifecycle and replay continuity checkpoint
+
+The shared Android realtime client now retains its in-process replay cursor and dirty revisions across a temporary loss of all foreground leases for the same signed-in account. It disconnects the socket and discards scoped snapshots while there are no active leases. An account change or sign-out clears replay state immediately; no persistent cursor or new socket is introduced. Live chat and Pulse defer their existing HTTP fallback by 1.5 seconds to give the shared socket a chance to provide the initial scoped snapshot; a late fallback response must not replace a received socket snapshot. Pulse's expiry clock does not tick when its moment list is empty.
+
+Protected foreground media uses an identity-scoped service lease: disposed binding callbacks are ignored, only the current lease renders the shared player, and an older lease cannot stop or clear a newer lease on disposal. Regular playback replacement and service destruction invalidate the restricted lease. The existing Community discovery and standalone room lookahead cancel on coverage/lifecycle changes instead of continuing room requests behind a viewer. This does not change native HLS grants, provider transport, Pulse participation, backend routes, or the existing mixed-feed product design.
+
+Verification: isolated Kotlin checks against source matching Git blob 8f08b86c7d0044f0fcc316e6f8343c8b57ff6283 passed four scenarios (10,000 same-account replay transitions, account/sign-out isolation, mailbox overflow, and deadline/idle resume). A JUnit replay regression case was added. Full Android compilation, simultaneous surface handoffs, actual foreground/background reconnect, Live grant renewal and device measurements remain unverified. No APK, production deployment, or CI dispatch.
