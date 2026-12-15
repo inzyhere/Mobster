@@ -126,6 +126,36 @@ class NativePosts(unittest.TestCase):
         change_comment(self.db,self.viewer,dict(action="create",postId=post,commentId=comment,body="Text"))
         self.assertIsNone(list_comments(self.db,self.viewer,post)["items"][0]["attachment"])
 
+    def test_attachment_only_comment_contract_and_asset_deletion(self):
+        from unittest.mock import patch
+        from psycopg.errors import CheckViolation
+
+        post = self.asset("video")
+        asset = self.asset("image", owner=self.viewer)
+        comment = uid()
+        payload = dict(action="create", postId=post, commentId=comment, body="  ")
+        with self.assertRaises(ValueError):
+            change_comment(self.db, self.viewer, payload)
+        with self.assertRaises(ValueError):
+            change_comment(self.db, self.viewer, dict(payload, attachmentId=asset))
+        # Isolate the verified-upload gate here; its rejection cases are covered separately.
+        with patch("backend.mobster.comment_service._check_attachment") as gate:
+            request = dict(payload, attachmentId=asset)
+            first = change_comment(self.db, self.viewer, request)
+            self.assertEqual(change_comment(self.db, self.viewer, request), first)
+            gate.assert_called_with(unittest.mock.ANY, self.viewer, asset)
+        self.assertEqual(self.db.execute(
+            "SELECT body, state, attachment_content_id::text FROM mobster_post_comment WHERE comment_id=%s",
+            (comment,)).fetchone(), ("", "pending", asset))
+        with self.assertRaises(CheckViolation), self.db.transaction():
+            self.db.execute("""INSERT INTO mobster_post_comment(comment_id,post_id,author_id,body)
+                VALUES (%s,%s,%s,'')""", (uid(),post,self.viewer))
+        self.db.execute("DELETE FROM content_item WHERE content_id=%s", (asset,))
+        self.assertEqual(self.db.execute(
+            "SELECT state, attachment_content_id FROM mobster_post_comment WHERE comment_id=%s",
+            (comment,)).fetchone(), ("removed", None))
+        self.assertFalse(list_comments(self.db,self.viewer,post)["items"])
+
     def test_comment_likes_are_idempotent_and_visibility_gated(self):
         post = self.asset("video")
         other = self.asset("video")
