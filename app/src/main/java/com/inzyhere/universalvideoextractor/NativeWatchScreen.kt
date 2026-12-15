@@ -751,10 +751,7 @@ private fun PlayerScreen(
                             onBack()
                         },
                         onCollapsed = { fullscreen = false },
-                        onSwipeUp = if (!fullscreen) ({
-                            motion.settle(true)
-                            fullscreen = true
-                        }) else null
+                        onSwipeUp = if (!fullscreen) ({ fullscreen = true }) else null
                     )
             ) {
                 androidx.compose.runtime.key(url, contentContext) {
@@ -1248,6 +1245,7 @@ internal fun ResolvedMediaPlayer(
         }
     }
     var gestureMessage by remember(pageUrl) { mutableStateOf("") }
+    var gestureFeedbackVersion by remember(pageUrl) { mutableIntStateOf(0) }
     LaunchedEffect(pageUrl, requestHeadersJson, contentContext, resolveAttempt,
         if (attachActiveVideo && resolveAttempt == 0) playbackBinder else null) {
         resolvedAttempt = -1
@@ -1766,10 +1764,10 @@ internal fun ResolvedMediaPlayer(
             fun revealFullscreenControls() {
                 controlsVisibility.reveal()
             }
-            LaunchedEffect(gestureMessage) {
+            LaunchedEffect(gestureFeedbackVersion) {
                 if (gestureMessage.startsWith("10s")) {
                     delay(700)
-                    if (gestureMessage.startsWith("10s")) gestureMessage = ""
+                    gestureMessage = ""
                 }
             }
             LaunchedEffect(player, pageUrl) {
@@ -1880,6 +1878,7 @@ internal fun ResolvedMediaPlayer(
                                         player.seekTo(target)
                                         currentPosition = target
                                         gestureMessage = if (forward) "10s ⏩⏩" else "10s ⏪⏪"
+                                        gestureFeedbackVersion++
                                     }
                                 }
                             )
