@@ -132,6 +132,36 @@ class VideoSessionTest {
         }
     }
 
+    @Test fun explicitRefreshReplacesPreparedSourceEvenWhenPrimaryUriIsUnchanged() {
+        val controller = Robolectric.buildService(MobsterPlaybackService::class.java).create()
+        try {
+            val binder = controller.get().onBind(Intent(MobsterPlaybackService.ACTION_LOCAL_BIND))
+                as MobsterPlaybackService.LocalBinder
+            val player = binder.player
+            val key = "https://example.org/watch/refresh"
+            val uri = Uri.parse("content://media/external/video/media/73")
+            val factory = androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(
+                androidx.media3.datasource.DefaultDataSource.Factory(controller.get()))
+            fun item(title: String) = androidx.media3.common.MediaItem.Builder()
+                .setMediaId(key).setUri(uri)
+                .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setTitle(title).build())
+                .build()
+            val first = item("Original")
+            binder.play(factory.createMediaSource(first), key, mediaItem = first)
+            player.pause()
+            val refreshed = item("Refreshed")
+            binder.play(factory.createMediaSource(refreshed), key, mediaItem = refreshed)
+            assertEquals("Original", player.currentMediaItem?.mediaMetadata?.title?.toString())
+            assertFalse(player.playWhenReady)
+            binder.play(factory.createMediaSource(refreshed), key, mediaItem = refreshed,
+                forceSourceReplacement = true)
+            assertSame(player, binder.player)
+            assertEquals("Refreshed", player.currentMediaItem?.mediaMetadata?.title?.toString())
+        } finally {
+            controller.destroy()
+        }
+    }
+
     @Test fun compactWatchHostPassesOutsideDownEventsToUnderlyingFeed() {
         val context = org.robolectric.RuntimeEnvironment.getApplication()
         val host = MobsterWatchHostLayout(context)
