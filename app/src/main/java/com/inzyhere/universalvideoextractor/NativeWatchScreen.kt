@@ -415,6 +415,7 @@ private fun PlayerScreen(
             }
             putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, recommendationSurface)
             putExtra(VideoRequest.EXTRA_RETURN_TO_PLAYLIST, returnToPlaylist)
+            putExtra(VideoRequest.EXTRA_START_FULLSCREEN, fullscreen)
             putExtra(VideoRequest.EXTRA_PLAYER_QUEUE_JSON, encodePlayerQueue(if (returnToPlaylist) remaining else remaining.filterNot {
                 isCreatorSuppressed(hidden, it.platform, it.uploader, it.channelId)
             }))
@@ -647,15 +648,7 @@ private fun PlayerScreen(
     var playing by remember(url) { mutableStateOf(false) }
     fun minimizeVideo() {
         if (activity == null) return
-        if (returnToPlaylist) {
-            if (fullscreen) {
-                fullscreen = false
-                return
-            }
-            MobsterPlaybackService.stopForSurfaceChange()
-            onBack()
-            return
-        }
+        // Playlist and ordinary video sessions use the same persistent mini player.
         motion.settle(false) { fullscreen = false }
     }
 
@@ -1142,7 +1135,8 @@ internal fun ResolvedMediaPlayer(
     initialPositionMs: Long = 0L,
     presentationMotion: MobsterPlayerMotion? = null,
     presentationTravel: Float = 1f,
-    onPresentationCollapsed: (() -> Unit)? = null
+    onPresentationCollapsed: (() -> Unit)? = null,
+    onClosePlayer: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -1390,7 +1384,12 @@ internal fun ResolvedMediaPlayer(
         (videoTrackUrl.isNotBlank() && audioTrackUrl.isNotBlank())
     if (!resolved) {
         Box(
-            modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black),
+            modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)
+                .then(if (presentationMotion != null) Modifier.mobsterPlayerDrag(
+                    presentationMotion, presentationTravel,
+                    onCollapsed = onPresentationCollapsed,
+                    onSwipeUp = if (!isFullscreen) onToggleFullscreen else null
+                ) else Modifier),
             contentAlignment = Alignment.Center
         ) {
             if (thumbnailUrl.isNotBlank()) {
@@ -1418,6 +1417,10 @@ internal fun ResolvedMediaPlayer(
                         }) { Text("Retry") }
                     }
                 }
+            }
+            if (onClosePlayer != null) IconButton(onClick = onClosePlayer,
+                modifier = Modifier.align(Alignment.TopStart)) {
+                Icon(Icons.Outlined.Close, "Close video", tint = Color.White)
             }
         }
     } else {
@@ -1738,9 +1741,9 @@ internal fun ResolvedMediaPlayer(
                     factory = { ctx -> SwipeThroughMediaPlayerView(ctx).apply {
                         configureMobsterSubtitleStyle(18f)
                         useController = false
-                        setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
-                        setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                        setKeepContentOnPlayerReset(true)
+                        setShutterBackgroundColor(android.graphics.Color.BLACK)
+                        setBackgroundColor(android.graphics.Color.BLACK)
+                        setKeepContentOnPlayerReset(false)
                         resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
                     } },
                     update = {
@@ -1825,6 +1828,7 @@ internal fun ResolvedMediaPlayer(
                     controlsVisible = fullscreenControlsVisible,
                     captionsEnabled = subtitlesEnabled,
                     showPlayerMenu = showPlayerMenu && isFullscreen,
+                    showCaptions = false,
                     onToggleCaptions = {
                         revealFullscreenControls()
                         runCatching {
@@ -1901,6 +1905,12 @@ internal fun ResolvedMediaPlayer(
                         }
                     }
                 )
+                if (fullscreenControlsVisible && onClosePlayer != null) {
+                    IconButton(onClick = onClosePlayer,
+                        modifier = Modifier.align(Alignment.TopStart).padding(4.dp)) {
+                        Icon(Icons.Outlined.Close, "Close video", tint = Color.White)
+                    }
+                }
                 MobsterPlayerChrome(
                     mediaTitle = mediaTitle,
                     isFullscreen = isFullscreen,
