@@ -86,6 +86,8 @@ internal object MobsterCommunityMedia {
                 .put("mime_type", if (adaptive != null) HLS_MIME else media.getString("mimeType"))
                 .put("provider_id", "mobster").put("mode", if (adaptive != null) "hls" else "direct")
                 .put("native_session_generation", media.getLong("native_session_generation"))
+                .put("native_hls_ttl_seconds", if (adaptive != null)
+                    media.getJSONObject("adaptive").getInt("expiresInSeconds") else 0)
                 .put("http_headers", JSONObject())
                 .put("native_caption", media.optJSONObject("caption"))
                 .put("selected_quality", if (adaptive != null) AUTO_QUALITY else media.optInt("selectedQuality",0)).toString()
