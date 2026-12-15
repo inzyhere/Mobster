@@ -826,7 +826,8 @@ class FeedHttpApi:
                                                limit=limit, cursor=query.get("cursor", [None])[0])
                 else:
                     payload = self._read_json(environ)
-                    result = (review_comment if is_comment_review_route else change_comment)(connection, account_id, payload)
+                    result = (review_comment(connection, account_id, payload, storage=self.upload_storage)
+                              if is_comment_review_route else change_comment(connection, account_id, payload))
                 connection.commit()
                 return self._response(start_response, "200 OK", result)
 
