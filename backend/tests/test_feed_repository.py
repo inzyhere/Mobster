@@ -606,6 +606,28 @@ class FeedRepositoryTests(unittest.TestCase):
                 idempotency_key="empty-text-post-0001", post_type="text", body="  ", visibility="public"
             )
 
+    def test_candidate_topics_hydrate_only_after_window_limit(self):
+        self.repo.get_ranked_feed()
+        query, params = next((q,p) for q,p in self.connection.calls
+                             if "LEFT JOIN social_post sp" in q)
+        self.assertTrue(query.startswith("WITH selected AS MATERIALIZED ("))
+        self.assertEqual(query.count("%s"), len(params))
+        self.assertLess(query.index("LIMIT %s"), query.index("CROSS JOIN LATERAL"))
+        self.assertNotIn("array_agg", query[:query.index("LIMIT %s")])
+        self.assertIn("WHERE cit.content_id = selected.content_id", query)
+        self.assertIn("selected.attachment_content_id", query)
+        self.assertTrue(query.endswith("selected.published_at DESC, selected.content_id DESC"))
+
+    def test_music_relevance_preserved_after_bounded_topic_hydration(self):
+        self.repo.get_ranked_feed("x"*43, surface="music", music_query="jazz")
+        query, params = next((q,p) for q,p in self.connection.calls
+                             if "LEFT JOIN social_post sp" in q)
+        self.assertEqual(query.count("%s"), len(params))
+        self.assertLess(query.index("search_rank.tier > 0"), query.index("LIMIT %s"))
+        self.assertLess(query.index("LIMIT %s"), query.index("array_agg"))
+        self.assertIn("selected.attachment_content_id, selected.tier", query)
+        self.assertTrue(query.endswith("selected.tier DESC, selected.published_at DESC, selected.content_id DESC"))
+
     def test_feed_query_joins_public_social_post_attachment_projection(self):
         self.repo.get_ranked_feed()
         query, params = next(
