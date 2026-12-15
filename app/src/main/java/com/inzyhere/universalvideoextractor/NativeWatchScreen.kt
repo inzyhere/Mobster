@@ -1151,6 +1151,7 @@ internal fun ResolvedMediaPlayer(
     var preferredMaxVideoHeight by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
     val currentNativeSession by MobsterSession.sessionGeneration.collectAsState()
     var resolvedNativeSession by remember(pageUrl, contentContext) { mutableStateOf<Long?>(null) }
+    var nativeHlsDeadlineMs by remember(pageUrl, contentContext) { mutableStateOf<Long?>(null) }
     var nativeQualityOverride by remember(pageUrl, contentContext) { mutableStateOf<String?>(null) }
     var requestedNativeQuality by remember(pageUrl, contentContext) { mutableStateOf<Int?>(null) }
     var resolvedNativeQuality by remember(pageUrl, contentContext) { mutableStateOf<Int?>(null) }
@@ -1287,6 +1288,7 @@ internal fun ResolvedMediaPlayer(
                     return@LaunchedEffect
                 }
                 resolvedNativeSession = generation.takeIf { it >= 0L }
+                nativeHlsDeadlineMs = json.optLong("native_hls_deadline_ms", 0L).takeIf { it > 0L }
                 streamUrl = json.optString("url")
                 if (MobsterCommunityMedia.isReference(pageUrl)) resolvedNativeQuality = json.optInt("selected_quality",0)
                 videoTrackUrl = json.optString("video_url")
@@ -1702,7 +1704,7 @@ internal fun ResolvedMediaPlayer(
                     playbackBinder?.submitVideo(context, VideoSource(
                         pageUrl, mediaTitle, thumbnailUrl, contentContext, resolvedMimeType,
                         streamUrl, httpHeaders, videoTrackUrl, videoHeaders, audioTrackUrl,
-                        audioHeaders, subtitleConfigurations, resolvedNativeSession
+                        audioHeaders, subtitleConfigurations, resolvedNativeSession, nativeHlsDeadlineMs
                     ), forceSourceReplacement = resolveAttempt > 0,
                         startPositionMs = pendingQualitySeekPositionMs.takeUnless { resolvedIsLive },
                         startPlaying = (recoveryPlayWhenReady ?: true) && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED),
