@@ -38,6 +38,36 @@ def _eligible(cur, owner, post):
     return str(row[0])
 
 
+# Use existing authorized, verified media; never accept arbitrary remote URLs.
+_ATTACHMENT_GATE = """c.media_type='image' AND c.mime_type IN
+    ('image/jpeg','image/png','image/webp','image/gif')
+    AND EXISTS (SELECT 1 FROM fluxhub_upload_session u
+        WHERE u.content_id=c.content_id AND u.creator_account_id=c.creator_account_id
+          AND u.state='verified' AND u.actual_size_bytes BETWEEN 1 AND 5242880)"""
+
+
+def _check_attachment(cur, owner, asset):
+    cur.execute("""SELECT c.mime_type FROM content_item c
+        WHERE c.content_id=%s AND c.creator_account_id=%s AND """
+        + ASSET_GATE + " AND " + _ATTACHMENT_GATE + " FOR SHARE OF c", (asset, owner))
+    row = cur.fetchone()
+    if not row:
+        raise ValueError("comment attachment unavailable")
+    return row[0]
+
+
+def _annotate_attachments(cur, items):
+    ids = [item["commentId"] for item in items]
+    if not ids:
+        return
+    cur.execute("""SELECT m.comment_id,c.content_id,c.mime_type FROM mobster_post_comment m
+        JOIN content_item c ON c.content_id=m.attachment_content_id AND c.creator_account_id=m.author_id
+        WHERE m.comment_id=ANY(%s::uuid[]) AND """ + ASSET_GATE + " AND " + _ATTACHMENT_GATE, (ids,))
+    found = {str(row[0]): {"assetId": str(row[1]), "mimeType": row[2]} for row in cur.fetchall()}
+    for item in items:
+        item["attachment"] = found.get(item["commentId"])
+
+
 def _limit(limit):
     if type(limit) is not int or not 1 <= limit <= 50:
         raise ValueError("limit must be between 1 and 50")
@@ -156,6 +186,7 @@ def list_comments(connection, account_id, post_id, *, limit=20, cursor=None, par
         rows = cur.fetchall()
         items = [_item(row) for row in rows[:limit]]
         _annotate_likes(cur, owner, items)
+        _annotate_attachments(cur, items)
         if items and parent_id is None:
             cur.execute("""SELECT r.parent_id, count(*) FROM mobster_post_comment r
                 JOIN fluxhub_account a ON a.account_id=r.author_id
@@ -183,10 +214,10 @@ def change_comment(connection, account_id, payload):
     if action == "remove" and set(payload) == {"action","commentId"}:
         identifier = _id(payload["commentId"])
         with connection.cursor() as cur:
-            cur.execute("""UPDATE mobster_post_comment SET state = 'removed', body = ''
+            cur.execute("""UPDATE mobster_post_comment SET state = 'removed', body = '', attachment_content_id=NULL
                            WHERE author_id = %s AND comment_id = %s""", (owner, identifier))
         return {"accepted": True}
-    if action != "create" or set(payload) - {"parentId"} != {"action","postId","commentId","body"}:
+    if action != "create" or set(payload) - {"parentId", "attachmentId"} != {"action","postId","commentId","body"}:
         raise ValueError("invalid comment action")
     post, identifier = _id(payload["postId"]), _id(payload["commentId"])
     body = payload["body"]
@@ -196,19 +227,23 @@ def change_comment(connection, account_id, payload):
     with connection.cursor() as cur:
         _eligible(cur, owner, post)
         parent = _id(payload["parentId"]) if "parentId" in payload else None
+        attachment = _id(payload["attachmentId"]) if "attachmentId" in payload else None
+        if attachment:
+            _check_attachment(cur, owner, attachment)
         if parent:
             _check_parent(cur, post, owner, parent)
-            cur.execute("""INSERT INTO mobster_post_comment (comment_id, post_id, author_id, body, parent_id)
-                        VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING""",
-                        (identifier, post, owner, body, parent))
+            cur.execute("""INSERT INTO mobster_post_comment (comment_id, post_id, author_id, body, parent_id, attachment_content_id)
+                        VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING""",
+                        (identifier, post, owner, body, parent, attachment))
         else:
-            cur.execute("""INSERT INTO mobster_post_comment (comment_id, post_id, author_id, body)
-                        VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING""",
-                        (identifier, post, owner, body))
+            cur.execute("""INSERT INTO mobster_post_comment (comment_id, post_id, author_id, body, attachment_content_id)
+                        VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING""",
+                        (identifier, post, owner, body, attachment))
         cur.execute("""SELECT state FROM mobster_post_comment c
                        WHERE comment_id = %s AND author_id = %s AND post_id = %s AND body = %s
-                       AND (c.parent_id::text) IS NOT DISTINCT FROM %s::text""",
-                    (identifier, owner, post, body, parent))
+                       AND (c.parent_id::text) IS NOT DISTINCT FROM %s::text
+                       AND c.attachment_content_id IS NOT DISTINCT FROM %s::uuid""",
+                    (identifier, owner, post, body, parent, attachment))
         row = cur.fetchone()
         if not row:
             raise ValueError("comment submission unavailable")
@@ -227,12 +262,13 @@ def moderation_queue(connection, account_id, *, limit=25):
     _limit(limit)
     with connection.cursor() as cur:
         _moderator(cur, reviewer)
-        cur.execute("""SELECT comment_id, post_id, author_id, body, created_at
+        cur.execute("""SELECT comment_id, post_id, author_id, body, created_at, attachment_content_id
                        FROM mobster_post_comment WHERE state = 'pending' AND author_id <> %s
                        ORDER BY created_at, comment_id LIMIT %s""", (reviewer, limit))
         rows = cur.fetchall()
     return {"items": [{"commentId": str(r[0]), "postId": str(r[1]), "authorId": str(r[2]),
-                       "body": r[3], "createdAt": r[4].isoformat()} for r in rows]}
+                       "body": r[3], "createdAt": r[4].isoformat(),
+                       "attachmentId": str(r[5]) if r[5] else None} for r in rows]}
 
 
 def review_comment(connection, account_id, payload):
@@ -245,7 +281,7 @@ def review_comment(connection, account_id, payload):
         raise ValueError("invalid moderation decision")
     with connection.cursor() as cur:
         _moderator(cur, reviewer)
-        cur.execute("""SELECT post_id, author_id, state FROM mobster_post_comment
+        cur.execute("""SELECT post_id, author_id, state, attachment_content_id FROM mobster_post_comment
                        WHERE comment_id = %s FOR UPDATE""", (identifier,))
         row = cur.fetchone()
         if not row or row[2] != "pending":
@@ -254,11 +290,14 @@ def review_comment(connection, account_id, payload):
         if author == reviewer:
             raise ModeratorAccessDenied("cannot review your own comment")
         recipient = _eligible(cur, author, post) if decision == "approved" else None
+        if decision == "approved" and row[3]:
+            _check_attachment(cur, author, str(row[3]))
         cur.execute("""INSERT INTO mobster_comment_review (comment_id, reviewer_id, decision)
                        VALUES (%s, %s, %s)""", (identifier, reviewer, decision))
         cur.execute("""UPDATE mobster_post_comment SET state = %s,
-                       body = CASE WHEN %s = 'removed' THEN '' ELSE body END
-                       WHERE comment_id = %s""", (decision, decision, identifier))
+                       body = CASE WHEN %s = 'removed' THEN '' ELSE body END,
+                       attachment_content_id = CASE WHEN %s = 'removed' THEN NULL ELSE attachment_content_id END
+                       WHERE comment_id = %s""", (decision, decision, decision, identifier))
     if recipient and recipient != author:
         emit_post_comment(connection, recipient, author, post)
     return {"commentId": identifier, "state": decision}
