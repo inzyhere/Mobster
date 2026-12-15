@@ -13,6 +13,10 @@ from threading import Lock
 logger = logging.getLogger(__name__)
 
 
+class DatabasePoolUnavailable(RuntimeError):
+    """A bounded pool could not provide a checkout; never bypass the limit."""
+
+
 class ConnectionLease:
     """A single checkout; close is idempotent and invalidates the lease."""
 
@@ -118,7 +122,11 @@ class DatabaseConnector:
                 atexit.register(self.close)
             pool = self._pool
         # Never hold the initialization lock during a potentially queued checkout.
-        return ConnectionLease(pool, pool.getconn())
+        try:
+            connection = pool.getconn()
+        except Exception as exc:
+            raise DatabasePoolUnavailable("database checkout unavailable") from exc
+        return ConnectionLease(pool, connection)
 
     def close(self):
         if self._pid is not None and self._pid != os.getpid():
