@@ -152,3 +152,31 @@ mock regression cases added but not executed here. No true concurrent
 multi-connection load test or measured latency/WAL improvement yet. No
 production database writes, deployment, APK or CI dispatch. Connection pool
 runtime validation remains pending.
+
+## Rate-limit transaction checkpoint
+
+The existing database-backed limiter reserves ordered per-client/global
+minute/global day buckets using one connection and transaction instead of a
+separate connection and commit per bucket. Both individual and batch provider
+routes share the same quota definition; limits, HMAC identities, route
+protection policies and per-lane charging remain unchanged. All buckets use
+one request-time snapshot. Denial commits the charged prefix (including the
+denied bucket) and skips later buckets; database errors roll back all charges
+in the reservation. Existing protected-route 503 and pool-exhaustion behavior
+are retained; existing fail-open routes were not expanded. No network request
+is performed while a quota reservation holds its connection.
+
+Opportunistic stale-bucket cleanup now runs at most once per reservation,
+limits each delete batch to 256 rows, and uses SKIP LOCKED rather than waiting
+for other requests' rows. No new schema, indexes, cache or dependency.
+For an admitted three-bucket request the connection and commit counts change
+from three to one, not the three authoritative bucket UPSERTs.
+
+The exact UPSERT SQL from blob `f7a82e8f66252cfbdf338374633c6d120541c55d`
+passed a real PostgreSQL rehearsal probe: seven attempted reservations with
+limits 6/3/60 yielded three admissions, four denials, bucket counts 7/6/3
+and correct rollback after a simulated failure. Synthetic changes rolled
+back. Five new Python regression tests and existing route contract test
+updates were authored but not executed. The cleanup SQL itself, full WSGI
+integration, multi-connection contention and latency/load benchmarks remain
+unverified. No production mutation, deployment, APK or CI dispatch.
