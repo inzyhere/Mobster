@@ -15,10 +15,12 @@ internal object MobsterCommunityMedia {
                 runCatching { reference(url.removePrefix(prefix(asset)), asset) == url }.getOrDefault(false)
         }
 
-    suspend fun grant(owner: String, post: String, asset: Boolean = false): JSONObject {
+    suspend fun grant(owner: String, post: String, asset: Boolean = false,
+                      includeThumbnail: Boolean = false): JSONObject {
         val id = UUID.fromString(post).toString()
         val route = if (asset) "/community/assets/$id" else "/community/media/$id"
-        val result = MobsterSession.authenticated("POST", route, expectedId = owner)
+        val result = MobsterSession.authenticated("POST",
+            route + if (includeThumbnail) "?thumbnail=1" else "", expectedId = owner)
         check(MobsterSession.accountId.value == owner && result.getString(if (asset) "assetId" else "postId") == id)
         val url = Uri.parse(result.getString("url"))
         check(url.scheme == "https" && !url.host.isNullOrBlank() && url.userInfo == null && url.fragment == null)

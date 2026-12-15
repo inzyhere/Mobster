@@ -86,7 +86,7 @@ def list_text_posts(connection, account_id, *, own=False, limit=20, cursor=None,
             if len(rows) > limit else None}
 
 
-def resolve_post_media(connection, account_id, post_id, delivery):
+def resolve_post_media(connection, account_id, post_id, delivery, *, include_thumbnail=False):
     """Resolve a stable public post ID to a short-lived grant, only on demand."""
     from urllib.parse import urlsplit
     owner, post = str(uuid.UUID(str(account_id))), str(uuid.UUID(str(post_id)))
@@ -124,8 +124,13 @@ def resolve_post_media(connection, account_id, post_id, delivery):
     parsed = urlsplit(url)
     if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None or parsed.password is not None or parsed.fragment:
         return None
-    return {"postId": post, "mediaType": kind, "mimeType": mime, "url": url,
-            "expiresInSeconds": 300}
+    result = {"postId": post, "mediaType": kind, "mimeType": mime, "url": url,
+              "expiresInSeconds": 300}
+    if include_thumbnail and kind == "video":
+        from .video_thumbnail import optional_thumbnail_url
+        result["thumbnailUrl"] = optional_thumbnail_url(connection, delivery, str(asset),
+            {"sourceType":"social_post","contentId":post,"mediaType":kind},owner)
+    return result
 
 
 # Suppress individual assets represented by published posts before limiting the page.

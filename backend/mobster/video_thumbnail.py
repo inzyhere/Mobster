@@ -151,3 +151,22 @@ def resolve_poster(connection, storage, asset_id, source_sha, expires_in):
         return None
     url,_ = storage.create_media_url(key,"image/jpeg",expires_in=min(expires_in,300))
     return url
+
+
+def optional_thumbnail_url(connection, delivery, asset_id, feed_item, viewer):
+    """A missing or failed derivative must not invalidate original playback."""
+    from urllib.parse import urlsplit
+    try:
+        # A savepoint protects the enclosing grant transaction if the query fails.
+        with connection.transaction():
+            url = delivery.resolve_published_asset(connection,asset_id,purpose="thumbnail",
+                expires_in_seconds=300,feed_item=feed_item,account_id=viewer)
+            if not isinstance(url,str) or len(url)>4096:
+                return None
+            parsed = urlsplit(url)
+            if (parsed.scheme!="https" or not parsed.hostname or parsed.username is not None
+                    or parsed.password is not None or parsed.fragment or parsed.port not in (None,443)):
+                return None
+            return url
+    except Exception:
+        return None
