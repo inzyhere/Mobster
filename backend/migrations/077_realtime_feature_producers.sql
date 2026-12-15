@@ -31,6 +31,7 @@ CREATE FUNCTION mobster_realtime_feedback_changed() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE v_actor uuid; v_content uuid; v_kind text; v_before boolean; v_after boolean; v_creator uuid;
 BEGIN
+    IF NOT EXISTS (SELECT 1 FROM mobster_realtime_producer_config WHERE singleton AND enabled) THEN RETURN NULL; END IF;
     IF TG_OP='INSERT' THEN
         v_actor:=NEW.account_id; v_content:=NEW.content_id; v_kind:=NEW.feedback_type;
         v_before:=false; v_after:=NEW.is_active;
@@ -89,6 +90,7 @@ LANGUAGE plpgsql AS $$
 DECLARE v_author uuid; v_post uuid; v_parent uuid; v_before boolean; v_after boolean;
         v_creator uuid; v_parent_author uuid;
 BEGIN
+    IF NOT EXISTS (SELECT 1 FROM mobster_realtime_producer_config WHERE singleton AND enabled) THEN RETURN NULL; END IF;
     IF TG_OP='INSERT' THEN
         v_author:=NEW.author_id; v_post:=NEW.post_id; v_parent:=NEW.parent_id;
         v_before:=false; v_after:=NEW.state='approved';
