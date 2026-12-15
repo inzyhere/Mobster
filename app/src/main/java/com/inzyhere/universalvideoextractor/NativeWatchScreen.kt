@@ -724,6 +724,7 @@ private fun PlayerScreen(
                 modifier = (if (fullscreen) Modifier.fillMaxSize()
                     else Modifier.fillMaxWidth().aspectRatio(16f / 9f))
             ) {
+                androidx.compose.runtime.key(url, contentContext) {
                 ResolvedMediaPlayer(
                     pageUrl = url,
                     mediaTitle = title,
@@ -756,6 +757,7 @@ private fun PlayerScreen(
                     },
                     onEnded = { ended = true; advanceQueue() }
                 )
+                }
 
                 if (ended && !endSuggestionDismissed && expansion > .9f && !nextNavigationStarted) {
                     recommendationItems.firstOrNull()?.let { next ->
@@ -1426,6 +1428,12 @@ internal fun ResolvedMediaPlayer(
                 modifier = Modifier.align(Alignment.TopStart)) {
                 Icon(Icons.Outlined.Close, "Close video", tint = Color.White)
             }
+            if (presentationMotion == null || presentationMotion.progress > .85f) {
+                IconButton(onClick = onToggleFullscreen, modifier = Modifier.align(Alignment.BottomEnd)) {
+                    Icon(Icons.Outlined.Fullscreen,
+                        if (isFullscreen) "Exit fullscreen" else "Enter fullscreen", tint = Color.White)
+                }
+            }
         }
     } else {
         val player = playbackBinder?.player
@@ -1434,10 +1442,12 @@ internal fun ResolvedMediaPlayer(
                 androidx.compose.material3.CircularProgressIndicator()
             }
         } else {
-        LaunchedEffect(player) {
+        fun ownsPlayback() = playbackBinder?.currentPlaybackKey == pageUrl &&
+            playbackBinder?.isAudioOnlyPlayback == false
+        LaunchedEffect(player, pageUrl) {
             var lastRecordedSecond = 0L
             while (true) {
-                if (player.isPlaying) {
+                if (ownsPlayback() && player.isPlaying) {
                     val second = player.currentPosition / 1000L
                     if (second >= lastRecordedSecond + 5L) {
                         if (isValidPlayerUrl(pageUrl)) FeedEngagement.record(context, "watch_duration", pageUrl, mediaTitle,
@@ -1457,10 +1467,13 @@ internal fun ResolvedMediaPlayer(
         }
         val currentEnded by rememberUpdatedState(onEnded)
         val currentPlayingChanged by rememberUpdatedState(onPlayingChanged)
+        val currentPlaybackStarted by rememberUpdatedState(onPlaybackStarted)
+        val currentProgress by rememberUpdatedState(onProgress)
         var playerFailure by remember(pageUrl) { mutableStateOf("") }
-        DisposableEffect(player, streamUrl, videoTrackUrl, audioTrackUrl, subtitleConfigurations, resolveAttempt, attachedExistingSource) {
+        DisposableEffect(player, pageUrl, streamUrl, videoTrackUrl, audioTrackUrl, subtitleConfigurations, resolveAttempt, attachedExistingSource) {
             val listener = object : Player.Listener {
                 override fun onRenderedFirstFrame() {
+                    if (!ownsPlayback()) return
                     firstFrameRendered = true
                     playbackBuffering = false
                     pendingQualitySeekPositionMs?.let { savedPosition ->
@@ -1483,10 +1496,12 @@ internal fun ResolvedMediaPlayer(
                     )
                 }
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    if (!ownsPlayback()) return
                     currentPlayingChanged(isPlaying)
-                    if (isPlaying) onPlaybackStarted()
+                    if (isPlaying) currentPlaybackStarted()
                 }
                 override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (!ownsPlayback()) return
                     playbackBuffering = playbackState == Player.STATE_BUFFERING
                     if (playbackState == Player.STATE_ENDED) {
                         if (!resolvedIsLive) {
@@ -1502,6 +1517,7 @@ internal fun ResolvedMediaPlayer(
                     }
                 }
                 override fun onPlayerError(playbackError: androidx.media3.common.PlaybackException) {
+                    if (!ownsPlayback()) return
                     // Do not log source URLs: signed CDN URLs may contain temporary tokens.
                     android.util.Log.e(
                         "MobsterPlayer",
@@ -1610,7 +1626,7 @@ internal fun ResolvedMediaPlayer(
                         resolveAttempt += 1
                     } else {
                         currentPlayingChanged(player.isPlaying)
-                        if (player.isPlaying) onPlaybackStarted()
+                        if (player.isPlaying) currentPlaybackStarted()
                     }
                 } else if (Uri.parse(pageUrl).scheme in setOf("file", "content")) {
                     playbackBinder?.playLocalMedia(Uri.parse(pageUrl), mediaTitle, pageUrl)
@@ -1699,14 +1715,15 @@ internal fun ResolvedMediaPlayer(
                     if (gestureMessage.startsWith("10s")) gestureMessage = ""
                 }
             }
-            LaunchedEffect(player) {
+            LaunchedEffect(player, pageUrl) {
                 var lastProgressCallbackSecond = -1L
                 while (true) {
+                    if (!ownsPlayback()) { delay(250); continue }
                     currentPosition = player.currentPosition.coerceAtLeast(0L)
                     totalDuration = player.duration.takeIf { it > 0L } ?: 0L
                     val progressSecond = currentPosition / 1000L
                     if (progressSecond != lastProgressCallbackSecond) {
-                        onProgress?.invoke(currentPosition, totalDuration)
+                        currentProgress?.invoke(currentPosition, totalDuration)
                         lastProgressCallbackSecond = progressSecond
                     }
                     playerIsPlaying = player.isPlaying
@@ -1753,7 +1770,7 @@ internal fun ResolvedMediaPlayer(
                     update = {
                         val role = if (presentationMotion != null) MobsterVideoSurface.Role.WATCH
                             else MobsterVideoSurface.Role.INLINE
-                        if (role == MobsterVideoSurface.Role.WATCH || !VideoPresentation.active) {
+                        if (ownsPlayback() && (role == MobsterVideoSurface.Role.WATCH || !VideoPresentation.active)) {
                             MobsterVideoSurface.attach(it, player, role)
                         } else MobsterVideoSurface.detach(it)
                         it.resizeMode = resize
@@ -1794,17 +1811,8 @@ internal fun ResolvedMediaPlayer(
                             presentationMotion, presentationTravel,
                             onCollapsed = onPresentationCollapsed,
                             onSwipeUp = if (!isFullscreen) onToggleFullscreen else null
-                        ) else Modifier.pointerInput(isFullscreen) {
-                            var dy = 0f
-                            detectVerticalDragGestures(
-                                onDragStart = { dy = 0f },
-                                onVerticalDrag = { change, delta -> change.consume(); dy += delta },
-                                onDragEnd = {
-                                    if ((isFullscreen && dy > 56f * density) ||
-                                        (!isFullscreen && dy < -56f * density)) onToggleFullscreen()
-                                })
-                        })
-                        .pointerInput(player, isFullscreen) {
+                        ) else Modifier)
+                        .pointerInput(player, pageUrl, isFullscreen) {
                             detectTapGestures(
                                 onTap = {
                                     onUserInteraction()
