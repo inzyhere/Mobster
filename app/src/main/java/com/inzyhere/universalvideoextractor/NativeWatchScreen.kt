@@ -128,6 +128,7 @@ internal object VideoRequest {
     const val EXTRA_RETURN_TO_PLAYLIST = "com.inzyhere.mobster.RETURN_TO_PLAYLIST"
     const val EXTRA_PLAYER_CONTENT_CONTEXT = "com.inzyhere.mobster.PLAYER_CONTENT_CONTEXT"
     const val EXTRA_START_FULLSCREEN = "com.inzyhere.mobster.START_FULLSCREEN"
+    const val EXTRA_START_COMPACT = "com.inzyhere.mobster.START_COMPACT"
     const val EXTRA_START_POSITION_MS = "com.inzyhere.mobster.START_POSITION_MS"
     const val EXTRA_ATTACH_ACTIVE_VIDEO = "com.inzyhere.mobster.ATTACH_ACTIVE_VIDEO"
     const val EXTRA_MOBSTER_LIVE_STREAM_ID = "com.inzyhere.mobster.LIVE_STREAM_ID"
@@ -185,6 +186,7 @@ internal object VideoRequest {
             returnToPlaylist = intent.getBooleanExtra(EXTRA_RETURN_TO_PLAYLIST, false),
             attachActiveVideo = intent.getBooleanExtra(EXTRA_ATTACH_ACTIVE_VIDEO, false),
             startFullscreen = intent.getBooleanExtra(EXTRA_START_FULLSCREEN, false),
+            startCompact = intent.getBooleanExtra(EXTRA_START_COMPACT, false),
             onBack = close,
             onPlaybackStarted = {
                 if (!historyRecorded && isValidPlayerUrl(url)) {
@@ -308,12 +310,13 @@ private fun PlayerScreen(
     returnToPlaylist: Boolean,
     attachActiveVideo: Boolean,
     startFullscreen: Boolean,
+    startCompact: Boolean,
     onBack: () -> Unit,
     onPlaybackStarted: () -> Unit,
 ) {
     val context = LocalContext.current
     var showDownloadOptions by remember(url) { mutableStateOf(false) }
-    var fullscreen by remember(url) { mutableStateOf(startFullscreen) }
+    var fullscreen by remember(url, startFullscreen, startCompact) { mutableStateOf(startFullscreen) }
     var ended by remember(url) { mutableStateOf(false) }
     var endSuggestionDismissed by remember(url) { mutableStateOf(false) }
     val suppressionOwner by MobsterSession.accountId.collectAsState()
@@ -340,7 +343,8 @@ private fun PlayerScreen(
     var recommendationExplore by remember(url) { mutableStateOf(false) }
     var recommendationEmptyPages by remember(url) { mutableIntStateOf(0) }
     var recommendationFailure by remember(url) { mutableStateOf(false) }
-    val motion = rememberMobsterPlayerMotion(url, initiallyExpanded = true)
+    val motion = rememberMobsterPlayerMotion(Triple(url, startCompact, startFullscreen),
+        initiallyExpanded = startFullscreen || !startCompact)
     val expansion = motion.progress
     val recommendationScrollState = androidx.compose.runtime.key(url) { rememberLazyListState() }
     var description by remember(url) { mutableStateOf("") }
