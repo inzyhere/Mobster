@@ -23,6 +23,7 @@ internal fun MobsterNativeLibraryScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val changes by MobsterNativeLibrary.changes.collectAsState()
+    val remoteRevision=MobsterRealtimeRevision(owner,"library")
     var entries by remember(owner, kind) { mutableStateOf<List<WatchHistoryEntry>>(emptyList()) }
     var cursor by remember(owner, kind) { mutableStateOf<String?>(null) }
     var loading by remember(owner, kind) { mutableStateOf(true) }
@@ -30,6 +31,7 @@ internal fun MobsterNativeLibraryScreen(
     var retry by remember(owner, kind) { mutableIntStateOf(0) }
     var busy by remember(owner, kind) { mutableStateOf(false) }
     var confirmClear by remember(owner, kind) { mutableStateOf(false) }
+    MobsterRealtimeRefresh(owner,remoteRevision,busy || loading) { retry++ }
     val title = when (kind) {
         "saved" -> "Watch later"
         "liked" -> "Liked videos"
