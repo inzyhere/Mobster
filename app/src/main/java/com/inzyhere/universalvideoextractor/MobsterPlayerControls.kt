@@ -102,7 +102,10 @@ internal fun MobsterPlayerTopActions(
             }
         }
     }
-    if (menuExpanded) ModalBottomSheet(onDismissRequest = { menuExpanded = false }) {
+    LaunchedEffect(showPlayerMenu) {
+        if (!showPlayerMenu) menuExpanded = false
+    }
+    if (menuExpanded && showPlayerMenu) ModalBottomSheet(onDismissRequest = { menuExpanded = false }) {
         menuContent { menuExpanded = false }
     }
 }
