@@ -1438,6 +1438,16 @@ class MobsterPlaybackService : MediaSessionService() {
             }
         }
 
+        /** A new explicit selection replaces unrelated media immediately; surface handoffs do not. */
+        internal fun selectExplicitVideo(key: String) {
+            val service = runningInstance ?: return
+            if (service::player.isInitialized &&
+                (service.ownsMusic() || service.activePlaybackKey != key) &&
+                (service.activePlaybackKey != null || service.ownsMusic())) {
+                service.localBinder.stopPlayback()
+            }
+        }
+
         internal fun stopForExplicitVideo() {
             runningInstance?.let { service ->
                 if (service::player.isInitialized) service.localBinder.stopPlayback()
