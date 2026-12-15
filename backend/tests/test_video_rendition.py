@@ -92,5 +92,10 @@ class RenditionDeliveryTests(unittest.TestCase):
         from backend.mobster.http_api import native_media_options
         self.assertEqual(native_media_options("quality=240"),{"include_caption":True,"quality":240})
         self.assertEqual(native_media_options("qualities=1"),{"include_qualities":True})
+        secret=b"x"*32
+        self.assertEqual(native_media_options("qualities=1",secret),
+                         {"include_qualities":True,"adaptive_secret":secret})
+        self.assertEqual(native_media_options("adaptive=1",secret),
+                         {"include_caption":True,"adaptive_secret":secret})
         with self.assertRaises(ValueError):
             native_media_options("quality=999")
