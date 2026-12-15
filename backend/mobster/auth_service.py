@@ -377,25 +377,49 @@ class PasswordAuthService:
             digest = hashlib.sha256(access_token.encode("ascii")).digest()
         except UnicodeEncodeError:
             return None
-        with connection.cursor() as cursor:
-            cursor.execute(
-                """SELECT s.account_id
+        # last_used_at is activity metadata, not a credential lifetime or
+        # an authorization cache. Always validate the current digest, expiry,
+        # revocation and owner status directly in PostgreSQL.
+        lookup = """SELECT s.account_id,
+                          (s.last_used_at IS NULL OR
+                           s.last_used_at <= now() - interval '60 seconds') AS touch_due
                    FROM fluxhub_auth_session s
                    JOIN fluxhub_account a ON a.account_id = s.account_id
                    WHERE s.access_token_sha256 = %s
                      AND s.revoked_at IS NULL
                      AND s.access_expires_at > now()
-                     AND a.account_status = 'active'""",
-                (digest,),
-            )
+                     AND a.account_status = 'active'"""
+        with connection.cursor() as cursor:
+            cursor.execute(lookup, (digest,))
             row = cursor.fetchone()
             if not row:
                 return None
+            if not row[1]:
+                return str(row[0])
+            # Recheck every gate and the touch boundary under the UPDATE.
+            # Concurrent requests cannot repeatedly write the same session.
             cursor.execute(
-                "UPDATE fluxhub_auth_session SET last_used_at = now() WHERE access_token_sha256 = %s",
+                """UPDATE fluxhub_auth_session s SET last_used_at = now()
+                   FROM fluxhub_account a
+                   WHERE a.account_id = s.account_id
+                     AND s.access_token_sha256 = %s
+                     AND s.revoked_at IS NULL
+                     AND s.access_expires_at > now()
+                     AND a.account_status = 'active'
+                     AND (s.last_used_at IS NULL OR
+                          s.last_used_at <= now() - interval '60 seconds')
+                   RETURNING s.account_id""",
                 (digest,),
             )
-            return str(row[0])
+            touched = cursor.fetchone()
+            if touched:
+                return str(touched[0])
+            # Either another request already touched the session, or the
+            # credential/owner changed between statements. Do not return the
+            # earlier authorization in that race; validate once more.
+            cursor.execute(lookup, (digest,))
+            current = cursor.fetchone()
+            return str(current[0]) if current else None
 
     @staticmethod
     def revoke_session(connection, access_token):
