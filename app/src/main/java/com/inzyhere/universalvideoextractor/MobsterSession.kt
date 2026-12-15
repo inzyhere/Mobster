@@ -135,7 +135,11 @@ internal object MobsterSession {
                 body?.let {
                     http.doOutput = true
                     http.setRequestProperty("Content-Type", "application/json")
-                    val bytes = it.toString().toByteArray(Charsets.UTF_8)
+                    val json = it.toString()
+                    // Android's JSONStringer may escape Base64 slashes. Keep this
+                    // request within the server's bounded Base64 envelope.
+                    val bytes = (if (path == "/community/comment-media") json.replace("\\/", "/")
+                        else json).toByteArray(Charsets.UTF_8)
                     if (path == "/community/comment-media") http.setFixedLengthStreamingMode(bytes.size)
                     http.outputStream.use { stream -> stream.write(bytes) }
                 }
