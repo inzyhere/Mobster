@@ -95,6 +95,7 @@ private fun NativePulseOverlay(owner: String, streamId: String, provider: String
     MobsterRealtimeLease(owner,subscription)
     val realtime by MobsterRealtime.view.collectAsState()
     val pushed=realtime.snapshots[subscription].takeIf { realtime.owner==owner && realtime.online }
+    val latestPushed by androidx.compose.runtime.rememberUpdatedState(pushed)
     val lifecycle=LocalLifecycleOwner.current.lifecycle
     var resumed by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
     DisposableEffect(lifecycle) {
@@ -130,23 +131,29 @@ private fun NativePulseOverlay(owner: String, streamId: String, provider: String
         canManage=snapshot.canManage
         available=true
     }
-    suspend fun refresh() { if(pushed==null) applySnapshot(api.snapshot()) }
+    suspend fun refresh() {
+        if(latestPushed!=null) return
+        val snapshot=api.snapshot()
+        if(latestPushed==null) applySnapshot(snapshot)
+    }
     LaunchedEffect(resumed,pushed) {
         if(!resumed || pushed==null) return@LaunchedEffect
         mutex.withLock {
             try {
                 if(pushed.isEmpty()) { moments=emptyList(); joinedMomentIds=emptySet(); available=false }
                 else applySnapshot(api.decode(org.json.JSONObject(pushed)))
-            } catch(_:Exception) { moments=emptyList(); joinedMomentIds=emptySet(); available=false }
+            } catch(cancelled:CancellationException) { throw cancelled }
+            catch(_:Exception) { moments=emptyList(); joinedMomentIds=emptySet(); available=false }
         }
     }
-    LaunchedEffect(resumed) {
+    LaunchedEffect(resumed,moments.isNotEmpty()) {
         if (!resumed) {
             moments=emptyList()
             joinedMomentIds=emptySet()
             available=false
             return@LaunchedEffect
         }
+        if (moments.isEmpty()) return@LaunchedEffect
         while (true) {
             clockNowMillis=System.currentTimeMillis()
             delay(1000)
@@ -157,6 +164,8 @@ private fun NativePulseOverlay(owner: String, streamId: String, provider: String
         moments=emptyList()
         joinedMomentIds=emptySet()
         available=false
+        delay(REALTIME_SCOPE_FALLBACK_GRACE_MS)
+        if (latestPushed!=null) return@LaunchedEffect
         while (true) {
             try { mutex.withLock { refresh() } }
             catch (cancelled: CancellationException) { throw cancelled }
