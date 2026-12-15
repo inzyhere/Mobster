@@ -19,8 +19,7 @@ internal enum class MobsterCreateMode(val label: String, val mimeTypes: List<Str
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun MobsterCreateSheet(onDismiss: () -> Unit, onWatchLive: () -> Unit,
-                                onSelect: (MobsterCreateMode) -> Unit) {
+internal fun MobsterCreateSheet(onDismiss: () -> Unit, onSelect: (MobsterCreateMode) -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             Text("Create", style = MaterialTheme.typography.titleLarge,
@@ -35,8 +34,6 @@ internal fun MobsterCreateSheet(onDismiss: () -> Unit, onWatchLive: () -> Unit,
                 }
                 MobsterListRow(icon, mode.label, onClick = { onSelect(mode) })
             }
-            // Temporary entry until the unified Community feed replaces the globe.
-            MobsterListRow(Icons.Outlined.LiveTv, "Watch live", onClick = onWatchLive)
             Spacer(Modifier.height(16.dp))
         }
     }

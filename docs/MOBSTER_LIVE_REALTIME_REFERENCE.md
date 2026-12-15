@@ -121,3 +121,30 @@ delivery, replace the globe affordance and simplify Me. Verify and test the
 complete changes; keep the canonical branch as the source of truth.
 This is a deferred product requirement, not an instruction to start that
 implementation or activate infrastructure now.
+
+
+## Recovered original Pulse contract
+
+The authoritative original product specification is [MOBSTER_PULSE_SPEC.md](MOBSTER_PULSE_SPEC.md).
+Pulse is a short-lived shared audience moment: express, notice, join, add a
+different expressive twist, evolve and fade. It is not a generic emoji rail,
+like counter, chat replacement, or ranking input. Preserve the privacy floor
+of five participants for public counts and sentiment, private participation,
+withdrawal, reduced motion, and server-verified live eligibility. In
+particular, the reference recording's floating hearts must not become a
+second competing live expression system.
+
+Community now replaces the Home globe shortcut and opens the existing
+live discovery feed, with a native room preview section and existing
+paginated room browser. Provider live cards retain canonical Pulse identity
+and the existing overlay. Go Live stays inside Create; the temporary Watch
+live bridge is removed. This is UI/feed integration, not a new unified
+backend ranker or a replacement for the Firebase Pulse service.
+
+The original Pulse code still uses Firebase authentication, Functions and
+Firestore listeners. It needs a native-auth, privacy-preserving migration
+and a server-authoritative native room adapter. Do not expose raw
+participation or bypass provider verification. The final shared realtime
+event gateway must carry both live and Pulse state; no second independent
+event infrastructure should be introduced. Android compilation, room
+playback and production verification remain pending.

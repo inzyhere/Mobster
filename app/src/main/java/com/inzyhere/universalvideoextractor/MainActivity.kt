@@ -583,6 +583,7 @@ private fun ExtractorScreen(
                             3 -> downloadsReturnTab
                             7 -> notificationsReturnTab
                             9 -> 5
+                            6 -> 0
                             else -> activeTab
                         }
                     ) { destination ->
@@ -611,6 +612,7 @@ private fun ExtractorScreen(
                     onOpenNotifications = { notificationsReturnTab = 0; activeTab = 7 },
                     onOpenMovies = { activeTab = 11 },
                     onOpenMusic = { activeTab = 12 },
+                    onOpenCommunity = { activeTab = 6 },
                     homeReselectKey = homeReselectKey,
                 )
             }
@@ -620,6 +622,7 @@ private fun ExtractorScreen(
                 VideoDiscoverySection(
                     modifier = Modifier.fillMaxSize(),
                     initialFeedQuery = "Live videos",
+                    onBackFromCommunity = { activeTab = 0 },
                     onSearch = {
                         VideoPresentation.close()
                         MobsterPlaybackService.stopForSurfaceChange()
@@ -732,10 +735,7 @@ private fun ExtractorScreen(
             )
         }
         if (showCreate) {
-            MobsterCreateSheet(onDismiss = { showCreate = false }, onWatchLive = {
-                showCreate = false
-                activeTab = 6
-            }) { mode ->
+            MobsterCreateSheet(onDismiss = { showCreate = false }) { mode ->
                 showCreate = false
                 val owner = MobsterSession.accountId.value
                 if (owner == null) {
