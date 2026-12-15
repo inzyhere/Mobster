@@ -11,14 +11,14 @@ internal fun <T,R> selectFeedSnapshot(rows:List<T>, anchorIndex:Int, limit:Int,
     require(limit>0)
     if(rows.isEmpty()) return FeedSnapshotSelection(emptyList(),null)
     val start=anchorIndex.coerceIn(0,rows.lastIndex)
-    val before=ArrayDeque<R>()
+    val before=ArrayList<R>(limit)
     val after=ArrayList<R>(limit)
     var anchor:R?=null
     var previous=start-1
     var next=start
     // Reserve a small backward history while prioritizing the current item.
     while(previous>=0 && before.size<limit/4) {
-        select(rows[previous--])?.let { before.addFirst(it) }
+        select(rows[previous--])?.let { before.add(it) }
     }
     while(next<rows.size && before.size+after.size<limit) {
         select(rows[next++])?.let { row ->
@@ -27,7 +27,7 @@ internal fun <T,R> selectFeedSnapshot(rows:List<T>, anchorIndex:Int, limit:Int,
         }
     }
     while(previous>=0 && before.size+after.size<limit) {
-        select(rows[previous--])?.let { before.addFirst(it) }
+        select(rows[previous--])?.let { before.add(it) }
     }
-    return FeedSnapshotSelection(before.toList()+after,anchor ?: before.lastOrNull())
+    return FeedSnapshotSelection(before.asReversed()+after,anchor ?: before.firstOrNull())
 }

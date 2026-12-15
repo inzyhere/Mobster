@@ -530,9 +530,9 @@ fun VideoDiscoverySection(
         return selectFeedSnapshot(displayKeys,index,limit) { key ->
             val row=displayVideoRows[key]?.first
             row?.takeIf { !it.isLive && it.liveStatus !in setOf("is_live","is_upcoming","post_live") &&
-                MobsterFeedRestore.publicPage(it.url) }?.copy(
-                thumbnail=MobsterFeedRestore.publicArtwork(row.thumbnail),
-                creatorAvatar="",sourceUrl="",channelUrl="",licenseUrl="")
+                MobsterFeedRestore.publicPage(it.url) }?.let { safe -> safe.copy(
+                thumbnail=MobsterFeedRestore.publicArtwork(safe.thumbnail),
+                creatorAvatar="",sourceUrl="",channelUrl="",licenseUrl="") }
         }
     }
     fun homeOffset(anchor:String?):Int =
@@ -669,7 +669,7 @@ fun VideoDiscoverySection(
                 legacyOwner != FirebaseAuth.getInstance().currentUser?.uid) return@LaunchedEffect
             if (categories != null && categories != learnedCategories) {
                 learnedCategories = categories
-                }
+            }
             delay(15_000L)
         }
     }
@@ -1234,7 +1234,10 @@ fun VideoDiscoverySection(
         // A live room has no future segments to warm. Let visible posters load
         // normally and resolve its stream only after the user opens it.
         if (!homeScreenResumed || initialFeedQuery.equals("Live videos", true) ||
-            !MobsterArtworkBudget.allowsPrefetch(context)) return@LaunchedEffect
+            !MobsterArtworkBudget.allowsPrefetch(context)) {
+            activePlayer?.let { MobsterPlaybackService.retainHomeSuccessor(it.url,null) }
+            return@LaunchedEffect
+        }
         val activeIndex = activePlayer?.let { active -> playbackRows.indexOfFirst { it.url == active.url } } ?: -1
         if (activeIndex < 0) return@LaunchedEffect
         val preloadOwner = MobsterFeedOwner.capture()
