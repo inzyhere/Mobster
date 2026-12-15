@@ -429,9 +429,6 @@ object MediaPlaybackCache {
         ) {
             if (owner == null || generation != MobsterSession.sessionGeneration.value ||
                 owner != MobsterSession.accountId.value) throw IOException("Playback account changed")
-            // Only a loader may wait for an authenticated grant, never the UI.
-            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
-                throw IOException("Native HLS renewal requires a loader thread")
             try {
                 val raw = runBlocking {
                     withTimeoutOrNull(12_000L) {
@@ -456,6 +453,9 @@ object MediaPlaybackCache {
         return { spec ->
             if (!MobsterCommunityMedia.isAdaptiveUri(spec.uri)) spec
             else {
+                // Even a concurrent renewal must never block the main looper.
+                if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
+                    throw IOException("Native HLS requires a loader thread")
                 val url = try { URI(spec.uri.toString()) }
                     catch (_: java.net.URISyntaxException) { throw IOException("Invalid native HLS resource") }
                 spec.withUri(Uri.parse(renewal.resolve(url).toString()))
