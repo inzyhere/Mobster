@@ -31,6 +31,8 @@ def reserve_capacity(cur, owner, size, *, owner_limit, total_limit):
                     WHERE staging_cleaned_at IS NULL
                     UNION ALL
                     SELECT author_id, size_bytes FROM mobster_comment_media
+                    UNION ALL
+                    SELECT owner_id, reserved_bytes FROM mobster_video_thumbnail
                   ) reserved""", (owner,))
     owner_used, total_used = cur.fetchone()
     return int(owner_used) + size <= owner_limit and int(total_used) + size <= total_limit
