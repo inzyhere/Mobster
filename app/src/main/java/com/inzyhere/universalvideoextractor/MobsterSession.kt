@@ -109,7 +109,7 @@ internal object MobsterSession {
         lock.withLock {
             MobsterNativePush.invalidate()
             save(value)
-            MobsterNativePush.schedule()
+            MobsterNativePush.schedule(followUp = true)
         }
     }
 
@@ -189,10 +189,12 @@ internal object MobsterSession {
     suspend fun authenticated(method: String, path: String, body: JSONObject? = null,
                               expectedId: String? = accountId.value,
                               idempotencyKey: String? = null, feedSession: String? = null,
-                              chunk: ByteArray? = null, part: Int = 0): JSONObject = withContext(Dispatchers.IO) {
+                              chunk: ByteArray? = null, part: Int = 0,
+                              requestGuard: (() -> Boolean)? = null): JSONObject = withContext(Dispatchers.IO) {
         // Serialize refresh, but don't hold up unrelated requests during cloud transfers.
         val transfer = path.startsWith("/me/storage/") || path == "/me/uploads/policy" || path == "/community/comment-media"
         val token = lock.withLock {
+            if (requestGuard != null && !requestGuard()) throw kotlinx.coroutines.CancellationException("Stale request")
             val requestedOwner = expectedId ?: throw AccountError(401, "Sign in to your Mobster account.")
             var saved = session?.takeIf { it.getString("accountId") == requestedOwner }
                 ?: throw AccountError(401, "Sign in to your Mobster account.")
@@ -202,6 +204,7 @@ internal object MobsterSession {
                 // navigating away can leave a consumed token on disk.
                 saved = rotateAndSave(saved, requestedOwner)
             }
+            if (requestGuard != null && !requestGuard()) throw kotlinx.coroutines.CancellationException("Stale request")
             if (transfer) return@withLock saved.getString("accessToken")
             try {
                 return@withContext call(method, path, body, saved.getString("accessToken"), idempotencyKey, feedSession)

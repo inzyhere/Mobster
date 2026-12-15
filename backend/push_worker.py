@@ -39,7 +39,7 @@ def main():
             if time.monotonic()>=next_cleanup:
                 with connect() as db:
                     cleanup(db)
-                next_cleanup=time.monotonic()+3600
+                next_cleanup=time.monotonic()+60
             status=process_one(connect,transport)
             cycles+=1
             if status=="configuration_error":

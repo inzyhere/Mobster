@@ -83,10 +83,11 @@ def finish(connection, job, status, retry_after=0):
         # A late response from a reclaimed lease cannot overwrite a newer result.
         cur.execute("""UPDATE mobster_push_outbox SET outcome=%s,
             finished_at=CASE WHEN %s::text IS NULL THEN NULL ELSE clock_timestamp() END,
-            available_at=clock_timestamp()+%s*interval '1 second',lease_id=NULL,lease_until=NULL
+            available_at=CASE WHEN %s>=900 THEN GREATEST(expires_at,clock_timestamp())
+                ELSE clock_timestamp()+%s*interval '1 second' END,lease_id=NULL,lease_until=NULL
             WHERE notification_id=%s AND binding_id=%s AND lease_id=%s AND outcome IS NULL
             RETURNING binding_id""",
-            (outcome,outcome,delay,job.notification_id,job.binding_id,job.lease_id))
+            (outcome,outcome,min(delay,900),min(delay,900),job.notification_id,job.binding_id,job.lease_id))
         changed = cur.fetchone() is not None
         if changed and status=="unregistered":
             # The versioned binding prevents an old FCM result revoking a rotated token.

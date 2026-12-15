@@ -62,6 +62,12 @@ internal object MobsterNativePush {
     @Synchronized fun current(owner: String, epoch: Long): Boolean =
         generation == epoch && MobsterSession.accountId.value == owner
 
+    @Synchronized fun invalidateCurrent(owner: String, epoch: Long): Long? {
+        if (!current(owner,epoch)) return null
+        invalidate()
+        return generation
+    }
+
     @Synchronized fun rotationRequired(): Boolean = prefs.getBoolean("rotate", false)
 
     @Synchronized fun tokenRequested(owner: String, epoch: Long): Boolean {
@@ -138,13 +144,13 @@ internal object MobsterNativePush {
         (Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(context,Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED) &&
             NotificationManagerCompat.from(context).areNotificationsEnabled()
 
-    fun schedule() {
+    fun schedule(followUp: Boolean = false) {
         if (!::context.isInitialized || MobsterSession.accountId.value==null) return
         val request=OneTimeWorkRequestBuilder<MobsterNativePushWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL,30,TimeUnit.SECONDS)
             .build()
-        runCatching { WorkManager.getInstance(context).enqueueUniqueWork(WORK,ExistingWorkPolicy.KEEP,request) }
+        runCatching { WorkManager.getInstance(context).enqueueUniqueWork(WORK,if(followUp) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP,request) }
     }
 }
 
@@ -153,13 +159,15 @@ class MobsterNativePushWorker(context: Context, params: WorkerParameters): Corou
         val owner=MobsterSession.accountId.value ?: return Result.success()
         val epoch=MobsterNativePush.snapshot()
         try {
-            val prefs=MobsterSession.authenticated("GET","/me/notifications/preferences",expectedId=owner)
+            val guard={ MobsterNativePush.current(owner,epoch) }
+            val prefs=MobsterSession.authenticated("GET","/me/notifications/preferences",expectedId=owner,requestGuard=guard)
             if(!MobsterNativePush.current(owner,epoch)) return Result.success()
             if(!prefs.optBoolean("pushEnabled") || !MobsterNativePush.permitted(applicationContext)) {
                 val old=MobsterNativePush.binding(owner)
-                MobsterNativePush.invalidate()
+                val disabledEpoch=MobsterNativePush.invalidateCurrent(owner,epoch) ?: return Result.success()
                 if(old!=null) MobsterSession.authenticated("POST","/me/notifications/devices",
-                    JSONObject().put("action","revoke").put("bindingId",old),expectedId=owner)
+                    JSONObject().put("action","revoke").put("bindingId",old),expectedId=owner,
+                    requestGuard={MobsterNativePush.current(owner,disabledEpoch)})
                 return Result.success()
             }
             val messaging=FirebaseMessaging.getInstance()
@@ -171,16 +179,16 @@ class MobsterNativePushWorker(context: Context, params: WorkerParameters): Corou
             val token=messaging.token.await()
             if(!MobsterNativePush.current(owner,epoch)) return Result.success()
             val result=MobsterSession.authenticated("POST","/me/notifications/devices",
-                JSONObject().put("action","register").put("token",token),expectedId=owner)
+                JSONObject().put("action","register").put("token",token),expectedId=owner,requestGuard=guard)
             if(!MobsterNativePush.current(owner,epoch)) return Result.success()
             if(result.optBoolean("registered")) {
                 if(!MobsterNativePush.store(owner,epoch,result.getString("bindingId"))) return Result.success()
             } else if(result.optString("reason")=="registration_unavailable") {
                 // An offline logout or reinstall can leave the old token bound.
                 // Generate a new provider token rather than taking over a session.
-                MobsterNativePush.invalidate()
+                MobsterNativePush.invalidateCurrent(owner,epoch) ?: return Result.success()
                 return if(runAttemptCount<5) Result.retry() else Result.failure()
-            } else MobsterNativePush.invalidate()
+            } else MobsterNativePush.invalidateCurrent(owner,epoch)
             return Result.success()
         } catch(cancelled:CancellationException) {
             throw cancelled
