@@ -78,6 +78,7 @@ internal object MobsterCommunityMedia {
             val owner = MobsterSession.accountId.value ?: error("Sign in required")
             val asset = url.startsWith(prefix(true))
             val requested = quality ?: AUTO_QUALITY
+            val grantStartedMs = android.os.SystemClock.elapsedRealtime()
             val media = grant(owner, url.removePrefix(prefix(asset)), asset, includeCaption = true, quality = requested)
             check(media.getString("mediaType") in setOf("video","audio"))
             val adaptive = if (requested == AUTO_QUALITY && media.optString("mediaType") == "video")
@@ -86,6 +87,10 @@ internal object MobsterCommunityMedia {
                 .put("mime_type", if (adaptive != null) HLS_MIME else media.getString("mimeType"))
                 .put("provider_id", "mobster").put("mode", if (adaptive != null) "hls" else "direct")
                 .put("native_session_generation", media.getLong("native_session_generation"))
+                .put("native_hls_ttl_seconds", if (adaptive != null)
+                    media.getJSONObject("adaptive").getInt("expiresInSeconds") else 0)
+                .put("native_hls_deadline_ms", if (adaptive != null) grantStartedMs +
+                    media.getJSONObject("adaptive").getInt("expiresInSeconds") * 1000L else 0L)
                 .put("http_headers", JSONObject())
                 .put("native_caption", media.optJSONObject("caption"))
                 .put("selected_quality", if (adaptive != null) AUTO_QUALITY else media.optInt("selectedQuality",0)).toString()

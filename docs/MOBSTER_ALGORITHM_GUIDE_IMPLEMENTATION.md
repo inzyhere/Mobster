@@ -541,3 +541,41 @@ simulated handoffs. Five repository JUnit cases added, not executed as
 JUnit. No Android compilation, heap/decoder profiling, or real Media3
 handoff test. Proactive HLS renewal remains pending. No production mutation,
 migration, new dependency, deployment, APK or CI dispatch.
+
+## On-demand native HLS capability renewal
+
+Native authenticated VOD capabilities last 300 seconds, with a minimum
+60 seconds required for a new segment redirect. The existing native
+uncached transport now carries a conservative elapsed-time deadline from
+the initial grant request. A source-local renewal policy refreshes on
+playlist/segment opens when no more than 90 seconds remain; no timer,
+background polling or player reconstruction is introduced. Concurrent
+opens share one synchronized renewal. The existing authenticated media
+grant endpoint remains authoritative. Renewal requires the same API
+origin, account session, viewer, content item, source type, asset and HLS
+package; only the capability token in the requested relative path changes.
+Decoded claims are used for client-side matching, not authorization;
+signature verification and current permission/version checks stay server-side.
+Public/external media, native direct-file transport and live grants are
+unchanged.
+
+The replacement deadline subtracts time spent acquiring the grant.
+Failure backs off for five seconds while sufficient lifetime remains;
+at 65 seconds or less the open fails into the existing recovery path.
+Authentication is performed only on a loader thread, with a requested
+12-second coroutine timeout (not a guaranteed hard network deadline).
+Account generation checks still surround the transport open/read. Renewals
+do not extend old signed URLs or relax server-side authorization. A new
+package or unavailable HLS grant requires ordinary playback recovery.
+
+The exact pure Kotlin helper (Git blob
+ab7753ece5deb6a5310279e0fc9999c12abf443a) was hash-verified, compiled
+locally and passed twelve executable scenarios, including 100 concurrent
+opens sharing one refresh, monotonic-clock handling, pause/resume after
+expiry, path preservation, foreign scope rejection, failure backoff,
+same-second grants and renewal time deduction. Five repository JUnit cases
+added but not executed as JUnit. Full Android compilation, actual Media3
+loader cancellation/redirect behavior, real storage streaming and
+long-session device playback remain unverified. No guarantee of gapless
+renewal or measured latency improvement. No backend/schema change,
+production mutation, deployment, dependency, APK or CI dispatch.
