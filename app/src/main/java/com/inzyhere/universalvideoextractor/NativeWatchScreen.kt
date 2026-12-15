@@ -197,9 +197,6 @@ internal object VideoRequest {
             onPlaybackStarted = {
                 if (!historyRecorded && isValidPlayerUrl(url)) {
                     WatchHistoryStore.record(context, historyEntry)
-                    FeedEngagement.record(context, "watch_start", url, title,
-                        historyEntry.uploader, historyEntry.platform,
-                        surface = recommendationSurface)
                     historyRecorded = true
                 }
             },
@@ -1431,25 +1428,42 @@ internal fun ResolvedMediaPlayer(
         } else {
         fun ownsPlayback() = playbackBinder?.currentPlaybackKey == pageUrl &&
             playbackBinder?.isAudioOnlyPlayback == false
-        LaunchedEffect(player, pageUrl) {
-            var lastRecordedSecond = 0L
-            while (true) {
-                if (ownsPlayback() && player.isPlaying) {
-                    val second = player.currentPosition / 1000L
-                    if (second >= lastRecordedSecond + 5L) {
-                        if (isValidPlayerUrl(pageUrl)) FeedEngagement.record(context, "watch_duration", pageUrl, mediaTitle,
-                            uploader, platform, value = second,
-                            duration = (player.duration / 1000L).coerceAtLeast(0L),
-                            surface = recommendationSurface, thumbnail = thumbnailUrl)
-                        if (!resolvedIsLive && !foregroundOnly) {
-                            LocalPlaybackProgressStore.save(
-                                context, localProgressKey, player.currentPosition, player.duration
-                            )
+        val evidenceOwner=MobsterFeedOwner.capture()
+        val evidence=remember(pageUrl,evidenceOwner) { WatchEvidenceMeter() }
+        var startedEvidence by remember(pageUrl,evidenceOwner) { mutableStateOf(false) }
+        fun reportWatch(force:Boolean=false) {
+            if(!evidenceOwner.matchesCurrent() || !isValidPlayerUrl(pageUrl)) return
+            evidence.takeReport(force)?.let { seconds ->
+                FeedEngagement.record(context,"watch_duration",pageUrl,mediaTitle,uploader,platform,
+                    value=seconds,duration=(player.duration/1000L).coerceAtLeast(0L),
+                    surface=recommendationSurface,thumbnail=thumbnailUrl)
+            }
+        }
+        LaunchedEffect(player,pageUrl,evidenceOwner) {
+            evidence.discontinuity()
+            var lastSavedAt=0L
+            try {
+                while(true) {
+                    val now=SystemClock.elapsedRealtime()
+                    val playing=ownsPlayback() && player.isPlaying && evidenceOwner.matchesCurrent()
+                    evidence.sample(now,player.currentPosition,playing,player.playbackParameters.speed)
+                    if(playing) {
+                        if(!startedEvidence && isValidPlayerUrl(pageUrl)) {
+                            startedEvidence=true
+                            FeedEngagement.record(context,"watch_start",pageUrl,mediaTitle,uploader,platform,
+                                surface=recommendationSurface,thumbnail=thumbnailUrl)
                         }
-                        lastRecordedSecond = second
+                        reportWatch()
+                        if(!resolvedIsLive && !foregroundOnly && now-lastSavedAt>=5000L) {
+                            LocalPlaybackProgressStore.save(context,localProgressKey,player.currentPosition,player.duration)
+                            lastSavedAt=now
+                        }
                     }
+                    delay(500)
                 }
-                delay(1000)
+            } finally {
+                if(ownsPlayback()) reportWatch(true)
+                evidence.discontinuity()
             }
         }
         val currentEnded by rememberUpdatedState(onEnded)
@@ -1463,7 +1477,7 @@ internal fun ResolvedMediaPlayer(
             }
         }
         var playerFailure by remember(pageUrl) { mutableStateOf("") }
-        DisposableEffect(player, pageUrl, streamUrl, videoTrackUrl, audioTrackUrl, subtitleConfigurations, resolveAttempt, attachedExistingSource) {
+        DisposableEffect(player, pageUrl, evidenceOwner, streamUrl, videoTrackUrl, audioTrackUrl, subtitleConfigurations, resolveAttempt, attachedExistingSource) {
             val listener = object : Player.Listener {
                 override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
                     publishVideoAspect(videoSize)
@@ -1485,8 +1499,12 @@ internal fun ResolvedMediaPlayer(
                             (now - resolveCompletedAtMs).takeIf { resolveCompletedAtMs > 0L }
                     )
                 }
+                override fun onPositionDiscontinuity(oldPosition:Player.PositionInfo,newPosition:Player.PositionInfo,reason:Int) {
+                    evidence.discontinuity()
+                }
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     if (!ownsPlayback()) return
+                    if(!isPlaying) { reportWatch(true); evidence.discontinuity() }
                     currentPlayingChanged(player.playWhenReady && player.playbackState != Player.STATE_ENDED)
                     if (isPlaying) currentPlaybackStarted()
                 }
@@ -1503,10 +1521,12 @@ internal fun ResolvedMediaPlayer(
                                 context, localProgressKey, player.duration, player.duration, completed = true
                             )
                         }
-                        if (isValidPlayerUrl(pageUrl)) FeedEngagement.record(context, "watch_complete", pageUrl, mediaTitle,
-                            uploader, platform, value = (player.duration / 1000L).coerceAtLeast(0L),
-                            duration = (player.duration / 1000L).coerceAtLeast(0L),
-                            surface = recommendationSurface, thumbnail = thumbnailUrl)
+                        reportWatch(true)
+                        if (!resolvedIsLive && !player.isCurrentMediaItemLive && evidenceOwner.matchesCurrent() &&
+                            isValidPlayerUrl(pageUrl) && evidence.takeCompletion(player.duration))
+                            FeedEngagement.record(context, "watch_complete", pageUrl, mediaTitle,
+                                uploader, platform, duration = (player.duration / 1000L).coerceAtLeast(0L),
+                                surface = recommendationSurface, thumbnail = thumbnailUrl)
                         currentEnded?.invoke()
                     }
                 }

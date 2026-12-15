@@ -27,6 +27,16 @@ class MultitaskRankerTests(unittest.TestCase):
         self.assertEqual(self.score([event("like"), event("unlike")]), 0)
         self.assertEqual(self.score([event("like")], surface="shorts"), 0)
 
+    def test_completion_evidence_decays_and_impression_does_not_refresh_it(self):
+        now=2_000_000_000
+        def score(events):
+            return outcome_score({"title":"science"}, build_outcomes({"feedback_events":events},"home",tokens,now=now),tokens)
+        recent=event("watch_complete",at=now-10)
+        old=event("watch_complete",at=now-90*86400)
+        self.assertGreater(score([recent]),score([old]))
+        self.assertGreater(score([old]),0)
+        self.assertAlmostEqual(score([old]),score([old,event("impression",at=now)]))
+
     def test_unseen_topics_have_neutral_prior(self):
         self.assertEqual(self.score([event("like")], title="football"), 0)
 

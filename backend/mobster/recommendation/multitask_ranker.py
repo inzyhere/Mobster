@@ -4,6 +4,11 @@ These are smoothed empirical signals, not a trained YouTube model. Missing
 feedback is unknown, not a dislike; repeated progress ticks are collapsed.
 """
 import math
+import time
+try:
+    from .temporal_interests import timestamp, decay, DAY
+except ImportError:
+    from temporal_interests import timestamp, decay, DAY
 from collections import defaultdict
 
 
@@ -15,7 +20,8 @@ def _number(value):
         return 0.0
 
 
-def build_outcomes(profile, surface, tokenize):
+def build_outcomes(profile, surface, tokenize, *, now=None):
+    now = time.time() if now is None else now
     events = profile.get("feedback_events") or []
     rows = {}
     for event in events[-600:]:
@@ -27,9 +33,22 @@ def build_outcomes(profile, surface, tokenize):
         r = rows.setdefault(url, {"terms": set(), "start": False, "exposed": False,
                                  "watch": 0., "duration": 0., "complete": False,
                                  "reaction": None, "satisfaction": None,
-                                 "saved": False, "rejected": False, "skip": False})
+                                 "saved": False, "rejected": False, "skip": False, "dates": {}})
         r["terms"].update(tokenize(event.get("title"))[:24])
         kind = event.get("type")
+        # Freshness is objective-specific: a new impression must not refresh
+        # an old like, and a progress tick must not refresh satisfaction.
+        stamp = timestamp(event.get("at"), now)
+        slots = {
+            "watch_start": ("choice",), "watch_duration": ("choice","retention"),
+            "watch_complete": ("choice","retention"), "swipe_away": ("choice",),
+            "like": ("satisfaction","acceptance"), "dislike": ("satisfaction","acceptance"),
+            "save": ("satisfaction","acceptance"), "satisfied": ("satisfaction","acceptance"),
+            "not_satisfied": ("satisfaction","acceptance"), "not_interested": ("acceptance",),
+        }.get(kind, ())
+        if stamp is not None:
+            for slot in slots:
+                r["dates"][slot] = max(stamp, r["dates"].get(slot,stamp))
         r["duration"] = max(r["duration"], _number(event.get("duration")))
         if kind == "impression":
             r["exposed"] = True
@@ -87,8 +106,12 @@ def build_outcomes(profile, surface, tokenize):
         for term in r["terms"]:
             for objective, value in values.items():
                 pair = stats[term][objective]
-                pair[0] += weight * value
-                pair[1] += weight
+                stamp = r["dates"].get(objective)
+                # Unknown historical timestamps retain neutral prior weighting
+                # for backward compatibility; known older outcomes decay.
+                evidence_weight = weight * (decay(stamp,now,30*DAY) if stamp is not None else 1.)
+                pair[0] += evidence_weight * value
+                pair[1] += evidence_weight
     return stats
 
 

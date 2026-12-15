@@ -713,11 +713,6 @@ internal fun ShortsFeedScreen(
                     playbackCoordinator = playbackCoordinator,
                     isActive = active,
                     shouldPrepare = shouldPrepare && !musicActive && !VideoPresentation.active,
-                    onEnded = {
-                        FeedEngagement.record(context, "watch_complete", video.url, video.title,
-                            video.uploader, video.platform, value = video.duration.toLong(),
-                            duration = video.duration.toLong(), surface = "shorts", position = index, thumbnail = video.thumbnail)
-                    },
                     onLike = { FeedEngagement.toggleReaction(context, "like", video.url, video.title, video.uploader, video.platform,
                         surface = "shorts", duration = video.duration.toLong(), thumbnail = video.thumbnail) },
                     onDislike = { FeedEngagement.toggleReaction(context, "dislike", video.url, video.title, video.uploader, video.platform,
@@ -809,7 +804,7 @@ private fun shortsCreatorKey(video: ShortFeedVideo): String =
 private fun ShortVideoPage(
     video: ShortFeedVideo, index: Int, playbackCoordinator: ShortsPlaybackCoordinator,
     isActive: Boolean, shouldPrepare: Boolean,
-    onEnded: () -> Unit, onLike: () -> Unit, onDislike: () -> Unit,
+    onLike: () -> Unit, onDislike: () -> Unit,
     onSave: () -> Unit, onNotInterested: () -> Unit, onDownload: () -> Unit, onOpen: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1016,8 +1011,7 @@ private fun ShortVideoPage(
                 isActive = isActive,
                 shouldPlay = isActive && !manuallyPaused,
                 shouldPrepare = shouldPrepare,
-                muted = muted,
-                onEnded = onEnded
+                muted = muted
             )
         }
         if (showLikeBurst || likeBurstAlpha > 0f) {
@@ -1429,8 +1423,7 @@ private fun ShortInlinePlayer(
     isActive: Boolean,
     shouldPlay: Boolean,
     shouldPrepare: Boolean,
-    muted: Boolean,
-    onEnded: () -> Unit
+    muted: Boolean
 ) {
     val context = LocalContext.current
     val pageUrl = video.url
@@ -1643,32 +1636,46 @@ private fun ShortInlinePlayer(
         }
     }
 
-    // Only the coordinator's currently active ExoPlayer may be attributed to a page.
-    // Inactive pager pages must not credit the visible video's watch time.
-    LaunchedEffect(shouldPlay, pageUrl) {
-        if (!shouldPlay) return@LaunchedEffect
-        var lastRecordedSecond = 0L
-        while (true) {
-            val player = coordinator.player
-            // A swipe can activate the next page before Media3 completes the
-            // source handoff. Do not attribute the previous item's final seconds
-            // to the newly active page during that transition.
-            if (player.isPlaying && player.currentMediaItem?.mediaId == pageUrl) {
-                val second = player.currentPosition / 1000L
-                if (second >= lastRecordedSecond + 5L) {
-                    FeedEngagement.record(context, "watch_duration", pageUrl, video.title,
-                        video.uploader, video.platform, value = second,
-                        duration = video.duration.toLong(), surface = "shorts")
-                    lastRecordedSecond = second
+    // The active media identity and captured account must both match.
+    val evidenceOwner=MobsterFeedOwner.capture()
+    val evidence=remember(pageUrl,evidenceOwner) { WatchEvidenceMeter() }
+    fun reportWatch(player:Player,force:Boolean=false) {
+        if(!evidenceOwner.matchesCurrent()) return
+        evidence.takeReport(force)?.let { seconds ->
+            FeedEngagement.record(context,"watch_duration",pageUrl,video.title,video.uploader,video.platform,
+                value=seconds,duration=(player.duration/1000L).takeIf { it>0 } ?: video.duration.toLong(),
+                surface="shorts",thumbnail=thumbnail)
+        }
+    }
+    LaunchedEffect(shouldPlay,pageUrl,evidenceOwner) {
+        evidence.discontinuity()
+        if(!shouldPlay) return@LaunchedEffect
+        try {
+            while(true) {
+                val player=coordinator.player
+                val playing=player.isPlaying && player.currentMediaItem?.mediaId==pageUrl && evidenceOwner.matchesCurrent()
+                evidence.sample(SystemClock.elapsedRealtime(),player.currentPosition,playing,player.playbackParameters.speed)
+                if(playing) {
+                    if(!historyRecorded) {
+                        historyRecorded=true
+                        WatchHistoryStore.record(context,WatchHistoryEntry(pageUrl,video.title,thumbnail,video.uploader,video.platform))
+                        FeedEngagement.record(context,"watch_start",pageUrl,video.title,video.uploader,video.platform,
+                            duration=video.duration.toLong(),surface="shorts",thumbnail=thumbnail)
+                    }
+                    reportWatch(player)
                 }
+                delay(500)
             }
-            delay(1000)
+        } finally {
+            val player=coordinator.player
+            if(player.currentMediaItem?.mediaId==pageUrl) reportWatch(player,true)
+            evidence.discontinuity()
         }
     }
 
     val activeNativePlayer = coordinator.player
     val ownsNativePlayer = coordinator.activeMediaId == pageUrl
-    DisposableEffect(activeNativePlayer, pageUrl, isActive, ownsNativePlayer) {
+    DisposableEffect(activeNativePlayer, pageUrl, evidenceOwner, isActive, ownsNativePlayer) {
         if (!isActive || !ownsNativePlayer) {
             onDispose { }
         } else {
@@ -1677,6 +1684,15 @@ private fun ShortInlinePlayer(
             var bufferingEvents = 0
             var totalBufferingMs = 0L
             val listener = object : Player.Listener {
+                override fun onPositionDiscontinuity(oldPosition:Player.PositionInfo,newPosition:Player.PositionInfo,reason:Int) {
+                    evidence.discontinuity()
+                }
+                override fun onIsPlayingChanged(isPlaying:Boolean) {
+                    if(player.currentMediaItem?.mediaId==pageUrl && !isPlaying) {
+                        reportWatch(player,true)
+                        evidence.discontinuity()
+                    }
+                }
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     if (player.currentMediaItem?.mediaId != pageUrl) return
                     buffering = playbackState == Player.STATE_BUFFERING
@@ -1691,16 +1707,12 @@ private fun ShortInlinePlayer(
                             "surface=shorts rebuffer_ms=$elapsed events=$bufferingEvents total_ms=$totalBufferingMs")
                         bufferingStartedAt = 0L
                     }
-                    if (playbackState == Player.STATE_READY && !historyRecorded) {
-                        historyRecorded = true
-                        WatchHistoryStore.record(context, WatchHistoryEntry(
-                            pageUrl, video.title, thumbnail, video.uploader, video.platform
-                        ))
-                        FeedEngagement.record(context, "watch_start", pageUrl, video.title,
-                            video.uploader, video.platform, duration = video.duration.toLong(),
-                            surface = "shorts", thumbnail = thumbnail)
+                    if(playbackState==Player.STATE_ENDED) {
+                        reportWatch(player,true)
+                        if(evidenceOwner.matchesCurrent() && evidence.takeCompletion(player.duration))
+                            FeedEngagement.record(context,"watch_complete",pageUrl,video.title,video.uploader,video.platform,
+                                duration=(player.duration/1000L).coerceAtLeast(0),surface="shorts",thumbnail=thumbnail)
                     }
-                    if (playbackState == Player.STATE_ENDED) onEnded()
                 }
 
                 override fun onRenderedFirstFrame() {
