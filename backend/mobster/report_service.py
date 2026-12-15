@@ -40,6 +40,8 @@ def submit_report(connection, account_id, payload):
             if not row:
                 raise ValueError("content unavailable")
             author = str(row[0])
+        if not comment and author is None:
+            raise ValueError("only Mobster comments can be reported on external videos")
         if comment:
             cur.execute("""SELECT c.author_id FROM mobster_post_comment c
                 JOIN fluxhub_account a ON a.account_id = c.author_id
@@ -100,8 +102,8 @@ def report_queue(connection, account_id, *, limit=25):
         cur.execute("""SELECT r.report_id,r.post_id,r.comment_id,r.reason,r.created_at,
             CASE WHEN r.comment_id IS NULL THEN COALESCE(sp.body_text,ci.title) ELSE c.body END,
             CASE WHEN r.comment_id IS NULL THEN COALESCE(sp.publication_state,ci.publication_state) ELSE c.state END,
-            COALESCE(sp.post_type,ci.media_type)
-            FROM mobster_content_report r JOIN content_item ci ON ci.content_id=r.post_id
+            COALESCE(sp.post_type,ci.media_type,'external_video')
+            FROM mobster_content_report r LEFT JOIN content_item ci ON ci.content_id=r.post_id
             LEFT JOIN social_post sp ON sp.post_id = r.post_id
             LEFT JOIN mobster_post_comment c ON c.comment_id = r.comment_id
             WHERE r.state = 'pending' AND r.reporter_id <> %s
@@ -125,7 +127,7 @@ def review_report(connection, account_id, payload):
         _moderator(cur,reviewer)
         cur.execute("""SELECT r.reporter_id,r.post_id,r.comment_id,r.state,
             COALESCE(c.author_id,ci.creator_account_id)
-            FROM mobster_content_report r JOIN content_item ci ON ci.content_id=r.post_id
+            FROM mobster_content_report r LEFT JOIN content_item ci ON ci.content_id=r.post_id
             LEFT JOIN mobster_post_comment c ON c.comment_id = r.comment_id
             WHERE r.report_id = %s FOR UPDATE OF r""", (identifier,))
         row = cur.fetchone()
@@ -139,7 +141,7 @@ def review_report(connection, account_id, payload):
             raise ValueError("report already reviewed")
         if decision == "removed":
             if row[2]:
-                cur.execute("""UPDATE mobster_post_comment SET state = 'removed',body = ''
+                cur.execute("""UPDATE mobster_post_comment SET state = 'removed',body = '', attachment_content_id=NULL, gallery_attachment_id=NULL
                     WHERE comment_id = %s AND post_id = %s""",(row[2],row[1]))
             else:
                 cur.execute("""UPDATE social_post SET publication_state = 'withdrawn',
