@@ -384,8 +384,12 @@ fun VideoDiscoverySection(
     var communityClock by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     var communityWall by remember { mutableStateOf(Instant.now()) }
 
+    val homeLiveEnabled = !liveSurface && interestOwner != null && MobsterLivePlayback.configured &&
+        isGenericHomeDiscoveryQuery(feedQuery)
+    val roomDiscoveryEnabled = liveSurface || homeLiveEnabled
+
     suspend fun loadCommunityRooms(cursor: MobsterNativeLiveApi.Continuation?) {
-        if (!liveSurface || !homeScreenResumed || showNativeRooms || showOpenDiscovery || communityLoading) return
+        if (!roomDiscoveryEnabled || !homeScreenResumed || showNativeRooms || showOpenDiscovery || communityLoading) return
         val expectedOwner = interestOwner
         val expectedGeneration = requestGeneration
         communityLoading = true
@@ -394,7 +398,7 @@ fun VideoDiscoverySection(
             val result = MobsterNativeLiveApi.page(expectedOwner,cursor)
             if (MobsterSession.accountId.value != expectedOwner || requestGeneration != expectedGeneration) return
             val eligible = result.rooms.filter { room ->
-                room.state=="live" && Instant.now().isBefore(room.end) &&
+                room.state=="live" && Instant.now().isBefore(room.end) && (liveSurface || room.viewerAccess) &&
                     !isCreatorSuppressed(FeedEngagement.hiddenCreators(context),"Mobster",room.creator,room.creatorId)
             }
             val previous = communityRooms.size
@@ -411,14 +415,14 @@ fun VideoDiscoverySection(
         } finally { communityLoading=false }
     }
 
-    LaunchedEffect(liveSurface,interestOwner,requestGeneration,homeScreenResumed,showNativeRooms,showOpenDiscovery,communityRetry) {
-        if (liveSurface && homeScreenResumed && !showNativeRooms && !showOpenDiscovery && communitySelection==null &&
+    LaunchedEffect(roomDiscoveryEnabled,interestOwner,requestGeneration,homeScreenResumed,showNativeRooms,showOpenDiscovery,communityRetry) {
+        if (roomDiscoveryEnabled && homeScreenResumed && !showNativeRooms && !showOpenDiscovery && communitySelection==null &&
             (!communityLoaded || communityError)) {
             loadCommunityRooms(if (communityLoaded) communityNext else null)
         }
     }
-    LaunchedEffect(liveSurface,homeScreenResumed) {
-        if (liveSurface && homeScreenResumed) while (true) {
+    LaunchedEffect(roomDiscoveryEnabled,homeScreenResumed) {
+        if (roomDiscoveryEnabled && homeScreenResumed) while (true) {
             communityClock=SystemClock.elapsedRealtime()
             communityWall=Instant.now()
             delay(5000)
@@ -426,7 +430,7 @@ fun VideoDiscoverySection(
     }
     MobsterAutomaticTail(listState,listOf("community",interestOwner,requestGeneration,communityRetry),4,
         candidate={
-            if (liveSurface && homeScreenResumed && !showNativeRooms && !showOpenDiscovery && communitySelection==null &&
+            if (roomDiscoveryEnabled && homeScreenResumed && !showNativeRooms && !showOpenDiscovery && communitySelection==null &&
                 communityLoaded && !communityLoading && !communityError && communityNoGrowth<3) communityNext else null
         }) { cursor -> loadCommunityRooms(cursor) }
 
@@ -465,47 +469,65 @@ fun VideoDiscoverySection(
         candidate = { if (homeScreenResumed && nativeEnabled) nativePageState?.cursor else null }) {
         nativePageState?.let { loadNative(it) }
     }
-    // Retain the visible prefix when either independent cursor finishes first.
-    var rankedKeys by remember(interestOwner, feedQuery, nativeRefresh, publicationRevision) {
+    // All eligible formats enter one ranking pool. Only the already exposed
+    // prefix is protected from reordering; new candidates compete with unseen rows.
+    var rankedKeys by remember(interestOwner,feedQuery,requestGeneration) {
         mutableStateOf<List<String>>(emptyList())
     }
-    val rowsByKey = remember(videos, nativeMedia, nativeEnabled, liveSurface) {
-        mixNativeRows(if (liveSurface) videos.filter { it.isLive && it.liveStatus !in setOf("is_upcoming","was_live","post_live","not_live") } else videos, if (nativeEnabled) nativeMedia else emptyList())
-            .associateBy { it.first?.url ?: it.second!!.reference }
+    val rowsByKey = remember(videos,nativeMedia,nativeEnabled,liveSurface) {
+        val provider = (if(liveSurface) videos.filter { it.isLive && it.liveStatus !in
+            setOf("is_upcoming","was_live","post_live","not_live") } else videos)
+            .map { it to null }
+        val native = if(nativeEnabled) nativeMedia.map { null to it } else emptyList()
+        (provider + native).associateBy { it.first?.url ?: it.second!!.reference }
     }
-    LaunchedEffect(rowsByKey) {
-        if (!nativeEnabled || nativeMedia.isEmpty() || videos.isEmpty()) {
-            rankedKeys = emptyList()
-            return@LaunchedEffect
+    val displayRoomRows = if(roomDiscoveryEnabled) communityRooms.filter { communityWall.isBefore(it.end) }
+        .associateBy(::communityRoomKey) else emptyMap()
+    val subscriptionState by MobsterExternalSubscriptions.state.collectAsState()
+    LaunchedEffect(rowsByKey,displayRoomRows,subscriptionState,remoteContentRevision) {
+        if(liveSurface) return@LaunchedEffect
+        val candidates = rowsByKey.values.map { (video,post) ->
+            if(video!=null) FeedCandidate(video.url,video.title,video.uploader,video.platform,
+                video.channelId,video.duration,video.viewCount,video.likeCount,
+                mediaType=if(video.isLive) "live" else "video",channelUrl=video.channelUrl)
+            else FeedCandidate(post!!.reference,post.title,post.creator,"Mobster",post.creatorId,
+                post.duration,post.row.optLong("viewCount"),post.row.optLong("likeCount"),
+                mediaType=post.kind,following=post.row.optBoolean("following"))
+        } + displayRoomRows.map { (id,room) ->
+            FeedCandidate(id,room.title,room.creator,"Mobster",room.creatorId,0,0,0,mediaType="live")
         }
-        val prior = rankedKeys.filter { it in rowsByKey }
-        val known = prior.toHashSet()
-        val incoming = rowsByKey.filterKeys { it !in known }.values.map { (video, post) ->
-            if (video != null) FeedCandidate(video.url, video.title, video.uploader, video.platform,
-                video.channelId, video.duration, video.viewCount, video.likeCount)
-            else FeedCandidate(post!!.reference, post.title, post.creator, "Mobster", post.creatorId,
-                post.duration, post.row.optLong("viewCount"), post.row.optLong("likeCount"))
+        val byKey=candidates.associateBy { it.url }
+        val displayToRank=rowsByKey.map { (id,row) ->
+            (row.first?.url ?: row.second?.takeIf { it.kind=="video" }?.reference ?: "native:"+row.second!!.id) to id
+        }.toMap()
+        val visible=listState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
+            (info.key as? String)?.let { displayToRank[it] ?: it }
+        }.toSet()
+        val (prefix,tail)=planMixedHomeRanking(rankedKeys,visible,byKey.keys.toList())
+        val ordered=tail.chunked(120).flatMap { keys ->
+            rankMixedPage(context,keys.mapNotNull(byKey::get),"home")
         }
-        rankedKeys = prior + incoming.chunked(40).flatMap { rankMixedPage(context, it, "home") }
+        rankedKeys=(prefix+ordered).distinct()
     }
-    val mixedRows = remember(rowsByKey, rankedKeys) {
+    val mixedRows = remember(rowsByKey,rankedKeys) {
         val ordered = if (rankedKeys.isEmpty()) rowsByKey.values else rankedKeys.mapNotNull(rowsByKey::get)
-        ordered.map { (video, post) ->
-            (video ?: post?.takeIf { it.kind == "video" }?.asFeedVideo()) to post
+        ordered.map { (video,post) ->
+            (video ?: post?.takeIf { it.kind=="video" }?.asFeedVideo()) to post
         }
     }
     val playbackRows = remember(mixedRows) { mixedRows.mapNotNull { it.first } }
     val displayVideoRows = remember(mixedRows) {
         mixedRows.associateBy { it.first?.url ?: "native:" + it.second!!.id }
     }
-    val displayRoomRows = if (liveSurface) communityRooms.filter { communityWall.isBefore(it.end) }
-        .associateBy(::communityRoomKey) else emptyMap()
-    var previousCommunityOrder by remember(interestOwner,requestGeneration) { mutableStateOf(emptyList<String>()) }
-    val displayKeys = if (liveSurface) mergeCommunityLiveOrder(previousCommunityOrder,
-        displayRoomRows.keys.toList(),displayVideoRows.keys.toList()) else displayVideoRows.keys.toList()
-    if (liveSurface && previousCommunityOrder != displayKeys) SideEffect {
-        previousCommunityOrder=displayKeys
+    val rankToDisplay=rowsByKey.mapValues { (_,row) ->
+        row.first?.url ?: row.second?.takeIf { it.kind=="video" }?.reference ?: "native:"+row.second!!.id
     }
+    var previousCommunityOrder by remember(interestOwner,requestGeneration) { mutableStateOf(emptyList<String>()) }
+    val displayKeys = if(liveSurface) mergeCommunityLiveOrder(previousCommunityOrder,
+        displayRoomRows.keys.toList(),displayVideoRows.keys.toList())
+        else if(rankedKeys.isEmpty()) displayVideoRows.keys.toList()
+        else rankedKeys.mapNotNull { id -> if(id in displayRoomRows) id else rankToDisplay[id]?.takeIf { it in displayVideoRows } }
+    if(liveSurface && previousCommunityOrder!=displayKeys) SideEffect { previousCommunityOrder=displayKeys }
     fun openCommunityViewer(selected: String) {
         val rows=displayKeys.mapNotNull { rowKey ->
             val room=displayRoomRows[rowKey]
@@ -1350,13 +1372,13 @@ fun VideoDiscoverySection(
 
     // Use one stable collector. Changing loading or page cannot cancel the
     // request that is currently populating the buffer.
-    if (liveSurface) communitySelection?.let { (selected,entries) ->
+    communitySelection?.let { (selected,entries) ->
         key(selected) {
             val viewerOwner=remember { interestOwner }
             MobsterCommunitySwipeViewer(viewerOwner,entries,selected,onClose={communitySelection=null})
         }
     }
-    if (liveSurface && showNativeRooms) {
+    if (showNativeRooms) {
         MobsterNativeLiveDiscovery(onDismiss = { showNativeRooms = false; communityRoom = null }, initialRoom = communityRoom)
     }
     if (showOpenDiscovery) {
@@ -1553,7 +1575,7 @@ fun VideoDiscoverySection(
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        if (videos.isEmpty() && playlists.isEmpty() && loading) {
+        if (displayKeys.isEmpty() && playlists.isEmpty() && loading) {
             items(1, key = { "initial-skeleton-$it" }) { FeedSkeletonCard() }
         }
         items(if (liveSurface) emptyList() else playlists, key = { "playlist:${it.url}" }) { playlist ->

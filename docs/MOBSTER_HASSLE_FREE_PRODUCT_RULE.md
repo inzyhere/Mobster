@@ -22,6 +22,7 @@ These are placement decisions, not a fixed bottom-navigation layout or a mandate
 
 ## Discovery and delivery
 
+- Home is a mixed personalized sequence of eligible video, Shorts, live, image, text and audio content. Use meaningful watch time and completion, interaction behaviour, interests, follows/subscriptions, freshness and explicit negative feedback to rank candidates together. Do not force equal media quotas or fixed insertion slots. Do not optimize for raw screen time alone; an impression is not a watch and Pulse expressions remain excluded.
 - One shared recommendation system and content identity model. Internal retrieval lanes may vary by media format without creating additional user-facing feeds.
 - Followed native creators and Mobster-owned external subscriptions affect retrieval and ranking alongside exploration and other user interests. Do not create a dedicated Following feed by default.
 - Render each item with its own correct controls: video playback, live playback with Pulse, image swiping, or audio controls. Do not show irrelevant controls or force content into an inappropriate player.
