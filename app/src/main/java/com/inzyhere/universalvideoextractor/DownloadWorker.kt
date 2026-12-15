@@ -40,6 +40,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     override suspend fun doWork(): Result {
         val url = inputData.getString(KEY_URL) ?: return Result.failure()
         val format = inputData.getString(KEY_FORMAT) ?: return Result.failure()
+        val nativeAsset = format == NATIVE_ASSET_FORMAT
+        val nativeTransfer = nativeAsset || format == NATIVE_AUDIO_FORMAT
         val title = inputData.getString(KEY_TITLE) ?: "Mobster download"
         val downloadRoot = applicationContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
             ?: applicationContext.filesDir
@@ -88,7 +90,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     Result.success(jobResult("paused", percent).build())
                 }
                 "cancel" -> {
-                    if (format == NATIVE_AUDIO_FORMAT) NativeMusicDownload.clearPartial(jobDir)
+                    if (nativeTransfer) NativeMusicDownload.clearPartial(jobDir)
                     removeHeadersAfterFinish = true
                     Result.success(jobResult("cancelled", percent).build())
                 }
@@ -136,7 +138,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             // Honour a command sent while this job was waiting for a free slot.
             val queuedCommand = runCatching { controlFile.takeIf { it.exists() }?.readText()?.trim()?.lowercase() }.getOrNull()
             if (queuedCommand == "cancel") {
-                if (format == NATIVE_AUDIO_FORMAT) NativeMusicDownload.clearPartial(jobDir)
+                if (nativeTransfer) NativeMusicDownload.clearPartial(jobDir)
                 removeHeadersAfterFinish = true
                 return Result.success(jobResult("cancelled", 0).build())
             }
@@ -154,20 +156,22 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 setProgress(jobProgress(0, "Waiting for Wi-Fi"))
                 return Result.retry()
             }
-            if (format == NATIVE_AUDIO_FORMAT || url.startsWith("mobster-audio:")) {
+            if (nativeTransfer || url.startsWith("mobster-audio:") || MobsterCommunityMedia.isReference(url)) {
                 val owner = inputData.getString(KEY_NATIVE_OWNER)
-                if (format != NATIVE_AUDIO_FORMAT || owner == null ||
-                    MobsterMusicFeedApi.contentId(url) == null || MobsterSession.accountId.value != owner) {
+                val validSource = if (nativeAsset) MobsterCommunityMedia.isReference(url)
+                    else format == NATIVE_AUDIO_FORMAT && MobsterMusicFeedApi.contentId(url) != null
+                val mediaLabel = if (nativeAsset) "media" else "audio"
+                if (!validSource || owner == null || MobsterSession.accountId.value != owner) {
                     NativeMusicDownload.clearPartial(jobDir)
-                    postFailureNotification(title, "Native music download requires the original account")
+                    postFailureNotification(title, "Download requires the original account")
                     return Result.failure(jobResult("failed", 0).putString("error", "Original account required").build())
                 }
                 val source = try {
                     withContext(Dispatchers.IO) {
                         NativeMusicDownload.transfer(url, owner, title, jobDir, controlFile) { percent ->
                             progressFile.writeText(JSONObject().put("percent", percent).toString())
-                            setProgress(jobProgress(percent, "Downloading audio"))
-                            publishDownloadStatus(percent, "Downloading audio")
+                            setProgress(jobProgress(percent, "Downloading $mediaLabel"))
+                            publishDownloadStatus(percent, "Downloading $mediaLabel")
                         }
                     }
                 } catch (e: kotlinx.coroutines.CancellationException) { throw e }
@@ -177,22 +181,22 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 }
                 catch (e: NativeMusicDownload.Temporary) {
                     terminalControlResult()?.let { return it }
-                    updateNotification(title, readProgress(progressFile).optInt("percent", 0), "Waiting to resume audio")
+                    updateNotification(title, readProgress(progressFile).optInt("percent", 0), "Waiting to resume $mediaLabel")
                     return Result.retry()
                 }
                 catch (e: NativeMusicDownload.Denied) {
                     terminalControlResult()?.let { return it }
-                    postFailureNotification(title, "Native music download unavailable")
-                    return Result.failure(jobResult("failed", 0).putString("error", "Native music download unavailable").build())
+                    postFailureNotification(title, "Native $mediaLabel download unavailable")
+                    return Result.failure(jobResult("failed", 0).putString("error", "Native $mediaLabel download unavailable").build())
                 }
                 var published = false
                 try {
                     terminalControlResult()?.let { return it }
                     check(MobsterSession.accountId.value == owner) { "Original account required" }
                     val uri = withContext(Dispatchers.IO) { publish(source, controlFile, owner) }
-                        ?: error("Could not save downloaded audio")
+                        ?: error("Could not save downloaded $mediaLabel")
                     published = true
-                    withContext(Dispatchers.IO) {
+                    if (!nativeAsset) withContext(Dispatchers.IO) {
                         runCatching { MobsterOfflineAudioIndex.record(applicationContext, url, uri, owner) }
                     }
                     setProgress(jobProgress(100, "Completed"))
@@ -366,7 +370,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             // coroutine cancellation into a destructive cancel command.
             runCatching {
                 controlFile.parentFile?.mkdirs()
-                if (format != NATIVE_AUDIO_FORMAT && controlFile.takeIf { it.exists() }?.readText()?.trim() != "cancel") {
+                if (!nativeTransfer && controlFile.takeIf { it.exists() }?.readText()?.trim() != "cancel") {
                     controlFile.writeText("pause")
                 }
             }.onFailure {
@@ -378,7 +382,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         } catch (e: Exception) {
             val controlCommand = runCatching { controlFile.takeIf { it.exists() }?.readText()?.trim() }.getOrNull()
             if (controlCommand == "cancel") {
-                if (format == NATIVE_AUDIO_FORMAT) NativeMusicDownload.clearPartial(jobDir)
+                if (nativeTransfer) NativeMusicDownload.clearPartial(jobDir)
                 removeHeadersAfterFinish = true
                 return Result.success(jobResult("cancelled", readProgress(progressFile).optInt("percent", 0)).build())
             }
@@ -690,6 +694,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val mime = when (source.extension.lowercase()) {
             "mp4", "m4v" -> "video/mp4"; "webm" -> "video/webm"; "mp3" -> "audio/mpeg"
             "m4a", "aac" -> "audio/mp4"; "flac" -> "audio/flac"; "ogg" -> "audio/ogg"; "mkv" -> "application/x-matroska"
+            "jpg", "jpeg" -> "image/jpeg"; "png" -> "image/png"; "gif" -> "image/gif"
+            "webp" -> "image/webp"; "bmp" -> "image/bmp"
             "vtt" -> "text/vtt"; "srt" -> "application/x-subrip"
             "ass", "ssa" -> "text/x-ssa"; "ttml" -> "application/ttml+xml"
             else -> "application/octet-stream"
@@ -909,6 +915,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     companion object {
         const val KEY_NATIVE_OWNER = "native_owner"
         const val NATIVE_AUDIO_FORMAT = "native-audio"
+        const val NATIVE_ASSET_FORMAT = "native-asset"
         const val KEY_URL = "url"; const val KEY_FORMAT = "format"; const val KEY_TITLE = "title"; const val KEY_JOB_DIR = "job_dir"; const val KEY_HEADERS_FILE = "headers_file"; const val KEY_AUDIO_CONVERSION = "audio_conversion"; const val KEY_THUMBNAIL = "thumbnail"; const val KEY_PLAYLIST_MODE = "playlist_mode"; const val KEY_SCHEDULED_AT = "scheduled_at"
         const val TAG = "mobster-download"
         private const val completedChannelId = "mobster_downloads_completed"

@@ -247,6 +247,23 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
                     IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreHoriz, "More actions") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         if (post.public) {
+                            if (post.creatorId == owner && post.kind in setOf("image", "video", "audio")) {
+                                val downloadReferences = if (post.kind == "image") post.images.map { (id, asset) ->
+                                    MobsterCommunityMedia.reference(id, asset)
+                                } else listOf(post.reference)
+                                downloadReferences.forEachIndexed { index, reference ->
+                                    DropdownMenuItem(
+                                        text = { Text(if (downloadReferences.size > 1) "Download image ${index + 1}" else "Download original") },
+                                        leadingIcon = { Icon(Icons.Outlined.Download, null) },
+                                        onClick = {
+                                            menu = false
+                                            scope.launch {
+                                                NativeMusicDownload.enqueueWithFeedback(context,
+                                                    PlayerQueueItem(reference, post.title), owner)
+                                            }
+                                        })
+                                }
+                            }
                             DropdownMenuItem(text = { Text("Share") },
                                 leadingIcon = { Icon(Icons.Outlined.Share, null) }, onClick = {
                                 menu = false

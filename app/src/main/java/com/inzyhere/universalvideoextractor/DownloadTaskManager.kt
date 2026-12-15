@@ -110,7 +110,7 @@ object DownloadTaskManager {
         // operation cleanly. Cancelling the CoroutineWorker directly can leave its Python IO thread alive while WorkManager marks the task cancelled.
         if (work.state == WorkInfo.State.ENQUEUED || work.state == WorkInfo.State.BLOCKED) {
             dir?.let {
-                if (data.getString(DownloadWorker.KEY_FORMAT) == DownloadWorker.NATIVE_AUDIO_FORMAT)
+                if (data.getString(DownloadWorker.KEY_FORMAT) in setOf(DownloadWorker.NATIVE_AUDIO_FORMAT, DownloadWorker.NATIVE_ASSET_FORMAT))
                     NativeMusicDownload.clearPartial(it)
                 data.getString(DownloadWorker.KEY_HEADERS_FILE)
                     ?.let { headerPath -> ownedHeaderFile(it, headerPath) }
