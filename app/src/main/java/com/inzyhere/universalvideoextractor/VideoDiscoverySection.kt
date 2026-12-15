@@ -474,6 +474,7 @@ fun VideoDiscoverySection(
     var rankedKeys by remember(interestOwner,feedQuery,requestGeneration) {
         mutableStateOf<List<String>>(emptyList())
     }
+    var rankReady by remember(interestOwner,feedQuery,requestGeneration) { mutableStateOf(false) }
     val rowsByKey = remember(videos,nativeMedia,nativeEnabled,liveSurface) {
         val provider = (if(liveSurface) videos.filter { it.isLive && it.liveStatus !in
             setOf("is_upcoming","was_live","post_live","not_live") } else videos)
@@ -508,9 +509,10 @@ fun VideoDiscoverySection(
             rankMixedPage(context,keys.mapNotNull(byKey::get),"home")
         }
         rankedKeys=(prefix+ordered).distinct()
+        rankReady=true
     }
-    val mixedRows = remember(rowsByKey,rankedKeys) {
-        val ordered = if (rankedKeys.isEmpty()) rowsByKey.values else rankedKeys.mapNotNull(rowsByKey::get)
+    val mixedRows = remember(rowsByKey,rankedKeys,rankReady,liveSurface) {
+        val ordered = if (liveSurface || !rankReady) rowsByKey.values else rankedKeys.mapNotNull(rowsByKey::get)
         ordered.map { (video,post) ->
             (video ?: post?.takeIf { it.kind=="video" }?.asFeedVideo()) to post
         }
@@ -525,7 +527,7 @@ fun VideoDiscoverySection(
     var previousCommunityOrder by remember(interestOwner,requestGeneration) { mutableStateOf(emptyList<String>()) }
     val displayKeys = if(liveSurface) mergeCommunityLiveOrder(previousCommunityOrder,
         displayRoomRows.keys.toList(),displayVideoRows.keys.toList())
-        else if(rankedKeys.isEmpty()) displayVideoRows.keys.toList()
+        else if(!rankReady) displayVideoRows.keys.toList()
         else rankedKeys.mapNotNull { id -> if(id in displayRoomRows) id else rankToDisplay[id]?.takeIf { it in displayVideoRows } }
     if(liveSurface && previousCommunityOrder!=displayKeys) SideEffect { previousCommunityOrder=displayKeys }
     fun openCommunityViewer(selected: String) {
@@ -1367,6 +1369,28 @@ fun VideoDiscoverySection(
                 }
             }
             previouslyVisible = currentUrls
+        }
+    }
+
+    // Static media exposure is not video watch time. Record genuine visible
+    // impressions separately; explicit post interactions feed the same model.
+    LaunchedEffect(listState,displayVideoRows,feedQuery,homeScreenResumed,liveSurface) {
+        if(liveSurface || !homeScreenResumed) return@LaunchedEffect
+        snapshotFlow {
+            val layout=listState.layoutInfo
+            layout.visibleItemsInfo.mapNotNull { info ->
+                val row=displayVideoRows[info.key as? String] ?: return@mapNotNull null
+                val post=row.second?.takeIf { it.kind in setOf("image","text","audio") } ?: return@mapNotNull null
+                val visiblePixels=(minOf(info.offset+info.size,layout.viewportEndOffset)-
+                    maxOf(info.offset,layout.viewportStartOffset)).coerceAtLeast(0)
+                if(visiblePixels*2>=minOf(info.size,layout.viewportEndOffset-layout.viewportStartOffset))
+                    info.index to post else null
+            }
+        }.distinctUntilChanged().collect { visible ->
+            visible.forEach { (position,post) ->
+                FeedEngagement.record(context,"impression",post.reference,post.title,post.creator,
+                    "Mobster",feedQuery,surface="home",position=position)
+            }
         }
     }
 
