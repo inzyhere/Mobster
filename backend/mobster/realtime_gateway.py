@@ -190,7 +190,10 @@ class Gateway:
                 now=asyncio.get_running_loop().time()
                 if presence.enabled() and now>=next_cleanup:
                     next_cleanup=now+60
-                    await asyncio.get_running_loop().run_in_executor(self.executor,presence.cleanup,self.connect)
+                    try:
+                        await asyncio.get_running_loop().run_in_executor(self.executor,presence.cleanup,self.connect)
+                    except Exception:
+                        LOG.warning("Realtime presence cleanup unavailable")
                 for _ in range(8):
                     count=await asyncio.get_running_loop().run_in_executor(
                         self.executor,drain,self.connect)
