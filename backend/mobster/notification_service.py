@@ -48,27 +48,7 @@ def emit_post_comment(connection, recipient, actor, post):
             (str(uuid.uuid4()), recipient, actor, post))
 
 
-def inbox(connection, account_id, *, limit=20, cursor=None):
-    owner = _id(account_id)
-    if type(limit) is not int or not 1 <= limit <= 50:
-        raise ValueError("limit must be between 1 and 50")
-    params = [owner]
-    boundary = ""
-    if cursor is not None:
-        try:
-            raw_stamp, raw_id = cursor.split("|", 1)
-            stamp = datetime.fromisoformat(raw_stamp)
-            if stamp.tzinfo is None:
-                raise ValueError("invalid cursor")
-            boundary = " AND (n.created_at, n.notification_id) < (%s, %s)"
-            params.extend([stamp, _id(raw_id)])
-        except (ValueError, AttributeError, TypeError, OverflowError):
-            raise ValueError("invalid inbox cursor") from None
-    params.append(limit + 1)
-    with connection.cursor() as cur:
-        cur.execute("""SELECT n.notification_id, n.actor_id, a.display_name,
-                       a.username, n.kind, n.created_at, n.read_at, n.post_id
-                  FROM mobster_notification n JOIN fluxhub_account a ON a.account_id = n.actor_id
+_VISIBLE_INBOX = """FROM mobster_notification n JOIN fluxhub_account a ON a.account_id = n.actor_id
                   WHERE n.recipient_id = %s AND n.dismissed_at IS NULL
                     AND a.account_status = 'active'
                     AND ((n.kind = 'new_follower' AND EXISTS (
@@ -92,6 +72,38 @@ def inbox(connection, account_id, *, limit=20, cursor=None):
                     AND NOT EXISTS (SELECT 1 FROM account_block b
                        WHERE (b.blocker_account_id = n.recipient_id AND b.blocked_account_id = n.actor_id)
                           OR (b.blocked_account_id = n.recipient_id AND b.blocker_account_id = n.actor_id))"""
+
+
+def unread_count(connection, account_id):
+    owner = _id(account_id)
+    with connection.cursor() as cur:
+        # Use the same visibility predicate as inbox; cap display at 99+.
+        cur.execute("SELECT count(*) FROM (SELECT 1 " + _VISIBLE_INBOX +
+                    " AND n.read_at IS NULL LIMIT 100) AS unread", (owner,))
+        return {"unreadCount": int(cur.fetchone()[0])}
+
+
+def inbox(connection, account_id, *, limit=20, cursor=None):
+    owner = _id(account_id)
+    if type(limit) is not int or not 1 <= limit <= 50:
+        raise ValueError("limit must be between 1 and 50")
+    params = [owner]
+    boundary = ""
+    if cursor is not None:
+        try:
+            raw_stamp, raw_id = cursor.split("|", 1)
+            stamp = datetime.fromisoformat(raw_stamp)
+            if stamp.tzinfo is None:
+                raise ValueError("invalid cursor")
+            boundary = " AND (n.created_at, n.notification_id) < (%s, %s)"
+            params.extend([stamp, _id(raw_id)])
+        except (ValueError, AttributeError, TypeError, OverflowError):
+            raise ValueError("invalid inbox cursor") from None
+    params.append(limit + 1)
+    with connection.cursor() as cur:
+        cur.execute("""SELECT n.notification_id, n.actor_id, a.display_name,
+                       a.username, n.kind, n.created_at, n.read_at, n.post_id
+                  """ + _VISIBLE_INBOX
                     + boundary + " ORDER BY n.created_at DESC, n.notification_id DESC LIMIT %s", params)
         rows = cur.fetchall()
     items = [{"id": str(r[0]), "actorId": str(r[1]),
