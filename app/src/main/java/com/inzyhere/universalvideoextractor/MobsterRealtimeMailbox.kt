@@ -13,3 +13,7 @@ internal fun <T> offerRealtimeSignal(inbox: Channel<T>, event: T): Boolean {
 /** One budget for opening and receiving the first accepted protocol frame. */
 internal fun realtimeOpeningRemainingMs(deadline: Long, now: Long): Long =
     (deadline - now).coerceAtLeast(0L)
+
+/** A cursor-only resume with no changes can legitimately receive no initial frame. */
+internal fun realtimeNeedsInitialFrame(cursor: String?, hasScopes: Boolean): Boolean =
+    cursor == null || hasScopes
