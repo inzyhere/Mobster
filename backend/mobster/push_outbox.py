@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import random
 import uuid
 from .notification_service import _VISIBLE_INBOX
+from .native_live_grants import viewer_access_enabled
 
 MAX_ATTEMPTS = 5
 
@@ -48,8 +49,9 @@ def claim(connection):
 def authorized_token(connection, job):
     """Recheck consent, ownership, binding, lease and the shared inbox policy."""
     with connection.cursor() as cur:
-        cur.execute("""SELECT d.registration_token
+        cur.execute("""SELECT d.registration_token, notice.room_id
             FROM mobster_push_outbox q
+            JOIN mobster_notification notice ON notice.notification_id=q.notification_id
             JOIN mobster_push_device d ON d.binding_id=q.binding_id
             JOIN fluxhub_auth_session s ON s.session_id=d.session_id
             JOIN fluxhub_account owner ON owner.account_id=s.account_id
@@ -62,7 +64,9 @@ def authorized_token(connection, job):
                   AND n.notification_id=q.notification_id AND n.read_at IS NULL)""",
             (job.notification_id,job.binding_id,job.lease_id,job.recipient_id,job.recipient_id))
         row = cur.fetchone()
-    return row[0] if row else None
+    if not row or (row[1] is not None and not viewer_access_enabled(str(row[1]))):
+        return None
+    return row[0]
 
 
 def retry_delay(attempts, requested=0):

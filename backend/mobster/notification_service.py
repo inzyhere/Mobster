@@ -50,12 +50,12 @@ def emit_post_comment(connection, recipient, actor, post):
 
 _VISIBLE_INBOX = """FROM mobster_notification n JOIN fluxhub_account a ON a.account_id = n.actor_id
                   WHERE n.recipient_id = %s AND n.dismissed_at IS NULL
-                    AND n.kind IN ('new_follower','post_like','post_comment','comment_reply','comment_like','creator_publication')
+                    AND n.kind IN ('new_follower','post_like','post_comment','comment_reply','comment_like','creator_publication','creator_live')
                     AND a.account_status = 'active'
                     AND ((n.kind = 'new_follower' AND EXISTS (
                         SELECT 1 FROM account_follow f
                         WHERE f.follower_account_id = n.actor_id AND f.followed_account_id = n.recipient_id
-                    )) OR (n.kind='creator_publication' AND mobster_publication_notice_visible(n.post_id,n.recipient_id,n.actor_id)) OR (n.kind='comment_like' AND mobster_comment_like_visible(n.comment_id,n.recipient_id,n.actor_id)) OR EXISTS (
+                    )) OR (n.kind='creator_live' AND mobster_live_notice_visible(n.room_id,n.recipient_id,n.actor_id)) OR (n.kind='creator_publication' AND mobster_publication_notice_visible(n.post_id,n.recipient_id,n.actor_id)) OR (n.kind='comment_like' AND mobster_comment_like_visible(n.comment_id,n.recipient_id,n.actor_id)) OR EXISTS (
                         SELECT 1 FROM social_post sp
                         JOIN content_item ci ON ci.content_id = sp.post_id
                          WHERE sp.post_id = n.post_id
