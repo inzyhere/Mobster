@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 
 from backend.mobster.db_pool import (
     ConnectionLease, DatabaseConnector, DatabasePoolUnavailable, reset_connection,
+    validate_direct_pool_hosts, require_direct_pool_dsn,
 )
 
 
@@ -88,6 +89,32 @@ class DatabasePoolTests(unittest.TestCase):
         self.assertEqual(start_response.call_args.args[0], "503 Service Unavailable")
         self.assertIn(("Retry-After", "2"), start_response.call_args.args[1])
         application.assert_not_called()
+
+    def test_direct_hosts_reject_known_neon_transaction_pooler(self):
+        for hosts in ("ep-example-pooler.eu-central-1.aws.neon.tech",
+                      "EP-example-POOLER.neon.tech.",
+                      "ep-direct.neon.tech,ep-other-pooler.neon.tech",
+                      "", None, "ep-direct.neon.tech,"):
+            with self.subTest(hosts=hosts), self.assertRaises(ValueError):
+                validate_direct_pool_hosts(hosts)
+        validate_direct_pool_hosts("ep-direct.neon.tech,ep-other.neon.tech")
+
+    def test_driver_dsn_guard_if_available(self):
+        try:
+            import psycopg
+        except ImportError:
+            self.skipTest("requires psycopg conninfo parser")
+        for dsn in (
+            "postgresql://user:dummy@ep-test-pooler.neon.tech/db",
+            "host=ep-test-pooler.neon.tech dbname=db",
+            "service=unknown",
+            "host=direct.neon.tech hostaddr=192.0.2.1",
+            "dbname=db",
+        ):
+            with self.subTest(dsn=dsn), self.assertRaises(ValueError) as error:
+                require_direct_pool_dsn(dsn)
+            self.assertNotIn("dummy", str(error.exception))
+        require_direct_pool_dsn("postgresql://user:dummy@ep-test.neon.tech/db")
 
     def test_invalid_pool_sizes_rejected(self):
         for size in (0, 1, 17, "6", True):
@@ -180,11 +207,15 @@ class DatabasePoolTests(unittest.TestCase):
                     "SELECT pg_backend_pid(), current_setting('application_name')"
                 ).fetchone()
                 first.execute("SELECT set_config('application_name', 'mobster-pool-probe', false)")
+                first.execute("CREATE TEMP TABLE mobster_pool_committed_probe(id integer)")
             second = connect()
             try:
                 self.assertEqual(second.execute(
                     "SELECT pg_backend_pid(), current_setting('application_name')"
                 ).fetchone(), (pid, original))
+                self.assertIsNone(second.execute(
+                    "SELECT to_regclass('pg_temp.mobster_pool_committed_probe')"
+                ).fetchone()[0])
                 second.execute("CREATE TEMP TABLE mobster_pool_rollback_probe(id integer)")
             finally:
                 second.close()
@@ -192,6 +223,45 @@ class DatabasePoolTests(unittest.TestCase):
                 self.assertIsNone(third.execute(
                     "SELECT to_regclass('pg_temp.mobster_pool_rollback_probe')"
                 ).fetchone()[0])
+        finally:
+            connect.close()
+
+
+    @unittest.skipUnless(os.getenv("MOBSTER_TEST_DB_POOL_DSN"),
+                         "requires disposable direct PostgreSQL DSN")
+    def test_real_pool_concurrent_recovery_and_bound(self):
+        import psycopg
+        connect = DatabaseConnector(os.environ["MOBSTER_TEST_DB_POOL_DSN"],
+                                    psycopg.connect, enabled=True, max_size=2)
+        try:
+            def query(i):
+                with connect() as lease:
+                    pid, value = lease.execute("SELECT pg_backend_pid(), %s::int", (i,)).fetchone()
+                    return pid, value
+
+            with ThreadPoolExecutor(max_workers=4) as workers:
+                results = list(workers.map(query, range(24)))
+            self.assertEqual([value for _, value in results], list(range(24)))
+            self.assertLessEqual(len({pid for pid, _ in results}), 2)
+
+            with self.assertRaises(psycopg.errors.DivisionByZero):
+                with connect() as lease:
+                    lease.execute("SELECT 1/0")
+            self.assertEqual(query(99)[1], 99)
+
+            # Hold every slot. The official pool must time out, not open an
+            # unbounded fallback connection; it must recover after release.
+            first = connect()
+            try:
+                second = connect()
+                try:
+                    with self.assertRaises(DatabasePoolUnavailable):
+                        connect()
+                finally:
+                    second.close()
+            finally:
+                first.close()
+            self.assertEqual(query(100)[1], 100)
         finally:
             connect.close()
 
