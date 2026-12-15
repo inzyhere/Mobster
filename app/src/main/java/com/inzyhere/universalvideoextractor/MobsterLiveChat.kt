@@ -12,6 +12,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
@@ -33,7 +36,9 @@ private object LiveChatApi {
         return result
     }
     suspend fun read(owner:String,room:String):List<Message> {
-        val response=request(owner,room,"GET")
+        return decode(owner,room,request(owner,room,"GET"))
+    }
+    fun decode(owner:String,room:String,response:JSONObject):List<Message> {
         require(response.getString("roomId")==room)
         val items=response.getJSONArray("items")
         require(items.length()<=50)
@@ -64,6 +69,12 @@ private object LiveChatApi {
 @Composable
 internal fun MobsterLiveChat(owner:String,room:String,modifier:Modifier=Modifier,immersive:Boolean=false) {
     val scope=rememberCoroutineScope()
+    val subscription=remember(room) { MobsterRealtimeScope("chat",room) }
+    MobsterRealtimeLease(owner,subscription)
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val resumed=lifecycle.isAtLeast(Lifecycle.State.RESUMED)
+    val realtime by MobsterRealtime.view.collectAsState()
+    val pushed=realtime.snapshots[subscription].takeIf { realtime.owner==owner && realtime.online }
     var messages by remember { mutableStateOf<List<LiveChatApi.Message>>(emptyList()) }
     var text by remember { mutableStateOf("") }
     var draft by remember { mutableStateOf<Pair<String,String>?>(null) }
@@ -75,8 +86,26 @@ internal fun MobsterLiveChat(owner:String,room:String,modifier:Modifier=Modifier
     var reportId by remember { mutableStateOf<String?>(null) }
     var reportReason by remember { mutableStateOf<String?>(null) }
     val list=rememberLazyListState()
-    LaunchedEffect(refresh,polling) {
-        if (!polling) return@LaunchedEffect
+    LaunchedEffect(owner,room,resumed,pushed) {
+        if(!resumed || pushed==null) return@LaunchedEffect
+        try {
+            if(pushed.isEmpty()) {
+                messages=emptyList()
+                readError="Chat unavailable."
+            } else {
+                val atTail=messages.isEmpty() || (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1)>=messages.lastIndex-1
+                messages=LiveChatApi.decode(owner,room,JSONObject(pushed))
+                readError=""
+                polling=true
+                if(atTail && messages.isNotEmpty()) list.scrollToItem(messages.lastIndex)
+            }
+        } catch(cancelled:CancellationException) { throw cancelled }
+        catch(_:Exception) { messages=emptyList(); readError="Chat unavailable." }
+    }
+    LaunchedEffect(owner,room,refresh,polling,resumed,pushed!=null) {
+        if (!resumed) { messages=emptyList(); return@LaunchedEffect }
+        if (!polling || pushed!=null) return@LaunchedEffect
+        messages=emptyList()
         var backoff=5_000L
         while(true) {
             try {

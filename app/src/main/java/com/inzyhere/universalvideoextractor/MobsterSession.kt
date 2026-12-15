@@ -211,6 +211,20 @@ internal object MobsterSession {
         }
     }
 
+    /** Socket credentials stay in memory. Reuse the existing serialized, durable rotation. */
+    suspend fun realtimeToken(expectedId: String, rejectedToken: String? = null): String =
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                var saved = session?.takeIf { it.getString("accountId") == expectedId }
+                    ?: throw AccountError(401, "Sign in to your Mobster account.")
+                if (Instant.parse(saved.getString("expiresAt")).isBefore(Instant.now().plusSeconds(60)) ||
+                    (rejectedToken != null && saved.getString("accessToken") == rejectedToken)) {
+                    saved = rotateAndSave(saved, expectedId)
+                }
+                saved.getString("accessToken")
+            }
+        }
+
     private suspend fun rotateAndSave(previous: JSONObject, expectedId: String): JSONObject =
         withContext(NonCancellable) {
             val next = try {

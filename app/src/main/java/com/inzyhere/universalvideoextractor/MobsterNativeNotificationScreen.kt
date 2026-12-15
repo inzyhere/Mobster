@@ -17,6 +17,10 @@ import org.json.JSONObject
 @Composable
 internal fun MobsterNativeNotificationScreen(owner: String, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
+    MobsterRealtimeLease(owner)
+    val realtime by MobsterRealtime.view.collectAsState()
+    val revision = realtime.revisions["notifications"].takeIf { realtime.owner==owner } ?: 0L
+    var appliedRevision by remember(owner) { mutableLongStateOf(-1L) }
     var items by remember(owner) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var cursor by remember(owner) { mutableStateOf<String?>(null) }
     var busy by remember(owner) { mutableStateOf(true) }
@@ -34,10 +38,11 @@ internal fun MobsterNativeNotificationScreen(owner: String, onBack: () -> Unit) 
         loaded = true
     }
 
-    LaunchedEffect(owner) {
-        try { load() }
+    LaunchedEffect(owner,revision,busy) {
+        if (appliedRevision==revision || (busy && loaded)) return@LaunchedEffect
+        try { load(); appliedRevision=revision; error="" }
         catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { error = "Could not load notifications." }
+        catch (_: Exception) { error = "Could not load notifications."; appliedRevision=revision }
         finally { busy = false }
     }
 

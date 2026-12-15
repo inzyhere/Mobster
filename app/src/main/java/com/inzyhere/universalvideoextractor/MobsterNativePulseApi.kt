@@ -31,7 +31,10 @@ internal class MobsterNativePulseApi(
     }
 
     suspend fun snapshot(): Snapshot {
-        val data=call("snapshot")
+        return decode(call("snapshot"))
+    }
+
+    fun decode(data: JSONObject): Snapshot {
         check(data.optString(if (nativeRoomId!=null) "roomId" else "streamId") ==
             (nativeRoomId ?: streamId))
         val rows=data.getJSONArray("items")
@@ -49,7 +52,7 @@ internal class MobsterNativePulseApi(
                 "appreciative","disagreeing","frustrated") } else emptyMap()
             if (row.optBoolean("joined")) joined.add(id)
             moments.add(MobsterPulseMoment(id,streamId,counts,if (visible) count else 0,
-                row.getString("expiresAt"),visible))
+                row.optString("expiresAt").takeIf { it.isNotBlank() && !row.isNull("expiresAt") },visible))
         }
         return Snapshot(moments,joined,data.optBoolean("paused"),data.optBoolean("canManage"))
     }

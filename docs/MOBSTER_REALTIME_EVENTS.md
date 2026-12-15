@@ -265,3 +265,38 @@ testing. No public external presence counts are synthesized. Remaining
 work includes Android WSS consumer, notification expansion and fan-out,
 background delivery, full runtime/migration tests and actual deployment.
 Unit coverage was added, not run. No production flags or credentials changed.
+
+
+## Phase 6 — shared Android consumer
+
+One process-local OkHttp WebSocket client uses the existing native session
+store, HTTPS API origin, serialized silent token rotation and lifecycle
+leases. Main app, native chat, native/external Pulse and notification inbox
+share the connection. Active view changes reconnect with the last applied
+account cursor; paired native chat/Pulse scopes share one socket. Other
+activities only connect when a realtime lease is mounted. Account changes
+cancel the previous generation and clear all previous-account state.
+No token is stored outside the existing encrypted session store or logged.
+Explicit 4401 may silently rotate a rejected token; an ambiguous handshake
+403 does not trigger forced token rotation. Transport pings, jittered
+exponential backoff and bounded callback buffering handle disconnection.
+
+Account batches validate decimal sequences, allowed topics and continuity.
+ACK follows publishing in-memory dirty generations; cursor is intentionally
+not persisted across process restart or last-lease release, so the next
+connection resets instead of incorrectly claiming durable application.
+Scope ACK follows publication of the validated, account-bound snapshot
+into shared state. This is not a persistent message inbox. Existing REST
+APIs remain authoritative for all writes and fallback. Pulse and chat
+consume scoped replacement snapshots, stop routine REST refresh once a
+snapshot is received, and resume existing fallback on disconnect.
+Hidden Pulse expiry is nullable and replacement snapshots remove expired
+hidden moments. Notification inbox refreshes from the existing authenticated
+endpoint when its dirty generation changes.
+
+Remaining: discussion and feed card subscriptions, all other account topic
+consumers, notification badge and persistent additional notification types,
+fan-out, background push, presence UI, runtime/device and migration tests.
+No Android build or production WSS activation performed. The current
+disabled gateway may reject connection attempts; clients back off and
+retain REST functionality. Unit cursor tests added, not executed.

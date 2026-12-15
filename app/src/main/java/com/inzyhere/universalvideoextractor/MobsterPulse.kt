@@ -90,6 +90,11 @@ private fun NativePulseOverlay(owner: String, streamId: String, provider: String
                                providerStreamId: String, modifier: Modifier, nativeRoomId: String?, compact: Boolean) {
     val api=remember { MobsterNativePulseApi(owner,streamId,provider,providerStreamId,nativeRoomId) }
     val mutex=remember { Mutex() }
+    val subscription=remember { if(nativeRoomId!=null) MobsterRealtimeScope("pulse",nativeRoomId)
+        else MobsterRealtimeScope("external_pulse",streamId,provider=provider,providerStreamId=providerStreamId) }
+    MobsterRealtimeLease(owner,subscription)
+    val realtime by MobsterRealtime.view.collectAsState()
+    val pushed=realtime.snapshots[subscription].takeIf { realtime.owner==owner && realtime.online }
     val lifecycle=LocalLifecycleOwner.current.lifecycle
     var resumed by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
     DisposableEffect(lifecycle) {
@@ -103,7 +108,7 @@ private fun NativePulseOverlay(owner: String, streamId: String, provider: String
     var clockNowMillis by remember { mutableStateOf(System.currentTimeMillis()) }
     val visibleMoments = moments.filter { moment ->
         val expiryMillis = runCatching { moment.expiresAt?.let { Instant.parse(it).toEpochMilli() } }.getOrNull()
-        expiryMillis != null && expiryMillis > clockNowMillis
+        if (expiryMillis==null) pushed!=null && !moment.audienceVisible else expiryMillis > clockNowMillis
     }
     var compactMomentIndex by remember { mutableStateOf(0) }
     var startPickerVisible by remember { mutableStateOf(false) }
@@ -117,14 +122,23 @@ private fun NativePulseOverlay(owner: String, streamId: String, provider: String
     var pendingCreate by remember { mutableStateOf<Pair<String,String>?>(null) }
     val scope = rememberCoroutineScope()
 
-    suspend fun refresh() {
-        val snapshot=api.snapshot()
+    fun applySnapshot(snapshot: MobsterNativePulseApi.Snapshot) {
         if (MobsterSession.accountId.value != owner || !resumed) return
         moments=snapshot.moments
         joinedMomentIds=snapshot.joined
         paused=snapshot.paused
         canManage=snapshot.canManage
         available=true
+    }
+    suspend fun refresh() { if(pushed==null) applySnapshot(api.snapshot()) }
+    LaunchedEffect(resumed,pushed) {
+        if(!resumed || pushed==null) return@LaunchedEffect
+        mutex.withLock {
+            try {
+                if(pushed.isEmpty()) { moments=emptyList(); joinedMomentIds=emptySet(); available=false }
+                else applySnapshot(api.decode(org.json.JSONObject(pushed)))
+            } catch(_:Exception) { moments=emptyList(); joinedMomentIds=emptySet(); available=false }
+        }
     }
     LaunchedEffect(resumed) {
         if (!resumed) {
@@ -138,8 +152,11 @@ private fun NativePulseOverlay(owner: String, streamId: String, provider: String
             delay(1000)
         }
     }
-    LaunchedEffect(resumed) {
-        if (!resumed) return@LaunchedEffect
+    LaunchedEffect(resumed,pushed!=null) {
+        if (!resumed || pushed!=null) return@LaunchedEffect
+        moments=emptyList()
+        joinedMomentIds=emptySet()
+        available=false
         while (true) {
             try { mutex.withLock { refresh() } }
             catch (cancelled: CancellationException) { throw cancelled }
