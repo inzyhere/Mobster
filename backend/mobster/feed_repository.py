@@ -1565,7 +1565,7 @@ class PostgresFeedRepository:
 
     def get_ranked_feed(self, feed_session_token=None, *, account_id=_UNSET,
                         surface="home", limit=20, cursor=None,
-                        topic_id=None, creator_id=None, music_query=None):
+                        topic_id=None, creator_id=None, music_query=None, preferred_languages=None):
         if music_query is not None:
             if surface != "music" or not isinstance(music_query, str):
                 raise ValueError("search is only available for music")
@@ -1742,7 +1742,7 @@ class PostgresFeedRepository:
                 injected=injected, relevance_tier=cursor_tier)
             return self.get_ranked_feed(feed_session_token, account_id=account_id,
                 surface=surface, limit=limit, cursor=next_cursor, topic_id=topic_id,
-                creator_id=creator_id, music_query=music_query)
+                creator_id=creator_id, music_query=music_query, preferred_languages=preferred_languages)
         if not rows:
             return {"items": [], "nextCursor": None, "hasMore": False,
                     "feedSessionToken": feed_session_token}
@@ -1763,6 +1763,8 @@ class PostgresFeedRepository:
             }
         candidates = [candidate_record(row) for row in rows]
         profile, catalogue = self._ranking_profile(candidates, account_id, session_id, surface)
+        if preferred_languages and not music_query:
+            profile["preferred_languages"]=list(preferred_languages)[:3]
         if hybrid_enabled:
             # Optional recall must not poison the baseline transaction if the
             # rehearsal schema or a retriever is unavailable.

@@ -5,6 +5,7 @@ candidate/event metadata from trusted database records before calling it.
 """
 import base64
 import unicodedata
+import re
 from datetime import datetime, timezone
 
 from . import engine, community_affinity, vector_index
@@ -60,6 +61,29 @@ def _epoch_millis(value):
         return int(parsed.timestamp() * 1000)
     except (TypeError, ValueError, OverflowError):
         return 0
+
+
+def coarse_language_hints(header):
+    """Read only bounded base language codes, never region or location."""
+    if not isinstance(header,str) or len(header)>256:
+        return []
+    result=[]
+    for entry in header.split(",")[:8]:
+        parts=entry.strip().split(";")
+        tag=parts[0].lower()
+        if not re.fullmatch(r"[a-z]{2,3}(?:-[a-z0-9]{2,8}){0,3}",tag):
+            continue
+        if len(parts)>1:
+            if len(parts)!=2 or not re.fullmatch(r"q=(?:0(?:\.[0-9]{1,3})?|1(?:\.0{1,3})?)",parts[1].strip()):
+                continue
+            if float(parts[1].strip()[2:])==0:
+                continue
+        base=tag.split("-",1)[0]
+        if base not in result and base!="und":
+            result.append(base)
+        if len(result)==3:
+            break
+    return result
 
 
 def adapt_candidate(record):

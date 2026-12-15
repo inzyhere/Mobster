@@ -207,11 +207,9 @@ object FeedEngagement {
     fun profile(context: Context): JSONObject {
         val rows = currentEventRows()
         val watched = JSONArray()
+        val qualified = linkedMapOf<String,JSONObject>()
         val searched = JSONArray()
-        val liked = JSONArray()
-        val disliked = JSONArray()
         val skipped = JSONArray()
-        val saved = JSONArray()
         val creators = JSONObject()
         val topics = JSONObject()
         val seen = JSONArray()
@@ -222,16 +220,13 @@ object FeedEngagement {
         for (i in 0 until rows.length()) {
             val e = rows.optJSONObject(i) ?: continue
             val title = e.optString("title")
-            val creator = e.optString("creator")
-            val topic = e.optString("topic")
             val url = e.optString("url")
             val type = e.optString("type")
             when (type) {
-                "watch_start", "watch_complete", "replay" -> if (title.isNotBlank()) watched.put(title)
-                "watch_duration" -> if (e.optLong("value") >= 8L && title.isNotBlank()) watched.put(title)
+                "watch_complete", "replay", "watch_duration" -> if (url.isNotBlank() && title.isNotBlank() && qualifiedWatchEvidence(e)) {
+                    qualified[url] = e
+                }
                 "search" -> if (title.isNotBlank()) searched.put(title)
-                "like" -> if (title.isNotBlank()) liked.put(title)
-                "dislike" -> if (title.isNotBlank()) disliked.put(title)
                 "swipe_away" -> if (title.isNotBlank()) {
                     skippedByUrl.getOrPut(url.ifBlank { "swipe:$i" }) { mutableListOf() }
                         .add("swipe_away" to title)
@@ -246,30 +241,18 @@ object FeedEngagement {
                     if (lastNotInterested >= 0) previous?.removeAt(lastNotInterested)
                     if (previous.isNullOrEmpty()) skippedByUrl.remove(url)
                 }
-                "save" -> if (title.isNotBlank()) saved.put(title)
             }
             if (type == "impression" && url.isNotBlank()) seen.put(url)
             if (type == "not_interested" && url.isNotBlank()) blocked.add(url)
             if (type == "undo_not_interested" && url.isNotBlank()) blocked.remove(url)
-            val weight = when (type) {
-                "watch_complete", "replay", "like", "save" -> 2
-                "watch_start", "watch_duration" -> 1
-                "dislike", "not_interested", "swipe_away" -> -2
-                "unlike", "unsave", "undislike", "undo_not_interested" -> 2
-                else -> 0
-            }
-            val adjustedWeight = when (type) {
-                "unlike", "unsave" -> -2
-                else -> weight
-            }
-            if (adjustedWeight != 0 && creator.isNotBlank()) {
-                creators.put(creator, creators.optInt(creator, 0) + adjustedWeight)
-            }
-            if (adjustedWeight != 0 && topic.isNotBlank()) {
-                topics.put(topic, topics.optInt(topic, 0) + adjustedWeight)
-            }
+            // The shared event ranker owns reactions, skips, undo and playback
+            // evidence. Do not add a second raw-event affinity accumulator.
         }
-        skippedByUrl.values.flatten().forEach { (_, skippedTitle) -> skipped.put(skippedTitle) }
+        qualified.values.forEach { e -> watched.put(e.optString("title")) }
+        skippedByUrl.flatMap { (url, events) ->
+            events.filter { (kind, _) -> kind != "swipe_away" || url !in qualified }
+                .map { it.second }
+        }.distinct().forEach(skipped::put)
         val nativeOwner = MobsterSession.accountId.value
         val currentLiked = JSONArray().apply {
             if (nativeOwner != null) MobsterNativeEngagement.selectedTitles(nativeOwner, "liked").forEach(::put)
@@ -308,6 +291,7 @@ object FeedEngagement {
             .put("external_subscription_keys", JSONArray(MobsterExternalSubscriptions.cached(nativeOwner).map { it.key }))
             .put("external_subscriptions", JSONArray(MobsterExternalSubscriptions.cached(nativeOwner).map { JSONObject().put("key",it.key).put("name",it.name) }))
             .put("personalization_strength", personalizationStrength)
+            .put("preferred_languages", JSONArray(mobsterLanguageHints(context)))
             .put("watched_titles", watched).put("searched_queries", searched)
             .put("liked_titles", currentLiked).put("disliked_titles", currentDisliked)
             .put("skipped_titles", skipped).put("saved_titles", currentSaved)
@@ -728,3 +712,20 @@ internal fun stableCreatorFilterKey(platform: String, creatorId: String): String
 internal fun isCreatorSuppressed(hidden: Set<String>, platform: String, name: String, creatorId: String = ""): Boolean =
     (stableCreatorFilterKey(platform, creatorId)?.let { it in hidden } == true) ||
         FeedEngagement.creatorFilterKey(platform, name) in hidden
+
+/** Coarse user-selected device languages; no country, timezone, IP or location. */
+internal fun mobsterLanguageHints(context:Context):List<String> {
+    val locales=context.resources.configuration.locales
+    return (0 until minOf(locales.size(),3)).map { locales[it].language.lowercase(java.util.Locale.ROOT) }
+        .filter { it.matches(Regex("[a-z]{2,3}")) && it!="und" }.distinct()
+}
+
+/** A start or a repeated progress tick is not independent taste evidence. */
+internal fun qualifiedWatchEvidence(event:JSONObject):Boolean {
+    val kind=event.optString("type")
+    if(kind=="watch_complete" || kind=="replay") return true
+    if(kind!="watch_duration") return false
+    val watched=event.optLong("value")
+    val duration=event.optLong("duration")
+    return watched>=20 || (watched>=5 && duration>0 && watched.toDouble()/duration>=0.5)
+}

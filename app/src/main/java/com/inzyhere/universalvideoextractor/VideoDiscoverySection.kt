@@ -136,7 +136,8 @@ private data class FeedVideo(
     val liveStatus: String = "",
     val width: Int = 0,
     val height: Int = 0,
-    val nativeShort: Boolean = false
+    val nativeShort: Boolean = false,
+    val language:String = ""
 ) {
     val isShort: Boolean
         get() {
@@ -203,7 +204,8 @@ private fun parseDiscoveryVideos(json: JSONObject): List<FeedVideo> {
                 item.optString("channel_id"), item.optString("channel_url"),
                 item.optString("creator_avatar"), item.optString("source_url"),
                 item.optString("license"), item.optString("license_url"),
-                item.optBoolean("is_live"), item.optString("live_status"), item.optInt("width"), item.optInt("height")
+                item.optBoolean("is_live"), item.optString("live_status"), item.optInt("width"), item.optInt("height"),
+                language=item.optString("language")
             ))
         }
     }
@@ -490,10 +492,10 @@ fun VideoDiscoverySection(
         val candidates = rowsByKey.values.map { (video,post) ->
             if(video!=null) FeedCandidate(video.url,video.title,video.uploader,video.platform,
                 video.channelId,video.duration,video.viewCount,video.likeCount,
-                mediaType=if(video.isLive) "live" else "video",channelUrl=video.channelUrl)
+                mediaType=if(video.isLive) "live" else "video",channelUrl=video.channelUrl,language=video.language.ifBlank { post?.row?.optString("language").orEmpty() })
             else FeedCandidate(post!!.reference,post.title,post.creator,"Mobster",post.creatorId,
                 post.duration,post.row.optLong("viewCount"),post.row.optLong("likeCount"),
-                mediaType=post.kind,following=post.row.optBoolean("following"))
+                mediaType=post.kind,following=post.row.optBoolean("following"),language=post.row.optString("language"))
         } + displayRoomRows.map { (id,room) ->
             FeedCandidate(id,room.title,room.creator,"Mobster",room.creatorId,0,0,0,mediaType="live")
         }

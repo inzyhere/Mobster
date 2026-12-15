@@ -1456,6 +1456,11 @@ class FeedHttpApi:
                     # Never route room metadata through the VOD media signer.
                     return self._response(start_response, "200 OK", result)
                 search_args = {"music_query": music_query} if music_query is not None else {}
+                if music_query is None and surface in {"home","shorts","music"} and not creator_id:
+                    from .recommendation.service import coarse_language_hints
+                    languages=coarse_language_hints(environ.get("HTTP_ACCEPT_LANGUAGE",""))
+                    if languages:
+                        search_args["preferred_languages"]=languages
                 result = repository.get_ranked_feed(
                     feed_session_token=token,
                     account_id=account_id,
