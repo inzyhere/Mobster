@@ -38,3 +38,21 @@ def validate_key(key):
     if not sep or creator_key(platform,identifier,identifier)!=key:
         raise ValueError("invalid creator identity")
     return key
+
+
+def is_followed(item, profile):
+    """Explicit native and external relationships must never share namespaces."""
+    provider=str(item.get("platform") or "").strip().lower()
+    if provider=="mobster":
+        native_ids=profile.get("_followed_creator_id_set")
+        if not isinstance(native_ids,set):
+            native_ids=set(profile.get("followed_creator_ids") or [])
+        identifier=str(item.get("channel_id") or item.get("creator_id") or "").strip()
+        return bool(identifier and identifier in native_ids)
+    key=from_item(item)
+    if key is None:
+        return False
+    keys=profile.get("_external_subscription_set")
+    if not isinstance(keys,set):
+        keys=set(profile.get("external_subscription_keys") or [])
+    return key in keys
