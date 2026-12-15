@@ -10,7 +10,7 @@ The video stays playable while captions are pending or unavailable.
 
 ## Rehearsal and activation
 
-Migrations 069 and 070 are required. On an existing suitable worker, install a compatible
+Migrations 069–071 are required. On an existing suitable worker, install a compatible
 whisper-cli binary and a multilingual model (not an English-only .en model).
 Set MOBSTER_WHISPER_BIN and MOBSTER_WHISPER_MODEL to the local binary and model,
 then explicitly enable MOBSTER_ENABLE_VIDEO_CAPTIONS=true after testing. No
@@ -28,7 +28,7 @@ not a validated speech detection verdict. Mixed-language speech may be assigned
 one dominant track language; code switching and Urdu/Hindi accuracy require
 real fixture testing. Transcripts are machine-generated, not verified text.
 
-Still required: durable BYOS transcription, lifecycle pruning of withdrawn tracks, aggregate
+Still required: Backblaze B2 and other BYOS provider support, lifecycle pruning of withdrawn tracks, aggregate
 caption storage/compute budgeting, and migration and model inference rehearsal.
 Do not activate production before those gates are addressed.
 
@@ -68,6 +68,31 @@ still applies. Mixed-language windows can detect different languages; the final
 track label reflects the dominant window-weighted language. Boundary-word
 accuracy, media timestamp alignment for unusual edit lists, model inference,
 long-video load and migration behavior need real-fixture verification.
-BYOS generation is not enabled: provider-approved, version-bound and budgeted
-source retrieval must be integrated separately. No changes to creator consent,
+TeraBox generation is supported by the separately approved source adapter described below. Backblaze B2 remains unavailable in this worker until provider-specific read and cost evidence is established. No changes to creator consent,
 provider configuration or billing are made by this increment.
+
+
+## Creator-owned caption source (071)
+
+Migration 071 introduces a common internal source view, binding platform and
+TeraBox originals to the exact publication, content hash, version, owner,
+authorized connection and healthy storage record. Caption delivery also
+uses this view, after the original media grant. No credentials enter the
+view or client caption payload.
+
+TeraBox processing remains disabled unless existing provider configuration
+is valid, the creator subject is approved, and the operator explicitly
+sets MOBSTER_TERABOX_CAPTION_PROCESSING_APPROVED=true after confirming
+provider permission and spending controls for background transcription.
+The worker reuses the original transfer adapter and its shared relay budget;
+it verifies full source bytes against the published SHA-256 and rechecks
+source identity. No new storage connection or provider access is activated.
+
+MOBSTER_CAPTION_DAILY_SOURCE_BYTES defaults to 268435456 (256 MiB).
+The configured ceiling is 2 GiB per UTC day; set zero to pause processing.
+This is a separate conservative background source-read reservation, not
+a user upload, playback, account or session restriction. Failed or interrupted
+transfers remain charged. The TeraBox relay limit still applies independently.
+Repeated per-window downloads remain a throughput limitation, especially
+for long videos; verified temporary source reuse is future work.
+Rehearse the migration and real provider/model behavior before enabling.
