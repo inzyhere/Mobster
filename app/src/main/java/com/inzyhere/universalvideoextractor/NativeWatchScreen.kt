@@ -341,7 +341,7 @@ private fun PlayerScreen(
     var recommendationEmptyPages by remember(url) { mutableIntStateOf(0) }
     var recommendationFailure by remember(url) { mutableStateOf(false) }
     val motion = rememberMobsterPlayerMotion(url, initiallyExpanded = true)
-    val expansion = if (fullscreen) 1f else motion.progress
+    val expansion = motion.progress
     val recommendationScrollState = androidx.compose.runtime.key(url) { rememberLazyListState() }
     var description by remember(url) { mutableStateOf("") }
     var descriptionExpanded by remember(url) { mutableStateOf(false) }
@@ -656,7 +656,7 @@ private fun PlayerScreen(
             onBack()
             return
         }
-        motion.settle(false)
+        motion.settle(false) { fullscreen = false }
     }
 
     LaunchedEffect(url, recommendationItems) {
@@ -669,7 +669,7 @@ private fun PlayerScreen(
     }
 
     androidx.activity.compose.BackHandler(enabled = expansion > 0f) {
-        if (fullscreen) fullscreen = false else minimizeVideo()
+        minimizeVideo()
     }
 
     // The host owns edge-to-edge policy. Only override orientation and bar flags
@@ -741,7 +741,11 @@ private fun PlayerScreen(
                     recommendationSurface = recommendationSurface,
                     onPlaybackStarted = onPlaybackStarted,
                     isFullscreen = fullscreen,
-                    onToggleFullscreen = { fullscreen = !fullscreen },
+                    onToggleFullscreen = {
+                        if (fullscreen) fullscreen = false
+                        else { motion.settle(true); fullscreen = true }
+                    },
+                    onPresentationCollapsed = { fullscreen = false },
                     onDownload = { showDownloadOptions = true },
                     presentationMotion = motion,
                     presentationTravel = travel,
@@ -1137,7 +1141,8 @@ internal fun ResolvedMediaPlayer(
     attachActiveVideo: Boolean = false,
     initialPositionMs: Long = 0L,
     presentationMotion: MobsterPlayerMotion? = null,
-    presentationTravel: Float = 1f
+    presentationTravel: Float = 1f,
+    onPresentationCollapsed: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -1411,7 +1416,6 @@ internal fun ResolvedMediaPlayer(
                             error = ""
                             resolveAttempt += 1
                         }) { Text("Retry") }
-                        SocialEmbedAction(pageUrl)
                     }
                 }
             }
@@ -1641,7 +1645,7 @@ internal fun ResolvedMediaPlayer(
             player.addListener(trackListener)
             onDispose { player.removeListener(trackListener) }
         }
-        LaunchedEffect(player, pageUrl, autoplayMuted) {
+        LaunchedEffect(player, pageUrl, autoplayMuted, attachedExistingSource) {
             if (attachedExistingSource) muted = player.volume == 0f
             else {
                 muted = autoplayMuted
@@ -1678,7 +1682,7 @@ internal fun ResolvedMediaPlayer(
             val controlsVisibility = rememberMobsterPlayerControlsVisibility(player, playerIsPlaying, isFullscreen,
                 holdVisible = scrubbing)
             val fullscreenControlsVisible = controlsVisibility.visible &&
-                (isFullscreen || (presentationMotion?.progress ?: 1f) > .85f)
+                (presentationMotion?.progress ?: 1f) > .85f
             fun revealFullscreenControls() {
                 controlsVisibility.reveal()
             }
@@ -1779,8 +1783,10 @@ internal fun ResolvedMediaPlayer(
                 // transparent Compose layer, so the native PlayerView cannot swallow it.
                 Box(
                     Modifier.align(Alignment.TopCenter).fillMaxWidth().fillMaxHeight(.78f)
-                        .then(if (presentationMotion != null && !isFullscreen) Modifier.mobsterPlayerDrag(
-                            presentationMotion, presentationTravel, onSwipeUp = onToggleFullscreen
+                        .then(if (presentationMotion != null) Modifier.mobsterPlayerDrag(
+                            presentationMotion, presentationTravel,
+                            onCollapsed = onPresentationCollapsed,
+                            onSwipeUp = if (!isFullscreen) onToggleFullscreen else null
                         ) else Modifier.pointerInput(isFullscreen) {
                             var dy = 0f
                             detectVerticalDragGestures(
@@ -1818,7 +1824,7 @@ internal fun ResolvedMediaPlayer(
                 MobsterPlayerTopActions(
                     controlsVisible = fullscreenControlsVisible,
                     captionsEnabled = subtitlesEnabled,
-                    showPlayerMenu = showPlayerMenu,
+                    showPlayerMenu = showPlayerMenu && isFullscreen,
                     onToggleCaptions = {
                         revealFullscreenControls()
                         runCatching {
