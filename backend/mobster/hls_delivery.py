@@ -176,8 +176,10 @@ def segment_url(connection,storage,package,relative,expiry):
     if remaining<SEGMENT_TTL:
         return None
     url,lifetime=storage.create_media_url(key,"video/mp2t",expires_in=SEGMENT_TTL)
+    if not isinstance(url,str):
+        return None
     parsed=urlsplit(url)
-    if (not isinstance(url,str) or len(url)>4096 or parsed.scheme!="https" or not parsed.hostname
+    if (len(url)>4096 or parsed.scheme!="https" or not parsed.hostname
             or parsed.username is not None or parsed.password is not None or parsed.fragment
             or parsed.port not in (None,443) or "\r" in url or "\n" in url
             or type(lifetime) is not int or not 1<=lifetime<=remaining):
@@ -203,20 +205,21 @@ def serve(api,environ,start_response):
         pid,asset,viewer,item,expiry=read_token(api.cursor_secret,token)
     except (ValueError,TypeError,KeyError):
         return response("404 Not Found")
+    status,body,headers="404 Not Found",b"",()
     try:
         with api.connection_factory() as db:
             package=api.media_delivery.resolve_published_asset(db,asset,purpose="hls",
                 expires_in_seconds=TTL,feed_item=item,account_id=viewer)
-            if not isinstance(package,dict) or package["packageId"]!=pid:
-                return response("404 Not Found")
-            if relative not in {r[0] for r in inventory_rows(package["inventory"])}:
-                return response("404 Not Found")
-            if relative.endswith(".m3u8"):
-                body=manifest(package["inventory"],relative)
-                return response("200 OK",body,(("Content-Type",MIME),))
-            url=segment_url(db,api.upload_storage,pid,relative,expiry)
-            if not url:
-                return response("404 Not Found")
-            return response("307 Temporary Redirect",headers=(("Location",url),))
+            if (isinstance(package,dict) and package["packageId"]==pid
+                    and relative in {r[0] for r in inventory_rows(package["inventory"])}
+                    and int(time.time())<expiry):
+                if relative.endswith(".m3u8"):
+                    body=manifest(package["inventory"],relative)
+                    status,headers="200 OK",(("Content-Type",MIME),)
+                else:
+                    url=segment_url(db,api.upload_storage,pid,relative,expiry)
+                    if url:
+                        status,headers="307 Temporary Redirect",(("Location",url),)
     except Exception:
         return response("503 Service Unavailable")
+    return response(status,body,headers)
