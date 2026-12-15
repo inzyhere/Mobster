@@ -58,7 +58,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         ): TargetPreloadStatusControl.PreloadStatus? {
             val distance = rankingData - currentIndex
             return when {
-                !enabled || currentIndex == C.INDEX_UNSET || rankingData == standbyIndex -> null
+                !enabled || MobsterInstantPlaybackEngine.speculationPaused() || currentIndex == C.INDEX_UNSET || rankingData == standbyIndex -> null
                 distance == 1 -> DefaultPreloadManager.Status(
                     DefaultPreloadManager.Status.STAGE_LOADED_FOR_DURATION_MS,
                     tuning.nextPreloadMs
@@ -290,6 +290,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         }
         registered[mediaId] = RegisteredSource(mediaItem, mediaSource, index, standbyFactory, quality)
         preloadManager.add(mediaSource, index)
+        preloadPolicy.enabled = playbackRequested && !MobsterInstantPlaybackEngine.speculationPaused()
         preloadManager.invalidate()
         // Before the first page activates there is no authoritative center index.
         // Trimming around whichever async resolution finishes last can evict the
