@@ -82,6 +82,9 @@ _ASSET_LOOKUP = """SELECT u.storage_object_key, u.object_version, u.verified_sha
                      ))"""
 
 
+_POSTER_NOT_LOADED = object()
+
+
 class NeonMediaDeliveryAdapter:
     _MEDIA_TYPES = {"image", "video", "audio"}
     _SAFE_MIME_TYPES = {
@@ -189,20 +192,33 @@ class NeonMediaDeliveryAdapter:
             bindings = iter(("r.asset", "r.source", "r.asset", "r.source", "r.post",
                              *("viewer.id",) * 8))
             lookup = re.sub(r"%s", lambda _: next(bindings), _ASSET_LOOKUP)
+            poster_positions = [index for index, (_, _, purposes) in entries.items()
+                                if "thumbnail" in purposes]
+            projection, join, params = "", "", (*args, account_id)
+            if poster_positions:
+                from .video_thumbnail import POSTER_LOOKUP
+                poster_bindings = iter(("r.asset", "verified.verified_sha256"))
+                poster_lookup = re.sub(r"%s", lambda _: next(poster_bindings), POSTER_LOOKUP)
+                projection = ", poster.thumbnail_sha256, poster.object_version"
+                join = (" LEFT JOIN LATERAL (" + poster_lookup +
+                        " AND r.idx=ANY(%s::int[]) AND verified.media_type='video') poster ON true")
+                params += (poster_positions,)
             with connection.cursor() as cur:
                 cur.execute("WITH requests(idx,asset,post,source) AS (VALUES " + rows +
                             "), viewer(id) AS (VALUES (%s::uuid)) "
-                            "SELECT r.idx, verified.* FROM requests r CROSS JOIN viewer "
-                            "CROSS JOIN LATERAL (" + lookup + ") verified ORDER BY r.idx",
-                            (*args, account_id))
+                            "SELECT r.idx, verified.*" + projection + " FROM requests r CROSS JOIN viewer "
+                            "CROSS JOIN LATERAL (" + lookup + ") verified" + join + " ORDER BY r.idx",
+                            params)
                 authorized = cur.fetchall()
             for index, *row in authorized:
                 asset, item, purposes = entries[index]
-                verified = self._verify_asset_row(asset, item, row)
+                poster_row = row[5:] if poster_positions else None
+                verified = self._verify_asset_row(asset, item, row[:5])
                 if verified is not None:
                     output[index] = {
                         purpose: self._issue_verified_url(connection, verified, purpose,
-                                                         expires_in_seconds, item, account_id)
+                                                         expires_in_seconds, item, account_id,
+                                                         poster_row=poster_row)
                         for purpose in purposes
                     }
         return output
@@ -277,7 +293,7 @@ class NeonMediaDeliveryAdapter:
         return asset_id, object_key, stored_version, verified_hash, mime_type, asset_media_type
 
     def _issue_verified_url(self, connection, verified, purpose, expires_in_seconds,
-                            feed_item, account_id):
+                            feed_item, account_id, *, poster_row=_POSTER_NOT_LOADED):
         asset_id, object_key, stored_version, verified_hash, mime_type, asset_media_type = verified
         download = purpose == "download"
         try:
@@ -296,8 +312,12 @@ class NeonMediaDeliveryAdapter:
             if purpose == "thumbnail":
                 if asset_media_type != "video":
                     return None
-                from .video_thumbnail import resolve_poster
-                url = resolve_poster(connection, self.storage, asset_id, verified_hash, expires_in_seconds)
+                if poster_row is _POSTER_NOT_LOADED:
+                    from .video_thumbnail import resolve_poster
+                    url = resolve_poster(connection, self.storage, asset_id, verified_hash, expires_in_seconds)
+                else:
+                    from .video_thumbnail import resolve_poster_row
+                    url = resolve_poster_row(self.storage, asset_id, verified_hash, expires_in_seconds, poster_row)
             elif download:
                 extension = {
                     "audio/mpeg": "mp3", "audio/mp3": "mp3", "audio/flac": "flac",
