@@ -498,7 +498,7 @@ fun VideoDiscoverySection(
     fun visibleRankKeys():Set<String> = listState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
         (info.key as? String)?.let { currentRankDisplayMap[it] ?: it }
     }.toSet()
-    LaunchedEffect(listState,exposedRankKeys) {
+    LaunchedEffect(listState,interestOwner,feedQuery,requestGeneration) {
         snapshotFlow { visibleRankKeys() }.collect { exposedRankKeys.addAll(it) }
     }
     LaunchedEffect(rowsByKey,displayRoomRows,subscriptionState,remoteContentRevision,adaptiveRevision,interestOwner,feedQuery,requestGeneration) {
@@ -519,8 +519,8 @@ fun VideoDiscoverySection(
         // backwards must not reshuffle content the user has already seen.
         val prior=if(rankReady) rankedKeys else rowsByKey.keys.toList()
         val (prefix,tail)=planMixedHomeRanking(prior,exposedRankKeys+visibleRankKeys(),byKey.keys.toList())
-        val window=tail.take(120)
-        val ordered=rankMixedPage(context,window.mapNotNull(byKey::get),"home")
+        val window=tail
+        val ordered=rankMixedPage(context,window.mapNotNull(byKey::get),"home",maxRanked=120)
         if(!owner.matchesCurrent()) return@LaunchedEffect
         // Recheck the viewport after Python returns. Preserve all newly exposed
         // rows and leave more distant candidates in their existing order.

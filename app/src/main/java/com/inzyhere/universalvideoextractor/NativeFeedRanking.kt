@@ -15,7 +15,8 @@ internal data class FeedCandidate(val url: String, val title: String, val creato
     val mediaType:String = "video", val channelUrl:String = "", val following:Boolean=false,
     val language:String = "")
 
-internal suspend fun rankMixedPage(context: Context, items: List<FeedCandidate>, surface: String): List<String> =
+internal suspend fun rankMixedPage(context: Context, items: List<FeedCandidate>, surface: String,
+                                   maxRanked:Int=Int.MAX_VALUE): List<String> =
     withContext(Dispatchers.Default) {
         val hidden = FeedEngagement.hiddenCreators(context)
         val profile = FeedEngagement.profile(context)
@@ -28,10 +29,12 @@ internal suspend fun rankMixedPage(context: Context, items: List<FeedCandidate>,
         val blockedUrls = (0 until blocked.length()).mapTo(hashSetOf()) { blocked.optString(it) }
         val eligible = items.filterNot { it.url in blockedUrls ||
             isCreatorSuppressed(hidden, it.provider, it.creator, it.creatorId) }
+        if(eligible.isEmpty()) return@withContext emptyList<String>()
+        val limit=maxRanked.coerceIn(1,eligible.size)
         try {
             ensureVidzapPython(context)
             val candidates = JSONArray()
-            eligible.forEach { item ->
+            eligible.take(limit).forEach { item ->
                 candidates.put(JSONObject().put("url", item.url).put("title", item.title)
                     .put("uploader", item.creator).put("platform", item.provider)
                     .put("channel_id", item.creatorId).put("channel_url",item.channelUrl)
@@ -41,7 +44,8 @@ internal suspend fun rankMixedPage(context: Context, items: List<FeedCandidate>,
             }
             val ranked = JSONArray(Python.getInstance().getModule("recommendation_engine")
                 .callAttr("rank_candidates_json", candidates.toString(), profile.toString(), surface).toString())
-            (0 until ranked.length()).map { ranked.getJSONObject(it).getString("url") }.distinct()
+            ((0 until ranked.length()).map { ranked.getJSONObject(it).getString("url") } +
+                eligible.drop(limit).map { it.url }).distinct()
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { eligible.map { it.url } }
     }
