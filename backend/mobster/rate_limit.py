@@ -201,6 +201,7 @@ class DatabaseRateLimitMiddleware:
         path = environ.get("PATH_INFO", "")
         method = environ.get("REQUEST_METHOD", "GET").upper()
         policy = self._policy(path, method)
+        comment_storage = path == "/community/comment-media" and method == "POST"
         creator_storage = (path.startswith(("/me/storage/", "/media/terabox/")) or
             path in {"/me/uploads/policy", "/storage/cloudflare/callback"})
         music_feed = path == "/feed" and method == "GET" and "music" in parse_qs(
@@ -220,6 +221,9 @@ class DatabaseRateLimitMiddleware:
             key = self._bucket_key(scope, identity)
             try:
                 allowed, retry_after = self._consume(key, limit, window_seconds)
+                if allowed and comment_storage:
+                    allowed, retry_after = self._consume(
+                        self._bucket_key("comment-media-upload-global", "all"), 30, 60)
                 if allowed and path in {"/search","/search/history"}:
                     # Shared across processes; per-client addresses are not a
                     # sufficient protection against distributed traffic.
@@ -262,12 +266,13 @@ class DatabaseRateLimitMiddleware:
                         "API rate limiting unavailable; apply migration 013 and verify database connectivity"
                     )
                     self._warned_unavailable = True
-                if path.startswith("/auth/") or path in {"/search","/search/history"} or protected_music or live_feed or live_control or creator_storage or path in {"/feed/providers/peertube", BATCH_PATH}:
+                if path.startswith("/auth/") or path in {"/search","/search/history"} or protected_music or live_feed or live_control or creator_storage or comment_storage or path in {"/feed/providers/peertube", BATCH_PATH}:
                     body = (b'{"code":"search_unavailable","status":503}' if path == "/search"
                             else b'{"code":"provider_batch_unavailable","status":503}' if path == BATCH_PATH
                             else b'{"code":"video_provider_unavailable","status":503}' if path == "/feed/providers/peertube"
                             else b'{"code":"native_live_unavailable","status":503}' if live_feed or live_control
                             else b'{"code":"music_unavailable","status":503}' if protected_music
+                            else b'{"code":"comment_storage_unavailable","status":503}' if comment_storage
                             else b'{"code":"creator_storage_unavailable","status":503}' if creator_storage
                             else b'{"code":"identity_unavailable","status":503}')
                     start_response("503 Service Unavailable", [("Content-Type", "application/problem+json"),

@@ -128,3 +128,18 @@ class GalleryIntegrationTests(unittest.TestCase):
         self.db.commit()
         with self.assertRaises(ModeratorAccessDenied):
             moderator_attachment_grant(self.db,self.viewer,self.comment,{},self.storage,None)
+
+
+    def test_gallery_reservation_blocks_conflicting_text_submission(self):
+        class FailingStorage(MemoryStorage):
+            def put_comment_image(self, *args):
+                raise OSError("temporary storage outage")
+        from backend.mobster.upload_service import UploadStorageUnavailable
+        with self.assertRaises(UploadStorageUnavailable):
+            submit_gallery_comment(self.db,self.owner,self.payload,FailingStorage())
+        self.db.rollback()
+        with self.assertRaises(ValueError):
+            change_comment(self.db,self.owner,{"action":"create","postId":self.post,
+                "commentId":self.comment,"body":"Conflicting text"})
+        self.db.rollback()
+        self.assertEqual(submit_gallery_comment(self.db,self.owner,self.payload,self.storage)["state"],"pending")
