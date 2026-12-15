@@ -1,5 +1,8 @@
 """Local multilingual transcription. No network inference or translation."""
 import html
+import hashlib
+import time
+from contextlib import closing
 import json
 import os
 import re
@@ -10,13 +13,15 @@ import uuid
 import wave
 from pathlib import Path
 
-from .video_thumbnail import download_bounded, SOURCE_GATE
+from .video_thumbnail import download_bounded
 
 MAX_SOURCE = 128 * 1024**2
 MAX_SECONDS = 3600
 WINDOW_MS = 300000
 MAX_TRACK_BYTES = 262144
 MAX_JSON_BYTES = 2 * 1024**2
+DEFAULT_DAILY_BYTES = 256 * 1024**2
+MAX_DAILY_BYTES = 2 * 1024**3
 
 
 def timestamp(ms):
@@ -145,9 +150,76 @@ def transcribe_window(source, folder, runtime, start_ms, expected_duration):
     return "window",language,vtt,end_ms,duration
 
 
-def process_one(connection,storage,runtime):
-    if not runtime or getattr(storage,"PROVIDER",None)!="neon_object_storage":
+def configured_terabox(connect):
+    # Public playback approval alone is not background transcription approval.
+    if os.getenv("MOBSTER_TERABOX_CAPTION_PROCESSING_APPROVED")!="true":
+        return None
+    from .terabox import TeraBox
+    cloud=TeraBox.configured(connect)
+    return cloud if cloud and cloud.accounts else None
+
+
+def traffic_limit():
+    limit=int(os.getenv("MOBSTER_CAPTION_DAILY_SOURCE_BYTES",str(DEFAULT_DAILY_BYTES)))
+    if not 0<=limit<=MAX_DAILY_BYTES:
+        raise ValueError("invalid caption traffic budget")
+    return limit
+
+
+def reserve_traffic(cur, size, limit):
+    if type(size) is not int or not 1<=size<=limit:
         return False
+    cur.execute("""INSERT INTO mobster_caption_daily_traffic AS t(utc_day,bytes_reserved)
+        VALUES ((now() AT TIME ZONE 'UTC')::date,%s)
+        ON CONFLICT (utc_day) DO UPDATE SET bytes_reserved=t.bytes_reserved+EXCLUDED.bytes_reserved
+        WHERE t.bytes_reserved<=%s""",(size,limit-size))
+    return cur.rowcount==1
+
+
+def download_terabox(cloud, owner, upload, provider_version, size, digest, destination):
+    """Use only the existing approved relay. No arbitrary URL or token export."""
+    from .creator_multipart_store import load_multipart_target
+    from .terabox_transfer import Transfer
+    with cloud.connect() as db:
+        target,subject,state,_,namespace=load_multipart_target(db,owner,upload)
+    if (target.provider!="terabox" or state!="completed" or target.size_bytes!=size
+            or namespace!=cloud.namespace or not cloud.approved(subject)
+            or not isinstance(provider_version,str) or not provider_version.isdigit()
+            or size>cloud.limit or size>cloud.remaining()):
+        raise ValueError("approved creator source unavailable")
+    transfer=Transfer(cloud,owner,target.connection_id,expected_provider="terabox",
+        expected_subject=subject,expected_bucket=target.bucket,expected_bucket_id=namespace)
+    # The provider adapter verifies exact fs_id/path/size and charges its own
+    # shared traffic budget before reading the range. Verify the complete hash.
+    observed=hashlib.sha256()
+    total=0
+    deadline=time.monotonic()+180
+    with open(destination,"wb") as output, closing(transfer.read(target,provider_version,0,size-1)) as chunks:
+        for chunk in chunks:
+            total+=len(chunk)
+            if total>size or time.monotonic()>deadline:
+                raise ValueError("creator source transfer exceeded bound")
+            observed.update(chunk)
+            output.write(chunk)
+    if total!=size or observed.hexdigest()!=digest:
+        raise ValueError("creator source integrity mismatch")
+    # Recheck current authorization and file identity after transfer.
+    with cloud.connect() as db:
+        current,current_subject,current_state,_,current_namespace=load_multipart_target(db,owner,upload)
+    if (current!=target or current_subject!=subject or current_state!="completed"
+            or current_namespace!=namespace):
+        raise ValueError("creator source changed")
+    transfer.link(target,provider_version)
+
+
+def process_one(connection,storage,runtime,*,terabox=None):
+    platform=getattr(storage,"PROVIDER",None)=="neon_object_storage"
+    if not runtime or not (platform or terabox):
+        return False
+    limit=traffic_limit()
+    if not limit:
+        return False
+    creator_limit=min(terabox.limit,terabox.remaining()) if terabox else 0
     token=str(uuid.uuid4())
     with connection.cursor() as cur:
         cur.execute("SELECT pg_try_advisory_xact_lock(hashtextextended(%s,0))",
@@ -162,22 +234,29 @@ def process_one(connection,storage,runtime):
             WHERE state='processing' AND lease_until>now() LIMIT 1""")
         if cur.fetchone():
             return False
-        cur.execute("""SELECT c.content_id::text,u.storage_object_key,u.verified_sha256,
-            u.object_version,u.actual_size_bytes FROM content_item c
-            JOIN fluxhub_upload_session u ON u.content_id=c.content_id
-            JOIN fluxhub_account a ON a.account_id=c.creator_account_id
-            LEFT JOIN mobster_video_caption t ON t.content_id=c.content_id
-            WHERE """+SOURCE_GATE+"""
-              AND u.actual_size_bytes BETWEEN 1 AND %s
-              AND (t.content_id IS NULL OR t.source_sha256<>u.verified_sha256
-                  OR t.source_version<>u.object_version
+        cur.execute("""SELECT s.content_id::text,s.source_ref,s.source_sha256,
+            s.source_version,s.size_bytes,s.provider,s.owner_id::text,s.provider_version
+            FROM mobster_caption_source s JOIN content_item c ON c.content_id=s.content_id
+            LEFT JOIN mobster_video_caption t ON t.content_id=s.content_id
+            LEFT JOIN mobster_caption_daily_traffic d ON d.utc_day=(now() AT TIME ZONE 'UTC')::date
+            WHERE s.size_bytes BETWEEN 1 AND LEAST(%s,%s-COALESCE(d.bytes_reserved,0))
+              AND ((%s AND s.provider='neon_object_storage')
+                   OR (s.provider='terabox' AND s.size_bytes<=%s
+                       AND s.subject_hash=ANY(%s::text[]) AND s.namespace=%s))
+              AND (t.content_id IS NULL OR t.source_sha256<>s.source_sha256
+                  OR t.source_version<>s.source_version
                   OR (t.attempts<3 AND ((t.state='pending' AND t.next_attempt_at<=now())
                       OR (t.state='processing' AND t.lease_until<=now()))))
-            ORDER BY c.published_at DESC,c.content_id LIMIT 1 FOR UPDATE OF c SKIP LOCKED""",(MAX_SOURCE,))
+            ORDER BY (t.processed_ms>0) DESC NULLS LAST,s.published_at,s.content_id
+            LIMIT 1 FOR UPDATE OF c SKIP LOCKED""",(MAX_SOURCE,limit,platform,creator_limit,
+            sorted(terabox.accounts) if terabox else [],terabox.namespace if terabox else None))
         row=cur.fetchone()
         if not row:
             return False
-        cid,key,digest,version,size=row
+        cid,key,digest,version,size,provider,owner,provider_version=row
+        size=int(size)
+        if not reserve_traffic(cur,size,limit):
+            return False
         cur.execute("""INSERT INTO mobster_video_caption
             (content_id,source_sha256,source_version,state,attempts,lease_token,lease_until)
             VALUES (%s,%s,%s,'processing',1,%s,now()+interval '30 minutes')
@@ -207,14 +286,19 @@ def process_one(connection,storage,runtime):
     end_ms=start_ms
     reset_attempts=False
     try:
-        if storage.get_object_version(key,digest)!=version:
-            raise ValueError("source changed")
         with tempfile.TemporaryDirectory(prefix="mobster-captions-") as folder:
             source=Path(folder)/"video"
-            download_bounded(storage,key,source,int(size),digest)
+            if provider=="neon_object_storage":
+                if storage.get_object_version(key,digest)!=version:
+                    raise ValueError("source changed")
+                download_bounded(storage,key,source,size,digest)
+            elif provider=="terabox" and terabox is not None:
+                download_terabox(terabox,owner,key,provider_version,size,digest,source)
+            else:
+                raise ValueError("source provider unavailable")
             outcome,segment_language,segment_vtt,new_end,new_duration=transcribe_window(
                 source,folder,runtime,start_ms,duration)
-        if storage.get_object_version(key,digest)!=version:
+        if provider=="neon_object_storage" and storage.get_object_version(key,digest)!=version:
             raise ValueError("source changed")
         if outcome=="window":
             merged,new_weights=merge_window(partial,weights,segment_language,segment_vtt,new_end-start_ms)
@@ -235,11 +319,9 @@ def process_one(connection,storage,runtime):
     except Exception:
         state,language,vtt=("failed" if attempt>=3 else "pending"),None,None
     with connection.cursor() as cur:
-        cur.execute("""SELECT 1 FROM content_item c
-            JOIN fluxhub_upload_session u ON u.content_id=c.content_id
-            JOIN fluxhub_account a ON a.account_id=c.creator_account_id
-            WHERE c.content_id=%s AND u.verified_sha256=%s AND u.object_version=%s AND """+SOURCE_GATE,
-            (cid,digest,version))
+        cur.execute("""SELECT 1 FROM mobster_caption_source
+            WHERE content_id=%s AND source_sha256=%s AND source_version=%s
+              AND provider=%s AND owner_id=%s""",(cid,digest,version,provider,owner))
         if not cur.fetchone():
             state,language,vtt="failed",None,None
         if state!="pending":
@@ -266,16 +348,14 @@ def optional_caption(connection, asset_id, viewer):
         with connection.transaction():
             with connection.cursor() as cur:
                 cur.execute("""SELECT t.language,t.webvtt FROM mobster_video_caption t
-                    JOIN content_item c ON c.content_id=t.content_id
-                    JOIN fluxhub_upload_session u ON u.content_id=c.content_id
-                    JOIN fluxhub_account a ON a.account_id=c.creator_account_id
+                    JOIN mobster_caption_source s ON s.content_id=t.content_id
                     JOIN fluxhub_account viewer ON viewer.account_id=%s AND viewer.account_status='active'
-                    WHERE c.content_id=%s AND t.state='ready'
-                      AND t.source_sha256=u.verified_sha256 AND t.source_version=u.object_version
+                    WHERE s.content_id=%s AND t.state='ready'
+                      AND t.source_sha256=s.source_sha256 AND t.source_version=s.source_version
                       AND NOT EXISTS (SELECT 1 FROM account_block b
-                        WHERE (b.blocker_account_id=viewer.account_id AND b.blocked_account_id=a.account_id)
-                           OR (b.blocker_account_id=a.account_id AND b.blocked_account_id=viewer.account_id))
-                      AND """+SOURCE_GATE,(viewer,asset_id))
+                        WHERE (b.blocker_account_id=viewer.account_id AND b.blocked_account_id=s.owner_id)
+                           OR (b.blocker_account_id=s.owner_id AND b.blocked_account_id=viewer.account_id))""",
+                    (viewer,asset_id))
                 row=cur.fetchone()
             if not row:
                 return None
