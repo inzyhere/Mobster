@@ -1571,7 +1571,8 @@ private fun ShortInlinePlayer(
         }.toString()
     }
 
-    LaunchedEffect(pageUrl, index, shouldPrepare, prepared, resolverRefreshToken, manualRetryGeneration) {
+    LaunchedEffect(pageUrl, index, shouldPrepare, prepared, resolverRefreshToken, manualRetryGeneration,
+        if (MediaPlaybackCache.isAccountScoped(pageUrl)) currentNativeSession else null) {
         if (!shouldPrepare || failure.isNotBlank()) return@LaunchedEffect
         if (prepared) {
             // A warm source can be evicted while its composable survives.
