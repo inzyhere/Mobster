@@ -13,14 +13,26 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
-import java.net.URL
 import java.security.KeyStore
 import java.time.Instant
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
-import javax.net.ssl.HttpsURLConnection
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Dispatcher
+import okhttp3.MediaType
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okio.BufferedSink
 
 internal class AccountError(val status: Int, message: String, val code: String? = null) : Exception(message)
 
@@ -113,81 +125,114 @@ internal object MobsterSession {
         }
     }
 
+    // All timeout variants share one connection pool and dispatcher. Do not
+    // enable redirects, HTTP disk caching, or replay of account mutations.
+    private val httpClient by lazy {
+        OkHttpClient.Builder()
+            .dispatcher(Dispatcher().apply { maxRequests = 32; maxRequestsPerHost = 8 })
+            .followRedirects(false).followSslRedirects(false)
+            .retryOnConnectionFailure(false)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .build()
+    }
+    private val storageClient by lazy {
+        httpClient.newBuilder().readTimeout(60, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS).build()
+    }
+    private val uploadClient by lazy {
+        httpClient.newBuilder().readTimeout(180, TimeUnit.SECONDS)
+            .writeTimeout(180, TimeUnit.SECONDS).build()
+    }
+
+    // A one-shot body prevents protocol-level retries of state-changing requests,
+    // even for an otherwise repeatable byte array (e.g. HTTP 503 Retry-After: 0).
+    private fun oneShot(delegate: RequestBody): RequestBody = object : RequestBody() {
+        override fun contentType(): MediaType? = delegate.contentType()
+        override fun contentLength(): Long = delegate.contentLength()
+        override fun writeTo(sink: BufferedSink) = delegate.writeTo(sink)
+        override fun isOneShot(): Boolean = true
+    }
+
     suspend fun call(method: String, path: String, body: JSONObject? = null, token: String? = null,
                      idempotencyKey: String? = null, feedSession: String? = null,
                      chunk: ByteArray? = null, part: Int = 0): JSONObject =
         withContext(Dispatchers.IO) {
             val origin = BuildConfig.MOBSTER_ACCOUNT_API_URL
             if (origin.isBlank()) throw AccountError(503, "Account service is not connected in this build.")
-            val http = URL(origin + "/v1" + path).openConnection() as HttpsURLConnection
-            try {
-                http.instanceFollowRedirects = false
-                http.requestMethod = method
-                http.connectTimeout = 15000
-                http.readTimeout = when {
-                    path == "/community/comment-media" || chunk != null || (path.startsWith("/me/storage/uploads/") && path.endsWith("/publish")) -> 180000
-                    method == "POST" && path.startsWith("/uploads/") && path.endsWith("/finalize") -> 180000
-                    path.startsWith("/me/storage/") || path == "/me/uploads/policy" -> 60000
-                    else -> 20000
-                }
-                http.setRequestProperty("Accept", "application/json")
-                if(method=="GET" && (path=="/feed" || path.startsWith("/feed?"))) {
-                    java.util.Locale.getDefault().language.takeIf { it.matches(Regex("[a-z]{2,3}")) && it!="und" }
-                        ?.let { http.setRequestProperty("Accept-Language",it) }
-                }
-                token?.let { http.setRequestProperty("Authorization", "Bearer " + it) }
-                idempotencyKey?.let { http.setRequestProperty("Idempotency-Key", it) }
-                feedSession?.let { http.setRequestProperty("X-Feed-Session", it) }
-                if (chunk != null) {
+            val client = when {
+                path == "/community/comment-media" || chunk != null || (path.startsWith("/me/storage/uploads/") && path.endsWith("/publish")) -> uploadClient
+                method == "POST" && path.startsWith("/uploads/") && path.endsWith("/finalize") -> uploadClient
+                path.startsWith("/me/storage/") || path == "/me/uploads/policy" -> storageClient
+                else -> httpClient
+            }
+            val request = Request.Builder().url(origin + "/v1" + path)
+                .header("Accept", "application/json")
+            if (method=="GET" && (path=="/feed" || path.startsWith("/feed?"))) {
+                java.util.Locale.getDefault().language.takeIf { it.matches(Regex("[a-z]{2,3}")) && it!="und" }
+                    ?.let { request.header("Accept-Language",it) }
+            }
+            token?.let { request.header("Authorization", "Bearer " + it) }
+            idempotencyKey?.let { request.header("Idempotency-Key", it) }
+            feedSession?.let { request.header("X-Feed-Session", it) }
+            val payload = when {
+                chunk != null -> {
                     require(body == null && part > 0 && method == "POST" && path.endsWith("/chunk"))
-                    http.doOutput = true
-                    http.setRequestProperty("X-Part-Number", part.toString())
-                    http.setRequestProperty("Content-Type", "application/octet-stream")
-                    http.setFixedLengthStreamingMode(chunk.size)
-                    http.outputStream.use { it.write(chunk) }
+                    request.header("X-Part-Number", part.toString())
+                    chunk.toRequestBody("application/octet-stream".toMediaType())
                 }
-                body?.let {
-                    http.doOutput = true
-                    http.setRequestProperty("Content-Type", "application/json")
-                    val json = it.toString()
-                    // Android's JSONStringer may escape Base64 slashes. Keep this
-                    // request within the server's bounded Base64 envelope.
-                    val bytes = (if (path == "/community/comment-media") json.replace("\\/", "/")
+                body != null -> {
+                    val json = body.toString()
+                    val bytes = (if (path == "/community/comment-media") json.replace("\\/","/")
                         else json).toByteArray(Charsets.UTF_8)
-                    if (path == "/community/comment-media") http.setFixedLengthStreamingMode(bytes.size)
-                    http.outputStream.use { stream -> stream.write(bytes) }
+                    bytes.toRequestBody("application/json".toMediaType())
                 }
-                val status = http.responseCode
-                if (status !in 200..299) {
-                    val error = http.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
-                    val code = runCatching { JSONObject(error).optString("code") }.getOrNull()
-                    val message = when {
-                        code == "username_unavailable" -> "That username is taken."
-                        code == "credential_conflict" -> "Keep at least one sign-in method on your account."
-                        status == 401 -> "Please confirm your sign-in details and try again."
-                        status == 429 -> "Please wait a moment before trying again."
-                        status == 400 -> "Check your details and try again."
-                        else -> "Mobster accounts are unavailable. Please try again later."
+                method !in setOf("GET","HEAD") -> ByteArray(0).toRequestBody(null)
+                else -> null
+            }
+            val outgoing = request.method(method, payload?.let(::oneShot)).build()
+            require(outgoing.url.isHttps && outgoing.url.username.isEmpty() && outgoing.url.password.isEmpty())
+            suspendCancellableCoroutine { continuation ->
+                val call = client.newCall(outgoing)
+                continuation.invokeOnCancellation { call.cancel() }
+                call.enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        continuation.resumeWith(Result.failure(e))
                     }
-                    throw AccountError(status, message, code)
-                }
-                if (path.startsWith("/search?") || path == "/search/history") {
-                    val maxBytes = 2 * 1024 * 1024
-                    require(http.contentLengthLong <= maxBytes)
-                    val bytes = http.inputStream.use { stream ->
-                        val output = java.io.ByteArrayOutputStream()
-                        val buffer = ByteArray(8192)
-                        while (true) {
-                            val count = stream.read(buffer)
-                            if (count < 0) break
-                            require(output.size() + count <= maxBytes)
-                            output.write(buffer,0,count)
+
+                    override fun onResponse(call: Call, response: Response) {
+                        val result = try {
+                            Result.success(response.use { incoming ->
+                                val status = incoming.code
+                                val data = incoming.body
+                                if (status !in 200..299) {
+                                    val error = runCatching {
+                                        data?.let { AccountResponseLimits.read(it.byteStream(), it.contentLength(),
+                                            AccountResponseLimits.ERROR_BYTES) }.orEmpty()
+                                    }.getOrDefault("")
+                                    val code = runCatching { JSONObject(error).optString("code") }.getOrNull()
+                                    val message = when {
+                                        code == "username_unavailable" -> "That username is taken."
+                                        code == "credential_conflict" -> "Keep at least one sign-in method on your account."
+                                        status == 401 -> "Please confirm your sign-in details and try again."
+                                        status == 429 -> "Please wait a moment before trying again."
+                                        status == 400 -> "Check your details and try again."
+                                        else -> "Mobster accounts are unavailable. Please try again later."
+                                    }
+                                    throw AccountError(status, message, code)
+                                }
+                                val content = data ?: throw IOException("Empty account response")
+                                JSONObject(AccountResponseLimits.read(content.byteStream(), content.contentLength(),
+                                    AccountResponseLimits.successLimit(path)))
+                            })
+                        } catch (failure: Exception) {
+                            Result.failure(failure)
                         }
-                        output.toByteArray()
+                        continuation.resumeWith(result)
                     }
-                    JSONObject(bytes.toString(Charsets.UTF_8))
-                } else JSONObject(http.inputStream.bufferedReader().use { it.readText() })
-            } finally { http.disconnect() }
+                })
+            }
         }
 
     suspend fun authenticated(method: String, path: String, body: JSONObject? = null,
