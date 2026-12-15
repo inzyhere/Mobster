@@ -145,3 +145,64 @@ class CaptionSourceTests(unittest.TestCase):
             cloud.approved.return_value=False
             with self.assertRaises(ValueError):
                 download_terabox(cloud,"owner","upload","42",3,"0"*64,dest)
+
+
+class CaptionBatchTests(unittest.TestCase):
+    def setup_batch(self, duration=900000):
+        from unittest.mock import MagicMock
+        import uuid
+        db=MagicMock()
+        cur=db.cursor.return_value.__enter__.return_value
+        cur.rowcount=1
+        cid,owner=str(uuid.uuid4()),str(uuid.uuid4())
+        digest="a"*64
+        source=(cid,"private-source",digest,"v1",100,"neon_object_storage",owner,None)
+        cur.fetchone.side_effect=[(True,),None,source,(1,0,None,"",{}),
+                                 (1,),(1,),(1,)]
+        storage=MagicMock(PROVIDER="neon_object_storage")
+        storage.get_object_version.return_value="v1"
+        track="WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nHello\n\n"
+        windows=[("window","en",track,n,duration) for n in (300000,600000,900000)]
+        return db,cur,storage,windows
+
+    def test_three_windows_share_one_transfer_and_commit_each_checkpoint(self):
+        from unittest.mock import patch
+        from backend.mobster.video_caption import process_one
+        db,cur,storage,windows=self.setup_batch()
+        with patch("backend.mobster.video_caption.download_bounded") as download, \
+             patch("backend.mobster.video_caption.transcribe_window",side_effect=windows) as transcribe:
+            self.assertTrue(process_one(db,storage,("whisper","model")))
+        download.assert_called_once()
+        self.assertEqual([call.args[3] for call in transcribe.call_args_list],[0,300000,600000])
+        updates=[call.args[1] for call in cur.execute.call_args_list
+                 if "processed_ms=%s,audio_duration_ms=%s" in call.args[0]]
+        self.assertEqual([params[0] for params in updates],["processing","processing","ready"])
+        self.assertEqual([params[3] for params in updates],[300000,600000,900000])
+        self.assertEqual(db.commit.call_count,4)
+
+    def test_shutdown_stops_after_committed_window(self):
+        from unittest.mock import patch, Mock
+        from backend.mobster.video_caption import process_one
+        db,cur,storage,windows=self.setup_batch()
+        with patch("backend.mobster.video_caption.download_bounded") as download, \
+             patch("backend.mobster.video_caption.transcribe_window",side_effect=windows) as transcribe:
+            self.assertTrue(process_one(db,storage,("whisper","model"),
+                                       should_stop=Mock(side_effect=[False,True])))
+        download.assert_called_once()
+        transcribe.assert_called_once()
+        updates=[call.args[1] for call in cur.execute.call_args_list
+                 if "processed_ms=%s,audio_duration_ms=%s" in call.args[0]]
+        self.assertEqual(updates[0][0],"pending")
+        self.assertEqual(updates[0][3],300000)
+
+    def test_lost_lease_stops_reuse(self):
+        from unittest.mock import patch
+        from backend.mobster.video_caption import process_one
+        db,cur,storage,windows=self.setup_batch()
+        def execute(query,*args):
+            cur.rowcount=0 if "processed_ms=%s,audio_duration_ms=%s" in query else 1
+        cur.execute.side_effect=execute
+        with patch("backend.mobster.video_caption.download_bounded"), \
+             patch("backend.mobster.video_caption.transcribe_window",side_effect=windows) as transcribe:
+            self.assertTrue(process_one(db,storage,("whisper","model")))
+        transcribe.assert_called_once()
