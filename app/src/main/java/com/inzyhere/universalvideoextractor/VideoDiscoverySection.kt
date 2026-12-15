@@ -74,6 +74,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableLongStateOf
+import java.time.Instant
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -288,11 +292,11 @@ fun VideoDiscoverySection(
     val liveSurface = initialFeedQuery.equals("Live videos", true)
     val navigationKey = if (liveSurface) "live" else "home"
     val memorySnapshot = remember(navigationCache, initialFeedQuery) {
-        navigationCache?.read(navigationKey, HomeNavigationSnapshot::class.java,
+        if (liveSurface) null else navigationCache?.read(navigationKey, HomeNavigationSnapshot::class.java,
             if (navigationKey == "live") 60_000L else 300_000L)
     }
     val diskSnapshot = remember(navigationCache, initialFeedQuery) {
-        if (memorySnapshot == null) navigationCache?.disk?.read(navigationKey) else null
+        if (!liveSurface && memorySnapshot == null) navigationCache?.disk?.read(navigationKey) else null
     }
     val navigationSnapshot = memorySnapshot ?: diskSnapshot?.let { saved ->
         HomeNavigationSnapshot(saved.rows.map { row ->
@@ -320,7 +324,7 @@ fun VideoDiscoverySection(
     val listState = rememberLazyListState(restoredIndex, navigationSnapshot?.offset ?: 0)
     androidx.compose.runtime.DisposableEffect(navigationCache, navigationKey) {
         onDispose {
-            if (!loading && videos.isNotEmpty()) {
+            if (!liveSurface && !loading && videos.isNotEmpty()) {
                 val anchor = listState.layoutInfo.visibleItemsInfo.firstOrNull { visible ->
                     videos.any { it.url == visible.key }
                 }?.key as? String
@@ -336,7 +340,7 @@ fun VideoDiscoverySection(
             }
         }
     }
-    MobsterFeedCheckpoint(navigationKey, navigationCache != null) {
+    MobsterFeedCheckpoint(navigationKey, !liveSurface && navigationCache != null) {
         if (!loading && feedQuery == initialFeedQuery && videos.isNotEmpty()) {
             val visible = listState.layoutInfo.visibleItemsInfo.firstOrNull { info -> videos.any { it.url == info.key } }
             val anchor = visible?.key as? String
@@ -367,6 +371,62 @@ fun VideoDiscoverySection(
     }
     var message by remember { mutableStateOf(if (navigationSnapshot == null) "Loading your feed…" else "Restored your feed") }
     val interestOwner by MobsterSession.accountId.collectAsState()
+    var communityRooms by remember(interestOwner, requestGeneration) { mutableStateOf(emptyList<MobsterNativeLiveApi.Room>()) }
+    var communityNext by remember(interestOwner, requestGeneration) { mutableStateOf<MobsterNativeLiveApi.Continuation?>(null) }
+    var communityLoaded by remember(interestOwner, requestGeneration) { mutableStateOf(false) }
+    var communityLoading by remember(interestOwner, requestGeneration) { mutableStateOf(false) }
+    var communityError by remember(interestOwner, requestGeneration) { mutableStateOf(false) }
+    var communityNoGrowth by remember(interestOwner, requestGeneration) { mutableIntStateOf(0) }
+    var communityRetry by remember(interestOwner, requestGeneration) { mutableIntStateOf(0) }
+    var communityClock by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    var communityWall by remember { mutableStateOf(Instant.now()) }
+
+    suspend fun loadCommunityRooms(cursor: MobsterNativeLiveApi.Continuation?) {
+        if (!liveSurface || !homeScreenResumed || showNativeRooms || showOpenDiscovery || communityLoading) return
+        val expectedOwner = interestOwner
+        val expectedGeneration = requestGeneration
+        communityLoading = true
+        communityError = false
+        try {
+            val result = MobsterNativeLiveApi.page(expectedOwner,cursor)
+            if (MobsterSession.accountId.value != expectedOwner || requestGeneration != expectedGeneration) return
+            val eligible = result.rooms.filter { room ->
+                room.state=="live" && Instant.now().isBefore(room.end) &&
+                    !isCreatorSuppressed(FeedEngagement.hiddenCreators(context),"Mobster",room.creator,room.creatorId)
+            }
+            val previous = communityRooms.size
+            val fresh = eligible.associateBy { it.roomId }
+            communityRooms = ((if (cursor==null) emptyList() else communityRooms.map { fresh[it.roomId] ?: it }) +
+                eligible).distinctBy { it.roomId }
+            communityNext = result.next
+            communityLoaded = true
+            communityNoGrowth = MobsterFeedIdentity.noGrowth(previous,communityRooms.size,communityNoGrowth)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (_: Exception) {
+            if (MobsterSession.accountId.value==expectedOwner && requestGeneration==expectedGeneration)
+                communityError=true
+        } finally { communityLoading=false }
+    }
+
+    LaunchedEffect(liveSurface,interestOwner,requestGeneration,homeScreenResumed,showNativeRooms,showOpenDiscovery,communityRetry) {
+        if (liveSurface && homeScreenResumed && !showNativeRooms && !showOpenDiscovery &&
+            (!communityLoaded || communityError)) {
+            loadCommunityRooms(if (communityLoaded) communityNext else null)
+        }
+    }
+    LaunchedEffect(liveSurface,homeScreenResumed) {
+        if (liveSurface && homeScreenResumed) while (true) {
+            communityClock=SystemClock.elapsedRealtime()
+            communityWall=Instant.now()
+            delay(5000)
+        }
+    }
+    MobsterAutomaticTail(listState,listOf("community",interestOwner,requestGeneration,communityRetry),4,
+        candidate={
+            if (liveSurface && homeScreenResumed && !showNativeRooms && !showOpenDiscovery &&
+                communityLoaded && !communityLoading && !communityError && communityNoGrowth<3) communityNext else null
+        }) { cursor -> loadCommunityRooms(cursor) }
+
     LaunchedEffect(interestOwner, homeScreenResumed) {
         if (homeScreenResumed) interestOwner?.let { MobsterCreatorSuppression.refresh(context, it) }
     }
@@ -403,7 +463,7 @@ fun VideoDiscoverySection(
         mutableStateOf<List<String>>(emptyList())
     }
     val rowsByKey = remember(videos, nativeMedia, nativeEnabled, liveSurface) {
-        mixNativeRows(if (liveSurface) videos.filter { it.isLive } else videos, if (nativeEnabled) nativeMedia else emptyList())
+        mixNativeRows(if (liveSurface) videos.filter { it.isLive && it.liveStatus !in setOf("is_upcoming","was_live","post_live","not_live") } else videos, if (nativeEnabled) nativeMedia else emptyList())
             .associateBy { it.first?.url ?: it.second!!.reference }
     }
     LaunchedEffect(rowsByKey) {
@@ -428,6 +488,17 @@ fun VideoDiscoverySection(
         }
     }
     val playbackRows = remember(mixedRows) { mixedRows.mapNotNull { it.first } }
+    val displayVideoRows = remember(mixedRows) {
+        mixedRows.associateBy { it.first?.url ?: "native:" + it.second!!.id }
+    }
+    val displayRoomRows = if (liveSurface) communityRooms.filter { communityWall.isBefore(it.end) }
+        .associateBy(::communityRoomKey) else emptyMap()
+    var previousCommunityOrder by remember(interestOwner,requestGeneration) { mutableStateOf(emptyList<String>()) }
+    val displayKeys = if (liveSurface) mergeCommunityLiveOrder(previousCommunityOrder,
+        displayRoomRows.keys.toList(),displayVideoRows.keys.toList()) else displayVideoRows.keys.toList()
+    if (liveSurface && previousCommunityOrder != displayKeys) SideEffect {
+        previousCommunityOrder=displayKeys
+    }
     var learnedCategories by remember(navigationCache, interestOwner) { mutableStateOf(homeFeedCategories()) }
     val selectedCategory = feedQuery.takeIf { it.isNotBlank() && initialFeedQuery.isBlank() }
     val feedCategories = (listOf("For you") + listOfNotNull(selectedCategory) +
@@ -622,7 +693,7 @@ fun VideoDiscoverySection(
         // Render the last successful page immediately, then revalidate it from the network.
         // A short TTL avoids treating cached discovery results as permanently fresh.
         run {
-            val cached = if (force || append) null else withContext(Dispatchers.IO) {
+            val cached = if (liveSurface || force || append) null else withContext(Dispatchers.IO) {
                 prefs.getString(cacheKey, null)
             }
             if (!currentRequest()) return
@@ -781,7 +852,7 @@ fun VideoDiscoverySection(
                     if (videos.isEmpty()) message = "Recommendations are temporarily unavailable. Pull to retry."
                 }
             } else {
-                val found = parseDiscoveryVideos(json)
+                val found = parseDiscoveryVideos(json).filter { !liveSurface || (it.isLive && it.liveStatus !in setOf("is_upcoming","was_live","post_live","not_live")) }
                 // Render provider results immediately. Account statistics are useful
                 // decoration, not a prerequisite for showing or starting the video.
                 val enrichedFound = found
@@ -797,7 +868,7 @@ fun VideoDiscoverySection(
                         )
                     }
                 }
-                if (!append && !refreshMode) playlists = foundPlaylists
+                if (!append && !refreshMode) playlists = if (liveSurface) emptyList() else foundPlaylists
                 val oldKeys = if (refreshMode) videos.mapTo(HashSet()) { MobsterFeedIdentity.key(it.url) } else emptySet()
                 val existingRows = if (append && !refreshMode) videos else emptyList()
                 val merged = MobsterFeedIdentity.merge(existingRows, enrichedFound.filterNot {
@@ -832,7 +903,7 @@ fun VideoDiscoverySection(
                     // An empty refresh must never erase the last usable feed.
                     if (!refreshMode || addedCount > 0) {
                         videos = renderedFeed
-                        if (refreshMode) playlists = foundPlaylists
+                        if (refreshMode) playlists = if (liveSurface) emptyList() else foundPlaylists
                     }
                     val enrichmentToken = accountToken
                     val youtubeItems = found.filter { it.platform.contains("youtube", true) }
@@ -965,6 +1036,7 @@ fun VideoDiscoverySection(
         refreshing = true
         refreshMode = true
         requestGeneration += 1
+        if (liveSurface) { videos=emptyList(); playlists=emptyList() }
         val nextLane = if (isGenericHomeDiscoveryQuery(feedQuery) && videos.isNotEmpty())
             (page.coerceIn(0, MobsterFeedDiskStore.MAX_PAGE) + 1) % (MobsterFeedDiskStore.MAX_PAGE + 1)
         else 0
@@ -1070,7 +1142,7 @@ fun VideoDiscoverySection(
     }
 
     // Warm only nearby static posters; live manifests remain on-demand.
-    MobsterArtworkLookahead(homeScreenResumed, requestGeneration, 640, 360) {
+    MobsterArtworkLookahead(homeScreenResumed && !liveSurface, requestGeneration, 640, 360) {
         val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
         if (last < 0) emptyList() else MobsterArtworkBudget.upcoming(
             last - videoItemsStartIndex, mixedRows.size,
@@ -1192,8 +1264,8 @@ fun VideoDiscoverySection(
     // Home feed playback is opt-in: scrolling only observes which card is
     // centred so an explicitly started inline player can be stopped when it
     // leaves the active position. Visibility never starts playback.
-    LaunchedEffect(listState, mixedRows, videoItemsStartIndex, homeScreenResumed) {
-        if (!homeScreenResumed) {
+    LaunchedEffect(listState, mixedRows, videoItemsStartIndex, homeScreenResumed, liveSurface) {
+        if (liveSurface || !homeScreenResumed) {
             // Release the inline composition, cancelling any unresolved source.
             // A deliberate native fullscreen/mini-player handoff keeps the
             // service session; Search explicitly stops it at its own boundary.
@@ -1223,23 +1295,23 @@ fun VideoDiscoverySection(
         }
     }
 
-    LaunchedEffect(listState, mixedRows, feedQuery, videoItemsStartIndex) {
+    LaunchedEffect(listState, mixedRows, feedQuery, videoItemsStartIndex, liveSurface) {
         var previouslyVisible = emptySet<String>()
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
-            mixedRows.getOrNull(info.index - videoItemsStartIndex)?.first?.let { video -> (info.index - videoItemsStartIndex) to video }
+            (info.key as? String)?.let(displayVideoRows::get)?.first?.let { video -> playbackRows.indexOf(video) to video }
         } }.collect { visible ->
             val currentUrls = visible.map { it.second.url }.toSet()
             visible.forEach { (position, video) ->
                 FeedEngagement.record(context, "impression", video.url, video.title,
                     video.uploader, video.platform, feedQuery,
-                    duration = video.duration.toLong(), surface = "home", position = position)
+                    duration = video.duration.toLong(), surface = if (liveSurface) "live" else "home", position = position)
             }
             (previouslyVisible - currentUrls).forEach { url ->
                 playbackRows.firstOrNull { it.url == url }?.let { departed ->
                     if (!FeedEngagement.wasWatched(context, departed.url)) {
                         FeedEngagement.record(context, "swipe_away", departed.url, departed.title,
                             departed.uploader, departed.platform, feedQuery,
-                            duration = departed.duration.toLong(), surface = "home",
+                            duration = departed.duration.toLong(), surface = if (liveSurface) "live" else "home",
                             position = playbackRows.indexOfFirst { it.url == departed.url })
                     }
                 }
@@ -1277,7 +1349,7 @@ fun VideoDiscoverySection(
         }
     }
 
-    MobsterStagingPoll(Pair(requestGeneration, feedQuery), homeScreenResumed,
+    MobsterStagingPoll(Pair(requestGeneration, feedQuery), homeScreenResumed && !liveSurface,
         eligible = {
             val batch = stagedVideos
             if (batch != null && !MobsterFeedStaging.fresh(android.os.SystemClock.elapsedRealtime(), batch.issued, liveSurface))
@@ -1308,7 +1380,7 @@ fun VideoDiscoverySection(
     val providerOwner by MobsterSession.accountId.collectAsState()
     val primaryProviderRows = rememberPrimaryProviderRows(
         providerOwner, if (liveSurface) "live" else "home", feedQuery,
-        requestGeneration, homeScreenResumed && !showNativeRooms && !showOpenDiscovery && !loading
+        requestGeneration, homeScreenResumed && !liveSurface && !showNativeRooms && !showOpenDiscovery && !loading
     )
     val visibleProviderRows = primaryProviderRows.filterNot { row ->
         videos.any { MobsterFeedIdentity.key(it.url) == MobsterFeedIdentity.key(row.sourcePage) }
@@ -1421,11 +1493,21 @@ fun VideoDiscoverySection(
         verticalArrangement = Arrangement.spacedBy(MobsterSpacing.lg)
     ) {
         if (liveSurface) item(key = "community-native-live") {
-            MobsterCommunityLiveRooms(revision = requestGeneration,
-                onBrowse = { leaveVideoSurface(); communityRoom = null; showNativeRooms = true },
-                onWatch = { room -> leaveVideoSurface(); communityRoom = room; showNativeRooms = true })
+            Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),
+                verticalAlignment=Alignment.CenterVertically) {
+                Text("Live now",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                TextButton(onClick={ leaveVideoSurface(); communityRoom=null; showNativeRooms=true }) { Text("Rooms") }
+                TextButton(onClick={ leaveVideoSurface(); showOpenDiscovery=true }) { Text("Sources") }
+            }
+            if (communityLoading && communityRooms.isEmpty()) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (communityError || (communityNoGrowth>=3 && communityNext!=null)) {
+                TextButton(onClick={
+                    communityNoGrowth=0
+                    if (communityError || !communityLoaded) communityRetry++
+                },enabled=!communityLoading) { Text("Retry native rooms") }
+            }
         }
-        if (message.isNotBlank() && mixedRows.isEmpty() && playlists.isEmpty()) {
+        if (message.isNotBlank() && displayKeys.isEmpty() && playlists.isEmpty()) {
             item {
                 Text(message, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1434,7 +1516,7 @@ fun VideoDiscoverySection(
         if (videos.isEmpty() && playlists.isEmpty() && loading) {
             items(1, key = { "initial-skeleton-$it" }) { FeedSkeletonCard() }
         }
-        items(playlists, key = { "playlist:${it.url}" }) { playlist ->
+        items(if (liveSurface) emptyList() else playlists, key = { "playlist:${it.url}" }) { playlist ->
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1462,7 +1544,19 @@ fun VideoDiscoverySection(
                 }
             }
         }
-        items(mixedRows, key = { it.first?.url ?: "native:" + it.second!!.id }) { (external, post) ->
+        items(displayKeys, key = { it }) { rowKey ->
+            val room = displayRoomRows[rowKey]
+            if (room != null) {
+                val canWatch = interestOwner!=null && homeScreenResumed && MobsterLivePlayback.configured &&
+                    room.viewerAccess && room.status(communityClock,communityWall)=="Live at last check"
+                CommunityNativeRoomCard(room,communityClock,communityWall,canWatch) {
+                    leaveVideoSurface()
+                    communityRoom=room.takeIf { canWatch }
+                    showNativeRooms=true
+                }
+                return@items
+            }
+            val (external,post) = displayVideoRows[rowKey] ?: return@items
             @Composable
             fun VideoRow(footer: (@Composable () -> Unit)? = null, nativeLike: (() -> Unit)? = null) {
                 val video = external ?: return
@@ -1534,8 +1628,30 @@ fun VideoDiscoverySection(
                             thumbnail = video.thumbnail)
                         Toast.makeText(context, if (saved) "Saved to your collection" else "Removed from saved videos", Toast.LENGTH_SHORT).show()
                     },
-                    onPlay = {
-                        FeedEngagement.record(context, "watch_start", video.url, video.title, video.uploader, video.platform, feedQuery, duration = video.duration.toLong(), surface = "home", position = playbackRows.indexOf(video), thumbnail = video.thumbnail)
+                    onPlay = play@{
+                        FeedEngagement.record(context, "watch_start", video.url, video.title, video.uploader, video.platform, feedQuery, duration = video.duration.toLong(), surface = if (liveSurface) "live" else "home", position = playbackRows.indexOf(video), thumbnail = video.thumbnail)
+                        if (liveSurface && video.isLive) {
+                            leaveVideoSurface()
+                            val provider=video.platform.trim().lowercase()
+                            val providerId=mobsterPulseProviderStreamId(provider,video.id,video.url)
+                            val streamId=providerId?.let { mobsterPulseStreamId(provider,it) }
+                            launchMobsterAudioOrActivity(context,Intent(VideoRequest.ACTION).apply {
+                                putExtra(VideoRequest.EXTRA_PLAYER_URL,video.url)
+                                putExtra(VideoRequest.EXTRA_PLAYER_TITLE,video.title)
+                                putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL,video.thumbnail)
+                                putExtra(VideoRequest.EXTRA_PLAYER_UPLOADER,video.uploader)
+                                putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM,video.platform)
+                                putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID,video.channelId)
+                                putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_URL,video.channelUrl)
+                                putExtra(VideoRequest.EXTRA_PLAYER_SURFACE,"live")
+                                if (streamId!=null) {
+                                    putExtra(VideoRequest.EXTRA_MOBSTER_LIVE_STREAM_ID,streamId)
+                                    putExtra(VideoRequest.EXTRA_MOBSTER_LIVE_PROVIDER,provider)
+                                    putExtra(VideoRequest.EXTRA_MOBSTER_LIVE_PROVIDER_STREAM_ID,providerId)
+                                }
+                            })
+                            return@play
+                        }
                         rememberWatched(context, video.title)
                         // Explicit user play overrides a previous "Open original" suppression.
                         suppressedAutoPlayUrl = ""
@@ -1600,7 +1716,7 @@ fun VideoDiscoverySection(
                 }
             } else Column {
                 VideoRow()
-                if (videos.firstOrNull()?.url == external?.url)
+                if (!liveSurface && videos.firstOrNull()?.url == external?.url)
                     PrimaryProviderShelf(visibleProviderRows, onOpen = ::openPrimarySource)
             }
         }
@@ -1608,7 +1724,7 @@ fun VideoDiscoverySection(
             item(key = "append-skeleton") { FeedSkeletonCard() }
         }
         item {
-            if (videos.isEmpty()) PrimaryProviderShelf(visibleProviderRows,onOpen=::openPrimarySource)
+            if (!liveSurface && videos.isEmpty()) PrimaryProviderShelf(visibleProviderRows,onOpen=::openPrimarySource)
             when {
                 loading -> Text("Loading more videos…", Modifier.fillMaxWidth().padding(8.dp),
                     style = MaterialTheme.typography.labelSmall,
@@ -1625,7 +1741,7 @@ fun VideoDiscoverySection(
                         scope.launch { load(feedQuery, page + 1, append = true) }
                     }) { Text("Retry") }
                 }
-                mixedRows.isNotEmpty() || playlists.isNotEmpty() -> Text("You're all caught up.", Modifier.fillMaxWidth().padding(8.dp),
+                displayKeys.isNotEmpty() || (!liveSurface && playlists.isNotEmpty()) -> Text("You're all caught up.", Modifier.fillMaxWidth().padding(8.dp),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 !loading -> Surface(
