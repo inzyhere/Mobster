@@ -352,6 +352,11 @@ private fun PlayerScreen(
     val motion = rememberMobsterPlayerMotion(Triple(url, startCompact, startFullscreen),
         initiallyExpanded = startFullscreen || !startCompact)
     val expansion = motion.progress
+    var sourceAspect by remember(url, contentContext) { mutableFloatStateOf(16f / 9f) }
+    var layoutAspect by remember(url, contentContext) { mutableFloatStateOf(16f / 9f) }
+    LaunchedEffect(sourceAspect, motion.dragging) {
+        if (!motion.dragging) layoutAspect = sourceAspect
+    }
     val recommendationScrollState = androidx.compose.runtime.key(url) { rememberLazyListState() }
     var description by remember(url) { mutableStateOf("") }
     var descriptionExpanded by remember(url) { mutableStateOf(false) }
@@ -710,13 +715,17 @@ private fun PlayerScreen(
     }
 
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomEnd) {
-        val compact = minOf(maxWidth * .52f, 230.dp, (maxHeight * .5f) * (16f / 9f))
-        val smallHeight = compact * (9f / 16f)
+        val statusInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val expandedHeaderHeight = minOf(48.dp + statusInset, maxHeight * .22f)
+        val geometry = mobsterWatchGeometry(maxWidth.value, maxHeight.value, layoutAspect, expandedHeaderHeight.value)
+        val compact = geometry.compactWidth.dp
+        val smallHeight = geometry.compactHeight.dp
+        val expandedVideoHeight = if (fullscreen) maxHeight else geometry.expandedVideoHeight.dp
+        val videoHeight = smallHeight + (expandedVideoHeight - smallHeight) * expansion
         val travel = with(LocalDensity.current) { (maxHeight - smallHeight).toPx().coerceAtLeast(1f) }
         val margin = (1f - expansion)
-        val bottomMargin = minOf(88.dp, (maxHeight - smallHeight).coerceAtLeast(0.dp))
-        val statusInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-        Column(Modifier.padding(end = 8.dp * margin, bottom = bottomMargin * margin)
+        val bottomMargin = geometry.compactBottomMargin.dp
+        Column(Modifier.padding(end = geometry.compactEndMargin.dp * margin, bottom = bottomMargin * margin)
             .width(compact + (maxWidth - compact) * expansion)
             .height(smallHeight + (maxHeight - smallHeight) * expansion)
             .graphicsLayer { translationY = motion.downwardOverdrag }
@@ -725,7 +734,7 @@ private fun PlayerScreen(
             .background(if (fullscreen) Color.Black else MaterialTheme.colorScheme.background)) {
             if (!fullscreen) {
                 // Clip shrinking chrome so no invisible hit areas survive in compact mode.
-                val headerHeight = (48.dp + statusInset) * expansion
+                val headerHeight = expandedHeaderHeight * expansion
                 Box(Modifier.fillMaxWidth().height(headerHeight).clipToBounds()
                     .mobsterPlayerDrag(motion, travel)
                     .graphicsLayer { alpha = ((expansion - .65f) / .35f).coerceIn(0f, 1f) }) {
@@ -740,8 +749,8 @@ private fun PlayerScreen(
 
             // A single stable player instance serves compact and fullscreen layouts.
             Box(
-                modifier = (if (fullscreen) Modifier.fillMaxSize()
-                    else Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                modifier = Modifier.fillMaxWidth().height(videoHeight).clipToBounds()
+                    .background(Color.Black)
                     // Keep the same gesture owner while the resolver, poster and
                     // decoded player replace each other inside this container.
                     .mobsterPlayerDrag(
@@ -776,6 +785,7 @@ private fun PlayerScreen(
                     onDownload = { showDownloadOptions = true },
                     presentationMotion = motion,
                     onMetadata = { description = it },
+                    onVideoAspect = { sourceAspect = it },
                     onPlayingChanged = {
                         playing = it
                         if (it) {
@@ -823,7 +833,7 @@ private fun PlayerScreen(
                 }
                 // Pulse is mounted only for an eligible currently-live session opened in Mobster.
                 // Ordinary VOD and third-party playback never receive this layer.
-                if (!liveStreamId.isNullOrBlank() &&
+                if (expansion > .9f && !motion.dragging && !liveStreamId.isNullOrBlank() &&
                     !liveProvider.isNullOrBlank() &&
                     !liveProviderStreamId.isNullOrBlank()
                 ) {
@@ -1164,7 +1174,8 @@ internal fun ResolvedMediaPlayer(
     attachActiveVideo: Boolean = false,
     initialPositionMs: Long = 0L,
     presentationMotion: MobsterPlayerMotion? = null,
-    onClosePlayer: (() -> Unit)? = null
+    onClosePlayer: (() -> Unit)? = null,
+    onVideoAspect: (Float) -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -1504,11 +1515,21 @@ internal fun ResolvedMediaPlayer(
         val currentPlayingChanged by rememberUpdatedState(onPlayingChanged)
         val currentPlaybackStarted by rememberUpdatedState(onPlaybackStarted)
         val currentProgress by rememberUpdatedState(onProgress)
+        val currentVideoAspect by rememberUpdatedState(onVideoAspect)
+        fun publishVideoAspect(size: androidx.media3.common.VideoSize) {
+            if (ownsPlayback() && size.width > 0 && size.height > 0) {
+                currentVideoAspect(mobsterWatchAspect(size.width, size.height, size.pixelWidthHeightRatio))
+            }
+        }
         var playerFailure by remember(pageUrl) { mutableStateOf("") }
         DisposableEffect(player, pageUrl, streamUrl, videoTrackUrl, audioTrackUrl, subtitleConfigurations, resolveAttempt, attachedExistingSource) {
             val listener = object : Player.Listener {
+                override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                    publishVideoAspect(videoSize)
+                }
                 override fun onRenderedFirstFrame() {
                     if (!ownsPlayback()) return
+                    publishVideoAspect(player.videoSize)
                     firstFrameRendered = true
                     playbackBuffering = false
                     // The service restores the playhead before prepare; never seek after the first frame.
@@ -1666,6 +1687,7 @@ internal fun ResolvedMediaPlayer(
                         attachedExistingSource = false
                         resolveAttempt += 1
                     } else {
+                        publishVideoAspect(player.videoSize)
                         currentPlayingChanged(player.playWhenReady && player.playbackState != Player.STATE_ENDED)
                         if (player.isPlaying) currentPlaybackStarted()
                     }

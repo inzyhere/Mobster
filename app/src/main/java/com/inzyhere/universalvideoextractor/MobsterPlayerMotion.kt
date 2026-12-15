@@ -173,3 +173,32 @@ internal fun Modifier.mobsterPlayerDrag(
         )
     }
 }
+
+/** The container follows the source shape without permitting extreme sizes to hide the watch details. */
+internal fun mobsterWatchAspect(width: Int, height: Int, pixelRatio: Float): Float {
+    if (width <= 0 || height <= 0 || !pixelRatio.isFinite() || pixelRatio <= 0f) return 16f / 9f
+    val ratio = width.toFloat() / height * pixelRatio
+    return if (ratio.isFinite() && ratio > 0f) ratio.coerceIn(9f / 16f, 21f / 9f) else 16f / 9f
+}
+
+internal data class MobsterWatchGeometry(
+    val compactWidth: Float,
+    val compactHeight: Float,
+    val expandedVideoHeight: Float,
+    val compactBottomMargin: Float,
+    val compactEndMargin: Float
+)
+
+/** All dimensions use the same units. Keep compact bounds inside even short split-screen windows. */
+internal fun mobsterWatchGeometry(width: Float, height: Float, aspect: Float, header: Float): MobsterWatchGeometry {
+    val w = width.coerceAtLeast(0f)
+    val h = height.coerceAtLeast(0f)
+    val ratio = aspect.takeIf { it.isFinite() && it > 0f }?.coerceIn(9f / 16f, 21f / 9f) ?: (16f / 9f)
+    val end = minOf(8f, w * .04f)
+    val expanded = minOf(w / ratio, h * .62f, (h - header.coerceAtLeast(0f)).coerceAtLeast(0f))
+    val compactHeightLimit = minOf(h * .32f, expanded)
+    val compactWidth = minOf(w * .52f, 230f, (w - end).coerceAtLeast(0f), compactHeightLimit * ratio)
+    val compactHeight = compactWidth / ratio
+    val bottom = minOf(88f, (h - compactHeight).coerceAtLeast(0f))
+    return MobsterWatchGeometry(compactWidth, compactHeight, expanded, bottom, end)
+}
