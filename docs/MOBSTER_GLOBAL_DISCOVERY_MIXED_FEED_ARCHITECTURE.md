@@ -9,6 +9,10 @@ Mobster should discover publicly accessible video content across the global web 
 
 Global discovery does not mean crawling every URL indiscriminately, promising that every web page can be indexed, or bypassing provider restrictions. Each source must have a permitted discovery and playback path. Unsupported, private, DRM-protected, deleted, region-blocked, or expired media must be represented honestly and must not be offered as playable.
 
+### Navigation and presentation constraint
+
+One shared discovery and ranking foundation does not imply that users must navigate a separate feed for every media type. Use the existing Home and immersive vertical experience as complementary entry points, with short video, currently-live content with Pulse, and eligible image posts in the vertical sequence. Native follows and external subscriptions are retrieval and ranking inputs, not a new Following feed. Preserve context-appropriate audio playback and other task-oriented workflows. Content-type-specific backend lanes may remain internal; they must not force new destinations or redundant user choices. See [binding product rule](MOBSTER_HASSLE_FREE_PRODUCT_RULE.md).
+
 ## 2. Logical architecture
 
 1. **Source registry** — records source/provider identity, permitted discovery mechanism, supported content types, quotas, attribution requirements, and playback capabilities.

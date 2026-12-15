@@ -42,6 +42,12 @@ The implementation must define and test the expressive vocabulary, on-stream vis
 
 This boundary applies to Mobster's own live-stream experience. It does not by itself remove distinct, explicitly supported actions against content on external platforms through their official APIs.
 
+## Hassle-free navigation (binding product decision)
+
+Mobster should not ask users to choose between numerous parallel feeds. Combine relevant formats in existing surfaces using shared discovery, following/subscriptions and ranking. An immersive vertical stream can include Shorts, verified live broadcasts with contextual Pulse, and image posts/carousels. Keep native and external relationship management accessible without making another discovery feed. Retain a dedicated audio player and other distinct task workflows only when they simplify the experience.
+
+The binding implementation and acceptance rules are in [Hassle-free product direction](MOBSTER_HASSLE_FREE_PRODUCT_RULE.md). Where older proposals conflict with this decision, follow the newer rule. This is a product direction, not a claim that current navigation has already been consolidated.
+
 ## Sequencing and boundaries
 
 Current roadmap remains: backend foundation; authentication/accounts; profiles; discovery/feed/Shorts/playback/download/live; individual user personalization; social features and cross-platform clients; community-wide aggregate intelligence last.
