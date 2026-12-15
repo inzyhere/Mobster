@@ -1149,6 +1149,8 @@ internal fun ResolvedMediaPlayer(
     var resolvedMimeType by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var resolvedHeight by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
     var preferredMaxVideoHeight by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
+    val currentNativeSession by MobsterSession.sessionGeneration.collectAsState()
+    var resolvedNativeSession by remember(pageUrl, contentContext) { mutableStateOf<Long?>(null) }
     var nativeQualityOverride by remember(pageUrl, contentContext) { mutableStateOf<String?>(null) }
     var requestedNativeQuality by remember(pageUrl, contentContext) { mutableStateOf<Int?>(null) }
     var resolvedNativeQuality by remember(pageUrl, contentContext) { mutableStateOf<Int?>(null) }
@@ -1203,6 +1205,8 @@ internal fun ResolvedMediaPlayer(
                 firstFrameRendered = binder.player.playbackState == Player.STATE_READY ||
                     binder.player.playbackState == Player.STATE_ENDED
                 attachedExistingSource = true
+                resolvedNativeSession = if (MediaPlaybackCache.isAccountScoped(pageUrl))
+                    MobsterSession.sessionGeneration.value else null
                 resolvedAttempt = attempt
                 return@LaunchedEffect
             }
@@ -1276,6 +1280,13 @@ internal fun ResolvedMediaPlayer(
                     " provider=" + json.optString("provider_id", "unknown")
             )
             if (json.optBoolean("ok")) {
+                val generation = json.optLong("native_session_generation", -1L)
+                if (MediaPlaybackCache.isAccountScoped(pageUrl) &&
+                    generation != MobsterSession.sessionGeneration.value) {
+                    error = "Playback account changed. Retry to reopen."
+                    return@LaunchedEffect
+                }
+                resolvedNativeSession = generation.takeIf { it >= 0L }
                 streamUrl = json.optString("url")
                 if (MobsterCommunityMedia.isReference(pageUrl)) resolvedNativeQuality = json.optInt("selected_quality",0)
                 videoTrackUrl = json.optString("video_url")
@@ -1371,8 +1382,10 @@ internal fun ResolvedMediaPlayer(
         }
     }
 
-    val resolved = resolvedAttempt == resolveAttempt && (attachedExistingSource || streamUrl.isNotBlank() ||
-        (videoTrackUrl.isNotBlank() && audioTrackUrl.isNotBlank()))
+    val staleNativeSession = MediaPlaybackCache.isAccountScoped(pageUrl) &&
+        resolvedNativeSession != null && resolvedNativeSession != currentNativeSession
+    val resolved = !staleNativeSession && resolvedAttempt == resolveAttempt &&
+        (attachedExistingSource || streamUrl.isNotBlank() || (videoTrackUrl.isNotBlank() && audioTrackUrl.isNotBlank()))
     if (!resolved) {
         Box(
             modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black),
@@ -1386,7 +1399,7 @@ internal fun ResolvedMediaPlayer(
                     contentScale = androidx.compose.ui.layout.ContentScale.Fit
                 )
             }
-            if (error.isBlank()) {
+            if (error.isBlank() && !staleNativeSession) {
                 androidx.compose.material3.CircularProgressIndicator()
             } else {
                 Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = .72f)))
@@ -1394,7 +1407,8 @@ internal fun ResolvedMediaPlayer(
                     Modifier.fillMaxWidth().padding(MobsterSpacing.md),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text(error, color = Color.White, style = MaterialTheme.typography.bodyMedium,
+                    Text(if (staleNativeSession) "Playback account changed. Retry to reopen." else error,
+                        color = Color.White, style = MaterialTheme.typography.bodyMedium,
                         maxLines = 3, overflow = TextOverflow.Ellipsis)
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         TextButton(onClick = {
@@ -1427,7 +1441,9 @@ internal fun ResolvedMediaPlayer(
             }
         } else {
         fun ownsPlayback() = playbackBinder?.currentPlaybackKey == pageUrl &&
-            playbackBinder?.isAudioOnlyPlayback == false
+            playbackBinder?.isAudioOnlyPlayback == false &&
+            (!MediaPlaybackCache.isAccountScoped(pageUrl) ||
+                resolvedNativeSession == MobsterSession.sessionGeneration.value)
         val evidenceOwner=MobsterFeedOwner.capture()
         val evidence=remember(pageUrl,evidenceOwner) { WatchEvidenceMeter() }
         var startedEvidence by remember(pageUrl,evidenceOwner) { mutableStateOf(false) }
@@ -1686,7 +1702,7 @@ internal fun ResolvedMediaPlayer(
                     playbackBinder?.submitVideo(context, VideoSource(
                         pageUrl, mediaTitle, thumbnailUrl, contentContext, resolvedMimeType,
                         streamUrl, httpHeaders, videoTrackUrl, videoHeaders, audioTrackUrl,
-                        audioHeaders, subtitleConfigurations
+                        audioHeaders, subtitleConfigurations, resolvedNativeSession
                     ), forceSourceReplacement = resolveAttempt > 0,
                         startPositionMs = pendingQualitySeekPositionMs.takeUnless { resolvedIsLive },
                         startPlaying = (recoveryPlayWhenReady ?: true) && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED),
