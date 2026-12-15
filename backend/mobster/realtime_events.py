@@ -61,10 +61,11 @@ def replay(connection, account_id, after=None, limit=64):
     # A missing initial cursor, retention gap, database restore or inconsistent
     # ledger requires a full authorized snapshot. Never silently skip changes.
     events=[(seq,topic) for _,seq,topic in rows if seq is not None]
-    reset=(after is None or after>head or
-           (after<head and (not events or events[0][0]!=after+1)) or
-           any(seq!=after+1+i or topic not in TOPICS for i,(seq,topic) in enumerate(events))
-           if after is not None else True)
+    reset = after is None or after > head
+    if not reset:
+        reset = ((after < head and not events) or
+                 any(seq != after+1+i or seq > head or topic not in TOPICS
+                     for i,(seq,topic) in enumerate(events)))
     if reset:
         return {"version":1,"cursor":str(head),"reset":True,"topics":list(TOPICS),
                 "events":[],"hasMore":False}
