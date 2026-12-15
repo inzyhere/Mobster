@@ -221,13 +221,15 @@ def change_comment(connection, account_id, payload):
         raise ValueError("invalid comment action")
     post, identifier = _id(payload["postId"]), _id(payload["commentId"])
     body = payload["body"]
-    if not isinstance(body, str) or not 1 <= len(body.strip()) <= 2000 or "\0" in body:
-        raise ValueError("comment must contain 1 to 2000 characters")
+    if not isinstance(body, str) or len(body.strip()) > 2000 or "\0" in body:
+        raise ValueError("comment must contain at most 2000 characters")
     body = body.strip()
+    attachment = _id(payload["attachmentId"]) if "attachmentId" in payload else None
+    if not body and not attachment:
+        raise ValueError("comment requires text or an attachment")
     with connection.cursor() as cur:
         _eligible(cur, owner, post)
         parent = _id(payload["parentId"]) if "parentId" in payload else None
-        attachment = _id(payload["attachmentId"]) if "attachmentId" in payload else None
         if attachment:
             _check_attachment(cur, owner, attachment)
         if parent:
