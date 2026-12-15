@@ -95,6 +95,7 @@ class MobsterPlaybackService : MediaSessionService() {
     private var intentCurrentIndex: Int = C.INDEX_UNSET
     private var mediaSession: MediaSession? = null
     private var activePlaybackKey: String? = null
+    private val restrictedOwner = MutableStateFlow<Any?>(null)
     @Volatile private var prepareStartedAtMs: Long = 0L
     private var bufferingStartedAtMs: Long = 0L
     private var bufferingEventCount: Int = 0
@@ -305,6 +306,7 @@ class MobsterPlaybackService : MediaSessionService() {
 
     private fun loadAudio(session: AudioUiSession, retry: Boolean = false,
                           restartAtBeginning: Boolean = false) {
+        restrictedOwner.value = null
         recordMusicListening(force = true)
         musicEvidence.discontinuity()
         if(restartAtBeginning) { musicEvidence=WatchEvidenceMeter(maxSampleGapMs=3500L); musicStarted=false }
@@ -441,18 +443,25 @@ class MobsterPlaybackService : MediaSessionService() {
     inner class LocalBinder : Binder() {
         val player: ExoPlayer
             get() = this@MobsterPlaybackService.player
-        internal fun beginRestrictedMedia() {
+        internal val restrictedMediaOwner: StateFlow<Any?> get() = restrictedOwner
+
+        internal fun beginRestrictedMedia(lease: Any): Boolean {
+            if (destroying) return false
             stopPlayback()
+            restrictedOwner.value = lease
             mediaSession?.release()
             mediaSession = null
             player.volume = 1f
             player.setAudioAttributes(AudioAttributes.DEFAULT, true)
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false).build()
+            return true
         }
 
-        internal fun endRestrictedMedia() {
-            if (activePlaybackKey == null && mediaSession == null) {
+        internal fun endRestrictedMedia(lease: Any) {
+            if (restrictedOwner.value !== lease) return
+            restrictedOwner.value = null
+            if (!destroying && activePlaybackKey == null && mediaSession == null) {
                 player.stop()
                 player.clearMediaItems()
             }
@@ -531,6 +540,7 @@ class MobsterPlaybackService : MediaSessionService() {
             startPlaying: Boolean = true,
             resumeSavedPosition: Boolean = true
         ) {
+            restrictedOwner.value = null
             val wasAudioOnly = activeAudioOnly
             activeAudioOnly = false
             cancelAudioQueue()
@@ -629,6 +639,7 @@ class MobsterPlaybackService : MediaSessionService() {
         }
 
         fun playAudioResolved(payload: String, playbackKey: String, managedAudio: Boolean = false) {
+            restrictedOwner.value = null
             if (!managedAudio) cancelAudioQueue()
             musicActive.value = true
             ensureMediaSession()
@@ -724,6 +735,7 @@ class MobsterPlaybackService : MediaSessionService() {
             startPositionMs: Long? = null,
             startPlaying: Boolean = true
         ) {
+            restrictedOwner.value = null
             if (!managedAudio) cancelAudioQueue()
             val wasAudioOnly = activeAudioOnly
             require(uri.scheme.equals("content", true) || uri.scheme.equals("file", true)) {
@@ -782,6 +794,7 @@ class MobsterPlaybackService : MediaSessionService() {
             player.prepare()
         }
         fun stopPlayback() {
+            restrictedOwner.value = null
             MobsterVideoHandoff.clearNative()
             recordMusicListening(force = true)
             cancelAudioQueue()
@@ -1446,6 +1459,7 @@ class MobsterPlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         destroying = true
+        restrictedOwner.value = null
         persistPlaybackPosition()
         progressHandler.removeCallbacksAndMessages(null)
         cancelAudioQueue()
