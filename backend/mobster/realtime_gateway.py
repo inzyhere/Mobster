@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from collections import defaultdict
 from .realtime_events import account_uuid, cursor_value, enabled, replay
 from .realtime_producers import drain
+from .realtime_followers import drain_followers
 from . import realtime_scopes as scopes
 from . import realtime_presence as presence
 
@@ -194,6 +195,18 @@ class Gateway:
                         await asyncio.get_running_loop().run_in_executor(self.executor,presence.cleanup,self.connect)
                     except Exception:
                         LOG.warning("Realtime presence cleanup unavailable")
+                # Bounded fan-out shares the existing relay; do not hold a
+                # publishing request open for its follower population.
+                try:
+                    for _ in range(4):
+                        processed=await asyncio.get_running_loop().run_in_executor(
+                            self.executor,drain_followers,self.connect)
+                        if not processed:
+                            break
+                    else:
+                        self.pending_wakeup.set()
+                except Exception:
+                    LOG.warning("Realtime follower relay unavailable")
                 for _ in range(8):
                     count=await asyncio.get_running_loop().run_in_executor(
                         self.executor,drain,self.connect)
