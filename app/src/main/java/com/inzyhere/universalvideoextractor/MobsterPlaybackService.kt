@@ -78,7 +78,9 @@ class MobsterPlaybackService : MediaSessionService() {
     private data class HomeRegisteredSource(
         val item: MediaItem,
         val source: MediaSource,
-        val index: Int
+        val index: Int,
+        val transportFingerprint: String?,
+        val expiresAtMs: Long
     )
 
     private lateinit var player: ExoPlayer
@@ -545,16 +547,25 @@ class MobsterPlaybackService : MediaSessionService() {
                 state.putString(KEY_ACTIVE_PLAYBACK_DESCRIPTOR, encryptPlaybackDescriptor(restoreDescriptor))
             } else state.remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR)
             state.putBoolean(KEY_PLAY_WHEN_READY, startPlaying).apply()
+            val descriptor = runCatching { JSONObject(restoreDescriptor) }.getOrNull()
+            val fingerprint = descriptor?.let(::mobsterTransportFingerprint)
+            val nowMs = SystemClock.elapsedRealtime()
+            val expiryMs = nowMs + (descriptor?.let {
+                PlaybackStreamResolver.cacheTtlMs(it, System.currentTimeMillis())
+            } ?: 0L)
             val managedSource = mediaItem?.let { item ->
                 val existing = preloadedHomeSources[item.mediaId]
-                if (forceSourceReplacement || existing == null || existing.item != item) {
+                if (existing == null || existing.item != item ||
+                    !mobsterCanReusePreload(existing.transportFingerprint, fingerprint,
+                        existing.expiresAtMs, nowMs, forceSourceReplacement)) {
                     // A retry can resolve the same page to a refreshed signed
                     // media URL. Replace the old preload entry instead of handing
                     // the player a stale source registered under the same page key.
                     existing?.let { preloadManager.remove(it.source) }
                     val ranking = homePreloadPolicy.currentIndex.takeIf { it != C.INDEX_UNSET } ?: 0
                     preloadManager.add(source, ranking)
-                    preloadedHomeSources[item.mediaId] = HomeRegisteredSource(item, source, ranking)
+                    preloadedHomeSources[item.mediaId] = HomeRegisteredSource(item, source, ranking,
+                        fingerprint, expiryMs)
                     preloadManager.invalidate()
                 }
                 preloadManager.getMediaSource(item)
@@ -1190,7 +1201,10 @@ class MobsterPlaybackService : MediaSessionService() {
         try {
             val json = JSONObject(payload)
             if (!json.optBoolean("ok")) return
-            if (PlaybackStreamResolver.cacheTtlMs(json, System.currentTimeMillis()) <= 0L) return
+            val ttlMs = PlaybackStreamResolver.cacheTtlMs(json, System.currentTimeMillis())
+            val fingerprint = mobsterTransportFingerprint(json) ?: return
+            if (ttlMs <= 0L) return
+            val nowMs = SystemClock.elapsedRealtime()
             // Never replace a source currently attached to the shared player
             // merely because a speculative resolution finished late.
             if (pageUrl == activePlaybackKey) return
@@ -1199,7 +1213,9 @@ class MobsterPlaybackService : MediaSessionService() {
             val item = createResolvedMediaItem(json, title, pageUrl)
             homePreloadPolicy.currentIndex = intentCurrentIndex.takeIf { it != C.INDEX_UNSET } ?: index
             preloadedHomeSources[pageUrl]?.let { existing ->
-                if (existing.item == item && existing.index == index) {
+                if (existing.item == item && existing.index == index &&
+                    mobsterCanReusePreload(existing.transportFingerprint, fingerprint,
+                        existing.expiresAtMs, nowMs, false)) {
                     preloadManager.setCurrentPlayingIndex(homePreloadPolicy.currentIndex)
                     preloadManager.invalidate()
                     return
@@ -1214,7 +1230,8 @@ class MobsterPlaybackService : MediaSessionService() {
                 "stage=media_source_built surface=home mode=preload " +
                     "media_source_build_ms=${SystemClock.elapsedRealtime() - mediaSourceBuildStartedAtMs}"
             )
-            preloadedHomeSources[pageUrl] = HomeRegisteredSource(item, source, index)
+            preloadedHomeSources[pageUrl] = HomeRegisteredSource(item, source, index,
+                fingerprint, nowMs + ttlMs)
             preloadManager.add(source, index)
             preloadManager.setCurrentPlayingIndex(homePreloadPolicy.currentIndex)
             preloadManager.invalidate()
