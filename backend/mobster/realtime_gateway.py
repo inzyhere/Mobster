@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from collections import defaultdict
 from .realtime_events import account_uuid, cursor_value, enabled, replay
 from .realtime_producers import drain
+from . import realtime_scopes as scopes
 
 LOG=logging.getLogger(__name__)
 PATH="/v1/realtime"
@@ -36,7 +37,7 @@ def credentials(scope, origins):
     return hashlib.sha256(match.group(1)).digest()
 
 
-def parse_frame(message, kind):
+def parse_object(message):
     if message.get("type")=="websocket.disconnect":
         raise EOFError()
     raw=message.get("text")
@@ -50,12 +51,35 @@ def parse_frame(message, kind):
             result[key]=value
         return result
     value=json.loads(raw,object_pairs_hook=pairs)
-    if not isinstance(value,dict) or set(value)!={"type","cursor"} or value["type"]!=kind:
+    if not isinstance(value,dict):
+        raise ValueError("invalid frame")
+    return value
+
+
+def parse_frame(message, kind):
+    value=parse_object(message)
+    if set(value)!={"type","cursor"} or value["type"]!=kind:
         raise ValueError("unexpected frame")
     cursor=value["cursor"]
     if kind=="resume" and cursor is None:
         return None
     return str(cursor_value(cursor))
+
+
+def parse_resume(message):
+    value=parse_object(message)
+    if set(value) not in ({"type","cursor"},{"type","cursor","scopes"}) or value["type"]!="resume":
+        raise ValueError("invalid resume")
+    cursor=None if value["cursor"] is None else str(cursor_value(value["cursor"]))
+    subscriptions=scopes.parse_scopes(value.get("scopes",[]))
+    return cursor,subscriptions
+
+
+def parse_scope_ack(message, expected_scope, revision):
+    value=parse_object(message)
+    if (set(value)!={"type","scope","revision"} or value["type"]!="ack_scope"
+        or value["scope"]!=scopes.public_scope(expected_scope) or value["revision"]!=revision):
+        raise ValueError("incorrect scope acknowledgment")
 
 
 def authorized_replay(connect,digest,expected_owner,cursor):
@@ -88,6 +112,7 @@ class Gateway:
         self.listen_dsn=listen_dsn
         self.origins=frozenset(origins)
         self.subscribers=defaultdict(set)
+        self.scope_subscribers=defaultdict(set)
         self.connections=0
         self.listener=None
         self.drainer=None
@@ -113,13 +138,23 @@ class Gateway:
                 ) as db:
                     await db.execute("LISTEN mobster_realtime_account")
                     await db.execute("LISTEN mobster_realtime_pending")
+                    await db.execute("LISTEN mobster_realtime_scope")
                     self.listening=True
                     self.wake()
+                    for group in self.scope_subscribers.values():
+                        for dirty,signal in group:
+                            dirty.set()
+                            signal.set()
                     self.pending_wakeup.set()
                     delay=1
                     async for notice in db.notifies():
                         if notice.channel == 'mobster_realtime_pending':
                             self.pending_wakeup.set()
+                            continue
+                        if notice.channel=='mobster_realtime_scope':
+                            for dirty,signal in self.scope_subscribers.get(notice.payload,()):
+                                dirty.set()
+                                signal.set()
                             continue
                         try:
                             self.wake(account_uuid(notice.payload))
@@ -199,12 +234,18 @@ class Gateway:
         await asyncio.wait_for(send({"type":"websocket.send","text":json.dumps(
             {"type":"events",**batch},separators=(",",":"))}),10)
 
+    async def scope_read(self,digest,owner,subscription):
+        return await asyncio.get_running_loop().run_in_executor(
+            self.executor,scopes.authorized_scope,self.connect,digest,owner,subscription)
+
     async def socket(self,scope,receive,send):
         owner=None
         signal=asyncio.Event()
         admitted=False
         pending=None
         code=1000
+        subscriptions=[]
+        scope_state={}
         try:
             first=await asyncio.wait_for(receive(),5)
             if first.get("type")!="websocket.connect":
@@ -221,7 +262,15 @@ class Gateway:
             owner,_=await self.read(digest,None,None)
             self.subscribers[owner].add(signal)
             await asyncio.wait_for(send({"type":"websocket.accept"}),5)
-            cursor=parse_frame(await asyncio.wait_for(receive(),10),"resume")
+            cursor,subscriptions=parse_resume(await asyncio.wait_for(receive(),10))
+            if subscriptions and not scopes.enabled():
+                code=1013
+                return
+            for sub in subscriptions:
+                dirty=asyncio.Event()
+                scope_state[sub]={"dirty":dirty,"due":0.0,"last":-1.0,"revision":None}
+                if sub[0]!="pulse":
+                    self.scope_subscribers[scopes.scope_key(sub)].add((dirty,signal))
             while True:
                 signal.clear()
                 _,batch=await self.read(digest,owner,cursor)
@@ -231,15 +280,37 @@ class Gateway:
                     if acknowledged!=batch["cursor"]:
                         raise ValueError("incorrect acknowledgment")
                     cursor=acknowledged
-                    if batch["hasMore"] or signal.is_set():
+                clock=asyncio.get_running_loop().time
+                for sub,state in scope_state.items():
+                    now=clock()
+                    if now<state["due"] and (not state["dirty"].is_set() or now-state["last"]<1):
                         continue
+                    state["dirty"].clear()
+                    snapshot=await self.scope_read(digest,owner,sub)
+                    stamp=scopes.revision(snapshot)
+                    state["last"]=clock()
+                    state["due"]=state["last"]+scopes.PERIODS[sub[0]]
+                    if stamp!=state["revision"]:
+                        await asyncio.wait_for(send({"type":"websocket.send","text":json.dumps(
+                            {"type":"scope","scope":scopes.public_scope(sub),"revision":stamp,**snapshot},
+                            separators=(",",":"))}),10)
+                        parse_scope_ack(await asyncio.wait_for(receive(),30),sub,stamp)
+                        state["revision"]=stamp
+                if batch["hasMore"] or signal.is_set():
+                    continue
+                timeout=45+random.random()*15
+                for state in scope_state.values():
+                    deadline=state["due"]
+                    if state["dirty"].is_set():
+                        deadline=min(deadline,state["last"]+1)
+                    timeout=min(timeout,max(0,deadline-clock()))
                 # Idle: either a committed NOTIFY or periodic repair/revocation
                 # check. No steady-state per-second HTTP polling or busy loop.
                 if pending is None:
                     pending=asyncio.create_task(receive())
                 wake=asyncio.create_task(signal.wait())
                 try:
-                    done,_=await asyncio.wait({pending,wake},timeout=45+random.random()*15,
+                    done,_=await asyncio.wait({pending,wake},timeout=timeout,
                                               return_when=asyncio.FIRST_COMPLETED)
                     if pending in done:
                         message=pending.result()
@@ -285,6 +356,13 @@ class Gateway:
                     group.discard(signal)
                     if not group:
                         self.subscribers.pop(owner,None)
+            for sub,state in scope_state.items():
+                key=scopes.scope_key(sub)
+                group=self.scope_subscribers.get(key)
+                if group is not None:
+                    group.discard((state["dirty"],signal))
+                    if not group:
+                        self.scope_subscribers.pop(key,None)
             if admitted:
                 self.connections-=1
             try:
