@@ -122,7 +122,7 @@ class DatabaseRateLimitMiddleware:
             return ("account-search", 30, 60)
         if path in {"/me/follow", "/me/block"}:
             return ("relationship-write", 30, 60)
-        if path == "/me/notifications":
+        if path in {"/me/notifications", "/me/notifications/preferences"}:
             return ("notification-write", 60, 60)
         if path == "/me/engagement":
             return ("engagement-sync", 30, 60)
