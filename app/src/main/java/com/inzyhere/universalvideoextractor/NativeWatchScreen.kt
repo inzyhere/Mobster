@@ -1182,14 +1182,25 @@ internal fun ResolvedMediaPlayer(
     val localProgressKey = remember(pageUrl, contentContext) {
         LocalPlaybackProgressStore.key(pageUrl, contentContext)
     }
+    var connectedBinder by remember { mutableStateOf<MobsterPlaybackService.LocalBinder?>(null) }
     var playbackBinder by remember { mutableStateOf<MobsterPlaybackService.LocalBinder?>(null) }
+    // Binding may finish while the Activity is backgrounded. Do not publish a
+    // new binder to the source-submission effect until this host is resumed.
+    LaunchedEffect(connectedBinder, lifecycle) {
+        val connected = connectedBinder
+        if (connected == null) playbackBinder = null
+        else lifecycle.withResumed {
+            if (connectedBinder === connected) playbackBinder = connected
+        }
+    }
     DisposableEffect(context) {
         val appContext = context.applicationContext
         val connection = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName, service: IBinder) {
-                playbackBinder = service as? MobsterPlaybackService.LocalBinder
+                connectedBinder = service as? MobsterPlaybackService.LocalBinder
             }
             override fun onServiceDisconnected(name: ComponentName) {
+                connectedBinder = null
                 playbackBinder = null
             }
         }
@@ -1202,6 +1213,7 @@ internal fun ResolvedMediaPlayer(
         }.getOrDefault(false)
         onDispose {
             if (bound) runCatching { appContext.unbindService(connection) }
+            connectedBinder = null
             playbackBinder = null
         }
     }
@@ -1694,7 +1706,7 @@ internal fun ResolvedMediaPlayer(
                 } else if (Uri.parse(pageUrl).scheme in setOf("file", "content")) {
                     playbackBinder?.playLocalMedia(Uri.parse(pageUrl), mediaTitle, pageUrl,
                         startPositionMs = pendingQualitySeekPositionMs,
-                        startPlaying = recoveryPlayWhenReady ?: true)
+                        startPlaying = (recoveryPlayWhenReady ?: true) && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
                 } else {
                     mediaSourceSubmittedAtMs = SystemClock.elapsedRealtime()
                     playbackBinder?.submitVideo(context, VideoSource(
@@ -1703,7 +1715,7 @@ internal fun ResolvedMediaPlayer(
                         audioHeaders, subtitleConfigurations
                     ), forceSourceReplacement = resolveAttempt > 0,
                         startPositionMs = pendingQualitySeekPositionMs.takeUnless { resolvedIsLive },
-                        startPlaying = recoveryPlayWhenReady ?: true,
+                        startPlaying = (recoveryPlayWhenReady ?: true) && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED),
                         resumeSavedPosition = !resolvedIsLive)
                 }
                 if (!attachedExistingSource && ownsPlayback()) {
