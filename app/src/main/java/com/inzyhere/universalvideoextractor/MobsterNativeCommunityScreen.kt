@@ -17,7 +17,7 @@ import org.json.JSONObject
 import java.util.UUID
 
 @Composable
-internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, creatorId: String? = null) {
+internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, creatorId: String? = null, startComposing: Boolean = false) {
     var profileTarget by remember(owner) { mutableStateOf<String?>(null) }
     profileTarget?.let { target ->
         BackHandler { profileTarget = null }
@@ -38,7 +38,7 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, cre
     var attachments by remember(owner) { mutableStateOf<List<JSONObject>>(emptyList()) }
     val attachment = attachments.firstOrNull()
     var showAttachments by remember(owner) { mutableStateOf(false) }
-    var composing by remember(owner) { mutableStateOf(false) }
+    var composing by remember(owner, startComposing) { mutableStateOf(startComposing && creatorId == null) }
     var posting by remember(owner) { mutableStateOf(false) }
     var followingBusy by remember(owner) { mutableStateOf<String?>(null) }
     var message by remember(owner) { mutableStateOf("") }
