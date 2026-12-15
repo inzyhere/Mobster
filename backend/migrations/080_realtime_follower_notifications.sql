@@ -48,3 +48,75 @@ $$;
 CREATE TRIGGER mobster_realtime_queue_follower_content
 AFTER INSERT OR UPDATE OF publication_state,visibility,moderation_state,rights_state,safety_state,availability_state,deleted_at
 ON content_item FOR EACH ROW EXECUTE FUNCTION mobster_realtime_queue_follower_content();
+
+
+-- Emit only approved replies to an eligible parent author. Existing creator
+-- post-comment notifications remain unchanged; avoid a second inbox item
+-- when the parent author is the creator.
+CREATE FUNCTION mobster_realtime_reply_notice() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE v_recipient uuid;
+BEGIN
+    IF NEW.state<>'approved' OR NEW.parent_id IS NULL THEN RETURN NULL; END IF;
+    IF TG_OP='UPDATE' THEN
+        IF OLD.state='approved' THEN RETURN NULL; END IF;
+    END IF;
+    SELECT p.author_id INTO v_recipient
+    FROM mobster_post_comment p
+    JOIN social_post sp ON sp.post_id=p.post_id
+    JOIN content_item ci ON ci.content_id=sp.post_id
+    JOIN fluxhub_account a ON a.account_id=p.author_id AND a.account_status='active'
+    JOIN fluxhub_account creator ON creator.account_id=sp.creator_account_id AND creator.account_status='active'
+    JOIN fluxhub_account actor ON actor.account_id=NEW.author_id AND actor.account_status='active'
+    WHERE p.comment_id=NEW.parent_id AND p.post_id=NEW.post_id
+      AND p.state='approved' AND p.parent_id IS NULL
+      AND p.author_id<>NEW.author_id AND p.author_id<>sp.creator_account_id
+      AND sp.visibility='public' AND sp.publication_state='published'
+      AND ci.visibility='public' AND ci.publication_state='published' AND ci.moderation_state='approved'
+      AND ci.rights_state IN ('pending','cleared') AND ci.safety_state='clean'
+      AND ci.availability_state='available' AND ci.deleted_at IS NULL
+      AND (sp.post_type='text' OR (ci.rights_state='cleared' AND EXISTS (
+        SELECT 1 FROM content_item asset WHERE asset.content_id=sp.attachment_content_id
+          AND asset.creator_account_id=sp.creator_account_id AND asset.media_type=sp.post_type
+          AND asset.source_type='catalogue_asset' AND asset.visibility='public'
+          AND asset.publication_state='published' AND asset.moderation_state='approved'
+          AND asset.rights_state='cleared' AND asset.safety_state IN ('clean','unscanned')
+          AND asset.availability_state='available' AND asset.deleted_at IS NULL)))
+      AND NOT EXISTS (SELECT 1 FROM account_block b
+        WHERE (b.blocker_account_id=p.author_id AND b.blocked_account_id IN (NEW.author_id,sp.creator_account_id))
+           OR (b.blocked_account_id=p.author_id AND b.blocker_account_id IN (NEW.author_id,sp.creator_account_id))
+           OR (b.blocker_account_id=NEW.author_id AND b.blocked_account_id=sp.creator_account_id)
+           OR (b.blocked_account_id=NEW.author_id AND b.blocker_account_id=sp.creator_account_id));
+    IF v_recipient IS NOT NULL THEN
+        INSERT INTO mobster_notification(notification_id,recipient_id,actor_id,kind,post_id)
+        VALUES(gen_random_uuid(),v_recipient,NEW.author_id,'comment_reply',NEW.post_id)
+        ON CONFLICT DO NOTHING;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+CREATE TRIGGER mobster_realtime_reply_notice
+AFTER INSERT OR UPDATE OF state ON mobster_post_comment
+FOR EACH ROW EXECUTE FUNCTION mobster_realtime_reply_notice();
+
+-- Reply removal can hide an existing inbox entry. Recheck on the next read;
+-- send a private invalidation to its parent author without a new notice.
+CREATE FUNCTION mobster_realtime_reply_removed() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE v_parent uuid; v_recipient uuid;
+BEGIN
+    IF OLD.state<>'approved' OR OLD.parent_id IS NULL THEN RETURN NULL; END IF;
+    IF TG_OP='UPDATE' THEN
+        IF NEW.state='approved' THEN RETURN NULL; END IF;
+    END IF;
+    SELECT author_id INTO v_recipient FROM mobster_post_comment
+        WHERE comment_id=OLD.parent_id AND post_id=OLD.post_id;
+    IF v_recipient IS NOT NULL AND v_recipient<>OLD.author_id THEN
+        PERFORM mobster_realtime_enqueue(v_recipient,'notifications');
+    END IF;
+    RETURN NULL;
+END;
+$$;
+CREATE TRIGGER mobster_realtime_reply_removed
+AFTER UPDATE OF state OR DELETE ON mobster_post_comment
+FOR EACH ROW EXECUTE FUNCTION mobster_realtime_reply_removed();
