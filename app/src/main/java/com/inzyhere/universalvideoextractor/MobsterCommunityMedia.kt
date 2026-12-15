@@ -16,11 +16,15 @@ internal object MobsterCommunityMedia {
         }
 
     suspend fun grant(owner: String, post: String, asset: Boolean = false,
-                      includeThumbnail: Boolean = false): JSONObject {
+                      includeThumbnail: Boolean = false, includeCaption: Boolean = false): JSONObject {
         val id = UUID.fromString(post).toString()
         val route = if (asset) "/community/assets/$id" else "/community/media/$id"
         val result = MobsterSession.authenticated("POST",
-            route + if (includeThumbnail) "?thumbnail=1" else "", expectedId = owner)
+            route + when {
+                includeThumbnail -> "?thumbnail=1"
+                includeCaption -> "?caption=1"
+                else -> ""
+            }, expectedId = owner)
         check(MobsterSession.accountId.value == owner && result.getString(if (asset) "assetId" else "postId") == id)
         val url = Uri.parse(result.getString("url"))
         check(url.scheme == "https" && !url.host.isNullOrBlank() && url.userInfo == null && url.fragment == null)
@@ -32,12 +36,13 @@ internal object MobsterCommunityMedia {
             check(isReference(url))
             val owner = MobsterSession.accountId.value ?: error("Sign in required")
             val asset = url.startsWith(prefix(true))
-            val media = grant(owner, url.removePrefix(prefix(asset)), asset)
+            val media = grant(owner, url.removePrefix(prefix(asset)), asset, includeCaption = true)
             check(media.getString("mediaType") in setOf("video","audio"))
             JSONObject().put("ok", true).put("url", media.getString("url"))
                 .put("mime_type", media.getString("mimeType"))
                 .put("provider_id", "mobster").put("mode", "direct")
-                .put("http_headers", JSONObject()).toString()
+                .put("http_headers", JSONObject())
+                .put("native_caption", media.optJSONObject("caption")).toString()
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) {
             JSONObject().put("ok", false).put("error_code","media_unavailable")
