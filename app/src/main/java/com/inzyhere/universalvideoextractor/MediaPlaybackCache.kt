@@ -199,7 +199,9 @@ private class ManifestAwareDataSource(
             path.endsWith(".m3u") || path in setOf("manifest", "playlist", "master", "index") ||
             normalizedPath.endsWith("/manifest") || normalizedPath.endsWith("/playlist") ||
             hasManifestQuery
-        val selected = (if (isManifest) manifestFactory else cachedFactory).createDataSource()
+        // Native HLS capability URLs must never become disk-cache entries.
+        val selected = (if (isManifest || MobsterCommunityMedia.isAdaptiveUri(dataSpec.uri))
+            manifestFactory else cachedFactory).createDataSource()
         transferListeners.forEach(selected::addTransferListener)
         active = selected
         return selected.open(dataSpec)
