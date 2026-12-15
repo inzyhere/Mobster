@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlaybackIdentityGateTest {
+    @Test fun inlinePlaybackYieldsToCompactOrExpandedWatchHost() {
+        assertTrue(mayControlWatchSurface(false, false))
+        assertFalse(mayControlWatchSurface(false, true))
+        assertTrue(mayControlWatchSurface(true, false))
+        assertTrue(mayControlWatchSurface(true, true))
+    }
+
     @Test fun sameUrlDifferentEpisodeIsNotAnAttachment() {
         assertTrue(matchesActiveVideoIdentity("url", "ep1", "url", "ep1", "url", true, false, null, 1))
         assertFalse(matchesActiveVideoIdentity("url", "ep1", "url", "ep2", "url", true, false, null, 1))
