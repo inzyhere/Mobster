@@ -261,7 +261,9 @@ internal class ShortsPlaybackCoordinator(context: Context) {
     /** Register a fully configured source. Duplicate URLs update their feed ranking. */
     fun register(mediaItem: MediaItem, mediaSource: MediaSource, index: Int,
                  standbyFactory: (() -> MediaSource)? = null) {
-        registerWithQuality(mediaItem,mediaSource,index,standbyFactory,0)
+        val quality = if (mediaItem.localConfiguration?.uri?.let(MobsterCommunityMedia::isAdaptiveUri) == true)
+            MobsterCommunityMedia.AUTO_QUALITY else 0
+        registerWithQuality(mediaItem,mediaSource,index,standbyFactory,quality)
     }
 
     private fun registerWithQuality(mediaItem: MediaItem, mediaSource: MediaSource, index: Int,
@@ -301,21 +303,24 @@ internal class ShortsPlaybackCoordinator(context: Context) {
     /** Replace only the active native item using an already-authorized fresh grant.
      * No network work here; retain paused state, position, volume and text selection.
      */
-    fun switchNativeQuality(mediaId: String, index: Int, raw: String): Boolean {
+    fun switchNativeQuality(mediaId: String, index: Int, raw: String,
+                            recovery: Boolean = false): Boolean {
         if (released || activeMediaId != mediaId || player.currentMediaItem?.mediaId != mediaId ||
-            !MobsterCommunityMedia.isReference(mediaId) || !player.isCurrentMediaItemSeekable ||
+            !MobsterCommunityMedia.isReference(mediaId) || (!recovery && !player.isCurrentMediaItemSeekable) ||
             player.isCurrentMediaItemLive) return false
         val previous = registered[mediaId] ?: return false
         if (previous.index != index) return false
         val payload = org.json.JSONObject(raw)
-        val quality = payload.optInt("selected_quality", -1)
-        if (!payload.optBoolean("ok") || quality !in setOf(0,144,240,360,480,720,1080))
+        val quality = payload.optInt("selected_quality", Int.MIN_VALUE)
+        if (!payload.optBoolean("ok") || quality !in setOf(MobsterCommunityMedia.AUTO_QUALITY,0,144,240,360,480,720,1080))
             return false
         val uri = android.net.Uri.parse(payload.optString("url"))
         if (uri.scheme != "https" || uri.host.isNullOrBlank() || uri.userInfo != null ||
             uri.fragment != null || uri.port !in setOf(-1,443)) return false
         val mime = payload.optString("mime_type")
-        if (mime !in setOf(MimeTypes.VIDEO_MP4, MimeTypes.VIDEO_WEBM)) return false
+        if (quality == MobsterCommunityMedia.AUTO_QUALITY) {
+            if (mime != MobsterCommunityMedia.HLS_MIME || !MobsterCommunityMedia.isAdaptiveUri(uri)) return false
+        } else if (mime !in setOf(MimeTypes.VIDEO_MP4, MimeTypes.VIDEO_WEBM)) return false
         val item = MediaItem.Builder().setMediaId(mediaId).setUri(uri).setMimeType(mime)
             .setSubtitleConfigurations(listOfNotNull(MobsterNativeCaption.configuration(payload,mediaId)))
             .build()
