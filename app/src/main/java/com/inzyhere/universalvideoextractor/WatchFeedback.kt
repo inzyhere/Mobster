@@ -20,7 +20,6 @@ internal fun WatchFeedback(url: String, title: String, creator: String, platform
     val account by MobsterSession.accountId.collectAsState()
     val post = url.takeIf { MobsterCommunityMedia.isReference(it) }
         ?.substringAfterLast('/')
-    var comments by remember(account, url) { mutableStateOf(false) }
     var report by remember(account, url) { mutableStateOf(false) }
     var more by remember(account, url) { mutableStateOf(false) }
     var satisfaction by remember(account, url, surface) {
@@ -28,15 +27,10 @@ internal fun WatchFeedback(url: String, title: String, creator: String, platform
     }
     val owner = account
     if (owner != null && post != null) {
-        if (comments) ModalBottomSheet(onDismissRequest = { comments = false }) {
-            MobsterNativeCommentScreen(owner, post) { comments = false }
-        }
         if (report) MobsterReportDialog(owner, post, null) { report = false }
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        if (owner != null && post != null) {
-            TextButton(onClick = { comments = true }) { Text("Comments") }
-        }
+        MobsterDiscussionAction(url, textAction = true)
         Spacer(Modifier.weight(1f))
         IconButton(onClick = { more = true }) {
             Icon(Icons.Outlined.MoreHoriz, contentDescription = "More video feedback")
