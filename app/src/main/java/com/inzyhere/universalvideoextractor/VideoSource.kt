@@ -54,9 +54,9 @@ internal fun MobsterPlaybackService.LocalBinder.submitVideo(
                     ?.let(Uri::parse)).build())
             .setSubtitleConfigurations(subtitles).build()
         val primary = MediaPlaybackCache.mediaSourceFactory(context.applicationContext,
-            if (separate) videoHeaders else headers).createMediaSource(item)
+            if (separate) videoHeaders else headers, playbackIdentity = page).createMediaSource(item)
         val media = if (separate) {
-            val sound = MediaPlaybackCache.mediaSourceFactory(context.applicationContext, audioHeaders)
+            val sound = MediaPlaybackCache.mediaSourceFactory(context.applicationContext, audioHeaders, playbackIdentity = page)
                 .createMediaSource(MediaItem.fromUri(audio))
             MergingMediaSource(true, primary, sound)
         } else primary

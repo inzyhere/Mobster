@@ -1668,9 +1668,9 @@ private fun ShortInlinePlayer(
                 mediaItem = MediaItem.Builder().setMediaId(pageUrl).setUri(videoTrack)
                     .setMimeType(MobsterInstantPlaybackEngine.inferMimeType(videoTrack, result.optString("mime_type")))
                     .setSubtitleConfigurations(subtitleConfigurations).build()
-                val videoSource = MediaPlaybackCache.mediaSourceFactory(context, videoHeaders)
+                val videoSource = MediaPlaybackCache.mediaSourceFactory(context, videoHeaders, playbackIdentity = pageUrl)
                     .createMediaSource(mediaItem)
-                val audioSource = MediaPlaybackCache.mediaSourceFactory(context, audioHeaders)
+                val audioSource = MediaPlaybackCache.mediaSourceFactory(context, audioHeaders, playbackIdentity = pageUrl)
                     .createMediaSource(MediaItem.fromUri(audioTrack))
                 mediaSource = MergingMediaSource(true, videoSource, audioSource)
                 android.util.Log.d(
@@ -1684,14 +1684,14 @@ private fun ShortInlinePlayer(
                     .setMimeType(if (progressiveMp4) MimeTypes.VIDEO_MP4 else
                         MobsterInstantPlaybackEngine.inferMimeType(stream, result.optString("mime_type")))
                     .setSubtitleConfigurations(subtitleConfigurations).build()
-                mediaSource = MediaPlaybackCache.mediaSourceFactory(context, streamHeaders)
+                mediaSource = MediaPlaybackCache.mediaSourceFactory(context, streamHeaders, playbackIdentity = pageUrl)
                     .createMediaSource(mediaItem)
                 // Only explicitly finite, progressive MP4 sources get a second
                 // independent MediaSource. Merged/live streams
                 // keep the existing single-player preload path.
                 if (video.duration in 1..180 && !result.optBoolean("is_live") &&
-                    progressiveMp4) {
-                    standbyFactory = { MediaPlaybackCache.mediaSourceFactory(context, streamHeaders).createMediaSource(mediaItem) }
+                    progressiveMp4 && !MobsterCommunityMedia.isReference(pageUrl)) {
+                    standbyFactory = { MediaPlaybackCache.mediaSourceFactory(context, streamHeaders, playbackIdentity = pageUrl).createMediaSource(mediaItem) }
                 }
                 android.util.Log.d(
                     "MobsterPlaybackMetrics",

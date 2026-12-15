@@ -408,3 +408,35 @@ source-handoff timing, account transition and playback continuity are not yet
 verified on a device. Recovery is reactive; no claim of seamless proactive
 HLS renewal or uninterrupted transport is made. No production change,
 migration, dependency, deployment, APK or CI dispatch.
+
+## Native playback disk-cache isolation
+
+Native community playback previously used the shared public disk-cache
+factory in video submission, Home preload, Shorts preparation and quality
+replacement. A signed transport URL is not an account-isolation boundary.
+The existing playback cache now chooses a single uncached source factory
+using the stable native community/music identity, not the CDN URL. Native
+audio playback and warm-up reuse that factory rather than constructing
+separate HTTP factories. The uncached path retains strict cross-protocol
+redirect handling, bounded connection/read timeouts, and DefaultDataSource
+support for inline captions. Public-media cache and external-provider
+routing remain unchanged.
+
+Native progressive Shorts no longer construct an independent speculative
+standby source; they retain the existing primary preload manager. This is a
+conservative choice to avoid duplicating short-lived account grants and
+extra native transport requests. Existing live authorization transport,
+explicit user-requested offline audio/downloads, and grant endpoints are
+unchanged. Previously cached bytes are not retroactively erased by this
+change; cache migration and account-transition playback ownership need
+separate review. Proactive HLS renewal remains pending rather than forcing
+a player restart on a timer.
+
+Static review confirmed identity propagation through the five modified
+playback source files, including both merged tracks, primary/preload,
+Shorts quality/recovery, and native audio. Three Robolectric regression
+cases added for native identity classification and inline-caption reading.
+The Android SDK/Media3 runtime is unavailable in this execution environment;
+no Android compilation, Robolectric execution, network capture, cache
+filesystem verification, or device playback was performed. No new
+dependencies, migration, production mutation, deployment, APK or CI.
