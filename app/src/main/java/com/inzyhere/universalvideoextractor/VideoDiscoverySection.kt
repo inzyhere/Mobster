@@ -2062,6 +2062,7 @@ private fun FeedVideoCard(
                                 tint = if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
+                    if (!video.isLive) MobsterDiscussionAction(video.url)
                     IconButton(onClick = ::toggleSaved) {
                         Icon(if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder, if (saved) "Remove from saved" else "Save",
                             modifier = Modifier.size(21.dp),
