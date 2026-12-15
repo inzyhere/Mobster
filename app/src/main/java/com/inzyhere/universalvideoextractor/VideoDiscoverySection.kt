@@ -364,15 +364,18 @@ fun VideoDiscoverySection(
     val homeLiveEnabled = !liveSurface && interestOwner != null && MobsterLivePlayback.configured &&
         isGenericHomeDiscoveryQuery(feedQuery)
     val roomDiscoveryEnabled = liveSurface || homeLiveEnabled
+    val communityBrowseVisible = roomDiscoveryEnabled && homeScreenResumed &&
+        !showNativeRooms && !showOpenDiscovery && communitySelection == null
 
     suspend fun loadCommunityRooms(cursor: MobsterNativeLiveApi.Continuation?) {
-        if (!roomDiscoveryEnabled || !homeScreenResumed || showNativeRooms || showOpenDiscovery || communityLoading) return
+        if (!communityBrowseVisible || communityLoading) return
         val expectedOwner = interestOwner
         val expectedGeneration = requestGeneration
         communityLoading = true
         communityError = false
         try {
             val result = MobsterNativeLiveApi.page(expectedOwner,cursor)
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if (MobsterSession.accountId.value != expectedOwner || requestGeneration != expectedGeneration) return
             val eligible = result.rooms.filter { room ->
                 room.state=="live" && Instant.now().isBefore(room.end) && (liveSurface || room.viewerAccess) &&
@@ -392,22 +395,22 @@ fun VideoDiscoverySection(
         } finally { communityLoading=false }
     }
 
-    LaunchedEffect(roomDiscoveryEnabled,interestOwner,requestGeneration,homeScreenResumed,showNativeRooms,showOpenDiscovery,communityRetry) {
-        if (roomDiscoveryEnabled && homeScreenResumed && !showNativeRooms && !showOpenDiscovery && communitySelection==null &&
+    LaunchedEffect(communityBrowseVisible,interestOwner,requestGeneration,communityRetry) {
+        if (communityBrowseVisible &&
             (!communityLoaded || communityError)) {
             loadCommunityRooms(if (communityLoaded) communityNext else null)
         }
     }
-    LaunchedEffect(roomDiscoveryEnabled,homeScreenResumed) {
-        if (roomDiscoveryEnabled && homeScreenResumed) while (true) {
+    LaunchedEffect(communityBrowseVisible) {
+        if (communityBrowseVisible) while (true) {
             communityClock=SystemClock.elapsedRealtime()
             communityWall=Instant.now()
             delay(5000)
         }
     }
-    MobsterAutomaticTail(listState,listOf("community",interestOwner,requestGeneration,communityRetry),4,
+    MobsterAutomaticTail(listState,listOf("community",interestOwner,requestGeneration,communityRetry,communityBrowseVisible),4,
         candidate={
-            if (roomDiscoveryEnabled && homeScreenResumed && !showNativeRooms && !showOpenDiscovery && communitySelection==null &&
+            if (communityBrowseVisible &&
                 communityLoaded && !communityLoading && !communityError && communityNoGrowth<3) communityNext else null
         }) { cursor -> loadCommunityRooms(cursor) }
 

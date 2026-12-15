@@ -38,6 +38,8 @@ internal data class MobsterRealtimeScope(val kind: String, val id: String,
     }
 }
 
+internal const val REALTIME_SCOPE_FALLBACK_GRACE_MS = 1_500L
+
 internal fun realtimeSequence(raw:String):Long {
     require(raw.isNotEmpty() && raw.all { it in '0'..'9' })
     return raw.toLong().also { require(it>=0) }
@@ -56,8 +58,11 @@ internal object MobsterRealtime {
     private data class Lease(val owner:String,val scope:MobsterRealtimeScope?)
     private val leases=linkedMapOf<Any,Lease>()
     private var activeOwner:String?=null
+    private val replay=RealtimeAccountCursor()
     private var activeScopes=listOf<MobsterRealtimeScope>()
-    private var cursor:String?=null
+    private var cursor:String?
+        get()=replay.cursor
+        set(value) { replay.cursor=value }
     private var generation=0L
     private var job:Job?=null
     private var revision=0L
@@ -83,8 +88,14 @@ internal object MobsterRealtime {
         }
     }
     private fun reconcile() {
-        val owner=MobsterSession.accountId.value?.takeIf { id -> leases.values.any { it.owner==id } }
-        val requested=leases.values.filter { it.owner==owner }.mapNotNull { it.scope }.distinct()
+        val account=MobsterSession.accountId.value
+        // The socket follows foreground leases; replay state follows the signed-in
+        // account. Backgrounding must not discard already-acknowledged revisions.
+        if (replay.switchAccount(account)) {
+            state.value=View(owner=account)
+        }
+        val owner=account?.takeIf { id -> leases.values.any { it.owner==id } }
+        val requested=leases.values.filter { it.owner==owner }.mapNotNull { it.scope }
         val last=requested.lastOrNull { it.kind!="reactions" }
         val reactionIds=requested.filter { it.kind=="reactions" }.map { it.id }.distinct().takeLast(12).sorted()
         val desired=when {
@@ -92,17 +103,14 @@ internal object MobsterRealtime {
             last==null -> emptyList()
             last.kind in setOf("chat","pulse") -> requested.filter {
                 it.id==last.id && it.kind in setOf("chat","pulse")
-            }.takeLast(2).sortedBy { it.kind }
+            }.distinctBy { it.kind }.takeLast(2).sortedBy { it.kind }
             else -> listOf(last)
         }
         if (owner==activeOwner && desired==activeScopes) return
         generation++
         job?.cancel()
         job=null
-        if (owner!=activeOwner) {
-            cursor=null
-            state.value=View(owner=owner)
-        } else state.value=state.value.copy(online=false,snapshots=emptyMap())
+        state.value=state.value.copy(online=false,snapshots=emptyMap())
         activeOwner=owner
         activeScopes=desired
         if (owner!=null) {

@@ -24,6 +24,8 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 
 /** Explicit opt-in room browsing, never attached to the existing player or feed cache. */
@@ -111,6 +113,7 @@ private fun NativeLiveRoomList(owner: String?, modifier: Modifier, onRefresh: ()
         val started = MobsterFeedMetrics.now()
         try {
             val result = MobsterNativeLiveApi.page(owner, cursor)
+            currentCoroutineContext().ensureActive()
             if (MobsterSession.accountId.value != owner) return
             val before = rooms.size
             rooms = (rooms + result.rooms).distinctBy { it.roomId }
@@ -140,7 +143,7 @@ private fun NativeLiveRoomList(owner: String?, modifier: Modifier, onRefresh: ()
     LaunchedEffect(resumed) {
         if (resumed && !initialComplete) load(null)
     }
-    MobsterAutomaticTail(list, owner, MobsterFeedLookahead.LIVE, candidate = {
+    MobsterAutomaticTail(list, owner to resumed, MobsterFeedLookahead.LIVE, candidate = {
         if (resumed && initialComplete && !busy && failure == null) next else null
     }) { cursor -> load(cursor) }
 

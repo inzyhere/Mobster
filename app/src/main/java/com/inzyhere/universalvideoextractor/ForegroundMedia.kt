@@ -17,22 +17,36 @@ internal fun ForegroundMedia(key: String, content: @Composable (ExoPlayer) -> Un
     val app = LocalContext.current.applicationContext
     val state by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     if (!state.isAtLeast(Lifecycle.State.RESUMED)) return
-    var binder by remember(key) { mutableStateOf<MobsterPlaybackService.LocalBinder?>(null) }
-    DisposableEffect(key) {
+    val lease = remember(key) { Any() }
+    var binder by remember(lease) { mutableStateOf<MobsterPlaybackService.LocalBinder?>(null) }
+    DisposableEffect(app, lease) {
+        var disposed = false
+        var connected: MobsterPlaybackService.LocalBinder? = null
         val connection = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName, service: IBinder) {
-                val local = service as MobsterPlaybackService.LocalBinder
-                local.beginRestrictedMedia()
+                if (disposed) return
+                val local = service as? MobsterPlaybackService.LocalBinder ?: return
+                if (!local.beginRestrictedMedia(lease)) return
+                connected = local
                 binder = local
             }
-            override fun onServiceDisconnected(name: ComponentName) { binder = null }
+            override fun onServiceDisconnected(name: ComponentName) {
+                if (disposed) return
+                connected = null
+                binder = null
+            }
         }
         val bound = app.bindService(Intent(app, MobsterPlaybackService::class.java)
             .setAction(MobsterPlaybackService.ACTION_LOCAL_BIND), connection, Context.BIND_AUTO_CREATE)
         onDispose {
-            binder?.endRestrictedMedia()
+            disposed = true
+            connected?.endRestrictedMedia(lease)
+            connected = null
             if (bound) app.unbindService(connection)
         }
     }
-    binder?.let { content(it.player) }
+    binder?.let { local ->
+        val owner by local.restrictedMediaOwner.collectAsState()
+        if (owner === lease) content(local.player)
+    }
 }

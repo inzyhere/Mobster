@@ -75,6 +75,7 @@ internal fun MobsterLiveChat(owner:String,room:String,modifier:Modifier=Modifier
     val resumed=lifecycle.isAtLeast(Lifecycle.State.RESUMED)
     val realtime by MobsterRealtime.view.collectAsState()
     val pushed=realtime.snapshots[subscription].takeIf { realtime.owner==owner && realtime.online }
+    val latestPushed by rememberUpdatedState(pushed)
     var messages by remember { mutableStateOf<List<LiveChatApi.Message>>(emptyList()) }
     var text by remember { mutableStateOf("") }
     var draft by remember { mutableStateOf<Pair<String,String>?>(null) }
@@ -106,11 +107,16 @@ internal fun MobsterLiveChat(owner:String,room:String,modifier:Modifier=Modifier
         if (!resumed) { messages=emptyList(); return@LaunchedEffect }
         if (!polling || pushed!=null) return@LaunchedEffect
         messages=emptyList()
+        // Give the shared socket time to deliver its initial scope snapshot.
+        delay(REALTIME_SCOPE_FALLBACK_GRACE_MS)
+        if (latestPushed != null) return@LaunchedEffect
         var backoff=5_000L
         while(true) {
             try {
                 val atTail=messages.isEmpty() || (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1)>=messages.lastIndex-1
                 val next=LiveChatApi.read(owner,room)
+                currentCoroutineContext().ensureActive()
+                if (latestPushed != null) return@LaunchedEffect
                 messages=next
                 readError=""
                 backoff=5_000L
