@@ -64,13 +64,17 @@ class VidzapApplication : Application(), Configuration.Provider {
                     MobsterNativePush.schedule()
                 }
                 startedActivities++
+                MobsterNativePush.setForeground(true)
                 mainHandler.removeCallbacks(pauseBackgroundPlayback)
             }
             override fun onActivityResumed(activity: android.app.Activity) = Unit
             override fun onActivityPaused(activity: android.app.Activity) = Unit
             override fun onActivityStopped(activity: android.app.Activity) {
                 startedActivities = (startedActivities - 1).coerceAtLeast(0)
-                if (startedActivities == 0) mainHandler.postDelayed(pauseBackgroundPlayback, 350L)
+                if (startedActivities == 0) {
+                    MobsterNativePush.setForeground(false)
+                    mainHandler.postDelayed(pauseBackgroundPlayback, 350L)
+                }
             }
             override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: android.os.Bundle) = Unit
             override fun onActivityDestroyed(activity: android.app.Activity) = Unit
