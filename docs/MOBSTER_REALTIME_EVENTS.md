@@ -68,3 +68,64 @@ HTTP replay is a recovery primitive, not the intended foreground transport.
 
 This phase is the journal and authenticated replay foundation only, not
 a working WebSocket gateway or completed app-wide notifications.
+
+
+## Phase 2 — optional authenticated ASGI WebSocket gateway
+
+The gateway is implemented in backend/mobster/realtime_gateway.py, with an
+optional ASGI entrypoint at backend/asgi.py. The current Render blueprint and
+Gunicorn WSGI entrypoint are deliberately unchanged. No new hosting service
+is required by this design. A rehearsal may install the separate runtime
+requirements and run from backend/:
+
+    pip install -r requirements-realtime.txt
+    uvicorn asgi:app --host 0.0.0.0 --port "$PORT" --workers 1 --ws websockets --ws-max-size 1024 --ws-max-queue 4 --ws-ping-interval 25 --ws-ping-timeout 20 --ws-per-message-deflate false --no-access-log
+
+Use a TLS-terminating trusted proxy for public WSS. Rehearsal needs migration
+076, MOBSTER_REALTIME_ENABLED=true, normal DATABASE_URL, and
+MOBSTER_REALTIME_LISTEN_DSN pointing to a direct, TLS-required PostgreSQL
+connection to the same database, not a transaction-pooler endpoint. Never
+put database credentials in client configuration. Without the feature flag
+or an available listener, new socket admission fails closed. Existing HTTP
+routes remain available via the WSGI bridge; streaming, large uploads,
+request limits and security middleware need parity tests before switching
+the deployed runtime. The direct listener may prevent Neon compute from
+autosuspending; verify actual free-tier compute usage before enabling.
+
+Protocol v1:
+- Connect to WSS /v1/realtime with the native Authorization: Bearer header.
+  No account selector, query-string token, cookies or arbitrary room names.
+  Origin headers, if present, must match configured exact origins
+  (MOBSTER_REALTIME_ALLOWED_ORIGINS). Android can connect without Origin.
+  Browser clients will require a separate short-lived ticket flow because
+  browser WebSocket APIs cannot set this header.
+- Client sends {"type":"resume","cursor":null} on initial connection, or the
+  decimal-string cursor of its last successfully processed batch.
+- Server sends {"type":"events", ...existing replay response fields}.
+  Client refreshes authorized snapshots or marks affected caches dirty
+  durably, then sends {"type":"ack","cursor":"<received cursor>"}.
+  A reset requires invalidation of all listed topics before acknowledging.
+- At most one outstanding batch. The server requires matching acknowledgment
+  within 30 seconds. A slow consumer or transient failure reconnects from
+  its last applied cursor with client-side exponential jittered backoff.
+  The transport is at-least-once; duplicate invalidations are harmless.
+- Native credential expiry/revocation is checked before each replay and
+  periodically during idle repair (45–60 seconds, plus DB queue latency).
+  After upgrade, 4401 indicates expired/revoked credentials, 4400 invalid
+  protocol, 1013 temporary capacity/unavailability. Before upgrade,
+  server/proxy may expose the rejection as HTTP 403 instead. A client
+  must refresh its native token silently through the existing session flow,
+  never request an unnecessary login.
+- A single direct PostgreSQL LISTEN connection per process dispatches
+  private account wakeups; the journal remains authoritative. Wakeups are
+  coalesced; listener reconnection wakes all local subscribers. Periodic
+  repair catches a missed NOTIFY. No per-socket listener/database connection.
+  A four-thread bounded database executor and 128 concurrent transport slots
+  per process plus burst/refill admission shaping protect this initial
+  runtime. These are process resource bounds, not account/session lifetime
+  limits. Distributed admission, fairness, latency and load need rehearsal.
+
+Current scope is account invalidation delivery only. Room subscriptions,
+public content fan-out, remaining producers, Android connection/reconnect
+implementation, notification UI and background push remain pending.
+No deployed WSS endpoint or real PostgreSQL integration test is claimed.

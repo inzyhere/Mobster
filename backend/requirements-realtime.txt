@@ -1,0 +1,5 @@
+# Opt-in ASGI runtime; existing WSGI requirements remain unchanged.
+-r requirements.txt
+a2wsgi>=1.10.8,<2
+uvicorn>=0.35,<1
+websockets>=15.0.1,<17
