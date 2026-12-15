@@ -126,3 +126,29 @@ The existing ranked-feed candidate query now selects its bounded window in a MAT
 Verification: read-only Neon SQL comparisons of the original and transformed base queries returned identical ordered row values in 7 scenarios (Home, Shorts, Music, signed Home, topic, creator, pending). Another 7 comparisons with native catalogue, suppression, actual selected pending/creator IDs and hybrid strict predicates were identical; several cases had no matching rows. A synthetic PostgreSQL CTE with 1,000 candidates and 4,002 topic associations returned identical ordered results for the bounded 81 candidates, including 27 untagged candidates. This is structural/equivalence validation, not a latency benchmark. Two Python regression cases authored, not executed. Full repository/runtime tests remain pending.
 
 Release blocker discovered: production's highest recorded migration is 060, and the native Music relevance function mobster_music_search_tier(text,text,text,boolean) from migration 089 is absent in both production and the existing native migration rehearsal branch. The attempted live Music relevance SQL comparison failed for that reason. Rehearse and reconcile pending migrations before deploying current source; do not apply production DDL as part of this optimization. Redundant auth writes, remaining transaction and N+1 audits, and populated-table benchmarks remain pending. No database mutations, production deployment, APK or manual CI dispatch.
+
+## Authentication activity-write checkpoint
+
+Every bearer validation still checks its exact digest, revocation, access expiry
+and active account in PostgreSQL. Session activity metadata (not passkey usage)
+is now touched at most once per 60 seconds per session through ordinary bearer
+checks; token rotation retains its existing timestamp update. A recent session
+uses one read and no update. Null/old timestamps use a conditional UPDATE with
+the same credential gates and a RETURNING owner. A lost update race revalidates
+the current credential before returning; no authentication cache, token
+lifetime change or new dependency. The 60-second granularity is an intentional
+activity telemetry tradeoff; no session expiration or revocation uses this
+timestamp in the inspected authentication paths. Rehearsal catalog inspection
+found no function, view, index or constraint depending on it; the session
+revocation trigger is unchanged.
+
+Real PostgreSQL probes on the migrated rehearsal branch used the exact new
+lookup and touch SQL with synthetic rolled-back fixtures: first touch, 100
+recent reads, redundant touch rejection, exact 60-second boundary, old digest
+rejection after rotation, revoked, expired and suspended-owner rejection.
+Zero probe accounts remained. The inactive-account fixture initially used an
+invalid enum value; the corrected suspended-account probe passed. Six Python
+mock regression cases added but not executed here. No true concurrent
+multi-connection load test or measured latency/WAL improvement yet. No
+production database writes, deployment, APK or CI dispatch. Connection pool
+runtime validation remains pending.
