@@ -1468,7 +1468,7 @@ fun VideoDiscoverySection(
                                 putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, video.platform)
                                 putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID, video.channelId)
                                 putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_URL, video.channelUrl)
-                                putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, "home")
+                                putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, if (video.isLive) "live" else "home")
                                 if (video.isLive) {
                                     val provider = video.platform.trim().lowercase()
                                     val providerId = mobsterPulseProviderStreamId(provider, video.id, video.url)
@@ -1543,11 +1543,15 @@ fun VideoDiscoverySection(
                         } else {
                             VideoPresentation.close()
                             MobsterPlaybackService.selectExplicitVideo(video.url)
+                            val liveProvider = video.platform.trim().lowercase()
+                            val providerId = if (video.isLive) mobsterPulseProviderStreamId(liveProvider, video.id, video.url) else null
+                            val liveId = providerId?.let { mobsterPulseStreamId(liveProvider, it) }
                             MobsterVideoHandoff.rememberNative(
                                 PlayerQueueItem(url = video.url, title = video.title, thumbnail = video.thumbnail,
                                     uploader = video.uploader, platform = video.platform,
                                     channelId = video.channelId, channelUrl = video.channelUrl),
-                                if (video.isLive) "live" else "home", handoffQueue()
+                                if (video.isLive) "live" else "home", handoffQueue(),
+                                liveId, liveProvider.takeIf { liveId != null }, providerId
                             )
                             activePlayer = video
                         }
