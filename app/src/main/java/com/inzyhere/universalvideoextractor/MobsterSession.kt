@@ -45,6 +45,8 @@ internal object MobsterSession {
     private var session: JSONObject? = null
     private val owner = MutableStateFlow<String?>(null)
     val accountId = owner.asStateFlow()
+    // Changes on accept/forget, not ordinary token rotation. One source of truth.
+    val sessionGeneration = readFence.sessionGeneration
 
     fun initialize(context: Context) {
         MobsterNativePush.initialize(context)
