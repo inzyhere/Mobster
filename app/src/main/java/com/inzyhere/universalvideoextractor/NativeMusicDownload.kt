@@ -31,10 +31,23 @@ internal object NativeMusicDownload {
     private val extensions = mapOf("audio/mpeg" to "mp3", "audio/mp3" to "mp3",
         "audio/flac" to "flac", "audio/ogg" to "ogg", "application/ogg" to "ogg", "audio/mp4" to "m4a")
 
+    private val assetExtensions = extensions + mapOf("video/mp4" to "mp4", "video/webm" to "webm",
+        "image/jpeg" to "jpg", "image/png" to "png", "image/gif" to "gif", "image/webp" to "webp",
+        "image/bmp" to "bmp")
+    private fun assetId(key: String): String? = key.takeIf(MobsterCommunityMedia::isReference)
+        ?.substringAfterLast('/')
+    private suspend fun ownerGrant(key: String, owner: String): org.json.JSONObject {
+        val id = assetId(key) ?: throw Denied()
+        val query = if ("/community/assets/" in key) "?published=1" else "?published=1&post=1"
+        return MobsterSession.authenticated("GET", "/catalogue/assets/$id/download-url$query", expectedId = owner)
+    }
+
     fun taskTag(owner: String?, key: String?): String? {
-        val id = key?.let(MobsterMusicFeedApi::contentId) ?: return null
         val account = runCatching { java.util.UUID.fromString(owner).toString() }.getOrNull() ?: return null
-        return "native-audio:" + account + ":" + id
+        val value = key ?: return null
+        MobsterMusicFeedApi.contentId(value)?.let { return "native-audio:$account:$it" }
+        val id = assetId(value) ?: return null
+        return "native-asset:$account:" + (if ("/community/assets/" in value) "asset:" else "post:") + id
     }
 
     suspend fun enqueueWithFeedback(context: Context, track: PlayerQueueItem, owner: String) {
@@ -43,8 +56,12 @@ internal object NativeMusicDownload {
                 enqueueLock.withLock {
                     check(MobsterSession.accountId.value == owner)
                     // The feed hint may have become stale. Do not enqueue a denied track.
-                    if (!MobsterMusicFeedApi.canDownload(track.url, owner)) throw Denied()
-                    val id = MobsterMusicFeedApi.contentId(track.url) ?: error("Invalid track")
+                    val ownedAsset = MobsterCommunityMedia.isReference(track.url)
+                    if (ownedAsset) {
+                        val grant = ownerGrant(track.url, owner)
+                        if (grant.optString("requestedId") != assetId(track.url) ||
+                            grant.optString("mimeType") !in assetExtensions) throw Denied()
+                    } else if (!MobsterMusicFeedApi.canDownload(track.url, owner)) throw Denied()
                     val account = java.util.UUID.fromString(owner).toString()
                     val root = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
                     val directory = File(root, "mobster_jobs/" + java.util.UUID.randomUUID())
@@ -67,7 +84,7 @@ internal object NativeMusicDownload {
                         File(directory, "control").delete()
                         val data = Data.Builder()
                             .putString(DownloadWorker.KEY_URL, track.url)
-                            .putString(DownloadWorker.KEY_FORMAT, DownloadWorker.NATIVE_AUDIO_FORMAT)
+                            .putString(DownloadWorker.KEY_FORMAT, if (ownedAsset) DownloadWorker.NATIVE_ASSET_FORMAT else DownloadWorker.NATIVE_AUDIO_FORMAT)
                             .putString(DownloadWorker.KEY_NATIVE_OWNER, account)
                             .putString(DownloadWorker.KEY_TITLE, track.title.take(300))
                             .putString(DownloadWorker.KEY_JOB_DIR, directory.absolutePath).build()
@@ -83,7 +100,7 @@ internal object NativeMusicDownload {
             }
             Toast.makeText(context, if (queued) "Download queued" else "Already queued", Toast.LENGTH_SHORT).show()
         } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { Toast.makeText(context, "Could not queue audio", Toast.LENGTH_SHORT).show() }
+        catch (_: Exception) { Toast.makeText(context, "Download unavailable", Toast.LENGTH_SHORT).show() }
     }
 
     private fun checkpoint(directory: File) = AtomicFile(File(directory, "native-transfer.identity"))
@@ -101,7 +118,8 @@ internal object NativeMusicDownload {
 
     suspend fun transfer(key: String, owner: String, title: String, directory: File, control: File,
                          progress: suspend (Int) -> Unit): File {
-        val id = MobsterMusicFeedApi.contentId(key) ?: throw Denied()
+        val ownedAsset = MobsterCommunityMedia.isReference(key)
+        val id = (if (ownedAsset) assetId(key) else MobsterMusicFeedApi.contentId(key)) ?: throw Denied()
         fun checkOwner() {
             if (MobsterSession.accountId.value != owner) throw Denied()
             when (runCatching { control.takeIf { it.exists() }?.readText()?.trim() }.getOrNull()) {
@@ -111,7 +129,7 @@ internal object NativeMusicDownload {
         }
         val grant = try {
             checkOwner()
-            MobsterMusicFeedApi.downloadGrant(key, owner)
+            if (ownedAsset) ownerGrant(key, owner) else MobsterMusicFeedApi.downloadGrant(key, owner)
         } catch (e: CancellationException) { throw e }
         catch (e: Interrupted) { throw e }
         catch (e: Denied) { clearPartial(directory); throw e }
@@ -120,8 +138,11 @@ internal object NativeMusicDownload {
             throw Temporary()
         } catch (_: Exception) { throw Temporary() }
         val hash = grant.optString("sha256")
-        val ext = extensions[grant.optString("mimeType")]
-        if (ext == null || grant.optString("contentId") != id || !hash.matches(Regex("[0-9a-f]{64}")) ||
+        val ext = (if (ownedAsset) assetExtensions else extensions)[grant.optString("mimeType")]
+        val verifiedId = grant.optString(if (ownedAsset) "requestedId" else "contentId")
+        val expectedSize = if (ownedAsset) grant.optLong("sizeBytes", -1) else -1L
+        if (ext == null || verifiedId != id || (ownedAsset && expectedSize !in 1L..MAX_BYTES) ||
+            !hash.matches(Regex("[0-9a-f]{64}")) ||
             grant.optInt("expiresInSeconds") !in 1..300) {
             clearPartial(directory); throw Denied()
         }
@@ -130,7 +151,8 @@ internal object NativeMusicDownload {
         if (url.protocol != "https" || url.host.isBlank() || url.userInfo != null || url.ref != null) {
             clearPartial(directory); throw Denied()
         }
-        val safeTitle = title.map { if (it.isLetterOrDigit() || it in " -_") it else '_' }
+        val fileTitle = if (ownedAsset) grant.optString("fileName").substringBeforeLast('.').ifBlank { title } else title
+        val safeTitle = fileTitle.map { if (it.isLetterOrDigit() || it in " -_") it else '_' }
             .joinToString("").trim().take(80).ifBlank { "Mobster audio" }
         val temporary = partial(directory)
         val identity = "native-v1:" + owner + ":" + id + ":" + hash + ":" + ext
@@ -191,7 +213,7 @@ internal object NativeMusicDownload {
             // A fully verified partial can exist after a pause during publication.
             // Hash once for verification; rebuild the digest if bytes are incomplete.
             hashPrefix()
-            val complete = copied > 0L && hex(digest.digest()) == hash
+            val complete = copied > 0L && (!ownedAsset || copied == expectedSize) && hex(digest.digest()) == hash
             if (!complete) {
                 digest = MessageDigest.getInstance("SHA-256")
                 var connection = open(copied)
@@ -219,6 +241,7 @@ internal object NativeMusicDownload {
                     // Obtain a fresh grant on the next WorkManager attempt.
                     throw Temporary()
                 } else throw Denied()
+                if (ownedAsset && total > 0L && total != expectedSize) throw Denied()
                 val encoding = connection.getHeaderField("Content-Encoding")
                 if (!encoding.isNullOrBlank() && !encoding.equals("identity", true)) throw Denied()
                 var lastPercent = -1
@@ -230,7 +253,8 @@ internal object NativeMusicDownload {
                             val n = input.read(buffer)
                             if (n < 0) break
                             copied += n
-                            if (copied > MAX_BYTES || (total > 0L && copied > total)) throw Denied()
+                            if (copied > MAX_BYTES || (total > 0L && copied > total) ||
+                                (ownedAsset && copied > expectedSize)) throw Denied()
                             digest.update(buffer, 0, n)
                             out.write(buffer, 0, n)
                             val percent = if (total > 0L) (copied * 100 / total).toInt().coerceIn(0, 99) else 0
@@ -239,7 +263,8 @@ internal object NativeMusicDownload {
                     }
                 }
                 checkOwner()
-                if (copied <= 0L || (total > 0L && copied != total)) throw Temporary()
+                if (copied <= 0L || (total > 0L && copied != total) ||
+                    (ownedAsset && copied != expectedSize)) throw Temporary()
                 if (hex(digest.digest()) != hash) throw Denied()
             }
             checkOwner()
