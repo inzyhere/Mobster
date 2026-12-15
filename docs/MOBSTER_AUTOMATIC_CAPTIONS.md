@@ -61,9 +61,7 @@ window. Only a complete track is delivered to viewers; source changes discard
 old checkpoints. Tracks exceeding the existing delivery budget are marked
 unsupported rather than truncated.
 
-The worker currently re-downloads and verifies the immutable original and
-re-decodes bounded PCM for each window. This trades throughput for restart
-recovery and avoids durable temporary audio storage. The 128 MiB source limit
+The worker reuses the verified immutable original and decoded PCM for up to three five-minute windows in one private temporary directory. Each window commits a checkpoint and renews the lease before another begins. A subsequent batch or restart retrieves the source again. The 128 MiB source limit
 still applies. Mixed-language windows can detect different languages; the final
 track label reflects the dominant window-weighted language. Boundary-word
 accuracy, media timestamp alignment for unusual edit lists, model inference,
@@ -93,6 +91,22 @@ The configured ceiling is 2 GiB per UTC day; set zero to pause processing.
 This is a separate conservative background source-read reservation, not
 a user upload, playback, account or session restriction. Failed or interrupted
 transfers remain charged. The TeraBox relay limit still applies independently.
-Repeated per-window downloads remain a throughput limitation, especially
-for long videos; verified temporary source reuse is future work.
+Each batch charges one full source retrieval against the daily budget. The next batch retrieves the source again; no persistent local audio cache or cross-account reuse is allowed. A provider metadata or source eligibility failure stops the batch.
 Rehearse the migration and real provider/model behavior before enabling.
+
+
+### Bounded source reuse
+
+A single batch handles at most three consecutive five-minute audio windows.
+The same verified source and PCM are reused only within the batch, saving up
+to two redundant full downloads and PCM decodes. Original platform object
+identity is rechecked on each window; TeraBox rechecks owner authorization and
+provider identity before cached-source reuse. Publication and current source
+identity are checked before saving every checkpoint. Shutdown requests stop
+at the next committed window. A lost/expired lease prevents further windows.
+
+A normal exit removes the temporary directory; abrupt host termination can
+leave temporary files until host cleanup. The worker requires enough local
+scratch space for the original and bounded PCM. No source-size, caption-length,
+provider or daily traffic limits are raised. Source reuse does not imply
+verified ASR accuracy, throughput on a free host, or production activation.
