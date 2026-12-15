@@ -1454,7 +1454,7 @@ fun VideoDiscoverySection(
                     isPlaying = !VideoPresentation.active && activePlayer?.url == video.url,
                     isFullscreen = false,
                     onFullscreenChange = { enterFullscreen, positionMs ->
-                        if (enterFullscreen) {
+                        run {
                             // Release the card surface while preserving its native service
                             // session.
                             activePlayer = null
@@ -1483,7 +1483,7 @@ fun VideoDiscoverySection(
                                     VideoRequest.EXTRA_PLAYER_QUEUE_JSON,
                                     encodePlayerQueue(handoffQueue())
                                 )
-                                putExtra(VideoRequest.EXTRA_START_FULLSCREEN, true)
+                                putExtra(VideoRequest.EXTRA_START_FULLSCREEN, enterFullscreen)
                             })
                         }
                     },
@@ -2013,7 +2013,7 @@ private fun FeedVideoCard(
                 Text(video.title, style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Medium,
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.clickable(onClick = onPlay))
+                    modifier = Modifier.clickable { if (isPlaying) onFullscreenChange(false, currentPositionMs) else onPlay() })
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (video.creatorAvatar.isNotBlank()) {
