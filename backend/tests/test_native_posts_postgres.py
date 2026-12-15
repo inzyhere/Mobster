@@ -156,6 +156,49 @@ class NativePosts(unittest.TestCase):
             (comment,)).fetchone(), ("removed", None))
         self.assertFalse(list_comments(self.db,self.viewer,post)["items"])
 
+    def test_creator_cloud_comment_attachment_requires_exact_healthy_origin(self):
+        from backend.mobster.storage_location_service import register_pending_location, mark_location_verified
+
+        post = self.asset("video")
+        asset = self.asset("image", owner=self.viewer)
+        connection_id, upload_id, comment = uid(), uid(), uid()
+        digest = "a" * 64
+        self.db.execute("""INSERT INTO mobster_creator_cloud_connection
+            (connection_id,owner_account_id,provider,provider_subject,sealed_credentials)
+            VALUES (%s,%s,'backblaze_b2','test-subject',%s)""",
+            (connection_id,self.viewer,b"test-only"))
+        self.db.execute("""INSERT INTO mobster_creator_multipart_session
+            (upload_id,owner_account_id,connection_id,provider,provider_subject,provider_bucket_id,
+             bucket_name,provider_upload_id,size_bytes,part_size,state,completed_version_id,expires_at)
+            VALUES (%s,%s,%s,'backblaze_b2','test-subject','bucket-id','test-bucket','remote-id',
+                    1024,16777216,'completed','v1',now()+interval '1 day')""",
+            (upload_id,self.viewer,connection_id))
+        origin = register_pending_location(self.db,content_id=asset,content_sha256=digest,
+            size_bytes=1024,mime_type="image/jpeg",provider_key="backblaze_b2",
+            provider_class="user_owned",provider_object_ref="creator-upload:"+upload_id,
+            owner_account_id=self.viewer,access_mode="signed")["storageLocationId"]
+        self.db.execute("""INSERT INTO mobster_creator_upload_publication
+            (upload_id,request_sha256,media_sha256,version_id,content_id,storage_location_id,state)
+            VALUES (%s,%s,%s,'v1',%s,%s,'published')""",
+            (upload_id,digest,digest,asset,origin))
+        request = dict(action="create",postId=post,commentId=comment,body="",attachmentId=asset)
+        with self.assertRaises(ValueError):
+            change_comment(self.db,self.viewer,request)
+        mark_location_verified(self.db,origin,observed_sha256=digest,observed_size_bytes=1024)
+        with self.assertRaises(ValueError):
+            change_comment(self.db,self.author,request)
+        self.db.execute("UPDATE mobster_creator_multipart_session SET completed_version_id='v2' WHERE upload_id=%s",(upload_id,))
+        with self.assertRaises(ValueError):
+            change_comment(self.db,self.viewer,request)
+        self.db.execute("UPDATE mobster_creator_multipart_session SET completed_version_id='v1' WHERE upload_id=%s",(upload_id,))
+        self.assertEqual(change_comment(self.db,self.viewer,request)["state"],"pending")
+        self.assertEqual(list_comments(self.db,self.viewer,post)["items"][0]["attachment"]["assetId"],asset)
+        self.db.execute("""UPDATE mobster_creator_cloud_connection SET state='revoked',
+            sealed_credentials=NULL WHERE connection_id=%s""",(connection_id,))
+        self.assertIsNone(list_comments(self.db,self.viewer,post)["items"][0]["attachment"])
+        with self.assertRaises(ValueError):
+            change_comment(self.db,self.viewer,dict(request,commentId=uid()))
+
     def test_comment_likes_are_idempotent_and_visibility_gated(self):
         post = self.asset("video")
         other = self.asset("video")
