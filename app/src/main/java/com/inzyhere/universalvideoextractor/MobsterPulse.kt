@@ -33,11 +33,16 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.Query
-import com.google.firebase.Timestamp
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.delay
+import java.util.UUID
 import kotlinx.coroutines.launch
 import java.time.Instant
 
@@ -60,8 +65,8 @@ private fun pulseChoice(code: String): PulseChoice =
 /**
  * Shared audience energy layer for eligible live streams being watched inside Mobster.
  *
- * Aggregate moment documents are read through Firestore's realtime listener;
- * individual participation documents remain server-only. Mount only when the
+ * Native aggregate snapshots are the temporary transport until the shared
+ * realtime gateway is integrated; participation stays server-only. Mount only when the
  * player is displaying a live stream with a stable Mobster stream ID.
  */
 @Composable
@@ -69,56 +74,79 @@ fun MobsterPulseOverlay(
     streamId: String,
     provider: String,
     providerStreamId: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    nativeRoomId: String? = null
 ) {
-    var moments by remember(streamId) { mutableStateOf(emptyList<MobsterPulseMoment>()) }
-    var clockNowMillis by remember(streamId) { mutableStateOf(System.currentTimeMillis()) }
+    val owner by MobsterSession.accountId.collectAsState()
+    val account=owner ?: return
+    key(account,streamId,provider,providerStreamId,nativeRoomId) {
+        NativePulseOverlay(account,streamId,provider,providerStreamId,modifier,nativeRoomId)
+    }
+}
+
+@Composable
+private fun NativePulseOverlay(owner: String, streamId: String, provider: String,
+                               providerStreamId: String, modifier: Modifier, nativeRoomId: String?) {
+    val api=remember { MobsterNativePulseApi(owner,streamId,provider,providerStreamId,nativeRoomId) }
+    val mutex=remember { Mutex() }
+    val lifecycle=LocalLifecycleOwner.current.lifecycle
+    var resumed by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
+    DisposableEffect(lifecycle) {
+        val observer=LifecycleEventObserver { _,_ ->
+            resumed=lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    var moments by remember { mutableStateOf(emptyList<MobsterPulseMoment>()) }
+    var clockNowMillis by remember { mutableStateOf(System.currentTimeMillis()) }
     val visibleMoments = moments.filter { moment ->
         val expiryMillis = runCatching { moment.expiresAt?.let { Instant.parse(it).toEpochMilli() } }.getOrNull()
         expiryMillis != null && expiryMillis > clockNowMillis
     }
-    var startPickerVisible by remember(streamId) { mutableStateOf(false) }
-    var joinPickerMomentId by remember(streamId) { mutableStateOf<String?>(null) }
-    var joinedMomentIds by remember(streamId) { mutableStateOf(emptySet<String>()) }
-    var busy by remember(streamId) { mutableStateOf(false) }
-    var feedback by remember(streamId) { mutableStateOf<String?>(null) }
-    var viewerUid by remember { mutableStateOf(FirebaseAuth.getInstance().currentUser?.uid) }
-    val signedIn = viewerUid != null
+    var startPickerVisible by remember { mutableStateOf(false) }
+    var joinPickerMomentId by remember { mutableStateOf<String?>(null) }
+    var joinedMomentIds by remember { mutableStateOf(emptySet<String>()) }
+    var busy by remember { mutableStateOf(false) }
+    var feedback by remember { mutableStateOf<String?>(null) }
+    var available by remember { mutableStateOf(false) }
+    var paused by remember { mutableStateOf(false) }
+    var canManage by remember { mutableStateOf(false) }
+    var pendingCreate by remember { mutableStateOf<Pair<String,String>?>(null) }
     val scope = rememberCoroutineScope()
 
-    DisposableEffect(Unit) {
-        val auth = FirebaseAuth.getInstance()
-        val listener = FirebaseAuth.AuthStateListener { viewerUid = it.currentUser?.uid }
-        auth.addAuthStateListener(listener)
-        onDispose { auth.removeAuthStateListener(listener) }
+    suspend fun refresh() {
+        val snapshot=api.snapshot()
+        if (MobsterSession.accountId.value != owner || !resumed) return
+        moments=snapshot.moments
+        joinedMomentIds=snapshot.joined
+        paused=snapshot.paused
+        canManage=snapshot.canManage
+        available=true
     }
-    LaunchedEffect(streamId) {
+    LaunchedEffect(resumed) {
+        if (!resumed) {
+            moments=emptyList()
+            joinedMomentIds=emptySet()
+            available=false
+            return@LaunchedEffect
+        }
         while (true) {
-            clockNowMillis = System.currentTimeMillis()
-            delay(1_000)
+            clockNowMillis=System.currentTimeMillis()
+            delay(1000)
         }
     }
-    LaunchedEffect(streamId, viewerUid) {
-        // Participation belongs to an account, not merely to a signed-in session.
-        // Clear the previous viewer before restoring the newly active account.
-        joinedMomentIds = emptySet()
-        if (viewerUid != null) {
-            // Local Compose state is lost when the player is recreated. Restore
-            // only this viewer's active participation so Leave remains available.
-            // A transient startup/network failure should not permanently remove
-            // the withdrawal control for this player session.
-            var retryDelayMillis = 5_000L
-            repeat(4) { attempt ->
-                val restored = runCatching { MobsterApi.activePulseParticipation(streamId) }
-                if (restored.isSuccess) {
-                    joinedMomentIds = joinedMomentIds + restored.getOrDefault(emptySet())
-                    return@LaunchedEffect
-                }
-                if (attempt < 3) {
-                    delay(retryDelayMillis)
-                    retryDelayMillis = (retryDelayMillis * 2).coerceAtMost(30_000L)
-                }
+    LaunchedEffect(resumed) {
+        if (!resumed) return@LaunchedEffect
+        while (true) {
+            try { mutex.withLock { refresh() } }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                moments=emptyList()
+                joinedMomentIds=emptySet()
+                available=false
             }
+            delay(if (available) 5000 else 15000)
         }
     }
     val audienceSize = visibleMoments.sumOf { it.participantCount }.coerceIn(0, 40)
@@ -143,67 +171,30 @@ fun MobsterPulseOverlay(
         else -> MaterialTheme.colorScheme.primary
     }
 
-    DisposableEffect(streamId, signedIn) {
-        if (!signedIn) {
-            onDispose { }
-        } else {
-        val registration = FirebaseFirestore.getInstance()
-            .collection("livePulseMoments")
-            .whereEqualTo("streamId", streamId)
-            .whereEqualTo("status", "active")
-            .whereGreaterThan("expiresAt", Timestamp.now())
-            .orderBy("expiresAt", Query.Direction.ASCENDING)
-            .limit(8)
-            .addSnapshotListener { snapshot, error ->
-                if (error == null && snapshot != null) {
-                    moments = snapshot.documents.mapNotNull { document ->
-                        val counts = document.get("expressionCounts") as? Map<*, *> ?: emptyMap<Any, Any>()
-                        val parsedCounts = counts.entries.mapNotNull entryMap@ { entry ->
-                            val key = entry.key as? String ?: return@entryMap null
-                            val count = (entry.value as? Number)?.toInt() ?: return@entryMap null
-                            key to count.coerceAtLeast(0)
-                        }.toMap()
-                        MobsterPulseMoment(
-                            momentId = document.id,
-                            streamId = document.getString("streamId").orEmpty(),
-                            expressionCounts = parsedCounts,
-                            participantCount = (document.getLong("participantCount") ?: 0L).toInt().coerceAtLeast(0),
-                            expiresAt = document.getTimestamp("expiresAt")?.toDate()?.toInstant()?.toString(),
-                            audienceVisible = document.getBoolean("audienceVisible") == true
-                        )
-                    }
-                } else if (error != null) {
-                    // Never keep displaying audience energy from a listener that
-                    // has lost its realtime subscription.
-                    moments = emptyList()
-                }
-            }
-        onDispose { registration.remove() }
-        }
-    }
-
-    if (!signedIn) return
+    if (!resumed || !available) return
 
     fun sendExpression(expression: String, momentId: String? = null) {
-        if (busy) return
+        if (busy || paused) return
         busy = true
         feedback = null
         scope.launch {
             try {
-                if (momentId == null) {
-                    val created = MobsterApi.startPulse(streamId, provider, providerStreamId, expression)
-                    joinedMomentIds = joinedMomentIds + created.momentId
-                    startPickerVisible = false
-                } else {
-                    MobsterApi.joinPulse(streamId, momentId, provider, providerStreamId, expression)
-                    joinedMomentIds = joinedMomentIds + momentId
-                    joinPickerMomentId = null
+                mutex.withLock {
+                    if (momentId == null) {
+                        val id=pendingCreate?.takeIf { it.first==expression }?.second ?: UUID.randomUUID().toString()
+                        pendingCreate=expression to id
+                        api.create(id,expression)
+                        pendingCreate=null
+                        startPickerVisible=false
+                    } else {
+                        api.join(momentId,expression)
+                        joinPickerMomentId=null
+                    }
+                    refresh()
                 }
-            } catch (error: Exception) {
-                feedback = error.message?.take(90) ?: "Pulse couldn't be sent."
-            } finally {
-                busy = false
-            }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { feedback="Pulse couldn't be confirmed. Retry." }
+            finally { busy=false }
         }
     }
 
@@ -282,11 +273,14 @@ fun MobsterPulseOverlay(
                                 scope.launch {
                                     busy = true
                                     try {
-                                        MobsterApi.leavePulse(streamId, moment.momentId)
-                                        joinedMomentIds = joinedMomentIds - moment.momentId
-                                        joinPickerMomentId = null
-                                    } catch (error: Exception) {
-                                        feedback = error.message?.take(90) ?: "Couldn't leave this Pulse."
+                                        mutex.withLock {
+                                            api.leave(moment.momentId)
+                                            joinPickerMomentId=null
+                                            refresh()
+                                        }
+                                    } catch (cancelled: CancellationException) { throw cancelled }
+                                    catch (_: Exception) {
+                                        feedback = "Couldn't confirm withdrawal."
                                     } finally { busy = false }
                                 }
                             }
@@ -295,25 +289,34 @@ fun MobsterPulseOverlay(
                 }
             }
 
-            if (startPickerVisible) {
+            if (startPickerVisible && !paused) {
                 PulseExpressionPicker(busy = busy, onChoose = { sendExpression(it) })
             }
 
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Surface(
-                    modifier = Modifier.clickable(enabled = !busy) { startPickerVisible = !startPickerVisible },
+                    modifier = Modifier.clickable(enabled = !busy && !paused) { startPickerVisible = !startPickerVisible },
                     color = MaterialTheme.colorScheme.primary.copy(alpha = 0.94f),
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                     shape = RoundedCornerShape(24.dp),
                     shadowElevation = 6.dp
                 ) {
                     Text(
-                        if (busy) "Sending…" else "⚡ Pulse",
+                        if (paused) "Pulse paused" else if (busy) "Sending…" else "⚡ Pulse",
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold
                     )
                 }
+                if (canManage) TextButton(enabled = !busy, onClick = {
+                    busy=true
+                    scope.launch {
+                        try { mutex.withLock { api.pause(!paused); refresh() } }
+                        catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { feedback="Couldn't update Pulse." }
+                        finally { busy=false }
+                    }
+                }) { Text(if (paused) "Resume" else "Pause") }
                 feedback?.let {
                     Surface(color = Color.Black.copy(alpha = 0.72f), shape = RoundedCornerShape(14.dp)) {
                         Text(it, modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
