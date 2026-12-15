@@ -12,6 +12,7 @@ import org.json.JSONObject
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MobsterNativeQualitySheet(reference: String, onDismiss: () -> Unit,
+                                       selectedQuality: Int? = null,
                                        onResolved: (String) -> Unit) {
     val owner by MobsterSession.accountId.collectAsState()
     val initialOwner = remember(reference) { owner }
@@ -67,7 +68,10 @@ internal fun MobsterNativeQualitySheet(reference: String, onDismiss: () -> Unit,
                         catch (_: Exception) { error = "Couldn't switch quality. Current playback is unchanged." }
                         finally { selecting = false }
                     }
-                }) { Text(if (tier == 0) "Original" else "${tier}p", Modifier.fillMaxWidth()) }
+                }) {
+                    val label = if (tier == 0) "Original" else "${tier}p"
+                    Text(if (tier == selectedQuality) "$label (current)" else label, Modifier.fillMaxWidth())
+                }
             }
             Spacer(Modifier.height(16.dp))
         }
