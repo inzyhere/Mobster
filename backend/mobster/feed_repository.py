@@ -56,6 +56,37 @@ def _iso(value):
     return str(value)
 
 
+def recent_ranking_events_query(account_id, session_id, surface):
+    """Use the existing ordered account/session indexes for bounded recall.
+
+    Account and anonymous-session rows are disjoint. Keep the latest 500
+    across both lanes, including the original chronological tie-break.
+    Music uses its existing partial indexes; other surfaces retain all events.
+    """
+    fields = ("event_id, content_id, event_type, occurred_at, "
+              "watched_duration_ms, active_duration_ms, position, surface")
+    columns = fields + ", event_row_id"
+    order = " ORDER BY occurred_at DESC, event_row_id DESC LIMIT 500"
+    music = " AND surface = 'music'" if surface == "music" else ""
+    lanes, params = [], []
+    if account_id is not None:
+        lanes.append("SELECT " + columns + " FROM feed_event WHERE account_id = %s" + music + order)
+        params.append(account_id)
+    if session_id is not None:
+        lanes.append("SELECT " + columns + " FROM feed_event WHERE account_id IS NULL"
+                     " AND feed_session_id = %s" + music + order)
+        params.append(session_id)
+    if not lanes:
+        return None, ()
+    if len(lanes) == 1:
+        recent = lanes[0]
+    else:
+        recent = "SELECT " + columns + " FROM (" + " UNION ALL ".join(
+            "(" + lane + ")" for lane in lanes) + ") AS combined" + order
+    return ("SELECT " + fields + " FROM (" + recent + ") AS recent"
+            " ORDER BY occurred_at ASC, event_row_id ASC"), tuple(params)
+
+
 class PostgresFeedRepository:
     """Persistence adapter. The caller owns commit/rollback and connection lifetime."""
 
@@ -1414,23 +1445,12 @@ class PostgresFeedRepository:
 
     def _ranking_profile(self, candidates, account_id, session_id, surface):
         content_ids = [item["contentId"] for item in candidates]
-        with self.connection.cursor() as cur:
-            cur.execute(
-                """SELECT event_id, content_id, event_type, occurred_at,
-                          watched_duration_ms, active_duration_ms, position, surface
-                   FROM (
-                     SELECT event_id, content_id, event_type, occurred_at,
-                            watched_duration_ms, active_duration_ms, position, surface,
-                            event_row_id
-                     FROM feed_event
-                     WHERE (account_id = %s OR (account_id IS NULL AND feed_session_id = %s))
-                       AND (%s <> 'music' OR surface = 'music')
-                     ORDER BY occurred_at DESC, event_row_id DESC LIMIT 500
-                   ) recent
-                   ORDER BY occurred_at ASC, event_row_id ASC""",
-                (account_id, session_id, surface),
-            )
-            event_rows = cur.fetchall()
+        query, params = recent_ranking_events_query(account_id, session_id, surface)
+        event_rows = []
+        if query is not None:
+            with self.connection.cursor() as cur:
+                cur.execute(query, params)
+                event_rows = cur.fetchall()
         event_payloads = []
         for row in event_rows:
             event_payloads.append({
