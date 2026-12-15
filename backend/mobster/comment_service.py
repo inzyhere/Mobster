@@ -34,7 +34,13 @@ def _eligible(cur, owner, post):
         FOR SHARE OF ci, a""", (post, owner, owner))
     row = cur.fetchone()
     if row is None:
-        raise ValueError("post unavailable")
+        cur.execute("""SELECT 1 FROM mobster_discussion_target t
+            JOIN fluxhub_account a ON a.account_id=%s AND a.account_status='active'
+            WHERE t.target_id=%s AND t.external_key IS NOT NULL FOR SHARE OF t,a""", (owner,post))
+        if cur.fetchone() is None:
+            raise ValueError("post unavailable")
+        # External discussions have no Mobster content owner to notify.
+        return None
     return str(row[0])
 
 
