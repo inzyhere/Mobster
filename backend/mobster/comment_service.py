@@ -47,9 +47,24 @@ def _eligible(cur, owner, post):
 # Use existing authorized, verified media; never accept arbitrary remote URLs.
 _ATTACHMENT_GATE = """c.media_type='image' AND c.mime_type IN
     ('image/jpeg','image/png','image/webp','image/gif')
-    AND EXISTS (SELECT 1 FROM fluxhub_upload_session u
+    AND (EXISTS (SELECT 1 FROM fluxhub_upload_session u
         WHERE u.content_id=c.content_id AND u.creator_account_id=c.creator_account_id
-          AND u.state='verified' AND u.actual_size_bytes BETWEEN 1 AND 5242880)"""
+          AND u.state='verified' AND u.actual_size_bytes BETWEEN 1 AND 5242880)
+      OR EXISTS (SELECT 1 FROM mobster_creator_upload_publication p
+        JOIN mobster_creator_multipart_session s ON s.upload_id=p.upload_id
+        JOIN mobster_creator_cloud_connection k ON k.connection_id=s.connection_id
+          AND k.owner_account_id=s.owner_account_id AND k.provider=s.provider
+          AND k.provider_subject=s.provider_subject
+        JOIN fluxhub_content_storage_location l ON l.storage_location_id=p.storage_location_id
+          AND l.content_id=p.content_id AND l.owner_account_id=s.owner_account_id
+          AND l.provider_key=s.provider AND l.provider_object_ref='creator-upload:' || s.upload_id::text
+          AND l.content_sha256=p.media_sha256 AND l.size_bytes=s.size_bytes AND l.mime_type=c.mime_type
+        WHERE p.content_id=c.content_id AND s.owner_account_id=c.creator_account_id
+          AND p.state='published' AND s.state='completed' AND k.state='authorized'
+          AND s.provider IN ('backblaze_b2','terabox')
+          AND p.version_id=s.completed_version_id AND s.size_bytes BETWEEN 1 AND 5242880
+          AND l.state='healthy' AND l.verified_at IS NOT NULL AND l.deletion_status='not_requested'
+          AND (l.retention_until IS NULL OR l.retention_until>now())))"""
 
 
 def _check_attachment(cur, owner, asset):
