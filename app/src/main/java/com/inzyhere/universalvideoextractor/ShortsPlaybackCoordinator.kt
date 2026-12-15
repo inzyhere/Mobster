@@ -342,7 +342,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         val item = MediaItem.Builder().setMediaId(mediaId).setUri(uri).setMimeType(if (quality == MobsterCommunityMedia.AUTO_QUALITY) MimeTypes.APPLICATION_M3U8 else mime)
             .setSubtitleConfigurations(listOfNotNull(MobsterNativeCaption.configuration(payload,mediaId)))
             .build()
-        val source = MediaPlaybackCache.mediaSourceFactory(appContext).createMediaSource(item)
+        val source = MediaPlaybackCache.mediaSourceFactory(appContext, playbackIdentity = mediaId).createMediaSource(item)
         val position = player.currentPosition.coerceAtLeast(0L)
         val resume = player.playWhenReady && playbackRequested
         val volume = player.volume
