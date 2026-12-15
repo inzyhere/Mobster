@@ -209,10 +209,7 @@ object FeedEngagement {
         val watched = JSONArray()
         val qualified = linkedMapOf<String,JSONObject>()
         val searched = JSONArray()
-        val liked = JSONArray()
-        val disliked = JSONArray()
         val skipped = JSONArray()
-        val saved = JSONArray()
         val creators = JSONObject()
         val topics = JSONObject()
         val seen = JSONArray()
@@ -223,8 +220,6 @@ object FeedEngagement {
         for (i in 0 until rows.length()) {
             val e = rows.optJSONObject(i) ?: continue
             val title = e.optString("title")
-            val creator = e.optString("creator")
-            val topic = e.optString("topic")
             val url = e.optString("url")
             val type = e.optString("type")
             when (type) {
@@ -232,8 +227,6 @@ object FeedEngagement {
                     qualified[url] = e
                 }
                 "search" -> if (title.isNotBlank()) searched.put(title)
-                "like" -> if (title.isNotBlank()) liked.put(title)
-                "dislike" -> if (title.isNotBlank()) disliked.put(title)
                 "swipe_away" -> if (title.isNotBlank()) {
                     skippedByUrl.getOrPut(url.ifBlank { "swipe:$i" }) { mutableListOf() }
                         .add("swipe_away" to title)
@@ -248,7 +241,6 @@ object FeedEngagement {
                     if (lastNotInterested >= 0) previous?.removeAt(lastNotInterested)
                     if (previous.isNullOrEmpty()) skippedByUrl.remove(url)
                 }
-                "save" -> if (title.isNotBlank()) saved.put(title)
             }
             if (type == "impression" && url.isNotBlank()) seen.put(url)
             if (type == "not_interested" && url.isNotBlank()) blocked.add(url)
@@ -257,7 +249,10 @@ object FeedEngagement {
             // evidence. Do not add a second raw-event affinity accumulator.
         }
         qualified.values.forEach { e -> watched.put(e.optString("title")) }
-        skippedByUrl.values.flatten().map { it.second }.distinct().forEach(skipped::put)
+        skippedByUrl.flatMap { (url, events) ->
+            events.filter { (kind, _) -> kind != "swipe_away" || url !in qualified }
+                .map { it.second }
+        }.distinct().forEach(skipped::put)
         val nativeOwner = MobsterSession.accountId.value
         val currentLiked = JSONArray().apply {
             if (nativeOwner != null) MobsterNativeEngagement.selectedTitles(nativeOwner, "liked").forEach(::put)
