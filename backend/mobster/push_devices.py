@@ -36,11 +36,6 @@ def register(connection, account, bearer, payload):
     digest = hashlib.sha256(token.encode("ascii")).digest()
     with connection.cursor() as cur:
         session = _session(cur, account, bearer)
-        cur.execute("""SELECT push_enabled FROM mobster_notification_preference
-                       WHERE account_id=%s""", (_id(account),))
-        opt_in = cur.fetchone()
-        if not opt_in or not opt_in[0]:
-            return {"registered": False, "reason": "push_disabled"}
         # Serialize claims on the digest; never transfer a registration from
         # another session even when a client presents its raw FCM token.
         cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",

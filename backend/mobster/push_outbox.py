@@ -59,8 +59,7 @@ def authorized_token(connection, job):
               AND EXISTS (SELECT 1 FROM fluxhub_auth_refresh_token r WHERE r.session_id=s.session_id
                   AND r.revoked_at IS NULL AND r.consumed_at IS NULL AND r.expires_at>now())
               AND EXISTS (SELECT 1 """ + _VISIBLE_INBOX + """
-                  AND n.notification_id=q.notification_id AND n.read_at IS NULL
-                  AND COALESCE(pref.push_enabled,false))""",
+                  AND n.notification_id=q.notification_id AND n.read_at IS NULL)""",
             (job.notification_id,job.binding_id,job.lease_id,job.recipient_id,job.recipient_id))
         row = cur.fetchone()
     return row[0] if row else None

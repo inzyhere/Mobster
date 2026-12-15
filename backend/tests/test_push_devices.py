@@ -18,8 +18,8 @@ class PushDeviceTests(unittest.TestCase):
     def register(self):
         return register(self.db, ACCOUNT, BEARER, {"action":"register","token":"sample-token"})
 
-    def test_registration_checks_session_and_opt_in(self):
-        self.cur.fetchone.side_effect = [(SESSION,), (True,), None, (BINDING,)]
+    def test_registration_checks_session_without_category_preferences(self):
+        self.cur.fetchone.side_effect = [(SESSION,), None, (BINDING,)]
         self.assertEqual(self.register(), {"registered":True,"bindingId":BINDING})
         sql, args = self.cur.execute.call_args_list[0].args
         self.assertIn("FOR UPDATE OF s", sql)
@@ -28,14 +28,9 @@ class PushDeviceTests(unittest.TestCase):
         self.db.commit.assert_not_called()
 
     def test_token_claim_cannot_transfer_between_sessions(self):
-        self.cur.fetchone.side_effect = [(SESSION,), (True,), (OTHER,)]
+        self.cur.fetchone.side_effect = [(SESSION,), (OTHER,)]
         self.assertEqual(self.register(), {"registered":False,"reason":"registration_unavailable"})
-        self.assertEqual(self.cur.execute.call_count, 4)
-
-    def test_push_disabled_does_not_create_binding(self):
-        self.cur.fetchone.side_effect = [(SESSION,), None]
-        self.assertEqual(self.register(), {"registered":False,"reason":"push_disabled"})
-        self.assertEqual(self.cur.execute.call_count, 2)
+        self.assertEqual(self.cur.execute.call_count, 3)
 
     def test_invalid_session_fails_before_claim(self):
         self.cur.fetchone.return_value = None

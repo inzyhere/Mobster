@@ -160,9 +160,8 @@ class MobsterNativePushWorker(context: Context, params: WorkerParameters): Corou
         val epoch=MobsterNativePush.snapshot()
         try {
             val guard={ MobsterNativePush.current(owner,epoch) }
-            val prefs=MobsterSession.authenticated("GET","/me/notifications/preferences",expectedId=owner,requestGuard=guard)
             if(!MobsterNativePush.current(owner,epoch)) return Result.success()
-            if(!prefs.optBoolean("pushEnabled") || !MobsterNativePush.permitted(applicationContext)) {
+            if(!MobsterNativePush.permitted(applicationContext)) {
                 val old=MobsterNativePush.binding(owner)
                 val disabledEpoch=MobsterNativePush.invalidateCurrent(owner,epoch) ?: return Result.success()
                 if(old!=null) MobsterSession.authenticated("POST","/me/notifications/devices",

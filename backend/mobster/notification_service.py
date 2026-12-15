@@ -49,15 +49,8 @@ def emit_post_comment(connection, recipient, actor, post):
 
 
 _VISIBLE_INBOX = """FROM mobster_notification n JOIN fluxhub_account a ON a.account_id = n.actor_id
-                  LEFT JOIN mobster_notification_preference pref ON pref.account_id=n.recipient_id
                   WHERE n.recipient_id = %s AND n.dismissed_at IS NULL
-                    AND CASE n.kind
-                        WHEN 'new_follower' THEN COALESCE(pref.followers,true)
-                        WHEN 'post_like' THEN COALESCE(pref.likes,true)
-                        WHEN 'comment_like' THEN COALESCE(pref.comment_likes,true)
-                        WHEN 'post_comment' THEN COALESCE(pref.comments,true)
-                        WHEN 'comment_reply' THEN COALESCE(pref.replies,true)
-                        ELSE false END
+                    AND n.kind IN ('new_follower','post_like','post_comment','comment_reply','comment_like')
                     AND a.account_status = 'active'
                     AND ((n.kind = 'new_follower' AND EXISTS (
                         SELECT 1 FROM account_follow f

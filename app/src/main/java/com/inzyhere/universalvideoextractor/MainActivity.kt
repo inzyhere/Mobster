@@ -195,8 +195,20 @@ class MainActivity : ComponentActivity() {
         candidate?.let { MediaDetectionCoordinator.submit(this, it, "clipboard") }
     }
 
+    private val notificationPermission = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {
+        MobsterNativePush.schedule(followUp = true)
+    }
+
     override fun onResume() {
         super.onResume()
+        if (MobsterSession.accountId.value != null && android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            val prefs = getSharedPreferences("mobster_notification_permission", MODE_PRIVATE)
+            if (!prefs.getBoolean("requested", false)) {
+                prefs.edit().putBoolean("requested", true).apply()
+                notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
         clipboardManager = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboardManager?.addPrimaryClipChangedListener(clipboardListener)
         refreshClipboardLink()
