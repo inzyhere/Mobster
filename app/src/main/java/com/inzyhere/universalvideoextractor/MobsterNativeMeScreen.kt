@@ -112,11 +112,10 @@ internal fun MobsterNativeMeScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     MobsterProfileAvatar(accountId, profile?.optString("avatarAssetId")?.takeIf { it != "null" && it.isNotBlank() })
                     Column(Modifier.weight(1f)) {
-                        Text(profile?.optString("displayName") ?: "Your Mobster account",
+                        Text(profile?.optString("displayName")?.takeIf { it.isNotBlank() } ?: "Me",
                             style = MaterialTheme.typography.titleMedium)
                         val handle = profile?.optString("username").orEmpty()
-                        Text(if (handle.isNotBlank()) "@$handle" else "Mobster account",
-                            style = MaterialTheme.typography.bodySmall)
+                        if (handle.isNotBlank()) Text("@$handle", style = MaterialTheme.typography.bodySmall)
                     }
                     TextButton(onClick = {
                         manageAccount.launch(Intent(context, MobsterAuthenticationActivity::class.java))
@@ -151,35 +150,37 @@ internal fun MobsterNativeMeScreen(
                 }
             }
         }
-        Text("Library", style = MaterialTheme.typography.titleLarge)
-        MobsterGlassSurface(Modifier.fillMaxWidth()) {
-            Column {
-                NativeMeDestination(Icons.Outlined.History, "Watch history", onOpenHistory)
-                NativeMeDestination(Icons.Outlined.Download, "Downloads", onOpenDownloads)
-                NativeMeDestination(Icons.Outlined.BookmarkBorder, "Watch later") { collection = "saved" }
-        NativeMeDestination(Icons.Outlined.PlaylistPlay, "Saved playlists") { collection = "saved-playlists" }
-                NativeMeDestination(Icons.Outlined.MusicNote, "Saved music") { collection = "saved-music" }
-                NativeMeDestination(Icons.Outlined.ThumbUp, "Liked videos") { collection = "liked" }
-                NativeMeDestination(Icons.Outlined.ThumbDown, "Disliked videos") { collection = "disliked" }
-                NativeMeDestination(Icons.Outlined.CloudUpload, "My uploads") { collection = "uploads" }
-            }
+        Text("Library", style = MaterialTheme.typography.titleMedium)
+        Column {
+            NativeMeDestination(Icons.Outlined.History, "History", onOpenHistory)
+            NativeMeDestination(Icons.Outlined.Download, "Downloads", onOpenDownloads)
+            NativeMeDestination(Icons.Outlined.BookmarkBorder, "Watch later") { collection = "saved" }
+            NativeMeDestination(Icons.Outlined.PlaylistPlay, "Saved playlists") { collection = "saved-playlists" }
+            NativeMeDestination(Icons.Outlined.MusicNote, "Saved music") { collection = "saved-music" }
+            NativeMeDestination(Icons.Outlined.ThumbUp, "Liked videos") { collection = "liked" }
         }
-        Text("Community", style = MaterialTheme.typography.titleLarge)
-        MobsterGlassSurface(Modifier.fillMaxWidth()) {
-            Column {
-                NativeMeDestination(Icons.Outlined.Person, "View public profile") { collection = "public-profile" }
-                NativeMeDestination(Icons.Outlined.Groups, "Followers") { collection = "followers" }
-                NativeMeDestination(Icons.Outlined.Person, "Following") { collection = "following" }
-                NativeMeDestination(Icons.Outlined.PersonSearch, "Find people") { collection = "account-search" }
-                NativeMeDestination(Icons.Outlined.Notifications, "Notifications") { collection = "notifications" }
-                NativeMeDestination(Icons.Outlined.Forum, "Community & posts") { collection = "community" }
-                NativeMeDestination(Icons.Outlined.Block, "Blocked accounts") { collection = "blocked" }
-                if (canModerate) NativeMeDestination(Icons.Outlined.Security, "Moderation") { collection = "moderation" }
-            }
+        HorizontalDivider()
+        Text("Your content", style = MaterialTheme.typography.titleMedium)
+        Column {
+            NativeMeDestination(Icons.Outlined.CloudUpload, "My uploads") { collection = "uploads" }
+            NativeMeDestination(Icons.Outlined.Person, "Public profile") { collection = "public-profile" }
+            NativeMeDestination(Icons.Outlined.Forum, "Posts") { collection = "community" }
+            NativeMeDestination(Icons.Outlined.PersonSearch, "Find people") { collection = "account-search" }
         }
-        TextButton(onClick = { collection = "hidden-creators" }) { Text("Hidden creators") }
-        MobsterSectionCard(Modifier.fillMaxWidth()) {
-            MobsterListRow(Icons.Outlined.Settings, "Settings", onClick = onOpenSettings)
+        HorizontalDivider()
+        var showPreferences by remember(accountId) { mutableStateOf(false) }
+        NativeMeDestination(Icons.Outlined.Settings, "Settings", onOpenSettings)
+        NativeMeDestination(Icons.Outlined.Tune, if (showPreferences) "Fewer account options" else "More account options") {
+            showPreferences = !showPreferences
+        }
+        if (showPreferences) Column {
+            NativeMeDestination(Icons.Outlined.Groups, "Followers") { collection = "followers" }
+            NativeMeDestination(Icons.Outlined.Person, "Following") { collection = "following" }
+            NativeMeDestination(Icons.Outlined.ThumbDown, "Disliked videos") { collection = "disliked" }
+            NativeMeDestination(Icons.Outlined.Block, "Blocked accounts") { collection = "blocked" }
+            NativeMeDestination(Icons.Outlined.VisibilityOff, "Hidden creators") { collection = "hidden-creators" }
+            NativeMeDestination(Icons.Outlined.Notifications, "Notifications") { collection = "notifications" }
+            if (canModerate) NativeMeDestination(Icons.Outlined.Security, "Moderation") { collection = "moderation" }
         }
     }
 }
