@@ -1152,7 +1152,7 @@ internal fun ResolvedMediaPlayer(
     var nativeQualityOverride by remember(pageUrl, contentContext) { mutableStateOf<String?>(null) }
     var requestedNativeQuality by remember(pageUrl, contentContext) { mutableStateOf<Int?>(null) }
     var resolvedNativeQuality by remember(pageUrl, contentContext) { mutableStateOf<Int?>(null) }
-    var nativeRecoveryAttempts by remember(pageUrl, contentContext) { mutableIntStateOf(0) }
+    val nativeRecovery = remember(pageUrl, contentContext) { NativeGrantRecovery() }
     var pendingQualitySeekPositionMs by remember(pageUrl, requestHeadersJson, localProgressKey, initialPositionMs, foregroundOnly) {
         val saved = if (foregroundOnly) null else LocalPlaybackProgressStore.get(context, localProgressKey)
         mutableStateOf(initialPositionMs.takeIf { it > 0L } ?: saved?.takeIf {
@@ -1401,7 +1401,7 @@ internal fun ResolvedMediaPlayer(
                             error = ""
                             automaticNetworkRecoveryAttempts = 0
                             automaticDecoderRecoveryAttempts = 0
-                            nativeRecoveryAttempts = 0
+                            nativeRecovery.reset()
                             retryDelayMs = 0L
                             resolveAttempt += 1
                         }) { Text("Retry") }
@@ -1447,6 +1447,8 @@ internal fun ResolvedMediaPlayer(
                     val now=SystemClock.elapsedRealtime()
                     val playing=ownsPlayback() && player.isPlaying && evidenceOwner.matchesCurrent()
                     evidence.sample(now,player.currentPosition,playing,player.playbackParameters.speed)
+                    if (MobsterCommunityMedia.isReference(pageUrl))
+                        nativeRecovery.sample(now, player.currentPosition, playing)
                     if(playing) {
                         if(!startedEvidence && isValidPlayerUrl(pageUrl)) {
                             startedEvidence=true
@@ -1463,6 +1465,7 @@ internal fun ResolvedMediaPlayer(
                 }
             } finally {
                 if(ownsPlayback()) reportWatch(true)
+                nativeRecovery.interrupt()
                 evidence.discontinuity()
             }
         }
@@ -1500,6 +1503,7 @@ internal fun ResolvedMediaPlayer(
                     )
                 }
                 override fun onPositionDiscontinuity(oldPosition:Player.PositionInfo,newPosition:Player.PositionInfo,reason:Int) {
+                    nativeRecovery.interrupt()
                     evidence.discontinuity()
                 }
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -1587,15 +1591,14 @@ internal fun ResolvedMediaPlayer(
                     // Native grant refresh must preserve the selected mode. Retry
                     // adaptive once, then use the original if HLS itself fails.
                     if (MobsterCommunityMedia.isReference(pageUrl) &&
-                        nativeRecoveryAttempts < 2 && (recoverableNetworkFailure ||
+                        nativeRecovery.attempts < 2 && (recoverableNetworkFailure ||
                             decoderFailure || adaptiveManifest ||
                             player.currentMediaItem?.localConfiguration?.uri?.let(MobsterCommunityMedia::isAdaptiveUri) == true)) {
                         val currentQuality = resolvedNativeQuality ?: if (
                             player.currentMediaItem?.localConfiguration?.uri?.let(MobsterCommunityMedia::isAdaptiveUri) == true
                         ) MobsterCommunityMedia.AUTO_QUALITY else 0
-                        nativeRecoveryAttempts++
-                        requestedNativeQuality = if (nativeRecoveryAttempts == 1 && !decoderFailure)
-                            currentQuality else 0
+                        requestedNativeQuality = nativeRecovery.nextQuality(currentQuality, decoderFailure)
+                            ?: return
                         error = "Refreshing the stream…"
                         streamUrl = ""
                         videoTrackUrl = ""
@@ -2075,7 +2078,7 @@ internal fun ResolvedMediaPlayer(
                 pendingQualitySeekPositionMs = player.currentPosition.coerceAtLeast(0L)
                 nativeQualityOverride = raw
                 requestedNativeQuality = JSONObject(raw).optInt("selected_quality",0)
-                nativeRecoveryAttempts = 0
+                nativeRecovery.reset()
                 preferredMaxVideoHeight = 0
                 showQualityDialog = false
                 resolveAttempt += 1
