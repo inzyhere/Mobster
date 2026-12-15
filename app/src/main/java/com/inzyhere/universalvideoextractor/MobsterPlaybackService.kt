@@ -536,11 +536,10 @@ class MobsterPlaybackService : MediaSessionService() {
         internal fun currentCatalogContext(): CatalogContentContext? = activeCatalogContext
 
         internal fun ownsVideo(pageUrl: String, contentContext: CatalogContentContext?): Boolean =
-            !destroying && !activeAudioOnly && restrictedOwner.value == null &&
-                activePlaybackKey == pageUrl && activeCatalogContext == contentContext &&
-                player.currentMediaItem?.mediaId == pageUrl &&
-                (!MediaPlaybackCache.isAccountScoped(pageUrl) ||
-                    activeNativeSessionGeneration == MobsterSession.sessionGeneration.value)
+            matchesActiveVideoIdentity(pageUrl, contentContext, activePlaybackKey, activeCatalogContext,
+                player.currentMediaItem?.mediaId, !destroying && !activeAudioOnly && restrictedOwner.value == null,
+                MediaPlaybackCache.isAccountScoped(pageUrl), activeNativeSessionGeneration,
+                MobsterSession.sessionGeneration.value)
 
         internal fun canAttachVideo(pageUrl: String, contentContext: CatalogContentContext?): Boolean =
             ownsVideo(pageUrl, contentContext) && player.playerError == null &&
