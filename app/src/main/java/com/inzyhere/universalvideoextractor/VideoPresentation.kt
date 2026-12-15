@@ -4,21 +4,43 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.view.ViewGroup
+import android.view.MotionEvent
+import android.widget.FrameLayout
+import androidx.compose.ui.geometry.Rect
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.ComposeView
 import java.lang.ref.WeakReference
+
+/** A compact watch overlay must not intercept touches meant for the underlying feed. */
+internal class MobsterWatchHostLayout(context: Context) : FrameLayout(context) {
+    var interactiveBounds: Rect? = null
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            val bounds = interactiveBounds
+            if (bounds != null) {
+                val offset = IntArray(2)
+                getLocationInWindow(offset)
+                if (!bounds.contains(androidx.compose.ui.geometry.Offset(
+                        event.x + offset[0], event.y + offset[1]))) return false
+            }
+        }
+        return super.dispatchTouchEvent(event)
+    }
+}
 
 /** One foreground watch host; changing presentation never replaces the service media. */
 internal object VideoPresentation {
     private class Session(
         activity: ComponentActivity,
         view: ComposeView,
+        layout: MobsterWatchHostLayout,
         val owner: MobsterFeedOwner,
         request: Intent
     ) {
         val host = WeakReference(activity)
         val surface = WeakReference(view)
+        val container = WeakReference(layout)
         val requestState = mutableStateOf(Intent(request))
     }
     private var current: Session? = null
@@ -29,9 +51,16 @@ internal object VideoPresentation {
         val previous = current
         current = null
         active = false
-        val view = previous?.surface?.get() ?: return
-        view.disposeComposition()
-        (view.parent as? ViewGroup)?.removeView(view)
+        previous?.surface?.get()?.disposeComposition()
+        val layout = previous?.container?.get() ?: return
+        (layout.parent as? ViewGroup)?.removeView(layout)
+    }
+
+    fun updateInteractiveBounds(context: Context, bounds: Rect) {
+        val session = current ?: return
+        if (session.host.get() === audioHostActivity(context)) {
+            session.container.get()?.interactiveBounds = bounds
+        }
     }
 
     fun open(context: Context, request: Intent) {
@@ -46,14 +75,17 @@ internal object VideoPresentation {
         }
         val previous = current
         if (previous != null && previous.host.get() === activity &&
-            previous.surface.get()?.parent != null && previous.owner.matchesCurrent()) {
+            previous.container.get()?.parent != null && previous.owner.matchesCurrent()) {
             // Retain the host and its captured portrait/inset policy during queue changes.
             previous.requestState.value = Intent(request)
             return
         }
         close()
         val view = ComposeView(activity)
-        val session = Session(activity, view, MobsterFeedOwner.capture(), request)
+        val layout = MobsterWatchHostLayout(activity)
+        layout.addView(view, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        val session = Session(activity, view, layout, MobsterFeedOwner.capture(), request)
         current = session
         active = true
         view.setContent {
@@ -76,7 +108,7 @@ internal object VideoPresentation {
                 VideoRequest.Render(session.requestState.value) { if (current === session) close() }
             }
         }
-        activity.addContentView(view, ViewGroup.LayoutParams(
+        activity.addContentView(layout, ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
 }
