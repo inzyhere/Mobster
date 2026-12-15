@@ -53,3 +53,14 @@ class NotificationTests(unittest.TestCase):
         self.assertEqual(result["items"][0]["actorName"], "Mobster member")
         inbox(self.conn, OWNER, limit=1, cursor=result["nextCursor"])
         self.assertIn("(n.created_at, n.notification_id) < (%s, %s)", self.cur.execute.call_args.args[0])
+
+    def test_redundant_read_state_changes_are_filtered_in_sql(self):
+        for action, predicate in (("read", " AND read_at IS NULL"),
+                                  ("unread", " AND read_at IS NOT NULL"),
+                                  ("dismiss", " AND dismissed_at IS NULL")):
+            with self.subTest(action=action):
+                self.assertEqual(change_notification(self.conn, OWNER, {"id": NOTICE, "action": action}),
+                                 {"accepted": True})
+                sql, params = self.cur.execute.call_args.args
+                self.assertTrue(sql.endswith(predicate))
+                self.assertEqual(params, (OWNER, NOTICE))

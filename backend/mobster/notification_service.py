@@ -145,9 +145,12 @@ def change_notification(connection, account_id, payload):
                    "dismiss": "dismissed_at = now()"}
     if not isinstance(action, str) or action not in assignments:
         raise ValueError("invalid notification action")
+    # An idempotent retry must not create another row version or trigger wakeup.
+    transition = {"read": " AND read_at IS NULL", "unread": " AND read_at IS NOT NULL",
+                  "dismiss": ""}[action]
     with connection.cursor() as cur:
         cur.execute("UPDATE mobster_notification SET " + assignments[action] +
-                    " WHERE recipient_id = %s AND notification_id = %s AND dismissed_at IS NULL",
-                    (owner, identifier))
+                    " WHERE recipient_id = %s AND notification_id = %s AND dismissed_at IS NULL" +
+                    transition, (owner, identifier))
         # Same response for absent and another owner's ID.
     return {"accepted": True}

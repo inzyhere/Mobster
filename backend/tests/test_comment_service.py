@@ -1,6 +1,6 @@
 import unittest
 from unittest.mock import MagicMock, patch
-from backend.mobster.comment_service import change_comment, list_comments, review_comment
+from backend.mobster.comment_service import change_comment, list_comments, review_comment, _annotate_attachments
 from backend.mobster.feed_repository import ModeratorAccessDenied
 
 OWNER = "11111111-1111-4111-8111-111111111111"
@@ -49,3 +49,24 @@ class CommentTests(unittest.TestCase):
         self.assertEqual(result["state"], "approved")
         emit.assert_called_once_with(self.conn, OWNER, AUTHOR, POST)
         self.conn.commit.assert_not_called()
+
+    def test_attachment_types_share_one_query_and_preserve_contract(self):
+        other = "55555555-5555-4555-8555-555555555555"
+        empty = "66666666-6666-4666-8666-666666666666"
+        self.cur.fetchall.return_value = [(COMMENT, POST, "image/jpeg", False),
+                                          (other, other, "image/webp", True)]
+        items = [{"commentId": key} for key in (COMMENT, other, empty)]
+        _annotate_attachments(self.cur, items)
+        self.assertEqual(items[0]["attachment"], {"assetId": POST, "mimeType": "image/jpeg"})
+        self.assertEqual(items[1]["attachment"], {"assetId": other, "mimeType": "image/webp", "source": "comment_gallery"})
+        self.assertIsNone(items[2]["attachment"])
+        self.cur.execute.assert_called_once()
+        sql, params = self.cur.execute.call_args.args
+        self.assertIn("UNION ALL", sql)
+        self.assertIn("m.object_version IS NOT NULL", sql)
+        self.assertIn("u.state='verified'", sql)
+        self.assertEqual(params, ([COMMENT, other, empty], [COMMENT, other, empty]))
+
+    def test_empty_page_skips_attachment_query(self):
+        _annotate_attachments(self.cur, [])
+        self.cur.execute.assert_not_called()

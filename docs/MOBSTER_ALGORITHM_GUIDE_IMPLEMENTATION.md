@@ -180,3 +180,30 @@ back. Five new Python regression tests and existing route contract test
 updates were authored but not executed. The cleanup SQL itself, full WSGI
 integration, multi-connection contention and latency/load benchmarks remain
 unverified. No production mutation, deployment, APK or CI dispatch.
+
+## Comment metadata and notification write checkpoint
+
+Comment page attachment hydration now uses one UNION ALL query for verified
+catalogue images and verified comment-gallery media, instead of two separate
+queries. The schema's mutually exclusive attachment constraint, existing
+asset/origin eligibility, owner/post matching, object-version requirement,
+response shape and empty-page fast path are preserved. Both types are read
+within one statement snapshot. Comment likes and replies were already
+batched; no parallel metadata service was added.
+
+Notification read/unread mutations now restrict updates to actual state
+transitions, preserving recipient scope, dismissal semantics and identical
+accepted responses for absent or inaccessible IDs. Existing read timestamps
+are preserved; retries do not create redundant row versions. No notification
+visibility policy, index, migration or dependency changed.
+
+Actual PostgreSQL rehearsal probes passed: five synthetic comments with
+verified catalogue, verified gallery, unverified gallery, unverified
+catalogue and text-only cases returned exactly the two eligible attachment
+rows using the new SQL. Notification state tests verified actual row counts
+for read, duplicate read, foreign owner, unread, duplicate unread, dismiss
+and post-dismiss read. All synthetic fixtures rolled back; zero probe accounts
+remained. Three Python regression cases authored but not executed. No
+production mutation, deployment, APK or CI dispatch. Cross-item media
+authorization batching, full backend/device tests and load measurements
+remain pending.
