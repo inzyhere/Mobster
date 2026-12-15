@@ -1190,7 +1190,8 @@ internal fun ResolvedMediaPlayer(
     presentationMotion: MobsterPlayerMotion? = null,
     onClosePlayer: (() -> Unit)? = null,
     onVideoAspect: (Float) -> Unit = {},
-    allowNativeDownload: Boolean = false
+    allowNativeDownload: Boolean = false,
+    foregroundOnly: Boolean = false
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -1208,7 +1209,7 @@ internal fun ResolvedMediaPlayer(
             if (connectedBinder === connected) playbackBinder = connected
         }
     }
-    DisposableEffect(context) {
+    DisposableEffect(context, pageUrl, foregroundOnly) {
         val appContext = context.applicationContext
         val connection = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName, service: IBinder) {
@@ -1227,6 +1228,9 @@ internal fun ResolvedMediaPlayer(
             appContext.bindService(bindIntent, connection, Context.BIND_AUTO_CREATE)
         }.getOrDefault(false)
         onDispose {
+            if (foregroundOnly) connectedBinder?.let { binder ->
+                if (binder.currentPlaybackKey == pageUrl && !binder.isAudioOnlyPlayback) binder.stopPlayback()
+            }
             if (bound) runCatching { appContext.unbindService(connection) }
             connectedBinder = null
             playbackBinder = null
@@ -1256,8 +1260,8 @@ internal fun ResolvedMediaPlayer(
     var requestedNativeQuality by remember(pageUrl, contentContext) { mutableStateOf<Int?>(null) }
     var resolvedNativeQuality by remember(pageUrl, contentContext) { mutableStateOf<Int?>(null) }
     var nativeRecoveryAttempts by remember(pageUrl, contentContext) { mutableIntStateOf(0) }
-    var pendingQualitySeekPositionMs by remember(pageUrl, requestHeadersJson, localProgressKey, initialPositionMs) {
-        val saved = LocalPlaybackProgressStore.get(context, localProgressKey)
+    var pendingQualitySeekPositionMs by remember(pageUrl, requestHeadersJson, localProgressKey, initialPositionMs, foregroundOnly) {
+        val saved = if (foregroundOnly) null else LocalPlaybackProgressStore.get(context, localProgressKey)
         mutableStateOf(initialPositionMs.takeIf { it > 0L } ?: saved?.takeIf {
             !it.completed && it.positionMs > 0L &&
                 (it.durationMs <= 0L || it.positionMs < it.durationMs)
@@ -1541,7 +1545,7 @@ internal fun ResolvedMediaPlayer(
                             uploader, platform, value = second,
                             duration = (player.duration / 1000L).coerceAtLeast(0L),
                             surface = recommendationSurface, thumbnail = thumbnailUrl)
-                        if (!resolvedIsLive) {
+                        if (!resolvedIsLive && !foregroundOnly) {
                             LocalPlaybackProgressStore.save(
                                 context, localProgressKey, player.currentPosition, player.duration
                             )
@@ -1598,7 +1602,7 @@ internal fun ResolvedMediaPlayer(
                     playbackBuffering = playbackState == Player.STATE_BUFFERING
                     currentPlayingChanged(player.playWhenReady && playbackState != Player.STATE_ENDED)
                     if (playbackState == Player.STATE_ENDED) {
-                        if (!resolvedIsLive) {
+                        if (!resolvedIsLive && !foregroundOnly) {
                             LocalPlaybackProgressStore.save(
                                 context, localProgressKey, player.duration, player.duration, completed = true
                             )
@@ -1767,7 +1771,7 @@ internal fun ResolvedMediaPlayer(
                     ), forceSourceReplacement = resolveAttempt > 0,
                         startPositionMs = pendingQualitySeekPositionMs.takeUnless { resolvedIsLive },
                         startPlaying = (recoveryPlayWhenReady ?: true) && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED),
-                        resumeSavedPosition = !resolvedIsLive)
+                        resumeSavedPosition = !resolvedIsLive && !foregroundOnly)
                 }
                 if (!attachedExistingSource && ownsPlayback()) {
                     recoveryParameters?.let { player.trackSelectionParameters = it }
@@ -1781,7 +1785,7 @@ internal fun ResolvedMediaPlayer(
                 resolvedAttempt = -1
             }
             onDispose {
-                if (!resolvedIsLive && playbackBinder?.currentPlaybackKey == pageUrl) {
+                if (!foregroundOnly && !resolvedIsLive && playbackBinder?.currentPlaybackKey == pageUrl) {
                     LocalPlaybackProgressStore.save(
                         context,
                         localProgressKey,
