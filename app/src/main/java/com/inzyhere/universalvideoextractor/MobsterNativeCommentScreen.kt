@@ -19,6 +19,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -116,6 +118,35 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                             replying = false
                         } else run { load(thread = row); replying = false }
                     }) { Text(if (isOpenThread(row)) "Hide replies" else if (count == 1) "1 reply" else "$count replies") }
+                }
+            }
+            if (row.optString("state") == "approved") {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    val liked = row.optBoolean("liked")
+                    IconButton(enabled = !busy, onClick = {
+                        run {
+                            val result = MobsterSession.authenticated("POST", "/community/comments",
+                                JSONObject().put("action", "like").put("postId", post)
+                                    .put("commentId", id).put("liked", !liked), expectedId = owner)
+                            if (MobsterSession.accountId.value == owner && result.getString("commentId") == id) {
+                                fun updated(old: JSONObject): JSONObject =
+                                    if (old.optString("commentId") == id) JSONObject(old.toString())
+                                        .put("liked", result.getBoolean("liked"))
+                                        .put("likeCount", result.getLong("likeCount"))
+                                    else old
+                                rows = rows.map(::updated)
+                                replies = replies.map(::updated)
+                                parent = parent?.let(::updated)
+                            }
+                        }
+                    }) {
+                        Icon(if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                            if (liked) "Unlike comment" else "Like comment",
+                            tint = if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    val count = row.optLong("likeCount")
+                    if (count > 0) Text(count.toString(), style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             Box {
