@@ -57,9 +57,14 @@ def validate_variant(folder, quality, original_duration, original_audio):
     if not lines or lines[0]!="#EXTM3U" or lines[-1]!="#EXT-X-ENDLIST":
         raise ValueError("incomplete VOD playlist")
     allowed={"#EXTM3U","#EXT-X-VERSION:6","#EXT-X-VERSION:3",
-             "#EXT-X-TARGETDURATION:4","#EXT-X-MEDIA-SEQUENCE:0",
+             "#EXT-X-MEDIA-SEQUENCE:0",
              "#EXT-X-PLAYLIST-TYPE:VOD","#EXT-X-INDEPENDENT-SEGMENTS","#EXT-X-ENDLIST"}
     required={"#EXT-X-MEDIA-SEQUENCE:0","#EXT-X-PLAYLIST-TYPE:VOD","#EXT-X-INDEPENDENT-SEGMENTS"}
+    target_lines=[line for line in lines if line.startswith("#EXT-X-TARGETDURATION:")]
+    if len(target_lines)!=1 or not re.fullmatch(r"#EXT-X-TARGETDURATION:[1-4]",target_lines[0]):
+        raise ValueError("invalid target duration")
+    target=int(target_lines[0].split(":")[1])
+    allowed.add(target_lines[0])
     if not required.issubset(lines):
         raise ValueError("missing VOD attributes")
     entries=[]
@@ -96,6 +101,8 @@ def validate_variant(folder, quality, original_duration, original_audio):
         raise ValueError("missing segments")
     if abs(sum(e["duration"] for e in entries)-original_duration)>.2:
         raise ValueError("incomplete video timeline")
+    if any(math.floor(e["duration"]+.5)>target for e in entries):
+        raise ValueError("invalid declared target duration")
     if any(abs(e["duration"]-SEGMENT_SECONDS)>1/FPS for e in entries[:-1]):
         raise ValueError("nonuniform segment boundaries")
     first_pts=entries[0]["pts"]
@@ -117,7 +124,7 @@ def _encode_variant(source, folder, quality):
     subprocess.run(["ffmpeg","-nostdin","-v","error","-y","-protocol_whitelist","file",
         "-max_alloc","67108864","-threads","1","-i",str(source),
         "-map","0:V:0","-map","0:a:0?","-map_metadata","-1","-map_chapters","-1",
-        "-sn","-dn","-vf",scale,"-filter_threads","1","-c:v","libx264","-pix_fmt","yuv420p",
+        "-sn","-dn","-t",str(MAX_DURATION+0.2),"-vf",scale,"-filter_threads","1","-c:v","libx264","-pix_fmt","yuv420p",
         "-preset","veryfast","-threads","2","-b:v",str(rate),"-maxrate",str(rate),
         "-bufsize",str(rate*2),"-g",str(FPS*SEGMENT_SECONDS),"-keyint_min",str(FPS*SEGMENT_SECONDS),
         "-sc_threshold","0","-bf","0","-force_key_frames","expr:gte(t,n_forced*4)",
