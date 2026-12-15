@@ -51,8 +51,8 @@ class CaptionGrantTests(unittest.TestCase):
             {"language":"ur","format":"vtt","automatic":True,"text":vtt})
         query,args=cur.execute.call_args.args
         self.assertEqual(args,(viewer,asset))
-        for gate in ("t.source_sha256=u.verified_sha256","t.source_version=u.object_version",
-                     "account_block","viewer.account_status='active'","c.publication_state='published'"):
+        for gate in ("t.source_sha256=s.source_sha256","t.source_version=s.source_version",
+                     "account_block","viewer.account_status='active'","mobster_caption_source"):
             self.assertIn(gate,query)
 
     def test_missing_invalid_or_failed_track_does_not_block_playback(self):
@@ -100,3 +100,48 @@ class CaptionWindowTests(unittest.TestCase):
     def test_invalid_offset_is_rejected(self):
         with self.assertRaises(ValueError):
             parse_transcript({},1000,offset_ms=3600000)
+
+
+class CaptionSourceTests(unittest.TestCase):
+    def test_traffic_reservation_is_bounded_and_atomic(self):
+        from unittest.mock import Mock
+        from backend.mobster.video_caption import reserve_traffic
+        cur=Mock(rowcount=1)
+        self.assertFalse(reserve_traffic(cur,101,100))
+        cur.execute.assert_not_called()
+        self.assertTrue(reserve_traffic(cur,80,100))
+        self.assertEqual(cur.execute.call_args.args[1],(80,20))
+        cur.rowcount=0
+        self.assertFalse(reserve_traffic(cur,80,100))
+
+    def test_creator_source_requires_explicit_processing_approval(self):
+        from unittest.mock import patch
+        from backend.mobster.video_caption import configured_terabox
+        with patch.dict("os.environ",{"MOBSTER_TERABOX_CAPTION_PROCESSING_APPROVED":"false"}):
+            self.assertIsNone(configured_terabox(None))
+
+    def test_creator_read_checks_full_digest_and_current_identity(self):
+        from unittest.mock import MagicMock,patch
+        from backend.mobster.video_caption import download_terabox
+        from pathlib import Path
+        import tempfile,hashlib
+        cloud=MagicMock(limit=100,namespace="ns")
+        cloud.remaining.return_value=100
+        cloud.approved.return_value=True
+        target=MagicMock(provider="terabox",size_bytes=3,bucket="terabox",connection_id="cid")
+        current=(target,"subject","completed",None,"ns")
+        with tempfile.TemporaryDirectory() as folder, \
+            patch("backend.mobster.creator_multipart_store.load_multipart_target",return_value=current), \
+            patch("backend.mobster.terabox_transfer.Transfer") as factory:
+            transfer=factory.return_value
+            transfer.read.side_effect=lambda *args: iter([b"abc"])
+            dest=Path(folder)/"source"
+            download_terabox(cloud,"owner","upload","42",3,hashlib.sha256(b"abc").hexdigest(),dest)
+            self.assertEqual(dest.read_bytes(),b"abc")
+            transfer.read.assert_called_once_with(target,"42",0,2)
+            transfer.link.assert_called_once_with(target,"42")
+            with self.assertRaises(ValueError):
+                download_terabox(cloud,"owner","upload","42",3,"0"*64,dest)
+            cloud.approved.return_value=False
+            with self.assertRaises(ValueError):
+                download_terabox(cloud,"owner","upload","42",3,"0"*64,dest)
