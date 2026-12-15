@@ -1,6 +1,12 @@
 package com.inzyhere.universalvideoextractor
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -56,7 +62,7 @@ private object LiveChatApi {
 }
 
 @Composable
-internal fun MobsterLiveChat(owner:String,room:String,modifier:Modifier=Modifier) {
+internal fun MobsterLiveChat(owner:String,room:String,modifier:Modifier=Modifier,immersive:Boolean=false) {
     val scope=rememberCoroutineScope()
     var messages by remember { mutableStateOf<List<LiveChatApi.Message>>(emptyList()) }
     var text by remember { mutableStateOf("") }
@@ -95,14 +101,47 @@ internal fun MobsterLiveChat(owner:String,room:String,modifier:Modifier=Modifier
         }
     }
     Column(modifier.fillMaxWidth()) {
-        Text("Live chat · Messages reviewed before public display",style=MaterialTheme.typography.labelMedium)
+        if (!immersive) Text("Live chat · Messages reviewed before public display",style=MaterialTheme.typography.labelMedium)
+        else Text("Live chat · Reviewed messages",style=MaterialTheme.typography.labelSmall)
         if(readError.isNotBlank()) {
             Text(readError,style=MaterialTheme.typography.bodySmall)
             TextButton(onClick={polling=true;refresh++}) {Text("Retry chat")}
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=list) {
             items(messages,key={it.id}) { msg ->
-                Column(Modifier.fillMaxWidth().padding(vertical=4.dp)) {
+                if (immersive) {
+                    var menu by remember(msg.id) { mutableStateOf(false) }
+                    Row(Modifier.fillMaxWidth().padding(vertical=3.dp),verticalAlignment=Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(msg.name.ifBlank {"Mobster member"}+if(msg.pending) " · Pending review" else "",
+                                style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.SemiBold,
+                                maxLines=1,overflow=TextOverflow.Ellipsis)
+                            Text(msg.body,style=MaterialTheme.typography.bodySmall)
+                        }
+                        Box {
+                            IconButton(onClick={menu=true},enabled=!busy,modifier=Modifier.size(48.dp)) {
+                                Icon(Icons.Outlined.MoreVert,"Chat message options")
+                            }
+                            DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
+                                if (msg.authorId==owner) DropdownMenuItem(text={Text("Remove")},onClick={
+                                    menu=false
+                                    busy=true
+                                    scope.launch {
+                                        try {
+                                            LiveChatApi.remove(owner,room,msg.id)
+                                            messages=messages.filterNot { it.id==msg.id }
+                                            refresh++
+                                        } catch(e:CancellationException) {throw e}
+                                        catch(_:Exception) {writeError="Removal not confirmed. Retry."}
+                                        finally {busy=false}
+                                    }
+                                })
+                                else if(!msg.pending) DropdownMenuItem(text={Text("Report")},enabled=polling,
+                                    onClick={menu=false;reportId=msg.id;reportReason=null})
+                            }
+                        }
+                    }
+                } else Column(Modifier.fillMaxWidth().padding(vertical=4.dp)) {
                     Text(msg.name.ifBlank {"Mobster member"} + if(msg.pending) " · Pending review" else "",
                         style=MaterialTheme.typography.labelMedium)
                     Text(msg.body)
@@ -125,7 +164,7 @@ internal fun MobsterLiveChat(owner:String,room:String,modifier:Modifier=Modifier
         if(writeError.isNotBlank()) Text(writeError,style=MaterialTheme.typography.bodySmall)
         Row(Modifier.fillMaxWidth()) {
             OutlinedTextField(text,{text=it.take(300)},enabled=!busy && draft==null,
-                modifier=Modifier.weight(1f),singleLine=true,label={Text("Message")})
+                modifier=Modifier.weight(1f),singleLine=true,placeholder={Text("Message")})
             TextButton(enabled=!busy && polling && (draft!=null || text.isNotBlank()),onClick={
                 val pending=draft ?: (UUID.randomUUID().toString() to text.trim())
                 draft=pending
