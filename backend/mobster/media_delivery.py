@@ -32,7 +32,7 @@ class NeonMediaDeliveryAdapter:
         self, connection, content_id, *, purpose: str, expires_in_seconds: int,
         feed_item=None, account_id=None,
     ) -> str | dict | list | None:
-        if purpose not in {"media", "download", "thumbnail", "renditions"}:
+        if purpose not in {"media", "download", "thumbnail", "renditions", "hls"}:
             return None
         try:
             asset_id = str(uuid.UUID(str(content_id)))
@@ -164,6 +164,12 @@ class NeonMediaDeliveryAdapter:
             current_version = self.storage.get_object_version(object_key, verified_hash)
             if current_version != stored_version:
                 return None
+            if purpose == "hls":
+                if asset_media_type != "video" or account_id is None:
+                    return None
+                from .hls_delivery import ready_package
+                return ready_package(connection,asset_id,verified_hash,
+                    stored_version,account_id)
             if purpose == "renditions":
                 if asset_media_type != "video" or account_id is None:
                     return None

@@ -41,7 +41,9 @@ _ALLOWED_SURFACES = {"home", "shorts", "topic", "creator", "music", "live"}
 
 
 
-def native_media_options(query):
+def native_media_options(query, adaptive_secret=None):
+    if query=="adaptive=1":
+        return {"include_caption":True,"adaptive_secret":adaptive_secret}
     # Only the existing exact opt-in queries and known quality tiers are accepted.
     if query=="thumbnail=1":
         return {"include_thumbnail":True}
@@ -202,6 +204,9 @@ class FeedHttpApi:
         request_id = str(uuid.uuid4())
         method = environ.get("REQUEST_METHOD", "GET").upper()
         path = environ.get("PATH_INFO", "")
+        from .hls_delivery import PREFIX as hls_prefix, serve as serve_hls
+        if path.startswith(hls_prefix):
+            return serve_hls(self, environ, start_response)
         from .terabox_delivery import PREFIX, serve
         if path.startswith(PREFIX):
             return serve(self, environ, start_response)
@@ -747,7 +752,7 @@ class FeedHttpApi:
                     result = set_avatar(connection, account_id, self._read_json(environ))
                 else:
                     result = resolve_asset(connection, account_id, asset_grant_match.group(1), self.media_delivery,
-                        **native_media_options(environ.get("QUERY_STRING", "")))
+                        **native_media_options(environ.get("QUERY_STRING", ""), self.cursor_secret))
                     if result is None:
                         return self._response(start_response, "503 Service Unavailable",
                             self._problem(request_id, 503, "media_unavailable", "Media unavailable"))
@@ -797,7 +802,7 @@ class FeedHttpApi:
                     raise PermissionError("sign-in is required")
                 from .community_service import resolve_post_media
                 result = resolve_post_media(connection, account_id, community_media_match.group(1), self.media_delivery,
-                    **native_media_options(environ.get("QUERY_STRING", "")))
+                    **native_media_options(environ.get("QUERY_STRING", ""), self.cursor_secret))
                 if result is None:
                     return self._response(start_response, "503 Service Unavailable",
                         self._problem(request_id, 503, "media_unavailable", "Media unavailable"))
