@@ -384,7 +384,8 @@ object MediaPlaybackCache {
      * Retain the existing strict HTTPS redirect policy used by native audio.
      */
     internal fun accountScopedDataSourceFactory(
-        context: Context, headers: Map<String, String> = emptyMap(), readTimeoutMs: Int = 12_000
+        context: Context, headers: Map<String, String> = emptyMap(), readTimeoutMs: Int = 12_000,
+        sessionGeneration: Long = MobsterSession.sessionGeneration.value
     ): DataSource.Factory = MeasuringDataSourceFactory(DefaultDataSource.Factory(
         context.applicationContext,
         DefaultHttpDataSource.Factory()
@@ -392,19 +393,21 @@ object MediaPlaybackCache {
             .setConnectTimeoutMs(5_000)
             .setReadTimeoutMs(readTimeoutMs)
             .setAllowCrossProtocolRedirects(false)
-    ), MobsterSession.sessionGeneration.value)
+    ), sessionGeneration)
 
     fun accountScopedSourceFactory(context: Context, headers: Map<String, String> = emptyMap(),
-                                   readTimeoutMs: Int = 12_000) =
-        DefaultMediaSourceFactory(accountScopedDataSourceFactory(context, headers, readTimeoutMs))
+                                   readTimeoutMs: Int = 12_000,
+                                   sessionGeneration: Long = MobsterSession.sessionGeneration.value) =
+        DefaultMediaSourceFactory(accountScopedDataSourceFactory(context, headers, readTimeoutMs, sessionGeneration))
 
     internal fun isAccountScoped(playbackIdentity: String): Boolean =
         MobsterCommunityMedia.isReference(playbackIdentity) ||
             MobsterMusicFeedApi.contentId(playbackIdentity) != null
 
     fun mediaSourceFactory(context: Context, headers: Map<String, String> = emptyMap(),
-                           playbackIdentity: String = "") =
-        if (isAccountScoped(playbackIdentity)) accountScopedSourceFactory(context, headers)
+                           playbackIdentity: String = "", sessionGeneration: Long? = null) =
+        if (isAccountScoped(playbackIdentity)) accountScopedSourceFactory(context, headers,
+            sessionGeneration = requireNotNull(sessionGeneration) { "Missing native playback session" })
         else DefaultMediaSourceFactory(dataSourceFactory(context, headers))
 
     /** Keep public audio cache eviction independent from large video segments. */
