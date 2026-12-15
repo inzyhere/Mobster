@@ -1402,6 +1402,8 @@ class PostgresFeedRepository:
         profile, catalogue = self._ranking_profile([], account_id, None, "home")
         from .creator_suppression_service import get_suppressions
         profile["hidden_creators"] = get_suppressions(self.connection, account_id)["keys"]
+        from .external_subscriptions import subscription_keys
+        profile["external_subscription_keys"] = subscription_keys(self.connection, account_id)
         return profile, catalogue
 
     def _ranking_profile(self, candidates, account_id, session_id, surface):

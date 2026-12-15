@@ -2070,6 +2070,10 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
             lane_tasks[future] = (key, lane, index)
         futures[future] = (label, domain, prefix, live_lane)
 
+    # Explicit subscriptions may guide provider-specific recall, without sending
+    # watch history or account identifiers upstream. One in three lane pages
+    # is reserved for followed creators; ordinary topic exploration continues.
+    subscriptions=profile.get("external_subscriptions") or []
     for source_index, (prefix, label, domain) in indexed_sources:
         if _provider_is_cooling_down(label, domain):
             cooling_providers.append(label)
@@ -2100,6 +2104,16 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
             lane_index = (lane_page + source_index * 3) % len(music_lanes)
             effective_query = music_lanes[lane_index]
             effective_offset = (lane_page // len(music_lanes)) * per_source
+        if (generic_home or generic_shorts or generic_music) and lane_page%3==0:
+            matching=[entry for entry in subscriptions if isinstance(entry,dict)
+                and str(entry.get("key") or "").startswith(label.lower()+":")
+                and isinstance(entry.get("name"),str) and 1<=len(entry["name"])<=100]
+            if matching:
+                selected=matching[(lane_page//3)%len(matching)]
+                # The public search term recalls candidates; only matching
+                # provider identity earns the explicit subscription boost.
+                effective_query=selected["name"]+(" shorts" if generic_shorts else " music" if generic_music else " videos")
+                effective_offset=(lane_page//(3*len(matching)))*per_source
         # Advance by the number of URLs we can actually inspect, including
         # when a topic rotates back into the personalized discovery window.
         size = social_video.BATCH_SIZE if domain in social_video.DOMAINS else per_source

@@ -773,38 +773,19 @@ private fun ShortVideoPage(
     val accountToken by YouTubeAccountSession.accessToken.collectAsState()
     val accountProfileRevision by YouTubeAccountSession.profileRevision.collectAsState()
     val actionScope = rememberCoroutineScope()
-    val creatorKey = shortsCreatorKey(video)
-    val mobsterCreatorFollows by MobsterCloudInteractions.creatorFollowsFlow.collectAsState()
-    var creatorActionBusy by remember(creatorKey) { mutableStateOf(false) }
-    var creatorFollowed by remember(creatorKey) {
-        mutableStateOf(
-            if (video.platform.contains("youtube", true) && video.channelId.isNotBlank())
-                YouTubeAccountClient.isSubscribed(context, video.channelId)
-            else mobsterCreatorFollows.contains(creatorKey)
-        )
-    }
     val nativeLibraryOwner by MobsterSession.accountId.collectAsState()
+    val subscriptions by MobsterExternalSubscriptions.state.collectAsState()
+    val creatorKey=MobsterExternalSubscriptions.key(video.platform,video.channelId,video.channelUrl)
+    var creatorActionBusy by remember(creatorKey,nativeLibraryOwner) { mutableStateOf(false) }
+    val creatorFollowed=subscriptions.owner==nativeLibraryOwner && subscriptions.entries.any { it.key==creatorKey }
     val nativeLibraryRevision by MobsterNativeLibrary.changes.collectAsState()
     var liked by remember(video.url, nativeLibraryOwner) {
         mutableStateOf(FeedEngagement.isLiked(context, video.url))
     }
-    LaunchedEffect(mobsterCreatorFollows, creatorKey, video.platform) {
-        if (!video.platform.contains("youtube", true)) {
-            creatorFollowed = mobsterCreatorFollows.contains(creatorKey)
-        }
-    }
     LaunchedEffect(accountToken, accountProfileRevision, creatorKey, video.url, nativeLibraryOwner) {
-        if (video.platform.contains("youtube", true)) {
-            if (accountToken != null) {
-                if (video.channelId.isNotBlank()) {
-                    creatorFollowed = YouTubeAccountClient.isSubscribed(context, video.channelId)
-                }
-                if (nativeLibraryOwner == null) liked = FeedEngagement.isLiked(context, video.url) ||
-                    YouTubeAccountClient.isVideoLiked(context, video.url)
-            } else if (!YouTubeAccountClient.isAccountConnected(context)) {
-                creatorFollowed = false
-                if (nativeLibraryOwner == null) liked = FeedEngagement.isLiked(context, video.url)
-            }
+        if (nativeLibraryOwner==null && video.platform.contains("youtube",true)) {
+            liked=FeedEngagement.isLiked(context,video.url) ||
+                (accountToken!=null && YouTubeAccountClient.isVideoLiked(context,video.url))
         }
     }
     var disliked by remember(video.url, nativeLibraryOwner) { mutableStateOf(FeedEngagement.isDisliked(context, video.url)) }
@@ -1083,45 +1064,17 @@ private fun ShortVideoPage(
                         style = MaterialTheme.typography.bodySmall, maxLines = 1,
                         overflow = TextOverflow.Ellipsis)
                 }
-                Surface(onClick = {
-                    if (video.platform.contains("youtube", true)) {
-                        val token = accountToken
-                        if (token.isNullOrBlank()) {
-                            Toast.makeText(context, "Connect YouTube in Me to subscribe to this channel.", Toast.LENGTH_LONG).show()
-                        } else if (!creatorActionBusy) {
-                            val next = !creatorFollowed
-                            actionScope.launch {
-                                creatorActionBusy = true
-                                try {
-                                    YouTubeAccountClient.setSubscription(token, video.channelId, next)
-                                    YouTubeAccountClient.updateSubscriptionCache(context, video.channelId, next, video.uploader)
-                                    creatorFollowed = next
-                                    Toast.makeText(context, if (next) "Subscribed on YouTube" else "Unsubscribed on YouTube", Toast.LENGTH_SHORT).show()
-                                } catch (error: Exception) {
-                                    Toast.makeText(context, error.localizedMessage ?: "YouTube subscription failed.", Toast.LENGTH_LONG).show()
-                                } finally {
-                                    creatorActionBusy = false
-                                }
-                            }
-                        }
-                    } else if (!creatorActionBusy) {
-                        val next = !creatorFollowed
-                        if (!MobsterCloudInteractions.ensureSignedIn(
-                                context,
-                                if (next) "creator_follow" else "creator_unfollow",
-                                video.url, video.title, video.uploader, video.platform,
-                                video.thumbnail, creatorKey = creatorKey,
-                                creatorName = video.uploader, creatorUrl = video.channelUrl
-                            )) {
-                            Toast.makeText(context, "Sign in to follow creators across your devices.", Toast.LENGTH_LONG).show()
-                        } else if (MobsterCloudInteractions.setCreatorFollow(
-                                context, creatorKey, video.uploader, video.platform,
-                                video.channelUrl, next
-                            )) {
-                            creatorFollowed = next
-                        }
+                if (creatorKey!=null) Surface(onClick = {
+                    val owner=nativeLibraryOwner
+                    if(owner==null) Toast.makeText(context,"Sign in to Mobster to follow creators.",Toast.LENGTH_SHORT).show()
+                    else if(!creatorActionBusy) actionScope.launch {
+                        creatorActionBusy=true
+                        try { MobsterExternalSubscriptions.change(owner,creatorKey,video.uploader,!creatorFollowed) }
+                        catch(cancelled:kotlinx.coroutines.CancellationException) { throw cancelled }
+                        catch(_:Exception) { Toast.makeText(context,"Could not update subscription.",Toast.LENGTH_SHORT).show() }
+                        finally { creatorActionBusy=false }
                     }
-                }, enabled = video.uploader.isNotBlank() && !creatorActionBusy,
+                }, enabled = !creatorActionBusy,
                     shape = RoundedCornerShape(50),
                     color = if (creatorFollowed) Color.White.copy(alpha = .2f) else Color.White) {
                     Text(if (creatorActionBusy) "…" else if (creatorFollowed) "Following" else if (video.platform.contains("youtube", true)) "Subscribe" else "Follow",

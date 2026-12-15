@@ -1934,10 +1934,11 @@ private fun FeedVideoCard(
     val accountToken by YouTubeAccountSession.accessToken.collectAsState()
     val accountProfileRevision by YouTubeAccountSession.profileRevision.collectAsState()
     val actionScope = rememberCoroutineScope()
-    var creatorActionBusy by remember(video.channelId) { mutableStateOf(false) }
-    var creatorFollowed by remember(video.channelId) {
-        mutableStateOf(video.channelId.isNotBlank() && YouTubeAccountClient.isSubscribed(context, video.channelId))
-    }
+    val subscriptionOwner by MobsterSession.accountId.collectAsState()
+    val subscriptions by MobsterExternalSubscriptions.state.collectAsState()
+    val subscriptionKey = MobsterExternalSubscriptions.key(video.platform,video.channelId,video.channelUrl)
+    var creatorActionBusy by remember(subscriptionOwner,subscriptionKey) { mutableStateOf(false) }
+    val creatorFollowed = subscriptions.owner==subscriptionOwner && subscriptions.entries.any { it.key==subscriptionKey }
     var liked by remember(video.url) {
         mutableStateOf(FeedEngagement.isLiked(context, video.url))
     }
@@ -1952,13 +1953,9 @@ private fun FeedVideoCard(
     LaunchedEffect(accountToken, accountProfileRevision, video.channelId, video.url) {
         if (video.platform.contains("youtube", true)) {
             if (accountToken != null) {
-                if (video.channelId.isNotBlank()) {
-                    creatorFollowed = YouTubeAccountClient.isSubscribed(context, video.channelId)
-                }
                 liked = FeedEngagement.isLiked(context, video.url) ||
                     YouTubeAccountClient.isVideoLiked(context, video.url)
             } else if (!YouTubeAccountClient.isAccountConnected(context)) {
-                creatorFollowed = false
                 liked = FeedEngagement.isLiked(context, video.url)
             }
         }
@@ -1998,25 +1995,20 @@ private fun FeedVideoCard(
     }
 
     fun toggleCreatorSubscription() {
-        val token = accountToken
-        if (token.isNullOrBlank()) {
-            Toast.makeText(context, "Connect YouTube in Me to subscribe to this channel.", Toast.LENGTH_LONG).show()
+        val owner = subscriptionOwner
+        val key = subscriptionKey
+        if (owner==null) {
+            Toast.makeText(context,"Sign in to Mobster to follow creators.",Toast.LENGTH_SHORT).show()
             return
         }
-        if (video.channelId.isBlank() || creatorActionBusy) return
-        val next = !creatorFollowed
+        if (key==null || creatorActionBusy) return
         actionScope.launch {
-            creatorActionBusy = true
+            creatorActionBusy=true
             try {
-                YouTubeAccountClient.setSubscription(token, video.channelId, next)
-                YouTubeAccountClient.updateSubscriptionCache(context, video.channelId, next, video.uploader)
-                creatorFollowed = next
-                Toast.makeText(context, if (next) "Subscribed on YouTube" else "Unsubscribed on YouTube", Toast.LENGTH_SHORT).show()
-            } catch (error: Exception) {
-                Toast.makeText(context, error.localizedMessage ?: "YouTube subscription failed.", Toast.LENGTH_LONG).show()
-            } finally {
-                creatorActionBusy = false
-            }
+                MobsterExternalSubscriptions.change(owner,key,video.uploader,!creatorFollowed)
+            } catch (cancelled:kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_:Exception) { Toast.makeText(context,"Could not update subscription.",Toast.LENGTH_SHORT).show() }
+            finally { creatorActionBusy=false }
         }
     }
 
@@ -2269,6 +2261,11 @@ private fun FeedVideoOverflowMenu(
                     leadingIcon = { Icon(Icons.Outlined.ThumbDown, contentDescription = null) },
                     onClick = { onExpandedChange(false); onToggleDislike() }
                 )
+            }
+            if (MobsterExternalSubscriptions.key(video.platform,video.channelId,video.channelUrl)!=null) {
+                DropdownMenuItem(enabled=!creatorActionBusy,
+                    text={Text(if(creatorFollowed) "Unfollow" else if(video.platform.contains("youtube",true)) "Subscribe" else "Follow")},
+                    onClick={onExpandedChange(false); onToggleCreatorFollow()})
             }
             DropdownMenuItem(
                 text = { Text(if (saved) "Remove from saved" else "Save") },

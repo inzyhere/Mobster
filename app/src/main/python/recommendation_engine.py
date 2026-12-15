@@ -6,6 +6,7 @@ surface-specific weights from ordered VidMate feed observations.  The latter is
 black-box imitation: it does not claim to recover VidMate's private server code.
 """
 import json
+import external_creator_identity
 import math
 import re
 import time
@@ -202,7 +203,8 @@ def _feature_vector(item, profile=None, surface="home", query="", now=None):
     features["followed_creator"] = 1.0 if (
         (creator and creator in followed_names) or
         (channel_id and channel_id in followed_ids) or
-        creator_key in followed_keys
+        creator_key in followed_keys or
+        external_creator_identity.from_item(item) in (profile.get("_external_subscription_set") or set(profile.get("external_subscription_keys") or []))
     ) else 0.0
     features["friend_share_signal"] = min(1.0, max(0.0,
         math.log1p(_safe_int(item.get("friend_share_count"))) / math.log(11.0)))
@@ -1028,6 +1030,8 @@ def rank_candidates(videos, profile=None, surface="home", *, use_neural=True, of
     feature_profile["_followed_creator_name_set"] = followed_creator_names
     feature_profile["_followed_creator_id_set"] = followed_creator_ids
     feature_profile["_followed_creator_key_set"] = followed_creator_keys
+    external_subscription_keys = set(profile.get("external_subscription_keys") or [])
+    feature_profile["_external_subscription_set"] = external_subscription_keys
     exposure_state = _recent_exposure_state(profile, surface)
     outcome_stats = multitask_ranker.build_outcomes(profile, surface, _tokens) if personalization_strength > 0 else {}
     temporal = temporal_interests.interest_signals(profile, surface, _tokens, now=now.timestamp()) if personalization_strength > 0 else ({}, {})
@@ -1116,7 +1120,8 @@ def rank_candidates(videos, profile=None, surface="home", *, use_neural=True, of
         if (
             (creator and _normalise_name(creator) in followed_creator_names) or
             (channel_id and channel_id in followed_creator_ids) or
-            candidate_creator_key in followed_creator_keys
+            candidate_creator_key in followed_creator_keys or
+            external_creator_identity.from_item(item) in external_subscription_keys
         ):
             # One follow relationship earns one boost even if name and ID both match.
             positive += 3.5

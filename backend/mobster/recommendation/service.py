@@ -117,6 +117,7 @@ def adapt_profile(profile, interaction_catalogue=None):
             ("followed_creators", []),
             ("followed_creator_ids", []),
             ("followed_creator_keys", []),
+            ("external_subscription_keys", []),
             ("watched_titles", []),
             ("searched_queries", []),
             ("liked_titles", []),
@@ -310,6 +311,8 @@ def rank_provider_candidates(candidates, profile=None, *, surface="home",
             "title": str(row.get("title") or "")[:300],
             "uploader": str(row.get("creator") or "")[:200],
             "platform": provider,
+            "channel_url": row.get("creatorUrl") or "",
+            "channel_id": row.get("creatorId") or "",
             "media_type": media,
             "category": "music" if media == "audio" else "",
             "duration": max(0, engine._safe_int(row.get("durationMs")) // 1000),
@@ -348,6 +351,7 @@ def joint_discovery_order(native, external, profile=None, *, query="", interacti
         refs[key] = {"kind":"external", "id":identity, "laneKey":row["laneKey"]}
         prepared.append({"url":key,"title":str(row.get("title") or "")[:300],
             "uploader":str(row.get("creator") or "")[:200],"platform":provider,
+            "channel_url":row.get("creatorUrl") or "","channel_id":row.get("creatorId") or "",
             "media_type":row["mediaType"],"duration":max(0,engine._safe_int(row.get("durationMs"))//1000)})
     trusted = adapt_profile(profile, interaction_catalogue)
     trusted["active_query"] = query
