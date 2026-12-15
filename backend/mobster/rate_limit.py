@@ -6,6 +6,7 @@ import logging
 import time
 from urllib.parse import parse_qs
 
+from .db_pool import DatabasePoolUnavailable
 from .provider_gateway import OPENVERSE_PATHS
 from .provider_batch import BATCH_PATH, QUOTA_KEY
 
@@ -16,7 +17,8 @@ class DatabaseRateLimitMiddleware:
     The bucket identity is a domain-separated HMAC keyed by the server secret; raw client addresses are not persisted.
     If migration 013 has not yet been applied or PostgreSQL is unavailable, this
     middleware fails open and logs once so an incomplete rollout cannot take the
-    entire API offline. Apply migration 013 before enabling this protection.
+    entire API offline. Explicit bounded-pool exhaustion instead fails closed.
+    Apply migration 013 before enabling this protection.
     """
 
     def __init__(self, application, connection_factory, identity_secret):
@@ -274,6 +276,17 @@ class DatabaseRateLimitMiddleware:
                 if path == BATCH_PATH:
                     # Trusted WSGI environment callback, never an HTTP header.
                     environ[QUOTA_KEY] = lambda provider: self._reserve_batch_provider(provider, identity)
+            except DatabasePoolUnavailable:
+                # A full pool is deliberate backpressure, not permission to
+                # run an unmetered request or create another connection.
+                body = b'{"code":"database_unavailable","status":503}'
+                start_response("503 Service Unavailable", [
+                    ("Content-Type", "application/problem+json"),
+                    ("Cache-Control", "no-store"),
+                    ("Content-Length", str(len(body))),
+                    ("Retry-After", "2"),
+                ])
+                return [body]
             except Exception:
                 if not self._warned_unavailable:
                     logging.getLogger(__name__).exception(
