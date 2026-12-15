@@ -1105,6 +1105,7 @@ private fun PlayerScreen(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                                         }
+                                        MobsterDiscussionAction(item.url)
                                     }
                                 }
                         }
@@ -1231,6 +1232,8 @@ internal fun ResolvedMediaPlayer(
             playbackBinder = null
         }
     }
+    var discussionOpen by remember(pageUrl, contentContext, isFullscreen) { mutableStateOf(false) }
+    if (discussionOpen) MobsterDiscussionSheet(pageUrl) { discussionOpen = false }
     var resolveAttempt by remember(pageUrl, requestHeadersJson) { mutableStateOf(0) }
     // A retry must not submit the previous attempt\u0027s resolved source while the new resolver starts.
     var resolvedAttempt by remember(pageUrl, requestHeadersJson, contentContext) { mutableIntStateOf(-1) }
@@ -2022,6 +2025,12 @@ internal fun ResolvedMediaPlayer(
                                 if (ownsPlayback()) showQualityDialog = true
                             }
                         )
+                        if (isFullscreen && !isLiveStream && isValidPlayerUrl(pageUrl)) {
+                            DropdownMenuItem(
+                                text = { Text("Comments") },
+                                onClick = { closeMenu(); if (ownsPlayback()) discussionOpen = true }
+                            )
+                        }
                         if (isFullscreen && ((isValidPlayerUrl(pageUrl) && !MobsterCommunityMedia.isReference(pageUrl)) ||
                             allowNativeDownload)) {
                             DropdownMenuItem(
