@@ -1,6 +1,8 @@
 package com.inzyhere.universalvideoextractor
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import java.io.ByteArrayOutputStream
 import android.media.MediaDataSource
 import android.media.MediaMetadataRetriever
 import android.os.SystemClock
@@ -86,6 +88,40 @@ private class PosterSource(private val url: URL) : MediaDataSource() {
     @Synchronized override fun close() { closed = true; blocks.clear() }
 }
 
+/** Read only a bounded JPEG from an authorized, short-lived derivative grant. */
+private fun fetchNativePoster(raw: String): Bitmap? {
+    val url = URL(raw)
+    check(url.protocol == "https" && url.userInfo == null && url.ref == null &&
+        url.host.isNotBlank() && url.port in setOf(-1, 443))
+    val http = url.openConnection() as HttpsURLConnection
+    try {
+        http.instanceFollowRedirects = false
+        http.connectTimeout = 5000
+        http.readTimeout = 5000
+        http.setRequestProperty("Accept-Encoding", "identity")
+        check(http.responseCode == 200)
+        check(http.contentType?.substringBefore(';')?.trim()?.lowercase() == "image/jpeg")
+        val max = 256 * 1024
+        check(http.contentLengthLong in -1L..max.toLong())
+        val output = ByteArrayOutputStream()
+        http.inputStream.use { input ->
+            val buffer = ByteArray(8192)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                check(n > 0 && output.size() + n <= max)
+                output.write(buffer, 0, n)
+            }
+        }
+        val bytes = output.toByteArray()
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        check(options.outMimeType == "image/jpeg" &&
+            options.outWidth in 1..640 && options.outHeight in 1..640)
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    } finally { http.disconnect() }
+}
+
 private object NativePosterMemory {
     data class Entry(val frame: Bitmap, val expiresAt: Long)
     private val cache = object : LruCache<String, Entry>(8 * 1024 * 1024) {
@@ -107,12 +143,22 @@ internal fun nativePoster(reference: String): Bitmap? {
         if (!MobsterCommunityMedia.isReference(reference)) return@produceState
         try {
             // Reauthorize every newly mounted card before using an in-memory frame.
-            val grant = MobsterCommunityMedia.grant(user, reference.substringAfterLast('/'), "/assets/" in reference)
+            val grant = MobsterCommunityMedia.grant(user, reference.substringAfterLast('/'),
+                "/assets/" in reference, includeThumbnail = true)
             if (grant.optString("mediaType") != "video") return@produceState
             val cacheKey = "$user:$reference"
             val frame = NativePosterMemory.get(cacheKey) ?: withContext(Dispatchers.IO) {
                 NativePosterMemory.slots.withPermit {
                     NativePosterMemory.get(cacheKey) ?: run {
+                        val thumbnail = grant.optString("thumbnailUrl").takeIf {
+                            it.isNotBlank() && it != "null"
+                        }
+                        val serverFrame = thumbnail?.let {
+                            try { fetchNativePoster(it) }
+                            catch (cancelled: CancellationException) { throw cancelled }
+                            catch (_: Exception) { null }
+                        }
+                        if (serverFrame != null) return@run serverFrame
                         val reader = MediaMetadataRetriever()
                         val source = PosterSource(URL(grant.getString("url")))
                         try {
