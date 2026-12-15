@@ -380,6 +380,14 @@ private fun ExtractorScreen(
                 ?: if (initialNotificationId != null) 5 else 0
         )
     }
+    var lastVideoNavigationTab by remember { mutableIntStateOf(activeTab) }
+    LaunchedEffect(activeTab) {
+        if (lastVideoNavigationTab != activeTab) {
+            VideoPresentation.close()
+            MobsterPlaybackService.stopForSurfaceChange()
+            lastVideoNavigationTab = activeTab
+        }
+    }
     var selectedNotification by remember { mutableStateOf<MobsterNotification?>(null) }
     var selectedNotificationSequence by remember { mutableIntStateOf(0) }
     var historyReturnTab by remember { mutableIntStateOf(if (initialNotificationId != null) 5 else 0) }
@@ -577,7 +585,11 @@ private fun ExtractorScreen(
         when (activeTab) {
             0 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 HomeDashboard(
-                    onSearch = { context.startActivity(android.content.Intent(context, DiscoverySearchActivity::class.java).putExtra(DiscoverySearchActivity.EXTRA_QUERY, "")) },
+                    onSearch = {
+                        VideoPresentation.close()
+                        MobsterPlaybackService.stopForSurfaceChange()
+                        context.startActivity(android.content.Intent(context, DiscoverySearchActivity::class.java).putExtra(DiscoverySearchActivity.EXTRA_QUERY, ""))
+                    },
                     onOpenNotifications = { notificationsReturnTab = 0; activeTab = 7 },
                     onOpenMovies = { activeTab = 11 },
                     onOpenMusic = { activeTab = 12 },
@@ -590,7 +602,11 @@ private fun ExtractorScreen(
                 VideoDiscoverySection(
                     modifier = Modifier.fillMaxSize(),
                     initialFeedQuery = "Live videos",
-                    onSearch = { context.startActivity(android.content.Intent(context, DiscoverySearchActivity::class.java).putExtra(DiscoverySearchActivity.EXTRA_QUERY, "")) },
+                    onSearch = {
+                        VideoPresentation.close()
+                        MobsterPlaybackService.stopForSurfaceChange()
+                        context.startActivity(android.content.Intent(context, DiscoverySearchActivity::class.java).putExtra(DiscoverySearchActivity.EXTRA_QUERY, ""))
+                    },
                     onOpenNotifications = { notificationsReturnTab = 6; activeTab = 7 },
                 )
             }
