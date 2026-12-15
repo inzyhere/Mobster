@@ -164,14 +164,35 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
     var menu by remember { mutableStateOf(false) }
     var report by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    var liked by remember(post.row) { mutableStateOf(post.row.optBoolean("liked")) }
-    var disliked by remember(post.row) { mutableStateOf(post.row.optBoolean("disliked")) }
-    var count by remember(post.row) { mutableLongStateOf(post.row.optLong("likeCount")) }
+    var liked by remember(owner, post.row) { mutableStateOf(post.row.optBoolean("liked")) }
+    var disliked by remember(owner, post.row) { mutableStateOf(post.row.optBoolean("disliked")) }
+    var count by remember(owner, post.row) { mutableLongStateOf(post.row.optLong("likeCount")) }
+    var commentCount by remember(owner, post.row) { mutableStateOf<Long?>(null) }
     fun applyReaction(result: JSONObject) {
         liked = result.getBoolean("liked")
         disliked = result.getBoolean("disliked")
         count = result.getLong("likeCount")
         post.row.put("liked", liked).put("disliked", disliked).put("likeCount", count)
+    }
+    val reactionScope = remember(post.id) { MobsterRealtimeScope("reactions",post.id) }
+    MobsterRealtimeLease(owner,reactionScope,enabled=post.public)
+    val realtime by MobsterRealtime.view.collectAsState()
+    val reactionSnapshot = realtime.snapshots.entries.firstOrNull {
+        it.key.kind=="reactions" && post.id in it.key.ids
+    }?.value.takeIf { realtime.owner==owner && realtime.online }
+    LaunchedEffect(owner,post.id,reactionSnapshot) {
+        if (busy || reactionSnapshot.isNullOrEmpty() || MobsterSession.accountId.value!=owner) return@LaunchedEffect
+        val items=runCatching {
+            val array=JSONObject(reactionSnapshot).getJSONArray("items")
+            List(array.length()) { array.getJSONObject(it) }
+        }.getOrNull() ?: return@LaunchedEffect
+        val result=items.firstOrNull { it.optString("postId")==post.id }
+        if (result==null) {
+            onHide(false)
+            return@LaunchedEffect
+        }
+        applyReaction(result)
+        commentCount=result.optLong("commentCount").coerceAtLeast(0L)
     }
     val playable = post.kind == "video" || post.kind == "audio"
     if (playable) LaunchedEffect(owner, post.row) {
@@ -241,7 +262,10 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
                     IconButton(enabled = !busy, onClick = { react(if (disliked) "none" else "dislike") }) {
                         Icon(if (disliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown, if (disliked) "Undo dislike" else "Dislike")
                     }
-                    IconButton(onClick = { comments = true }) { Icon(Icons.Outlined.ChatBubbleOutline, "Comments") }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        IconButton(onClick = { comments = true }) { Icon(Icons.Outlined.ChatBubbleOutline, "Comments") }
+                        commentCount?.takeIf { it>0 }?.let { Text(it.toString(),style=MaterialTheme.typography.labelSmall) }
+                    }
                 }
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreHoriz, "More actions") }

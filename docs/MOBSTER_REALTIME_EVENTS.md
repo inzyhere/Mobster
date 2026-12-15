@@ -372,3 +372,31 @@ production; monitor backlog, lock contention and delivery delay.
 Tests added but not executed. Remaining: full feed-card reaction
 synchronization, more notification kinds/preferences, background push,
 and consolidated verification. No production changes in this increment.
+
+
+## Phase 9 — native feed-card reaction synchronization
+
+A reactions scope takes a canonical sorted list of up to twelve native
+content UUIDs on the existing authenticated socket. Android combines
+composed card leases into one scope, prioritizing an open discussion or
+live view over feed cards. Scope registration uses existing discussion
+wakeups for likes and approved comments; private account invalidations
+also mark the batch dirty. The existing coalesced one-second wakeup and
+twenty-second repair cadence remain in force. No new socket per card.
+
+One bounded viewer-authorized snapshot contains each eligible native
+card's like state, dislike state, viewer-filtered public like count and
+approved top-level comment count. Other viewers' private reactions are
+not disclosed. Missing rows in a valid snapshot remove ineligible cards
+from the current list. A local mutation keeps its confirmed response;
+an incoming snapshot is not applied during that card's active write.
+Android preserves the existing authorized REST mutation paths.
+
+This covers the shared NativePostCard across its consumers. External
+provider metrics and legacy/player-specific reaction controls are not
+replaced by native counts. Subscription changes still reconnect, so
+fast scrolling, local-write races, stale snapshots and high-volume
+aggregate query cost need device and database rehearsal. No migration
+or production activation here. Unit tests added, not executed.
+Notification preferences, further persistent kinds and background push
+remain separate next increments.

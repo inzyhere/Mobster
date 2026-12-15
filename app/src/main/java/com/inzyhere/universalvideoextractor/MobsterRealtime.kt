@@ -21,17 +21,19 @@ import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
 internal data class MobsterRealtimeScope(val kind: String, val id: String,
-    val parentId: String? = null, val provider: String? = null, val providerStreamId: String? = null) {
+    val parentId: String? = null, val provider: String? = null, val providerStreamId: String? = null, val ids:List<String> = emptyList()) {
     fun json() = JSONObject().put("kind",kind).put("id",id).apply {
         parentId?.let { put("parentId",it) }
         provider?.let { put("provider",it) }
         providerStreamId?.let { put("providerStreamId",it) }
+        if(ids.isNotEmpty()) put("ids",JSONArray(ids))
     }
     companion object {
         fun decode(value: JSONObject) = MobsterRealtimeScope(value.getString("kind"),value.getString("id"),
             value.optString("parentId").takeIf { it.isNotEmpty() },
             value.optString("provider").takeIf { it.isNotEmpty() },
-            value.optString("providerStreamId").takeIf { it.isNotEmpty() })
+            value.optString("providerStreamId").takeIf { it.isNotEmpty() },
+            value.optJSONArray("ids")?.let { list -> List(list.length()) { list.getString(it) } } ?: emptyList())
     }
 }
 
@@ -74,8 +76,10 @@ internal object MobsterRealtime {
     private fun reconcile() {
         val owner=MobsterSession.accountId.value?.takeIf { id -> leases.values.any { it.owner==id } }
         val requested=leases.values.filter { it.owner==owner }.mapNotNull { it.scope }.distinct()
-        val last=requested.lastOrNull()
+        val last=requested.lastOrNull { it.kind!="reactions" }
+        val reactionIds=requested.filter { it.kind=="reactions" }.map { it.id }.distinct().takeLast(12).sorted()
         val desired=when {
+            last==null && reactionIds.isNotEmpty() -> listOf(MobsterRealtimeScope("reactions","feed",ids=reactionIds))
             last==null -> emptyList()
             last.kind in setOf("chat","pulse") -> requested.filter {
                 it.id==last.id && it.kind in setOf("chat","pulse")
@@ -93,7 +97,7 @@ internal object MobsterRealtime {
         activeScopes=desired
         if (owner!=null) {
             val epoch=generation
-            job=main.launch { delay(180); connectLoop(owner,desired,epoch) }
+            job=main.launch { delay(if(desired.any { it.kind=="reactions" }) 400L else 180L); connectLoop(owner,desired,epoch) }
         }
     }
     private fun current(owner:String,epoch:Long)=generation==epoch &&

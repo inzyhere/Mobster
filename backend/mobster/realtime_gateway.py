@@ -297,7 +297,8 @@ class Gateway:
                 dirty=asyncio.Event()
                 scope_state[sub]={"dirty":dirty,"due":0.0,"last":-1.0,"revision":None}
                 if sub[0] not in {"pulse","external_pulse"}:
-                    self.scope_subscribers[scopes.scope_key(sub)].add((dirty,signal))
+                    for key in scopes.scope_keys(sub):
+                        self.scope_subscribers[key].add((dirty,signal))
             while True:
                 signal.clear()
                 _,batch=await self.read(digest,owner,cursor)
@@ -307,6 +308,10 @@ class Gateway:
                     if acknowledged!=batch["cursor"]:
                         raise ValueError("incorrect acknowledgment")
                     cursor=acknowledged
+                    if batch["reset"] or any(e["topic"] in {"library","relationships","content","comments"} for e in batch["events"]):
+                        for sub,state in scope_state.items():
+                            if sub[0]=="reactions":
+                                state["dirty"].set()
                 clock=asyncio.get_running_loop().time
                 for sub,state in scope_state.items():
                     now=clock()
@@ -384,12 +389,12 @@ class Gateway:
                     if not group:
                         self.subscribers.pop(owner,None)
             for sub,state in scope_state.items():
-                key=scopes.scope_key(sub)
-                group=self.scope_subscribers.get(key)
-                if group is not None:
-                    group.discard((state["dirty"],signal))
-                    if not group:
-                        self.scope_subscribers.pop(key,None)
+                for key in scopes.scope_keys(sub):
+                    group=self.scope_subscribers.get(key)
+                    if group is not None:
+                        group.discard((state["dirty"],signal))
+                        if not group:
+                            self.scope_subscribers.pop(key,None)
             if admitted:
                 self.connections-=1
             try:
