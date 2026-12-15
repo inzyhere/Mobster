@@ -17,3 +17,17 @@ internal fun realtimeOpeningRemainingMs(deadline: Long, now: Long): Long =
 /** A cursor-only resume with no changes can legitimately receive no initial frame. */
 internal fun realtimeNeedsInitialFrame(cursor: String?, hasScopes: Boolean): Boolean =
     cursor == null || hasScopes
+
+/** In-process replay state survives temporary loss of all foreground leases.
+ * Never resume another account's cursor, including after a sign-out. */
+internal class RealtimeAccountCursor {
+    private var owner: String? = null
+    var cursor: String? = null
+
+    fun switchAccount(account: String?): Boolean {
+        if (owner == account) return false
+        owner = account
+        cursor = null
+        return true
+    }
+}
