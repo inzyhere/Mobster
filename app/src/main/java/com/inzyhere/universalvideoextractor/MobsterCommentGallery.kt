@@ -47,6 +47,11 @@ internal object MobsterCommentGallery {
             val bytes = resolver.openInputStream(uri)?.use {
                 readBounded(it) { job.ensureActive() }
             } ?: error("Could not open image.")
+            // Read dimensions without allocating a full bitmap for the draft preview.
+            val options = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+            require(options.outWidth in 1..4096 && options.outHeight in 1..4096 &&
+                options.outMimeType == mime) { "Invalid image dimensions or format." }
             Selection(mime, bytes)
         }
 
