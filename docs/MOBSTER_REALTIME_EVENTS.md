@@ -400,3 +400,26 @@ aggregate query cost need device and database rehearsal. No migration
 or production activation here. Unit tests added, not executed.
 Notification preferences, further persistent kinds and background push
 remain separate next increments.
+
+
+## Phase 10 — notification preferences (081)
+
+Authenticated GET/POST /v1/me/notifications/preferences returns or patches
+account-owned boolean preferences. Likes, comments, replies and followers
+default to enabled, preserving the existing inbox. Disabling a category
+hides it from both the inbox and unread summary; underlying deduplicated
+records remain, so re-enabling a category restores still-eligible activity.
+Account preference changes generate a private notifications invalidation
+through the existing journal. Partial writes preserve untouched fields
+across devices. Android exposes the four category switches from the inbox
+settings icon; there is no extra authentication flow. A server-side
+pushEnabled field defaults to false, reserved for explicit opt-in when
+background delivery is implemented. It is not yet exposed in Android
+and does not send anything.
+
+This migration is required before deploying the new inbox SQL. Existing
+feed delivery and Pulse remain independent of these controls. Additional
+inbox kinds require explicit preference mapping before being surfaced;
+unknown kinds fail closed. No push provider, device registration or
+production activation was added. Unit tests added, not executed;
+migration, Android compilation and cross-device testing remain pending.
