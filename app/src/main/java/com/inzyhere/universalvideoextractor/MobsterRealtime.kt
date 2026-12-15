@@ -1,0 +1,235 @@
+package com.inzyhere.universalvideoextractor
+
+import androidx.compose.runtime.*
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+import kotlin.random.Random
+
+internal data class MobsterRealtimeScope(val kind: String, val id: String,
+    val parentId: String? = null, val provider: String? = null, val providerStreamId: String? = null) {
+    fun json() = JSONObject().put("kind",kind).put("id",id).apply {
+        parentId?.let { put("parentId",it) }
+        provider?.let { put("provider",it) }
+        providerStreamId?.let { put("providerStreamId",it) }
+    }
+    companion object {
+        fun decode(value: JSONObject) = MobsterRealtimeScope(value.getString("kind"),value.getString("id"),
+            value.optString("parentId").takeIf { it.isNotEmpty() },
+            value.optString("provider").takeIf { it.isNotEmpty() },
+            value.optString("providerStreamId").takeIf { it.isNotEmpty() })
+    }
+}
+
+internal object MobsterRealtime {
+    val topics=setOf("notifications","library","relationships","profile","content","uploads","comments")
+    data class View(val owner: String? = null, val online: Boolean = false,
+        val revisions: Map<String,Long> = emptyMap(),
+        val snapshots: Map<MobsterRealtimeScope,String> = emptyMap())
+    private val state=MutableStateFlow(View())
+    val view=state.asStateFlow()
+    private val main=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
+    private val client=OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+        .connectTimeout(15,TimeUnit.SECONDS).pingInterval(25,TimeUnit.SECONDS).build()
+    private data class Lease(val owner:String,val scope:MobsterRealtimeScope?)
+    private val leases=linkedMapOf<Any,Lease>()
+    private var activeOwner:String?=null
+    private var activeScopes=listOf<MobsterRealtimeScope>()
+    private var cursor:String?=null
+    private var generation=0L
+    private var job:Job?=null
+    private var revision=0L
+
+    // Compose lease registration is main-thread-only. Multiple surfaces share
+    // one connection; the most recently mounted active view wins.
+    fun attach(key:Any,owner:String,scope:MobsterRealtimeScope?) {
+        leases[key]=Lease(owner,scope)
+        reconcile()
+    }
+    fun detach(key:Any) {
+        leases.remove(key)
+        reconcile()
+    }
+    private fun reconcile() {
+        val owner=MobsterSession.accountId.value?.takeIf { id -> leases.values.any { it.owner==id } }
+        val requested=leases.values.filter { it.owner==owner }.mapNotNull { it.scope }.distinct()
+        val last=requested.lastOrNull()
+        val desired=when {
+            last==null -> emptyList()
+            last.kind in setOf("chat","pulse") -> requested.filter {
+                it.id==last.id && it.kind in setOf("chat","pulse")
+            }.takeLast(2).sortedBy { it.kind }
+            else -> listOf(last)
+        }
+        if (owner==activeOwner && desired==activeScopes) return
+        generation++
+        job?.cancel()
+        if (owner!=activeOwner) {
+            cursor=null
+            state.value=View(owner=owner)
+        } else state.value=state.value.copy(online=false,snapshots=emptyMap())
+        activeOwner=owner
+        activeScopes=desired
+        if (owner!=null) {
+            val epoch=generation
+            job=main.launch { delay(180); connectLoop(owner,desired,epoch) }
+        }
+    }
+    private fun current(owner:String,epoch:Long)=generation==epoch &&
+        activeOwner==owner && MobsterSession.accountId.value==owner
+
+    private sealed interface Signal {
+        data object Open:Signal
+        data class Text(val value:String):Signal
+        data class End(val code:Int):Signal
+    }
+    private fun endpoint():String {
+        val url=BuildConfig.MOBSTER_ACCOUNT_API_URL.toHttpUrl()
+        require(url.isHttps && url.username.isEmpty() && url.password.isEmpty() &&
+            url.encodedPath=="/" && url.query==null && url.fragment==null)
+        return url.newBuilder().addPathSegments("v1/realtime").build().toString()
+    }
+    private fun sequence(raw:String):Long {
+        require(raw.isNotEmpty() && raw.all { it in '0'..'9' })
+        return raw.toLong().also { require(it>=0) }
+    }
+    private suspend fun connectLoop(owner:String,subscriptions:List<MobsterRealtimeScope>,epoch:Long) {
+        var backoff=1000L
+        var rejected:String?=null
+        while(current(owner,epoch)) {
+            var socket:WebSocket?=null
+            var token:String?=null
+            val inbox=Channel<Signal>(capacity=8)
+            var authenticated=false
+            try {
+                val access=MobsterSession.realtimeToken(owner,rejected)
+                token=access
+                rejected=null
+                if(!current(owner,epoch)) return
+                val request=Request.Builder().url(endpoint()).header("Authorization","Bearer $access").build()
+                val ws=client.newWebSocket(request,object:WebSocketListener() {
+                    private fun push(webSocket:WebSocket,event:Signal) {
+                        if(inbox.trySend(event).isFailure) webSocket.cancel()
+                    }
+                    override fun onOpen(webSocket:WebSocket,response:Response) = push(webSocket,Signal.Open)
+                    override fun onMessage(webSocket:WebSocket,text:String) {
+                        if(text.length>270000) webSocket.cancel()
+                        else push(webSocket,Signal.Text(text))
+                    }
+                    override fun onClosing(webSocket:WebSocket,code:Int,reason:String) {
+                        push(webSocket,Signal.End(code))
+                        webSocket.close(1000,null)
+                    }
+                    override fun onClosed(webSocket:WebSocket,code:Int,reason:String)=push(webSocket,Signal.End(code))
+                    override fun onFailure(webSocket:WebSocket,t:Throwable,response:Response?) {
+                        push(webSocket,Signal.End(response?.code ?: 1013))
+                    }
+                })
+                socket=ws
+                while(current(owner,epoch)) {
+                    when(val signal=withTimeout(if(authenticated) 90000L else 25000L) { inbox.receive() }) {
+                        Signal.Open -> {
+                            val resume=JSONObject().put("type","resume").put("cursor",cursor ?: JSONObject.NULL)
+                            if(subscriptions.isNotEmpty()) resume.put("scopes",JSONArray(subscriptions.map { it.json() }))
+                            check(ws.send(resume.toString()))
+                        }
+                        is Signal.Text -> {
+                            if(!current(owner,epoch)) return
+                            val frame=JSONObject(signal.value)
+                            when(frame.getString("type")) {
+                                "events" -> {
+                                    require(frame.getInt("version")==1)
+                                    val next=frame.getString("cursor")
+                                    val end=sequence(next)
+                                    val changed=mutableSetOf<String>()
+                                    val events=frame.getJSONArray("events")
+                                    require(events.length()<=64)
+                                    if(frame.getBoolean("reset")) {
+                                        require(events.length()==0)
+                                        val names=frame.getJSONArray("topics")
+                                        for(i in 0 until names.length()) changed.add(names.getString(i))
+                                        require(changed==topics)
+                                    } else {
+                                        var previous=sequence(requireNotNull(cursor))
+                                        for(i in 0 until events.length()) {
+                                            val item=events.getJSONObject(i)
+                                            val seq=sequence(item.getString("sequence"))
+                                            require(previous<Long.MAX_VALUE && seq==previous+1)
+                                            previous=seq
+                                            changed.add(item.getString("topic"))
+                                        }
+                                        require(previous==end && topics.containsAll(changed))
+                                    }
+                                    val revisions=state.value.revisions.toMutableMap()
+                                    changed.forEach { revisions[it]=++revision }
+                                    state.value=state.value.copy(online=true,revisions=revisions)
+                                    // In-memory dirty generations are the ACK boundary.
+                                    // A new process never resumes this cursor without a reset.
+                                    cursor=next
+                                    check(ws.send(JSONObject().put("type","ack").put("cursor",next).toString()))
+                                }
+                                "scope" -> {
+                                    val sub=MobsterRealtimeScope.decode(frame.getJSONObject("scope"))
+                                    require(sub in subscriptions)
+                                    val stamp=frame.getString("revision")
+                                    require(stamp.matches(Regex("[0-9a-f]{64}")))
+                                    val snapshot=if(frame.getBoolean("available")) frame.getJSONObject("data").toString() else ""
+                                    state.value=state.value.copy(online=true,
+                                        snapshots=state.value.snapshots+(sub to snapshot))
+                                    check(ws.send(JSONObject().put("type","ack_scope").put("scope",sub.json())
+                                        .put("revision",stamp).toString()))
+                                }
+                                else -> error("Unknown realtime frame")
+                            }
+                            authenticated=true
+                            backoff=1000L
+                        }
+                        is Signal.End -> {
+                            // Explicit expired native credentials may be rotated.
+                            // A proxy/disabled gateway 403 is not proof of expiry.
+                            if(signal.code==4401) rejected=token
+                            if(signal.code in setOf(403,404,503,4400)) backoff=maxOf(backoff,30000L)
+                            break
+                        }
+                    }
+                }
+            } catch(cancelled:CancellationException) {
+                if(cancelled !is TimeoutCancellationException) throw cancelled
+            } catch(_:Exception) {
+                // No credentials or server content in logs.
+            } finally {
+                socket?.cancel()
+                inbox.close()
+                if(current(owner,epoch)) state.value=state.value.copy(online=false,snapshots=emptyMap())
+            }
+            if(current(owner,epoch)) {
+                delay(backoff+Random.nextLong(0,backoff/3+1))
+                backoff=(backoff*2).coerceAtMost(60000L)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun MobsterRealtimeLease(owner:String?, scope:MobsterRealtimeScope?=null, enabled:Boolean=true) {
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val resumed=lifecycle.isAtLeast(Lifecycle.State.RESUMED)
+    val key=remember { Any() }
+    DisposableEffect(owner,scope,resumed,enabled) {
+        if(owner!=null && resumed && enabled) MobsterRealtime.attach(key,owner,scope)
+        onDispose { MobsterRealtime.detach(key) }
+    }
+}
