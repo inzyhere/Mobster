@@ -142,12 +142,7 @@ internal object MobsterRealtime {
                 val initialDeadline=SystemClock.elapsedRealtime()+25_000L
                 val ws=client.newWebSocket(request,object:WebSocketListener() {
                     private fun push(webSocket:WebSocket,event:Signal) {
-                        if(inbox.trySend(event).isFailure) {
-                            // A full mailbox must terminate the consumer even if
-                            // the subsequent socket failure cannot be enqueued.
-                            inbox.close()
-                            webSocket.cancel()
-                        }
+                        if(!offerRealtimeSignal(inbox,event)) webSocket.cancel()
                     }
                     override fun onOpen(webSocket:WebSocket,response:Response) = push(webSocket,Signal.Open)
                     override fun onMessage(webSocket:WebSocket,text:String) {
@@ -170,7 +165,7 @@ internal object MobsterRealtime {
                     // An open TCP/WebSocket is not a valid protocol response.
                     // Bound the entire wait for the first accepted server frame.
                     when(val signal=if(authenticated) inbox.receive() else
-                        withTimeout((initialDeadline-SystemClock.elapsedRealtime()).coerceAtLeast(0L)) { inbox.receive() }) {
+                        withTimeout(realtimeOpeningRemainingMs(initialDeadline,SystemClock.elapsedRealtime())) { inbox.receive() }) {
                         Signal.Open -> {
                             val resume=JSONObject().put("type","resume").put("cursor",cursor ?: JSONObject.NULL)
                             if(subscriptions.isNotEmpty()) resume.put("scopes",JSONArray(subscriptions.map { it.json() }))
