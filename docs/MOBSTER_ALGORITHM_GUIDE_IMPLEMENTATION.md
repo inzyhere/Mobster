@@ -380,3 +380,31 @@ reset and release. Actual Media3 listener timing, promoted-device
 buffering, combined allocator pressure and grant renewal still require
 device verification. Existing standby/preload eligibility and player
 count are unchanged. No production mutation, deployment, APK or CI.
+
+## Native playback grant recovery episodes
+
+Home/fullscreen native playback and Shorts now share a small, pure Kotlin
+recovery budget. The existing on-error resolution and source replacement
+paths remain authoritative; no parallel player or scheduled grant fetch was
+introduced. Each consecutive failure episode allows at most two attempts,
+first preserving the selected quality (except decoder failure in the watch
+screen), then falling back to the original. Manual retry retains its reset
+behavior. Fifteen seconds of observed forward playback with valid sample
+intervals restores the budget, so a later grant expiry is not blocked by a
+previous successfully recovered failure. Pauses, discontinuities, stalled
+positions and missing samples cannot contribute to that interval. The
+threshold is a recovery policy decision, not a measured startup target.
+
+Shorts asynchronous recovery additionally checks the original player, media
+item, error, manual retry generation, active page and account before applying
+the refreshed transport. A late recovery must not replace a newer selection.
+Existing position, playing/paused and volume preservation paths are retained.
+
+The exact helper Git blob 11776f49dfd4dec475a7e97a2a09e5319b400c38
+was compiled with local kotlinc and passed ten standalone scenarios, including
+1,000 repeated bounded recovery episodes. Four repository JUnit tests were
+added but not executed as JUnit. Full Android compilation, real grant expiry,
+source-handoff timing, account transition and playback continuity are not yet
+verified on a device. Recovery is reactive; no claim of seamless proactive
+HLS renewal or uninterrupted transport is made. No production change,
+migration, dependency, deployment, APK or CI dispatch.
