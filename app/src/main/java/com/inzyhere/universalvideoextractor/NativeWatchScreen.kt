@@ -1193,6 +1193,11 @@ internal fun ResolvedMediaPlayer(
     }
     var resolveAttempt by remember(pageUrl, requestHeadersJson) { mutableStateOf(0) }
     var attachedExistingSource by remember(pageUrl, contentContext) { mutableStateOf(false) }
+    var recoveryPlayWhenReady by remember(pageUrl, contentContext) { mutableStateOf<Boolean?>(null) }
+    var recoveryVolume by remember(pageUrl, contentContext) { mutableStateOf<Float?>(null) }
+    var recoveryParameters by remember(pageUrl, contentContext) {
+        mutableStateOf<androidx.media3.common.TrackSelectionParameters?>(null)
+    }
     var automaticNetworkRecoveryAttempts by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
     var automaticDecoderRecoveryAttempts by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
     var preferAvcOnNextResolve by remember(pageUrl, requestHeadersJson) { mutableStateOf(false) }
@@ -1263,6 +1268,7 @@ internal fun ResolvedMediaPlayer(
             retryDelayMs = 0L
         }
         streamUrl = ""
+        firstFrameRendered = false
         resolveCompletedAtMs = 0L
         mediaSourceSubmittedAtMs = 0L
         playbackBuffering = false
@@ -1546,6 +1552,13 @@ internal fun ResolvedMediaPlayer(
                         "MobsterPlayer",
                         "Media3 error=${playbackError.errorCodeName} code=${playbackError.errorCode}"
                     )
+                    // Keep retry state outside the resolved UI; it is removed while resolving.
+                    recoveryPlayWhenReady = player.playWhenReady
+                    recoveryVolume = player.volume
+                    recoveryParameters = player.trackSelectionParameters
+                    if (!player.isCurrentMediaItemLive) {
+                        pendingQualitySeekPositionMs = player.currentPosition.coerceAtLeast(0L)
+                    }
                     firstFrameRendered = false
                     playbackBuffering = false
                     val causes = generateSequence(playbackError as Throwable?) { it.cause }
@@ -1627,12 +1640,14 @@ internal fun ResolvedMediaPlayer(
                         streamUrl = ""
                         videoTrackUrl = ""
                         audioTrackUrl = ""
+                        attachedExistingSource = false
                         resolveAttempt += 1
                     } else {
                         playerFailure = playbackError.message ?: "This video could not continue playing."
                         streamUrl = ""
                         videoTrackUrl = ""
                         audioTrackUrl = ""
+                        attachedExistingSource = false
                         error = when {
                             decoderFailure -> "The device could not decode this video stream. Try another available quality or source."
                             recoverableNetworkFailure -> "The stream connection failed again. Check the connection and retry."
@@ -1660,6 +1675,11 @@ internal fun ResolvedMediaPlayer(
                         streamUrl, httpHeaders, videoTrackUrl, videoHeaders, audioTrackUrl,
                         audioHeaders, subtitleConfigurations
                     ))
+                }
+                if (!attachedExistingSource && ownsPlayback()) {
+                    recoveryParameters?.let { player.trackSelectionParameters = it }
+                    recoveryVolume?.let { player.volume = it }
+                    recoveryPlayWhenReady?.let { player.playWhenReady = it }
                 }
             } catch (playbackError: Exception) {
                 android.util.Log.e("MobsterPlayer", "Could not prepare media source host=${runCatching { Uri.parse(pageUrl).host }.getOrNull() ?: "unknown"} error=${playbackError.javaClass.simpleName}")
@@ -1692,10 +1712,12 @@ internal fun ResolvedMediaPlayer(
             onDispose { player.removeListener(trackListener) }
         }
         LaunchedEffect(player, pageUrl, autoplayMuted, attachedExistingSource) {
-            if (attachedExistingSource) muted = player.volume == 0f
-            else {
-                muted = autoplayMuted
-                player.volume = if (autoplayMuted) 0f else 1f
+            if (ownsPlayback()) {
+                if (attachedExistingSource || recoveryVolume != null) muted = player.volume == 0f
+                else {
+                    muted = autoplayMuted
+                    player.volume = if (autoplayMuted) 0f else 1f
+                }
             }
         }
         val playerContent: @Composable (Modifier) -> Unit = { surfaceModifier ->
@@ -2032,6 +2054,9 @@ internal fun ResolvedMediaPlayer(
                                             .filter { it.type == C.TRACK_TYPE_VIDEO && it.isSupported }
                                             .sumOf { it.length }
                                         if (availableVideoTracks <= 1 && isValidPlayerUrl(pageUrl) && !MobsterCommunityMedia.isReference(pageUrl)) {
+                                            recoveryPlayWhenReady = player.playWhenReady
+                                            recoveryVolume = player.volume
+                                            recoveryParameters = player.trackSelectionParameters
                                             pendingQualitySeekPositionMs = player.currentPosition.coerceAtLeast(0L)
                                             preferredMaxVideoHeight = height
                                             resolveAttempt += 1
