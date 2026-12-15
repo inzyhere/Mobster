@@ -69,15 +69,16 @@ internal fun MobsterPlayerTopActions(
     onToggleCaptions: () -> Unit,
     onOpenMenu: () -> Unit,
     modifier: Modifier = Modifier,
+    showCaptions: Boolean = true,
     menuContent: @Composable (closeMenu: () -> Unit) -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
-    if (controlsVisible) {
+    if (controlsVisible && (showCaptions || showPlayerMenu)) {
         Row(
             modifier,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onToggleCaptions) {
+            if (showCaptions) IconButton(onClick = onToggleCaptions) {
                 Icon(
                     Icons.Outlined.ClosedCaption,
                     contentDescription = if (captionsEnabled) "Turn captions off" else "Turn captions on",
