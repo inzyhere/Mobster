@@ -14,6 +14,7 @@ import coil.request.SuccessResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** Never compete with active playback by speculatively fetching media bytes. */
@@ -56,16 +57,22 @@ internal fun MobsterArtworkLookahead(
     val latestUrls = rememberUpdatedState(urls)
     LaunchedEffect(context, enabled, generation, width, height) {
         if (!enabled) return@LaunchedEffect
+        MobsterInstantPlaybackEngine.observeTuning(context)
         val warmed = LinkedHashMap<String, Long>(64, .75f, true)
         snapshotFlow {
             latestUrls.value().asSequence().filter(MobsterArtworkBudget::allowedUrl)
                 .distinct().take(6).toList()
-        }.distinctUntilChanged().collectLatest { candidates ->
+        }.distinctUntilChanged().combine(MobsterInstantPlaybackEngine.speculativePauseUntil) { candidates, deadline ->
+            candidates to deadline
+        }.collectLatest { (candidates, deadline) ->
+            // A new pressure signal cancels an in-flight speculative image load.
+            val remaining = deadline - android.os.SystemClock.elapsedRealtime()
+            if (remaining > 0L) delay(remaining)
             // A brief quiet period avoids downloading skipped cards during flings.
             delay(100)
-            if (!MobsterArtworkBudget.allowsPrefetch(context)) return@collectLatest
+            if (MobsterInstantPlaybackEngine.speculationPaused() || !MobsterArtworkBudget.allowsPrefetch(context)) return@collectLatest
             for (url in candidates) {
-                if (!MobsterArtworkBudget.allowsPrefetch(context)) break
+                if (MobsterInstantPlaybackEngine.speculationPaused() || !MobsterArtworkBudget.allowsPrefetch(context)) break
                 val now = android.os.SystemClock.elapsedRealtime()
                 if (warmed[url]?.let { now - it < 120_000L } == true) continue
                 try {
