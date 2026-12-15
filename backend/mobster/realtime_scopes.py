@@ -8,11 +8,13 @@ import json
 import os
 from .native_live_control import identifier, enabled as live_enabled, LiveNotFound, LiveConflict
 from .native_live_chat import LiveChat, enabled as chat_enabled
-from .native_pulse import NativePulse, enabled as pulse_enabled
+from .native_pulse import NativePulse, ExternalPulse, enabled as pulse_enabled
+from .external_pulse_status import identity, scope_id, verified_status
+from . import realtime_presence as presence
 from .comment_service import list_comments
 from .realtime_events import account_uuid
 
-PERIODS={"discussion":20.0,"chat":10.0,"pulse":5.0}
+PERIODS={"discussion":20.0,"chat":10.0,"pulse":5.0,"external_pulse":5.0}
 
 
 def enabled():
@@ -24,10 +26,18 @@ def parse_scopes(value):
         raise ValueError("invalid scopes")
     result=[]
     for item in value:
-        if not isinstance(item,dict) or set(item) not in ({"kind","id"},{"kind","id","parentId"}):
+        if not isinstance(item,dict):
+            raise ValueError("invalid scope")
+        if item.get("kind")=="external_pulse":
+            if set(item)!={"kind","id","provider","providerStreamId"}:
+                raise ValueError("invalid external scope")
+            provider,native_id=identity(item["id"],item["provider"],item["providerStreamId"])
+            result.append(("external_pulse",item["id"],(provider,native_id)))
+            continue
+        if set(item) not in ({"kind","id"},{"kind","id","parentId"}):
             raise ValueError("invalid scope")
         kind=item["kind"]
-        if not isinstance(kind,str) or kind not in PERIODS:
+        if not isinstance(kind,str) or kind not in {"discussion","chat","pulse"}:
             raise ValueError("invalid scope kind")
         target=identifier(item["id"])
         parent=item.get("parentId")
@@ -50,7 +60,9 @@ def scope_key(scope):
 def public_scope(scope):
     kind,target,parent=scope
     result={"kind":kind,"id":target}
-    if parent is not None:
+    if kind=="external_pulse":
+        result["provider"],result["providerStreamId"]=parent
+    elif parent is not None:
         result["parentId"]=parent
     return result
 
@@ -78,25 +90,51 @@ def discussion_snapshot(db,owner,target,parent):
     return result
 
 
-def authorized_scope(connect,digest,owner,scope):
-    """Authorize the native session again and run the same REST visibility gates.
+def _authorize(db,digest,owner):
+    with db.cursor() as cur:
+        cur.execute("SET LOCAL statement_timeout='3000ms'")
+        cur.execute("SET LOCAL lock_timeout='1000ms'")
+        cur.execute("""SELECT s.account_id FROM fluxhub_auth_session s
+            JOIN fluxhub_account a ON a.account_id=s.account_id
+            WHERE s.access_token_sha256=%s AND s.revoked_at IS NULL
+            AND s.access_expires_at>now() AND a.account_status='active'""",(digest,))
+        row=cur.fetchone()
+    if not row or account_uuid(row[0])!=owner:
+        raise PermissionError("credential expired or revoked")
 
-    Existing visibility helpers use FOR SHARE, so use a normal transaction
-    with bounded statement and lock timeouts, and always roll it back.
-    """
+
+def _private_pulse(data):
+    for item in data["items"]:
+        if not item["audienceVisible"] and not item["joined"]:
+            item.pop("expiresAt",None)
+    return data
+
+
+def authorized_scope(connect,digest,owner,scope):
+    """Every delivery rechecks credentials and the existing visibility gates."""
+    kind,target,parent=scope
+    status=None
+    if kind=="external_pulse":
+        # Authenticate before any provider I/O. Release the DB connection
+        # while using the existing shared verifier and its committed budget.
+        db=connect()
+        try:
+            _authorize(db,digest,owner)
+        finally:
+            try:
+                db.rollback()
+            finally:
+                db.close()
+        if not enabled() or not pulse_enabled() or os.getenv(
+            "MOBSTER_EXTERNAL_PULSE_ENABLED","false").lower()!="true":
+            return {"available":False}
+        provider,native_id=identity(target,*parent)
+        status=verified_status(connect,target,provider,native_id)
+        if status!="live":
+            return {"available":False}
     db=connect()
     try:
-        with db.cursor() as cur:
-            cur.execute("SET LOCAL statement_timeout='3000ms'")
-            cur.execute("SET LOCAL lock_timeout='1000ms'")
-            cur.execute("""SELECT s.account_id FROM fluxhub_auth_session s
-                JOIN fluxhub_account a ON a.account_id=s.account_id
-                WHERE s.access_token_sha256=%s AND s.revoked_at IS NULL
-                AND s.access_expires_at>now() AND a.account_status='active'""",(digest,))
-            row=cur.fetchone()
-        if not row or account_uuid(row[0])!=owner:
-            raise PermissionError("credential expired or revoked")
-        kind,target,parent=scope
+        _authorize(db,digest,owner)
         try:
             if not enabled():
                 return {"available":False}
@@ -106,19 +144,19 @@ def authorized_scope(connect,digest,owner,scope):
                 data=LiveChat(db).snapshot(owner,target)
                 data.pop("pollAfterSeconds",None)
             elif kind=="pulse" and live_enabled() and pulse_enabled():
-                data=NativePulse(db).snapshot(owner,target)
-                # The existing REST contract permits noticing a moment before
-                # five participants join. Do not expose its precise extension
-                # timing to an observer who has not joined it. The UI uses
-                # snapshots for removal, not the hidden activity timestamp.
-                for item in data["items"]:
-                    if not item["audienceVisible"] and not item["joined"]:
-                        item.pop("expiresAt",None)
+                data=_private_pulse(NativePulse(db).snapshot(owner,target))
+            elif kind=="external_pulse" and status=="live" and pulse_enabled() and os.getenv(
+                "MOBSTER_EXTERNAL_PULSE_ENABLED","false").lower()=="true":
+                data=_private_pulse(ExternalPulse(db,target,status).snapshot(owner,scope_id(target)))
             else:
                 return {"available":False}
+            if kind in {"chat","pulse"} and presence.enabled():
+                with db.cursor() as cur:
+                    creator=LiveChat(db)._eligible(cur,owner,target)
+                data["presence"]=presence.refresh(db,owner,target,creator)
+                db.commit()
             return {"available":True,"data":data}
         except (LiveNotFound,LiveConflict,ValueError,PermissionError):
-            # Same response for absent, blocked, ended or ineligible targets.
             return {"available":False}
     finally:
         try:
