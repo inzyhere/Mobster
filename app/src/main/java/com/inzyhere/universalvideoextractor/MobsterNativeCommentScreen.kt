@@ -2,6 +2,19 @@ package com.inzyhere.universalvideoextractor
 
 import android.net.Uri
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Send
+import androidx.compose.material.icons.outlined.EmojiEmotions
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -24,6 +37,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
     var busy by remember(owner, post) { mutableStateOf(true) }
     var message by remember(owner, post) { mutableStateOf("") }
     var draft by remember(owner, post) { mutableStateOf("") }
+    var showEmoji by remember(owner, post) { mutableStateOf(false) }
     var pending by remember(owner, post) { mutableStateOf<Pair<String,String>?>(null) }
     var remove by remember(owner, post) { mutableStateOf<String?>(null) }
 
@@ -77,10 +91,16 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                 MobsterProfileAvatar(owner, if (row.isNull("avatarAssetId")) null else row.getString("avatarAssetId"))
             }
             Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                Text(listOf(row.optString("authorName"), relativePostTime(row.optString("createdAt")))
-                    .filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(row.optString("body"), style = MaterialTheme.typography.bodyMedium)
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(row.optString("authorName"), style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f, fill = false))
+                    Text(relativePostTime(row.optString("createdAt")),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text(row.optString("body"), Modifier.padding(top = 4.dp),
+                    style = MaterialTheme.typography.bodyMedium)
                 if (row.optString("state") == "pending") Text("Awaiting review", style = MaterialTheme.typography.labelSmall)
                 if (!child && row.optString("state") == "approved") Row {
                     TextButton(enabled = !busy, onClick = {
@@ -112,14 +132,17 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
     Column(Modifier.fillMaxWidth().fillMaxHeight(.88f).imePadding().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Text("Post comments", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-            TextButton(enabled = !busy, onClick = { run { parent = null; replying = false; load() } }) { Text("Refresh") }
-            TextButton(onClick = onBack) { Text("Close") }
+            Text("Comments", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            IconButton(enabled = !busy, onClick = { run { parent = null; replying = false; load() } }) {
+                Icon(Icons.Outlined.Refresh, "Refresh comments")
+            }
+            IconButton(onClick = onBack) { Icon(Icons.Outlined.Close, "Close comments") }
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
         if (!busy && rows.isEmpty() && message.isBlank()) Text("No comments yet.")
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(vertical = 8.dp)) {
             rows.forEach { row ->
                 item(key = row.getString("commentId")) { Comment(row) }
                 if (parent == row) {
@@ -136,10 +159,43 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
         if (replying) TextButton(enabled = !busy, onClick = { replying = false }) {
             Text("Replying to ${parent?.optString("authorName")} · Cancel")
         }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            OutlinedTextField(draft, { draft = it.take(2000) }, enabled = !busy,
-                modifier = Modifier.weight(1f), placeholder = { Text(if (replying) "Reply…" else "Comment…") }, maxLines = 4)
-            TextButton(enabled = !busy && draft.isNotBlank(), onClick = {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        if (showEmoji) LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp),
+            contentPadding = PaddingValues(vertical = 4.dp)) {
+            items(listOf("😀", "😂", "❤️", "🔥", "👏", "🙌", "😍", "👍", "😮", "😢", "🤔", "🎉")) { emoji ->
+                Box(Modifier.size(48.dp).clickable(enabled = !busy && draft.length + emoji.length <= 2000) {
+                    draft += emoji
+                }.semantics { contentDescription = "Insert $emoji" }, contentAlignment = Alignment.Center) {
+                    Text(emoji, style = MaterialTheme.typography.headlineSmall)
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            IconButton(enabled = !busy, onClick = { showEmoji = !showEmoji }) {
+                Icon(Icons.Outlined.EmojiEmotions, "Emojis",
+                    tint = if (showEmoji) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+            }
+            Surface(modifier = Modifier.weight(1f), shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant) {
+                BasicTextField(value = draft, onValueChange = {
+                    // Avoid cutting a Unicode surrogate pair at the input limit.
+                    if (it.length <= 2000) draft = it
+                }, enabled = !busy, maxLines = 4,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)
+                        .semantics { contentDescription = if (replying) "Write reply" else "Write comment" },
+                    decorationBox = { inner ->
+                        Box {
+                            if (draft.isEmpty()) Text(if (replying) "Reply…" else "Add a comment…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            inner()
+                        }
+                    })
+            }
+            IconButton(enabled = !busy && draft.isNotBlank(), onClick = {
                 val thread = parent.takeIf { replying }
                 val body = JSONObject().put("action","create").put("postId",post).put("body",draft.trim())
                     .put("parentId", thread?.getString("commentId"))
@@ -151,6 +207,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                         body.put("commentId", submission.second), expectedId = owner)
                     if (MobsterSession.accountId.value == owner) {
                         draft = ""
+                        showEmoji = false
                         pending = null
                         replying = false
                         message = if (response.optString("state") == "approved") "Comment posted."
@@ -159,7 +216,11 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                         load(thread = thread)
                     }
                 }
-            }) { Text("Send") }
+            }) {
+                Icon(Icons.Outlined.Send, "Send comment",
+                    tint = if (!busy && draft.isNotBlank()) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
     reportComment?.let { id -> MobsterReportDialog(owner,post,id,onDismiss = { reportComment = null }) }
