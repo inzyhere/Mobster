@@ -1431,7 +1431,7 @@ class MobsterPlaybackService : MediaSessionService() {
             val service = runningInstance ?: return
             if (service.activePlaybackKey != key || service.ownsMusic()) return
             with(service.player) {
-                if (isPlaying) pause() else {
+                if (playWhenReady && playbackState != Player.STATE_ENDED) pause() else {
                     if (playbackState == Player.STATE_ENDED) seekToDefaultPosition()
                     play()
                 }
