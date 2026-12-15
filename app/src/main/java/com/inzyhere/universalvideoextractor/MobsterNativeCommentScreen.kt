@@ -1,6 +1,9 @@
 package com.inzyhere.universalvideoextractor
 
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import java.nio.ByteBuffer
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyRow
@@ -46,6 +49,11 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
     var showEmoji by remember(owner, post) { mutableStateOf(false) }
     var attachment by remember(owner, post) { mutableStateOf<JSONObject?>(null) }
     var pickerMime by remember(owner, post) { mutableStateOf<Set<String>?>(null) }
+    var sourceMime by remember(owner, post) { mutableStateOf<Set<String>?>(null) }
+    var galleryMime by remember(owner, post) { mutableStateOf<Set<String>?>(null) }
+    var gallery by remember(owner, post) { mutableStateOf<MobsterCommentGallery.Selection?>(null) }
+    var sendingGallery by remember(owner, post) { mutableStateOf(false) }
+    val activeOwner by MobsterSession.accountId.collectAsState()
     val context = LocalContext.current
     val imageLoader = remember(context) {
         coil.ImageLoader.Builder(context.applicationContext)
@@ -98,6 +106,36 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
         finally { busy = false }
     }
 
+    val galleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val types = galleryMime
+        galleryMime = null
+        if (uri != null && types != null && MobsterSession.accountId.value == owner) {
+            run {
+                try {
+                    val selected = MobsterCommentGallery.select(context, uri, types)
+                    if (MobsterSession.accountId.value == owner) {
+                        gallery = selected
+                        attachment = null
+                        pending = null
+                    }
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { message = "Choose a supported image or GIF up to 5 MiB." }
+            }
+        }
+    }
+    LaunchedEffect(activeOwner, owner) {
+        if (activeOwner != owner) {
+            gallery = null
+            attachment = null
+            pending = null
+            draft = ""
+            sourceMime = null
+            galleryMime = null
+            pickerMime = null
+        }
+    }
+    if (activeOwner != owner) return
+
     @Composable
     fun Comment(row: JSONObject, child: Boolean = false) {
         val id = row.getString("commentId")
@@ -124,7 +162,8 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 row.optJSONObject("attachment")?.let { media ->
                     CommentAttachment(owner, media.getString("assetId"), imageLoader,
-                        media.optString("mimeType") == "image/gif")
+                        media.optString("mimeType") == "image/gif",
+                        galleryMedia = media.optString("source") == "comment_gallery")
                 }
                 if (row.optString("state") == "pending") Text("Awaiting review", style = MaterialTheme.typography.labelSmall)
                 if (!child && row.optString("state") == "approved") Row {
@@ -193,6 +232,8 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
             IconButton(onClick = onBack) { Icon(Icons.Outlined.Close, "Close comments") }
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (sendingGallery) Text("Sending attachment…", style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
         if (!busy && rows.isEmpty() && message.isBlank()) Text("No comments yet.")
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -224,6 +265,24 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                 }
             }
         }
+        gallery?.let { selected ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                val preview = remember(selected.key) { ByteBuffer.wrap(selected.bytes).asReadOnlyBuffer() }
+                coil.compose.AsyncImage(
+                    model = coil.request.ImageRequest.Builder(context).data(preview)
+                        .diskCachePolicy(coil.request.CachePolicy.DISABLED)
+                        .memoryCachePolicy(coil.request.CachePolicy.DISABLED)
+                        .size(240).build(),
+                    imageLoader = imageLoader,
+                    contentDescription = if (selected.mime == "image/gif") "Selected GIF" else "Selected image",
+                    modifier = Modifier.size(96.dp).clip(RoundedCornerShape(10.dp)),
+                    contentScale = ContentScale.Fit)
+                Spacer(Modifier.weight(1f))
+                IconButton(enabled = !busy, onClick = { gallery = null; pending = null }) {
+                    Icon(Icons.Outlined.Close, "Remove attachment")
+                }
+            }
+        }
         attachment?.let { selected ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.width(100.dp)) {
@@ -231,7 +290,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                         selected.optString("mimeType") == "image/gif")
                 }
                 Spacer(Modifier.weight(1f))
-                IconButton(enabled = !busy, onClick = { attachment = null }) {
+                IconButton(enabled = !busy, onClick = { attachment = null; pending = null }) {
                     Icon(Icons.Outlined.Close, "Remove attachment")
                 }
             }
@@ -242,10 +301,10 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                 Icon(Icons.Outlined.EmojiEmotions, "Emojis",
                     tint = if (showEmoji) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
             }
-            TextButton(enabled = !busy, onClick = { pickerMime = setOf("image/gif") },
+            TextButton(enabled = !busy, onClick = { sourceMime = MobsterCommentGallery.gifTypes },
                 contentPadding = PaddingValues(0.dp), modifier = Modifier.width(48.dp)) { Text("GIF") }
             IconButton(enabled = !busy, onClick = {
-                pickerMime = setOf("image/jpeg", "image/png", "image/webp")
+                sourceMime = MobsterCommentGallery.imageTypes
             }) { Icon(Icons.Outlined.Image, "Attach image") }
             Surface(modifier = Modifier.weight(1f), shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant) {
@@ -266,30 +325,40 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                         }
                     })
             }
-            val canSend = !busy && (draft.isNotBlank() || attachment != null)
+            val canSend = !busy && (draft.isNotBlank() || attachment != null || gallery != null)
             IconButton(enabled = canSend, onClick = {
                 val thread = parent.takeIf { replying }
                 val body = JSONObject().put("action","create").put("postId",post).put("body",draft.trim())
                     .put("parentId", thread?.getString("commentId"))
                     .put("attachmentId", attachment?.getString("contentId"))
-                val key = body.toString()
+                val selectedGallery = gallery
+                val key = body.toString() + "|" + (selectedGallery?.key ?: "")
                 val submission = pending?.takeIf { it.first == key } ?: (key to UUID.randomUUID().toString())
                 pending = submission
                 run {
-                    val response = MobsterSession.authenticated("POST", "/community/comments",
+                    val response = if (selectedGallery != null) {
+                        sendingGallery = true
+                        try {
+                            MobsterCommentGallery.send(owner, post, submission.second,
+                                thread?.getString("commentId"), body.getString("body"), selectedGallery)
+                        } finally { sendingGallery = false }
+                    } else MobsterSession.authenticated("POST", "/community/comments",
                         body.put("commentId", submission.second), expectedId = owner)
+                    check(response.optString("commentId") == submission.second)
+                    check(response.optString("state") in setOf("pending", "approved"))
                     if (MobsterSession.accountId.value == owner) {
                         draft = ""
                         showEmoji = false
                         attachment = null
+                        gallery = null
                         pending = null
                         replying = false
                         message = if (response.optString("state") == "approved") "Comment posted."
                             else "Comment submitted for review."
                         if (thread != null) {
                             val threadId = thread.getString("commentId")
-                            val refreshed = JSONObject(thread.toString()).put("replyCount", thread.optInt("replyCount") + 1)
-                            rows = rows.map { if (it.optString("commentId") == threadId) refreshed else it }
+                            load()
+                            val refreshed = rows.firstOrNull { it.optString("commentId") == threadId } ?: thread
                             load(thread = refreshed)
                         } else load()
                     }
@@ -301,9 +370,32 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
             }
         }
     }
+    sourceMime?.let { types ->
+        AlertDialog(onDismissRequest = { sourceMime = null },
+            title = { Text(if (types == MobsterCommentGallery.gifTypes) "Choose GIF" else "Choose image") },
+            text = {
+                Column(Modifier.fillMaxWidth()) {
+                    TextButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                        sourceMime = null
+                        galleryMime = types
+                        try { galleryPicker.launch(types.toTypedArray()) }
+                        catch (_: Exception) {
+                            galleryMime = null
+                            message = "Gallery unavailable."
+                        }
+                    }) { Text("Gallery") }
+                    TextButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                        sourceMime = null
+                        pickerMime = types
+                    }) { Text("My uploads") }
+                }
+            }, confirmButton = { TextButton(onClick = { sourceMime = null }) { Text("Cancel") } })
+    }
     pickerMime?.let { types ->
         MobsterNativeAssetPicker(owner, onDismiss = { pickerMime = null }, onSelect = {
             attachment = it
+            gallery = null
+            pending = null
             pickerMime = null
         }, commentMimeTypes = types)
     }
@@ -332,20 +424,25 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
 
 
 @Composable
-private fun CommentAttachment(owner: String, asset: String, loader: coil.ImageLoader, gif: Boolean) {
+private fun CommentAttachment(owner: String, asset: String, loader: coil.ImageLoader, gif: Boolean,
+                              galleryMedia: Boolean = false) {
     val context = LocalContext.current
     val activeOwner by MobsterSession.accountId.collectAsState()
-    var retry by remember(owner, asset) { mutableIntStateOf(0) }
-    var url by remember(owner, asset, retry) { mutableStateOf<String?>(null) }
-    var failed by remember(owner, asset, retry) { mutableStateOf(false) }
-    LaunchedEffect(owner, asset, retry, activeOwner) {
+    var retry by remember(owner, asset, galleryMedia) { mutableIntStateOf(0) }
+    var url by remember(owner, asset, galleryMedia, retry) { mutableStateOf<String?>(null) }
+    var failed by remember(owner, asset, galleryMedia, retry) { mutableStateOf(false) }
+    LaunchedEffect(owner, asset, galleryMedia, retry, activeOwner) {
         url = null
         failed = false
         if (activeOwner != owner) return@LaunchedEffect
         try {
-            val grant = MobsterCommunityMedia.grant(owner, asset, true)
+            val grant = if (galleryMedia) MobsterSession.authenticated("POST",
+                "/community/comment-media/" + UUID.fromString(asset).toString(), JSONObject(),
+                expectedId = owner) else MobsterCommunityMedia.grant(owner, asset, true)
             check(grant.getString("mediaType") == "image")
-            if (MobsterSession.accountId.value == owner) url = grant.getString("url")
+            val source = java.net.URI(grant.getString("url"))
+            check(source.scheme == "https" && source.host != null && source.userInfo == null && source.fragment == null)
+            if (MobsterSession.accountId.value == owner) url = source.toString()
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { failed = true }
     }
