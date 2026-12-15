@@ -13,6 +13,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from collections import defaultdict
 from .realtime_events import account_uuid, cursor_value, enabled, replay
+from .realtime_producers import drain
 
 LOG=logging.getLogger(__name__)
 PATH="/v1/realtime"
@@ -89,6 +90,8 @@ class Gateway:
         self.subscribers=defaultdict(set)
         self.connections=0
         self.listener=None
+        self.drainer=None
+        self.pending_wakeup=asyncio.Event()
         self.listening=False
         self.executor=None
         self.admission_tokens=32.0
@@ -109,10 +112,15 @@ class Gateway:
                     self.listen_dsn,autocommit=True,connect_timeout=10
                 ) as db:
                     await db.execute("LISTEN mobster_realtime_account")
+                    await db.execute("LISTEN mobster_realtime_pending")
                     self.listening=True
                     self.wake()
+                    self.pending_wakeup.set()
                     delay=1
                     async for notice in db.notifies():
+                        if notice.channel == 'mobster_realtime_pending':
+                            self.pending_wakeup.set()
+                            continue
                         try:
                             self.wake(account_uuid(notice.payload))
                         except ValueError:
@@ -128,15 +136,45 @@ class Gateway:
             await asyncio.sleep(delay+random.random())
             delay=min(delay*2,30)
 
+    async def drain_pending(self):
+        while True:
+            try:
+                # NOTIFY is the normal path. Periodic repair handles a missed
+                # signal, a crashed drainer, or pre-existing committed backlog.
+                try:
+                    await asyncio.wait_for(self.pending_wakeup.wait(),30)
+                except asyncio.TimeoutError:
+                    pass
+                self.pending_wakeup.clear()
+                if not self.listening:
+                    continue
+                await asyncio.sleep(.15)
+                for _ in range(8):
+                    count=await asyncio.get_running_loop().run_in_executor(
+                        self.executor,drain,self.connect)
+                    if count<256:
+                        break
+                    await asyncio.sleep(.05)
+                else:
+                    self.pending_wakeup.set()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                LOG.warning("Realtime producer relay unavailable")
+                await asyncio.sleep(5)
+
     async def start(self):
         self.executor=ThreadPoolExecutor(max_workers=4,thread_name_prefix="realtime-db")
         if enabled() and self.listen_dsn:
             self.listener=asyncio.create_task(self.listen())
+            self.drainer=asyncio.create_task(self.drain_pending())
 
     async def stop(self):
-        if self.listener:
-            self.listener.cancel()
-            await asyncio.gather(self.listener,return_exceptions=True)
+        tasks=[task for task in (self.listener,self.drainer) if task is not None]
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks,return_exceptions=True)
         if self.executor:
             self.executor.shutdown(wait=False,cancel_futures=True)
         self.listening=False
