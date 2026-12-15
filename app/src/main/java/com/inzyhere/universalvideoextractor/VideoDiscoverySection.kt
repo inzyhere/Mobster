@@ -319,7 +319,6 @@ fun VideoDiscoverySection(
     var communityRoom by remember(initialFeedQuery) { mutableStateOf<MobsterNativeLiveApi.Room?>(null) }
     var communitySelection by remember(initialFeedQuery) { mutableStateOf<Pair<String,List<CommunityLiveEntry>>?>(null) }
     var requestGeneration by remember { mutableIntStateOf(0) }
-    val retired=remember(requestGeneration,feedQuery) { RetiredFeedIdentities() }
     var providerContinuation by remember { mutableStateOf("{}") }
     var page by remember { mutableIntStateOf(navigationSnapshot?.page ?: 0) }
     var hasMore by remember { mutableStateOf(navigationSnapshot?.hasMore ?: true) }
@@ -350,6 +349,7 @@ fun VideoDiscoverySection(
     }
     var message by remember { mutableStateOf(if (navigationSnapshot == null) "Loading your feed…" else "Restored your feed") }
     val interestOwner by MobsterSession.accountId.collectAsState()
+    val retired=remember(interestOwner,navigationCache,requestGeneration,feedQuery) { RetiredFeedIdentities() }
     val unreadCount = mobsterUnreadCount(interestOwner, homeScreenResumed && !showNativeRooms && !showOpenDiscovery)
     var communityRooms by remember(interestOwner, requestGeneration) { mutableStateOf(emptyList<MobsterNativeLiveApi.Room>()) }
     var communityNext by remember(interestOwner, requestGeneration) { mutableStateOf<MobsterNativeLiveApi.Continuation?>(null) }
