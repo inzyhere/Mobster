@@ -1130,7 +1130,9 @@ class MobsterPlaybackService : MediaSessionService() {
             "Resolved playback URL is invalid"
         }
         val subtitles = buildList {
-            var defaultTrackAssigned = false
+            val nativeTrack = MobsterNativeCaption.configuration(json, mediaId)
+            nativeTrack?.let { add(it) }
+            var defaultTrackAssigned = nativeTrack != null
             val tracks = json.optJSONArray("subtitles") ?: return@buildList
             for (index in 0 until tracks.length()) {
                 val track = tracks.optJSONObject(index) ?: continue

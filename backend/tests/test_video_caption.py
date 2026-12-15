@@ -35,3 +35,34 @@ class CaptionFormatTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse_transcript(doc,2000)
         self.assertEqual(timestamp(3661002),"01:01:01.002")
+
+
+class CaptionGrantTests(unittest.TestCase):
+    def test_ready_track_is_version_and_viewer_bound(self):
+        from unittest.mock import MagicMock
+        from backend.mobster.video_caption import optional_caption
+        import uuid
+        db=MagicMock()
+        cur=db.cursor.return_value.__enter__.return_value
+        asset,viewer=str(uuid.uuid4()),str(uuid.uuid4())
+        vtt="WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nسلام\n"
+        cur.fetchone.return_value=("ur",vtt)
+        self.assertEqual(optional_caption(db,asset,viewer),
+            {"language":"ur","format":"vtt","automatic":True,"text":vtt})
+        query,args=cur.execute.call_args.args
+        self.assertEqual(args,(viewer,asset))
+        for gate in ("t.source_sha256=u.verified_sha256","t.source_version=u.object_version",
+                     "account_block","viewer.account_status='active'","c.publication_state='published'"):
+            self.assertIn(gate,query)
+
+    def test_missing_invalid_or_failed_track_does_not_block_playback(self):
+        from unittest.mock import MagicMock
+        from backend.mobster.video_caption import optional_caption
+        db=MagicMock()
+        cur=db.cursor.return_value.__enter__.return_value
+        for row in (None,("invalid","WEBVTT\n\n"),("hi","not vtt"),
+                    ("en","WEBVTT\n\n"+"a"*262144)):
+            cur.fetchone.return_value=row
+            self.assertIsNone(optional_caption(db,"asset","viewer"))
+        cur.execute.side_effect=RuntimeError("unavailable")
+        self.assertIsNone(optional_caption(db,"asset","viewer"))

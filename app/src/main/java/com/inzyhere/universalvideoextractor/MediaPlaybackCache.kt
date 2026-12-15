@@ -173,6 +173,14 @@ private class ManifestAwareDataSource(
 
     @Throws(IOException::class)
     override fun open(dataSpec: DataSpec): Long {
+        // Inline native captions contain transcript text. Never send them to
+        // the shared disk cache, HTTP factory, or URI-based latency metrics.
+        if (dataSpec.uri.scheme == "data") {
+            val selected = androidx.media3.datasource.DataSchemeDataSource()
+            transferListeners.forEach(selected::addTransferListener)
+            active = selected
+            return selected.open(dataSpec)
+        }
         val path = dataSpec.uri.path.orEmpty().substringAfterLast('/').lowercase()
         val normalizedPath = dataSpec.uri.path.orEmpty().lowercase()
         val queryParameters = dataSpec.uri.queryParameterNames.associate { name ->

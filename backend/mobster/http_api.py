@@ -729,7 +729,8 @@ class FeedHttpApi:
                     result = set_avatar(connection, account_id, self._read_json(environ))
                 else:
                     result = resolve_asset(connection, account_id, asset_grant_match.group(1), self.media_delivery,
-                        **({"include_thumbnail": True} if environ.get("QUERY_STRING") == "thumbnail=1" else {}))
+                        **({"include_thumbnail": True} if environ.get("QUERY_STRING") == "thumbnail=1" else
+                            {"include_caption": True} if environ.get("QUERY_STRING") == "caption=1" else {}))
                     if result is None:
                         return self._response(start_response, "503 Service Unavailable",
                             self._problem(request_id, 503, "media_unavailable", "Media unavailable"))
@@ -779,7 +780,8 @@ class FeedHttpApi:
                     raise PermissionError("sign-in is required")
                 from .community_service import resolve_post_media
                 result = resolve_post_media(connection, account_id, community_media_match.group(1), self.media_delivery,
-                    **({"include_thumbnail": True} if environ.get("QUERY_STRING") == "thumbnail=1" else {}))
+                    **({"include_thumbnail": True} if environ.get("QUERY_STRING") == "thumbnail=1" else
+                            {"include_caption": True} if environ.get("QUERY_STRING") == "caption=1" else {}))
                 if result is None:
                     return self._response(start_response, "503 Service Unavailable",
                         self._problem(request_id, 503, "media_unavailable", "Media unavailable"))

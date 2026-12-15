@@ -172,3 +172,36 @@ def process_one(connection,storage,runtime):
             WHERE content_id=%s AND lease_token=%s AND lease_until>now()""",
             (state,language,vtt,cid,token))
     return True
+
+
+def optional_caption(connection, asset_id, viewer):
+    """Read a bounded native track only after the original media grant succeeds.
+
+    Recheck source version, publication and viewer authorization independently.
+    The grant caller must also validate the enclosing social post if applicable.
+    """
+    try:
+        with connection.transaction():
+            with connection.cursor() as cur:
+                cur.execute("""SELECT t.language,t.webvtt FROM mobster_video_caption t
+                    JOIN content_item c ON c.content_id=t.content_id
+                    JOIN fluxhub_upload_session u ON u.content_id=c.content_id
+                    JOIN fluxhub_account a ON a.account_id=c.creator_account_id
+                    JOIN fluxhub_account viewer ON viewer.account_id=%s AND viewer.account_status='active'
+                    WHERE c.content_id=%s AND t.state='ready'
+                      AND t.source_sha256=u.verified_sha256 AND t.source_version=u.object_version
+                      AND NOT EXISTS (SELECT 1 FROM account_block b
+                        WHERE (b.blocker_account_id=viewer.account_id AND b.blocked_account_id=a.account_id)
+                           OR (b.blocker_account_id=a.account_id AND b.blocked_account_id=viewer.account_id))
+                      AND """+SOURCE_GATE,(viewer,asset_id))
+                row=cur.fetchone()
+            if not row:
+                return None
+            language,vtt=row
+            if (not isinstance(language,str) or not re.fullmatch(r"[a-z]{2,3}",language)
+                    or not isinstance(vtt,str) or not vtt.startswith("WEBVTT\n\n")
+                    or not 0<len(vtt.encode("utf-8"))<=MAX_TRACK_BYTES):
+                return None
+            return {"language":language,"format":"vtt","automatic":True,"text":vtt}
+    except Exception:
+        return None
