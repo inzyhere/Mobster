@@ -5,11 +5,11 @@ paid vector service or embedding API is required. Storage and compute still
 consume the existing plan's quotas; capacity and latency are not measured.
 
 - Optional schema: `backend/optional_schema/recommendation_vectors_v1.sql`.
-  Deliberately outside the required migration sequence, which stays at v40.
+  Deliberately outside the required migration sequence, without modifying required migration history.
 - Indexer: `mobster.recommendation.vector_index.refresh_batch` and
   `prune_batch`. Caller manages transactions and repeats keyset passes.
 - Query encoder: deterministic 128-dimensional hashed lexical title vectors.
-  Query vectors are ephemeral and based on trusted positive/negative examples.
+  Up to three distinct query vectors are ephemeral and based on trusted positive/negative examples. Negative examples suppress related clusters; they do not create a retrieval direction.
   No user vector is persisted; no private titles or search terms are indexed.
 - Retrieval: `recall_ids` returns up to 80 internal candidate IDs using cosine
   distance. Current public catalogue eligibility, freshness, account blocks,
@@ -40,3 +40,7 @@ Optional retrieval failures roll back to a savepoint and leave the baseline
 transaction usable. The community lane accepts a separately consented internal
 graph but the repository does not supply one yet. No activation, schema application,
 index backfill or live benchmark has been performed.
+
+## Multi-interest recall checkpoint
+
+The existing 128-dimensional lexical index and first-window ledger remain the only recommendation ANN store and supplement path. Up to three recent positive clusters are queried at eight IDs each, with a provisional cosine similarity floor of 0.20. Distinct interests are not averaged into a single direction. Topic and ANN lanes share account-block/explicit-negative filtering before LIMIT; blocked examples can contribute negative evidence only. ANN failure is isolated with a nested savepoint so the topic lane remains available. The outer 12-ID supplement and 80-row ranked-window caps remain unchanged. No schema change or flag activation. Thresholds, pgvector query plans, recall quality and actual latency require rehearsal; these lexical embeddings are not pretrained semantic understanding. Existing optional multilingual E5 video-search index remains separate and unchanged because it indexes a different document corpus and serves a different purpose.
