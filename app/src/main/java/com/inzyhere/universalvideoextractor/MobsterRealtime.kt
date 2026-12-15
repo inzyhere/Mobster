@@ -170,6 +170,14 @@ internal object MobsterRealtime {
                             val resume=JSONObject().put("type","resume").put("cursor",cursor ?: JSONObject.NULL)
                             if(subscriptions.isNotEmpty()) resume.put("scopes",JSONArray(subscriptions.map { it.json() }))
                             check(ws.send(resume.toString()))
+                            // The gateway authenticates before accepting and may
+                            // legitimately remain silent for a current cursor
+                            // with no scoped subscriptions.
+                            if (!realtimeNeedsInitialFrame(cursor, subscriptions.isNotEmpty())) {
+                                authenticated=true
+                                backoff=1000L
+                                state.value=state.value.copy(online=true)
+                            }
                         }
                         is Signal.Text -> {
                             if(!current(owner,epoch)) return
