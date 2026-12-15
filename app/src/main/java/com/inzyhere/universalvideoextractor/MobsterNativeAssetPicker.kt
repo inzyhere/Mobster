@@ -14,13 +14,14 @@ import org.json.JSONObject
 @Composable
 internal fun MobsterNativeAssetPicker(
     owner: String, onDismiss: () -> Unit, onSelect: (JSONObject) -> Unit,
-    avatarOnly: Boolean = false, onOpenUploads: (() -> Unit)? = null
+    avatarOnly: Boolean = false, onOpenUploads: (() -> Unit)? = null,
+    commentMimeTypes: Set<String>? = null
 ) {
     var assets by remember(owner) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var loading by remember(owner) { mutableStateOf(true) }
     var error by remember(owner) { mutableStateOf(false) }
     var retry by remember(owner) { mutableIntStateOf(0) }
-    LaunchedEffect(owner, retry) {
+    LaunchedEffect(owner, retry, commentMimeTypes) {
         loading = true
         error = false
         try {
@@ -37,6 +38,9 @@ internal fun MobsterNativeAssetPicker(
                         it.optString("safetyState") in setOf("clean","unscanned") &&
                         it.optString("availabilityState") == "available" &&
                         it.optString("mediaType") in setOf("image", "video", "audio") &&
+                        (commentMimeTypes == null || (it.optString("mediaType") == "image" &&
+                            it.optString("mimeType").lowercase() in commentMimeTypes &&
+                            it.optLong("sizeBytes") in 1L..5242880L)) &&
                         (!avatarOnly || (it.optString("mediaType") == "image" &&
                             it.optString("mimeType").lowercase() in setOf("image/jpeg","image/png","image/webp") &&
                             it.optLong("sizeBytes") in 1L..524288L)) &&
@@ -48,10 +52,11 @@ internal fun MobsterNativeAssetPicker(
         catch (_: Exception) { error = true }
         finally { loading = false }
     }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(if (avatarOnly) "Choose profile photo" else "Attach your media") },
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(if (avatarOnly) "Choose profile photo" else if (commentMimeTypes != null) "Choose attachment" else "Attach your media") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(if (avatarOnly) "Choose an approved profile image (up to 512 KiB)."
+                    else if (commentMimeTypes != null) "Choose a published image or GIF from your uploads (up to 5 MiB)."
                     else "Choose from your latest 100 uploads. Only published images, videos and MP3 audio can be attached.")
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (error) {

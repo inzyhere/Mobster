@@ -114,6 +114,18 @@ class NativePosts(unittest.TestCase):
             set_post_like(self.db,self.viewer,dict(postId=post,notInterested=True))
         self.assertFalse(self.repo.get_ranked_feed(account_id=self.viewer)["items"])
 
+    def test_comment_attachment_rejects_unverified_or_foreign_media(self):
+        post = self.asset("video")
+        for asset in (self.asset("image"), self.asset("image", owner=self.viewer),
+                      self.asset("video", owner=self.viewer), uid(), "https://example.org/image.gif"):
+            with self.assertRaises(ValueError):
+                change_comment(self.db, self.viewer, dict(action="create",postId=post,
+                    commentId=uid(),body="Media",attachmentId=asset))
+        self.assertEqual(list_comments(self.db,self.viewer,post)["items"], [])
+        comment = uid()
+        change_comment(self.db,self.viewer,dict(action="create",postId=post,commentId=comment,body="Text"))
+        self.assertIsNone(list_comments(self.db,self.viewer,post)["items"][0]["attachment"])
+
     def test_comment_likes_are_idempotent_and_visibility_gated(self):
         post = self.asset("video")
         other = self.asset("video")

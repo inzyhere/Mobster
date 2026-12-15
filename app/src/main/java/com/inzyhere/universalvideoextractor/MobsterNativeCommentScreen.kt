@@ -15,6 +15,10 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material.icons.outlined.EmojiEmotions
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -40,6 +44,15 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
     var message by remember(owner, post) { mutableStateOf("") }
     var draft by remember(owner, post) { mutableStateOf("") }
     var showEmoji by remember(owner, post) { mutableStateOf(false) }
+    var attachment by remember(owner, post) { mutableStateOf<JSONObject?>(null) }
+    var pickerMime by remember(owner, post) { mutableStateOf<Set<String>?>(null) }
+    val context = LocalContext.current
+    val imageLoader = remember(context) {
+        coil.ImageLoader.Builder(context.applicationContext)
+            .components { add(coil.decode.ImageDecoderDecoder.Factory()) }
+            .build()
+    }
+    DisposableEffect(imageLoader) { onDispose { imageLoader.shutdown() } }
     var pending by remember(owner, post) { mutableStateOf<Pair<String,String>?>(null) }
     var remove by remember(owner, post) { mutableStateOf<String?>(null) }
 
@@ -105,6 +118,10 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                 }
                 Text(row.optString("body"), Modifier.padding(top = 4.dp),
                     style = MaterialTheme.typography.bodyMedium)
+                row.optJSONObject("attachment")?.let { media ->
+                    CommentAttachment(owner, media.getString("assetId"), imageLoader,
+                        media.optString("mimeType") == "image/gif")
+                }
                 if (row.optString("state") == "pending") Text("Awaiting review", style = MaterialTheme.typography.labelSmall)
                 if (!child && row.optString("state") == "approved") Row {
                     TextButton(enabled = !busy, onClick = {
@@ -203,12 +220,29 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                 }
             }
         }
+        attachment?.let { selected ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.width(100.dp)) {
+                    CommentAttachment(owner, selected.getString("contentId"), imageLoader,
+                        selected.optString("mimeType") == "image/gif")
+                }
+                Spacer(Modifier.weight(1f))
+                IconButton(enabled = !busy, onClick = { attachment = null }) {
+                    Icon(Icons.Outlined.Close, "Remove attachment")
+                }
+            }
+        }
         Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             IconButton(enabled = !busy, onClick = { showEmoji = !showEmoji }) {
                 Icon(Icons.Outlined.EmojiEmotions, "Emojis",
                     tint = if (showEmoji) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
             }
+            TextButton(enabled = !busy, onClick = { pickerMime = setOf("image/gif") },
+                contentPadding = PaddingValues(0.dp), modifier = Modifier.width(48.dp)) { Text("GIF") }
+            IconButton(enabled = !busy, onClick = {
+                pickerMime = setOf("image/jpeg", "image/png", "image/webp")
+            }) { Icon(Icons.Outlined.Image, "Attach image") }
             Surface(modifier = Modifier.weight(1f), shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant) {
                 BasicTextField(value = draft, onValueChange = {
@@ -232,6 +266,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                 val thread = parent.takeIf { replying }
                 val body = JSONObject().put("action","create").put("postId",post).put("body",draft.trim())
                     .put("parentId", thread?.getString("commentId"))
+                    .put("attachmentId", attachment?.getString("contentId"))
                 val key = body.toString()
                 val submission = pending?.takeIf { it.first == key } ?: (key to UUID.randomUUID().toString())
                 pending = submission
@@ -241,6 +276,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                     if (MobsterSession.accountId.value == owner) {
                         draft = ""
                         showEmoji = false
+                        attachment = null
                         pending = null
                         replying = false
                         message = if (response.optString("state") == "approved") "Comment posted."
@@ -259,6 +295,12 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                         else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+    }
+    pickerMime?.let { types ->
+        MobsterNativeAssetPicker(owner, onDismiss = { pickerMime = null }, onSelect = {
+            attachment = it
+            pickerMime = null
+        }, commentMimeTypes = types)
     }
     reportComment?.let { id -> MobsterReportDialog(owner,post,id,onDismiss = { reportComment = null }) }
     remove?.let { id ->
@@ -281,4 +323,37 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
             }) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { remove = null }) { Text("Cancel") } })
     }
+}
+
+
+@Composable
+private fun CommentAttachment(owner: String, asset: String, loader: coil.ImageLoader, gif: Boolean) {
+    val context = LocalContext.current
+    val activeOwner by MobsterSession.accountId.collectAsState()
+    var retry by remember(owner, asset) { mutableIntStateOf(0) }
+    var url by remember(owner, asset, retry) { mutableStateOf<String?>(null) }
+    var failed by remember(owner, asset, retry) { mutableStateOf(false) }
+    LaunchedEffect(owner, asset, retry, activeOwner) {
+        url = null
+        failed = false
+        if (activeOwner != owner) return@LaunchedEffect
+        try {
+            val grant = MobsterCommunityMedia.grant(owner, asset, true)
+            check(grant.getString("mediaType") == "image")
+            if (MobsterSession.accountId.value == owner) url = grant.getString("url")
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { failed = true }
+    }
+    if (activeOwner != owner) return
+    val source = url
+    if (failed) TextButton(onClick = { retry++ }) { Text("Retry attachment") }
+    else if (source != null) coil.compose.AsyncImage(
+        model = coil.request.ImageRequest.Builder(context).data(source)
+            .diskCachePolicy(coil.request.CachePolicy.DISABLED)
+            .memoryCachePolicy(coil.request.CachePolicy.DISABLED)
+            .size(480).build(),
+        imageLoader = loader, contentDescription = if (gif) "GIF attachment" else "Image attachment",
+        modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp).clip(RoundedCornerShape(10.dp)),
+        contentScale = ContentScale.Fit, onError = { failed = true })
+    else LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp))
 }
