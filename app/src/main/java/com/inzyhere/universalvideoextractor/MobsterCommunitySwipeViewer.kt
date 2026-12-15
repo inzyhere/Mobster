@@ -90,7 +90,7 @@ internal fun MobsterCommunitySwipeViewer(owner: String?, entries: List<Community
 }
 
 @Composable
-private fun CommunityExternalLivePlayer(entry: CommunityLiveEntry.External) {
+internal fun CommunityExternalLivePlayer(entry: CommunityLiveEntry.External) {
     var started by remember(entry.key) { mutableStateOf(false) }
     var ended by remember(entry.key) { mutableStateOf(false) }
     val item=entry.item
@@ -106,7 +106,7 @@ private fun CommunityExternalLivePlayer(entry: CommunityLiveEntry.External) {
         Column(Modifier.align(Alignment.TopStart).fillMaxWidth().statusBarsPadding().padding(top=56.dp)
             .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha=.75f),Color.Transparent)))
             .padding(horizontal=14.dp,vertical=8.dp)) {
-            Text(if (ended) "Broadcast ended" else "Live discovery · "+item.platform,
+            Text(if (ended) "Broadcast ended" else "LIVE · "+item.platform,
                 color=Color.White,style=MaterialTheme.typography.labelMedium)
             Text(item.title,color=Color.White,style=MaterialTheme.typography.titleMedium,
                 maxLines=2,overflow=TextOverflow.Ellipsis)

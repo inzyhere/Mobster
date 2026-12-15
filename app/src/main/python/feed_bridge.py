@@ -1989,6 +1989,8 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
             "popular short videos reels shorts", "popular shorts", "trending shorts"
         }
     )
+    # Main swipe pager supplies cursor state; scoped search and clip-only staging do not.
+    mixed_vertical = generic_shorts and not normalized_query and lane_state is not None
     generic_music = surface == "music" and not normalized_query
     music_lanes = _music_discovery_lanes(profile) if generic_music else ()
     home_lanes = (
@@ -2121,12 +2123,15 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
     # Home gets a separate, provider-confirmed live discovery lane. These
     # entries are merged into the same ranked feed, but only if the source
     # explicitly marks them as currently live.
-    if generic_home:
+    if generic_home or mixed_vertical:
         for live_prefix, live_label, live_domain in LIVE_PLATFORM_SEARCHES:
             if _provider_is_cooling_down(live_label, live_domain):
                 continue
             live_offset = lanes.position(live_label + ":live") * per_source if lanes is not None else offset
-            schedule(live_prefix, live_label, live_domain, "live streams", "live",
+            live_index = lanes.position(live_label + ":live") if lanes is not None else page
+            live_topics = home_topics_order or ["live streams"]
+            live_term = live_topics[live_index % len(live_topics)] + " live stream"
+            schedule(live_prefix, live_label, live_domain, live_term, "live",
                      live_offset, max(2, per_source // 2), True)
     pending = set(futures)
     # Cold-start discovery is deliberately bounded; cached results render
@@ -2182,7 +2187,7 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
                         entry_is_live = _explicit_true(entry.get("is_live")) or str(entry.get("live_status") or "").lower() == "is_live"
                         if is_live_lane and not entry_is_live:
                             continue
-                        if surface == "shorts" and not _shorts_surface_candidate(entry, url):
+                        if surface == "shorts" and not (mixed_vertical and is_live_lane and entry_is_live) and not _shorts_surface_candidate(entry, url):
                             continue
                         host_platform = _platform_name(url, entry.get("extractor_key") or entry.get("extractor"), label)
                         if domain and host_platform != label:
@@ -2267,7 +2272,9 @@ def _search_videos_impl(query, limit=24, page=0, profile_json='{}', surface='hom
         videos = [item for item in videos if _live_search_priority(item) == 0]
         videos.sort(key=_live_search_priority)
     if surface == "shorts":
-        videos = [item for item in videos if _shorts_surface_candidate(item)]
+        videos = [item for item in videos if _shorts_surface_candidate(item) or
+                  (mixed_vertical and _live_search_priority(item) == 0 and
+                   str(item.get("live_status") or "").lower() not in {"is_upcoming","was_live","post_live","not_live"})]
         # Refill sparse Shorts pages as well as completely empty ones. A single
         # fast provider must not monopolize the surface while other platforms
         # have not yet contributed. Eight items is the minimum useful first batch.

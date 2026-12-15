@@ -11,7 +11,7 @@ fun HomeDashboard(
     onOpenMovies: () -> Unit = {},
     homeReselectKey: Int = 0,
     onOpenMusic: (() -> Unit)? = null,
-    onOpenCommunity: () -> Unit = {}
+    onOpenCommunity: (() -> Unit)? = null
 ) {
     VideoDiscoverySection(
         modifier = Modifier.fillMaxSize(),

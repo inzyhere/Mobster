@@ -16,3 +16,7 @@ room-browsing functionality until equivalent contextual access is available.
 No new user-facing feed was added. Full external live integration, removal of
 redundant navigation, lifecycle/device testing and performance measurements
 remain pending. This is source implementation, not production validation.
+
+## External live and navigation consolidation
+
+The main cursor-backed swipe discovery request shares the existing live provider lanes and candidate ranking with clips. Provider-declared current live metadata is required and expired live cards cannot start a new session without fresh discovery. Pulse uses the existing provider-qualified stream identity and server verification. Search Shorts and staging remain clip-only. The standalone Community route is removed from primary navigation; legacy tab 6 opens Discover. Upcoming/native room browsing is contextual in Live search, while Create → Live retains the studio. Main Discover retains bottom navigation, and the automatic-scroll switch and automatic advance are removed. Native and external live gates remain in force. Runtime verification pending.
