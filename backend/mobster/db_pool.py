@@ -17,6 +17,29 @@ class DatabasePoolUnavailable(RuntimeError):
     """A bounded pool could not provide a checkout; never bypass the limit."""
 
 
+def validate_direct_pool_hosts(hosts):
+    """Reject known transaction pooler endpoints for session-reset pooling."""
+    if not isinstance(hosts, str) or not hosts.strip():
+        raise ValueError("application database pool requires an explicit direct host")
+    for host in hosts.split(","):
+        host = host.strip().lower().rstrip(".")
+        if not host or any(label.endswith("-pooler") for label in host.split(".")):
+            raise ValueError("application database pool requires direct PostgreSQL, not a transaction pooler")
+
+
+def require_direct_pool_dsn(dsn):
+    # Use libpq's parser for both PostgreSQL URLs and keyword conninfo.
+    # Error messages must not disclose the connection string or credentials.
+    from psycopg.conninfo import conninfo_to_dict
+    try:
+        options = conninfo_to_dict(dsn)
+    except Exception:
+        raise ValueError("invalid application database pool connection configuration") from None
+    if options.get("service") or options.get("hostaddr"):
+        raise ValueError("application database pool requires an explicit direct hostname")
+    validate_direct_pool_hosts(options.get("host"))
+
+
 class ConnectionLease:
     """A single checkout; close is idempotent and invalidates the lease."""
 
@@ -103,6 +126,7 @@ class DatabaseConnector:
             if self._pool is None:
                 factory = self._pool_factory
                 if factory is None:
+                    require_direct_pool_dsn(self._dsn)
                     from psycopg_pool import ConnectionPool
                     factory = ConnectionPool
                 pool = factory(
