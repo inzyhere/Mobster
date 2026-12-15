@@ -161,6 +161,10 @@ private fun ActiveLivePlayer(player: ExoPlayer, owner: String, room: MobsterNati
             } }, modifier = Modifier.fillMaxSize(),
                 update = { MobsterVideoSurface.attach(it, player, MobsterVideoSurface.Role.RESTRICTED) },
                 onRelease = { MobsterVideoSurface.detach(it) })
+            if (started && !buffering) {
+                MobsterPulseOverlay(streamId = room.roomId, provider = "mobster",
+                    providerStreamId = room.roomId, nativeRoomId = room.roomId)
+            }
             if (buffering) CircularProgressIndicator()
         } else {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {

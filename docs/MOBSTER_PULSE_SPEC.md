@@ -247,3 +247,42 @@ pending. Legacy Firebase Pulse remains unchanged during this compatibility
 period. No Pulse data is used for ranking, recommendations, notifications,
 ads or moderation enforcement. Migration 074 and regression tests require
 execution before activation. No production flags changed.
+
+
+## External scope and Android migration (075)
+
+Native and external broadcasts now share the native Pulse moment/participant
+service. Migration 075 introduces an explicit scope registry: native rooms
+retain their room UUID and foreign-key lifecycle; external stream identities
+use deterministic UUIDs derived from canonical provider-qualified Pulse keys.
+No synthetic native rooms or legacy Firebase counters are imported.
+
+The external API uses POST /v1/live/external/{streamId}/pulse/snapshot,
+ /create, /{momentId}/join and /{momentId}/leave with provider and
+providerStreamId in the JSON body. All creation, join and snapshot operations
+require a server-confirmed currently public live broadcast. Withdrawal does
+not depend on provider availability. External creator controls are not granted.
+YouTube requires the existing official data API key on the native backend;
+PeerTube requires exact operator-allowlisted instance hosts. The HTTPS
+verifier rejects non-public addresses, connects to a checked IP while
+validating the original TLS hostname, and follows no redirects. Provider
+responses and status are not exposed to clients. Shared verification status
+expires after 15 seconds; cache misses coalesce with transaction locks.
+A committed upstream verification budget (500 YouTube and 1500 PeerTube
+checks per UTC day initially) prevents unbounded external API use; it is an
+operator resource budget, not a login or account lifetime. DNS/network
+timeouts, pool capacity, quota and live-provider availability need real tests.
+The opt-in MOBSTER_EXTERNAL_PULSE_ENABLED additionally gates external routes.
+
+Android's shared Pulse overlay uses native identity and the new native or
+external API, no longer reads Firestore. It preserves the compact expression
+picker, twist, withdrawal and privacy-filtered visuals. Native-room Pulse
+mounts on active protected playback and exposes creator pause/resume. The
+temporary snapshot transport is foreground-only, five-second refresh and
+longer failure backoff; it is not the final realtime transport. A valid
+native account and enabled backend are required. Existing installed legacy
+clients retain their separate Firebase contract until retirement. No shared
+counter or mixed identity state. The app-wide WSS gateway remains the last
+feature phase. Migration rehearsal, Android compilation, provider credentials,
+actual live testing, privacy/scalability testing and production activation
+are pending.
