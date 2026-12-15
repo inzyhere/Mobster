@@ -33,6 +33,10 @@ class NativePulse:
 
     def _room(self,cur,owner,room):
         creator=LiveChat(self.connection)._eligible(cur,owner,room)
+        cur.execute("SELECT native_room_id FROM mobster_pulse_scope WHERE scope_id=%s",(room,))
+        scope=cur.fetchone()
+        if scope and str(scope[0])!=room:
+            raise LiveConflict("Pulse scope conflict")
         cur.execute("SELECT paused FROM mobster_pulse_room_pause WHERE room_id=%s",(room,))
         row=cur.fetchone()
         return creator,bool(row and row[0])
@@ -234,6 +238,10 @@ class ExternalPulse(NativePulse):
         cur.execute("SELECT 1 FROM fluxhub_account WHERE account_id=%s AND account_status='active'",(owner,))
         if not cur.fetchone():
             raise PermissionError("active account required")
+        cur.execute("SELECT external_key FROM mobster_pulse_scope WHERE scope_id=%s",(room,))
+        scope=cur.fetchone()
+        if scope and scope[0]!=self.key:
+            raise LiveConflict("Pulse scope conflict")
         return None,False
 
     def _ensure_scope(self,cur,room):
