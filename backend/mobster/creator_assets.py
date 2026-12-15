@@ -79,7 +79,7 @@ def list_assets(connection, account_id, creator_id, *, limit=20, cursor=None):
             if len(rows) > limit else None}
 
 
-def resolve_asset(connection, account_id, asset_id, delivery):
+def resolve_asset(connection, account_id, asset_id, delivery, *, include_thumbnail=False):
     owner, asset = _id(account_id), _id(asset_id)
     with connection.cursor() as cur:
         cur.execute("""SELECT c.media_type, c.mime_type FROM content_item c
@@ -104,4 +104,9 @@ def resolve_asset(connection, account_id, asset_id, delivery):
             return None
     except ValueError:
         return None
-    return {"assetId": asset, "mediaType": kind, "mimeType": mime, "url": url, "expiresInSeconds": 300}
+    result = {"assetId": asset, "mediaType": kind, "mimeType": mime, "url": url, "expiresInSeconds": 300}
+    if include_thumbnail and kind == "video":
+        from .video_thumbnail import optional_thumbnail_url
+        result["thumbnailUrl"] = optional_thumbnail_url(connection, delivery, asset,
+            {"sourceType":"catalogue_asset","contentId":asset,"mediaType":kind},owner)
+    return result
