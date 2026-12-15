@@ -110,4 +110,18 @@ class AccountReadCoordinatorTest {
         gate.complete(Unit)
         assertEquals("one",leader.await())
     }
+
+    @Test fun playbackEpochChangesOnlyOnSessionReplacement() {
+        val fence = AccountReadFence()
+        val initial = fence.sessionGeneration.value
+        repeat(100) { fence.credentialChanged(); fence.mutationStarted() }
+        assertEquals(initial, fence.sessionGeneration.value)
+        repeat(1000) {
+            val stamp = fence.stamp()
+            fence.sessionChanged()
+            assertEquals(stamp.session + 1, fence.sessionGeneration.value)
+            assertFalse(fence.sameSession(stamp))
+        }
+    }
+
 }
