@@ -179,3 +179,41 @@ This is database-level validation, not execution of the Python backend
 integration suite. No API deployment, device playback, WebSocket transport,
 push delivery or pool reuse verification was performed. Production migration
 and deployment still require explicit approval and the release gates above.
+
+### Application pool runtime gate
+
+The optional Psycopg pool uses session-level reset (`DISCARD ALL`); Neon
+transaction-mode pooler hosts (the `-pooler` suffix) are incompatible with
+that session-affinity assumption. When the real application pool is enabled,
+the libpq connection-string parser now requires an explicit hostname and
+rejects known pooler hosts, indirect service configuration and explicit
+host-address overrides. This is a configuration guard, not a proof that an
+arbitrary proxy provides session affinity. Keep `MOBSTER_DB_POOL_ENABLED=false`
+until the direct rehearsal endpoint passes the real integration tests.
+The existing direct-connection fallback is unchanged.
+
+From the repository root in an environment with the runtime dependencies,
+set `MOBSTER_TEST_DB_POOL_DSN` to the **direct, disposable rehearsal** database
+connection string using a secret environment variable (never commit or log
+it). Run:
+
+```sh
+python -m unittest discover -s backend/tests -p 'test_db_pool.py' -v
+```
+
+Require both real-database tests to run, not skip. They check physical backend
+reuse, reset of a committed session GUC and temporary table, rollback of
+uncommitted work, 24 requests across four threads with a two-connection cap,
+recovery after a failed statement, bounded checkout exhaustion and recovery.
+Do not point this test at production.
+
+The exact updated pool source (Git blob
+`9578bbc4d544ffd40c2971f2178b99c59a51cc0b`) passed 19 isolated assertions
+covering host validation, mocked DSN parser decisions, lazy initialization
+under concurrent callers, lease lifecycle, exhaustion and reset invocation.
+The pinned Psycopg packages could not be installed in the isolated execution
+environment; the real parser and pool integration tests were not executed.
+Read-only rehearsal inspection confirmed schema 089 and one current client
+connection at the time of the probe (server max_connections 901, not an
+application capacity or performance benchmark). No production configuration
+or database mutation, deployment, APK build or CI dispatch was performed.
