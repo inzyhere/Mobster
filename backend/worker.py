@@ -30,7 +30,7 @@ try:
     from mobster.storage_lifecycle import cleanup_abandoned
     from mobster.comment_media_cleanup import cleanup_comment_media
     from mobster.video_thumbnail import process_one as process_thumbnail, cleanup_one as cleanup_thumbnail, DEFAULT_SOURCE_LIMIT
-    from mobster.video_caption import process_one as process_caption, configured as caption_runtime
+    from mobster.video_caption import process_one as process_caption, configured as caption_runtime, configured_terabox as caption_terabox
     from mobster.native_live_chat_reports import cleanup_chat
     from mobster.worker_readiness import check_worker_dependencies, tools_ready
     from mobster.upload_safety_adapters import create_clamav_scanner, create_ffprobe_extractor
@@ -40,7 +40,7 @@ except ModuleNotFoundError:
     from backend.mobster.storage_lifecycle import cleanup_abandoned
     from backend.mobster.comment_media_cleanup import cleanup_comment_media
     from backend.mobster.video_thumbnail import process_one as process_thumbnail, cleanup_one as cleanup_thumbnail, DEFAULT_SOURCE_LIMIT
-    from backend.mobster.video_caption import process_one as process_caption, configured as caption_runtime
+    from backend.mobster.video_caption import process_one as process_caption, configured as caption_runtime, configured_terabox as caption_terabox
     from backend.mobster.native_live_chat_reports import cleanup_chat
     from backend.mobster.worker_readiness import check_worker_dependencies, tools_ready
     from backend.mobster.upload_safety_adapters import create_clamav_scanner, create_ffprobe_extractor
@@ -168,13 +168,13 @@ def main() -> None:
         "configured" if extractor else "missing",
     )
 
-    def caption_loop(runtime):
+    def caption_loop(runtime, cloud):
         # Independent maintenance lane; transcription must not stall safety jobs.
         while not shutdown.is_set():
             try:
                 with psycopg.connect(database_url, connect_timeout=10) as caption_connection:
                     caption_connection.execute("SET LOCAL statement_timeout = '15s'")
-                    processed = process_caption(caption_connection, storage, runtime)
+                    processed = process_caption(caption_connection, storage, runtime, terabox=cloud)
                     logger.info("Video caption maintenance: processed=%s", processed)
             except Exception:
                 logger.exception("Video caption maintenance failed")
@@ -185,7 +185,12 @@ def main() -> None:
         if runtime is None:
             logger.warning("Caption worker disabled: local multilingual model or binaries unavailable")
         else:
-            Thread(target=caption_loop, args=(runtime,), name="video-captions", daemon=True).start()
+            try:
+                cloud = caption_terabox(lambda: psycopg.connect(database_url, connect_timeout=10))
+            except Exception:
+                logger.warning("Creator caption processing unavailable; platform captions remain enabled")
+                cloud = None
+            Thread(target=caption_loop, args=(runtime, cloud), name="video-captions", daemon=True).start()
 
     # Explicit operator opt-in: existing media is never swept by this job.
     cleanup_enabled = os.environ.get("MOBSTER_ENABLE_STAGING_CLEANUP", "false").lower() == "true"
