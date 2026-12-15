@@ -28,6 +28,10 @@ See `docs/MOBSTER_HASSLE_FREE_PRODUCT_RULE.md` for the binding product direction
 
 ## Engineering
 
+- Before every implementation, audit the current canonical repository: trace relevant UI entry points, shared logic, APIs, persistence, migrations, event producers/consumers, ranking, playback and tests. Check cross-component contracts and existing implementations for overlap; use repository-wide searches where relevant. Do not assume the prior task was correct.
+- Fix confirmed defects, conflicting contracts, duplicate logic, dead paths and overlapping functionality before adding dependent features. Reuse the authoritative implementation; do not create parallel backends, databases, event pipelines, players or sources of truth. Remove obsolete code only after preserving its useful behavior and checking callers. Separate independently reviewable fixes from new feature changes when practical.
+- Validate changes with targeted and cross-component regression checks; report exactly what was inspected and what could not be verified. A source audit is not a complete runtime audit. Do not claim the entire repository has been verified without evidence.
+
 - Use one Mobster platform, one identity per account, and one backend ecosystem. Share the backend across Android, iOS, web, and administration.
 - Keep the architecture modular and decoupled so components can be replaced. Avoid duplicate databases and services.
 - Keep core business logic outside the Android UI so other clients can use it.

@@ -116,6 +116,7 @@ private fun formatShortCount(value: Long): String = when {
 internal fun shortsDedupKey(video: ShortFeedVideo): String {
     video.imagePost?.let { return "image-post:" + it.id }
     video.liveRoom?.let { return communityRoomKey(it) }
+    // Reuse canonical media identity for the same external broadcast and VOD.
     MobsterPlaybackRouter.youtubeVideoId(video.url)?.let { return "youtube:$it" }
     if (socialEmbed(video.url) != null) return MobsterFeedIdentity.key(video.url)
     val parsed = runCatching { android.net.Uri.parse(video.url) }.getOrNull()
@@ -294,8 +295,6 @@ internal fun ShortsFeedScreen(
     var error by remember { mutableStateOf("") }
     var downloadTarget by remember { mutableStateOf<ShortFeedVideo?>(null) }
     var lastPage by remember { mutableIntStateOf(-1) }
-    var stagedShorts by remember(requestGeneration) { mutableStateOf<MobsterStagedBatch<ShortFeedVideo>?>(null) }
-    var stagingBusy by remember { mutableStateOf(false) }
 
     val nativeAccount by MobsterSession.accountId.collectAsState()
     var nativeCursor by remember(nativeAccount) { mutableStateOf<NativePage?>(null) }
@@ -638,30 +637,6 @@ internal fun ShortsFeedScreen(
         // A zero-page pager cannot be scrolled; the first real item starts at zero.
         load(freshPage, false)
     }
-    MobsterStagingPoll(requestGeneration, screenResumed && initialVideos.isEmpty() && onBack == null,
-        eligible = {
-            val batch = stagedShorts
-            if (batch != null && !MobsterFeedStaging.fresh(SystemClock.elapsedRealtime(), batch.issued, false))
-                stagedShorts = null
-            !loading && !retryScheduled && !stagingBusy && stagedShorts == null && videos.isNotEmpty() &&
-                MobsterAudioWarmupPolicy.networkAllowed(context)
-        }) {
-        val generation = requestGeneration
-        val nativeOwner = MobsterSession.accountId.value
-        val legacyOwner = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
-        stagingBusy = true
-        try {
-            val response = MobsterFeedStaging.discovery(context, "", "shorts", videos.map { it.url })
-            if (response.optBoolean("ok") && generation == requestGeneration && screenResumed &&
-                nativeOwner == MobsterSession.accountId.value &&
-                legacyOwner == com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid) {
-                val rows = MobsterFeedStaging.unseen(parseShortDiscoveryVideos(response).filter {
-                    MobsterFeedRestore.publicPage(it.url)
-                }, videos, ::shortsDedupKey)
-                if (rows.isNotEmpty()) stagedShorts = MobsterStagedBatch(rows)
-            }
-        } finally { stagingBusy = false }
-    }
     MobsterArtworkLookahead(screenResumed, requestGeneration, 360, 640) {
         MobsterArtworkBudget.upcoming(pager.currentPage, videos.size, 2)
             .mapNotNull { videos.getOrNull(it)?.thumbnail }
@@ -669,12 +644,12 @@ internal fun ShortsFeedScreen(
     LaunchedEffect(pager, initialVideos) {
         if (initialVideos.isNotEmpty()) return@LaunchedEffect
         snapshotFlow {
-            if (screenResumed && !loading && !retryScheduled && !stagingBusy && hasMore && videos.isNotEmpty() &&
+            if (screenResumed && !loading && !retryScheduled && hasMore && videos.isNotEmpty() &&
                 (!initialPagePrefetchStarted || MobsterFeedLookahead.needsPage(
                     videos.size, pager.currentPage, maxOf(MobsterFeedLookahead.SHORTS, playbackTuning.preloadDepth + 1))))
                 requestGeneration to (page + 1) else null
         }.filterNotNull().distinctUntilChanged().collect { (generation, next) ->
-            if (generation == requestGeneration && screenResumed && !loading && !retryScheduled && !stagingBusy) {
+            if (generation == requestGeneration && screenResumed && !loading && !retryScheduled) {
                 initialPagePrefetchStarted = true
                 load(next, true)
             }
@@ -683,7 +658,7 @@ internal fun ShortsFeedScreen(
     LaunchedEffect(pager.currentPage, videos.size, hasMore, loading, retryScheduled) {
         val current = videos.getOrNull(pager.currentPage)
         if (current != null && lastPage != pager.currentPage) {
-            if (lastPage >= 0) videos.getOrNull(lastPage)?.takeIf { it.isClip }?.let { previous ->
+            if (lastPage >= 0) videos.getOrNull(lastPage)?.takeIf { it.isClip && !FeedEngagement.wasWatched(context,it.url) }?.let { previous ->
                 FeedEngagement.record(context, "swipe_away", previous.url, previous.title,
                     previous.uploader, previous.platform, duration = previous.duration.toLong(),
                     surface = "shorts", position = lastPage, thumbnail = previous.thumbnail)
@@ -718,7 +693,7 @@ internal fun ShortsFeedScreen(
                 modifier = Modifier.fillMaxSize(),
                 beyondViewportPageCount = playbackTuning.preloadDepth,
                 userScrollEnabled = true,
-                key = { index -> videos.getOrNull(index)?.url ?: "short-page-$index" }
+                key = { index -> videos.getOrNull(index)?.let(::shortsDedupKey) ?: "short-page-$index" }
             ) { index ->
                 val video = videos.getOrNull(index) ?: return@VerticalPager
                 val active = index == pager.settledPage && screenResumed && !musicActive && !VideoPresentation.active
@@ -822,22 +797,6 @@ internal fun ShortsFeedScreen(
                     Text("Play", color = chromeColor)
                 }
             }
-        }
-        stagedShorts?.let { batch ->
-            MobsterNewContentBanner(batch.rows.size, !loading && !stagingBusy && !retryScheduled,
-                onShow = {
-                    stagedShorts = null
-                    if (MobsterFeedStaging.fresh(SystemClock.elapsedRealtime(), batch.issued, false)) {
-                        val newRows = MobsterFeedStaging.unseen(batch.rows, videos, ::shortsDedupKey)
-                        if (newRows.isNotEmpty()) {
-                            val first = videos.size
-                            videos = videos + newRows
-                            scope.launch { pager.scrollToPage(first) }
-                        }
-                    }
-                }, onDismiss = { stagedShorts = null },
-                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 56.dp),
-                noun = "new posts")
         }
         if (loading && videos.isNotEmpty()) {
             LinearProgressIndicator(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp))
