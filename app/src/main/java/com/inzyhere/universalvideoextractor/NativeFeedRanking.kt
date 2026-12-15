@@ -11,7 +11,8 @@ import org.json.JSONObject
 /** Keep account history on device. The server's ranked candidates enter the
  * same local model as provider videos. Never send grants to the ranker. */
 internal data class FeedCandidate(val url: String, val title: String, val creator: String,
-    val provider: String, val creatorId: String, val seconds: Int, val views: Long, val likes: Long)
+    val provider: String, val creatorId: String, val seconds: Int, val views: Long, val likes: Long,
+    val mediaType:String = "video", val channelUrl:String = "")
 
 internal suspend fun rankMixedPage(context: Context, items: List<FeedCandidate>, surface: String): List<String> =
     withContext(Dispatchers.Default) {
@@ -27,7 +28,8 @@ internal suspend fun rankMixedPage(context: Context, items: List<FeedCandidate>,
             eligible.forEach { item ->
                 candidates.put(JSONObject().put("url", item.url).put("title", item.title)
                     .put("uploader", item.creator).put("platform", item.provider)
-                    .put("channel_id", item.creatorId).put("duration", item.seconds)
+                    .put("channel_id", item.creatorId).put("channel_url",item.channelUrl)
+                    .put("media_type",item.mediaType).put("duration", item.seconds)
                     .put("view_count", item.views).put("like_count", item.likes))
             }
             val ranked = JSONArray(Python.getInstance().getModule("recommendation_engine")
