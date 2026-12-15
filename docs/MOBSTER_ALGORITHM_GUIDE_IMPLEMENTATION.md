@@ -475,3 +475,37 @@ lease interaction, and previously cached bytes cleanup remain pending.
 The new generation checks do not prove instantaneous network cancellation,
 complete feed metadata isolation, or seamless proactive HLS renewal.
 No production mutation, migration, deployment, APK build or CI dispatch.
+
+## Legacy mixed playback cache retirement
+
+The original mobster_media and mobster_audio streaming directories used
+hashed keys without an auditable native/public distinction. Retire both
+legacy caches instead of guessing which spans contained account media.
+Application startup schedules the narrowly scoped cleanup off-main; the
+shared source factory also initiates it if necessary. No legacy cache is
+reopened. Use Media3 SimpleCache.delete with its database provider so
+Media3 manages cache-index removal (rather than blindly deleting its files).
+The replacement directories mobster_media_public_v2 and
+mobster_audio_public_v2 keep the same 256 MiB / 128 MiB limits.
+Explicit offline downloads, user media, preferences and history are outside
+the two cleanup targets.
+
+Until both old directories are absent, newly created public source factories
+use the measured upstream without disk caching; a factory already created
+in this mode is not reconstructed. Failed cleanup keeps that fallback for
+the process and retries on the next process launch. No broad app-cache
+deletion, repeated per-request deletion or persistent completion flag.
+A one-time cold public cache after upgrade is intentional.
+
+Exact LegacyPlaybackCacheCleanup.kt Git blob
+b44567216c571efb6294e47706778fb55282105b compiled with local kotlinc and
+passed eight standalone temporary-filesystem/concurrency scenarios,
+including 1,000 concurrent start calls producing a single scheduled task,
+partial and silent deletion failures, scheduler failure, clean install,
+retry in a new instance, and preservation of unrelated files. The deletion
+callback was a real temporary-directory delete, not Android SimpleCache.
+Four repository JUnit tests authored but not run. Actual Android cache
+database removal, upgrade behavior and player integration remain unverified;
+this is not secure physical erasure of flash storage. No APK build,
+production mutation, migration, new dependency, deployment or CI dispatch.
+Proactive HLS renewal remains a separate task.
