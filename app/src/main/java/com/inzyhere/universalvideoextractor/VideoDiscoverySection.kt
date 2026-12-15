@@ -349,6 +349,7 @@ fun VideoDiscoverySection(
     }
     var message by remember { mutableStateOf(if (navigationSnapshot == null) "Loading your feed…" else "Restored your feed") }
     val interestOwner by MobsterSession.accountId.collectAsState()
+    val retired=remember(interestOwner,navigationCache,requestGeneration,feedQuery) { RetiredFeedIdentities() }
     val unreadCount = mobsterUnreadCount(interestOwner, homeScreenResumed && !showNativeRooms && !showOpenDiscovery)
     var communityRooms by remember(interestOwner, requestGeneration) { mutableStateOf(emptyList<MobsterNativeLiveApi.Room>()) }
     var communityNext by remember(interestOwner, requestGeneration) { mutableStateOf<MobsterNativeLiveApi.Continuation?>(null) }
@@ -431,7 +432,7 @@ fun VideoDiscoverySection(
             if (MobsterSession.accountId.value == owner) {
                 nativePageState = fresh
                 nativeMedia = MobsterFeedIdentity.merge(if (previous == null) emptyList() else nativeMedia,
-                    fresh.posts.filterNot { it.row.optBoolean("notInterested") ||
+                    fresh.posts.filterNot { "native:"+it.id in retired || it.row.optBoolean("notInterested") ||
                         isCreatorSuppressed(FeedEngagement.hiddenCreators(context), "Mobster", it.creator, it.creatorId) }) { it.id }
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
@@ -629,6 +630,36 @@ fun VideoDiscoverySection(
     var initialPagePrefetchStarted by remember { mutableStateOf(false) }
     var manuallyClosedVideo by remember { mutableStateOf("") }
     val suppressionRevision by MobsterCreatorSuppression.changes.collectAsState()
+    val retentionOrder by rememberUpdatedState(displayKeys)
+    // Only compact the settled generic Home list. Keyed LazyColumn rows keep
+    // the viewport anchored; Discover retains its index-bound decoder window.
+    LaunchedEffect(interestOwner,feedQuery,requestGeneration,homeScreenResumed,liveSurface) {
+        if(liveSurface || !homeScreenResumed || !isGenericHomeDiscoveryQuery(feedQuery)) return@LaunchedEffect
+        snapshotFlow {
+            if(loading || listState.isScrollInProgress || activePlayer!=null ||
+                VideoPresentation.active || MobsterPlaybackService.isPlaying ||
+                showNativeRooms || showOpenDiscovery || communitySelection!=null) emptyList()
+            else retiredHomePrefix(retentionOrder,listState.layoutInfo.visibleItemsInfo
+                .mapNotNull { it.key as? String }.toSet())
+        }.distinctUntilChanged().collect { prefix ->
+            if(prefix.isEmpty() || loading || listState.isScrollInProgress ||
+                activePlayer!=null || VideoPresentation.active || MobsterPlaybackService.isPlaying ||
+                showNativeRooms || showOpenDiscovery || communitySelection!=null) return@collect
+            val latest=retiredHomePrefix(retentionOrder,listState.layoutInfo.visibleItemsInfo
+                .mapNotNull { it.key as? String }.toSet()).toHashSet()
+            val remove=prefix.filter { it in latest }.toHashSet()
+            val removedProvider=videos.filter { it.url in remove }
+            val removedNative=nativeMedia.filter { it.reference in remove || "native:"+it.id in remove }
+            if(removedProvider.isEmpty() && removedNative.isEmpty()) return@collect
+            removedProvider.forEach { retired.retire(MobsterFeedIdentity.key(it.url)) }
+            removedNative.forEach { retired.retire("native:"+it.id) }
+            val rankKeys=removedProvider.map { it.url }.toSet()+removedNative.map { it.reference }
+            videos=videos.filterNot { it.url in rankKeys }
+            nativeMedia=nativeMedia.filterNot { it.reference in rankKeys }
+            rankedKeys=rankedKeys.filterNot { it in rankKeys }
+            exposedRankKeys.removeAll(rankKeys)
+        }
+    }
     LaunchedEffect(interestOwner, suppressionRevision, videos, feedQuery) {
         // Suppression is a recommendation preference, not a ban on explicit searches.
         if (feedQuery.isNotBlank()) return@LaunchedEffect
@@ -729,7 +760,7 @@ fun VideoDiscoverySection(
                 }
                 MobsterFeedOwner.capture().preferences(context, "mobster_discovery").edit()
                     .putString("last_query", feedQuery).putInt("last_page", 0)
-                    .putString("feed_items", saved.toString()).apply()
+                    .putString("feed_items", MobsterDiscoveryPageCache.safeRows(saved).toString()).apply()
                 scope.launch { listState.scrollToItem(0) }
             }
         }
@@ -765,12 +796,12 @@ fun VideoDiscoverySection(
         }
         var retryPage: Int? = null
         val prefs = requestOwner.preferences(context, if (navigationKey == "live") "mobster_live_discovery" else "mobster_discovery")
-        val cacheKey = "feed_cache_" + (search.trim().lowercase() + ":" + requestedPage).hashCode()
+        val cacheKey = MobsterDiscoveryPageCache.homeKey(search,requestedPage)
         // Render the last successful page immediately, then revalidate it from the network.
         // A short TTL avoids treating cached discovery results as permanently fresh.
         run {
             val cached = if (liveSurface || force || append) null else withContext(Dispatchers.IO) {
-                prefs.getString(cacheKey, null)
+                MobsterDiscoveryPageCache.read(prefs,cacheKey)
             }
             if (!currentRequest()) return
             if (!cached.isNullOrBlank()) {
@@ -948,12 +979,12 @@ fun VideoDiscoverySection(
                 val oldKeys = if (refreshMode) videos.mapTo(HashSet()) { MobsterFeedIdentity.key(it.url) } else emptySet()
                 val existingRows = if (append && !refreshMode) videos else emptyList()
                 val merged = MobsterFeedIdentity.merge(existingRows, enrichedFound.filterNot {
-                    MobsterFeedIdentity.key(it.url) in oldKeys
+                    MobsterFeedIdentity.key(it.url) in oldKeys || (append && MobsterFeedIdentity.key(it.url) in retired)
                 }) { MobsterFeedIdentity.key(it.url) }
                 // Creator uploads are added only to the live in-memory feed. Signed URLs
                 // are deliberately excluded from persistent discovery caches.
                 val renderedFeed = MobsterFeedIdentity.merge(merged, creatorVideos.filterNot {
-                    MobsterFeedIdentity.key(it.url) in oldKeys
+                    MobsterFeedIdentity.key(it.url) in oldKeys || (append && MobsterFeedIdentity.key(it.url) in retired)
                 }) { MobsterFeedIdentity.key(it.url) }
                 val addedCount = renderedFeed.size - existingRows.size
                 MobsterFeedMetrics.page(metricSurface, append, metricStart, addedCount.coerceAtLeast(0))
@@ -1015,9 +1046,9 @@ fun VideoDiscoverySection(
                     }
                     page = requestedPage
                     val durableItems = org.json.JSONArray().apply {
-                        videos.filter {
-                            MobsterFeedRestore.publicPage(it.url)
-                        }.takeLast(400).forEach { item ->
+                        videos.asReversed().asSequence().filter {
+                            !it.isLive && MobsterFeedRestore.publicPage(it.url)
+                        }.take(64).toList().asReversed().forEach { item ->
                             put(JSONObject().put("id", item.id).put("title", item.title)
                                 .put("url", item.url).put("thumbnail", item.thumbnail)
                                 .put("uploader", item.uploader).put("duration", item.duration)
@@ -1032,8 +1063,8 @@ fun VideoDiscoverySection(
                         }
                     }
                     prefs.edit().putString("last_query", search).putInt("last_page", requestedPage)
-                        .putString("feed_items", durableItems.toString())
-                        .putString(cacheKey, json.toString()).putLong(cacheKey + "_at", System.currentTimeMillis()).apply()
+                        .putString("feed_items", MobsterDiscoveryPageCache.safeRows(durableItems).toString()).apply()
+                    MobsterDiscoveryPageCache.write(prefs,cacheKey,"feed_cache_",if(liveSurface) null else json)
                     message = if (videos.isEmpty()) {
                         "No recommendations available right now. Pull to retry."
                     } else {
@@ -1159,7 +1190,7 @@ fun VideoDiscoverySection(
         val prefs = MobsterFeedOwner.capture().preferences(context, "mobster_discovery")
         val restored = withContext(Dispatchers.IO) {
             runCatching {
-                val array = org.json.JSONArray(prefs.getString("feed_items", "[]"))
+                val array = MobsterDiscoveryPageCache.safeRows(org.json.JSONArray(prefs.getString("feed_items", "[]")))
                 buildList {
                     for (i in 0 until array.length()) {
                         val item = array.optJSONObject(i) ?: continue
@@ -1359,7 +1390,7 @@ fun VideoDiscoverySection(
             val layout = listState.layoutInfo
             val center = (layout.viewportStartOffset + layout.viewportEndOffset) / 2
             layout.visibleItemsInfo.mapNotNull { info ->
-                val video = mixedRows.getOrNull(info.index - videoItemsStartIndex)?.first ?: return@mapNotNull null
+                val video = (info.key as? String)?.let(displayVideoRows::get)?.first ?: return@mapNotNull null
                 video to abs((info.offset + info.size / 2) - center)
             }.minByOrNull { it.second }?.first
         }.distinctUntilChanged().debounce(180).collect { candidate ->
