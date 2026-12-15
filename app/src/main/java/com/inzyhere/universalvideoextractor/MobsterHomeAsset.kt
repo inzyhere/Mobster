@@ -92,9 +92,9 @@ internal suspend fun nativePage(owner: String, surface: String, previous: Native
 }
 
 @Composable
-private fun PostGallery(owner: String, post: NativePost) {
+private fun PostGallery(owner: String, post: NativePost, immersive: Boolean = false, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    NativeCarousel(post.images.size) { index, onRatio ->
+    NativeCarousel(post.images.size,modifier=modifier,immersive=immersive) { index, onRatio ->
         val (id, asset) = post.images[index]
         var url by remember(owner, id) { mutableStateOf<String?>(null) }
         var failed by remember(owner, id) { mutableStateOf(false) }
@@ -129,13 +129,15 @@ private fun PostGallery(owner: String, post: NativePost) {
 }
 
 @Composable
-internal fun NativeCarousel(count: Int, page: @Composable (Int, (Float) -> Unit) -> Unit) {
+internal fun NativeCarousel(count: Int, modifier:Modifier=Modifier, immersive:Boolean=false,
+                            page: @Composable (Int, (Float) -> Unit) -> Unit) {
     val pager = rememberPagerState { count }
     val ratios = remember(count) { mutableStateMapOf<Int, Float>() }
     val ratio = ratios[pager.settledPage] ?: ratios[0] ?: 1f
-    Box(Modifier.fillMaxWidth().animateContentSize()) {
-        HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth().aspectRatio(ratio),
-            beyondViewportPageCount = if (count > 1) 1 else 0) { index ->
+    Column(modifier.fillMaxWidth()) {
+    Box(if (immersive) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth().animateContentSize()) {
+        HorizontalPager(state = pager, modifier = if (immersive) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(ratio),
+            beyondViewportPageCount = if (!immersive && count > 1) 1 else 0) { index ->
             page(index) { ratios[index] = it.coerceIn(.2f, 5f) }
         }
         if (count > 1) Text("${pager.currentPage + 1}/${count}",
@@ -150,6 +152,7 @@ internal fun NativeCarousel(count: Int, page: @Composable (Int, (Float) -> Unit)
                 .copy(alpha = if (index == pager.currentPage) 1f else .3f), CircleShape))
         }
     }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -157,6 +160,7 @@ internal fun NativeCarousel(count: Int, page: @Composable (Int, (Float) -> Unit)
 internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Unit)? = null,
                            onFollow: (() -> Unit)? = null, onWithdraw: (() -> Unit)? = null,
                            videoCard: (@Composable (@Composable () -> Unit, () -> Unit) -> Unit)? = null,
+                           immersiveImage:Boolean=false,
                            onHide: (Boolean) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -241,7 +245,8 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
     val footer: @Composable () -> Unit = {
         Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 8.dp)) {
             if (post.caption.isNotBlank()) Text(post.caption, Modifier.padding(end = 10.dp, bottom = 6.dp),
-                style = if (post.kind == "text") MaterialTheme.typography.bodyLarge else MaterialTheme.typography.titleSmall)
+                style = if (post.kind == "text") MaterialTheme.typography.bodyLarge else MaterialTheme.typography.titleSmall,
+                maxLines = if (immersiveImage) 4 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).clickable(enabled = onAuthor != null) { onAuthor?.invoke() },
                     verticalAlignment = Alignment.CenterVertically) {
@@ -321,15 +326,17 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
             if (!post.public) Text(post.row.optString("moderationState"), style = MaterialTheme.typography.labelSmall)
         }
     }
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer,
+    Surface(modifier=if(immersiveImage) Modifier.fillMaxSize() else Modifier,
+        color = MaterialTheme.colorScheme.surfaceContainer,
         shape = RoundedCornerShape(bottomStart = MobsterCorners.card, bottomEnd = MobsterCorners.card)) {
-        Column {
+        Column(if(immersiveImage) Modifier.fillMaxSize().statusBarsPadding().padding(top=56.dp).navigationBarsPadding() else Modifier) {
             if (post.public && post.kind == "video") {
                 val like = { if (!liked) react("like") }
                 if (videoCard != null) videoCard(footer, like)
                 else NativeFeedVideo(post, ::play, like, footer)
             } else {
-                if (post.public && post.kind == "image") PostGallery(owner, post)
+                if (post.public && post.kind == "image") PostGallery(owner, post,immersiveImage,
+                    if(immersiveImage) Modifier.weight(1f) else Modifier)
                 if (post.public && post.kind == "audio") FilledTonalButton(onClick = ::play,
                     modifier = Modifier.padding(start = 14.dp, top = 10.dp)) {
                     Icon(Icons.Outlined.PlayArrow, null)
