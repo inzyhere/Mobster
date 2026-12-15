@@ -25,9 +25,18 @@ BEGIN
            IS NOT DISTINCT FROM
            ROW(NEW.publication_state,NEW.visibility,NEW.moderation_state,NEW.rights_state,
                NEW.safety_state,NEW.availability_state,NEW.deleted_at) THEN RETURN NULL; END IF;
-        IF NOT (OLD.publication_state='published' AND OLD.visibility='public')
-           AND NOT (NEW.publication_state='published' AND NEW.visibility='public') THEN RETURN NULL; END IF;
-    ELSIF NOT (NEW.publication_state='published' AND NEW.visibility='public') THEN RETURN NULL;
+        IF NOT (OLD.publication_state='published' AND OLD.visibility='public'
+                AND OLD.moderation_state='approved' AND OLD.rights_state IN ('pending','cleared')
+                AND OLD.safety_state IN ('clean','unscanned') AND OLD.availability_state='available'
+                AND OLD.deleted_at IS NULL)
+           AND NOT (NEW.publication_state='published' AND NEW.visibility='public'
+                AND NEW.moderation_state='approved' AND NEW.rights_state IN ('pending','cleared')
+                AND NEW.safety_state IN ('clean','unscanned') AND NEW.availability_state='available'
+                AND NEW.deleted_at IS NULL) THEN RETURN NULL; END IF;
+    ELSIF NOT (NEW.publication_state='published' AND NEW.visibility='public'
+                AND NEW.moderation_state='approved' AND NEW.rights_state IN ('pending','cleared')
+                AND NEW.safety_state IN ('clean','unscanned') AND NEW.availability_state='available'
+                AND NEW.deleted_at IS NULL) THEN RETURN NULL;
     END IF;
     INSERT INTO mobster_realtime_follower_pending(content_id) VALUES(NEW.content_id)
     ON CONFLICT(content_id) DO UPDATE SET generation=mobster_realtime_follower_pending.generation+1,
