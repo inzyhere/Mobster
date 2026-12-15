@@ -15,6 +15,7 @@ from collections import defaultdict
 from .realtime_events import account_uuid, cursor_value, enabled, replay
 from .realtime_producers import drain
 from . import realtime_scopes as scopes
+from . import realtime_presence as presence
 
 LOG=logging.getLogger(__name__)
 PATH="/v1/realtime"
@@ -41,7 +42,7 @@ def parse_object(message):
     if message.get("type")=="websocket.disconnect":
         raise EOFError()
     raw=message.get("text")
-    if message.get("type")!="websocket.receive" or not isinstance(raw,str) or len(raw)>512:
+    if message.get("type")!="websocket.receive" or not isinstance(raw,str) or len(raw)>1024:
         raise ValueError("invalid frame")
     def pairs(items):
         result={}
@@ -119,6 +120,7 @@ class Gateway:
         self.pending_wakeup=asyncio.Event()
         self.listening=False
         self.executor=None
+        self.provider_executor=None
         self.admission_tokens=32.0
         self.admission_at=None
 
@@ -172,6 +174,7 @@ class Gateway:
             delay=min(delay*2,30)
 
     async def drain_pending(self):
+        next_cleanup=0.0
         while True:
             try:
                 # NOTIFY is the normal path. Periodic repair handles a missed
@@ -184,6 +187,13 @@ class Gateway:
                 if not self.listening:
                     continue
                 await asyncio.sleep(.15)
+                now=asyncio.get_running_loop().time()
+                if presence.enabled() and now>=next_cleanup:
+                    next_cleanup=now+60
+                    try:
+                        await asyncio.get_running_loop().run_in_executor(self.executor,presence.cleanup,self.connect)
+                    except Exception:
+                        LOG.warning("Realtime presence cleanup unavailable")
                 for _ in range(8):
                     count=await asyncio.get_running_loop().run_in_executor(
                         self.executor,drain,self.connect)
@@ -200,6 +210,7 @@ class Gateway:
 
     async def start(self):
         self.executor=ThreadPoolExecutor(max_workers=4,thread_name_prefix="realtime-db")
+        self.provider_executor=ThreadPoolExecutor(max_workers=2,thread_name_prefix="realtime-provider")
         if enabled() and self.listen_dsn:
             self.listener=asyncio.create_task(self.listen())
             self.drainer=asyncio.create_task(self.drain_pending())
@@ -212,6 +223,8 @@ class Gateway:
             await asyncio.gather(*tasks,return_exceptions=True)
         if self.executor:
             self.executor.shutdown(wait=False,cancel_futures=True)
+        if self.provider_executor:
+            self.provider_executor.shutdown(wait=False,cancel_futures=True)
         self.listening=False
 
     def admit(self):
@@ -235,8 +248,9 @@ class Gateway:
             {"type":"events",**batch},separators=(",",":"))}),10)
 
     async def scope_read(self,digest,owner,subscription):
+        executor=self.provider_executor if subscription[0]=='external_pulse' else self.executor
         return await asyncio.get_running_loop().run_in_executor(
-            self.executor,scopes.authorized_scope,self.connect,digest,owner,subscription)
+            executor,scopes.authorized_scope,self.connect,digest,owner,subscription)
 
     async def socket(self,scope,receive,send):
         owner=None
@@ -269,7 +283,7 @@ class Gateway:
             for sub in subscriptions:
                 dirty=asyncio.Event()
                 scope_state[sub]={"dirty":dirty,"due":0.0,"last":-1.0,"revision":None}
-                if sub[0]!="pulse":
+                if sub[0] not in {"pulse","external_pulse"}:
                     self.scope_subscribers[scopes.scope_key(sub)].add((dirty,signal))
             while True:
                 signal.clear()

@@ -225,3 +225,43 @@ provider verification, not just a room UUID. Presence, follower feed
 fan-out, notification types, Android subscriber, background push and
 continuous viewer pagination remain pending. All flags/deployment remain
 unchanged. No database or live-network tests executed.
+
+
+## Phase 5 — external Pulse scopes and native connected audience (079)
+
+The same WSS resume frame now accepts one external live Pulse scope:
+    {"kind":"external_pulse","id":"live_<canonical hash>","provider":"youtube","providerStreamId":"<video ID>"}
+
+The server canonicalizes and validates the provider identity using the
+existing external Pulse identity function, authenticates before provider
+I/O, then rechecks the native session before reading the authorized
+snapshot. The existing public-live verification, shared cache, official
+YouTube API credentials, PeerTube host allowlist, and committed daily
+provider budget are unchanged. Unverified, ended, upcoming and unavailable
+streams yield available:false. The same five-second privacy-filtered
+snapshot cadence and ACK protocol apply; no raw participation signals.
+A dedicated two-thread executor prevents slow provider checks from using
+all account delivery threads. External provider quota, DNS/network failure
+and verification contention can still temporarily make Pulse unavailable.
+No unlimited external API access is claimed.
+
+Migration 079 adds short-lived native room presence, separately gated by
+MOBSTER_REALTIME_PRESENCE_ENABLED=false by default. An authorized chat or
+Pulse scope refreshes an account/room lease for 35 seconds, with conditional
+renewal to avoid writing on every snapshot. Multiple devices for the same
+account do not increase the count. Room access, current account state and
+block relationships are rechecked. Snapshot presence is a coarse band of
+connected Mobster accounts, suppressed below five, not a provider-wide
+viewer count or proof that video is playing. No identities or session IDs
+are included. Disconnects expire naturally; no login/session limits.
+The existing shared gateway relay runs bounded expired-row cleanup
+approximately once per minute while the presence flag is enabled.
+Disable only after stopping new leases and cleaning expired records, or
+schedule separate cleanup. Do not use these records for ranking,
+notifications or long-term audience history.
+
+Provider verification and per-viewer reads still need capacity and privacy
+testing. No public external presence counts are synthesized. Remaining
+work includes Android WSS consumer, notification expansion and fan-out,
+background delivery, full runtime/migration tests and actual deployment.
+Unit coverage was added, not run. No production flags or credentials changed.
