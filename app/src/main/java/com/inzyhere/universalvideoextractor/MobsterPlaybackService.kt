@@ -1592,14 +1592,15 @@ class MobsterPlaybackService : MediaSessionService() {
         }
 
         /** A new explicit selection replaces unrelated media immediately; surface handoffs do not. */
-        internal fun selectExplicitVideo(key: String) {
+        internal fun selectExplicitVideo(key: String, contentContext: CatalogContentContext? = null) {
             val service = runningInstance ?: return
             // A pending process-restoration request is not an active media item.
             // Cancel it even if the player has not been assigned a key yet.
             service.restoreJob?.cancel()
             service.restoreJob = null
             if (service::player.isInitialized &&
-                (service.ownsMusic() || service.activePlaybackKey != key) &&
+                (service.ownsMusic() || service.activePlaybackKey != key ||
+                    service.activeCatalogContext != contentContext) &&
                 (service.activePlaybackKey != null || service.ownsMusic())) {
                 service.localBinder.stopPlayback()
             }

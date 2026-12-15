@@ -322,8 +322,8 @@ private fun PlayerScreen(
     val context = LocalContext.current
     var showDownloadOptions by remember(url) { mutableStateOf(false) }
     var fullscreen by remember(url, startFullscreen, startCompact) { mutableStateOf(startFullscreen) }
-    var ended by remember(url) { mutableStateOf(false) }
-    var endSuggestionDismissed by remember(url) { mutableStateOf(false) }
+    var ended by remember(url, contentContext) { mutableStateOf(false) }
+    var endSuggestionDismissed by remember(url, contentContext) { mutableStateOf(false) }
     val suppressionOwner by MobsterSession.accountId.collectAsState()
     var hiddenCreators by remember(url, suppressionOwner) { mutableStateOf(FeedEngagement.hiddenCreators(context)) }
     var recommendationItems by remember(url, suppressionOwner, returnToPlaylist) { mutableStateOf(upNext.filter {
@@ -597,7 +597,8 @@ private fun PlayerScreen(
         motion.settle(false) { fullscreen = false }
     }
 
-    LaunchedEffect(url, recommendationItems) {
+    LaunchedEffect(url, contentContext, title, thumbnail, uploader, platform, channelId, channelUrl,
+        recommendationSurface, recommendationItems, liveStreamId, liveProvider, liveProviderStreamId) {
         MobsterVideoHandoff.rememberNative(
             PlayerQueueItem(url = url, title = title, thumbnail = thumbnail,
                 uploader = uploader, platform = platform, channelId = channelId,
@@ -1090,6 +1091,12 @@ internal fun ResolvedMediaPlayer(
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val isWatchSurface = presentationMotion != null
+    // The compact and expanded watch host are the same foreground owner.
+    // Inline cards may remain composed below it, but must not submit sources,
+    // issue controls or report duplicate watch evidence while it is active.
+    fun surfaceMayControl() = mayControlWatchSurface(isWatchSurface, VideoPresentation.active)
+    val inlineSuppressed = !surfaceMayControl()
     val localProgressKey = remember(pageUrl, contentContext) {
         LocalPlaybackProgressStore.key(pageUrl, contentContext)
     }
@@ -1133,7 +1140,7 @@ internal fun ResolvedMediaPlayer(
             disposed = true
             val previous = localBinder
             if (foregroundOnly) previous?.let { binder ->
-                if (binder.ownsVideo(pageUrl, contentContext)) binder.stopPlayback()
+                if (surfaceMayControl() && binder.ownsVideo(pageUrl, contentContext)) binder.stopPlayback()
             }
             localBinder = null
             if (bound) runCatching { appContext.unbindService(connection) }
@@ -1200,10 +1207,11 @@ internal fun ResolvedMediaPlayer(
     }
     var gestureMessage by remember(pageUrl, contentContext, resolverSession) { mutableStateOf("") }
     var gestureFeedbackVersion by remember(pageUrl, contentContext, resolverSession) { mutableIntStateOf(0) }
-    LaunchedEffect(pageUrl, requestHeadersJson, contentContext, resolverSession, resolveAttempt,
+    LaunchedEffect(pageUrl, requestHeadersJson, contentContext, resolverSession, resolveAttempt, inlineSuppressed,
         if (attachActiveVideo && resolveAttempt == 0) playbackBinder else null) {
         resolvedAttempt = -1
         attachedExistingSource = false
+        if (inlineSuppressed || !surfaceMayControl()) return@LaunchedEffect
         val attempt = resolveAttempt
         if (attachActiveVideo && attempt == 0) {
             val binder = playbackBinder ?: return@LaunchedEffect
@@ -1225,6 +1233,7 @@ internal fun ResolvedMediaPlayer(
         if (Uri.parse(pageUrl).scheme in setOf("file", "content")) {
             lifecycle.withResumed { }
             currentCoroutineContext().ensureActive()
+            if (!surfaceMayControl()) return@LaunchedEffect
             firstFrameRendered = false
             streamUrl = pageUrl
             resolvedAttempt = attempt
@@ -1285,7 +1294,7 @@ internal fun ResolvedMediaPlayer(
             val resolveElapsedMs = SystemClock.elapsedRealtime() - resolveStartedAtMs
             lifecycle.withResumed { }
             currentCoroutineContext().ensureActive()
-            if (attempt != resolveAttempt || (resolverSession != null &&
+            if (!surfaceMayControl() || attempt != resolveAttempt || (resolverSession != null &&
                     resolverSession != MobsterSession.sessionGeneration.value)) return@LaunchedEffect
             resolveCompletedAtMs = SystemClock.elapsedRealtime()
             val json = JSONObject(raw)
@@ -1386,7 +1395,7 @@ internal fun ResolvedMediaPlayer(
             throw cancelled
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
-            if (attempt != resolveAttempt || (resolverSession != null &&
+            if (!surfaceMayControl() || attempt != resolveAttempt || (resolverSession != null &&
                     resolverSession != MobsterSession.sessionGeneration.value)) return@LaunchedEffect
             android.util.Log.e("MobsterPlayer", "Playback URL resolution failed host=${runCatching { Uri.parse(pageUrl).host }.getOrNull() ?: "unknown"} error=${e.javaClass.simpleName}")
             val detail = e.message ?: "Could not resolve this video."
@@ -1404,7 +1413,7 @@ internal fun ResolvedMediaPlayer(
 
     val staleNativeSession = MediaPlaybackCache.isAccountScoped(pageUrl) &&
         resolvedNativeSession != null && resolvedNativeSession != currentNativeSession
-    val resolved = !staleNativeSession && resolvedAttempt == resolveAttempt &&
+    val resolved = !inlineSuppressed && !staleNativeSession && resolvedAttempt == resolveAttempt &&
         (attachedExistingSource || streamUrl.isNotBlank() || (videoTrackUrl.isNotBlank() && audioTrackUrl.isNotBlank()))
     if (!resolved) {
         Box(
@@ -1419,7 +1428,9 @@ internal fun ResolvedMediaPlayer(
                     contentScale = androidx.compose.ui.layout.ContentScale.Fit
                 )
             }
-            if (error.isBlank() && !staleNativeSession) {
+            if (inlineSuppressed) {
+                // The watch host owns playback. Keep the underlying card as a poster.
+            } else if (error.isBlank() && !staleNativeSession) {
                 androidx.compose.material3.CircularProgressIndicator()
             } else {
                 Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = .72f)))
@@ -1461,7 +1472,7 @@ internal fun ResolvedMediaPlayer(
             }
         } else {
         val surfaceBinder = playbackBinder
-        fun ownsPlayback() = surfaceBinder != null && playbackBinder === surfaceBinder &&
+        fun ownsPlayback() = surfaceMayControl() && surfaceBinder != null && playbackBinder === surfaceBinder &&
             surfaceBinder.ownsVideo(pageUrl, contentContext) &&
             (!MediaPlaybackCache.isAccountScoped(pageUrl) ||
                 resolvedNativeSession == MobsterSession.sessionGeneration.value)
@@ -1706,7 +1717,10 @@ internal fun ResolvedMediaPlayer(
             }
             player.addListener(listener)
             try {
-                if (attachedExistingSource) {
+                if (!surfaceMayControl()) {
+                    // A watch host opened after resolution but before this effect ran.
+                    // Its ownership must win even before the next recomposition.
+                } else if (attachedExistingSource) {
                     if (playbackBinder?.canAttachVideo(pageUrl, contentContext) != true) {
                         attachedExistingSource = false
                         resolveAttempt += 1

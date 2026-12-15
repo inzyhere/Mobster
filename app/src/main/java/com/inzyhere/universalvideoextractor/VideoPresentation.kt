@@ -71,7 +71,10 @@ internal object VideoPresentation {
         if (!MobsterCommunityMedia.isReference(url) && uri.scheme !in setOf("content", "file") &&
             (uri.scheme !in setOf("http", "https") || uri.host.isNullOrBlank())) return
         if (!request.getBooleanExtra(VideoRequest.EXTRA_ATTACH_ACTIVE_VIDEO, false)) {
-            MobsterPlaybackService.selectExplicitVideo(url)
+            val contentContext = CatalogContentContext.fromJsonString(
+                request.getStringExtra(VideoRequest.EXTRA_PLAYER_CONTENT_CONTEXT).orEmpty()
+            )
+            MobsterPlaybackService.selectExplicitVideo(url, contentContext)
         }
         val previous = current
         if (previous != null && previous.host.get() === activity &&
