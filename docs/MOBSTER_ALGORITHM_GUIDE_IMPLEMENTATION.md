@@ -28,3 +28,7 @@ Guide's illustrative search weights: lexical 0.45, semantic 0.25, regional compl
 6. Continue external publication detection based on Mobster's own subscriptions and default-on meaningful notifications. External provider search operations remain unchanged.
 
 Do not report completion or production readiness until measured. No APK or deployment in this slice.
+
+## Relevance-keyset implementation checkpoint
+
+Migration 089 adds native music SQL query tiers, including conservative whole-title/creator trigram typo recovery. Native search now selects the highest eligible relevance tiers across the catalogue before opening its bounded ranking window. Signed cursors carry the tier plus chronological tie-breakers and are versioned separately from old music-search cursors. Python uses the SQL tier as the authority and retains bounded behavioral/metadata ordering within a tier. No changes to external search. Mutable catalogue metadata can still move between keyset positions; this is not a frozen search snapshot. Full PostgreSQL rehearsal, extension availability, query plans at scale and latency tests are pending. The tier expression may scan a large eligible catalogue; optimize recall/indexes after measuring. Pretrained semantic retrieval and real regional completion aggregates remain pending.

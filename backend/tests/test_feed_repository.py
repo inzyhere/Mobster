@@ -174,6 +174,27 @@ class FeedRepositoryTests(unittest.TestCase):
         self.assertEqual(served[:2], [ids[5], ids[4]])
         self.assertIsNone(cursor)
 
+    def test_native_music_relevance_cursor_preserves_tier_and_scope(self):
+        token=self.repo._encode_cursor("music-relevance-v1:test",
+            datetime(2026,12,3,tzinfo=timezone.utc),
+            "00000000-0000-0000-0000-000000000001",None,None,relevance_tier=4)
+        self.assertEqual(self.repo._decode_cursor(token,"music-relevance-v1:test",None,None)["r"],4)
+        with self.assertRaises(InvalidFeedCursor):
+            self.repo._decode_cursor(token,"ranked-v2:test",None,None)
+        with self.assertRaises(ValueError):
+            self.repo._encode_cursor("music-relevance-v1:test",datetime.now(timezone.utc),
+                "00000000-0000-0000-0000-000000000001",None,None,relevance_tier=0)
+
+    def test_native_music_query_orders_by_relevance_before_limit(self):
+        self.repo.get_ranked_feed("x"*43,surface="music",music_query="jazz")
+        query,params=next((q,p) for q,p in self.connection.calls
+            if "LEFT JOIN social_post sp" in q and "SELECT c.content_id" in q)
+        self.assertEqual(query.count("%s"),len(params))
+        self.assertEqual(params[0],"jazz")
+        self.assertIn("search_rank.tier > 0",query)
+        self.assertIn("ORDER BY search_rank.tier DESC, c.published_at DESC, c.content_id DESC",query)
+        self.assertIn("account_block",query)
+
     def test_cursor_signature_detects_tampering(self):
         token = self.repo._encode_cursor(
             "home", datetime(2026, 12, 3, tzinfo=timezone.utc),
