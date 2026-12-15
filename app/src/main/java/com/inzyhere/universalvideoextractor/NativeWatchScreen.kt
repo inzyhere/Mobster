@@ -161,7 +161,7 @@ internal object VideoRequest {
         val mobsterLiveProviderStreamId = intent.getStringExtra(EXTRA_MOBSTER_LIVE_PROVIDER_STREAM_ID)
             ?.trim()?.takeIf { it.isNotEmpty() && it.length <= 2048 }
         val recommendationSurface = intent.getStringExtra(EXTRA_PLAYER_SURFACE)
-            ?.takeIf { it in setOf("shorts", "live") } ?: "home"
+            ?.takeIf { it in setOf("home", "search", "videos", "shorts", "live", "downloads", "playlist") } ?: "home"
         val upNext = parsePlayerQueue(intent.getStringExtra(EXTRA_PLAYER_QUEUE_JSON).orEmpty())
         val startPositionMs = intent.getLongExtra(EXTRA_START_POSITION_MS, 0L).coerceAtLeast(0L)
 
@@ -667,7 +667,7 @@ private fun PlayerScreen(
             PlayerQueueItem(url = url, title = title, thumbnail = thumbnail,
                 uploader = uploader, platform = platform, channelId = channelId,
                 channelUrl = channelUrl, contentContext = contentContext),
-            recommendationSurface, recommendationItems
+            recommendationSurface, recommendationItems, liveStreamId, liveProvider, liveProviderStreamId
         )
     }
 
@@ -1516,12 +1516,16 @@ internal fun ResolvedMediaPlayer(
                 }
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     if (!ownsPlayback()) return
-                    currentPlayingChanged(isPlaying)
+                    currentPlayingChanged(player.playWhenReady && player.playbackState != Player.STATE_ENDED)
                     if (isPlaying) currentPlaybackStarted()
+                }
+                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                    if (ownsPlayback()) currentPlayingChanged(playWhenReady && player.playbackState != Player.STATE_ENDED)
                 }
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     if (!ownsPlayback()) return
                     playbackBuffering = playbackState == Player.STATE_BUFFERING
+                    currentPlayingChanged(player.playWhenReady && playbackState != Player.STATE_ENDED)
                     if (playbackState == Player.STATE_ENDED) {
                         if (!resolvedIsLive) {
                             LocalPlaybackProgressStore.save(
@@ -1644,7 +1648,7 @@ internal fun ResolvedMediaPlayer(
                         attachedExistingSource = false
                         resolveAttempt += 1
                     } else {
-                        currentPlayingChanged(player.isPlaying)
+                        currentPlayingChanged(player.playWhenReady && player.playbackState != Player.STATE_ENDED)
                         if (player.isPlaying) currentPlaybackStarted()
                     }
                 } else if (Uri.parse(pageUrl).scheme in setOf("file", "content")) {
@@ -1719,10 +1723,10 @@ internal fun ResolvedMediaPlayer(
             var canSeekToLive by remember(player) {
                 mutableStateOf(player.isCommandAvailable(Player.COMMAND_SEEK_TO_DEFAULT_POSITION))
             }
-            var playerIsPlaying by remember(player) { mutableStateOf(player.isPlaying) }
+            var playerIsPlaying by remember(player) { mutableStateOf(player.playWhenReady && player.playbackState != Player.STATE_ENDED) }
             var scrubbing by remember(player, pageUrl) { mutableStateOf(false) }
             val controlsVisibility = rememberMobsterPlayerControlsVisibility(player, playerIsPlaying, isFullscreen,
-                holdVisible = scrubbing)
+                holdVisible = scrubbing || playbackBuffering)
             val fullscreenControlsVisible = controlsVisibility.visible &&
                 (presentationMotion?.progress ?: 1f) > .85f
             fun revealFullscreenControls() {
@@ -1745,7 +1749,7 @@ internal fun ResolvedMediaPlayer(
                         currentProgress?.invoke(currentPosition, totalDuration)
                         lastProgressCallbackSecond = progressSecond
                     }
-                    playerIsPlaying = player.isPlaying
+                    playerIsPlaying = player.playWhenReady && player.playbackState != Player.STATE_ENDED
                     playbackBuffering = player.playbackState == Player.STATE_BUFFERING
                     isLiveStream = player.isCommandAvailable(Player.COMMAND_GET_CURRENT_MEDIA_ITEM) &&
                         player.isCurrentMediaItemLive
