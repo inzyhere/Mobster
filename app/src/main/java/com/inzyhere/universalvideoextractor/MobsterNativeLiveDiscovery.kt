@@ -28,8 +28,13 @@ import kotlinx.coroutines.delay
 
 /** Explicit opt-in room browsing, never attached to the existing player or feed cache. */
 @Composable
+internal fun MobsterNativeLiveDiscovery(onDismiss: () -> Unit) {
+    MobsterNativeLiveDiscovery(onDismiss, initialRoom = null)
+}
+
+@Composable
 internal fun MobsterNativeLiveDiscovery(onDismiss: () -> Unit,
-                                       initialRoom: MobsterNativeLiveApi.Room? = null) {
+                                       initialRoom: MobsterNativeLiveApi.Room?) {
     val owner by MobsterSession.accountId.collectAsState()
     var generation by remember(owner) { mutableIntStateOf(0) }
     val initialOwner = remember { owner }
