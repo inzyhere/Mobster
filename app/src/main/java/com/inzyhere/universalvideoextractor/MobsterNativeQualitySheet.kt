@@ -59,7 +59,7 @@ internal fun MobsterNativeQualitySheet(reference: String, onDismiss: () -> Unit,
                             val raw = MobsterCommunityMedia.resolvePlayback(reference, tier)
                             val payload = JSONObject(raw)
                             if (MobsterSession.accountId.value != initialOwner) return@launch
-                            if (payload.optBoolean("ok") && payload.optInt("selected_quality", -1) == tier) {
+                            if (payload.optBoolean("ok") && payload.optInt("selected_quality", Int.MIN_VALUE) == tier) {
                                 resolvedCallback(raw)
                             } else {
                                 error = "This quality is unavailable. Current playback is unchanged."
