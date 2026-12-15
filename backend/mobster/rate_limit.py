@@ -29,6 +29,8 @@ class DatabaseRateLimitMiddleware:
 
     @staticmethod
     def _policy(path, method):
+        if path.startswith("/media/hls/") and method in {"GET", "HEAD"}:
+            return ("hls-playback", 120, 60)
         if path.startswith("/media/terabox/") and method in {"GET", "HEAD"}:
             return ("creator-playback", 120, 60)
         if path == "/storage/cloudflare/callback" and method == "GET":
@@ -201,6 +203,7 @@ class DatabaseRateLimitMiddleware:
         path = environ.get("PATH_INFO", "")
         method = environ.get("REQUEST_METHOD", "GET").upper()
         policy = self._policy(path, method)
+        hls_playback = path.startswith("/media/hls/")
         comment_storage = path == "/community/comment-media" and method == "POST"
         creator_storage = (path.startswith(("/me/storage/", "/media/terabox/")) or
             path in {"/me/uploads/policy", "/storage/cloudflare/callback"})
@@ -221,6 +224,8 @@ class DatabaseRateLimitMiddleware:
             key = self._bucket_key(scope, identity)
             try:
                 allowed, retry_after = self._consume(key, limit, window_seconds)
+                if allowed and hls_playback:
+                    allowed, retry_after = self._consume(self._bucket_key("hls-playback-global", "all"), 1200, 60)
                 if allowed and comment_storage:
                     allowed, retry_after = self._consume(
                         self._bucket_key("comment-media-upload-global", "all"), 30, 60)
@@ -266,12 +271,13 @@ class DatabaseRateLimitMiddleware:
                         "API rate limiting unavailable; apply migration 013 and verify database connectivity"
                     )
                     self._warned_unavailable = True
-                if path.startswith("/auth/") or path in {"/search","/search/history"} or protected_music or live_feed or live_control or creator_storage or comment_storage or path in {"/feed/providers/peertube", BATCH_PATH}:
+                if path.startswith("/auth/") or path in {"/search","/search/history"} or protected_music or live_feed or live_control or creator_storage or comment_storage or hls_playback or path in {"/feed/providers/peertube", BATCH_PATH}:
                     body = (b'{"code":"search_unavailable","status":503}' if path == "/search"
                             else b'{"code":"provider_batch_unavailable","status":503}' if path == BATCH_PATH
                             else b'{"code":"video_provider_unavailable","status":503}' if path == "/feed/providers/peertube"
                             else b'{"code":"native_live_unavailable","status":503}' if live_feed or live_control
                             else b'{"code":"music_unavailable","status":503}' if protected_music
+                            else b'{"code":"hls_unavailable","status":503}' if hls_playback
                             else b'{"code":"comment_storage_unavailable","status":503}' if comment_storage
                             else b'{"code":"creator_storage_unavailable","status":503}' if creator_storage
                             else b'{"code":"identity_unavailable","status":503}')
