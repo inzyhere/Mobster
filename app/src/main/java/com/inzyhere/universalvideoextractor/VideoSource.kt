@@ -66,7 +66,7 @@ internal fun MobsterPlaybackService.LocalBinder.submitVideo(
             MergingMediaSource(true, primary, sound)
         } else primary
         play(media, page, descriptor(), item, forceSourceReplacement,
-            startPositionMs, startPlaying, resumeSavedPosition)
+            startPositionMs, startPlaying, resumeSavedPosition, nativeSessionGeneration)
     }
 }
 
