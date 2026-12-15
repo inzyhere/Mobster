@@ -980,9 +980,13 @@ class FeedHttpApi:
             if is_notification_route:
                 if not account_id:
                     raise PermissionError("sign-in is required")
-                from .notification_service import inbox, change_notification
+                from .notification_service import inbox, change_notification, unread_count
                 if method == "GET":
                     query = parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True)
+                    if query == {"summary": ["1"]}:
+                        result = unread_count(connection, account_id)
+                        connection.commit()
+                        return self._response(start_response, "200 OK", result)
                     if set(query) - {"limit", "cursor"} or any(len(v) != 1 for v in query.values()):
                         raise ValueError("invalid notification query")
                     result = inbox(connection, account_id, limit=int(query.get("limit", ["20"])[0]),

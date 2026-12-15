@@ -35,7 +35,11 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
         val result = MobsterSession.authenticated("GET", "/community/profiles/" + Uri.encode(target), expectedId = owner)
         if (MobsterSession.accountId.value == owner) profile = result
     }
-    LaunchedEffect(owner, target) {
+    val remoteRevision=MobsterRealtimeRevision(owner,"relationships","profile")
+    var remoteReload by remember(owner,target) { mutableIntStateOf(0) }
+    MobsterRealtimeRefresh(owner,remoteRevision,busy) { remoteReload++ }
+    LaunchedEffect(owner, target,remoteReload) {
+        busy=true
         try { load() }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { error = "Profile unavailable." }
@@ -120,7 +124,11 @@ internal fun MobsterNativeRelationshipsScreen(owner: String, target: String, kin
         cursor = if (result.isNull("nextCursor")) null else result.getString("nextCursor")
         loaded = true
     }
-    LaunchedEffect(owner,target,kind) {
+    val remoteRevision=MobsterRealtimeRevision(owner,"relationships")
+    var remoteReload by remember(owner,target) { mutableIntStateOf(0) }
+    MobsterRealtimeRefresh(owner,remoteRevision,busy) { remoteReload++ }
+    LaunchedEffect(owner,target,kind,remoteReload) {
+        busy=true
         try { load() }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { error = "Could not load accounts." }

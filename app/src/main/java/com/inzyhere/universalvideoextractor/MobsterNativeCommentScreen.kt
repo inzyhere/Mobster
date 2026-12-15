@@ -69,6 +69,31 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
     var replies by remember(owner, post) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var replyCursor by remember(owner, post) { mutableStateOf<String?>(null) }
     var replying by remember(owner, post) { mutableStateOf(false) }
+    val subscription=MobsterRealtimeScope("discussion",post,parentId=parent?.optString("commentId"))
+    MobsterRealtimeLease(owner,subscription)
+    val realtime by MobsterRealtime.view.collectAsState()
+    val pushed=realtime.snapshots[subscription].takeIf { realtime.owner==owner && realtime.online }
+    var applied by remember(owner,subscription) { mutableStateOf<String?>(null) }
+    LaunchedEffect(owner,subscription,pushed,busy) {
+        if(busy || pushed==null || pushed==applied || MobsterSession.accountId.value!=owner) return@LaunchedEffect
+        try {
+            if(pushed.isEmpty()) {
+                rows=emptyList(); replies=emptyList(); cursor=null; replyCursor=null
+                message="Discussion unavailable."
+            } else {
+                val result=JSONObject(pushed)
+                val array=result.getJSONArray("items")
+                require(array.length()<=20)
+                val page=List(array.length()) { array.getJSONObject(it) }
+                val next=result.optString("nextCursor").takeIf { !result.isNull("nextCursor") && it.isNotBlank() }
+                if(subscription.parentId!=null) { replies=page; replyCursor=next }
+                else { rows=page; cursor=next }
+                if(message=="Discussion unavailable.") message=""
+            }
+            applied=pushed
+        } catch(_:Exception) { message="Could not synchronize comments." }
+    }
+
 
     suspend fun load(next: String? = null, thread: JSONObject? = null) {
         val path = "/community/comments?postId=" + Uri.encode(post) +

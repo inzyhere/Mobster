@@ -65,6 +65,7 @@ internal fun MobsterNativeMeScreen(
     var loading by remember(accountId) { mutableStateOf(true) }
     var failed by remember(accountId) { mutableStateOf(false) }
     var revision by remember(accountId) { mutableIntStateOf(0) }
+    val remoteRevision=MobsterRealtimeRevision(accountId,"profile")
     var chooseAvatar by remember(accountId) { mutableStateOf(false) }
     var avatarBusy by remember(accountId) { mutableStateOf(false) }
     var avatarMessage by remember(accountId) { mutableStateOf("") }
@@ -86,7 +87,7 @@ internal fun MobsterNativeMeScreen(
         ActivityResultContracts.StartActivityForResult()
     ) { revision++ }
 
-    LaunchedEffect(accountId, revision) {
+    LaunchedEffect(accountId, revision, remoteRevision) {
         loading = true
         failed = false
         try {

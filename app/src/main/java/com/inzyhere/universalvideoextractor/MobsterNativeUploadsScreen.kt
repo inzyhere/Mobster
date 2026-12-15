@@ -175,6 +175,9 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit,
         }
     }
 
+    val remoteRevision=MobsterRealtimeRevision(owner,"uploads","content")
+    MobsterRealtimeRefresh(owner,remoteRevision,busy) { runOperation { load() } }
+
     // Refresh only while this screen is open. The server remains authoritative.
     LaunchedEffect(owner) {
         while (true) {

@@ -42,6 +42,8 @@ internal fun MobsterNativeCommunityScreen(owner: String, onBack: () -> Unit, cre
     var posting by remember(owner) { mutableStateOf(false) }
     var followingBusy by remember(owner) { mutableStateOf<String?>(null) }
     var message by remember(owner) { mutableStateOf("") }
+    val remoteRevision=MobsterRealtimeRevision(owner,"content","relationships","profile")
+    MobsterRealtimeRefresh(owner,remoteRevision,loading || posting || followingBusy!=null) { revision++ }
 
     suspend fun load(mine: Boolean, next: String? = null): Pair<List<JSONObject>, String?> {
         val route = if (creatorId != null) "/community/profiles/" + Uri.encode(creatorId) + "/posts"
