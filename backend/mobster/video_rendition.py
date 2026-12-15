@@ -235,3 +235,73 @@ def cleanup_one(connection,storage):
             cur.execute("""DELETE FROM mobster_video_rendition
                 WHERE content_id=%s AND source_sha256=%s AND source_version=%s AND quality=%s""",ident)
         return "cleaned"
+
+
+def resolve_renditions(connection,storage,asset_id,source_sha,source_version,quality=None):
+    """Called only after original-media authorization and version validation.
+
+    List only verified ready renditions; sign only an explicitly selected tier.
+    An unavailable derivative does not affect the original grant.
+    """
+    from urllib.parse import urlsplit
+    if quality is not None and (type(quality) is not int or quality not in QUALITIES):
+        return []
+    with connection.cursor() as cur:
+        cur.execute("""SELECT r.quality,r.width,r.height,r.size_bytes,r.rendition_sha256,r.object_version
+            FROM mobster_video_rendition r JOIN mobster_caption_source s
+                ON s.content_id=r.content_id AND s.source_sha256=r.source_sha256
+                AND s.source_version=r.source_version AND s.owner_id=r.owner_id
+            WHERE r.content_id=%s AND r.source_sha256=%s AND r.source_version=%s
+                AND s.provider='neon_object_storage' AND r.state='ready'
+                AND r.stale_since IS NULL AND r.reserved_bytes>=r.size_bytes
+                AND (%s::integer IS NULL OR r.quality=%s)
+            ORDER BY r.quality DESC LIMIT 6""",(asset_id,source_sha,source_version,quality,quality))
+        rows=cur.fetchall()
+    options=[]
+    for tier,width,height,size,digest,version in rows:
+        try:
+            if (tier not in QUALITIES or min(width,height)!=tier or not 1<=size<=MAX_OUTPUT
+                    or not isinstance(digest,str) or not HASH.fullmatch(digest)):
+                continue
+            key=rendition_key(asset_id,source_sha,source_version,tier)
+            if storage.get_object_version(key,digest)!=version:
+                continue
+            item={"quality":tier,"width":width,"height":height,"sizeBytes":size,"mimeType":"video/mp4"}
+            if quality is not None:
+                url,lifetime=storage.create_media_url(key,"video/mp4",expires_in=300)
+                parsed=urlsplit(url)
+                if (len(url)>4096 or parsed.scheme!="https" or not parsed.hostname
+                        or parsed.username is not None or parsed.password is not None
+                        or parsed.fragment or parsed.port not in (None,443)
+                        or type(lifetime) is not int or not 1<=lifetime<=300):
+                    continue
+                item.update(url=url,expiresInSeconds=lifetime)
+            options.append(item)
+        except Exception:
+            continue
+    return options
+
+
+def optional_renditions(connection,delivery,asset,feed_item,viewer,quality=None):
+    try:
+        with connection.transaction():
+            result=delivery.resolve_published_asset(connection,asset,purpose="renditions",
+                expires_in_seconds=300,feed_item=dict(feed_item,renditionQuality=quality),account_id=viewer)
+            return result if isinstance(result,list) else []
+    except Exception:
+        return []
+
+
+def add_quality_grant(connection,delivery,result,asset,feed_item,viewer,quality=None):
+    options=optional_renditions(connection,delivery,asset,feed_item,viewer,quality)
+    if quality is None:
+        result["qualityOptions"]=options
+    else:
+        # Explicit request: return the real selected tier or unchanged original.
+        # The caller must compare selectedQuality before replacing active playback.
+        result["selectedQuality"]=0
+        for option in options:
+            if option.get("quality")==quality and option.get("url"):
+                result.update(url=option["url"],mimeType=option["mimeType"],
+                    expiresInSeconds=option["expiresInSeconds"],selectedQuality=quality)
+                break
