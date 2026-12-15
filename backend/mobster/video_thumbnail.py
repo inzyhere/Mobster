@@ -176,11 +176,19 @@ def process_one(connection, storage, *, source_limit=DEFAULT_SOURCE_LIMIT):
         return True
 
 
+POSTER_LOOKUP = """SELECT thumbnail_sha256,object_version FROM mobster_video_thumbnail
+            WHERE content_id=%s AND source_sha256=%s AND state='ready' AND reserved_bytes>0 AND stale_since IS NULL"""
+
+
 def resolve_poster(connection, storage, asset_id, source_sha, expires_in):
     with connection.cursor() as cur:
-        cur.execute("""SELECT thumbnail_sha256,object_version FROM mobster_video_thumbnail
-            WHERE content_id=%s AND source_sha256=%s AND state='ready' AND reserved_bytes>0 AND stale_since IS NULL""",(asset_id,source_sha))
+        cur.execute(POSTER_LOOKUP,(asset_id,source_sha))
         row = cur.fetchone()
+    return resolve_poster_row(storage, asset_id, source_sha, expires_in, row)
+
+
+def resolve_poster_row(storage, asset_id, source_sha, expires_in, row):
+    """Sign only a ready metadata row selected by the authoritative lookup."""
     if not row:
         return None
     digest,version = row

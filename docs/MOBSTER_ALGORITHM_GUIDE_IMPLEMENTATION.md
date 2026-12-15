@@ -243,3 +243,30 @@ regression tests authored but not executed. Storage integration, populated
 feed latency, concurrent revocation behavior and full backend/device tests
 remain pending. No new schema, dependencies, production mutation, deployment,
 APK or CI dispatch.
+
+## Feed poster metadata batching checkpoint
+
+The bounded feed-page authorization query now joins ready poster metadata
+only for requested video thumbnail positions. The existing poster readiness
+predicate is shared verbatim with standalone poster grants; the join is
+bound to the exact authorized source digest. A missing derivative retains
+the original authorized row. The original and poster object-version checks
+remain independent, and both delivery paths reuse the same poster signing
+helper. No persistent authorization or storage fingerprint cache was added.
+
+For a page containing 50 eligible videos with poster requests, original
+authorization and poster metadata reads structurally decrease from at most
+57 statements (7 authorization groups plus 50 poster reads) to 7 group
+statements. This does not reduce the required original/poster storage
+version checks and is not a latency benchmark. Metadata for a group is
+read before individual storage checks; concurrent revocation and timing
+remain runtime validation requirements.
+
+Real PostgreSQL rehearsal rollback probe passed seven request positions
+covering ready, stale, pending, wrong-source-digest, missing, unauthorized,
+and media-only poster cases. Six original-source rows remained authorized,
+and only the requested ready poster joined. Existing poster predicate
+verified unchanged; zero synthetic accounts/content remained. Three new
+Python regression tests authored but not executed. No migration, production
+mutation, deployment, new dependency, APK or CI dispatch. Full storage
+integration and playback startup benchmarks remain pending.

@@ -218,6 +218,52 @@ class MediaDeliveryTests(unittest.TestCase):
                 expires_in_seconds=300)
         connection.cursor.assert_not_called()
 
+    def test_page_video_poster_uses_joined_metadata_without_extra_query(self):
+        connection = MagicMock()
+        cur = connection.cursor.return_value.__enter__.return_value
+        row = (*self.row[:3], "video/mp4", "video")
+        poster_hash = "b" * 64
+        poster_version = "poster-version"
+        cur.fetchall.return_value = [(0, *row, poster_hash, poster_version),
+                                      (1, *row, None, None)]
+        item = dict(self.catalogue_item, mediaType="video")
+        self.storage.get_object_version = MagicMock(side_effect=[VERSION, poster_version, VERSION])
+        result = self.adapter.resolve_feed_page_urls(connection,
+            [(i, ASSET, item, ("media", "thumbnail")) for i in range(2)],
+            expires_in_seconds=300, account_id=CREATOR)
+        self.assertIsNotNone(result[0]["thumbnail"])
+        self.assertIsNone(result[1]["thumbnail"])
+        self.assertIsNotNone(result[1]["media"])
+        cur.execute.assert_called_once()
+        sql, params = cur.execute.call_args.args
+        self.assertIn("LEFT JOIN LATERAL", sql)
+        self.assertIn("source_sha256=verified.verified_sha256", sql)
+        self.assertIn("state='ready' AND reserved_bytes>0 AND stale_since IS NULL", sql)
+        self.assertEqual(params[-1], [0, 1])
+        self.assertEqual(self.storage.get_object_version.call_count, 3)
+
+    def test_changed_batch_poster_preserves_verified_original(self):
+        connection = MagicMock()
+        cur = connection.cursor.return_value.__enter__.return_value
+        cur.fetchall.return_value = [(0, *self.row[:3], "video/mp4", "video",
+                                      "b" * 64, "old-poster-version")]
+        item = dict(self.catalogue_item, mediaType="video")
+        self.storage.get_object_version = MagicMock(side_effect=[VERSION, "changed"])
+        result = self.adapter.resolve_feed_page_urls(connection,
+            [(0, ASSET, item, ("media", "thumbnail"))], expires_in_seconds=300)
+        self.assertIsNotNone(result[0]["media"])
+        self.assertIsNone(result[0]["thumbnail"])
+        self.assertEqual(len(self.storage.urls), 1)
+        cur.execute.assert_called_once()
+
+    def test_page_media_only_does_not_join_poster_table(self):
+        connection = MagicMock()
+        cur = connection.cursor.return_value.__enter__.return_value
+        cur.fetchall.return_value = [(0, *self.row)]
+        self.adapter.resolve_feed_page_urls(connection,
+            [(0, ASSET, self.catalogue_item, ("media",))], expires_in_seconds=300)
+        self.assertNotIn("mobster_video_thumbnail", cur.execute.call_args.args[0])
+
     def test_inline_download_is_not_allowed(self):
         with self.assertRaises(ValueError):
             self.adapter.resolve_feed_asset_urls(
