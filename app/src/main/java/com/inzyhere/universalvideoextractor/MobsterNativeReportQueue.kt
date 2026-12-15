@@ -93,6 +93,7 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
     var menu by remember(owner) { mutableStateOf(false) }
     var revision by remember(owner) { mutableIntStateOf(0) }
     var preview by remember(owner) { mutableStateOf<String?>(null) }
+    var commentPreview by remember(owner) { mutableStateOf<Pair<String,String?>?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val account by MobsterSession.accountId.collectAsState()
     var resumed by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
@@ -135,6 +136,7 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
         if (!resumed) {
             rows = emptyList()
             decision = null
+            commentPreview = null
             busy = false
             return@LaunchedEffect
         }
@@ -218,6 +220,13 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
                             }.takeIf { it.isNotBlank() && it != "null" }
                             if (previewId != null) TextButton(enabled = !busy,
                                 onClick = { preview = previewId }) { Text("Inspect media") }
+                            val commentId = row.optString("commentId").takeIf { it.isNotBlank() && it != "null" }
+                            if (selected.path in setOf("comments","reports") && commentId != null &&
+                                !row.isNull("attachmentId") && row.optString("attachmentId").isNotBlank()) {
+                                TextButton(enabled = !busy && resumed, onClick = {
+                                    commentPreview = commentId to id.takeIf { selected.path == "reports" }
+                                }) { Text("Inspect attachment") }
+                            }
                             if (!selected.readOnly) {
                                 val options = when {
                                     selected.musicOffline -> listOf("approve" to "Approve downloads", "reject" to "Reject")
@@ -240,6 +249,9 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
         }
     }
     preview?.let { id -> MobsterModeratorPreview(owner,id,onDismiss = { preview = null }) }
+    commentPreview?.let { (id, reportId) ->
+        MobsterModeratorCommentPreview(owner,id,reportId,onDismiss = { commentPreview = null })
+    }
     decision?.let { selected ->
         AlertDialog(onDismissRequest = { decision = null },title = { Text("Confirm review decision") },
             text = {
