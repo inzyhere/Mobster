@@ -50,7 +50,10 @@ def native_media_options(query, adaptive_secret=None):
     if query=="caption=1":
         return {"include_caption":True}
     if query=="qualities=1":
-        return {"include_qualities":True}
+        result={"include_qualities":True}
+        if adaptive_secret is not None:
+            result["adaptive_secret"]=adaptive_secret
+        return result
     if query=="quality=0":
         return {"include_caption":True}
     if query in {"quality="+str(tier) for tier in (144,240,360,480,720,1080)}:
