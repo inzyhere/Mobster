@@ -228,6 +228,16 @@ internal class ShortsPlaybackCoordinator(context: Context) {
     }
 
     init {
+        val initialSessionGeneration = MobsterSession.sessionGeneration.value
+        tuningScope.launch {
+            var observedGeneration = initialSessionGeneration
+            MobsterSession.sessionGeneration.collect { generation ->
+                if (generation != observedGeneration) {
+                    observedGeneration = generation
+                    resetFeed()
+                }
+            }
+        }
         tuningScope.launch {
             while (true) {
                 delay(1_000)
