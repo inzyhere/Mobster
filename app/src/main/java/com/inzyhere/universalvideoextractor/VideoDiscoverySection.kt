@@ -83,6 +83,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -1377,15 +1378,15 @@ fun VideoDiscoverySection(
     // One viewport sampler: static impressions and bounded dwell, never watch time.
     val staticRows by rememberUpdatedState(displayVideoRows)
     val audioPlaying by MobsterPlaybackService.musicSessionActive.collectAsState()
-    LaunchedEffect(listState,feedQuery,homeScreenResumed,liveSurface,interestOwner,activePlayer,VideoPresentation.active,audioPlaying) {
-        if(liveSurface || !homeScreenResumed) return@LaunchedEffect
+    LaunchedEffect(listState,feedQuery,homeScreenResumed,liveSurface,interestOwner,activePlayer,VideoPresentation.active,audioPlaying,communitySelection!=null) {
+        if(liveSurface || !homeScreenResumed || communitySelection!=null || VideoPresentation.active) return@LaunchedEffect
         val evidenceOwner=MobsterFeedOwner.capture()
         val meter=StaticPostEvidence()
         var previous=emptySet<String>()
         while(evidenceOwner.matchesCurrent()) {
             val layout=listState.layoutInfo
             val visible=layout.visibleItemsInfo.mapNotNull { info ->
-                val post=staticRows[info.key as? String]?.second?.takeIf { it.kind in setOf("image","text","audio") }
+                val post=staticRows[info.key as? String]?.second?.takeIf { it.public && it.kind in setOf("image","text","audio") }
                     ?: return@mapNotNull null
                 val viewport=(layout.viewportEndOffset-layout.viewportStartOffset).coerceAtLeast(0)
                 val pixels=(minOf(info.offset+info.size,layout.viewportEndOffset)-
