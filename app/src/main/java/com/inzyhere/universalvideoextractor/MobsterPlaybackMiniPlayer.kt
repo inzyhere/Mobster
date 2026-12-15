@@ -15,8 +15,6 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.OpenInFull
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -29,12 +27,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.Player
-import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -63,7 +59,6 @@ internal fun MobsterPlaybackMiniPlayer(
     var isPlaying by remember { mutableStateOf(false) }
     var visible by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
-    var aspect by remember(mediaUrl) { mutableFloatStateOf(16f / 9f) }
     val density = LocalDensity.current
     val audioRequest by MobsterAudioLaunch.requests.collectAsState()
     var expandSerial by remember { mutableIntStateOf(0) }
@@ -131,11 +126,6 @@ internal fun MobsterPlaybackMiniPlayer(
             isPlaying = player.playWhenReady && player.playbackState != Player.STATE_ENDED
             visible = if (audioOnly && audioSession != null) true else
                 item != null && mediaUrl.isNotBlank() && player.playbackState != Player.STATE_IDLE
-            val videoSize = player.videoSize
-            if (videoSize.width > 0 && videoSize.height > 0) {
-                aspect = (videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height)
-                    .takeIf { it.isFinite() && it > 0f }?.coerceIn(9f / 16f, 21f / 9f) ?: (16f / 9f)
-            }
             val duration = player.duration
             progress = if (duration > 0 && !player.isCurrentMediaItemLive)
                 (player.currentPosition.toDouble() / duration).toFloat().coerceIn(0f, 1f) else 0f
@@ -275,6 +265,8 @@ internal fun MobsterPlaybackMiniPlayer(
     // motion controller. Once an inline card relinquishes ownership, enter
     // the same watch host directly in compact mode. Music retains its own UI.
     LaunchedEffect(binder, mediaUrl, resumed, inlineOwner, visible) {
+        // Give the old inline card its disposal/ownership update before adopting it.
+        delay(80L)
         if (!VideoPresentation.active && MobsterInlineVideoSurface.owner.value != mediaUrl &&
             visible && resumed && !audioOnly && binder?.currentPlaybackKey == mediaUrl) {
             open(startCompact = true)
