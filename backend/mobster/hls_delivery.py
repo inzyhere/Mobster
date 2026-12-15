@@ -83,11 +83,21 @@ def read_token(secret,token,*,now=None):
 def ready_package(connection,asset,digest,version,viewer):
     """Called only behind original-media delivery authorization/version inspection."""
     with connection.cursor() as cur:
-        cur.execute("""SELECT p.package_id::text,p.inventory,p.reserved_bytes
+        cur.execute("""SELECT p.package_id::text,p.inventory,p.reserved_bytes,objects.entries
             FROM mobster_hls_package p JOIN mobster_caption_source s
                 ON s.content_id=p.content_id AND s.source_sha256=p.source_sha256
                 AND s.source_version=p.source_version AND s.owner_id=p.owner_id
             JOIN fluxhub_account v ON v.account_id=%s AND v.account_status='active'
+            CROSS JOIN LATERAL (
+                SELECT COALESCE(jsonb_agg(jsonb_build_array(o.relative_path,o.size_bytes,o.sha256::text)),
+                                '[]'::jsonb) AS entries
+                FROM (
+                    SELECT relative_path,size_bytes,sha256
+                    FROM mobster_hls_object
+                    WHERE package_id=p.package_id AND object_version IS NOT NULL AND deleted_at IS NULL
+                    LIMIT 200
+                ) o
+            ) objects
             WHERE p.content_id=%s AND p.source_sha256=%s AND p.source_version=%s
                 AND s.provider='neon_object_storage' AND p.state='ready'
                 AND p.stale_since IS NULL AND p.reserved_bytes>0
@@ -98,14 +108,13 @@ def ready_package(connection,asset,digest,version,viewer):
         row=cur.fetchone()
         if not row:
             return None
-        pid,inventory,reserved=row
+        pid,inventory,reserved,entries=row
         expected=inventory_rows(inventory)
         if reserved!=inventory["totalBytes"]:
             return None
-        cur.execute("""SELECT relative_path,size_bytes,sha256 FROM mobster_hls_object
-            WHERE package_id=%s AND object_version IS NOT NULL AND deleted_at IS NULL
-            LIMIT 200""",(pid,))
-        if sorted(cur.fetchall())!=sorted(expected):
+        # Same complete ledger comparison, with package and objects from one
+        # statement snapshot. Never trust a ready flag or count alone.
+        if sorted(tuple(entry) for entry in entries)!=sorted(expected):
             return None
     return {"packageId":pid,"inventory":inventory}
 
@@ -157,6 +166,10 @@ def manifest(inventory,relative):
 
 
 def segment_url(connection,storage,package,relative,expiry):
+    # A redirect must fit inside the parent capability. Avoid DB and storage
+    # work when that is already impossible.
+    if expiry-int(time.time())<SEGMENT_TTL:
+        return None
     with connection.cursor() as cur:
         cur.execute("""SELECT o.sha256,o.object_version FROM mobster_hls_object o
             JOIN mobster_hls_package p ON p.package_id=o.package_id
@@ -178,6 +191,8 @@ def segment_url(connection,storage,package,relative,expiry):
     url,lifetime=storage.create_media_url(key,"video/mp2t",expires_in=SEGMENT_TTL)
     if not isinstance(url,str):
         return None
+    # Signing can take time too; enforce the remaining lifetime again.
+    remaining=expiry-int(time.time())
     parsed=urlsplit(url)
     if (len(url)>4096 or parsed.scheme!="https" or not parsed.hostname
             or parsed.username is not None or parsed.password is not None or parsed.fragment
@@ -203,6 +218,8 @@ def serve(api,environ,start_response):
         if not RELATIVE.fullmatch(relative):
             return response("404 Not Found")
         pid,asset,viewer,item,expiry=read_token(api.cursor_secret,token)
+        if relative.endswith(".ts") and expiry-int(time.time())<SEGMENT_TTL:
+            return response("404 Not Found")
     except (ValueError,TypeError,KeyError):
         return response("404 Not Found")
     status,body,headers="404 Not Found",b"",()
