@@ -131,6 +131,12 @@ def verified_status(connect,key,provider,native_id):
     limits={"youtube":500,"peertube":1500}
     if provider not in limits:
         return "unverifiable"
+    if provider=="youtube" and not os.getenv("YOUTUBE_DATA_API_KEY"):
+        return "unverifiable"
+    if provider=="peertube" and native_id.split("/")[0] not in {
+        v.strip().lower() for v in os.getenv("PEERTUBE_LIVE_INSTANCE_ALLOWLIST","").split(",")
+    }:
+        return "unverifiable"
     # Session lock held on one connection across the reservation commit.
     with connect() as db:
         with db.cursor() as cur:
