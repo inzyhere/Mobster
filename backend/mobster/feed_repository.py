@@ -1111,11 +1111,15 @@ class PostgresFeedRepository:
         }
 
     def _encode_cursor(self, surface, published_at, content_id, topic_id, creator_id,
-                       *, pending=None, older=False, injected=None):
+                       *, pending=None, older=False, injected=None, relevance_tier=None):
         data = {
             "s": surface, "p": _iso(published_at), "i": str(content_id),
             "t": str(topic_id or ""), "c": str(creator_id or ""),
         }
+        if relevance_tier is not None:
+            if type(relevance_tier) is not int or not 1 <= relevance_tier <= 6:
+                raise ValueError("invalid relevance boundary")
+            data["r"] = relevance_tier
         if pending:
             # Pack UUIDs to keep the opaque cursor under the HTTP 4096-byte cap.
             if len(pending) > 80:
@@ -1145,6 +1149,8 @@ class PostgresFeedRepository:
             if (data.get("s") != surface or data.get("t") != str(topic_id or "")
                     or data.get("c") != str(creator_id or "")):
                 raise ValueError("cursor scope mismatch")
+            if "r" in data and (type(data["r"]) is not int or not 1 <= data["r"] <= 6):
+                raise ValueError("invalid relevance boundary")
             if "w" in data:
                 packed = base64.b64decode(data["w"], altchars=b"-_", validate=True)
                 if not packed or len(packed) % 16 or len(packed) > 80 * 16 or type(data.get("o")) is not bool:
@@ -1581,7 +1587,13 @@ class PostgresFeedRepository:
         account_id = session_account_id
         from .feed_continuation import ranked_cursor_scope
         cursor_scope = ranked_cursor_scope(surface, session_id, account_id, music_query)
+        if music_query:
+            # Chronological search cursors are not compatible with relevance keysets.
+            cursor_scope = "music-relevance-v1:" + cursor_scope
         decoded = self._decode_cursor(cursor, cursor_scope, topic_id, creator_id)
+        cursor_tier = decoded.get("r") if decoded else None
+        if music_query and decoded and cursor_tier is None:
+            raise InvalidFeedCursor("missing search relevance boundary")
         cursor_time = decoded["p"] if decoded else None
         cursor_id = decoded["i"] if decoded else None
         pending = decoded.get("pending", []) if decoded else []
@@ -1687,6 +1699,11 @@ class PostgresFeedRepository:
             account_id, account_id, account_id,
             account_id, account_id, (len(pending) if pending else window_limit + 1),
         )
+        if music_query:
+            # Use the same eligible catalogue query; the only difference is
+            # the relevance keyset. No new endpoint, ledger or provider lane.
+            query, params = music_search_relevance_query(query, params, music_query,
+                cursor_tier, cursor_time, cursor_id)
         if surface in ("home", "shorts"):
             from .community_service import native_catalogue_filter
             query = query.replace("GROUP BY c.content_id, a.username, sp.attachment_content_id",
@@ -1721,7 +1738,8 @@ class PostgresFeedRepository:
         if not rows and pending and has_more:
             # All pending items became ineligible. Continue beyond the original
             # window boundary rather than terminating a nonempty older feed.
-            next_cursor = self._encode_cursor(cursor_scope, cursor_time, cursor_id, topic_id, creator_id, injected=injected)
+            next_cursor = self._encode_cursor(cursor_scope, cursor_time, cursor_id, topic_id, creator_id,
+                injected=injected, relevance_tier=cursor_tier)
             return self.get_ranked_feed(feed_session_token, account_id=account_id,
                 surface=surface, limit=limit, cursor=next_cursor, topic_id=topic_id,
                 creator_id=creator_id, music_query=music_query)
@@ -1741,6 +1759,7 @@ class PostgresFeedRepository:
                 "publishedAt": row[15], "topicNames": row[16],
                 "topicIds": [str(topic_id) for topic_id in (row[17] or [])],
                 "attachmentContentId": str(row[18]) if row[18] else None,
+                **({"searchTier": row[19]} if music_query else {}),
             }
         candidates = [candidate_record(row) for row in rows]
         profile, catalogue = self._ranking_profile(candidates, account_id, session_id, surface)
@@ -1784,6 +1803,7 @@ class PostgresFeedRepository:
         # Freeze the original chronological boundary while draining the ranked
         # window. Re-ranking pending rows cannot skip or duplicate already served IDs.
         boundary_time, boundary_id = (cursor_time, cursor_id) if pending else (rows[-1][15], rows[-1][0])
+        boundary_tier = (cursor_tier if pending else rows[-1][19]) if music_query else None
         remaining = [item["contentId"] for item in ranked[limit:]]
         ranked = ranked[:limit]
         # Record server-served candidates so client events cannot invent impressions
@@ -1807,7 +1827,8 @@ class PostgresFeedRepository:
         next_cursor = None
         if remaining or has_more:
             next_cursor = self._encode_cursor(cursor_scope, boundary_time, boundary_id,
-                topic_id, creator_id, pending=remaining, older=has_more, injected=injected)
+                topic_id, creator_id, pending=remaining, older=has_more, injected=injected,
+                relevance_tier=boundary_tier)
         feed_items = []
         for item in ranked:
             content_id = item["contentId"]
@@ -1837,3 +1858,46 @@ class PostgresFeedRepository:
             })
         return {"items": feed_items, "nextCursor": next_cursor, "hasMore": next_cursor is not None,
                 "feedSessionToken": feed_session_token}
+
+
+
+def music_search_relevance_query(query, params, term, tier, published, content_id):
+    """Extend the existing catalogue query with a server-authoritative search tier.
+
+    Placeholder ordering is deliberately isolated here: prepend the search
+    term, replace the four chronological boundary parameters and remove the
+    five legacy search-admission parameters. The eligibility gates stay intact.
+    """
+    replacements = (
+        ("sp.attachment_content_id\n                   FROM content_item c",
+         "sp.attachment_content_id, search_rank.tier\n                   FROM content_item c"),
+        ("LEFT JOIN social_post sp ON sp.post_id = c.content_id\n                   WHERE",
+         """LEFT JOIN social_post sp ON sp.post_id = c.content_id
+                   CROSS JOIN (SELECT %s::text AS term) search
+                   CROSS JOIN LATERAL (
+                       SELECT mobster_music_search_tier(c.title,a.username,search.term,
+                           EXISTS (
+                               SELECT 1 FROM content_item_topic search_topic
+                               JOIN content_topic label ON label.topic_id=search_topic.topic_id
+                               WHERE search_topic.content_id=c.content_id
+                               AND to_tsvector('simple',label.canonical_keyword)
+                                   @@ plainto_tsquery('simple',search.term)
+                           )) AS tier
+                   ) search_rank
+                   WHERE"""),
+        ("(%s::timestamptz IS NULL OR c.published_at < %s\n                          OR (c.published_at = %s AND c.content_id < %s::uuid))",
+         "(%s::int IS NULL OR (search_rank.tier,c.published_at,c.content_id) < (%s::int,%s::timestamptz,%s::uuid))"),
+        ("AND (%s::text IS NULL OR\n                          to_tsvector('simple', c.title) @@ plainto_tsquery('simple', %s)\n                          OR strpos(lower(a.username), %s) > 0\n                          OR strpos(lower(c.title), %s) = 1\n                          OR EXISTS (\n                              SELECT 1 FROM content_item_topic search_topic\n                              JOIN content_topic label ON label.topic_id=search_topic.topic_id\n                              WHERE search_topic.content_id=c.content_id\n                                AND to_tsvector('simple',label.canonical_keyword) @@ plainto_tsquery('simple',%s)))", "AND search_rank.tier > 0"),
+        ("GROUP BY c.content_id, a.username, sp.attachment_content_id",
+         "GROUP BY c.content_id, a.username, sp.attachment_content_id, search_rank.tier"),
+        ("ORDER BY c.published_at DESC, c.content_id DESC",
+         "ORDER BY search_rank.tier DESC, c.published_at DESC, c.content_id DESC"),
+    )
+    for old,new in replacements:
+        if query.count(old)!=1:
+            raise RuntimeError("native music search query contract changed")
+        query=query.replace(old,new)
+    result=(term,*params[:5],tier,tier,published,content_id,*params[9:11],*params[16:])
+    if query.count("%s")!=len(result):
+        raise RuntimeError("native music search parameter mismatch")
+    return query,result

@@ -242,6 +242,9 @@ def native_music_query_order(keys, originals, query):
             tier=2
         else:
             tier=1
+        # Retrieval supplies the authoritative SQL tier for real catalogue rows.
+        # The pure metadata fallback is retained for callers without SQL metadata.
+        tier=row.get("searchTier",tier)
         lex=len(qset & set(title+artist))/max(1,len(qset))
         vector=vector_index.encode_title(metadata)
         similarity=max(0.,sum(a*b for a,b in zip(qvector,vector))) if qvector and vector else 0.

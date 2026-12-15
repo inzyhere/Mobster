@@ -15,3 +15,8 @@ class NativeMusicQueryOrderTests(unittest.TestCase):
         rows={"a":{"title":"Song"},"b":{"title":"Song"}}
         self.assertEqual(native_music_query_order(["b","a"],rows,"song"),["b","a"])
         self.assertEqual(native_music_query_order(["b","a"],rows,""),["b","a"])
+
+    def test_database_relevance_tier_is_authoritative(self):
+        rows={"fuzzy":{"title":"Song","searchTier":1},
+              "lexical":{"title":"Song remastered","searchTier":4}}
+        self.assertEqual(native_music_query_order(list(rows),rows,"song"),["lexical","fuzzy"])
