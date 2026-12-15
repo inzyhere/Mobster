@@ -1551,7 +1551,7 @@ private fun ShortInlinePlayer(
     var prepareStartedAt by remember(pageUrl) { mutableStateOf(0L) }
     var resolverRefreshToken by remember(pageUrl) { mutableIntStateOf(0) }
     var manualRetryGeneration by remember(pageUrl) { mutableIntStateOf(0) }
-    var nativeRecoveryAttempts by remember(pageUrl) { mutableIntStateOf(0) }
+    val nativeRecovery = remember(pageUrl) { NativeGrantRecovery() }
     var recoveringNative by remember(pageUrl) { mutableStateOf(false) }
     val recoveryScope = rememberCoroutineScope()
     val activeNow by rememberUpdatedState(isActive)
@@ -1774,7 +1774,10 @@ private fun ShortInlinePlayer(
             while(true) {
                 val player=coordinator.player
                 val playing=player.isPlaying && player.currentMediaItem?.mediaId==pageUrl && evidenceOwner.matchesCurrent()
-                evidence.sample(SystemClock.elapsedRealtime(),player.currentPosition,playing,player.playbackParameters.speed)
+                val now = SystemClock.elapsedRealtime()
+                evidence.sample(now,player.currentPosition,playing,player.playbackParameters.speed)
+                if (MobsterCommunityMedia.isReference(pageUrl))
+                    nativeRecovery.sample(now, player.currentPosition, playing)
                 if(playing) {
                     if(!historyRecorded) {
                         historyRecorded=true
@@ -1789,6 +1792,7 @@ private fun ShortInlinePlayer(
         } finally {
             val player=coordinator.player
             if(player.currentMediaItem?.mediaId==pageUrl) reportWatch(player,true)
+            nativeRecovery.interrupt()
             evidence.discontinuity()
         }
     }
@@ -1805,6 +1809,7 @@ private fun ShortInlinePlayer(
             var totalBufferingMs = 0L
             val listener = object : Player.Listener {
                 override fun onPositionDiscontinuity(oldPosition:Player.PositionInfo,newPosition:Player.PositionInfo,reason:Int) {
+                    nativeRecovery.interrupt()
                     evidence.discontinuity()
                 }
                 override fun onIsPlayingChanged(isPlaying:Boolean) {
@@ -1855,30 +1860,36 @@ private fun ShortInlinePlayer(
                     if (MobsterCommunityMedia.isReference(pageUrl)) {
                         if (recoveringNative) return
                         val owner = MobsterSession.accountId.value
-                        if (owner == null || nativeRecoveryAttempts >= 2) {
+                        if (owner == null || nativeRecovery.attempts >= 2) {
                             failure = "This video couldn't be played after recovery attempts."
                             return
                         }
                         recoveringNative = true
                         buffering = true
+                        val failedItem = player.currentMediaItem
+                        val retryGeneration = manualRetryGeneration
+                        fun stillFailedSource() = activeNow && coordinator.activeMediaId == pageUrl &&
+                            coordinator.player === player && player.currentMediaItem == failedItem &&
+                            player.playerError === error && manualRetryGeneration == retryGeneration &&
+                            MobsterSession.accountId.value == owner && evidenceOwner.matchesCurrent()
                         recoveryScope.launch {
                             try {
+                                // Allow the error dispatch to finish before inspecting ownership.
+                                kotlinx.coroutines.yield()
                                 var switched = false
-                                while (!switched && nativeRecoveryAttempts < 2 && activeNow &&
-                                    coordinator.activeMediaId == pageUrl && MobsterSession.accountId.value == owner) {
-                                    nativeRecoveryAttempts++
-                                    val tier = if (nativeRecoveryAttempts == 1) coordinator.activeQuality else 0
+                                while (!switched && stillFailedSource()) {
+                                    val tier = nativeRecovery.nextQuality(coordinator.activeQuality) ?: break
                                     val raw = MobsterCommunityMedia.resolvePlayback(pageUrl,tier)
-                                    if (!activeNow || coordinator.activeMediaId != pageUrl ||
-                                        MobsterSession.accountId.value != owner) return@launch
+                                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                                    if (!stillFailedSource()) return@launch
                                     switched = coordinator.switchNativeQuality(pageUrl,index,raw,recovery=true)
                                 }
-                                if (!switched && activeNow && coordinator.activeMediaId == pageUrl) {
+                                if (!switched && stillFailedSource()) {
                                     failure = "This video couldn't be played after recovery attempts."
                                 }
                             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                             catch (_: Exception) {
-                                if (activeNow && coordinator.activeMediaId == pageUrl)
+                                if (stillFailedSource())
                                     failure = "This video couldn't be played after recovery attempts."
                             } finally { recoveringNative = false }
                         }
@@ -1926,7 +1937,7 @@ private fun ShortInlinePlayer(
                             firstFrameRendered = false
                             buffering = true
                             resolverRefreshToken = 0
-                            nativeRecoveryAttempts = 0
+                            nativeRecovery.reset()
                             manualRetryGeneration += 1
                         }) { Text("Retry") }
                         TextButton(onClick = {
