@@ -373,6 +373,7 @@ fun VideoDiscoverySection(
     }
     var message by remember { mutableStateOf(if (navigationSnapshot == null) "Loading your feed…" else "Restored your feed") }
     val interestOwner by MobsterSession.accountId.collectAsState()
+    val unreadCount = mobsterUnreadCount(interestOwner, homeScreenResumed && !showNativeRooms && !showOpenDiscovery)
     var communityRooms by remember(interestOwner, requestGeneration) { mutableStateOf(emptyList<MobsterNativeLiveApi.Room>()) }
     var communityNext by remember(interestOwner, requestGeneration) { mutableStateOf<MobsterNativeLiveApi.Continuation?>(null) }
     var communityLoaded by remember(interestOwner, requestGeneration) { mutableStateOf(false) }
@@ -1457,7 +1458,13 @@ fun VideoDiscoverySection(
                         Icon(Icons.Outlined.Groups, contentDescription = "Community")
                     }
                     IconButton(onClick = onOpenNotifications) {
-                        Icon(Icons.Outlined.Notifications, contentDescription = "Notifications")
+                        androidx.compose.material3.BadgedBox(badge = {
+                            unreadCount?.takeIf { it>0 }?.let { count ->
+                                androidx.compose.material3.Badge { Text(if(count>=100) "99+" else count.toString()) }
+                            }
+                        }) {
+                            Icon(Icons.Outlined.Notifications, contentDescription = "Notifications")
+                        }
                     }
                     IconButton(onClick = onSearch) {
                         Icon(Icons.Outlined.Search, contentDescription = "Search")
