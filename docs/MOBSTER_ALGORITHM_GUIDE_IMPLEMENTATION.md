@@ -207,3 +207,39 @@ remained. Three Python regression cases authored but not executed. No
 production mutation, deployment, APK or CI dispatch. Cross-item media
 authorization batching, full backend/device tests and load measurements
 remain pending.
+
+## Feed page media authorization checkpoint
+
+The native feed adapter now groups inline media authorization into at most
+eight occurrences per SQL statement, with a maximum of 50 page positions.
+The original 13-parameter asset authorization predicate was extracted
+byte-for-byte and is shared with the existing single-grant path; the batch
+binds that predicate to each typed request row and its viewer. Results are
+keyed by the original page position, never by asset ID alone. Duplicate or
+invalid positions are rejected before signing. Public, followers-only and
+blocked-account rules remain unchanged. No permission result or grant is
+cached across pages, viewers or requests.
+
+Each authorized occurrence still independently validates the immutable object
+key, stored version, media type, MIME and current storage fingerprint before
+signing. Poster authorization/version checks, download, HLS and rendition
+paths remain independent. The HTTP feed prefers the page adapter when present
+and retains compatibility with older adapters; failure of the page adapter
+never causes fallback authorization retries. HTTPS URL validation remains in
+place. A group is authorized before its individual storage checks, so actual
+authorization-to-signing delay depends on storage latency; measure this before
+expanding the group size.
+
+Real PostgreSQL rehearsal rollback probe with eight request contexts passed
+for a follower (positions 0,2,4), non-follower (0,4), anonymous viewer (0,4)
+and blocked follower (none). Fixtures covered public and private assets,
+public and followers-only posts, wrong attachment, unverified upload,
+withdrawn asset and missing post. Zero synthetic accounts/content remained.
+Original SQL text and all 13 placeholder bindings checked. For 50 eligible
+occurrences, original-source authorization statements fall structurally from
+50 to at most 7; this excludes independent poster queries and storage checks
+and is not a measured latency reduction. Three adapter and two HTTP Python
+regression tests authored but not executed. Storage integration, populated
+feed latency, concurrent revocation behavior and full backend/device tests
+remain pending. No new schema, dependencies, production mutation, deployment,
+APK or CI dispatch.
