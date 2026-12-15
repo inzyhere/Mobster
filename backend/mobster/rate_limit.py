@@ -154,59 +154,85 @@ class DatabaseRateLimitMiddleware:
         message = b"fluxhub-rate-limit-v1\0" + (scope + "\0" + identity).encode("utf-8")
         return hmac.new(self.identity_secret, message, "sha256").hexdigest()
 
-    def _consume(self, key, limit, window_seconds):
+    def _consume_many(self, buckets):
+        """Charge ordered buckets in one short transaction, stopping at denial.
+
+        The per-client bucket is first, followed by global minute and day
+        buckets. This ordering is shared by direct and batched provider routes.
+        A denial commits the charged prefix, including the denied bucket.
+        A database failure rolls back the entire reservation.
+        """
         now = int(time.time())
-        window_start = now - (now % window_seconds)
         connection = self.connection_factory()
         try:
+            allowed, retry_after = True, 0
             with connection.cursor() as cursor:
-                cursor.execute(
-                    """
-                    INSERT INTO api_rate_limit_bucket
-                        (bucket_key, window_start, request_count, updated_at)
-                    VALUES (%s, %s, 1, now())
-                    ON CONFLICT (bucket_key, window_start)
-                    DO UPDATE SET
-                        request_count = api_rate_limit_bucket.request_count + 1,
-                        updated_at = now()
-                    RETURNING request_count
-                    """,
-                    (key, window_start),
-                )
-                count = int(cursor.fetchone()[0])
-                # Opportunistic bounded cleanup; no extra scheduler is required.
+                for key, limit, window_seconds in buckets:
+                    window_start = now - (now % window_seconds)
+                    cursor.execute(
+                        """
+                        INSERT INTO api_rate_limit_bucket
+                            (bucket_key, window_start, request_count, updated_at)
+                        VALUES (%s, %s, 1, now())
+                        ON CONFLICT (bucket_key, window_start)
+                        DO UPDATE SET
+                            request_count = api_rate_limit_bucket.request_count + 1,
+                            updated_at = now()
+                        RETURNING request_count
+                        """,
+                        (key, window_start),
+                    )
+                    count = int(cursor.fetchone()[0])
+                    allowed = count <= limit
+                    retry_after = max(1, window_seconds - (now - window_start))
+                    if not allowed:
+                        break
+                # Bound cleanup work and never wait for another request's row.
+                # Run once per reservation rather than once per quota bucket.
                 if now % 97 == 0:
                     cursor.execute(
-                        "DELETE FROM api_rate_limit_bucket WHERE updated_at < now() - interval '2 days'"
+                        """WITH expired AS (
+                               SELECT bucket_key, window_start
+                               FROM api_rate_limit_bucket
+                               WHERE updated_at < now() - interval '2 days'
+                               ORDER BY updated_at, bucket_key, window_start
+                               LIMIT 256 FOR UPDATE SKIP LOCKED
+                           )
+                           DELETE FROM api_rate_limit_bucket b USING expired e
+                           WHERE b.bucket_key=e.bucket_key AND b.window_start=e.window_start"""
                     )
             connection.commit()
-            return count <= limit, max(1, window_seconds - (now - window_start))
+            return allowed, retry_after
+        except Exception:
+            connection.rollback()
+            raise
         finally:
             try:
                 connection.close()
             except Exception:
                 pass
 
-    def _reserve_batch_provider(self, provider, identity):
-        # Use exactly the existing individual-route quota namespaces. Charge
-        # each requested lane, including two different PeerTube surfaces.
+    def _provider_buckets(self, provider, identity):
+        # Exactly the existing individual-route namespaces and budgets.
         if provider == "native_music":
-            return self._consume(self._bucket_key("music-read", identity),90,60)
+            return [(self._bucket_key("music-read", identity), 90, 60)]
         if provider == "peertube":
             scope, minute, day = "video-provider", 6, 120
         elif provider == "openverse":
             scope, minute, day = "music-open", 3, 60
         else:
             raise ValueError("unsupported provider quota")
-        for name, key, limit, window in (
-            (scope, identity, 6, 60),
-            (scope + "-global-minute", "all", minute, 60),
-            (scope + "-global-day", "all", day, 86400),
-        ):
-            allowed, retry_after = self._consume(self._bucket_key(name, key), limit, window)
-            if not allowed:
-                return False, retry_after
-        return True, 0
+        return [
+            (self._bucket_key(scope, identity), 6, 60),
+            (self._bucket_key(scope + "-global-minute", "all"), minute, 60),
+            (self._bucket_key(scope + "-global-day", "all"), day, 86400),
+        ]
+
+    def _reserve_batch_provider(self, provider, identity):
+        # Each requested lane consumes its own reservation, including two
+        # different PeerTube surfaces. No connection survives network I/O.
+        allowed, retry_after = self._consume_many(self._provider_buckets(provider, identity))
+        return allowed, 0 if allowed and provider != "native_music" else retry_after
 
     def __call__(self, environ, start_response):
         path = environ.get("PATH_INFO", "")
@@ -232,34 +258,23 @@ class DatabaseRateLimitMiddleware:
             identity = self._client_address(environ)
             key = self._bucket_key(scope, identity)
             try:
-                allowed, retry_after = self._consume(key, limit, window_seconds)
-                if allowed and path == "/me/events":
-                    allowed, retry_after = self._consume(self._bucket_key("realtime-replay-global","all"),600,60)
-                if allowed and hls_playback:
-                    allowed, retry_after = self._consume(self._bucket_key("hls-playback-global", "all"), 1200, 60)
-                if allowed and comment_storage:
-                    allowed, retry_after = self._consume(
-                        self._bucket_key("comment-media-upload-global", "all"), 30, 60)
-                if allowed and path in {"/search","/search/history"}:
-                    # Shared across processes; per-client addresses are not a
-                    # sufficient protection against distributed traffic.
-                    allowed, retry_after = self._consume(
-                        self._bucket_key("search-global", "all"), 120, 60)
-                if allowed and path == "/feed/providers/peertube":
-                    allowed, retry_after = self._consume(
-                        self._bucket_key("video-provider-global-minute", "all"), 6, 60)
-                    if allowed:
-                        allowed, retry_after = self._consume(
-                            self._bucket_key("video-provider-global-day", "all"), 120, 86400)
-                if allowed and path in OPENVERSE_PATHS:
-                    # Bound aggregate requests across workers; cache hits also count.
-                    allowed, retry_after = self._consume(
-                        self._bucket_key("music-open-global-minute", "all"), 3, 60)
-                    if allowed:
-                        allowed, retry_after = self._consume(
-                            self._bucket_key("music-open-global-day", "all"), 60, 86400)
-                if allowed and path.startswith("/me/storage/uploads/") and path.endswith("/publish") and method == "POST":
-                    allowed, retry_after = self._consume(self._bucket_key("creator-publication-global", "all"), 6, 60)
+                buckets = [(key, limit, window_seconds)]
+                if path == "/feed/providers/peertube":
+                    buckets = self._provider_buckets("peertube", identity)
+                elif path in OPENVERSE_PATHS:
+                    buckets = self._provider_buckets("openverse", identity)
+                else:
+                    if path == "/me/events":
+                        buckets.append((self._bucket_key("realtime-replay-global", "all"), 600, 60))
+                    if hls_playback:
+                        buckets.append((self._bucket_key("hls-playback-global", "all"), 1200, 60))
+                    if comment_storage:
+                        buckets.append((self._bucket_key("comment-media-upload-global", "all"), 30, 60))
+                    if path in {"/search", "/search/history"}:
+                        buckets.append((self._bucket_key("search-global", "all"), 120, 60))
+                    if path.startswith("/me/storage/uploads/") and path.endswith("/publish") and method == "POST":
+                        buckets.append((self._bucket_key("creator-publication-global", "all"), 6, 60))
+                allowed, retry_after = self._consume_many(buckets)
                 if not allowed:
                     body = (
                         '{"type":"about:blank","title":"Too Many Requests",'
