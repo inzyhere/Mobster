@@ -49,7 +49,7 @@ internal fun MobsterNativeQualitySheet(reference: String, onDismiss: () -> Unit,
             if (!loading && options.isEmpty() && error.isEmpty()) {
                 Text("Only the original quality is available.", style = MaterialTheme.typography.bodySmall)
             }
-            (listOf(0) + options).forEach { tier ->
+            (options.filter { it == MobsterCommunityMedia.AUTO_QUALITY } + listOf(0) + options.filter { it > 0 }).forEach { tier ->
                 TextButton(enabled = !loading && !selecting && owner == initialOwner && owner != null,
                     modifier = Modifier.fillMaxWidth(), onClick = {
                     scope.launch {
@@ -69,7 +69,11 @@ internal fun MobsterNativeQualitySheet(reference: String, onDismiss: () -> Unit,
                         finally { selecting = false }
                     }
                 }) {
-                    val label = if (tier == 0) "Original" else "${tier}p"
+                    val label = when (tier) {
+                        MobsterCommunityMedia.AUTO_QUALITY -> "Auto"
+                        0 -> "Original"
+                        else -> "${tier}p"
+                    }
                     Text(if (tier == selectedQuality) "$label (current)" else label, Modifier.fillMaxWidth())
                 }
             }
