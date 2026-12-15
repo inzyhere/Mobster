@@ -1445,12 +1445,16 @@ fun VideoDiscoverySection(
             @Composable
             fun VideoRow(footer: (@Composable () -> Unit)? = null, nativeLike: (() -> Unit)? = null) {
                 val video = external ?: return
+                fun handoffQueue() = playbackRows.dropWhile { it.url != video.url }.drop(1)
+                    .filter { !it.isLive && !it.isShort && (!it.isMusic || MobsterPlaybackRouter.youtubeVideoId(it.url) != null) }
+                    .take(20).map { PlayerQueueItem(url = it.url, title = it.title, thumbnail = it.thumbnail,
+                        uploader = it.uploader, platform = it.platform, channelId = it.channelId, channelUrl = it.channelUrl) }
                 FeedVideoCard(
                     video = video,
                     isPlaying = !VideoPresentation.active && activePlayer?.url == video.url,
                     isFullscreen = false,
                     onFullscreenChange = { enterFullscreen, positionMs ->
-                        if (enterFullscreen) {
+                        run {
                             // Release the card surface while preserving its native service
                             // session.
                             activePlayer = null
@@ -1464,7 +1468,7 @@ fun VideoDiscoverySection(
                                 putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, video.platform)
                                 putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID, video.channelId)
                                 putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_URL, video.channelUrl)
-                                putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, "home")
+                                putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, if (video.isLive) "live" else "home")
                                 if (video.isLive) {
                                     val provider = video.platform.trim().lowercase()
                                     val providerId = mobsterPulseProviderStreamId(provider, video.id, video.url)
@@ -1477,24 +1481,9 @@ fun VideoDiscoverySection(
                                 }
                                 putExtra(
                                     VideoRequest.EXTRA_PLAYER_QUEUE_JSON,
-                                    encodePlayerQueue(
-                                        playbackRows.dropWhile { it.url != video.url }.drop(1)
-                                            .filter { !it.isLive && !it.isShort && (!it.isMusic || MobsterPlaybackRouter.youtubeVideoId(it.url) != null) }
-                                            .take(20)
-                                            .map {
-                                                PlayerQueueItem(
-                                                    url = it.url,
-                                                    title = it.title,
-                                                    thumbnail = it.thumbnail,
-                                                    uploader = it.uploader,
-                                                    platform = it.platform,
-                                                    channelId = it.channelId,
-                                                    channelUrl = it.channelUrl
-                                                )
-                                            }
-                                    )
+                                    encodePlayerQueue(handoffQueue())
                                 )
-                                putExtra(VideoRequest.EXTRA_START_FULLSCREEN, true)
+                                putExtra(VideoRequest.EXTRA_START_FULLSCREEN, enterFullscreen)
                             })
                         }
                     },
@@ -1553,6 +1542,17 @@ fun VideoDiscoverySection(
                             })
                         } else {
                             VideoPresentation.close()
+                            MobsterPlaybackService.selectExplicitVideo(video.url)
+                            val liveProvider = video.platform.trim().lowercase()
+                            val providerId = if (video.isLive) mobsterPulseProviderStreamId(liveProvider, video.id, video.url) else null
+                            val liveId = providerId?.let { mobsterPulseStreamId(liveProvider, it) }
+                            MobsterVideoHandoff.rememberNative(
+                                PlayerQueueItem(url = video.url, title = video.title, thumbnail = video.thumbnail,
+                                    uploader = video.uploader, platform = video.platform,
+                                    channelId = video.channelId, channelUrl = video.channelUrl),
+                                if (video.isLive) "live" else "home", handoffQueue(),
+                                liveId, liveProvider.takeIf { liveId != null }, providerId
+                            )
                             activePlayer = video
                         }
                     },
@@ -1772,7 +1772,6 @@ private fun FeedVideoCard(
     nativeFooter: (@Composable () -> Unit)? = null
 ) {
     val context = LocalContext.current
-    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val accountToken by YouTubeAccountSession.accessToken.collectAsState()
     val accountProfileRevision by YouTubeAccountSession.profileRevision.collectAsState()
     val actionScope = rememberCoroutineScope()
@@ -1789,27 +1788,7 @@ private fun FeedVideoCard(
     val cloudDisliked by MobsterCloudInteractions.dislikedFlow.collectAsState()
     val cloudSaved by MobsterCloudInteractions.savedFlow.collectAsState()
     var moreExpanded by remember(video.url) { mutableStateOf(false) }
-    var playerIsActuallyPlaying by remember(video.url) { mutableStateOf(false) }
     var currentPositionMs by remember(video.url) { mutableStateOf(0L) }
-    var playerOverlayVisible by remember(video.url) { mutableStateOf(true) }
-    var playerOverlayInteractionRevision by remember(video.url) { mutableIntStateOf(0) }
-
-    fun revealPlayerOverlay() {
-        playerOverlayVisible = true
-        playerOverlayInteractionRevision += 1
-    }
-
-    LaunchedEffect(isPlaying, playerIsActuallyPlaying, playerOverlayVisible, playerOverlayInteractionRevision, moreExpanded) {
-        if (!isPlaying) {
-            playerIsActuallyPlaying = false
-            playerOverlayVisible = true
-        } else if (!playerIsActuallyPlaying || moreExpanded) {
-            playerOverlayVisible = true
-        } else if (playerOverlayVisible) {
-            delay(3_000)
-            playerOverlayVisible = false
-        }
-    }
 
     LaunchedEffect(accountToken, accountProfileRevision, video.channelId, video.url) {
         if (video.platform.contains("youtube", true)) {
@@ -1912,11 +1891,6 @@ private fun FeedVideoCard(
                         uploader = video.uploader, platform = video.platform
                     ))
                 }
-                val downloadAction = {
-                    revealPlayerOverlay()
-                    onFullscreenChange(false, currentPositionMs)
-                    onDownload()
-                }
                 val pulseProvider = when (video.platform.trim().lowercase()) {
                     "youtube", "youtube.com", "youtu.be" -> "youtube"
                     else -> video.platform.trim().lowercase()
@@ -1940,17 +1914,17 @@ private fun FeedVideoCard(
                         modifier = Modifier.fillMaxSize(),
                         thumbnailUrl = video.thumbnail,
                         autoplayMuted = false,
+                        attachActiveVideo = true,
                         uploader = video.uploader,
                         platform = video.platform,
                         recommendationSurface = if (video.isLive) "live" else "home",
                         showPlayerMenu = false,
                         isFullscreen = isFullscreen,
-                        onToggleFullscreen = { revealPlayerOverlay(); onFullscreenChange(!isFullscreen, currentPositionMs) },
-                        onDownload = downloadAction,
+                        onToggleFullscreen = { onFullscreenChange(!isFullscreen, currentPositionMs) },
+                        onDownload = onDownload,
                         onPlaybackStarted = playbackStarted,
                         onProgress = { position, _ -> currentPositionMs = position },
-                        onPlayingChanged = { playerIsActuallyPlaying = it },
-                        onUserInteraction = ::revealPlayerOverlay
+                        onClosePlayer = onClosePlayer
                     )
                     if (!pulseStreamId.isNullOrBlank()) {
                         MobsterPulseOverlay(
@@ -1960,57 +1934,7 @@ private fun FeedVideoCard(
                             modifier = Modifier.fillMaxSize()
                         )
                     }
-                    if (playerOverlayVisible) {
-                        Row(
-                            modifier = Modifier.align(Alignment.TopCenter)
-                                .fillMaxWidth()
-                                .padding(start = 8.dp, end = 52.dp, top = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.End
-                        ) {
-                            if (nativeFooter == null && !video.isLive) {
-                                IconButton(onClick = { revealPlayerOverlay(); setLiked(!liked) }) {
-                                    Icon(
-                                        if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                                        contentDescription = if (liked) "Unlike" else "Like",
-                                        modifier = Modifier.size(20.dp),
-                                        tint = if (liked) MobsterPalette.BrandRed else Color.White
-                                    )
-                                }
-                            }
-                            if (nativeFooter == null) IconButton(onClick = downloadAction) {
-                                Icon(Icons.Outlined.Download, contentDescription = "Download", modifier = Modifier.size(20.dp), tint = Color.White)
-                            }
-                            if (isLandscape && nativeFooter == null) {
-                                FeedVideoOverflowMenu(
-                                    expanded = moreExpanded,
-                                    onExpandedChange = { moreExpanded = it; if (it) revealPlayerOverlay() },
-                                    video = video,
-                                    liked = liked,
-                                    disliked = disliked,
-                                    saved = saved,
-                                    creatorFollowed = creatorFollowed,
-                                    creatorActionBusy = creatorActionBusy,
-                                    onToggleCreatorFollow = ::toggleCreatorSubscription,
-                                    onToggleLike = { setLiked(!liked) },
-                                    onToggleDislike = ::toggleDislike,
-                                    onToggleSave = ::toggleSaved,
-                                    onDownload = downloadAction,
-                                    onShare = { shareFeedVideo(context, video) },
-                                    onOpen = onOpen,
-                                    onCopy = onCopy,
-                                    modifier = Modifier
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = onClosePlayer,
-                            modifier = Modifier.align(Alignment.TopStart).padding(4.dp)
-                                .background(Color.Black.copy(alpha = 0.55f), CircleShape)
-                        ) {
-                            Icon(Icons.Outlined.Close, contentDescription = "Close player", modifier = Modifier.size(20.dp), tint = Color.White)
-                        }
-                    }
+                    // Shared native chrome owns the only inline playback overlay.
                 }
             } else {
                 Box(Modifier.fillMaxWidth().aspectRatio(video.aspectRatio.takeIf { it.isFinite() && it in 0.45f..2.4f } ?: (16f / 9f))) {
@@ -2093,7 +2017,7 @@ private fun FeedVideoCard(
                 Text(video.title, style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Medium,
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.clickable(onClick = onPlay))
+                    modifier = Modifier.clickable { if (isPlaying) onFullscreenChange(false, currentPositionMs) else onPlay() })
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (video.creatorAvatar.isNotBlank()) {

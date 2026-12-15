@@ -395,7 +395,23 @@ private fun DiscoverySearchScreen(
     var selectedProvider by remember { mutableStateOf("All providers") }
     var showProviderFilters by remember { mutableStateOf(false) }
     var searchChromeVisible by remember { mutableStateOf(true) }
-    var activePreviewUrl by remember { mutableStateOf<String?>(null) }
+    var activePreviewUrl by remember(videoSearchOwner) { mutableStateOf<String?>(null) }
+    DisposableEffect(activePreviewUrl) {
+        val owned = activePreviewUrl
+        if (owned != null) MobsterInlineVideoSurface.owner.value = owned
+        onDispose {
+            if (owned != null && MobsterInlineVideoSurface.owner.value == owned)
+                MobsterInlineVideoSurface.owner.value = null
+        }
+    }
+    LaunchedEffect(VideoPresentation.active) {
+        if (VideoPresentation.active) activePreviewUrl = null
+    }
+    fun clearVideoPreview() {
+        activePreviewUrl = null
+        VideoPresentation.close()
+        MobsterPlaybackService.stopForSurfaceChange()
+    }
     val nativeMusicOwner by MobsterSession.accountId.collectAsState()
     val nativeMusicEnabled = hasSearched && selectedTab == "Music" &&
         query.trim().length in 2..100 && BuildConfig.MOBSTER_ACCOUNT_API_URL.isNotBlank()
@@ -461,12 +477,41 @@ private fun DiscoverySearchScreen(
         else -> "search"
     }
 
-    fun openMedia(item: DiscoverySearchResult) {
+    fun searchVideoItem(item: DiscoverySearchResult) = PlayerQueueItem(
+        url = item.url, title = item.title, thumbnail = item.thumbnail, uploader = item.uploader,
+        platform = item.platform, channelId = item.channelId, channelUrl = item.channelUrl)
+
+    fun indexedSearchItem(video: MobsterIndexedVideo) = DiscoverySearchResult(video.url, video.title,
+        video.url, video.thumbnail, video.creator.ifBlank { video.domain }, video.duration, video.domain)
+
+    fun regularVideoQueue(item: DiscoverySearchResult): List<PlayerQueueItem> {
+        val source = if (selectedTab == "Web") directoryResults.map(::indexedSearchItem) else results
+        val index = source.indexOfFirst { it.url == item.url }
+        return if (index < 0 || item.isLive) emptyList() else source.drop(index + 1)
+            .filter { !it.isLive && !isShortSearchResult(it) &&
+                (selectedProvider == "All providers" || it.platform.equals(selectedProvider, true)) }
+            .take(20).map(::searchVideoItem)
+    }
+
+    fun previewVideo(item: DiscoverySearchResult) {
+        if (item.isLive || selectedTab == "Shorts" || selectedTab == "Music") {
+            // Special-purpose surfaces are handled by the existing route below.
+            return
+        }
+        VideoPresentation.close()
+        MobsterPlaybackService.selectExplicitVideo(item.url)
+        MobsterVideoHandoff.rememberNative(searchVideoItem(item), surfaceFor(selectedTab), regularVideoQueue(item))
+        activePreviewUrl = item.url
+    }
+
+    fun openMedia(item: DiscoverySearchResult, attach: Boolean = false, fullscreen: Boolean = false) {
         if (selectedTab == "Music" && MobsterPlaybackRouter.youtubeVideoId(item.url) != null) {
             android.widget.Toast.makeText(context, "This source provides video playback only. Choose an audio track.", android.widget.Toast.LENGTH_SHORT).show()
             return
         }
-        FeedEngagement.record(context, "watch_start", item.url, item.title, item.uploader, item.platform, query)
+        if (!attach) FeedEngagement.record(context, "watch_start", item.url, item.title, item.uploader, item.platform, query)
+        if (!attach) clearVideoPreview()
+        else activePreviewUrl = null
         if (selectedTab == "Shorts") {
             val shortResults = results.filter {
                 !it.isLive && isShortSearchResult(it) &&
@@ -492,6 +537,8 @@ private fun DiscoverySearchScreen(
         }
         launchMobsterAudioOrActivity(context, (if (selectedTab == "Music") Intent(context, MobsterAudioPlayerActivity::class.java) else Intent(VideoRequest.ACTION)).apply {
             putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, surfaceFor(selectedTab))
+            putExtra(VideoRequest.EXTRA_ATTACH_ACTIVE_VIDEO, attach)
+            putExtra(VideoRequest.EXTRA_START_FULLSCREEN, fullscreen)
             if (selectedTab == "Music") {
                 putExtra(MobsterAudioPlayerActivity.EXTRA_ARTIST, item.artist)
                 putExtra(MobsterAudioPlayerActivity.EXTRA_ALBUM, item.album)
@@ -530,7 +577,8 @@ private fun DiscoverySearchScreen(
                         )
                     }
             }
-            putExtra(VideoRequest.EXTRA_PLAYER_QUEUE_JSON, encodePlayerQueue(queue))
+            putExtra(VideoRequest.EXTRA_PLAYER_QUEUE_JSON, encodePlayerQueue(
+                if (selectedTab == "Music") queue else regularVideoQueue(item)))
             // A provider-qualified stable key lets Mobster viewers watching the
             // same live broadcast share one Pulse audience. VOD stays untouched.
             if (item.isLive && item.id.isNotBlank()) {
@@ -590,13 +638,13 @@ private fun DiscoverySearchScreen(
     fun runSearch(term: String, tab: String = selectedTab, append: Boolean = false, attempt: Int = 0) {
         val clean = term.trim()
         if (clean.isBlank() || (append && loading)) return
+        if (!append && attempt == 0) clearVideoPreview()
         directoryJob?.cancel()
         if (tab == "Web") {
             query = clean
             selectedTab = "Web"
             hasSearched = true
             focusManager.clearFocus()
-            activePreviewUrl = null
             suggestions = emptyList()
             if (!append) {
                 searchGeneration += 1
@@ -1061,7 +1109,7 @@ private fun DiscoverySearchScreen(
         else { searchFocus.requestFocus(); keyboard?.show() }
     }
 
-    BackHandler(onBack = onBack)
+    BackHandler { clearVideoPreview(); onBack() }
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
     Column(
@@ -1287,22 +1335,27 @@ private fun DiscoverySearchScreen(
                     if (last < 0) emptyList() else MobsterArtworkBudget.upcoming(last, directoryResults.size, 4)
                         .map { directoryResults[it].thumbnail }
                 }
+                LaunchedEffect(webListState, activePreviewUrl, directoryResults) {
+                    val url = activePreviewUrl ?: return@LaunchedEffect
+                    val id = directoryResults.firstOrNull { it.url == url }?.id ?: return@LaunchedEffect
+                    snapshotFlow { webListState.layoutInfo.visibleItemsInfo.map { it.key } }.collect { keys ->
+                        if (keys.isNotEmpty() && id !in keys && activePreviewUrl == url) activePreviewUrl = null
+                    }
+                }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = webListState,
                     verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
                     if (directoryResults.isEmpty() && loading) items(3) {
                         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(MaterialTheme.colorScheme.surfaceVariant))
                     }
                     items(directoryResults,key = { it.id }) { video ->
+                        val item = indexedSearchItem(video)
                         SearchResultCard(
-                            item = DiscoverySearchResult(video.url,video.title,video.url,video.thumbnail,
-                                video.creator.ifBlank { video.domain },video.duration,video.domain),
-                            onPlay = {
-                                FeedEngagement.record(context,"search",video.url,query,
-                                    video.creator,video.domain,"web_video_open")
-                                context.startActivity(Intent(context,BrowserActivity::class.java).apply {
-                                    putExtra(BrowserActivity.EXTRA_START_URL,video.url)
-                                })
-                            }, onDownload = null
+                            item = item,
+                            active = activePreviewUrl == item.url && !VideoPresentation.active,
+                            onPlay = { previewVideo(item) },
+                            onExpand = { openMedia(item, attach = true, fullscreen = true) },
+                            onClose = { clearVideoPreview() },
+                            onDownload = null
                         )
                     }
                     if (loading && directoryResults.isNotEmpty()) item {
@@ -1381,6 +1434,12 @@ private fun DiscoverySearchScreen(
                             nativeMusicBusy = true
                             nativeMusicRequest++
                         }
+                    }
+                }
+                LaunchedEffect(resultListState, activePreviewUrl) {
+                    val url = activePreviewUrl ?: return@LaunchedEffect
+                    snapshotFlow { resultListState.layoutInfo.visibleItemsInfo.map { it.key } }.collect { keys ->
+                        if (keys.isNotEmpty() && url !in keys && activePreviewUrl == url) activePreviewUrl = null
                     }
                 }
                 LazyColumn(
@@ -1496,7 +1555,10 @@ private fun DiscoverySearchScreen(
                         if (selectedTab == "Music") MusicSearchTrackRow(item, onPlay = { openMedia(item) }, onDownload = { downloadMedia(item) })
                         else SearchResultCard(
                             item = item,
-                            onPlay = { openMedia(item) },
+                            active = activePreviewUrl == item.url && !VideoPresentation.active,
+                            onPlay = { if (item.isLive) openMedia(item) else previewVideo(item) },
+                            onExpand = { openMedia(item, attach = true, fullscreen = true) },
+                            onClose = { clearVideoPreview() },
                             onDownload = { downloadMedia(item) }
                         )
                     }
@@ -1675,15 +1737,33 @@ private fun formatSearchCount(value: Long): String = when {
 private fun SearchResultCard(
     item: DiscoverySearchResult,
     onPlay: () -> Unit,
-    onDownload: (() -> Unit)?
+    onDownload: (() -> Unit)?,
+    active: Boolean = false,
+    onExpand: () -> Unit = onPlay,
+    onClose: () -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val aspect = if (item.width > 0 && item.height > 0)
+        (item.width.toFloat() / item.height).coerceIn(.45f, 2.4f) else 16f / 9f
     Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onPlay),
+        modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = MobsterCorners.card, bottomEnd = MobsterCorners.card),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.background)
     ) {
         Column(Modifier.fillMaxWidth()) {
-            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(MaterialTheme.colorScheme.surfaceVariant)) {
+            Box(Modifier.fillMaxWidth().aspectRatio(aspect).clipToBounds().background(MaterialTheme.colorScheme.surfaceVariant)) {
+                if (active) {
+                    ResolvedMediaPlayer(pageUrl = item.url, mediaTitle = item.title,
+                        requestHeadersJson = "{}", modifier = Modifier.fillMaxSize(),
+                        thumbnailUrl = item.thumbnail, uploader = item.uploader, platform = item.platform,
+                        recommendationSurface = "search", showPlayerMenu = false, attachActiveVideo = true,
+                        onPlaybackStarted = { WatchHistoryStore.record(context, WatchHistoryEntry(
+                            url = item.url, title = item.title, thumbnail = item.thumbnail,
+                            uploader = item.uploader, platform = item.platform)) },
+                        onToggleFullscreen = onExpand, onClosePlayer = onClose,
+                        onDownload = { onDownload?.invoke() })
+                } else {
+                Box(Modifier.matchParentSize().clickable(onClick = onPlay)) {
                 if (item.thumbnail.isNotBlank()) {
                     AsyncImage(model = item.thumbnail, contentDescription = item.title, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 } else {
@@ -1695,11 +1775,14 @@ private fun SearchResultCard(
                 if (item.isLive) Surface(Modifier.align(Alignment.TopStart).padding(8.dp), color = MobsterPalette.BrandRed, shape = RoundedCornerShape(5.dp)) {
                     Text("LIVE", Modifier.padding(horizontal = 7.dp, vertical = 3.dp), color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                 }
+                }
+                }
             }
             Column(Modifier.fillMaxWidth().mobsterAmbientThumbnail(item.thumbnail)
                 .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(item.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(item.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clickable { if (active) onExpand() else onPlay() })
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (item.creatorAvatar.isNotBlank()) AsyncImage(model = item.creatorAvatar, contentDescription = null,

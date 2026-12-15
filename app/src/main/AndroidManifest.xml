@@ -119,7 +119,7 @@
         <receiver android:name=".DownloadActionReceiver" android:exported="false" />
         <receiver android:name=".MobsterTorrentActionReceiver" android:exported="false" />
         <activity android:name=".SearchActivity" android:configChanges="orientation|screenSize|keyboardHidden" android:exported="false" android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".DiscoverySearchActivity" android:configChanges="orientation|screenSize|keyboardHidden" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".DiscoverySearchActivity" android:screenOrientation="portrait" android:configChanges="orientation|screenSize|keyboardHidden" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".StremioCatalogueActivity" android:configChanges="orientation|screenSize|keyboardHidden" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".ShortsSearchPlayerActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden" />
         <activity android:name=".MobsterAudioPlayerActivity" android:exported="false" android:screenOrientation="portrait" />
@@ -142,7 +142,7 @@
         </activity>
         <activity android:name=".MobsterAuthenticationActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity
-            android:name=".MainActivity" android:launchMode="singleTop"
+            android:name=".MainActivity" android:launchMode="singleTop" android:screenOrientation="portrait"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="true">
             <intent-filter>

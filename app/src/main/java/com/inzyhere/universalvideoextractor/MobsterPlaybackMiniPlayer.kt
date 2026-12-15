@@ -15,8 +15,6 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.OpenInFull
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -29,12 +27,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.Player
-import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -63,7 +59,6 @@ internal fun MobsterPlaybackMiniPlayer(
     var isPlaying by remember { mutableStateOf(false) }
     var visible by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
-    var aspect by remember(mediaUrl) { mutableFloatStateOf(16f / 9f) }
     val density = LocalDensity.current
     val audioRequest by MobsterAudioLaunch.requests.collectAsState()
     var expandSerial by remember { mutableIntStateOf(0) }
@@ -131,11 +126,6 @@ internal fun MobsterPlaybackMiniPlayer(
             isPlaying = player.playWhenReady && player.playbackState != Player.STATE_ENDED
             visible = if (audioOnly && audioSession != null) true else
                 item != null && mediaUrl.isNotBlank() && player.playbackState != Player.STATE_IDLE
-            val videoSize = player.videoSize
-            if (videoSize.width > 0 && videoSize.height > 0) {
-                aspect = (videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height)
-                    .takeIf { it.isFinite() && it > 0f }?.coerceIn(9f / 16f, 21f / 9f) ?: (16f / 9f)
-            }
             val duration = player.duration
             progress = if (duration > 0 && !player.isCurrentMediaItemLive)
                 (player.currentPosition.toDouble() / duration).toFloat().coerceIn(0f, 1f) else 0f
@@ -143,7 +133,7 @@ internal fun MobsterPlaybackMiniPlayer(
         }
     }
 
-    fun open() {
+    fun open(startCompact: Boolean) {
         val local = binder ?: return
         if (local.currentPlaybackKey != mediaUrl) return
         if (mediaUrl.startsWith("https://") || mediaUrl.startsWith("http://") ||
@@ -159,9 +149,13 @@ internal fun MobsterPlaybackMiniPlayer(
                 .putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID, original?.channelId.orEmpty())
                 .putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_URL, original?.channelUrl.orEmpty())
                 .putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, handoff?.surface ?: "home")
+                .putExtra(VideoRequest.EXTRA_MOBSTER_LIVE_STREAM_ID, handoff?.liveStreamId)
+                .putExtra(VideoRequest.EXTRA_MOBSTER_LIVE_PROVIDER, handoff?.liveProvider)
+                .putExtra(VideoRequest.EXTRA_MOBSTER_LIVE_PROVIDER_STREAM_ID, handoff?.liveProviderStreamId)
                 .putExtra(VideoRequest.EXTRA_PLAYER_QUEUE_JSON, encodePlayerQueue(handoff?.queue.orEmpty()))
                 .putExtra(VideoRequest.EXTRA_PLAYER_CONTENT_CONTEXT, local.currentCatalogContext()?.toJsonString().orEmpty())
-                .putExtra(VideoRequest.EXTRA_ATTACH_ACTIVE_VIDEO, true))
+                .putExtra(VideoRequest.EXTRA_ATTACH_ACTIVE_VIDEO, true)
+                .putExtra(VideoRequest.EXTRA_START_COMPACT, startCompact))
         } else {
             val uri = local.player.currentMediaItem?.localConfiguration?.uri
             if (uri?.scheme in setOf("content", "file")) {
@@ -169,7 +163,8 @@ internal fun MobsterPlaybackMiniPlayer(
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     .putExtra(VideoRequest.EXTRA_PLAYER_URL, uri.toString())
                     .putExtra(VideoRequest.EXTRA_PLAYER_TITLE, title)
-                    .putExtra(VideoRequest.EXTRA_ATTACH_ACTIVE_VIDEO, true))
+                    .putExtra(VideoRequest.EXTRA_ATTACH_ACTIVE_VIDEO, true)
+                    .putExtra(VideoRequest.EXTRA_START_COMPACT, startCompact))
             } else onOpen(mediaUrl, title.ifBlank { "Now playing" }, artwork, false)
         }
     }
@@ -269,59 +264,15 @@ internal fun MobsterPlaybackMiniPlayer(
         return
     }
 
-    val motion = rememberMobsterPlayerMotion("video:" + mediaUrl)
-    LaunchedEffect(motion.progress, motion.dragging) {
-        if (motion.progress == 1f && !motion.dragging) open()
-    }
-    BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
-        val availableHeight = (maxHeight - 2.dp).coerceAtLeast(0.dp)
-        val compactWidth = minOf(if (aspect < 1f) 160.dp else 210.dp, maxWidth,
-            availableHeight * aspect)
-        val compactHeight = minOf(compactWidth / aspect, availableHeight)
-        val expandedVideoHeight = minOf(maxWidth / aspect, availableHeight)
-            .coerceAtLeast(compactHeight)
-        val travel = with(density) { (expandedVideoHeight - compactHeight).toPx() }
-            .coerceAtLeast(with(density) { 96.dp.toPx() })
-        val p = motion.progress
-        val width = compactWidth + (maxWidth - compactWidth) * p
-        val height = compactHeight + (expandedVideoHeight - compactHeight) * p + 2.dp
-        val videoHeight = compactHeight + (expandedVideoHeight - compactHeight) * p
-        Surface(Modifier.align(Alignment.BottomEnd).width(width).height(height)
-            .graphicsLayer { translationY = motion.downwardOverdrag }.clipToBounds(),
-            shape = RoundedCornerShape(12.dp * (1f - p)), color = MaterialTheme.colorScheme.background) {
-            Column(Modifier.fillMaxSize()) {
-                Box(Modifier.fillMaxWidth().height(videoHeight).background(Color.Black)) {
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize(),
-                        factory = { ctx -> PlayerView(ctx).apply {
-                            useController = false
-                            isClickable = false
-                            isFocusable = false
-                            setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
-                        } },
-                        update = { view ->
-                            if (!VideoPresentation.active && MobsterInlineVideoSurface.owner.value != mediaUrl) {
-                                MobsterVideoSurface.attach(view, binder?.player, MobsterVideoSurface.Role.MINI)
-                            } else MobsterVideoSurface.detach(view)
-                        },
-                        onRelease = { view -> MobsterVideoSurface.detach(view) }
-                    )
-                    Box(Modifier.matchParentSize()
-                        .clickable { motion.settle(p < .5f) }
-                        .mobsterPlayerDrag(motion, travel, onDismiss = { close() }))
-                    Row(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = .35f)),
-                        horizontalArrangement = Arrangement.SpaceBetween) {
-                        IconButton(onClick = { toggle() }) {
-                            Icon(if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                                if (isPlaying) "Pause" else "Play", tint = Color.White)
-                        }
-                        Row {
-                            IconButton(onClick = { close() }) { Icon(Icons.Outlined.Close, "Close player", tint = Color.White) }
-                        }
-                    }
-                }
-                LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(2.dp))
-            }
+    // Regular video must never create a second floating PlayerView or a second
+    // motion controller. Once an inline card relinquishes ownership, enter
+    // the same watch host directly in compact mode. Music retains its own UI.
+    LaunchedEffect(binder, mediaUrl, resumed, inlineOwner, visible) {
+        // Give the old inline card its disposal/ownership update before adopting it.
+        delay(80L)
+        if (!VideoPresentation.active && MobsterInlineVideoSurface.owner.value != mediaUrl &&
+            visible && resumed && !audioOnly && binder?.currentPlaybackKey == mediaUrl) {
+            open(startCompact = true)
         }
     }
 }
