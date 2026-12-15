@@ -2,7 +2,6 @@
 import hashlib
 import json
 import math
-import re
 import shutil
 import subprocess
 import tempfile
@@ -187,3 +186,46 @@ def process_one(connection,storage):
                 WHERE content_id=%s AND source_sha256=%s AND source_version=%s AND quality=%s""",
                 (state,)+ident)
     return True
+
+
+def cleanup_one(connection,storage):
+    """Retire exact derivative keys; keep terminal tombstones for live originals."""
+    if getattr(storage,"PROVIDER",None)!="neon_object_storage":
+        return "idle"
+    with connection.cursor() as cur:
+        if not _lock(cur):
+            return "busy"
+        cur.execute("""SELECT r.content_id::text,r.source_sha256,r.source_version,r.quality,
+            r.owner_id::text,r.state,r.reserved_bytes,r.stale_since
+            FROM mobster_video_rendition r
+            WHERE (r.state IN ('failed','unsupported') AND r.reserved_bytes>0
+                OR r.stale_since IS NOT NULL OR NOT EXISTS (
+                    SELECT 1 FROM mobster_caption_source s WHERE s.content_id=r.content_id
+                    AND s.source_sha256=r.source_sha256 AND s.source_version=r.source_version
+                    AND s.owner_id=r.owner_id AND s.provider='neon_object_storage'))
+              AND (r.stale_since IS NULL OR r.stale_since<=now()-interval '24 hours')
+              AND (r.state<>'pending' OR r.next_attempt_at<=now())
+            ORDER BY r.stale_since NULLS LAST,r.content_id,r.quality LIMIT 1 FOR UPDATE OF r SKIP LOCKED""")
+        row=cur.fetchone()
+        if not row:
+            return "idle"
+        cid,digest,version,quality,owner,state,reserved,stale=row
+        ident=(cid,digest,version,quality)
+        eligible=_eligible(cur,cid,digest,version,owner)
+        if eligible and state not in ("failed","unsupported"):
+            cur.execute("""UPDATE mobster_video_rendition SET stale_since=NULL
+                WHERE content_id=%s AND source_sha256=%s AND source_version=%s AND quality=%s""",ident)
+            return "retained"
+        if stale is None:
+            cur.execute("""UPDATE mobster_video_rendition SET stale_since=now()
+                WHERE content_id=%s AND source_sha256=%s AND source_version=%s AND quality=%s""",ident)
+            return "marked"
+        if reserved:
+            storage.delete_object(rendition_key(cid,digest,version,quality))
+        if eligible:
+            cur.execute("""UPDATE mobster_video_rendition SET reserved_bytes=0,stale_since=NULL
+                WHERE content_id=%s AND source_sha256=%s AND source_version=%s AND quality=%s""",ident)
+        else:
+            cur.execute("""DELETE FROM mobster_video_rendition
+                WHERE content_id=%s AND source_sha256=%s AND source_version=%s AND quality=%s""",ident)
+        return "cleaned"
