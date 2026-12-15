@@ -1,6 +1,13 @@
 package com.inzyhere.universalvideoextractor
 
 import android.net.Uri
+import android.Manifest
+import android.os.Build
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -132,7 +139,13 @@ internal fun MobsterNativeNotificationScreen(owner: String, onBack: () -> Unit) 
 private fun MobsterNotificationPreferencesDialog(owner:String,onDismiss:()->Unit,onSaved:()->Unit) {
     val scope=rememberCoroutineScope()
     val categories=remember { linkedMapOf("likes" to "Likes","comments" to "Comments",
-        "replies" to "Replies","followers" to "New followers") }
+        "replies" to "Replies","followers" to "New followers","pushEnabled" to "Background notifications") }
+    val context=LocalContext.current
+    var allowed by remember { mutableStateOf(Build.VERSION.SDK_INT<33 || ContextCompat.checkSelfPermission(context,Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED) }
+    val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        allowed=granted
+        MobsterNativePush.schedule()
+    }
     var baseline by remember(owner) { mutableStateOf<Map<String,Boolean>?>(null) }
     var choices by remember(owner) { mutableStateOf<Map<String,Boolean>>(emptyMap()) }
     var busy by remember(owner) { mutableStateOf(true) }
@@ -159,16 +172,20 @@ private fun MobsterNotificationPreferencesDialog(owner:String,onDismiss:()->Unit
             Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if(baseline!=null) {
-                    Text("Choose which activity appears in your inbox.",style=MaterialTheme.typography.bodySmall)
+                    Text("Choose inbox activity and background delivery.",style=MaterialTheme.typography.bodySmall)
                     categories.forEach { (key,label) ->
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,
                             verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
                             Text(label,Modifier.weight(1f))
                             Switch(checked=choices[key]==true,enabled=!busy,onCheckedChange={
                                 choices=choices+(key to it)
+                                if(key=="pushEnabled" && it && !allowed && Build.VERSION.SDK_INT>=33) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
                             })
                         }
                     }
+                }
+                if(choices["pushEnabled"]==true && !allowed && Build.VERSION.SDK_INT>=33) {
+                    TextButton(onClick={permission.launch(Manifest.permission.POST_NOTIFICATIONS)}) { Text("Allow device notifications") }
                 }
                 if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error)
                 if(baseline==null && !busy) TextButton(onClick={retry++}) { Text("Retry") }
@@ -184,7 +201,11 @@ private fun MobsterNotificationPreferencesDialog(owner:String,onDismiss:()->Unit
                 scope.launch {
                     try {
                         MobsterSession.authenticated("POST","/me/notifications/preferences",patch,expectedId=owner)
-                        if(MobsterSession.accountId.value==owner) onSaved()
+                        if(MobsterSession.accountId.value==owner) {
+                            if(choices["pushEnabled"]==false) MobsterNativePush.invalidate()
+                            MobsterNativePush.schedule()
+                            onSaved()
+                        }
                     } catch(cancelled:CancellationException) { throw cancelled }
                     catch(_:Exception) { error="Could not confirm changes. Retry." }
                     finally { busy=false }
