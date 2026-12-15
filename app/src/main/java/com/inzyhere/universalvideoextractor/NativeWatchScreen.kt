@@ -1685,7 +1685,7 @@ internal fun ResolvedMediaPlayer(
                         pageUrl, mediaTitle, thumbnailUrl, contentContext, resolvedMimeType,
                         streamUrl, httpHeaders, videoTrackUrl, videoHeaders, audioTrackUrl,
                         audioHeaders, subtitleConfigurations
-                    ))
+                    ), forceSourceReplacement = resolveAttempt > 0)
                 }
                 if (!attachedExistingSource && ownsPlayback()) {
                     recoveryParameters?.let { player.trackSelectionParameters = it }
