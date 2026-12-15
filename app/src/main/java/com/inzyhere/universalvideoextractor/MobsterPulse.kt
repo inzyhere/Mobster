@@ -75,18 +75,19 @@ fun MobsterPulseOverlay(
     provider: String,
     providerStreamId: String,
     modifier: Modifier = Modifier,
-    nativeRoomId: String? = null
+    nativeRoomId: String? = null,
+    compact: Boolean = false
 ) {
     val owner by MobsterSession.accountId.collectAsState()
     val account=owner ?: return
     key(account,streamId,provider,providerStreamId,nativeRoomId) {
-        NativePulseOverlay(account,streamId,provider,providerStreamId,modifier,nativeRoomId)
+        NativePulseOverlay(account,streamId,provider,providerStreamId,modifier,nativeRoomId,compact)
     }
 }
 
 @Composable
 private fun NativePulseOverlay(owner: String, streamId: String, provider: String,
-                               providerStreamId: String, modifier: Modifier, nativeRoomId: String?) {
+                               providerStreamId: String, modifier: Modifier, nativeRoomId: String?, compact: Boolean) {
     val api=remember { MobsterNativePulseApi(owner,streamId,provider,providerStreamId,nativeRoomId) }
     val mutex=remember { Mutex() }
     val lifecycle=LocalLifecycleOwner.current.lifecycle
@@ -223,10 +224,13 @@ private fun NativePulseOverlay(owner: String, streamId: String, provider: String
             }
         }
         Column(
-            modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, end = 12.dp, bottom = 62.dp, top = 8.dp),
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, end = 12.dp, bottom = if (compact) 8.dp else 62.dp, top = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            visibleMoments.take(4).forEach { moment ->
+            val shownMoments = if (compact && joinPickerMomentId != null)
+                visibleMoments.filter { it.momentId == joinPickerMomentId }.take(1)
+                else visibleMoments.take(if (compact) 1 else 4)
+            shownMoments.forEach { moment ->
                 val expressions = moment.expressionCounts.entries
                     .filter { it.value > 0 }
                     .sortedByDescending { it.value }
@@ -234,7 +238,10 @@ private fun NativePulseOverlay(owner: String, streamId: String, provider: String
                 Surface(
                     modifier = Modifier
                         .sizeIn(maxWidth = 300.dp)
-                        .clickable { joinPickerMomentId = if (joinPickerMomentId == moment.momentId) null else moment.momentId },
+                        .clickable(enabled = !busy) {
+                            startPickerVisible=false
+                            joinPickerMomentId = if (joinPickerMomentId == moment.momentId) null else moment.momentId
+                        },
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
                     contentColor = MaterialTheme.colorScheme.onSurface,
                     shape = RoundedCornerShape(24.dp),
@@ -295,7 +302,7 @@ private fun NativePulseOverlay(owner: String, streamId: String, provider: String
 
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Surface(
-                    modifier = Modifier.clickable(enabled = !busy && !paused) { startPickerVisible = !startPickerVisible },
+                    modifier = Modifier.clickable(enabled = !busy && !paused) { joinPickerMomentId=null; startPickerVisible = !startPickerVisible },
                     color = MaterialTheme.colorScheme.primary.copy(alpha = 0.94f),
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                     shape = RoundedCornerShape(24.dp),
