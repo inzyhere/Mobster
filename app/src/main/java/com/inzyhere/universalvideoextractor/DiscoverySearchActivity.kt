@@ -766,6 +766,7 @@ private fun DiscoverySearchScreen(
             (parsed.scheme.equals("http", true) || parsed.scheme.equals("https", true)) &&
             validDomain && !clean.any { it.isWhitespace() }
         if (webAddress) {
+            clearVideoPreview()
             if (isDirectMediaPageUrl(candidateAddress)) {
                 context.startActivity(Intent(context, SearchActivity::class.java).apply {
                     putExtra(SearchActivity.EXTRA_ANALYZE_URL, candidateAddress)
@@ -1048,6 +1049,7 @@ private fun DiscoverySearchScreen(
         history = FeedEngagement.searchHistory(context)
         suggestions = emptyList()
         if (previousOwner != videoSearchOwner) {
+            clearVideoPreview()
             directoryJob?.cancel()
             previousOwner = videoSearchOwner
             if (selectedTab == "Web") {
