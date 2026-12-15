@@ -38,6 +38,8 @@ internal data class MobsterRealtimeScope(val kind: String, val id: String,
     }
 }
 
+internal const val REALTIME_SCOPE_FALLBACK_GRACE_MS = 1_500L
+
 internal fun realtimeSequence(raw:String):Long {
     require(raw.isNotEmpty() && raw.all { it in '0'..'9' })
     return raw.toLong().also { require(it>=0) }
