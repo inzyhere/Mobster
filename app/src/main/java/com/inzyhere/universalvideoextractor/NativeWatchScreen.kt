@@ -1710,16 +1710,25 @@ internal fun ResolvedMediaPlayer(
             }
         }
         var muted by remember(pageUrl) { mutableStateOf(autoplayMuted) }
+        var ownsCurrentMedia by remember(player, pageUrl) { mutableStateOf(ownsPlayback()) }
         var subtitlesEnabled by remember(player, pageUrl) { mutableStateOf(player.currentTracks.groups.any { it.type == C.TRACK_TYPE_TEXT && it.isSelected }) }
         var showQualityDialog by remember(pageUrl) { mutableStateOf(false) }
-        DisposableEffect(player) {
+        DisposableEffect(player, pageUrl) {
             val trackListener = object : Player.Listener {
-                override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
-                    subtitlesEnabled = tracks.groups.any { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
+                override fun onEvents(player: Player, events: Player.Events) {
+                    ownsCurrentMedia = ownsPlayback()
+                    if (ownsCurrentMedia) {
+                        subtitlesEnabled = player.currentTracks.groups.any { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
+                        muted = player.volume == 0f
+                    }
                 }
             }
+            ownsCurrentMedia = ownsPlayback()
             player.addListener(trackListener)
             onDispose { player.removeListener(trackListener) }
+        }
+        LaunchedEffect(ownsCurrentMedia) {
+            if (!ownsCurrentMedia) showQualityDialog = false
         }
         LaunchedEffect(player, pageUrl, autoplayMuted, attachedExistingSource) {
             if (ownsPlayback()) {
@@ -1759,7 +1768,7 @@ internal fun ResolvedMediaPlayer(
             var scrubbing by remember(player, pageUrl) { mutableStateOf(false) }
             val controlsVisibility = rememberMobsterPlayerControlsVisibility(player, playerIsPlaying, isFullscreen,
                 holdVisible = scrubbing || playbackBuffering)
-            val fullscreenControlsVisible = controlsVisibility.visible &&
+            val fullscreenControlsVisible = ownsCurrentMedia && controlsVisibility.visible &&
                 (presentationMotion?.progress ?: 1f) > .85f
             fun revealFullscreenControls() {
                 controlsVisibility.reveal()
@@ -1773,7 +1782,8 @@ internal fun ResolvedMediaPlayer(
             LaunchedEffect(player, pageUrl) {
                 var lastProgressCallbackSecond = -1L
                 while (true) {
-                    if (!ownsPlayback()) { delay(250); continue }
+                    ownsCurrentMedia = ownsPlayback()
+                    if (!ownsCurrentMedia) { delay(250); continue }
                     currentPosition = player.currentPosition.coerceAtLeast(0L)
                     totalDuration = player.duration.takeIf { it > 0L } ?: 0L
                     val progressSecond = currentPosition / 1000L
@@ -1782,6 +1792,7 @@ internal fun ResolvedMediaPlayer(
                         lastProgressCallbackSecond = progressSecond
                     }
                     playerIsPlaying = player.playWhenReady && player.playbackState != Player.STATE_ENDED
+                    speed = player.playbackParameters.speed
                     playbackBuffering = player.playbackState == Player.STATE_BUFFERING
                     isLiveStream = player.isCommandAvailable(Player.COMMAND_GET_CURRENT_MEDIA_ITEM) &&
                         player.isCurrentMediaItemLive
@@ -1791,12 +1802,12 @@ internal fun ResolvedMediaPlayer(
             }
             Box(surfaceModifier) {
 
-                if (isLiveStream) {
+                if (ownsCurrentMedia && isLiveStream) {
                     Surface(
                         modifier = Modifier.align(
                             Alignment.TopStart
                         ).zIndex(1f).padding(12.dp).then(
-                            if (canSeekToLive) Modifier.clickable { player.seekToDefaultPosition() }
+                            if (canSeekToLive) Modifier.clickable { if (ownsPlayback()) player.seekToDefaultPosition() }
                             else Modifier
                         ),
                         color = MobsterPalette.BrandRed,
@@ -1825,7 +1836,7 @@ internal fun ResolvedMediaPlayer(
                     update = {
                         val role = if (presentationMotion != null) MobsterVideoSurface.Role.WATCH
                             else MobsterVideoSurface.Role.INLINE
-                        if (ownsPlayback() && (role == MobsterVideoSurface.Role.WATCH || !VideoPresentation.active)) {
+                        if (ownsCurrentMedia && ownsPlayback() && (role == MobsterVideoSurface.Role.WATCH || !VideoPresentation.active)) {
                             MobsterVideoSurface.attach(it, player, role)
                         } else MobsterVideoSurface.detach(it)
                         it.resizeMode = resize
@@ -1861,7 +1872,7 @@ internal fun ResolvedMediaPlayer(
                 // Double-tap hit area stays clear of the bottom controls. It is a
                 // transparent Compose layer, so the native PlayerView cannot swallow it.
                 Box(
-                    Modifier.align(Alignment.TopCenter).fillMaxWidth().fillMaxHeight(.78f)
+                    Modifier.matchParentSize()
                         .pointerInput(player, pageUrl, isFullscreen) {
                             detectTapGestures(
                                 onTap = {
@@ -1872,7 +1883,7 @@ internal fun ResolvedMediaPlayer(
                                 onDoubleTap = { point ->
                                     onUserInteraction()
                                     revealFullscreenControls()
-                                    if (player.isCurrentMediaItemSeekable) {
+                                    if (ownsPlayback() && player.isCurrentMediaItemSeekable) {
                                         val forward = point.x >= size.width / 2f
                                         val target = mobsterSeekTarget(player.currentPosition, player.duration, if (forward) 10_000L else -10_000L)
                                         player.seekTo(target)
@@ -1890,7 +1901,7 @@ internal fun ResolvedMediaPlayer(
                 MobsterPlayerTopActions(
                     controlsVisible = fullscreenControlsVisible,
                     captionsEnabled = subtitlesEnabled,
-                    showPlayerMenu = showPlayerMenu && isFullscreen,
+                    showPlayerMenu = ownsCurrentMedia && showPlayerMenu && isFullscreen,
                     showCaptions = false,
                     onToggleCaptions = {
                         revealFullscreenControls()
@@ -1918,8 +1929,10 @@ internal fun ResolvedMediaPlayer(
                         Row(Modifier.horizontalScroll(rememberScrollState())) {
                             listOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { rate ->
                                 TextButton(onClick = {
-                                    player.setPlaybackSpeed(rate)
-                                    speed = rate
+                                    if (ownsPlayback()) {
+                                        player.setPlaybackSpeed(rate)
+                                        speed = rate
+                                    }
                                     closeMenu()
                                 }) { Text("${rate}×") }
                             }
@@ -1938,8 +1951,10 @@ internal fun ResolvedMediaPlayer(
                             leadingIcon = { Icon(if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp, null) },
                             onClick = {
                                 closeMenu()
-                                muted = !muted
-                                player.volume = if (muted) 0f else 1f
+                                if (ownsPlayback()) {
+                                    muted = player.volume > 0f
+                                    player.volume = if (muted) 0f else 1f
+                                }
                             }
                         )
                         DropdownMenuItem(
@@ -1947,7 +1962,7 @@ internal fun ResolvedMediaPlayer(
                             leadingIcon = { Icon(Icons.Outlined.ClosedCaption, null) },
                             onClick = {
                                 closeMenu()
-                                showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_TEXT, "Subtitles") {
+                                if (ownsPlayback()) showSafeTrackSelectionDialog(context, player, C.TRACK_TYPE_TEXT, "Subtitles") {
                                     Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
                                 }
                             }
@@ -1956,7 +1971,7 @@ internal fun ResolvedMediaPlayer(
                             text = { Text("Video quality") },
                             onClick = {
                                 closeMenu()
-                                showQualityDialog = true
+                                if (ownsPlayback()) showQualityDialog = true
                             }
                         )
                         if (isFullscreen && isValidPlayerUrl(pageUrl) && !MobsterCommunityMedia.isReference(pageUrl)) {
@@ -1991,10 +2006,10 @@ internal fun ResolvedMediaPlayer(
                     gestureFeedback = gestureMessage,
                     onPlayPause = {
                         revealFullscreenControls()
-                        if (playerIsPlaying) {
+                        if (ownsPlayback() && player.playWhenReady && player.playbackState != Player.STATE_ENDED) {
                             player.pause()
                             showPlaybackFeedback("pause")
-                        } else {
+                        } else if (ownsPlayback()) {
                             if (player.playbackState == Player.STATE_ENDED) {
                                 player.seekTo(0L)
                                 currentPosition = 0L
@@ -2009,8 +2024,10 @@ internal fun ResolvedMediaPlayer(
                     },
                     onSeek = { target ->
                         revealFullscreenControls()
-                        player.seekTo(target)
-                        currentPosition = target
+                        if (ownsPlayback() && player.isCurrentMediaItemSeekable) {
+                            player.seekTo(target)
+                            currentPosition = target
+                        }
                     },
                     modifier = Modifier.fillMaxSize()
                 )
@@ -2030,7 +2047,7 @@ internal fun ResolvedMediaPlayer(
                 modifier
             }
         )
-        if (showQualityDialog) {
+        if (showQualityDialog && ownsCurrentMedia) {
             ModalBottomSheet(onDismissRequest = { showQualityDialog = false }) {
                 Text("Video quality", Modifier.padding(16.dp), style = MaterialTheme.typography.titleLarge)
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -2044,6 +2061,7 @@ internal fun ResolvedMediaPlayer(
                             TextButton(
                                 onClick = {
                                     showQualityDialog = false
+                                    if (!ownsPlayback()) return@TextButton
                                     val maxWidth = when (height) {
                                         1080 -> 1920
                                         720 -> 1280
