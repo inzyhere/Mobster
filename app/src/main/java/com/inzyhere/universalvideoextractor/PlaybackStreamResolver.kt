@@ -6,6 +6,8 @@ import android.os.SystemClock
 import android.util.Log
 import com.chaquo.python.Python
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -65,7 +67,10 @@ internal object PlaybackStreamResolver {
                     request.maxVideoHeight ?: 0,
                     request.audioOnly
                 ).toString()
-                val json = runCatching { JSONObject(payload) }.getOrNull()
+                // Blocking adapters may finish after their calling surface was cancelled.
+            // Do not publish or cache that result on behalf of a cancelled request.
+            currentCoroutineContext().ensureActive()
+            val json = runCatching { JSONObject(payload) }.getOrNull()
                     ?: return@defaultRegistry MobsterExtractionEngine.Attempt.Failure(
                         "invalid_provider_response", "The provider returned invalid extraction data"
                     )

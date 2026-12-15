@@ -38,6 +38,19 @@ class LocalPlaybackProgressStoreTest {
     }
 
     @Test
+    fun resumeRejectsCompletedZeroAndEndOfMediaCheckpoints() {
+        fun resume(position: Long, duration: Long, completed: Boolean = false) =
+            LocalPlaybackProgressStore.Progress(position, duration, 0L, completed).resumePositionMs()
+        assertEquals(1200L, resume(1200L, 9000L))
+        assertEquals(1200L, resume(1200L, 0L))
+        assertEquals(null, resume(1200L, 9000L, true))
+        assertEquals(null, resume(0L, 9000L))
+        assertEquals(null, resume(-1L, 9000L))
+        assertEquals(null, resume(9000L, 9000L))
+        assertEquals(null, resume(10000L, 9000L))
+    }
+
+    @Test
     fun ordinaryMediaUsesItsPageUrlAsIdentity() {
         assertEquals(
             LocalPlaybackProgressStore.key("https://media.example/video.mp4", null),
