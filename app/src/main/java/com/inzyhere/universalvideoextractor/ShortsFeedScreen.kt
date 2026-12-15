@@ -63,6 +63,7 @@ import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -251,20 +252,18 @@ internal fun ShortsFeedScreen(
     // within the current discovery generation.
     var feedBaseIndex by remember(initialVideos) { mutableIntStateOf(0) }
     var memoryPressure by remember { mutableStateOf(false) }
-    DisposableEffect(context.applicationContext, playbackCoordinator) {
-        val app = context.applicationContext
-        val callbacks = object : android.content.ComponentCallbacks2 {
-            override fun onConfigurationChanged(newConfig: android.content.res.Configuration) = Unit
-            override fun onLowMemory() {
+    var speculationAllowed by remember { mutableStateOf(!MobsterInstantPlaybackEngine.speculationPaused()) }
+    LaunchedEffect(playbackCoordinator) {
+        MobsterInstantPlaybackEngine.speculativePauseUntil.collectLatest { deadline ->
+            val remaining = deadline - SystemClock.elapsedRealtime()
+            if (remaining > 0L) {
+                speculationAllowed = false
                 memoryPressure = true
                 playbackCoordinator.evictInactiveSources()
+                delay(remaining)
             }
-            override fun onTrimMemory(level: Int) {
-                if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) onLowMemory()
-            }
+            speculationAllowed = true
         }
-        app.registerComponentCallbacks(callbacks)
-        onDispose { app.unregisterComponentCallbacks(callbacks) }
     }
     fun clipSnapshot(limit:Int):FeedSnapshotSelection<ShortFeedVideo> =
         selectFeedSnapshot(videos,pager.settledPage,limit) { row ->
@@ -822,7 +821,7 @@ internal fun ShortsFeedScreen(
                     return@VerticalPager
                 }
                 val shouldPrepare = selectedMixed?.isClip != false && screenResumed && (index == pager.settledPage ||
-                    (index >= pager.currentPage && index <= pager.currentPage + playbackTuning.preloadDepth))
+                    (speculationAllowed && index >= pager.currentPage && index <= pager.currentPage + playbackTuning.preloadDepth))
                 ShortVideoPage(
                     video = video,
                     index = absoluteIndex,
