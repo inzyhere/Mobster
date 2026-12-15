@@ -36,6 +36,8 @@ def platform_remaining(cur, owner):
                     SELECT author_id, size_bytes FROM mobster_comment_media
                     UNION ALL
                     SELECT owner_id, reserved_bytes FROM mobster_video_thumbnail
+                    UNION ALL
+                    SELECT owner_id, reserved_bytes FROM mobster_video_rendition
                   ) reserved""", (owner,))
     owner_used, total_used = cur.fetchone()
     return max(0, min(owner_limit-int(owner_used), total_limit-int(total_used)))
