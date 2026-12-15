@@ -4,6 +4,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.atomic.AtomicLong
 
 /** Explicitly audited metadata reads, not grants, feeds, security or mutations. */
@@ -17,14 +19,15 @@ internal fun parallelAccountRead(method: String, path: String): Boolean =
  * also accepts transfer completion outside that mutex. */
 internal class AccountReadFence {
     data class Stamp(val session: Long, val mutation: Long, val credential: Long)
-    private var session = 0L
+    private val session = MutableStateFlow(0L)
+    val sessionGeneration = session.asStateFlow()
     private val mutation = AtomicLong()
     private var credential = 0L
-    fun stamp() = Stamp(session, mutation.get(), credential)
-    fun sessionChanged() { session++; mutation.incrementAndGet(); credential++ }
+    fun stamp() = Stamp(session.value, mutation.get(), credential)
+    fun sessionChanged() { session.value++; mutation.incrementAndGet(); credential++ }
     fun mutationStarted() { mutation.incrementAndGet() }
     fun credentialChanged() { credential++ }
-    fun sameSession(stamp: Stamp) = stamp.session == session
+    fun sameSession(stamp: Stamp) = stamp.session == session.value
     fun sameData(stamp: Stamp) = sameSession(stamp) && stamp.mutation == mutation.get()
 }
 
