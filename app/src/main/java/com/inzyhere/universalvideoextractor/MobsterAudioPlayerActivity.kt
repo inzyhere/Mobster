@@ -191,6 +191,10 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
         modifier = modifier, onMinimize = onMinimize, headerDrag = headerDrag, title = localMetadata?.title?.takeIf { it.isNotBlank() } ?: track.title,
         artist = localMetadata?.artist?.takeIf { it.isNotBlank() } ?: track.artist.ifBlank { track.uploader.ifBlank { "Mobster Music" } }, artworkUrl = track.thumbnail,
         localArtwork = localMetadata?.artwork,
+        creatorAction = if (current != null && current.localUri == null && current.feedOwner == owner) ({
+            MobsterCreatorFollowAction(track.platform,track.channelId,track.channelUrl,
+                track.uploader.ifBlank { track.artist },allowNative=MobsterMusicFeedApi.contentId(track.url)!=null)
+        }) else null,
         positionMs = position, durationMs = duration, isPlaying = ready && playing, isBuffering = current == null || current.loading || (ready && buffering),
         canGoPrevious = current?.history?.isNotEmpty() == true, canGoNext = current?.queue?.isNotEmpty() == true,
         onPlayPause = { if (!ready) Unit else if (player.playWhenReady && player.playbackState != Player.STATE_ENDED) player.pause()

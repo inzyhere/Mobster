@@ -73,6 +73,7 @@ internal object MobsterSavedMusic {
             data.put(track.url, JSONObject().put("title", track.title.take(300))
                 .put("artist", track.artist.ifBlank { track.uploader }.take(200))
                 .put("artwork", artwork).put("platform", track.platform.take(80))
+                .put("channelId",track.channelId.take(180)).put("channelUrl",track.channelUrl.take(2048))
                 .put("liked", next.liked).put("disliked", next.disliked).put("saved", next.saved)
                 .put("updated", System.currentTimeMillis()))
         }
@@ -86,7 +87,8 @@ internal object MobsterSavedMusic {
             .sortedByDescending { data.optJSONObject(it)?.optLong("updated") ?: 0L }
             .mapNotNull { url -> data.optJSONObject(url)?.let {
                 PlayerQueueItem(url = url, title = it.optString("title"), artist = it.optString("artist"),
-                    thumbnail = it.optString("artwork"), platform = it.optString("platform"))
+                    thumbnail = it.optString("artwork"), platform = it.optString("platform"),
+                     channelId = it.optString("channelId"),channelUrl = it.optString("channelUrl"))
             } }.toList()
     }
 }
@@ -115,6 +117,8 @@ internal fun MobsterSavedMusicScreen(owner: String, onBack: () -> Unit) {
                     .putExtra(VideoRequest.EXTRA_PLAYER_TITLE, track.title)
                     .putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, track.thumbnail)
                     .putExtra(VideoRequest.EXTRA_PLAYER_PLATFORM, track.platform)
+                     .putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID,track.channelId)
+                     .putExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_URL,track.channelUrl)
                     .putExtra(MobsterAudioPlayerActivity.EXTRA_ARTIST, track.artist)
                 val queue = rows.dropWhile { it.url != track.url }.drop(1)
                 if (native) intent.putExtra(MobsterAudioPlayerActivity.EXTRA_FEED_QUEUE, MobsterMusicFeedApi.encodeQueue(queue))

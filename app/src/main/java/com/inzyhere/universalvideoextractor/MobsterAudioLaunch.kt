@@ -25,7 +25,9 @@ internal fun parseMobsterAudioStart(intent: Intent): MobsterAudioStart? {
         platform = intent.getStringExtra(VideoRequest.EXTRA_PLAYER_PLATFORM).orEmpty(),
         artist = intent.getStringExtra(MobsterAudioPlayerActivity.EXTRA_ARTIST).orEmpty(),
         album = intent.getStringExtra(MobsterAudioPlayerActivity.EXTRA_ALBUM).orEmpty(),
-        channelId = intent.getStringExtra(MobsterAudioPlayerActivity.EXTRA_CREATOR_ID).orEmpty()
+        channelId = intent.getStringExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_ID).orEmpty()
+            .ifBlank { intent.getStringExtra(MobsterAudioPlayerActivity.EXTRA_CREATOR_ID).orEmpty() },
+        channelUrl = intent.getStringExtra(VideoRequest.EXTRA_PLAYER_CHANNEL_URL).orEmpty()
     )
     if (local == null && !attach && initial.url.isBlank()) return null
     val initialQueue = if (MobsterMusicFeedApi.contentId(initial.url) != null)
