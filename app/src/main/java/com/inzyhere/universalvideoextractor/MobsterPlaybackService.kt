@@ -1504,7 +1504,7 @@ class MobsterPlaybackService : MediaSessionService() {
         // Never fall back to a legacy URL-only checkpoint for an episode.
         if (contentContext != null) {
             val progress = LocalPlaybackProgressStore.get(this, LocalPlaybackProgressStore.key(key, contentContext))
-            return progress?.takeUnless { it.completed }?.positionMs?.coerceAtLeast(0L) ?: 0L
+            return progress?.resumePositionMs() ?: 0L
         }
         return preferences.getLong(positionKey(key), 0L).coerceAtLeast(0L)
     }
