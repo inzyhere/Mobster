@@ -58,9 +58,11 @@ internal object MobsterRealtime {
     private data class Lease(val owner:String,val scope:MobsterRealtimeScope?)
     private val leases=linkedMapOf<Any,Lease>()
     private var activeOwner:String?=null
-    private var cursorOwner:String?=null
+    private val replay=RealtimeAccountCursor()
     private var activeScopes=listOf<MobsterRealtimeScope>()
-    private var cursor:String?=null
+    private var cursor:String?
+        get()=replay.cursor
+        set(value) { replay.cursor=value }
     private var generation=0L
     private var job:Job?=null
     private var revision=0L
@@ -89,9 +91,7 @@ internal object MobsterRealtime {
         val account=MobsterSession.accountId.value
         // The socket follows foreground leases; replay state follows the signed-in
         // account. Backgrounding must not discard already-acknowledged revisions.
-        if (account!=cursorOwner) {
-            cursorOwner=account
-            cursor=null
+        if (replay.switchAccount(account)) {
             state.value=View(owner=account)
         }
         val owner=account?.takeIf { id -> leases.values.any { it.owner==id } }
