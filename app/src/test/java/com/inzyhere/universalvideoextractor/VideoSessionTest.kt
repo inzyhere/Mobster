@@ -15,6 +15,22 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], manifest = Config.NONE)
 @UnstableApi
 class VideoSessionTest {
+    @Test fun preloadedTransportRequiresMatchingAudioHeadersAndFreshness() {
+        fun fingerprint(audio: String, token: String): String? =
+            mobsterTransportFingerprint(org.json.JSONObject()
+                .put("video_url", "https://example.org/video")
+                .put("audio_url", audio)
+                .put("audio_headers", org.json.JSONObject().put("Referer", token)))
+        val original = fingerprint("https://example.org/audio", "a")
+        assertNotNull(original)
+        assertTrue(mobsterCanReusePreload(original, original, 100L, 99L, false))
+        assertFalse(mobsterCanReusePreload(original, original, 100L, 100L, false))
+        assertFalse(mobsterCanReusePreload(original, original, 100L, 99L, true))
+        assertFalse(mobsterCanReusePreload(original, fingerprint("https://example.org/new-audio", "a"), 100L, 99L, false))
+        assertFalse(mobsterCanReusePreload(original, fingerprint("https://example.org/audio", "b"), 100L, 99L, false))
+        assertFalse(mobsterCanReusePreload(null, null, 100L, 99L, false))
+    }
+
     @Test fun rebindKeepsThePausedSessionAndTrackPreferences() {
         val controller = Robolectric.buildService(MobsterPlaybackService::class.java).create()
         try {
