@@ -64,3 +64,41 @@ internal fun MobsterPlaybackService.LocalBinder.submitVideo(
             startPositionMs, startPlaying, resumeSavedPosition)
     }
 }
+
+/** Identity of a prepared transport, not just the visible primary MediaItem URI.
+ * Kept in memory; never log the fingerprint inputs or signed URLs.
+ */
+internal fun mobsterTransportFingerprint(payload: JSONObject): String? {
+    val video = payload.optString("video_url")
+    val audio = payload.optString("audio_url")
+    val separate = video.isNotBlank() && audio.isNotBlank()
+    val primary = if (separate) video else payload.optString("url").ifBlank { payload.optString("stream_url") }
+    if (primary.isBlank()) return null
+    fun canonicalHeaders(name: String, fallback: String? = null): JSONObject {
+        val raw = payload.optJSONObject(name)?.takeIf { it.length() > 0 }
+            ?: fallback?.let(payload::optJSONObject) ?: JSONObject()
+        return JSONObject().apply {
+            raw.keys().asSequence().sorted().forEach { key -> put(key, raw.optString(key)) }
+        }
+    }
+    val identity = JSONObject().apply {
+        put("primary", primary)
+        put("separate", separate)
+        if (separate) {
+            put("audio", audio)
+            put("video_headers", canonicalHeaders("video_headers"))
+            put("audio_headers", canonicalHeaders("audio_headers"))
+        } else {
+            put("headers", canonicalHeaders("http_headers", "headers"))
+        }
+    }
+    return java.security.MessageDigest.getInstance("SHA-256")
+        .digest(identity.toString().toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }
+}
+
+internal fun mobsterCanReusePreload(
+    existingFingerprint: String?, requestedFingerprint: String?,
+    expiresAtMs: Long, nowMs: Long, forceRefresh: Boolean
+): Boolean = !forceRefresh && existingFingerprint != null &&
+    existingFingerprint == requestedFingerprint && expiresAtMs > nowMs
