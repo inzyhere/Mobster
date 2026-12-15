@@ -180,6 +180,7 @@ dependencies {
     implementation("androidx.mediarouter:mediarouter:1.7.0")
     implementation("androidx.browser:browser:1.8.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("io.coil-kt:coil-gif:2.7.0")
     implementation("androidx.media3:media3-datasource-cronet:1.6.1")
     implementation("com.google.android.gms:play-services-cronet:18.1.1")
     // Pin beyond the 141.x duplicate-namespace artifacts pulled by Play services Cronet.
