@@ -41,6 +41,34 @@ class DiscussionIdentityTests(unittest.TestCase):
                 canonical_external_key(url)
 
 
+    def test_indexed_video_requires_fresh_safe_index_record(self):
+        from unittest.mock import Mock
+        from hashlib import sha256
+        from backend.mobster.discussion_targets import indexed_external_key
+        cur = Mock()
+        url = "https://publisher.example/watch/123?episode=2&utm_source=test"
+        key = "https://publisher.example/watch/123?episode=2"
+        cur.fetchone.return_value = (key,)
+        self.assertEqual(indexed_external_key(cur, url),
+                         "indexed:" + sha256(key.encode()).hexdigest())
+        self.assertEqual(cur.execute.call_args.args[1], (key,))
+        self.assertIn("mobster_general_video_search_document", cur.execute.call_args.args[0])
+        cur.fetchone.return_value = None
+        with self.assertRaises(ValueError):
+            indexed_external_key(cur, url)
+
+    def test_indexed_fallback_rejects_documents_and_provider_aliases(self):
+        from unittest.mock import Mock
+        from backend.mobster.discussion_targets import indexed_external_key
+        cur = Mock()
+        for url in ("https://publisher.example/blog/video", "https://publisher.example/search?q=video",
+                    "https://fb.watch/abc", "https://youtube.com/watch?v=invalid",
+                    "https://user:password@publisher.example/watch/123"):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                indexed_external_key(cur, url)
+        cur.execute.assert_not_called()
+
+
 import os
 from backend.mobster.discussion_targets import resolve_discussion
 from backend.mobster.comment_service import change_comment, list_comments

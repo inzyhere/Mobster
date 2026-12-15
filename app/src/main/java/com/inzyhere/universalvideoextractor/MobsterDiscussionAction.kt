@@ -24,8 +24,14 @@ internal fun MobsterDiscussionAction(url: String, modifier: Modifier = Modifier,
     else IconButton(onClick = { open = true }, modifier = modifier) {
         Icon(Icons.Outlined.ChatBubbleOutline, "Comments", tint = tint)
     }
-    if (!open) return
-    ModalBottomSheet(onDismissRequest = { open = false }) {
+    if (open) MobsterDiscussionSheet(url) { open = false }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun MobsterDiscussionSheet(url: String, onDismiss: () -> Unit) {
+    val owner by MobsterSession.accountId.collectAsState()
+    ModalBottomSheet(onDismissRequest = onDismiss) {
         val account = owner
         if (account == null) {
             Column(Modifier.fillMaxWidth().padding(24.dp)) {
@@ -53,7 +59,7 @@ internal fun MobsterDiscussionAction(url: String, modifier: Modifier = Modifier,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.labelMedium)
                 val id = target
-                if (id != null) MobsterNativeCommentScreen(account, id) { open = false }
+                if (id != null) MobsterNativeCommentScreen(account, id, onBack = onDismiss)
                 else if (error) Column(Modifier.fillMaxWidth().padding(16.dp)) {
                     Text("Discussion unavailable for this video.")
                     TextButton(onClick = { retry++ }) { Text("Retry") }
