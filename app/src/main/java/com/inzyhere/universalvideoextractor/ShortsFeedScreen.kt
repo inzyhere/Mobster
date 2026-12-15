@@ -1601,6 +1601,7 @@ private fun ShortInlinePlayer(
             )
             val result = JSONObject(raw)
             val nativeGeneration = result.optLong("native_session_generation", -1L).takeIf { it >= 0L }
+            val nativeHlsDeadlineMs = result.optLong("native_hls_deadline_ms", 0L).takeIf { it > 0L }
             if (result.optBoolean("ok") && MediaPlaybackCache.isAccountScoped(pageUrl) &&
                 nativeGeneration != MobsterSession.sessionGeneration.value) return@LaunchedEffect
             android.util.Log.i(
@@ -1680,9 +1681,9 @@ private fun ShortInlinePlayer(
                 mediaItem = MediaItem.Builder().setMediaId(pageUrl).setUri(videoTrack)
                     .setMimeType(MobsterInstantPlaybackEngine.inferMimeType(videoTrack, result.optString("mime_type")))
                     .setSubtitleConfigurations(subtitleConfigurations).build()
-                val videoSource = MediaPlaybackCache.mediaSourceFactory(context, videoHeaders, playbackIdentity = pageUrl, sessionGeneration = nativeGeneration)
+                val videoSource = MediaPlaybackCache.mediaSourceFactory(context, videoHeaders, playbackIdentity = pageUrl, sessionGeneration = nativeGeneration, nativeHlsDeadlineMs = nativeHlsDeadlineMs)
                     .createMediaSource(mediaItem)
-                val audioSource = MediaPlaybackCache.mediaSourceFactory(context, audioHeaders, playbackIdentity = pageUrl, sessionGeneration = nativeGeneration)
+                val audioSource = MediaPlaybackCache.mediaSourceFactory(context, audioHeaders, playbackIdentity = pageUrl, sessionGeneration = nativeGeneration, nativeHlsDeadlineMs = nativeHlsDeadlineMs)
                     .createMediaSource(MediaItem.fromUri(audioTrack))
                 mediaSource = MergingMediaSource(true, videoSource, audioSource)
                 android.util.Log.d(
@@ -1696,14 +1697,14 @@ private fun ShortInlinePlayer(
                     .setMimeType(if (progressiveMp4) MimeTypes.VIDEO_MP4 else
                         MobsterInstantPlaybackEngine.inferMimeType(stream, result.optString("mime_type")))
                     .setSubtitleConfigurations(subtitleConfigurations).build()
-                mediaSource = MediaPlaybackCache.mediaSourceFactory(context, streamHeaders, playbackIdentity = pageUrl, sessionGeneration = nativeGeneration)
+                mediaSource = MediaPlaybackCache.mediaSourceFactory(context, streamHeaders, playbackIdentity = pageUrl, sessionGeneration = nativeGeneration, nativeHlsDeadlineMs = nativeHlsDeadlineMs)
                     .createMediaSource(mediaItem)
                 // Only explicitly finite, progressive MP4 sources get a second
                 // independent MediaSource. Merged/live streams
                 // keep the existing single-player preload path.
                 if (video.duration in 1..180 && !result.optBoolean("is_live") &&
                     progressiveMp4 && !MobsterCommunityMedia.isReference(pageUrl)) {
-                    standbyFactory = { MediaPlaybackCache.mediaSourceFactory(context, streamHeaders, playbackIdentity = pageUrl, sessionGeneration = nativeGeneration).createMediaSource(mediaItem) }
+                    standbyFactory = { MediaPlaybackCache.mediaSourceFactory(context, streamHeaders, playbackIdentity = pageUrl, sessionGeneration = nativeGeneration, nativeHlsDeadlineMs = nativeHlsDeadlineMs).createMediaSource(mediaItem) }
                 }
                 android.util.Log.d(
                     "MobsterPlaybackMetrics",
