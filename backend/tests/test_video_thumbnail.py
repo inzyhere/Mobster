@@ -39,3 +39,22 @@ class VideoPosterTests(unittest.TestCase):
         storage.get_object_version.return_value = "changed"
         self.assertIsNone(resolve_poster(db,storage,str(uuid.uuid4()),"b"*64,300))
         storage.create_media_url.assert_not_called()
+
+
+    def test_optional_grant_uses_original_asset_and_viewer(self):
+        from unittest.mock import MagicMock
+        from backend.mobster.video_thumbnail import optional_thumbnail_url
+        db, delivery = MagicMock(), Mock()
+        asset, viewer = str(uuid.uuid4()), str(uuid.uuid4())
+        item = {"sourceType":"catalogue_asset","contentId":asset,"mediaType":"video"}
+        delivery.resolve_published_asset.return_value = "https://storage.example/poster"
+        self.assertEqual(optional_thumbnail_url(db,delivery,asset,item,viewer),
+                         "https://storage.example/poster")
+        delivery.resolve_published_asset.assert_called_once_with(db,asset,
+            purpose="thumbnail",expires_in_seconds=300,feed_item=item,account_id=viewer)
+        for invalid in ("http://storage.example/poster","https://user:pass@storage.example/poster",
+                        "https://storage.example:8080/poster",None):
+            delivery.resolve_published_asset.return_value = invalid
+            self.assertIsNone(optional_thumbnail_url(db,delivery,asset,item,viewer))
+        delivery.resolve_published_asset.side_effect = RuntimeError("provider unavailable")
+        self.assertIsNone(optional_thumbnail_url(db,delivery,asset,item,viewer))
