@@ -1252,6 +1252,7 @@ internal fun ResolvedMediaPlayer(
     var resolvedMimeType by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
     var resolvedHeight by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
     var preferredMaxVideoHeight by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
+    var nativeQualityOverride by remember(pageUrl, contentContext) { mutableStateOf<String?>(null) }
     var pendingQualitySeekPositionMs by remember(pageUrl, requestHeadersJson, localProgressKey, initialPositionMs) {
         val saved = LocalPlaybackProgressStore.get(context, localProgressKey)
         mutableStateOf(initialPositionMs.takeIf { it > 0L } ?: saved?.takeIf {
@@ -1351,7 +1352,9 @@ internal fun ResolvedMediaPlayer(
                 "MobsterPlaybackMetrics",
                 "stage=resolve_start surface=$recommendationSurface attempt=$resolveAttempt host=$sourceHost"
             )
-            val raw = PlaybackStreamResolver.resolve(
+            val preparedQuality = nativeQualityOverride
+            nativeQualityOverride = null
+            val raw = preparedQuality ?: PlaybackStreamResolver.resolve(
                 context,
                 pageUrl,
                 resolverHeaders,
@@ -2107,7 +2110,22 @@ internal fun ResolvedMediaPlayer(
                 modifier
             }
         )
-        if (showQualityDialog && ownsCurrentMedia) {
+        if (showQualityDialog && ownsCurrentMedia && MobsterCommunityMedia.isReference(pageUrl)) {
+            MobsterNativeQualitySheet(pageUrl, onDismiss = { showQualityDialog = false }) { raw ->
+                if (!ownsPlayback()) return@MobsterNativeQualitySheet
+                recoveryPlayWhenReady = player.playWhenReady
+                recoveryVolume = player.volume
+                recoveryParameters = player.trackSelectionParameters.buildUpon()
+                    .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+                    .setMaxVideoBitrate(Int.MAX_VALUE)
+                    .build()
+                pendingQualitySeekPositionMs = player.currentPosition.coerceAtLeast(0L)
+                nativeQualityOverride = raw
+                preferredMaxVideoHeight = 0
+                showQualityDialog = false
+                resolveAttempt += 1
+            }
+        } else if (showQualityDialog && ownsCurrentMedia) {
             ModalBottomSheet(onDismissRequest = { showQualityDialog = false }) {
                 Text("Video quality", Modifier.padding(16.dp), style = MaterialTheme.typography.titleLarge)
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
