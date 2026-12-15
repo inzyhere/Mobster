@@ -1490,15 +1490,33 @@ class FeedHttpApi:
                         ("media", "mediaUrl"), ("thumbnail", "thumbnailUrl"))
                     if surface == "music" and not item.get("hasThumbnail"):
                         continue
+                    # The platform adapter can reuse the same authorization and
+                    # immutable object check for this item's inline media and poster.
+                    # Retain compatibility with adapters exposing individual grants.
+                    inline = getattr(self.media_delivery, "resolve_feed_asset_urls", None)
+                    resolved_urls = None
+                    if callable(inline):
+                        try:
+                            resolved_urls = inline(
+                                connection, asset_id, purposes=tuple(p for p, _ in purposes),
+                                expires_in_seconds=300, feed_item=item, account_id=account_id)
+                            if not isinstance(resolved_urls, dict):
+                                resolved_urls = {}
+                        except Exception:
+                            # Do not repeat authorization calls on an adapter failure.
+                            resolved_urls = {}
                     for purpose, output_key in purposes:
                         try:
-                            resolver = getattr(self.media_delivery, "resolve_published_asset", None)
-                            if not callable(resolver):
-                                break
-                            resolved = resolver(
-                                connection, asset_id, purpose=purpose,
-                                expires_in_seconds=300, feed_item=item,
-                                account_id=account_id)
+                            if resolved_urls is not None:
+                                resolved = resolved_urls.get(purpose)
+                            else:
+                                resolver = getattr(self.media_delivery, "resolve_published_asset", None)
+                                if not callable(resolver):
+                                    break
+                                resolved = resolver(
+                                    connection, asset_id, purpose=purpose,
+                                    expires_in_seconds=300, feed_item=item,
+                                    account_id=account_id)
                             if isinstance(resolved, str) and len(resolved) <= 4096:
                                 from urllib.parse import urlsplit
                                 parsed = urlsplit(resolved)
