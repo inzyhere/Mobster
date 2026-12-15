@@ -1428,7 +1428,9 @@ internal fun ResolvedMediaPlayer(
                     contentScale = androidx.compose.ui.layout.ContentScale.Fit
                 )
             }
-            if (error.isBlank() && !staleNativeSession) {
+            if (inlineSuppressed) {
+                // The watch host owns playback. Keep the underlying card as a poster.
+            } else if (error.isBlank() && !staleNativeSession) {
                 androidx.compose.material3.CircularProgressIndicator()
             } else {
                 Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = .72f)))
