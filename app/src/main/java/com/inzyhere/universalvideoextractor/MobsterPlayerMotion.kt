@@ -23,20 +23,24 @@ internal class MobsterPlayerMotion(initiallyExpanded: Boolean, private val scope
         private set
     val dragStartedExpanded: Boolean get() = origin >= .5f
     private var animation: Job? = null
+    private var disposed = false
     var downwardOverdrag by mutableFloatStateOf(0f)
         private set
 
     fun begin() {
+        if (disposed) return
         animation?.cancel()
         origin = progress
         dragging = true
     }
     fun drag(deltaY: Float, travelPx: Float) {
+        if (disposed) return
         val next = mobsterDragPosition(progress, downwardOverdrag, deltaY, travelPx)
         progress = next.progress
         downwardOverdrag = next.overdragPx
     }
     fun settle(expanded: Boolean, after: () -> Unit = {}) {
+        if (disposed) return
         animation?.cancel()
         dragging = false
         animation = scope.launch {
@@ -54,6 +58,7 @@ internal class MobsterPlayerMotion(initiallyExpanded: Boolean, private val scope
         }
     }
     fun end(dismissDistancePx: Float, onDismiss: (() -> Unit)? = null, onCollapsed: (() -> Unit)? = null, velocityDp: Float = 0f) {
+        if (disposed) return
         if (onDismiss != null && mobsterShouldDismiss(origin, progress, downwardOverdrag, dismissDistancePx, velocityDp)) {
             animation?.cancel()
             dragging = false
@@ -77,6 +82,7 @@ internal class MobsterPlayerMotion(initiallyExpanded: Boolean, private val scope
     }
     fun cancel() = settle(origin >= .5f)
     fun dispose() {
+        disposed = true
         animation?.cancel()
         animation = null
     }
