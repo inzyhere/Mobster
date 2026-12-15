@@ -113,6 +113,8 @@ import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.TrackSelectionDialogBuilder
 import com.chaquo.python.Python
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -1141,53 +1143,54 @@ internal fun ResolvedMediaPlayer(
     }
     var discussionOpen by remember(pageUrl, contentContext, isFullscreen) { mutableStateOf(false) }
     if (discussionOpen) MobsterDiscussionSheet(pageUrl) { discussionOpen = false }
-    var resolveAttempt by remember(pageUrl, requestHeadersJson) { mutableStateOf(0) }
+    val currentNativeSession by MobsterSession.sessionGeneration.collectAsState()
+    val resolverSession = currentNativeSession.takeIf { MediaPlaybackCache.isAccountScoped(pageUrl) }
+    var resolveAttempt by remember(pageUrl, requestHeadersJson, contentContext, resolverSession) { mutableStateOf(0) }
     // A retry must not submit the previous attempt\u0027s resolved source while the new resolver starts.
-    var resolvedAttempt by remember(pageUrl, requestHeadersJson, contentContext) { mutableIntStateOf(-1) }
-    var attachedExistingSource by remember(pageUrl, contentContext) { mutableStateOf(false) }
-    var recoveryPlayWhenReady by remember(pageUrl, contentContext) { mutableStateOf<Boolean?>(null) }
-    var recoveryVolume by remember(pageUrl, contentContext) { mutableStateOf<Float?>(null) }
-    var recoveryParameters by remember(pageUrl, contentContext) {
+    var resolvedAttempt by remember(pageUrl, requestHeadersJson, contentContext, resolverSession) { mutableIntStateOf(-1) }
+    var attachedExistingSource by remember(pageUrl, contentContext, resolverSession) { mutableStateOf(false) }
+    var recoveryPlayWhenReady by remember(pageUrl, contentContext, resolverSession) { mutableStateOf<Boolean?>(null) }
+    var recoveryVolume by remember(pageUrl, contentContext, resolverSession) { mutableStateOf<Float?>(null) }
+    var recoveryParameters by remember(pageUrl, contentContext, resolverSession) {
         mutableStateOf<androidx.media3.common.TrackSelectionParameters?>(null)
     }
-    var automaticNetworkRecoveryAttempts by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
-    var automaticDecoderRecoveryAttempts by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
-    var preferAvcOnNextResolve by remember(pageUrl, requestHeadersJson) { mutableStateOf(false) }
-    var streamUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
-    var videoTrackUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
-    var audioTrackUrl by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
-    var resolvedMimeType by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
-    var resolvedHeight by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
-    var preferredMaxVideoHeight by remember(pageUrl, requestHeadersJson) { mutableIntStateOf(0) }
-    val currentNativeSession by MobsterSession.sessionGeneration.collectAsState()
-    var resolvedNativeSession by remember(pageUrl, contentContext) { mutableStateOf<Long?>(null) }
-    var nativeHlsDeadlineMs by remember(pageUrl, contentContext) { mutableStateOf<Long?>(null) }
-    var nativeQualityOverride by remember(pageUrl, contentContext) { mutableStateOf<String?>(null) }
-    var requestedNativeQuality by remember(pageUrl, contentContext) { mutableStateOf<Int?>(null) }
-    var resolvedNativeQuality by remember(pageUrl, contentContext) { mutableStateOf<Int?>(null) }
-    val nativeRecovery = remember(pageUrl, contentContext) { NativeGrantRecovery() }
-    var pendingQualitySeekPositionMs by remember(pageUrl, requestHeadersJson, localProgressKey, initialPositionMs, foregroundOnly) {
+    var automaticNetworkRecoveryAttempts by remember(pageUrl, requestHeadersJson, contentContext, resolverSession) { mutableIntStateOf(0) }
+    var automaticDecoderRecoveryAttempts by remember(pageUrl, requestHeadersJson, contentContext, resolverSession) { mutableIntStateOf(0) }
+    var preferAvcOnNextResolve by remember(pageUrl, requestHeadersJson, contentContext, resolverSession) { mutableStateOf(false) }
+    var streamUrl by remember(pageUrl, requestHeadersJson, contentContext, resolverSession) { mutableStateOf("") }
+    var videoTrackUrl by remember(pageUrl, requestHeadersJson, contentContext, resolverSession) { mutableStateOf("") }
+    var audioTrackUrl by remember(pageUrl, requestHeadersJson, contentContext, resolverSession) { mutableStateOf("") }
+    var resolvedMimeType by remember(pageUrl, requestHeadersJson, contentContext, resolverSession) { mutableStateOf("") }
+    var resolvedHeight by remember(pageUrl, requestHeadersJson, contentContext, resolverSession) { mutableIntStateOf(0) }
+    var preferredMaxVideoHeight by remember(pageUrl, requestHeadersJson, contentContext, resolverSession) { mutableIntStateOf(0) }
+    var resolvedNativeSession by remember(pageUrl, contentContext, resolverSession) { mutableStateOf<Long?>(null) }
+    var nativeHlsDeadlineMs by remember(pageUrl, contentContext, resolverSession) { mutableStateOf<Long?>(null) }
+    var nativeQualityOverride by remember(pageUrl, contentContext, resolverSession) { mutableStateOf<String?>(null) }
+    var requestedNativeQuality by remember(pageUrl, contentContext, resolverSession) { mutableStateOf<Int?>(null) }
+    var resolvedNativeQuality by remember(pageUrl, contentContext, resolverSession) { mutableStateOf<Int?>(null) }
+    val nativeRecovery = remember(pageUrl, contentContext, resolverSession) { NativeGrantRecovery() }
+    var pendingQualitySeekPositionMs by remember(pageUrl, requestHeadersJson, localProgressKey, initialPositionMs, foregroundOnly, resolverSession) {
         val saved = if (foregroundOnly) null else LocalPlaybackProgressStore.get(context, localProgressKey)
         mutableStateOf(initialPositionMs.takeIf { it > 0L } ?: saved?.takeIf {
             !it.completed && it.positionMs > 0L &&
                 (it.durationMs <= 0L || it.positionMs < it.durationMs)
         }?.positionMs)
     }
-    var resolvedIsLive by remember(pageUrl, requestHeadersJson) { mutableStateOf(false) }
-    var retryDelayMs by remember(pageUrl, requestHeadersJson) { mutableStateOf(0L) }
-    var httpHeaders by remember(pageUrl, requestHeadersJson) { mutableStateOf(emptyMap<String, String>()) }
-    var videoHeaders by remember(pageUrl, requestHeadersJson) { mutableStateOf(emptyMap<String, String>()) }
-    var audioHeaders by remember(pageUrl, requestHeadersJson) { mutableStateOf(emptyMap<String, String>()) }
-    var subtitleConfigurations by remember(pageUrl, requestHeadersJson) {
+    var resolvedIsLive by remember(pageUrl, requestHeadersJson, contentContext, resolverSession) { mutableStateOf(false) }
+    var retryDelayMs by remember(pageUrl, requestHeadersJson, contentContext, resolverSession) { mutableStateOf(0L) }
+    var httpHeaders by remember(pageUrl, requestHeadersJson, contentContext, resolverSession) { mutableStateOf(emptyMap<String, String>()) }
+    var videoHeaders by remember(pageUrl, requestHeadersJson, contentContext, resolverSession) { mutableStateOf(emptyMap<String, String>()) }
+    var audioHeaders by remember(pageUrl, requestHeadersJson, contentContext, resolverSession) { mutableStateOf(emptyMap<String, String>()) }
+    var subtitleConfigurations by remember(pageUrl, requestHeadersJson, contentContext, resolverSession) {
         mutableStateOf(emptyList<MediaItem.SubtitleConfiguration>())
     }
-    var error by remember(pageUrl, requestHeadersJson) { mutableStateOf("") }
-    var firstFrameRendered by remember(pageUrl) { mutableStateOf(false) }
-    var resolveCompletedAtMs by remember(pageUrl) { mutableStateOf(0L) }
-    var mediaSourceSubmittedAtMs by remember(pageUrl) { mutableStateOf(0L) }
-    var playbackBuffering by remember(pageUrl) { mutableStateOf(false) }
-    var playbackFeedback by remember(pageUrl) { mutableStateOf("") }
-    var feedbackVersion by remember(pageUrl) { mutableIntStateOf(0) }
+    var error by remember(pageUrl, requestHeadersJson, contentContext, resolverSession) { mutableStateOf("") }
+    var firstFrameRendered by remember(pageUrl, contentContext, resolverSession) { mutableStateOf(false) }
+    var resolveCompletedAtMs by remember(pageUrl, contentContext, resolverSession) { mutableStateOf(0L) }
+    var mediaSourceSubmittedAtMs by remember(pageUrl, contentContext, resolverSession) { mutableStateOf(0L) }
+    var playbackBuffering by remember(pageUrl, contentContext, resolverSession) { mutableStateOf(false) }
+    var playbackFeedback by remember(pageUrl, contentContext, resolverSession) { mutableStateOf("") }
+    var feedbackVersion by remember(pageUrl, contentContext, resolverSession) { mutableIntStateOf(0) }
     fun showPlaybackFeedback(value: String) {
         playbackFeedback = value
         feedbackVersion += 1
@@ -1198,9 +1201,9 @@ internal fun ResolvedMediaPlayer(
             playbackFeedback = ""
         }
     }
-    var gestureMessage by remember(pageUrl) { mutableStateOf("") }
-    var gestureFeedbackVersion by remember(pageUrl) { mutableIntStateOf(0) }
-    LaunchedEffect(pageUrl, requestHeadersJson, contentContext, resolveAttempt,
+    var gestureMessage by remember(pageUrl, contentContext, resolverSession) { mutableStateOf("") }
+    var gestureFeedbackVersion by remember(pageUrl, contentContext, resolverSession) { mutableIntStateOf(0) }
+    LaunchedEffect(pageUrl, requestHeadersJson, contentContext, resolverSession, resolveAttempt,
         if (attachActiveVideo && resolveAttempt == 0) playbackBinder else null) {
         resolvedAttempt = -1
         attachedExistingSource = false
@@ -1224,6 +1227,7 @@ internal fun ResolvedMediaPlayer(
         }
         if (Uri.parse(pageUrl).scheme in setOf("file", "content")) {
             lifecycle.withResumed { }
+            currentCoroutineContext().ensureActive()
             firstFrameRendered = false
             streamUrl = pageUrl
             resolvedAttempt = attempt
@@ -1280,9 +1284,13 @@ internal fun ResolvedMediaPlayer(
                 maxVideoHeight = preferredMaxVideoHeight.takeIf { it > 0 },
                 contentContext = contentContext
             )
+            currentCoroutineContext().ensureActive()
             val resolveElapsedMs = SystemClock.elapsedRealtime() - resolveStartedAtMs
-            resolveCompletedAtMs = SystemClock.elapsedRealtime()
             lifecycle.withResumed { }
+            currentCoroutineContext().ensureActive()
+            if (attempt != resolveAttempt || (resolverSession != null &&
+                    resolverSession != MobsterSession.sessionGeneration.value)) return@LaunchedEffect
+            resolveCompletedAtMs = SystemClock.elapsedRealtime()
             val json = JSONObject(raw)
             android.util.Log.i(
                 "MobsterPlaybackMetrics",
@@ -1380,6 +1388,9 @@ internal fun ResolvedMediaPlayer(
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            if (attempt != resolveAttempt || (resolverSession != null &&
+                    resolverSession != MobsterSession.sessionGeneration.value)) return@LaunchedEffect
             android.util.Log.e("MobsterPlayer", "Playback URL resolution failed host=${runCatching { Uri.parse(pageUrl).host }.getOrNull() ?: "unknown"} error=${e.javaClass.simpleName}")
             val detail = e.message ?: "Could not resolve this video."
             if (isTransientPlaybackResolutionFailure(detail) && automaticNetworkRecoveryAttempts < 2) {
