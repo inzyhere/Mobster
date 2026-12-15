@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 from backend.mobster.feed_repository import (
     IdempotencyConflict, InvalidFeedCursor, InvalidFeedSession, PostgresFeedRepository,
+    recent_ranking_events_query,
 )
 
 
@@ -110,6 +111,40 @@ class FeedRepositoryTests(unittest.TestCase):
     def setUp(self):
         self.connection = _FakeConnection()
         self.repo = PostgresFeedRepository(self.connection, b"x" * 32)
+
+    def test_recent_ranking_events_query_account_only(self):
+        query, params = recent_ranking_events_query("account", None, "home")
+        self.assertEqual(params, ("account",))
+        self.assertIn("WHERE account_id = %s", query)
+        self.assertNotIn("feed_session_id = %s", query)
+        self.assertNotIn("surface = 'music'", query)
+        self.assertEqual(query.count("LIMIT 500"), 1)
+        self.assertTrue(query.endswith("ORDER BY occurred_at ASC, event_row_id ASC"))
+
+    def test_recent_ranking_events_query_guest_music(self):
+        query, params = recent_ranking_events_query(None, "session", "music")
+        self.assertEqual(params, ("session",))
+        self.assertIn("account_id IS NULL AND feed_session_id = %s AND surface = 'music'", query)
+        self.assertEqual(query.count("LIMIT 500"), 1)
+
+    def test_recent_ranking_events_query_two_disjoint_lanes(self):
+        query, params = recent_ranking_events_query("account", "session", "music")
+        self.assertEqual(params, ("account", "session"))
+        self.assertIn(" UNION ALL ", query)
+        self.assertIn("account_id IS NULL AND feed_session_id = %s", query)
+        self.assertEqual(query.count("surface = 'music'"), 2)
+        self.assertEqual(query.count("LIMIT 500"), 3)
+        self.assertTrue(query.endswith("ORDER BY occurred_at ASC, event_row_id ASC"))
+
+    def test_recent_ranking_events_query_no_identity(self):
+        self.assertEqual(recent_ranking_events_query(None, None, "home"), (None, ()))
+
+    def test_ranking_profile_preserves_follow_lookup_without_session(self):
+        self.repo._ranking_profile([], "account", None, "home")
+        queries = [(q, p) for q, p in self.connection.calls if "FROM feed_event" in q]
+        self.assertEqual(len(queries), 1)
+        self.assertEqual(queries[0][1], ("account",))
+        self.assertTrue(any("FROM account_follow" in q for q, _ in self.connection.calls))
 
     def test_cursor_is_bound_to_surface_and_filters(self):
         token = self.repo._encode_cursor(
