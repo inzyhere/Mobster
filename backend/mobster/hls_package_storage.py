@@ -1,5 +1,4 @@
 """Persist verified VOD packages; no public bucket or user-controlled keys."""
-import hashlib
 import json
 import re
 import shutil
@@ -66,10 +65,10 @@ def _eligible(cur,cid,digest,version,owner):
 
 
 def _finish(cur,pid,token,state):
-    cur.execute("""UPDATE mobster_hls_package SET state=%s,lease_token=NULL,lease_until=NULL,
-        next_attempt_at=now()+interval '1 hour'
+    cur.execute("""UPDATE mobster_hls_package SET state=CASE WHEN state='staging' AND %s='pending' THEN 'failed' ELSE %s END,
+        lease_token=NULL,lease_until=NULL,next_attempt_at=now()+interval '1 hour'
         WHERE package_id=%s AND lease_token=%s AND lease_until>now()
-        AND state IN ('processing','staging')""",(state,pid,token))
+        AND state IN ('processing','staging')""",(state,state,pid,token))
 
 
 def _owned(cur,pid,token,state):
@@ -242,8 +241,11 @@ def cleanup_one(connection,storage):
         if stale is None:
             cur.execute("UPDATE mobster_hls_package SET stale_since=now() WHERE package_id=%s",(pid,))
             return "marked"
-        # Once deletion starts, never restore the partially deleted package.
-        cur.execute("UPDATE mobster_hls_package SET state='failed' WHERE package_id=%s",(pid,))
+        # Commit retirement before deleting anything: a lost acknowledgement
+        # or provider error must never allow a damaged package to be restored.
+        if state!="failed":
+            cur.execute("UPDATE mobster_hls_package SET state='failed' WHERE package_id=%s",(pid,))
+            return "retired"
         cur.execute("""SELECT relative_path FROM mobster_hls_object WHERE package_id=%s
             AND deleted_at IS NULL ORDER BY relative_path LIMIT 1 FOR UPDATE""",(pid,))
         item=cur.fetchone()
