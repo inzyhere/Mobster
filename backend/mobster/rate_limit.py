@@ -99,6 +99,12 @@ class DatabaseRateLimitMiddleware:
             return ("profile-avatar", 10, 60)
         if path.startswith(("/community/media/", "/community/assets/")):
             return ("community-media", 60, 60)
+        if path == "/community/discussions/resolve":
+            return ("discussion-resolve", 30, 60)
+        if path == "/community/comment-media":
+            return ("comment-media-upload", 10, 60)
+        if path.startswith(("/community/comment-media/", "/moderation/comment-media/")):
+            return ("community-media", 60, 60)
         if path in {"/community/comments", "/moderation/comments"}:
             return ("comment-write", 30, 60)
         if path == "/community/likes":
