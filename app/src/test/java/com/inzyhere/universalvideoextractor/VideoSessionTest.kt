@@ -104,4 +104,49 @@ class VideoSessionTest {
             controller.destroy()
         }
     }
+
+    @Test fun explicitSelectionPreservesSameSessionAndStopsUnrelatedMedia() {
+        val controller = Robolectric.buildService(MobsterPlaybackService::class.java).create()
+        try {
+            val binder = controller.get().onBind(Intent(MobsterPlaybackService.ACTION_LOCAL_BIND))
+                as MobsterPlaybackService.LocalBinder
+            val uri = Uri.parse("content://media/external/video/media/71")
+            val key = uri.toString()
+            binder.playLocalMedia(uri, "First", key)
+            val player = binder.player
+            player.pause()
+            player.seekTo(2345L)
+            MobsterPlaybackService.selectExplicitVideo(key)
+            assertSame(player, binder.player)
+            assertEquals(2345L, player.currentPosition)
+            assertFalse(player.playWhenReady)
+            MobsterPlaybackService.toggleVideo(key)
+            assertTrue(player.playWhenReady)
+            MobsterPlaybackService.toggleVideo(key)
+            assertFalse(player.playWhenReady)
+            MobsterPlaybackService.selectExplicitVideo("content://media/external/video/media/72")
+            assertEquals(0, player.mediaItemCount)
+            assertFalse(binder.canAttachVideo(key, null))
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test fun compactWatchHostPassesOutsideDownEventsToUnderlyingFeed() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val host = MobsterWatchHostLayout(context)
+        host.layout(0, 0, 400, 400)
+        host.isClickable = true
+        host.setOnTouchListener { _, _ -> true }
+        host.interactiveBounds = androidx.compose.ui.geometry.Rect(200f, 200f, 400f, 400f)
+        fun touch(action: Int, x: Float, y: Float): Boolean {
+            val event = android.view.MotionEvent.obtain(0L, 10L, action, x, y, 0)
+            return try { host.dispatchTouchEvent(event) } finally { event.recycle() }
+        }
+        assertFalse(touch(android.view.MotionEvent.ACTION_DOWN, 40f, 40f))
+        assertTrue(touch(android.view.MotionEvent.ACTION_DOWN, 300f, 300f))
+        // A drag that started inside the player remains owned even if the finger leaves it.
+        assertTrue(touch(android.view.MotionEvent.ACTION_MOVE, 40f, 40f))
+        assertTrue(touch(android.view.MotionEvent.ACTION_UP, 40f, 40f))
+    }
 }
