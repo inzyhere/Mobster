@@ -665,8 +665,9 @@ internal fun ShortsFeedScreen(
     LaunchedEffect(adaptiveRevision,adaptiveSubscriptions,nativeAccount,requestGeneration,loading,screenResumed) {
         if(!screenResumed || loading || initialVideos.isNotEmpty() || onBack!=null || videos.size<3) return@LaunchedEffect
         val owner=MobsterFeedOwner.capture()
+        val generation=requestGeneration
         snapshotFlow { pager.isScrollInProgress }.first { !it }
-        if(!owner.matchesCurrent() || loading) return@LaunchedEffect
+        if(!owner.matchesCurrent() || requestGeneration!=generation || loading) return@LaunchedEffect
         val snapshot=videos
         val keys=snapshot.map { it.url }
         val observed=exposedPages+listOfNotNull(snapshot.getOrNull(pager.currentPage)?.url,
@@ -682,7 +683,7 @@ internal fun ShortsFeedScreen(
                 language=it.language.ifBlank { it.imagePost?.row?.optString("language").orEmpty() })
         },"shorts",maxRanked=120)
         snapshotFlow { pager.isScrollInProgress }.first { !it }
-        if(!owner.matchesCurrent() || videos!=snapshot || loading) return@LaunchedEffect
+        if(!owner.matchesCurrent() || requestGeneration!=generation || videos!=snapshot || loading) return@LaunchedEffect
         val latest=exposedPages+listOfNotNull(snapshot.getOrNull(pager.currentPage)?.url,
             snapshot.getOrNull(pager.settledPage)?.url)
         val protected=protectedFeedPrefix(keys,latest,playbackTuning.preloadDepth)

@@ -504,6 +504,8 @@ fun VideoDiscoverySection(
     LaunchedEffect(rowsByKey,displayRoomRows,subscriptionState,remoteContentRevision,adaptiveRevision,interestOwner,feedQuery,requestGeneration) {
         if(liveSurface) return@LaunchedEffect
         val owner=MobsterFeedOwner.capture()
+        val generation=requestGeneration
+        val rankedQuery=feedQuery
         val candidates = rowsByKey.values.map { (video,post) ->
             if(video!=null) FeedCandidate(video.url,video.title,video.uploader,video.platform,
                 video.channelId,video.duration,video.viewCount,video.likeCount,
@@ -521,7 +523,7 @@ fun VideoDiscoverySection(
         val (prefix,tail)=planMixedHomeRanking(prior,exposedRankKeys+visibleRankKeys(),byKey.keys.toList())
         val window=tail
         val ordered=rankMixedPage(context,window.mapNotNull(byKey::get),"home",maxRanked=120)
-        if(!owner.matchesCurrent()) return@LaunchedEffect
+        if(!owner.matchesCurrent() || requestGeneration!=generation || feedQuery!=rankedQuery) return@LaunchedEffect
         // Recheck the viewport after Python returns. Preserve all newly exposed
         // rows and leave more distant candidates in their existing order.
         val available=(prior+byKey.keys).distinct().filter { it in byKey }
