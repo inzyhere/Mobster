@@ -102,6 +102,7 @@ class MobsterPlaybackService : MediaSessionService() {
     private val localBinder = LocalBinder()
     private val preferences by lazy { getSharedPreferences("mobster_playback_state", MODE_PRIVATE) }
     private val progressHandler = Handler(Looper.getMainLooper())
+    private var destroying = false
     private val restoreScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var restoreJob: Job? = null
     private var musicSignalKey: String? = null
@@ -143,6 +144,7 @@ class MobsterPlaybackService : MediaSessionService() {
     }
     private val checkpoint = object : Runnable {
         override fun run() {
+            if (destroying) return
             persistPlaybackPosition()
             recordMusicListening()
             maybeWarmNextAudio()
@@ -205,18 +207,18 @@ class MobsterPlaybackService : MediaSessionService() {
     }
 
     private fun maybeWarmNextAudio() {
-        val session = audioUiSession.value ?: return
-        if (!activeAudioOnly || session.loading || session.error.isNotBlank() ||
+        val session = audioUiSession.value ?: run { clearAudioWarmup(); return }
+        if (MobsterInstantPlaybackEngine.speculationPaused() || !activeAudioOnly || session.loading || session.error.isNotBlank() ||
             activePlaybackKey != session.playbackKey || session.feedOwner != MobsterSession.accountId.value ||
             session.shuffle || session.repeatMode == 1 || !player.isPlaying ||
             !MobsterAudioWarmupPolicy.networkAllowed(this)) {
             clearAudioWarmup()
             return
         }
-        val next = session.queue.firstOrNull() ?: return
+        val next = session.queue.firstOrNull() ?: run { clearAudioWarmup(); return }
         val nativeNext = MobsterMusicFeedApi.contentId(next.url) != null
         if (!nativeNext && (localAudioUri(next) != null ||
-                MobsterPlaybackRouter.youtubeVideoId(next.url) != null)) return
+                MobsterPlaybackRouter.youtubeVideoId(next.url) != null)) { clearAudioWarmup(); return }
         val pending = warmAudio
         if (pending != null && SystemClock.elapsedRealtime() - pending.issuedAt > MobsterAudioWarmupPolicy.MAX_AGE_MS) {
             clearAudioWarmup()
@@ -244,7 +246,7 @@ class MobsterPlaybackService : MediaSessionService() {
                     payload.optBoolean("is_live")) return@launch
                 coroutineContext.ensureActive()
                 val current = audioUiSession.value
-                if (generation != audioGeneration || owner != MobsterSession.accountId.value ||
+                if (MobsterInstantPlaybackEngine.speculationPaused() || generation != audioGeneration || owner != MobsterSession.accountId.value ||
                     current == null || current.shuffle || current.repeatMode == 1 ||
                     current.queue.firstOrNull()?.url != next.url || !player.isPlaying ||
                     !MobsterAudioWarmupPolicy.networkAllowed(this@MobsterPlaybackService)) return@launch
@@ -961,7 +963,7 @@ class MobsterPlaybackService : MediaSessionService() {
                         sendMusicEvent(finishedKey, "watch_complete", owner = musicSignalOwner)
                     val generation = audioGeneration
                     progressHandler.post {
-                        if (generation == audioGeneration && activePlaybackKey == finishedKey &&
+                        if (!destroying && generation == audioGeneration && activePlaybackKey == finishedKey &&
                             player.playbackState == Player.STATE_ENDED) advanceAudio(true)
                     }
                 } else {
@@ -997,7 +999,8 @@ class MobsterPlaybackService : MediaSessionService() {
                     refreshableAudioGeneration = -1L
                     // Wait for Media3 to finish transitioning to IDLE. A new user
                     // selection, owner change or stop must win over this callback.
-                    Handler(Looper.getMainLooper()).post {
+                    progressHandler.post {
+                        if (destroying) return@post
                         val current = audioUiSession.value ?: return@post
                         if (audioGeneration == generation && activeAudioOnly &&
                             activePlaybackKey == current.playbackKey && current.playbackKey == session.playbackKey &&
@@ -1014,6 +1017,16 @@ class MobsterPlaybackService : MediaSessionService() {
             }
         })
         restoreLastPlayback()
+        restoreScope.launch {
+            MobsterInstantPlaybackEngine.speculativePauseUntil.collect { deadline ->
+                if (deadline <= SystemClock.elapsedRealtime() || destroying) return@collect
+                // Only speculative resources: keep the current source, playback,
+                // queue, and any source already committed to an audio handoff.
+                if (warmAudio != null || audioWarmJob?.isActive == true) attemptedAudioGeneration = -1L
+                clearAudioWarmup(preserveHandoff = warmHandoff != null)
+                resetHomePreloadWindow()
+            }
+        }
         restoreScope.launch {
             MobsterSession.accountId.collect { owner ->
                 val session = audioUiSession.value
@@ -1212,7 +1225,8 @@ class MobsterPlaybackService : MediaSessionService() {
     }
 
     private fun registerHomePreload(pageUrl: String, title: String, payload: String, index: Int) {
-        if (!::preloadManager.isInitialized || activeAudioOnly || index < 0) return
+        if (!::preloadManager.isInitialized || activeAudioOnly || index < 0 || destroying ||
+            MobsterInstantPlaybackEngine.speculationPaused()) return
         try {
             val json = JSONObject(payload)
             if (!json.optBoolean("ok")) return
@@ -1431,8 +1445,9 @@ class MobsterPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        destroying = true
         persistPlaybackPosition()
-        progressHandler.removeCallbacks(checkpoint)
+        progressHandler.removeCallbacksAndMessages(null)
         cancelAudioQueue()
         restoreScope.cancel()
         isPlaying = false
@@ -1454,6 +1469,7 @@ class MobsterPlaybackService : MediaSessionService() {
             player.release()
         }
         preloadedHomeSources.clear()
+        progressHandler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
 

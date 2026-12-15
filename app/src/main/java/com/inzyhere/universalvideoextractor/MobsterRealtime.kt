@@ -1,5 +1,6 @@
 package com.inzyhere.universalvideoextractor
 
+import android.os.SystemClock
 import androidx.compose.runtime.*
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -97,6 +98,7 @@ internal object MobsterRealtime {
         if (owner==activeOwner && desired==activeScopes) return
         generation++
         job?.cancel()
+        job=null
         if (owner!=activeOwner) {
             cursor=null
             state.value=View(owner=owner)
@@ -137,14 +139,17 @@ internal object MobsterRealtime {
                 rejected=null
                 if(!current(owner,epoch)) return
                 val request=Request.Builder().url(endpoint()).header("Authorization","Bearer $access").build()
+                val initialDeadline=SystemClock.elapsedRealtime()+25_000L
                 val ws=client.newWebSocket(request,object:WebSocketListener() {
                     private fun push(webSocket:WebSocket,event:Signal) {
-                        if(inbox.trySend(event).isFailure) webSocket.cancel()
+                        if(!offerRealtimeSignal(inbox,event)) webSocket.cancel()
                     }
                     override fun onOpen(webSocket:WebSocket,response:Response) = push(webSocket,Signal.Open)
                     override fun onMessage(webSocket:WebSocket,text:String) {
-                        if(text.length>270000) webSocket.cancel()
-                        else push(webSocket,Signal.Text(text))
+                        if(text.length>270000) {
+                            inbox.close()
+                            webSocket.cancel()
+                        } else push(webSocket,Signal.Text(text))
                     }
                     override fun onClosing(webSocket:WebSocket,code:Int,reason:String) {
                         push(webSocket,Signal.End(code))
@@ -157,13 +162,22 @@ internal object MobsterRealtime {
                 })
                 socket=ws
                 while(current(owner,epoch)) {
-                    when(val signal=if(authenticated) inbox.receive() else withTimeout(25000L) { inbox.receive() }) {
+                    // An open TCP/WebSocket is not a valid protocol response.
+                    // Bound the entire wait for the first accepted server frame.
+                    when(val signal=if(authenticated) inbox.receive() else
+                        withTimeout(realtimeOpeningRemainingMs(initialDeadline,SystemClock.elapsedRealtime())) { inbox.receive() }) {
                         Signal.Open -> {
                             val resume=JSONObject().put("type","resume").put("cursor",cursor ?: JSONObject.NULL)
                             if(subscriptions.isNotEmpty()) resume.put("scopes",JSONArray(subscriptions.map { it.json() }))
                             check(ws.send(resume.toString()))
-                            authenticated=true
-                            state.value=state.value.copy(online=true)
+                            // The gateway authenticates before accepting and may
+                            // legitimately remain silent for a current cursor
+                            // with no scoped subscriptions.
+                            if (!realtimeNeedsInitialFrame(cursor, subscriptions.isNotEmpty())) {
+                                authenticated=true
+                                backoff=1000L
+                                state.value=state.value.copy(online=true)
+                            }
                         }
                         is Signal.Text -> {
                             if(!current(owner,epoch)) return
@@ -231,7 +245,7 @@ internal object MobsterRealtime {
                 // No credentials or server content in logs.
             } finally {
                 socket?.cancel()
-                inbox.close()
+                inbox.cancel()
                 if(current(owner,epoch)) state.value=state.value.copy(online=false,snapshots=emptyMap())
             }
             if(current(owner,epoch)) {

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.BroadcastReceiver
 import android.content.ComponentCallbacks2
 import android.content.res.Configuration
+import android.os.SystemClock
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.ConnectivityManager
@@ -38,6 +39,18 @@ internal object MobsterInstantPlaybackEngine {
     )
     private val monitoringLock = Any()
     @Volatile private var monitoringStarted = false
+    private var networkRegistered = false
+    private var restrictionRegistered = false
+    private var memoryRegistered = false
+    private val speculativePauseState = MutableStateFlow(0L)
+    val speculativePauseUntil = speculativePauseState.asStateFlow()
+
+    fun speculationPaused(): Boolean = SystemClock.elapsedRealtime() < speculativePauseState.value
+
+    private fun noteMemoryPressure(app: Context) {
+        speculativePauseState.value = SystemClock.elapsedRealtime() + 30_000L
+        refreshTuning(app)
+    }
 
     data class Tuning(
         val preloadDepth: Int,
@@ -55,7 +68,9 @@ internal object MobsterInstantPlaybackEngine {
         refreshTuning(app)
         if (!monitoringStarted) synchronized(monitoringLock) {
             if (!monitoringStarted) {
-                runCatching {
+                // Retry only registrations that failed. A partial failure must
+                // not duplicate an already installed application callback.
+                if (!networkRegistered) networkRegistered = runCatching {
                     val manager = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
                     manager.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
                         override fun onAvailable(network: android.net.Network) = refreshTuning(app)
@@ -65,8 +80,14 @@ internal object MobsterInstantPlaybackEngine {
                             networkCapabilities: NetworkCapabilities
                         ) = refreshTuning(app)
                     })
-                    // Data Saver changes do not consistently emit network capability
-                    // callbacks, so observe Android's dedicated restriction broadcast.
+                    true
+                }.getOrElse {
+                    Log.w("MobsterPlaybackMetrics","network_monitor_registration_failed type=${it.javaClass.simpleName}")
+                    false
+                }
+                // Data Saver changes do not consistently emit network capability
+                // callbacks, so observe Android's dedicated restriction broadcast.
+                if (!restrictionRegistered) restrictionRegistered = runCatching {
                     ContextCompat.registerReceiver(
                         app,
                         object : BroadcastReceiver() {
@@ -77,20 +98,25 @@ internal object MobsterInstantPlaybackEngine {
                         IntentFilter(ConnectivityManager.ACTION_RESTRICT_BACKGROUND_CHANGED),
                         ContextCompat.RECEIVER_NOT_EXPORTED
                     )
+                    true
+                }.getOrElse {
+                    Log.w("MobsterPlaybackMetrics","restriction_monitor_registration_failed type=${it.javaClass.simpleName}")
+                    false
+                }
+                if (!memoryRegistered) memoryRegistered = runCatching {
                     app.registerComponentCallbacks(object : ComponentCallbacks2 {
                         override fun onTrimMemory(level: Int) {
-                            if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) refreshTuning(app)
+                            if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) noteMemoryPressure(app)
                         }
-                        override fun onLowMemory() = refreshTuning(app)
+                        override fun onLowMemory() = noteMemoryPressure(app)
                         override fun onConfigurationChanged(newConfig: Configuration) = Unit
                     })
-                    monitoringStarted = true
-                }.onFailure {
-                    Log.w(
-                        "MobsterPlaybackMetrics",
-                        "network_monitor_registration_failed type=${it.javaClass.simpleName}"
-                    )
+                    true
+                }.getOrElse {
+                    Log.w("MobsterPlaybackMetrics","memory_monitor_registration_failed type=${it.javaClass.simpleName}")
+                    false
                 }
+                monitoringStarted = networkRegistered && restrictionRegistered && memoryRegistered
             }
         }
         return tuningState.asStateFlow()

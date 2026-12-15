@@ -58,7 +58,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         ): TargetPreloadStatusControl.PreloadStatus? {
             val distance = rankingData - currentIndex
             return when {
-                !enabled || currentIndex == C.INDEX_UNSET || rankingData == standbyIndex -> null
+                !enabled || MobsterInstantPlaybackEngine.speculationPaused() || currentIndex == C.INDEX_UNSET || rankingData == standbyIndex -> null
                 distance == 1 -> DefaultPreloadManager.Status(
                     DefaultPreloadManager.Status.STAGE_LOADED_FOR_DURATION_MS,
                     tuning.nextPreloadMs
@@ -121,7 +121,6 @@ internal class ShortsPlaybackCoordinator(context: Context) {
     private var standbyFailed = false
     private var lastStandbyAttempt: String? = null
     private var released = false
-    private var pressureUntilMs = 0L
     private var playbackRequested = false
     var activeQuality: Int by mutableStateOf(0)
         private set
@@ -141,7 +140,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
     }
 
     private fun poolAllowed(): Boolean = !standbyFailed &&
-        android.os.SystemClock.elapsedRealtime() >= pressureUntilMs && tuning.preloadDepth >= 2 &&
+        !MobsterInstantPlaybackEngine.speculationPaused() && tuning.preloadDepth >= 2 &&
         ShortsPoolPolicy.eligible(appContext, tuning.fastNetwork, decoderInstances)
 
     private fun warmNext() {
@@ -291,6 +290,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
         }
         registered[mediaId] = RegisteredSource(mediaItem, mediaSource, index, standbyFactory, quality)
         preloadManager.add(mediaSource, index)
+        preloadPolicy.enabled = playbackRequested && !MobsterInstantPlaybackEngine.speculationPaused()
         preloadManager.invalidate()
         // Before the first page activates there is no authoritative center index.
         // Trimming around whichever async resolution finishes last can evict the
@@ -431,7 +431,6 @@ internal class ShortsPlaybackCoordinator(context: Context) {
      * promoted standby source, and discard only resources not in active use. */
     fun evictInactiveSources() {
         if (released) return
-        pressureUntilMs = android.os.SystemClock.elapsedRealtime() + 30_000L
         preloadPolicy.enabled = false
         discardStandby()
         lastStandbyAttempt = null

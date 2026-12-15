@@ -1261,7 +1261,16 @@ fun VideoDiscoverySection(
 
     // Resolve the active player's immediate successor only. Scrolling without
     // selecting playback never initiates speculative stream resolution.
-    LaunchedEffect(playbackRows, activePlayer, playbackTuning.preloadDepth, homeScreenResumed, initialFeedQuery, requestGeneration) {
+    val speculativePauseUntil by MobsterInstantPlaybackEngine.speculativePauseUntil.collectAsState()
+    LaunchedEffect(playbackRows, activePlayer, playbackTuning.preloadDepth, homeScreenResumed, initialFeedQuery, requestGeneration, speculativePauseUntil) {
+        if (activePlayer == null) return@LaunchedEffect
+        if (!homeScreenResumed) {
+            activePlayer?.let { MobsterPlaybackService.retainHomeSuccessor(it.url,null) }
+            return@LaunchedEffect
+        }
+        val remaining = speculativePauseUntil - android.os.SystemClock.elapsedRealtime()
+        if (remaining > 0L) kotlinx.coroutines.delay(remaining)
+        if (MobsterInstantPlaybackEngine.speculationPaused()) return@LaunchedEffect
         // A live room has no future segments to warm. Let visible posters load
         // normally and resolve its stream only after the user opens it.
         if (!homeScreenResumed || initialFeedQuery.equals("Live videos", true) ||
@@ -1293,7 +1302,7 @@ fun VideoDiscoverySection(
                         }.toString()
                         val payload = PlaybackStreamResolver.resolve(context, candidate.url, headers)
                         kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                        if (preloadOwner.matchesCurrent() && preloadGeneration == requestGeneration &&
+                        if (!MobsterInstantPlaybackEngine.speculationPaused() && preloadOwner.matchesCurrent() && preloadGeneration == requestGeneration &&
                             homeScreenResumed && activePlayer?.url == activeUrl &&
                             playbackRows.getOrNull(candidateIndex)?.url == candidate.url) {
                             MobsterPlaybackService.submitHomePreload(activeUrl, candidate.url,
