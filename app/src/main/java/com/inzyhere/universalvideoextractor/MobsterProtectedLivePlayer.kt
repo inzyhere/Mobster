@@ -1,6 +1,10 @@
 package com.inzyhere.universalvideoextractor
 
 import android.os.SystemClock
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -33,7 +37,8 @@ import kotlinx.coroutines.ensureActive
 /** Foreground-only native Live viewer; no service queue, downloads, disk cache or casting. */
 @OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-internal fun MobsterProtectedLivePlayer(owner: String, room: MobsterNativeLiveApi.Room, modifier: Modifier = Modifier) {
+internal fun MobsterProtectedLivePlayer(owner: String, room: MobsterNativeLiveApi.Room, modifier: Modifier = Modifier,
+                                       immersive: Boolean = false) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val account by MobsterSession.accountId.collectAsState()
     var resumed by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
@@ -45,6 +50,21 @@ internal fun MobsterProtectedLivePlayer(owner: String, room: MobsterNativeLiveAp
         }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
+    }
+    if (immersive) {
+        Box(modifier.fillMaxSize().background(Color.Black)) {
+            if (resumed && account == owner && room.viewerAccess && MobsterLivePlayback.configured &&
+                Instant.now().isBefore(room.end)) {
+                key(owner,room.roomId,attempt) {
+                    ForegroundMedia(room.roomId) { player ->
+                        ActiveLivePlayer(player,owner,room,Modifier.fillMaxSize(),
+                            onRetry = { attempt++ }, immersive = true)
+                    }
+                }
+            } else Text("Live playback unavailable.", color=Color.White,
+                modifier=Modifier.align(Alignment.Center).padding(16.dp))
+        }
+        return
     }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(room.title, style = MaterialTheme.typography.titleLarge)
@@ -65,16 +85,23 @@ internal fun MobsterProtectedLivePlayer(owner: String, room: MobsterNativeLiveAp
 
 @OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-private fun ActiveLivePlayer(player: ExoPlayer, owner: String, room: MobsterNativeLiveApi.Room, modifier: Modifier, onRetry: () -> Unit) {
+private fun ActiveLivePlayer(player: ExoPlayer, owner: String, room: MobsterNativeLiveApi.Room, modifier: Modifier, onRetry: () -> Unit,
+                             immersive: Boolean = false) {
     val context = LocalContext.current
     val grant = remember { AtomicReference<MobsterLivePlayback.Grant?>(null) }
     val http = remember { MobsterLivePlayback.http(owner,room.roomId,grant) }
     var error by remember { mutableStateOf<String?>(null) }
     var buffering by remember { mutableStateOf(true) }
     var started by remember { mutableStateOf(false) }
+    var overlayChat by remember { mutableStateOf(true) }
+    var muted by remember(player) { mutableStateOf(player.volume == 0f) }
+    var playing by remember(player) { mutableStateOf(player.playWhenReady) }
     val began = remember { MobsterFeedMetrics.now() }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                playing=playWhenReady
+            }
             override fun onPlaybackStateChanged(state: Int) {
                 buffering = state == Player.STATE_BUFFERING || state == Player.STATE_IDLE
                 if (state == Player.STATE_ENDED) error = "Broadcast ended. Refresh the room."
@@ -154,21 +181,60 @@ private fun ActiveLivePlayer(player: ExoPlayer, owner: String, room: MobsterNati
             http.dispatcher.cancelAll()
         }
     }
-    Box(modifier.fillMaxWidth(),contentAlignment = Alignment.Center) {
+    BoxWithConstraints(modifier.fillMaxWidth().then(if (immersive) Modifier.imePadding() else Modifier),
+        contentAlignment = Alignment.Center) {
+        val chatHeight = (maxHeight * 0.36f).coerceAtMost(260.dp)
+        val showChat = immersive && overlayChat && started && error==null
         if (error == null) {
             AndroidView(factory = { ctx -> PlayerView(ctx).apply {
-                useController = true
+                useController = !immersive
+                setShowSubtitleButton(!immersive)
             } }, modifier = Modifier.fillMaxSize(),
                 update = { MobsterVideoSurface.attach(it, player, MobsterVideoSurface.Role.RESTRICTED) },
                 onRelease = { MobsterVideoSurface.detach(it) })
-            if (started && !buffering) {
+            if (started) {
                 MobsterPulseOverlay(streamId = room.roomId, provider = "mobster",
-                    providerStreamId = room.roomId, nativeRoomId = room.roomId)
+                    providerStreamId = room.roomId, nativeRoomId = room.roomId,
+                    modifier = if (immersive) Modifier.padding(top=96.dp,
+                        bottom=if (showChat) chatHeight else 0.dp) else Modifier,
+                    compact=immersive)
+            }
+            if (immersive) {
+                Column(Modifier.align(Alignment.TopStart).fillMaxWidth().statusBarsPadding()
+                    .padding(top=56.dp).background(Brush.verticalGradient(
+                        listOf(Color.Black.copy(alpha=.70f),Color.Transparent))).padding(horizontal=14.dp,vertical=8.dp)) {
+                    Text("LIVE",color=MobsterPalette.BrandRed,style=MaterialTheme.typography.labelMedium)
+                    Text(room.title,color=Color.White,style=MaterialTheme.typography.titleMedium,
+                        maxLines=2,overflow=TextOverflow.Ellipsis)
+                    if (room.creator.isNotBlank()) Text(room.creator,color=Color.White,
+                        style=MaterialTheme.typography.bodySmall,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    Row {
+                        TextButton(onClick={ player.playWhenReady=!player.playWhenReady }) {
+                            Text(if (playing) "Pause" else "Play",color=Color.White)
+                        }
+                        TextButton(onClick={ muted=!muted; player.volume=if (muted) 0f else 1f }) {
+                            Text(if (muted) "Unmute" else "Mute",color=Color.White)
+                        }
+                        TextButton(onClick={ overlayChat=!overlayChat }) {
+                            Text(if (overlayChat) "Hide chat" else "Chat",color=Color.White)
+                        }
+                    }
+                }
+                if (showChat) {
+                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(chatHeight)
+                        .background(Brush.verticalGradient(listOf(Color.Transparent,Color.Black.copy(alpha=.84f))))
+                        .navigationBarsPadding().padding(horizontal=12.dp,vertical=4.dp)) {
+                        MaterialTheme(colorScheme=darkColorScheme(primary=MobsterPalette.BrandRed)) {
+                            key(owner,room.roomId) { MobsterLiveChat(owner,room.roomId,Modifier.fillMaxSize(),immersive=true) }
+                        }
+                    }
+                }
             }
             if (buffering) CircularProgressIndicator()
         } else {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(error.orEmpty(), style = MaterialTheme.typography.bodyMedium)
+                Text(error.orEmpty(), style = MaterialTheme.typography.bodyMedium,
+                    color=if (immersive) Color.White else MaterialTheme.colorScheme.onSurface)
                 TextButton(onClick = onRetry) { Text("Retry") }
             }
         }
