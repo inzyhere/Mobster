@@ -73,6 +73,14 @@ internal object MobsterRealtime {
         leases.remove(key)
         reconcile()
     }
+    /** A push is only a hint; never advance the durable WebSocket cursor. */
+    fun pushHint(owner:String) {
+        main.launch {
+            if(MobsterSession.accountId.value!=owner || state.value.owner!=owner) return@launch
+            revision++
+            state.value=state.value.copy(revisions=state.value.revisions+("notifications" to revision))
+        }
+    }
     private fun reconcile() {
         val owner=MobsterSession.accountId.value?.takeIf { id -> leases.values.any { it.owner==id } }
         val requested=leases.values.filter { it.owner==owner }.mapNotNull { it.scope }.distinct()

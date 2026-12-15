@@ -1,0 +1,19 @@
+package com.inzyhere.universalvideoextractor
+
+import java.util.UUID
+
+internal data class NativePushEnvelope(val notificationId:String,val bindingId:String) {
+    companion object {
+        const val SCHEMA="mobster.native.activity.v1"
+        const val ACTION="com.inzyhere.universalvideoextractor.NATIVE_NOTIFICATION"
+        private fun valid(value:String?):String? {
+            if(value==null || value.length!=36) return null
+            return runCatching { UUID.fromString(value).toString() }.getOrNull()?.takeIf { it==value }
+        }
+        fun parse(data:Map<String,String>):NativePushEnvelope? {
+            if(data.keys!=setOf("schema","notificationId","bindingId") || data["schema"]!=SCHEMA) return null
+            return NativePushEnvelope(valid(data["notificationId"]) ?: return null,
+                valid(data["bindingId"]) ?: return null)
+        }
+    }
+}

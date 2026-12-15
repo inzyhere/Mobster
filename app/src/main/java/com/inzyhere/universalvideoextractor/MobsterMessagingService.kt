@@ -47,7 +47,6 @@ internal object MobsterPushRegistration {
 }
 
 class MobsterMessagingService : FirebaseMessagingService() {
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
@@ -56,8 +55,11 @@ class MobsterMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
-        // Native payloads are intentionally fail-closed until the verified receiver lands.
-        if (MobsterSession.accountId.value != null || message.data["schema"] != null) return
+        if (message.data.containsKey("schema")) {
+            NativePushEnvelope.parse(message.data)?.let { MobsterNativePush.receive(it) }
+            return
+        }
+        if (MobsterSession.accountId.value != null) return
         if (FirebaseAuth.getInstance().currentUser == null) return
         ensureNotificationChannel()
         val notificationId = message.data["notificationId"].orEmpty()
@@ -85,6 +87,11 @@ class MobsterMessagingService : FirebaseMessagingService() {
         runCatching {
             NotificationManagerCompat.from(this).notify(notificationId.hashCode(), notification)
         }
+    }
+
+    override fun onDeletedMessages() {
+        super.onDeletedMessages()
+        MobsterSession.accountId.value?.let { MobsterRealtime.pushHint(it) }
     }
 
     private fun ensureNotificationChannel() {

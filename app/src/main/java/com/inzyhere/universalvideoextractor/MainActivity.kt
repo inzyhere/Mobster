@@ -217,6 +217,7 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         requestedTab = intent.getIntExtra(EXTRA_OPEN_TAB, -1)
             .takeIf { it in setOf(0, 2, 3, 5, 6, 7, 12) } ?: -1
+        if (MobsterNativePush.tapAllowed(intent)) requestedTab = 7
         if (requestedTab >= 0) navigationSequence++
         incomingNotificationId = intent.getStringExtra("mobster_notification_id")
             ?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{16,80}")) }
@@ -236,6 +237,7 @@ class MainActivity : ComponentActivity() {
         incomingAnalyzeUrl = null
         requestedTab = intent.getIntExtra(EXTRA_OPEN_TAB, -1)
             .takeIf { it in setOf(0, 2, 3, 5, 6, 7, 12) } ?: -1
+        if (MobsterNativePush.tapAllowed(intent)) requestedTab = 7
         if (requestedTab >= 0) navigationSequence++
         incomingNotificationId = intent.getStringExtra("mobster_notification_id")
             ?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{16,80}")) }

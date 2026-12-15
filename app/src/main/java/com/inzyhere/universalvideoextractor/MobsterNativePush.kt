@@ -2,6 +2,11 @@ package com.inzyhere.universalvideoextractor
 
 import android.Manifest
 import android.app.NotificationManager
+import android.app.NotificationChannel
+import android.app.PendingIntent
+import android.content.Intent
+import android.net.Uri
+import androidx.core.app.NotificationCompat
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -28,6 +33,7 @@ internal object MobsterNativePush {
     private const val WORK = "mobster-native-push-sync"
     private const val CHANNEL = "mobster_native_activity"
     private var generation = 0L
+    private var foreground = false
     private val prefs get() = context.getSharedPreferences("mobster_native_push", Context.MODE_PRIVATE)
 
     @Synchronized fun initialize(value: Context) {
@@ -44,7 +50,7 @@ internal object MobsterNativePush {
         if (!::context.isInitialized) return
         val rotate = prefs.getBoolean("rotate", false) || prefs.contains("binding") || prefs.getBoolean("tokenRequested", false)
         // Synchronous disk update prevents a killed process restoring an old binding.
-        prefs.edit().remove("owner").remove("binding").putBoolean("rotate", rotate).commit()
+        prefs.edit().remove("owner").remove("binding").remove("seen").putBoolean("rotate", rotate).commit()
         val manager = context.getSystemService(NotificationManager::class.java)
         manager?.activeNotifications?.filter { it.notification.channelId == CHANNEL }?.forEach {
             manager.cancel(it.tag, it.id)
@@ -70,11 +76,63 @@ internal object MobsterNativePush {
 
     @Synchronized fun store(owner: String, epoch: Long, binding: String): Boolean {
         if (!current(owner,epoch) || runCatching { UUID.fromString(binding).toString() }.getOrNull()!=binding) return false
-        return prefs.edit().putString("owner",owner).putString("binding",binding).putBoolean("rotate",false).commit()
+        val editor=prefs.edit().putString("owner",owner).putString("binding",binding).putBoolean("rotate",false)
+        if(prefs.getString("binding",null)!=binding) editor.remove("seen")
+        return editor.commit()
     }
 
     @Synchronized fun binding(owner: String): String? =
         prefs.getString("binding",null).takeIf { prefs.getString("owner",null)==owner }
+
+    @Synchronized fun setForeground(value: Boolean) {
+        foreground=value
+    }
+
+    @Synchronized fun tapAllowed(intent: Intent): Boolean {
+        if(intent.action!=NativePushEnvelope.ACTION) return false
+        val envelope=NativePushEnvelope.parse(mapOf(
+            "schema" to NativePushEnvelope.SCHEMA,
+            "notificationId" to (intent.getStringExtra("native_notification_id") ?: ""),
+            "bindingId" to (intent.getStringExtra("native_binding_id") ?: ""))) ?: return false
+        val owner=MobsterSession.accountId.value ?: return false
+        return binding(owner)==envelope.bindingId
+    }
+
+    @Synchronized fun receive(envelope: NativePushEnvelope) {
+        val owner=MobsterSession.accountId.value ?: return
+        if(binding(owner)!=envelope.bindingId || !permitted(context)) return
+        // Use a bounded per-binding history across process restarts. Duplicate
+        // provider delivery must not ring again even after a user dismisses it.
+        val seen=prefs.getString("seen","").orEmpty().split(',').filter { it.isNotBlank() }
+        if(envelope.notificationId in seen) return
+        if(!prefs.edit().putString("seen",(seen+envelope.notificationId).takeLast(256).joinToString(",")).commit()) return
+        if(foreground) {
+            MobsterRealtime.pushHint(owner)
+            return
+        }
+        val manager=context.getSystemService(NotificationManager::class.java) ?: return
+        manager.createNotificationChannel(NotificationChannel(CHANNEL,"Mobster activity",
+            NotificationManager.IMPORTANCE_DEFAULT).apply { description="Activity in your notification inbox" })
+        val intent=Intent(context,MainActivity::class.java).apply {
+            action=NativePushEnvelope.ACTION
+            data=Uri.parse("mobster-notification://inbox/"+envelope.notificationId)
+            flags=Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra("native_notification_id",envelope.notificationId)
+            putExtra("native_binding_id",envelope.bindingId)
+        }
+        val pending=PendingIntent.getActivity(context,0,intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val notification=NotificationCompat.Builder(context,CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setContentTitle("Mobster")
+            .setContentText("You have new activity.")
+            .setContentIntent(pending)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setOnlyAlertOnce(true).setAutoCancel(true).build()
+        // Hold the local authorization lock through posting: logout cannot
+        // invalidate/cancel then have this old notification appear afterwards.
+        runCatching { manager.notify(envelope.notificationId,1,notification) }
+    }
 
     fun permitted(context: Context): Boolean =
         (Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(context,Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED) &&
