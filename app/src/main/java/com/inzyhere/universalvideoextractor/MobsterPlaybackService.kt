@@ -1369,9 +1369,11 @@ class MobsterPlaybackService : MediaSessionService() {
             json.getLong("native_session_generation") else null
         check(scopedGeneration == null || scopedGeneration == MobsterSession.sessionGeneration.value)
         return if (videoUrl.isNotBlank() && audioUrl.isNotBlank()) {
-            val video = MediaPlaybackCache.mediaSourceFactory(this, headers("video_headers"), playbackIdentity = item.mediaId, sessionGeneration = scopedGeneration)
+            val video = MediaPlaybackCache.mediaSourceFactory(this, headers("video_headers"), playbackIdentity = item.mediaId, sessionGeneration = scopedGeneration,
+                    nativeHlsDeadlineMs = json.optLong("native_hls_deadline_ms", 0L).takeIf { it > 0L })
                 .createMediaSource(item)
-            val audio = MediaPlaybackCache.mediaSourceFactory(this, headers("audio_headers"), playbackIdentity = item.mediaId, sessionGeneration = scopedGeneration)
+            val audio = MediaPlaybackCache.mediaSourceFactory(this, headers("audio_headers"), playbackIdentity = item.mediaId, sessionGeneration = scopedGeneration,
+                    nativeHlsDeadlineMs = json.optLong("native_hls_deadline_ms", 0L).takeIf { it > 0L })
                 .createMediaSource(MediaItem.fromUri(audioUrl))
             MergingMediaSource(true, video, audio)
         } else {
@@ -1380,7 +1382,8 @@ class MobsterPlaybackService : MediaSessionService() {
                 "Resolved playback URL is invalid"
             }
             MediaPlaybackCache.mediaSourceFactory(this, headers("http_headers").ifEmpty { headers("headers") },
-                playbackIdentity = item.mediaId, sessionGeneration = scopedGeneration)
+                playbackIdentity = item.mediaId, sessionGeneration = scopedGeneration,
+                    nativeHlsDeadlineMs = json.optLong("native_hls_deadline_ms", 0L).takeIf { it > 0L })
                 .createMediaSource(item)
         }
     }
