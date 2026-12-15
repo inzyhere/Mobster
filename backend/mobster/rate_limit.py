@@ -29,6 +29,8 @@ class DatabaseRateLimitMiddleware:
 
     @staticmethod
     def _policy(path, method):
+        if path == "/me/events" and method == "GET":
+            return ("realtime-replay",60,60)
         if path.startswith("/media/hls/") and method in {"GET", "HEAD"}:
             return ("hls-playback", 120, 60)
         if path.startswith("/media/terabox/") and method in {"GET", "HEAD"}:
@@ -229,6 +231,8 @@ class DatabaseRateLimitMiddleware:
             key = self._bucket_key(scope, identity)
             try:
                 allowed, retry_after = self._consume(key, limit, window_seconds)
+                if allowed and path == "/me/events":
+                    allowed, retry_after = self._consume(self._bucket_key("realtime-replay-global","all"),600,60)
                 if allowed and hls_playback:
                     allowed, retry_after = self._consume(self._bucket_key("hls-playback-global", "all"), 1200, 60)
                 if allowed and comment_storage:
@@ -276,7 +280,7 @@ class DatabaseRateLimitMiddleware:
                         "API rate limiting unavailable; apply migration 013 and verify database connectivity"
                     )
                     self._warned_unavailable = True
-                if path.startswith("/auth/") or path in {"/search","/search/history"} or protected_music or live_feed or live_control or creator_storage or comment_storage or hls_playback or path in {"/feed/providers/peertube", BATCH_PATH}:
+                if path.startswith("/auth/") or path in {"/search","/search/history","/me/events"} or protected_music or live_feed or live_control or creator_storage or comment_storage or hls_playback or path in {"/feed/providers/peertube", BATCH_PATH}:
                     body = (b'{"code":"search_unavailable","status":503}' if path == "/search"
                             else b'{"code":"provider_batch_unavailable","status":503}' if path == BATCH_PATH
                             else b'{"code":"video_provider_unavailable","status":503}' if path == "/feed/providers/peertube"
