@@ -14,7 +14,11 @@ internal object LocalPlaybackProgressStore {
         val durationMs: Long,
         val updatedAtMs: Long,
         val completed: Boolean
-    )
+    ) {
+        fun resumePositionMs(): Long? = positionMs.takeIf {
+            !completed && it > 0L && (durationMs <= 0L || it < durationMs)
+        }
+    }
 
     private const val PREFS = "mobster_local_playback_progress"
     private const val MAX_ENTRIES = 500
