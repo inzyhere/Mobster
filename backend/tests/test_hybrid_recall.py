@@ -43,6 +43,38 @@ class HybridRecallTests(unittest.TestCase):
                 account_id=None, excluded=set())
             self.assertEqual(result, ["topic"])
             ann.assert_not_called()
+    
+
+    def test_topic_recall_checks_account_before_limit(self):
+        connection = MagicMock()
+        owner = str(uuid.UUID(int=1))
+        hybrid_recall.topic_ids(connection, ["music"], surface="music", account_id=owner)
+        sql, params = connection.cursor.return_value.__enter__.return_value.execute.call_args.args
+        self.assertIn("account_block", sql)
+        self.assertIn("feed_item_feedback", sql)
+        self.assertEqual(params[3:8], (owner,)*5)
+        self.assertEqual(sql.count("%s"), len(params))
+
+    def test_ann_failure_does_not_discard_topic_lane(self):
+        connection = MagicMock()
+        with patch.object(hybrid_recall,"topic_ids",return_value=["topic"]), \
+             patch.object(hybrid_recall.vector_index,"interest_query_vectors",return_value=[[1.]]), \
+             patch.object(hybrid_recall.vector_index,"recall_ids",side_effect=RuntimeError("missing index")):
+            self.assertEqual(hybrid_recall.recall(connection, {}, {}, surface="home",
+                account_id=None, excluded=set(), use_ann=True), ["topic"])
+        sqls = [call.args[0] for call in connection.cursor.return_value.__enter__.return_value.execute.call_args_list]
+        self.assertIn("ROLLBACK TO SAVEPOINT mobster_ann_recall",sqls)
+        self.assertIn("RELEASE SAVEPOINT mobster_ann_recall",sqls)
+
+    def test_multiple_ann_queries_share_existing_cap(self):
+        with patch.object(hybrid_recall,"topic_ids",return_value=["topic"]), \
+             patch.object(hybrid_recall.vector_index,"interest_query_vectors",return_value=[[1.],[2.],[3.]]), \
+             patch.object(hybrid_recall.vector_index,"recall_ids",side_effect=[["a","b"],["a","c"],["d"]]) as ann:
+            result=hybrid_recall.recall(MagicMock(), {}, {}, surface="home",
+                account_id=None, excluded={"b"}, use_ann=True)
+        self.assertEqual(result,["topic","a","c","d"])
+        self.assertEqual(ann.call_count,3)
+        self.assertTrue(all(call.kwargs["limit"]==8 for call in ann.call_args_list))
 
 
 if __name__ == "__main__":
