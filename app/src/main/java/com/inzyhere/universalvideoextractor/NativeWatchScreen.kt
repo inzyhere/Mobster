@@ -1453,9 +1453,9 @@ internal fun ResolvedMediaPlayer(
             modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black),
             contentAlignment = Alignment.Center
         ) {
-            if (thumbnailUrl.isNotBlank()) {
+            if ((thumbnailUrl.isNotBlank() || MobsterCommunityMedia.isReference(pageUrl))) {
                 coil.compose.AsyncImage(
-                    model = thumbnailUrl,
+                    model = if (MobsterCommunityMedia.isReference(pageUrl)) nativePoster(pageUrl) else thumbnailUrl,
                     contentDescription = mediaTitle,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = androidx.compose.ui.layout.ContentScale.Fit
@@ -1880,9 +1880,9 @@ internal fun ResolvedMediaPlayer(
                 )
 
                 // Keep the poster visible until the first decoded frame arrives.
-                if (!firstFrameRendered && thumbnailUrl.isNotBlank()) {
+                if (!firstFrameRendered && (thumbnailUrl.isNotBlank() || MobsterCommunityMedia.isReference(pageUrl))) {
                     coil.compose.AsyncImage(
-                        model = thumbnailUrl,
+                        model = if (MobsterCommunityMedia.isReference(pageUrl)) nativePoster(pageUrl) else thumbnailUrl,
                         contentDescription = mediaTitle,
                         modifier = Modifier.fillMaxSize(),
                         contentScale = androidx.compose.ui.layout.ContentScale.Fit
