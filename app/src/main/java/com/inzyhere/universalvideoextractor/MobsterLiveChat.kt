@@ -132,6 +132,20 @@ internal fun MobsterLiveChat(owner:String,room:String,modifier:Modifier=Modifier
     Column(modifier.fillMaxWidth()) {
         if (!immersive) Text("Live chat · Messages reviewed before public display",style=MaterialTheme.typography.labelMedium)
         else Text("Live chat · Reviewed messages",style=MaterialTheme.typography.labelSmall)
+        val presenceLabel=remember(pushed) {
+            runCatching {
+                val presence=JSONObject(pushed.orEmpty()).getJSONObject("presence")
+                require(presence.getString("kind")=="connected_mobster_accounts")
+                val band=presence.getJSONObject("band")
+                val lower=band.getInt("minimum")
+                require(lower>=5)
+                val upper=if(band.isNull("maximum")) null else band.getInt("maximum")
+                require(upper==null || upper>=lower)
+                if(upper==null) "$lower+ connected" else "$lower–$upper connected"
+            }.getOrNull()
+        }
+        presenceLabel?.let { Text(it,style=MaterialTheme.typography.labelSmall) }
+
         if(readError.isNotBlank()) {
             Text(readError,style=MaterialTheme.typography.bodySmall)
             TextButton(onClick={polling=true;refresh++}) {Text("Retry chat")}
