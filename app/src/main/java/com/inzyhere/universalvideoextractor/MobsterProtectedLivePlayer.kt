@@ -1,6 +1,8 @@
 package com.inzyhere.universalvideoextractor
 
 import android.os.SystemClock
+import android.content.Context
+import android.view.MotionEvent
 import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -183,16 +185,15 @@ private fun ActiveLivePlayer(player: ExoPlayer, owner: String, room: MobsterNati
     }
     BoxWithConstraints(modifier.fillMaxWidth().then(if (immersive) Modifier.imePadding() else Modifier),
         contentAlignment = Alignment.Center) {
-        val chatHeight = (maxHeight * 0.36f).coerceAtMost(260.dp)
+        val chatHeight = (maxHeight * (if (maxHeight < 400.dp) .65f else .36f)).coerceAtMost(260.dp)
         val showChat = immersive && overlayChat && started && error==null
         if (error == null) {
-            AndroidView(factory = { ctx -> PlayerView(ctx).apply {
-                useController = !immersive
-                setShowSubtitleButton(!immersive)
+            AndroidView(factory = { ctx -> if (immersive) LiveSwipePlayerView(ctx) else PlayerView(ctx).apply {
+                useController = true
             } }, modifier = Modifier.fillMaxSize(),
                 update = { MobsterVideoSurface.attach(it, player, MobsterVideoSurface.Role.RESTRICTED) },
                 onRelease = { MobsterVideoSurface.detach(it) })
-            if (started) {
+            if (started && (!immersive || maxHeight >= 400.dp)) {
                 MobsterPulseOverlay(streamId = room.roomId, provider = "mobster",
                     providerStreamId = room.roomId, nativeRoomId = room.roomId,
                     modifier = if (immersive) Modifier.padding(top=96.dp,
@@ -239,4 +240,18 @@ private fun ActiveLivePlayer(player: ExoPlayer, owner: String, room: MobsterNati
             }
         }
     }
+}
+
+
+@androidx.media3.common.util.UnstableApi
+private class LiveSwipePlayerView(context: Context) : PlayerView(context) {
+    init {
+        useController=false
+        isClickable=false
+        isFocusable=false
+        isFocusableInTouchMode=false
+        configureMobsterSubtitleStyle(12f,0.045f)
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean=false
 }
