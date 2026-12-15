@@ -380,6 +380,17 @@ private fun ExtractorScreen(
                 ?: if (initialNotificationId != null) 5 else 0
         )
     }
+    var showCreate by remember { mutableStateOf(false) }
+    var createMode by remember { mutableStateOf<MobsterCreateMode?>(null) }
+    var createOwner by remember { mutableStateOf<String?>(null) }
+    var createReturnTab by remember { mutableIntStateOf(0) }
+    LaunchedEffect(nativeFeedOwner, activeTab) {
+        if (activeTab == 13 && (createOwner == null || nativeFeedOwner != createOwner)) {
+            createMode = null
+            createOwner = null
+            activeTab = createReturnTab
+        }
+    }
     var lastVideoNavigationTab by remember { mutableIntStateOf(activeTab) }
     LaunchedEffect(activeTab) {
         if (lastVideoNavigationTab != activeTab) {
@@ -415,7 +426,13 @@ private fun ExtractorScreen(
         if (requestedTab in setOf(0, 2, 3, 5, 6, 7, 12)) activeTab = requestedTab
     }
     BackHandler(enabled = true) {
-        if (activeTab == 7) {
+        if (showCreate) {
+            showCreate = false
+        } else if (activeTab == 13) {
+            createMode = null
+            createOwner = null
+            activeTab = createReturnTab
+        } else if (activeTab == 7) {
             activeTab = notificationsReturnTab
         } else if (activeTab == 1) {
             // Return to the surface that opened History (Home or Me).
@@ -559,7 +576,7 @@ private fun ExtractorScreen(
         contentWindowInsets = WindowInsets.safeDrawing,
         bottomBar = {
             Column {
-                if (activeTab !in setOf(2, 4, 8, 11)) {
+                if (activeTab !in setOf(2, 4, 8, 11, 13)) {
                     MobsterBottomBar(
                         selectedTab = when (activeTab) {
                             1 -> historyReturnTab
@@ -569,7 +586,8 @@ private fun ExtractorScreen(
                             else -> activeTab
                         }
                     ) { destination ->
-                        if (destination == 0 && activeTab == 0) homeReselectKey++
+                        if (destination == 13) showCreate = true
+                        else if (destination == 0 && activeTab == 0) homeReselectKey++
                         else {
                             if (destination == 3) downloadsReturnTab = activeTab
                             activeTab = destination
@@ -609,6 +627,19 @@ private fun ExtractorScreen(
                     },
                     onOpenNotifications = { notificationsReturnTab = 6; activeTab = 7 },
                 )
+            }
+            13 -> Box(Modifier.fillMaxSize().padding(padding)) {
+                val owner = createOwner
+                val mode = createMode
+                if (owner != null && owner == nativeFeedOwner && mode != null) {
+                    key(owner, mode) {
+                        MobsterCreateScreen(owner, mode, onBack = {
+                            createMode = null
+                            createOwner = null
+                            activeTab = createReturnTab
+                        })
+                    }
+                }
             }
             12 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 MobsterMusicLibrary(onDownloads = { downloadsReturnTab = 12; activeTab = 3 })
@@ -686,7 +717,7 @@ private fun ExtractorScreen(
         }
         }
         }
-        run {
+        if (activeTab != 13) {
             MobsterPlaybackMiniPlayer(
                 audioOnlySurface = activeTab == 2,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(padding),
@@ -699,6 +730,23 @@ private fun ExtractorScreen(
                     })
                 }
             )
+        }
+        if (showCreate) {
+            MobsterCreateSheet(onDismiss = { showCreate = false }, onWatchLive = {
+                showCreate = false
+                activeTab = 6
+            }) { mode ->
+                showCreate = false
+                val owner = MobsterSession.accountId.value
+                if (owner == null) {
+                    context.startActivity(Intent(context, MobsterAuthenticationActivity::class.java))
+                } else {
+                    createReturnTab = activeTab
+                    createOwner = owner
+                    createMode = mode
+                    activeTab = 13
+                }
+            }
         }
         if (activeTab == 0 && clipboardUrl?.isNotBlank() == true &&
             clipboardUrl != dismissedClipboardUrl

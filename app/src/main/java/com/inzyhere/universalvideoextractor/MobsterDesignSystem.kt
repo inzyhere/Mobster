@@ -23,12 +23,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.LiveTv
+import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.SmartDisplay
@@ -161,7 +161,7 @@ internal fun MobsterBottomBar(
     val destinations = listOf(
         Destination(0, "Home", Icons.Outlined.Home, Icons.Filled.Home),
         Destination(2, "Shorts", Icons.Outlined.SmartDisplay, Icons.Filled.SmartDisplay),
-        Destination(6, "Live", Icons.Outlined.LiveTv, Icons.Filled.LiveTv),
+        Destination(13, "Create", Icons.Outlined.AddCircleOutline, Icons.Filled.AddCircle),
         Destination(12, "Music", Icons.Outlined.MusicNote, Icons.Filled.MusicNote),
         Destination(5, "Me", Icons.Outlined.PersonOutline, Icons.Filled.Person)
     )
@@ -187,6 +187,7 @@ internal fun MobsterBottomBar(
             ) {
                 destinations.forEach { destination ->
                     val selected = when (destination.tab) {
+                        13 -> false
                         5 -> selectedTab == 5 || selectedTab == 1
                         else -> selectedTab == destination.tab
                     }
