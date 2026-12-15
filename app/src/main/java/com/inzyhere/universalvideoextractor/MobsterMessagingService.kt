@@ -51,14 +51,14 @@ class MobsterMessagingService : FirebaseMessagingService() {
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
-        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
-        serviceScope.launch {
-            runCatching { MobsterPushRegistration.registerToken(applicationContext, token, uid) }
-        }
+        MobsterNativePush.schedule()
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
+        // Native payloads are intentionally fail-closed until the verified receiver lands.
+        if (MobsterSession.accountId.value != null || message.data["schema"] != null) return
+        if (FirebaseAuth.getInstance().currentUser == null) return
         ensureNotificationChannel()
         val notificationId = message.data["notificationId"].orEmpty()
         val title = message.notification?.title?.takeIf(String::isNotBlank) ?: "Mobster"

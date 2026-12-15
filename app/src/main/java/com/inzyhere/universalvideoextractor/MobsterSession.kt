@@ -33,10 +33,12 @@ internal object MobsterSession {
     val accountId = owner.asStateFlow()
 
     fun initialize(context: Context) {
+        MobsterNativePush.initialize(context)
         file = AtomicFile(File(context.noBackupFilesDir, "mobster-account-v1"))
         MobsterNativeEngagement.initialize(context)
         if (!file.baseFile.exists()) {
             MobsterNativeEngagement.bind(null)
+            MobsterNativePush.invalidate()
             return
         }
         try {
@@ -50,6 +52,7 @@ internal object MobsterSession {
                 session = saved
                 MobsterNativeEngagement.bind(id)
                 owner.value = id
+                MobsterNativePush.restore(id)
             } else forget()
         } catch (_: Exception) {
             forget()
@@ -95,13 +98,20 @@ internal object MobsterSession {
     }
 
     private fun forget() {
+        MobsterNativePush.invalidate()
         file.delete()
         session = null
         MobsterNativeEngagement.bind(null)
         owner.value = null
     }
 
-    suspend fun accept(value: JSONObject) = withContext(Dispatchers.IO) { lock.withLock { save(value) } }
+    suspend fun accept(value: JSONObject) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            MobsterNativePush.invalidate()
+            save(value)
+            MobsterNativePush.schedule()
+        }
+    }
 
     suspend fun call(method: String, path: String, body: JSONObject? = null, token: String? = null,
                      idempotencyKey: String? = null, feedSession: String? = null,
@@ -247,6 +257,7 @@ internal object MobsterSession {
 
     suspend fun signOut() = withContext(Dispatchers.IO) {
         lock.withLock {
+            MobsterNativePush.invalidate()
             try {
                 session?.let { saved ->
                     var token = saved.getString("accessToken")
