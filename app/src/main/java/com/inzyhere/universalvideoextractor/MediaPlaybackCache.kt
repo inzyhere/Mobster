@@ -279,6 +279,24 @@ object MediaPlaybackCache {
             }
         }
     }
+    private val legacyCleanup = LegacyPlaybackCacheCleanup()
+
+    /** Start off-main before a player can initialize either replacement cache. */
+    fun retireLegacyCaches(context: Context) {
+        val app = context.applicationContext
+        legacyCleanup.start(app.cacheDir,
+            schedule = { task -> Thread(task, "mobster-cache-retirement").apply { isDaemon = true }.start() },
+            deleteCache = { dir ->
+                val database = StandaloneDatabaseProvider(app)
+                try {
+                    // Media3 owns the cache index and removes its tables as well.
+                    SimpleCache.delete(dir, database)
+                } finally {
+                    database.close()
+                }
+            })
+    }
+
     @Volatile private var instance: SimpleCache? = null
     @Volatile private var audioInstance: SimpleCache? = null
     @Volatile private var sharedCronetEngine: CronetEngine? = null
@@ -292,7 +310,7 @@ object MediaPlaybackCache {
         instance?.let { return it }
         return synchronized(this) {
             instance ?: SimpleCache(
-                File(context.applicationContext.cacheDir, "mobster_media"),
+                File(context.applicationContext.cacheDir, LegacyPlaybackCacheCleanup.VIDEO_DIRECTORY),
                 LeastRecentlyUsedCacheEvictor(MAX_CACHE_BYTES),
                 StandaloneDatabaseProvider(context.applicationContext)
             ).also {
@@ -306,7 +324,7 @@ object MediaPlaybackCache {
         audioInstance?.let { return it }
         return synchronized(this) {
             audioInstance ?: SimpleCache(
-                File(context.applicationContext.cacheDir, "mobster_audio"),
+                File(context.applicationContext.cacheDir, LegacyPlaybackCacheCleanup.AUDIO_DIRECTORY),
                 LeastRecentlyUsedCacheEvictor(MAX_AUDIO_CACHE_BYTES),
                 StandaloneDatabaseProvider(context.applicationContext)
             ).also { audioInstance = it }
@@ -358,6 +376,11 @@ object MediaPlaybackCache {
             httpFactory(context.applicationContext, headers)
         )
         val measuredUpstream = MeasuringDataSourceFactory(upstream)
+        retireLegacyCaches(context)
+        // Do not open old cache indexes or compete for disk space during
+        // retirement. A source already using network-only keeps that transport.
+        if (!legacyCleanup.complete)
+            return ManifestAwareDataSourceFactory(measuredUpstream, measuredUpstream)
         val cachedMedia = CacheDataSource.Factory()
             .setCache(if (publicAudio) audioCache(context) else cache(context))
             .setCacheKeyFactory(cacheKeyFactory(headers))
