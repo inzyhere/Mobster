@@ -6,6 +6,7 @@ only. This command never applies a snapshot to a database.
 """
 import argparse
 from collections import Counter
+from contextlib import closing
 import fcntl
 import json
 from pathlib import Path
@@ -19,6 +20,9 @@ from video_crawl_round import crawl_round
 
 MAX_LINES = 10000
 MAX_BYTES = 24 * 1024 * 1024
+# Match the Rust crawl-run freshness policy. Idle workers must still wake
+# for previously completed explicit seeds that are due for re-observation.
+RECRAWL_AGE_SECONDS = 7 * 24 * 60 * 60
 
 
 def read_lines(path):
@@ -67,14 +71,15 @@ def frontier_status(data, approved, now=None):
     if not path.exists():
         return {"ready": 0, "pending": 0, "done": 0, "failed": 0}
     now = int(time.time()) if now is None else now
-    with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5) as db:
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
         hosts = {h for h, in db.execute("SELECT DISTINCT host FROM frontier WHERE depth=0")}
         if not hosts <= approved:
             raise ValueError("existing seed frontier includes unapproved hosts; use a dedicated data directory or review the full existing scope")
         ready, pending, done, failed = db.execute("""
             SELECT COALESCE(SUM(CASE WHEN
                 ((f.state='queued' AND f.next_fetch_at<=?1) OR
-                (f.state='leased' AND f.lease_until<=?1))
+                (f.state='leased' AND f.lease_until<=?1) OR
+                (f.state='done' AND f.completed_at IS NOT NULL AND f.completed_at<=?2))
                 AND COALESCE(o.next_allowed_at,0)<=?1
                 AND NOT EXISTS (SELECT 1 FROM frontier a
                     WHERE (a.host=f.host OR a.host='www.'||f.host OR f.host='www.'||a.host)
@@ -83,7 +88,7 @@ def frontier_status(data, approved, now=None):
                 COALESCE(SUM(state IN ('queued','leased')),0),
                 COALESCE(SUM(state='done'),0),COALESCE(SUM(state='failed'),0)
             FROM frontier f LEFT JOIN origin_schedule o ON o.host=f.host WHERE f.depth=0
-        """, (now,)).fetchone()
+        """, (now,now-RECRAWL_AGE_SECONDS)).fetchone()
     return dict(ready=ready,pending=pending,done=done,failed=failed)
 
 
@@ -97,30 +102,40 @@ def ingest(binary, data, exports, lines, approved, *, rounds=3, pages=100, secon
     if exports == data or data in exports.parents:
         raise ValueError("exports must be outside crawler data")
     seeds = select(lines, approved)
-    if not seeds:
-        raise ValueError("no candidates in reviewed host scope")
     data.mkdir(parents=True, exist_ok=True)
     exports.mkdir(parents=True, exist_ok=True)
     with (data / ".video-ingestion.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        frontier_status(data, approved)
+        status=frontier_status(data, approved)
+        if not seeds and not status["ready"]:
+            raise ValueError("no candidates or due frontier work in reviewed scope")
         with tempfile.TemporaryDirectory(prefix="ingestion-", dir=exports) as temp:
             seed_file = Path(temp) / "seeds.txt"
             seed_file.write_text("\n".join(seeds) + "\n", encoding="utf-8")
             latest = None
+            acknowledged=set()
             for i in range(rounds):
                 if min(shutil.disk_usage(data).free, shutil.disk_usage(exports).free) < min_free_mib * 1024**2:
                     raise RuntimeError("disk reserve reached before next round")
                 # A new directory per export; completed exports remain immutable.
                 target = exports / ("snapshot-" + str(time.time_ns()))
+                ack_file=Path(temp)/f"ack-{i}.json"
                 latest = run(binary, data, seed_file, target, pages,
-                             max_seconds=seconds, seed_only=True)
+                             max_seconds=seconds, seed_only=True, seed_ack=ack_file)
+                # Test doubles may omit the report; the real crawl_round requires it.
+                if ack_file.exists():
+                    if ack_file.stat().st_size>MAX_BYTES:
+                        raise ValueError("oversized seed acknowledgement")
+                    ack=json.loads(ack_file.read_text())
+                    if not isinstance(ack,list) or any(not isinstance(u,str) for u in ack) or not set(ack)<=set(seeds):
+                        raise ValueError("invalid seed acknowledgement")
+                    acknowledged.update(ack)
                 status = frontier_status(data, approved)
                 print(json.dumps({"round": i+1, "frontier": status, **latest}), flush=True)
                 # Future retries stay persisted; do not busy-loop.
                 if status["ready"] == 0:
                     break
-        return latest
+        return {**latest,"acknowledged_seeds":sorted(acknowledged)}
 
 
 def main():

@@ -12,7 +12,7 @@ class VideoSearchTests(unittest.TestCase):
               item("Suits S01E06 Tricks of the Trade",3,2400),
               item("Unrelated series",4,2400),
               item("Suits LA Season 1 Episode 6",5,2400)]
-        self.assertEqual([x["url"].split("/")[-1] for x in rank("suits season 1 episode 6",rows)],["3","2","5"])
+        self.assertEqual([x["url"].split("/")[-1] for x in rank("suits season 1 episode 6",rows)],["3","5"])
         self.assertEqual(episode("Suits Series 01: Episode 06"),(1,6))
         self.assertEqual(duration_seconds("PT40M18S"),2418)
 
@@ -115,3 +115,44 @@ class VideoSearchTests(unittest.TestCase):
         self.assertIsNone(relevance("料理",candidate))
         english=row("Carpet", "https://example.org/watch/2",provider="Index")
         self.assertIsNone(relevance("car",english))
+
+
+    def test_exact_title_outranks_prefix_with_extra_words(self):
+        exact=row("Moon phases","https://example.org/watch/exact",provider="Index")
+        longer=row("Moon phases for beginners","https://example.org/watch/long",provider="Index")
+        self.assertEqual([v["url"] for v in rank("moon phases",[longer,exact])],
+                         [exact["url"],longer["url"]])
+
+    def test_explicit_episode_format_is_not_penalized_for_short_duration(self):
+        from backend.mobster.video_search import relevance
+        short=row("Suits S01E06 review","https://example.org/watch/short",duration=120,provider="Index")
+        long=row("Suits S01E06 review","https://example.org/watch/long",duration=1200,provider="Index")
+        full=row("Suits S01E06","https://example.org/watch/full",duration=2400,provider="Index")
+        self.assertEqual(relevance("suits s1e6 review",short),relevance("suits s1e6 review",long))
+        self.assertIsNone(relevance("suits s1e6 review",full))
+        self.assertGreater(relevance("suits s1e6",full),relevance("suits s1e6",short))
+
+    def test_cjk_exact_title_above_substring(self):
+        exact=row("カレー","https://example.org/watch/exact",provider="Index")
+        longer=row("バターチキンカレー","https://example.org/watch/long",provider="Index")
+        self.assertEqual(rank("カレー",[longer,exact])[0]["url"],exact["url"])
+
+
+    def test_mixed_cjk_terms_preserve_names_and_numeric_intent(self):
+        from backend.mobster.video_search import relevance
+        good=row("バターチキンカレー recipe 2026","https://example.org/watch/good",provider="Index")
+        wrong_year=row("バターチキンカレー recipe 2025","https://example.org/watch/year",provider="Index")
+        wrong_word=row("バターチキンカレー recipes 2026","https://example.org/watch/word",provider="Index")
+        self.assertIsNotNone(relevance("カレー recipe 2026",good))
+        self.assertIsNone(relevance("カレー recipe 2026",wrong_year))
+        self.assertIsNone(relevance("カレー recipe 2026",wrong_word))
+
+
+    def test_autocomplete_prefix_does_not_relax_submitted_search(self):
+        good=row("Camera tutorial","https://example.org/watch/good",provider="Index")
+        wrong=row("Cooking tutorial","https://example.org/watch/wrong",provider="Index")
+        exact=row("Camera tut","https://example.org/watch/exact",provider="Index")
+        self.assertEqual(rank("camera tut",[good,wrong]),[])
+        self.assertEqual([x["url"] for x in rank("camera tut",[good,wrong,exact],suggestions=True)],
+                         [exact["url"],good["url"]])
+        self.assertEqual(rank("camera tu",[good],suggestions=True),[])

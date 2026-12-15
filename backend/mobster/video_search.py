@@ -237,14 +237,24 @@ def _is_cjk(ch):
         (0x3400,0x4dbf),(0x4e00,0x9fff),(0xf900,0xfaff),(0xac00,0xd7a3),(0x20000,0x2fa1f)))
 
 
+def cjk_query_parts(query):
+    """Separate bounded CJK words from other whole-token query terms."""
+    parts=tokens(query)
+    cjk=[part for part in parts if all(_is_cjk(ch) for ch in part)]
+    other=[part for part in parts if not all(_is_cjk(ch) for ch in part)]
+    if not cjk or sum(map(len,cjk))>32 or len(parts)>24:
+        return [],[]
+    return cjk,other
+
+
 def _cjk_title_match(query,title):
-    query=unicodedata.normalize("NFKC",query).casefold().strip()
-    if not query or not all(_is_cjk(ch) or ch.isspace() for ch in query):
+    cjk,other=cjk_query_parts(query)
+    if not cjk:
         return None
-    parts=query.split()
-    if sum(map(len,parts))>32: return None
-    title=unicodedata.normalize("NFKC",title).casefold()
-    return all(part in title for part in parts)
+    normalized=unicodedata.normalize("NFKC",title).casefold()
+    # Substring matching is limited to CJK terms. Latin and other terms,
+    # especially numbers and names, still require complete token matches.
+    return all(part in normalized for part in cjk) and set(other)<=set(tokens(title))
 
 
 def relevance(query,candidate):
@@ -253,7 +263,11 @@ def relevance(query,candidate):
     if requested and observed and observed!=requested: return None
     if not requested:
         cjk=_cjk_title_match(query,title)
-        if cjk is not None: return 75 if cjk else None
+        if cjk is not None:
+            if not cjk: return None
+            normalized_query=unicodedata.normalize("NFKC",query).casefold().strip()
+            normalized_title=unicodedata.normalize("NFKC",title).casefold().strip()
+            return 90 if normalized_query==normalized_title else 75
     q=tokens(_EPISODE.sub(" ",query)); t=tokens(_EPISODE.sub(" ",title))
     if not q: q=tokens(query)
     if not q: return None
@@ -268,6 +282,10 @@ def relevance(query,candidate):
     # Match whole consecutive tokens, not substrings such as 'car' in 'carpet'.
     phrase=any(t[i:i+len(q)]==q for i in range(len(t)-len(q)+1))
     score=round(60*coverage)+15*int(phrase)+10*int(prefix)
+    # Exact normalized titles outrank longer titles that merely start with
+    # the query. Keep equal scores stable for upstream quality signals.
+    if not requested and t==q:
+        score+=10
     if requested:
         score+=50 if observed==requested else 0
         if observed==requested:
@@ -275,11 +293,19 @@ def relevance(query,candidate):
             observed_entity=tokens(title[:_EPISODE.search(title).start()])
             if requested_entity and observed_entity==requested_entity: score+=30
             elif requested_entity and observed_entity and observed_entity!=requested_entity: score-=15
-        # Prefer a full episode over short clips only for explicit episode intent.
+        # A request for an episode review/trailer/clip is not a full-episode
+        # request. Do not penalize the format the user explicitly searched for.
+        formats={"review","recap","reaction","trailer","clip","explained"}
+        requested_formats=formats & set(q)
+        observed_formats=formats & set(t)
         d=duration_seconds(candidate.get("duration"))
-        if observed==requested and d>=900: score+=10
-        elif d and d<300: score-=10
-        if re.search(r"\b(review|recap|reaction|trailer|clip|explained)\b",title,re.I): score-=20
+        if requested_formats:
+            if requested_formats<=observed_formats: score+=20
+            else: score-=20
+        else:
+            if observed==requested and d>=900: score+=10
+            elif d and d<300: score-=10
+            if observed_formats: score-=20
     return max(0,score)
 
 
@@ -295,10 +321,50 @@ def identity(url):
     return urlunsplit((p.scheme,host.removeprefix("www."),p.path.rstrip("/") or "/",urlencode(sorted(pairs)),""))
 
 
-def rank(query,rows,*,semantic_keys=()):
+def suggestion_terms(query):
+    """A bounded final-word prefix, only for autocomplete (not submitted search)."""
+    words=tokens(query)
+    normalized=unicodedata.normalize("NFKC",query).casefold()
+    if (not words or len(words)>8 or episode(query) or
+            any(_is_cjk(ch) for ch in normalized) or
+            not normalized.endswith(words[-1]) or
+            not re.fullmatch(r"[a-z]{3,40}",words[-1]) or
+            any(not re.fullmatch(r"[a-z0-9]{1,40}",word) for word in words[:-1])):
+        return None
+    return words
+
+
+def suggestion_relevance(query,candidate):
+    score=relevance(query,candidate)
+    if score is not None:
+        return score
+    words=suggestion_terms(query)
+    if not words:
+        return None
+    title=tokens(candidate["title"])
+    if set(words[:-1])<=set(title) and any(word.startswith(words[-1]) for word in title):
+        return 15
+    return None
+
+
+def intent_conflict(query, title):
+    # Apply before optional semantic recall, so that recall cannot override
+    # an explicit whole-work or numbered episode request.
+    formats = {"review", "recap", "reaction", "trailer", "teaser", "clip", "explained", "preview"}
+    requested = episode(query)
+    words = set(tokens(query))
+    full = bool(re.search(r"\bfull\b",query,re.I))
+    if requested and episode(title) != requested:
+        return True
+    return bool((full or requested) and not words & formats and set(tokens(title)) & formats)
+
+
+def rank(query,rows,*,semantic_keys=(),suggestions=False):
     best={}
     for item in rows:
-        score=relevance(query,item)
+        if not suggestions and intent_conflict(query, item["title"]):
+            continue
+        score=(suggestion_relevance if suggestions else relevance)(query,item)
         key=identity(item["url"])
         # Only the trusted optional pretrained lane may admit a cross-language
         # match. Keep it below lexical/explicit alias matches and never for IDs.

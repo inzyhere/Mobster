@@ -56,7 +56,7 @@ def prune_batch(connection, *, limit=100):
         return max(0,cur.rowcount)
 
 
-def recall(connection,query,page,count):
+def recall(connection,query,page,count,*,safe_only=False):
     if type(page) is not int or not 0<=page<=MAX_PAGE or type(count) is not int or not 1<=count<=20:
         raise ValueError("invalid vector page")
     # Approximate retrieval is inappropriate for exact episode requests.
@@ -65,10 +65,11 @@ def recall(connection,query,page,count):
     vector=encode_title(query)
     if vector is None:
         return [],False
+    source="mobster_general_video_search_document" if safe_only else "mobster_video_search_document"
     with connection.cursor() as cur:
-        cur.execute("""SELECT d.title,d.watch_url,d.thumbnail_url,d.duration_seconds,d.published_at
+        cur.execute(f"""SELECT d.title,d.watch_url,d.thumbnail_url,d.duration_seconds,d.published_at
             FROM mobster_video_search_vector_v1 v
-            JOIN mobster_video_search_document d ON d.canonical_key=v.canonical_key
+            JOIN {source} d ON d.canonical_key=v.canonical_key
             WHERE d.admission_kind='primary_watch' AND d.title=v.source_title
               AND d.observed_at>=now()-interval '30 days'
             ORDER BY v.embedding <=> %s::vector

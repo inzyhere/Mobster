@@ -31,12 +31,29 @@ def probe_search(origin, query):
             or type(payload.get("has_more")) is not bool
             or not isinstance(payload.get("results"), list) or len(payload["results"]) > 10):
         raise ValueError("incompatible search contract")
+    from .video_search import public_url, document_page, video_navigation_url, identity
+    import hashlib
+    import re
+    seen=set()
     for result in payload["results"]:
         if not isinstance(result, dict) or not isinstance(result.get("url"), str):
             raise ValueError("invalid search result")
-        url = urlsplit(result["url"])
-        if url.scheme not in ("https","http") or not url.hostname or url.username is not None or url.password is not None:
-            raise ValueError("invalid result destination")
+        url=public_url(result["url"])
+        if (not url or document_page(url) or video_navigation_url(url)
+                or result.get("content_type")!="video"
+                or result.get("playback_policy")!="source_page_only"
+                or not isinstance(result.get("title"),str) or not result["title"].strip()):
+            raise ValueError("non-video or invalid search result")
+        key=identity(url)
+        if key in seen or result.get("video_id")!=hashlib.sha256(key.encode()).hexdigest():
+            raise ValueError("duplicate or invalid canonical video identity")
+        seen.add(key)
+    cursor=payload.get("next_cursor")
+    if payload["has_more"]:
+        if not isinstance(cursor,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,2048}",cursor):
+            raise ValueError("missing or invalid search continuation")
+    elif cursor is not None:
+        raise ValueError("unexpected search continuation")
     return {"contractReady": True, "resultCount": len(payload["results"]),
             "hasMore": payload["has_more"], "coverageVerified": False}
 

@@ -13,7 +13,7 @@ import unicodedata
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from urllib.parse import urlsplit
-from .video_search import public_url,document_page,row,identity,episode,tokens,_EPISODE,watch_page,specific_video_metadata,_is_cjk
+from .video_search import public_url,document_page,row,identity,episode,tokens,_EPISODE,watch_page,specific_video_metadata,cjk_query_parts,suggestion_terms
 from .video_query_expansion import variants
 
 MAX_XML=10*1024*1024
@@ -134,7 +134,7 @@ def import_documents(connection,documents):
     return len(documents)
 
 
-def search_index(connection,query,page,count):
+def search_index(connection,query,page,count,*,safe_only=False,suggestions=False):
     if type(page) is not int or not 0<=page<=100 or type(count) is not int or not 1<=count<=20:
         raise ValueError("invalid index page")
     terms=tokens(_EPISODE.sub(" ",query)) or tokens(query)
@@ -143,41 +143,72 @@ def search_index(connection,query,page,count):
     season,number=episode(query) or (None,None)
     alternatives = [" ".join(v) for v in variants(terms[:24])[1:]] if season is None else []
     normalized=unicodedata.normalize("NFKC",query).casefold().strip()
-    cjk_parts=normalized.split()
-    cjk=bool(cjk_parts and sum(map(len,cjk_parts))<=32 and
-             all(_is_cjk(ch) for part in cjk_parts for ch in part))
+    cjk_parts,other_parts=cjk_query_parts(query) if season is None else ([],[])
+    cjk=bool(cjk_parts)
+    source="mobster_general_video_search_document" if safe_only else "mobster_video_search_document"
+    prefix=suggestion_terms(query) if suggestions else None
     with connection.cursor() as cur:
-        if cjk:
+        if prefix:
+            # All tokens are restricted ASCII alphanumerics by suggestion_terms.
+            # Bind the tsquery; only the final term can be a prefix.
+            expression=" & ".join([*prefix[:-1],prefix[-1]+":*"])
+            cur.execute(f"""SELECT title,watch_url,thumbnail_url,duration_seconds,published_at
+                FROM {source}
+                WHERE admission_kind='primary_watch'
+                  AND observed_at >= now()-interval '30 days'
+                  AND title_tokens @@ to_tsquery('simple',%s)
+                ORDER BY (title_tokens @@ plainto_tsquery('simple',%s)) DESC,
+                    ts_rank_cd(title_tokens,to_tsquery('simple',%s)) DESC,
+                    published_at DESC NULLS LAST,canonical_key
+                LIMIT %s OFFSET %s""",(expression,term,expression,count+1,page*count))
+        elif cjk:
             # GIN character intersection narrows the candidate pool; exact
             # contiguous substring checks eliminate character-order false hits.
             # Bound query length and retain the same strict freshness gate.
             checks=" AND ".join("strpos(normalize(title,NFKC),%s)>0" for _ in cjk_parts)
             chars=sorted(set("".join(cjk_parts)))
-            cur.execute("""SELECT title,watch_url,thumbnail_url,duration_seconds,published_at
-                FROM mobster_video_search_document
+            other_check=" AND title_tokens @@ plainto_tsquery('simple',%s)" if other_parts else ""
+            other_params=(" ".join(other_parts),) if other_parts else ()
+            cur.execute(f"""SELECT title,watch_url,thumbnail_url,duration_seconds,published_at
+                FROM {source}
                 WHERE admission_kind='primary_watch'
                   AND observed_at >= now()-interval '30 days'
                   AND regexp_split_to_array(normalize(title,NFKC),'') @> %s::text[]
-                  AND """+checks+"""
+                  AND """+checks+other_check+"""
                 ORDER BY (normalize(title,NFKC)=%s) DESC,
                     published_at DESC NULLS LAST,canonical_key
-                LIMIT %s OFFSET %s""",(chars,*cjk_parts,normalized,count+1,page*count))
+                LIMIT %s OFFSET %s""",(chars,*cjk_parts,*other_params,normalized,count+1,page*count))
         elif alternatives:
             # Construct only fixed SQL fragments, bind every text argument.
             # Exact hits sort before expanded hits even on subsequent pages.
             conditions = " OR ".join("title_tokens @@ plainto_tsquery('simple',%s)" for _ in alternatives)
-            cur.execute("""SELECT title,watch_url,thumbnail_url,duration_seconds,published_at
-                FROM mobster_video_search_document
+            cur.execute(f"""SELECT title,watch_url,thumbnail_url,duration_seconds,published_at
+                FROM {source}
                 WHERE admission_kind='primary_watch'
                   AND observed_at >= now()-interval '30 days'
                   AND (title_tokens @@ plainto_tsquery('simple',%s) OR """+conditions+""")
                 ORDER BY (title_tokens @@ plainto_tsquery('simple',%s)) DESC,
+                    (lower(normalize(title,NFKC))=%s) DESC,
+                    (title_tokens @@ phraseto_tsquery('simple',%s)) DESC,
                     ts_rank_cd(title_tokens,plainto_tsquery('simple',%s)) DESC,
                     published_at DESC NULLS LAST,canonical_key
-                LIMIT %s OFFSET %s""",(term,*alternatives,term,term,count+1,page*count))
+                LIMIT %s OFFSET %s""",(term,*alternatives,term,normalized,term,term,count+1,page*count))
+        elif season is None:
+            # Apply the strongest lexical intent signals across the eligible
+            # corpus before LIMIT/OFFSET, not just within each returned page.
+            cur.execute(f"""SELECT title,watch_url,thumbnail_url,duration_seconds,published_at
+                FROM {source}
+                WHERE admission_kind='primary_watch'
+                  AND observed_at >= now()-interval '30 days'
+                  AND title_tokens @@ plainto_tsquery('simple',%s)
+                ORDER BY (lower(normalize(title,NFKC))=%s) DESC,
+                    (title_tokens @@ phraseto_tsquery('simple',%s)) DESC,
+                    ts_rank_cd(title_tokens,plainto_tsquery('simple',%s)) DESC,
+                    published_at DESC NULLS LAST,canonical_key
+                LIMIT %s OFFSET %s""",(term,normalized,term,term,count+1,page*count))
         else:
-            cur.execute("""SELECT title,watch_url,thumbnail_url,duration_seconds,published_at
-            FROM mobster_video_search_document
+            cur.execute(f"""SELECT title,watch_url,thumbnail_url,duration_seconds,published_at
+            FROM {source}
             WHERE admission_kind='primary_watch'
               AND title_tokens @@ plainto_tsquery('simple',%s)
               AND observed_at >= now()-interval '30 days'

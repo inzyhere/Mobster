@@ -1,0 +1,137 @@
+"""Bounded, origin-authorized primary watch-page revalidation."""
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from html.parser import HTMLParser
+import json
+import re
+import time
+from urllib.parse import urljoin, urlsplit
+
+from .video_search import (public_url, watch_page, video_navigation_url,
+                           duration_seconds, specific_video_metadata)
+from .video_sitemap_crawler import (MAX_ROBOTS, PublisherHTTPError, fetch,
+                                    robots_policy, same_origin)
+
+
+def target(url):
+    """Never put arbitrary query strings, session paths or player URLs in the queue."""
+    if not public_url(url) or not watch_page(url) or video_navigation_url(url):
+        return False
+    p = urlsplit(url)
+    return (not p.fragment and not p.query and p.netloc == p.hostname
+            and len(p.hostname) <= 253 and len(url.encode()) <= 2048
+            and re.fullmatch(r'/[\w./~-]+', p.path) is not None
+            and not set(p.path.split('/')) & {'.', '..'}
+            and not p.path.lower().endswith(('.mp4', '.webm', '.m3u8', '.mpd', '.pdf')))
+
+
+@dataclass(frozen=True)
+class Observation:
+    title: str
+    thumbnail: str
+    duration: int
+    rating: str | None
+    links: tuple
+    published: datetime | None
+
+
+class WatchPage(HTMLParser):
+    def __init__(self, url):
+        super().__init__()
+        self.url = url
+        self.videos = []
+        self.canonical = []
+        self.links = {}
+        self.jsonld = False
+        self.denied = False
+        self.primary = False
+
+    def handle_starttag(self, name, attrs):
+        a = dict(attrs)
+        rel = (a.get('rel') or '').lower().split()
+        if name == 'link' and 'canonical' in rel:
+            self.canonical.append(a.get('href'))
+        if name == 'meta':
+            key = (a.get('name') or a.get('property') or '').lower()
+            value = (a.get('content') or '').lower()
+            if key in ('robots', 'mobstervideobot') and re.search(
+                    r'\b(noindex|none|nofollow|noarchive|nosnippet|noimageindex)\b', value):
+                self.denied = True
+            if key == 'og:type':
+                if value.startswith('video.'):
+                    self.primary = True
+                else:
+                    self.denied = True
+        if name == 'a' and 'nofollow' not in rel and len(self.links) < 8:
+            link = urljoin(self.url, a.get('href') or '')
+            if link != self.url and target(link) and same_origin(link, self.url):
+                self.links[link] = None
+        if name == 'script':
+            self.jsonld = (a.get('type') or '').lower() == 'application/ld+json'
+
+    def handle_endtag(self, name):
+        if name == 'script':
+            self.jsonld = False
+
+    def handle_data(self, data):
+        if not self.jsonld:
+            return
+        todo = [json.loads(data)]
+        while todo:
+            node = todo.pop()
+            if isinstance(node, list):
+                todo.extend(node)
+            elif isinstance(node, dict):
+                kind = node.get('@type')
+                if kind == 'VideoObject':
+                    self.videos.append(node)
+                elif kind and any(word in str(kind) for word in ('Article', 'Blog', 'Posting', 'Review')):
+                    self.denied = True
+                todo.extend(node.values())
+
+    def observation(self):
+        if self.denied or not self.primary or self.canonical != [self.url] or len(self.videos) != 1:
+            return None
+        video = self.videos[0]
+        title = video.get('name')
+        thumb = public_url(video.get('thumbnailUrl'))
+        seconds = duration_seconds(video.get('duration'))
+        player = public_url(video.get('embedUrl')) or public_url(video.get('contentUrl'))
+        if (video.get('url', self.url) != self.url or not player or player == self.url or not same_origin(player, self.url)
+                or video.get('isAccessibleForFree') is not True
+                or any(k in video for k in ('expires', 'regionsAllowed', 'ineligibleRegion',
+                                            'requiresSubscription', 'hasPart', 'potentialAction'))
+                or not thumb or not same_origin(thumb, self.url) or urlsplit(thumb).query
+                or not isinstance(title, str) or len(title) > 300 or not seconds
+                or not specific_video_metadata(title, self.url, thumb)):
+            return None
+        rating = video.get('contentRating')
+        if video.get('isFamilyFriendly') is not True or rating not in ('TV-G', 'TV-Y', 'G'):
+            rating = None
+        published = None
+        try:
+            date = datetime.fromisoformat(video.get('uploadDate', ''))
+            if date.tzinfo is not None and date <= datetime.now(timezone.utc):
+                published = date
+        except (TypeError, ValueError):
+            pass
+        return Observation(title.strip(), thumb, seconds, rating, tuple(self.links), published)
+
+
+def observe(url, origin, fetcher=fetch, sleep=time.sleep):
+    if not target(url) or not same_origin(url, origin):
+        raise ValueError('outside publisher')
+    allowed, _, delay = robots_policy(fetcher(origin + '/robots.txt', origin, MAX_ROBOTS))
+    if not allowed(url):
+        return None, delay
+    sleep(delay)
+    try:
+        raw = fetcher(url, origin, 768 * 1024, accept='text/html', watch=True)
+    except PublisherHTTPError as error:
+        if error.status in (401, 403, 404, 410, 451) or error.has_redirect:
+            return None, delay
+        raise
+    page = WatchPage(url)
+    page.feed(raw.decode('utf-8'))
+    page.close()
+    return page.observation(), delay

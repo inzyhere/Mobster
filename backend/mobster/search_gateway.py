@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 import uuid
 from threading import BoundedSemaphore
 from urllib.error import HTTPError
@@ -96,7 +97,7 @@ def validate_response(raw, params):
 
 
 class SearchGateway:
-    def __init__(self, application, *, enabled=False, index_connection_factory=None, rust_enabled=True, cursor_secret=None, authenticate_bearer=None, profile_loader=None, vector_enabled=False, semantic=None):
+    def __init__(self, application, *, enabled=False, index_connection_factory=None, rust_enabled=True, cursor_secret=None, authenticate_bearer=None, profile_loader=None, vector_enabled=False, semantic=None, safe_only=False, discovery=None):
         self.application = application
         self.authenticate_bearer = authenticate_bearer
         self.profile_loader = profile_loader
@@ -104,7 +105,11 @@ class SearchGateway:
         self.semantic = semantic
         self.enabled = enabled
         self.index_connection_factory = index_connection_factory
-        self.rust_enabled = rust_enabled
+        self.safe_only = safe_only
+        self.discovery = discovery if safe_only else None
+        # The legacy Rust lane has no persisted review metadata. It must not
+        # bypass the general-audience policy, including suggestions.
+        self.rust_enabled = rust_enabled and not safe_only
         self.cursor_codec=VideoSearchCursor(cursor_secret) if cursor_secret is not None else None
         self.slots = BoundedSemaphore(4)
         # No environment proxies, redirects, credentials or caller-selected host.
@@ -193,12 +198,37 @@ class SearchGateway:
                 if len(raw)>MAX_RESPONSE: raise ValueError("oversized index response")
                 payload=validate_response(raw,local_params)
                 return indexed_rows(payload),payload["has_more"]
+            discovery_state = "idle"
             def durable(count,position):
+                nonlocal discovery_state
+                ticket = None
                 from .video_index import search_index
                 with self.index_connection_factory() as db:
                     with db.cursor() as cur:
                         cur.execute("SET LOCAL statement_timeout='1500ms'")
-                    return search_index(db,query,position,count)
+                    result=search_index(db,query,position,count,**({'safe_only':True} if self.safe_only else {}),
+                                        **({'suggestions':True} if params.get('kind')=='suggest' else {}))
+                    # Default coverage signal is a shared public topic count,
+                    # never an account history event or arbitrary query text.
+                    if self.discovery and not page and not position and params.get("kind") != "suggest":
+                        # Optional coordination must never roll back index retrieval.
+                        try:
+                            with db.transaction():
+                                discovery_state, ticket = self.discovery.consider(db, query, result[0])
+                        except Exception:
+                            discovery_state = "unavailable"
+                            ticket = None
+                    if (self.safe_only and page==0 and position==0 and count>=3
+                            and params.get("kind")!="suggest" and (not self.discovery or ticket)):
+                        from .video_discovery_topics import record_gap
+                        record_gap(db,query,len(result[0]))
+                if self.discovery and not page and not position and params.get("kind") != "suggest":
+                    try:
+                        self.discovery.start()
+                        self.discovery.dispatch(ticket)
+                    except Exception:
+                        discovery_state = "unavailable"
+                return result
             index_lanes=[]
             if self.index_connection_factory is not None:
                 index_lanes.append(("index",durable))
@@ -209,11 +239,10 @@ class SearchGateway:
                 if not index_lanes: rows=[]
                 else:
                     completed,_=gather([(name,lambda fn=fn:fn(limit,0)) for name,fn in index_lanes],deadline=2.5)
-                    rows=rank(query,[r for batch,_ in completed.values() for r in batch])[:limit]
+                    rows=rank(query,[r for batch,_ in completed.values() for r in batch],suggestions=True)[:limit]
                 return self.reply(start_response,"200 OK",{"query":query,"page":page,
                     "has_more":False,"results":rows,"source_label":"Mobster Video Search"})
-            # Serve our own index only. Provider APIs are offline ingestion
-            # tools, not query-time dependencies or substitutes for crawling.
+            # Provider responses never enter ranking directly.
             retrieval=list(index_lanes)
             # Rehearsal-only optional lane: never replace the base lexical lane,
             # never consume autocomplete or explicit episode requests.
@@ -224,7 +253,7 @@ class SearchGateway:
                     with self.index_connection_factory() as db:
                         with db.cursor() as cur:
                             cur.execute("SET LOCAL statement_timeout='1500ms'")
-                        return recall(db,query,position,count)
+                        return recall(db,query,position,count,**({'safe_only':True} if self.safe_only else {}))
                 retrieval.append(("vector",vector))
             if self.semantic is not None and self.index_connection_factory is not None and not episode(query) and limit>=2:
                 def semantic(count,position):
@@ -233,7 +262,7 @@ class SearchGateway:
                     with self.index_connection_factory() as db:
                         with db.cursor() as cur:
                             cur.execute("SET LOCAL statement_timeout='1500ms'")
-                        return recall(db,encoder,threshold,query,position,count)
+                        return recall(db,encoder,threshold,query,position,count,**({'safe_only':True} if self.safe_only else {}))
                 retrieval.append(("semantic",semantic))
             if not retrieval:
                 return self.reply(start_response,"503 Service Unavailable",{"code":"index_unavailable"})
@@ -242,26 +271,61 @@ class SearchGateway:
             names=[name for name,_ in retrieval]
             scope=self.cursor_codec.scope(query,limit,names,owner=owner) if self.cursor_codec else None
             state=VideoSearchCursor.initial(names,page)
+            seen=[]
             if "cursor" in params:
                 if not self.cursor_codec:
                     raise InvalidVideoCursor("cursor unavailable")
-                state=self.cursor_codec.resolve(params["cursor"],scope,page,names)
+                state,seen=self.cursor_codec.resolve_with_seen(params["cursor"],scope,page,names)
             each=limit//len(retrieval); extra=limit%len(retrieval)
-            lanes=[(name,lambda fn=fn,count=each+(i<extra),pos=state[name][0]:fn(count,pos))
-                   for i,(name,fn) in enumerate(retrieval) if not state[name][2]]
-            if not lanes:
-                return self.reply(start_response,"200 OK",{"query":query,"page":page,
-                    "has_more":False,"next_cursor":None,"results":[],"partial":False,
-                    "source_label":"Mobster Video Search"})
-            completed,failed=gather(lanes)
-            if not completed:
-                return self.reply(start_response,"503 Service Unavailable",{"code":"search_unavailable"})
-            rows=[row for batch,_ in completed.values() for row in batch]
-            following=VideoSearchCursor.advance(state,completed)
+            # Skip empty or duplicate-only retrieval windows without changing the
+            # public page number. All attempts share the normal time budget.
+            deadline=time.monotonic()+6.5
+            duplicates_suppressed=0
+            skipped_windows=0
+            skipped_empty_windows=0
+            partial=False
+            ranked=[]
+            following=state
+            known=set(seen)
+            for attempt in range(3):
+                lanes=[(name,lambda fn=fn,count=each+(i<extra),pos=following[name][0]:fn(count,pos))
+                       for i,(name,fn) in enumerate(retrieval) if not following[name][2]]
+                remaining=deadline-time.monotonic()
+                if not lanes or remaining<=0:
+                    break
+                completed,failed=gather(lanes,deadline=remaining)
+                if not completed:
+                    if attempt==0:
+                        return self.reply(start_response,"503 Service Unavailable",{"code":"search_unavailable"})
+                    partial=True
+                    break
+                rows=[row for batch,_ in completed.values() for row in batch]
+                following=VideoSearchCursor.advance(following,completed)
+                partial=partial or bool(failed)
+                semantic_keys={identity(item["url"]) for item in completed.get("semantic",([],False))[0]}
+                ranked=rank(query,rows,semantic_keys=semantic_keys) if semantic_keys else rank(query,rows)
+                removed=0
+                if self.cursor_codec:
+                    unique=[]
+                    for item in ranked:
+                        tag=self.cursor_codec.fingerprint(scope,item["video_id"])
+                        if tag in known:
+                            removed+=1
+                            continue
+                        unique.append(item)
+                        known.add(tag)
+                    ranked=unique
+                duplicates_suppressed+=removed
+                more=page<MAX_PAGE and any(not v[2] for v in following.values())
+                if ranked or not self.cursor_codec or not more or failed or attempt==2:
+                    break
+                if deadline-time.monotonic()<0.25:
+                    break
+                if removed:
+                    skipped_windows+=1
+                else:
+                    skipped_empty_windows+=1
             more=page<MAX_PAGE and any(not v[2] for v in following.values())
-            next_cursor=self.cursor_codec.issue(scope,page+1,following) if more and self.cursor_codec else None
-            semantic_keys={identity(item["url"]) for item in completed.get("semantic",([],False))[0]}
-            ranked = rank(query,rows,semantic_keys=semantic_keys) if semantic_keys else rank(query,rows)
             personalized = False
             if owner is not None and ranked:
                 try:
@@ -272,10 +336,18 @@ class SearchGateway:
                 except Exception:
                     # A failed account profile must never break base video retrieval.
                     personalized = False
+            next_cursor=None
+            if more and self.cursor_codec:
+                emitted=[self.cursor_codec.fingerprint(scope,item["video_id"]) for item in ranked]
+                next_cursor=self.cursor_codec.issue(scope,page+1,following,seen=[*seen,*emitted])
             return self.reply(start_response,"200 OK",{"query":query,"page":page,
-                "personalized":personalized,
+                "personalized":personalized,"duplicates_suppressed":duplicates_suppressed,
+                "skipped_duplicate_windows":skipped_windows,
+                "skipped_empty_windows":skipped_empty_windows,
                 "has_more":more,"next_cursor":next_cursor,
-                "results":ranked,"partial":bool(failed) or any(v[1] for v in following.values()),
+                "discovery":discovery_state,
+                "results":ranked,"partial":partial or discovery_state in ("partial","unavailable")
+                    or any(v[1] for v in following.values()),
                 "source_label":"Mobster Video Search"})
         except InvalidVideoCursor:
             return self.reply(start_response,"400 Bad Request",{"code":"invalid_search_cursor"})

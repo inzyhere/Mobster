@@ -347,6 +347,14 @@ fun MeScreen(
                     ) }
                     item { YouTubeAccountSection() }
                     item { FeedPersonalizationCard() }
+                    item {
+                        Text(
+                            "When video results are scarce, Mobster may send one common search word to external catalogues. Your account and history stay private.",
+                            modifier = Modifier.padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }

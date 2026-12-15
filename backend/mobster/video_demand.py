@@ -1,0 +1,250 @@
+"""Small per-process dispatcher with cross-instance PostgreSQL coalescing.
+
+Query text lives only for the bounded lookup; after a crash, a new request
+can reclaim an expired lookup. Once discovered, watch jobs survive restarts.
+"""
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone, timedelta
+from hashlib import sha256
+import hmac
+import logging
+import threading
+import time
+import unicodedata
+from urllib.parse import urlsplit
+import uuid
+
+from .video_discovery_providers import keyword, providers, public_words
+from .video_frontier import enqueue, run_one
+from .video_search import episode, rank, row, tokens, _EPISODE
+from .video_watch import target
+
+
+def insufficient(query, results):
+    ranked = rank(query, results)
+    strong = [r for r in ranked if r['relevance_tier'] >= 60]
+    if episode(query):
+        return not any(r['relevance_tier'] >= 110 for r in strong)
+    if len(strong) < 4 or len({r['domain'] for r in strong}) < 2:
+        return True
+    cutoff = datetime.now(timezone.utc) - timedelta(days=30)
+    for item in strong:
+        try:
+            if datetime.fromisoformat(item['published_at']) > cutoff:
+                return False
+        except (TypeError, ValueError, KeyError):
+            pass
+    return True
+
+
+def reserve(db, provider):
+    with db.cursor() as cur:
+        cur.execute("""INSERT INTO mobster_video_provider_budget AS b(provider,next_at)
+            VALUES (%s,now()+%s*interval '1 second')
+            ON CONFLICT(provider) DO UPDATE SET next_at=excluded.next_at
+            WHERE b.next_at<=now() RETURNING provider""", (provider.name, provider.interval))
+        return bool(cur.fetchone())
+
+
+class Discovery:
+    def __init__(self, connect, secret, sources=None):
+        self.connect = connect
+        self.secret = secret
+        self.sources = tuple(providers() if sources is None else sources)
+        self.capacity = threading.BoundedSemaphore(2)
+        self.workers = ThreadPoolExecutor(2, thread_name_prefix='demand')
+        self.slots = threading.BoundedSemaphore(5)
+        self.network = ThreadPoolExecutor(5, thread_name_prefix='catalogue')
+        self.wake = threading.Event()
+        self.lock = threading.Lock()
+        self.worker = None
+        self.sitemaps = ThreadPoolExecutor(1, thread_name_prefix="sitemap")
+        self.harvest = None
+
+    def start(self):
+        # Lazy startup after Gunicorn fork. Never run from a build/migration.
+        with self.lock:
+            if not self.worker or not self.worker.is_alive():
+                self.worker = threading.Thread(target=self.maintain, daemon=True, name='watch')
+                self.worker.start()
+
+    def consider(self, db, query, results):
+        if not insufficient(query, results):
+            return 'complete', None
+        normalized = ' '.join(unicodedata.normalize('NFKC', query).casefold().split())
+        if not public_words(normalized):
+            return 'limited', None
+        key = hmac.digest(self.secret, b'video-demand-v1\0'+normalized.encode(), sha256)
+        generation = uuid.uuid4()
+        with db.cursor() as cur:
+            cur.execute("SET LOCAL lock_timeout='50ms'")
+            cur.execute("SET LOCAL statement_timeout='150ms'")
+            cur.execute("""INSERT INTO mobster_video_demand AS d
+                VALUES (%s,%s,'discovering',now()+interval '20 seconds')
+                ON CONFLICT(fingerprint) DO UPDATE SET generation=excluded.generation,
+                    state=excluded.state,expires_at=excluded.expires_at
+                WHERE d.expires_at<=now() RETURNING generation""", (key, generation))
+            if cur.fetchone():
+                cur.execute("DELETE FROM mobster_video_validation WHERE fingerprint=%s", (key,))
+                return 'discovering', (key, generation, normalized)
+            cur.execute("""SELECT CASE WHEN EXISTS (
+                SELECT 1 FROM mobster_video_validation WHERE fingerprint=%s AND deadline>now())
+                THEN 'discovering' WHEN EXISTS (
+                SELECT 1 FROM mobster_video_validation WHERE fingerprint=%s)
+                THEN 'partial' ELSE state END FROM mobster_video_demand WHERE fingerprint=%s""",
+                        (key, key, key))
+            return cur.fetchone()[0], None
+
+    def dispatch(self, ticket):
+        if ticket is None:
+            return
+        if not self.capacity.acquire(False):
+            self.done(*ticket[:2], 'unavailable')
+            return
+        try:
+            future = self.workers.submit(self.discover, *ticket)
+        except Exception:
+            self.capacity.release()
+            raise
+        future.add_done_callback(lambda _: self.capacity.release())
+
+    def done(self, key, generation, state):
+        with self.connect() as db, db.cursor() as cur:
+            cur.execute("""UPDATE mobster_video_demand SET state=%s,
+                expires_at=now()+%s*interval '1 second'
+                WHERE fingerprint=%s AND generation=%s""",
+                (state, 300 if state in ('complete', 'limited') else 30, key, generation))
+
+    def submit(self, provider, word):
+        # Wall-clock expiry of a lookup does not necessarily stop a socket
+        # read. Keep unfinished requests in the same concurrency budget.
+        if not self.slots.acquire(False):
+            return None
+        try:
+            task = self.network.submit(lambda: list(provider.lookup(word)))
+        except Exception:
+            self.slots.release()
+            raise
+        task.add_done_callback(lambda _: self.slots.release())
+        return task
+
+    def prioritize(self, key, generation, query):
+        # Rust snapshots and approved sitemaps can already contain an exact
+        # match that is missing a current decision. Revisit it ahead of
+        # unrelated background work, even when all network providers fail.
+        terms = tokens(_EPISODE.sub(' ', query)) or tokens(query)
+        if not terms:
+            return
+        with self.connect() as db, db.cursor() as cur:
+            cur.execute("SET LOCAL statement_timeout='750ms'")
+            cur.execute("""SELECT d.title,d.watch_url FROM mobster_video_search_document d
+                JOIN mobster_video_crawl_source s ON s.origin='https://'||d.domain
+                WHERE s.enabled AND s.watch_allowed
+                  AND d.title_tokens @@ plainto_tsquery('simple',%s)
+                  AND NOT EXISTS (SELECT 1 FROM mobster_general_video_search_document g
+                                  WHERE g.canonical_key=d.canonical_key
+                                    AND g.admission_kind='primary_watch'
+                                    AND g.observed_at>=now()-interval '30 days')
+                ORDER BY d.observed_at DESC,d.canonical_key LIMIT 24""", (' '.join(terms[:24]),))
+            matches = [row(title, url, provider='index') for title, url in cur.fetchall()]
+            urls = [r['url'] for r in rank(query, filter(None, matches))]
+            if not urls:
+                return
+            cur.execute("""SELECT 1 FROM mobster_video_demand
+                WHERE fingerprint=%s AND generation=%s AND expires_at>now() FOR UPDATE""",
+                        (key, generation))
+            if not cur.fetchone():
+                return
+            count = enqueue(db, urls, 2, key)
+        if count:
+            self.wake.set()
+
+    def discover(self, key, generation, query):
+        state = 'unavailable'
+        try:
+            try:
+                self.prioritize(key, generation, query)
+            except Exception:
+                logging.warning("Local validation scheduling deferred")
+            word = keyword(query)
+            if not word:
+                state = 'limited'
+                return
+            with self.connect() as db:
+                allowed = [p for p in self.sources if reserve(db, p)]
+            tasks = {task: p for p in allowed if (task := self.submit(p, word)) is not None}
+            successes = 0
+            withheld = False
+            for task in as_completed(tasks, timeout=8):
+                provider = tasks[task]
+                try:
+                    matches = rank(query, task.result())
+                except Exception as error:
+                    headers = getattr(error, 'headers', None)
+                    retry = headers.get('Retry-After') if headers else None
+                    seconds = (int(retry) if retry and retry.isdecimal() and len(retry)<9
+                               else 86400 if retry else 60)
+                    with self.connect() as db, db.cursor() as cur:
+                        cur.execute("""UPDATE mobster_video_provider_budget SET
+                            failures=least(10,failures+1),
+                            next_at=greatest(next_at,now()+greatest(%s,60*(2^failures))*interval '1 second')
+                            WHERE provider=%s""", (seconds, provider.name))
+                    continue
+                urls = [r['url'] for r in matches if target(r['url'])]
+                with self.connect() as db, db.cursor() as cur:
+                    cur.execute("""SELECT 1 FROM mobster_video_demand
+                        WHERE fingerprint=%s AND generation=%s AND expires_at>now() FOR UPDATE""",
+                        (key, generation))
+                    if not cur.fetchone():
+                        return
+                    cur.execute("UPDATE mobster_video_provider_budget SET failures=0 WHERE provider=%s",
+                                (provider.name,))
+                    if provider.name == 'sepia':
+                        # Discovered origins are suggestions only. Never grant permissions.
+                        for origin in sorted({'https://'+urlsplit(url).hostname for url in urls})[:5]:
+                            cur.execute("""INSERT INTO mobster_video_crawl_source(origin)
+                                SELECT %s WHERE (SELECT count(*) FROM mobster_video_crawl_source
+                                WHERE NOT enabled)<500 ON CONFLICT DO NOTHING""", (origin,))
+                    queued = enqueue(db, urls, 2, key)
+                if queued:
+                    self.wake.set()
+                withheld |= bool(matches) and not queued
+                successes += 1
+                state = 'partial'
+                logging.info('video discovery provider=%s eligible_hints=%d queued=%d',
+                             provider.name, len(urls), queued)
+            if successes == len(self.sources) and successes:
+                state = 'limited' if withheld else 'complete'
+        except Exception:
+            logging.warning('Video discovery interrupted')
+        finally:
+            self.done(key, generation, state)
+
+    def maintain(self):
+        next_scan = 0
+        pause = 5
+        while True:
+            try:
+                self.wake.clear()
+                if time.monotonic() >= next_scan:
+                    next_scan = time.monotonic() + 60
+                    self.scan()
+                if run_one(self.connect):
+                    pause = 5
+                    continue
+            except Exception:
+                logging.warning('Video maintenance deferred')
+            pause = 5 if self.wake.wait(pause) else min(360, pause * 2)
+
+    def scan(self):
+        from .video_crawl_runner import run_round
+        if self.harvest is None or self.harvest.done():
+            self.harvest = self.sitemaps.submit(run_round, self.connect, max_sources=1)
+        with self.connect() as db, db.cursor() as cur:
+            cur.execute('DELETE FROM mobster_video_demand WHERE expires_at<=now()')
+            cur.execute("""SELECT d.watch_url FROM mobster_video_search_document d
+                JOIN mobster_video_crawl_source s ON s.origin='https://'||d.domain
+                WHERE s.enabled AND s.watch_allowed AND NOT EXISTS (
+                    SELECT 1 FROM mobster_video_watch_job j WHERE j.watch_url=d.watch_url)
+                ORDER BY d.observed_at DESC LIMIT 128""")
+            enqueue(db, [url for url, in cur.fetchall() if target(url)], 1)

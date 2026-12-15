@@ -311,6 +311,14 @@ impl Frontier {
 
     /// Insert a URL once. Duplicate discoveries never reset completed work or
     /// a currently leased job. Global and per-host caps bound disk growth.
+    /// A seed is acknowledged only after it exists in the persistent explicit lane.
+    pub fn has_explicit_seed(&self, url: &str, host: &str) -> Result<bool> {
+        Ok(self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM frontier WHERE url=?1 AND host=?2 AND depth=0)",
+            params![url,host], |row| row.get(0),
+        )?)
+    }
+
     pub fn enqueue(
         &mut self,
         url: &str,

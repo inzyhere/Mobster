@@ -108,17 +108,18 @@ def refresh_batch(connection,encoder,*,limit=16,after_key=None):
             "next_after_key":records[-1][0] if len(records)==limit else None}
 
 
-def recall(connection,encoder,threshold,query,page,count):
+def recall(connection,encoder,threshold,query,page,count,*,safe_only=False):
     if not 0.0<threshold<1.0 or not 0<=page<=100 or not 1<=count<=20:
         raise ValueError("invalid semantic bounds")
     # Exact episodes, identifiers/numbers and very short queries stay lexical.
     if episode(query) or any(ch.isdigit() for ch in query) or len(query.strip())<3:
         return [],False
     vector=encoder.encode([query],query=True)[0]
+    source="mobster_general_video_search_document" if safe_only else "mobster_video_search_document"
     with connection.cursor() as cur:
-        cur.execute("""SELECT d.title,d.watch_url,d.thumbnail_url,d.duration_seconds,d.published_at,
+        cur.execute(f"""SELECT d.title,d.watch_url,d.thumbnail_url,d.duration_seconds,d.published_at,
                 1-(v.embedding <=> %s::vector) AS similarity
-            FROM mobster_video_semantic_v1 v JOIN mobster_video_search_document d
+            FROM mobster_video_semantic_v1 v JOIN {source} d
               ON d.canonical_key=v.canonical_key
             WHERE v.model_id=%s AND v.source_title=d.title AND d.admission_kind='primary_watch'
               AND d.observed_at>=now()-interval '30 days'

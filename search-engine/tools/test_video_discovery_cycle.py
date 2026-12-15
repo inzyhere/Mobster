@@ -1,3 +1,4 @@
+from contextlib import closing
 import sqlite3
 import unittest
 from pathlib import Path
@@ -7,6 +8,12 @@ from video_discovery_cycle import merge_seeds, publisher_inventory, cycle, revie
 
 
 class DiscoveryCycleTests(unittest.TestCase):
+    def test_open_web_short_video_path_candidates(self):
+        from video_discovery_cycle import is_watch, merge_seeds
+        url="https://media.example.org/v/conference-talk"
+        self.assertTrue(is_watch(url))
+        self.assertEqual(merge_seeds([[url,"https://media.example.org/blog/v/article"]],{"media.example.org"}),[url])
+
     def test_seed_balance_and_review_boundary(self):
         urls=["https://a.org/watch/1","https://a.org/watch/2","https://b.org/watch/1",
               "https://evil.org/watch/1","https://a.org/search/videos/x"]
@@ -16,7 +23,7 @@ class DiscoveryCycleTests(unittest.TestCase):
     def test_read_only_inventory_never_approves_hosts(self):
         with TemporaryDirectory() as tmp:
             path=Path(tmp)
-            with sqlite3.connect(path/"frontier.sqlite") as db:
+            with closing(sqlite3.connect(path/"frontier.sqlite")) as db, db:
                 db.execute("CREATE TABLE host_link_edges(source_host,destination_host,last_seen_at)")
                 db.execute("CREATE TABLE frontier(url,host,depth,state,discovered_at)")
                 db.executemany("INSERT INTO host_link_edges VALUES(?,?,?)",[
@@ -30,7 +37,7 @@ class DiscoveryCycleTests(unittest.TestCase):
     def test_reviewed_links_feed_the_seed_lane(self):
         with TemporaryDirectory() as tmp:
             path=Path(tmp)
-            with sqlite3.connect(path/"frontier.sqlite") as db:
+            with closing(sqlite3.connect(path/"frontier.sqlite")) as db, db:
                 db.execute("CREATE TABLE frontier(url,host,depth,state,discovered_at)")
                 db.executemany("INSERT INTO frontier VALUES(?,?,?,?,?)",[
                     ("https://new.org/watch/one","new.org",1,"queued",100),
@@ -52,3 +59,42 @@ class DiscoveryCycleTests(unittest.TestCase):
             self.assertEqual(seen,["https://a.org/watch/1"])
             self.assertEqual(out["new_review_candidates"],1)
             self.assertFalse(out["database_applied"])
+
+    def test_existing_frontier_drains_without_new_seeds(self):
+        from unittest.mock import patch
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            calls=[]
+            def ingest(binary,data,exports,seeds,approved,**kw):
+                calls.append(seeds)
+                return {"snapshot":"example-snapshot"}
+            with patch("video_discovery_cycle.frontier_status",return_value={"ready":1}):
+                out=cycle(root/"node",root/"data",root/"work",["a.org"],[],
+                          run_discovery=lambda *a,**k:[],run_ingestion=ingest)
+            self.assertEqual(calls,[[]])
+            self.assertEqual(out["latest_snapshot"],"example-snapshot")
+
+
+    def test_observed_links_survive_sitemap_cooldown(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            data=root/"data"
+            data.mkdir()
+            with closing(sqlite3.connect(data/"frontier.sqlite")) as db, db:
+                db.execute("CREATE TABLE host_link_edges(source_host,destination_host,last_seen_at)")
+                db.execute("CREATE TABLE frontier(url,host,depth,state,discovered_at)")
+                db.executemany("INSERT INTO frontier VALUES(?,?,?,?,?)",[
+                    ("https://a.org/watch/next","a.org",1,"queued",100),
+                    ("https://a.org/blog/watch/article","a.org",1,"queued",101),
+                    ("https://unknown.org/watch/one","unknown.org",1,"queued",102)])
+            def discover(hosts,*args,**kwargs):
+                self.assertEqual(hosts,[])
+                return []
+            def ingest(binary,data,exports,seeds,approved,**kwargs):
+                self.assertEqual(seeds,["https://a.org/watch/next"])
+                return {"snapshot":"example-snapshot"}
+            from unittest.mock import patch
+            with patch("video_discovery_cycle.frontier_status",return_value={"ready":0}):
+                out=cycle(root/"node",data,root/"work",["a.org"],[],
+                          sitemap_hosts=[],run_discovery=discover,run_ingestion=ingest)
+            self.assertEqual(out["reviewed_link_candidates"],1)

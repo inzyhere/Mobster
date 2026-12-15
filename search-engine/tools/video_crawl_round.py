@@ -14,7 +14,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def crawl_round(binary, data, seeds, snapshot, pages, *, max_seconds=300, seed_only=False, run=subprocess.run):
+def crawl_round(binary, data, seeds, snapshot, pages, *, max_seconds=300, seed_only=False, seed_ack=None, run=subprocess.run):
     binary, data, seeds, snapshot = map(lambda p: Path(p).resolve(),
                                         (binary, data, seeds, snapshot))
     if type(pages) is not int or not 1 <= pages <= 1000:
@@ -38,7 +38,9 @@ def crawl_round(binary, data, seeds, snapshot, pages, *, max_seconds=300, seed_o
     # The existing Rust frontier deduplicates seeds and persists crawl progress.
     # The operator must not run another crawler against this data directory.
     node("init", data)
-    node("seed-file", seeds, data)
+    node("seed-file", seeds, data, *([seed_ack] if seed_ack is not None else []))
+    if seed_ack is not None and not Path(seed_ack).is_file():
+        raise RuntimeError("crawler did not return seed acknowledgements; rebuild the node")
     node("crawl-run", "-", pages, data, max_seconds, *(["seed-only"] if seed_only else []))
     node("export-video-snapshot-dir", snapshot, data)
     # Validate every shard with the existing projection parser. No --apply.

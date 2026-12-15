@@ -4,6 +4,8 @@
 No scheduler is installed by this command. Default: one cycle, local files only.
 """
 import argparse
+from contextlib import closing
+import sqlite3
 from datetime import datetime, timezone
 import fcntl
 import json
@@ -13,59 +15,108 @@ import shutil
 import time
 from urllib.parse import urlsplit, parse_qsl
 
-from discover_video_publishers import approved_hosts, atomic_write
+from discover_video_publishers import approved_hosts, atomic_write, load_state
 from video_discovery_cycle import cycle, publisher_inventory, group
 from mobster.video_search import public_url, document_page
-from video_ingestion import read_lines
+from video_ingestion import read_lines, candidate_host
 from video_dataset_rotation import rotate
 from common_crawl_cdx_manifest import latest_collection
 from bulk_video_archive import bootstrap
+from federated_video_catalogue import discover_with_bootstrap
+from public_topic_catalogue import discover_topics
+from lightweight_video_discovery import rotating_sample as sample_cdx
 from mobster.crawled_video_snapshot import directory_manifest, directory_batches, import_snapshot
 
 
-MAX_SCOPE=256
+LEGACY_SCOPE=256
 NEW_HOSTS_PER_CYCLE=12
+ACTIVE_SITEMAP_HOSTS=32
 
 
-def expand_scope(data,work,base,extra,archive_urls=()):
-    """Persist provisional crawl scope, not a content trust/approval list.
+def expand_scope(data,work,base,extra,archive_urls=(),*,now=None):
+    """Grow a durable registry; rotate bounded active sitemap batches.
 
-    All fetches still require Rust/Python public DNS, robots and redirect
-    policy; only the existing strict live video marker can enter the index.
+    Historical hosts remain eligible for frontier recovery and snapshot checks.
+    New hosts receive only provisional crawl scope, not index admission.
     """
-    path=work/"automatic-crawl-hosts.txt"
-    previous=approved_hosts(path,max_hosts=MAX_SCOPE) if path.exists() else []
-    hosts=list(dict.fromkeys(base+previous))
-    if len(hosts)>MAX_SCOPE:
-        raise ValueError("automatic crawl scope exceeds limit")
-    seen={group(h) for h in hosts}
-    added=[]
-    # Archive metadata is stronger discovery evidence than a URL shape alone,
-    # but never proof of current playback or permission to bypass policy.
-    archive_hosts={urlsplit(u).hostname for u in archive_urls if public_url(u) and not document_page(u)}
-    hints=[{'host':urlsplit(u).hostname,'example_url':u,'candidate_observations':1,
-            'observed_linking_publishers':0} for u in archive_urls if public_url(u)]
-    for item in [*hints,*publisher_inventory(data,set(hosts),extra)]:
-        host=item["host"]
-        url=item["example_url"]
-        if group(host) in seen or not public_url(url) or document_page(url):
-            continue
-        if host not in archive_hosts and item["candidate_observations"]<2 and not item["observed_linking_publishers"]:
-            continue
-        if len(hosts)>=MAX_SCOPE or len(added)>=NEW_HOSTS_PER_CYCLE:
-            break
-        hosts.append(host)
-        added.append(host)
-        seen.add(group(host))
-    atomic_write(path,("".join(h+"\n" for h in hosts)).encode())
-    # Rotate persisted batches of at most 32 origins; new additions get
-    # discovery priority without losing the historical crawl/import scope.
-    cursor_path=work/"automatic-sitemap-cursor.txt"
-    offset=int(cursor_path.read_text())%len(hosts) if cursor_path.exists() else 0
-    rotation=hosts[offset:]+hosts[:offset]
-    selected=list(dict.fromkeys(added+rotation))[:32]
-    atomic_write(cursor_path,str((offset+32-len(added))%len(hosts)).encode())
+    now=int(time.time()) if now is None else now
+    work=Path(work)
+    work.mkdir(parents=True,exist_ok=True)
+    legacy=work/"automatic-crawl-hosts.txt"
+    with closing(sqlite3.connect(work/"publisher-registry.sqlite",timeout=5)) as db, db:
+        db.execute("""CREATE TABLE IF NOT EXISTS publisher(
+            id INTEGER PRIMARY KEY,host TEXT UNIQUE NOT NULL,
+            last_selected INTEGER NOT NULL DEFAULT 0)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS registry_meta(
+            key TEXT PRIMARY KEY,value INTEGER NOT NULL)""")
+        columns={row[1] for row in db.execute("PRAGMA table_info(publisher)")}
+        for column in ("next_due","yield_score"):
+            if column not in columns:
+                db.execute(f"ALTER TABLE publisher ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
+        db.execute("CREATE INDEX IF NOT EXISTS publisher_rotation ON publisher(last_selected,id)")
+        db.execute("CREATE INDEX IF NOT EXISTS publisher_due ON publisher(next_due,last_selected,id)")
+        if not db.execute("SELECT 1 FROM registry_meta WHERE key='cycle'").fetchone():
+            previous=approved_hosts(legacy,max_hosts=LEGACY_SCOPE) if legacy.exists() else []
+            db.executemany("INSERT OR IGNORE INTO publisher(host) VALUES(?)",
+                           [(h,) for h in dict.fromkeys(base+previous)])
+            db.execute("INSERT INTO registry_meta VALUES('cycle',0)")
+        db.executemany("INSERT OR IGNORE INTO publisher(host) VALUES(?)",[(h,) for h in base])
+        hosts=[h for h, in db.execute("SELECT host FROM publisher ORDER BY id")]
+        exact=set(hosts)
+        groups={group(h) for h in hosts}
+        added=[]
+        strong={candidate_host(u) for u in archive_urls if public_url(u) and not document_page(u)}
+        hints=[{"host":candidate_host(u),"example_url":u,"candidate_observations":1,
+                "observed_linking_publishers":0} for u in archive_urls if public_url(u)]
+        for item in [*hints,*publisher_inventory(data,exact,extra)]:
+            host,url=item["host"],item["example_url"]
+            if (not host or host in exact or candidate_host(url)!=host
+                    or not public_url(url) or document_page(url)):
+                continue
+            if host not in strong and (group(host) in groups or
+                    (item["candidate_observations"]<2 and not item["observed_linking_publishers"])):
+                continue
+            if len(added)>=NEW_HOSTS_PER_CYCLE:
+                break
+            db.execute("INSERT INTO publisher(host) VALUES(?)",(host,))
+            hosts.append(host)
+            added.append(host)
+            exact.add(host)
+            groups.add(group(host))
+        # Preserve a fair lane for low-yield publishers. Only due publishers
+        # qualify, with newly discovered origins receiving bounded priority.
+        slots=ACTIVE_SITEMAP_HOSTS-len(added)
+        oldest=[h for h, in db.execute(
+            "SELECT host FROM publisher WHERE next_due<=? ORDER BY last_selected,id LIMIT ?",
+            (now,ACTIVE_SITEMAP_HOSTS+len(added)))]
+        productive=[h for h, in db.execute(
+            "SELECT host FROM publisher WHERE next_due<=? ORDER BY yield_score DESC,last_selected,id LIMIT ?",
+            (now,ACTIVE_SITEMAP_HOSTS+len(added)))]
+        fair=[h for h in oldest if h not in added][:(slots+1)//2]
+        selected=list(dict.fromkeys(added+fair+productive+oldest))[:ACTIVE_SITEMAP_HOSTS]
+        db.execute("UPDATE registry_meta SET value=value+1 WHERE key='cycle'")
+        sequence=db.execute("SELECT value FROM registry_meta WHERE key='cycle'").fetchone()[0]
+        db.executemany("UPDATE publisher SET last_selected=? WHERE host=?",
+                       [(sequence,h) for h in selected])
     return hosts,selected,added
+
+
+def update_discovery_schedule(work,hosts):
+    """Mirror durable publisher checkpoint outcomes into the scheduler."""
+    registry=work/"publisher-registry.sqlite"
+    if not registry.exists():
+        return
+    with closing(sqlite3.connect(registry,timeout=5)) as db, db:
+        for host in hosts:
+            path=work/"publisher-state"/(host+".json")
+            if not path.exists():
+                continue
+            state=load_state(path,"https://"+host)
+            # Unacknowledged URLs require queue admission, not a new fetch.
+            due=0 if state["urls"] else int(state["next_run"])
+            score=max(0,min(300,int(state.get("yield_score",0))))
+            db.execute("UPDATE publisher SET next_due=?,yield_score=? WHERE host=?",
+                       (due,score,host))
 
 
 def checked_database_url(expected_host):
@@ -113,11 +164,62 @@ def publish(snapshot, approved, dsn, *, encoder=None, batches=2):
     return {"eligible":eligible,"database_applied":True,"embeddings_written":written}
 
 
+def publication_target(dsn):
+    """Bind a retry checkpoint to the selected database, without credentials."""
+    import hashlib
+    p=urlsplit(dsn)
+    return hashlib.sha256(json.dumps([p.hostname,p.port or 5432,p.path,p.username],
+                                      separators=(",",":")).encode()).hexdigest()
+
+
+def checked_snapshot(work,value):
+    root=(work/"exports").resolve()
+    candidate=Path(value)
+    snapshot=candidate.resolve()
+    if candidate.is_symlink() or snapshot.parent!=root or not snapshot.is_dir():
+        raise ValueError("unexpected snapshot location")
+    return snapshot
+
+
+def pending_publication(work,dsn):
+    path=work/"pending-publication.json"
+    if not path.exists():
+        return None
+    with path.open("rb") as stream:
+        raw=stream.read(8193)
+    if len(raw)>8192:
+        raise ValueError("oversized publication checkpoint")
+    state=json.loads(raw)
+    if (not isinstance(state,dict) or state.get("version")!=1 or
+            state.get("target")!=publication_target(dsn) or
+            not isinstance(state.get("snapshot"),str)):
+        raise ValueError("publication checkpoint target mismatch")
+    return checked_snapshot(work,state["snapshot"])
+
+
+def save_pending_publication(work,dsn,snapshot):
+    atomic_write(work/"pending-publication.json",json.dumps({
+        "version":1,"target":publication_target(dsn),"snapshot":str(snapshot)
+    }).encode())
+
+
+def clear_pending_publication(work):
+    # A crash before clearing is safe: projection upserts are idempotent.
+    (work/"pending-publication.json").unlink(missing_ok=True)
+    fd=os.open(work,os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900,
               pages=100,seconds=120,max_maps=2,dsn=None,encoder=None,
               run_cycle=cycle,run_publish=publish,sleep=time.sleep,auto_discover=False,
               dataset_crawl=None,dataset_mib=768,dataset_partitions=4,existing_samples=(),
-              archive_parquet=(),archive_limit=120,archive_mib=24,run_archive=bootstrap):
+              archive_parquet=(),archive_limit=120,archive_mib=24,run_archive=bootstrap,
+              federated=False,run_catalogue=discover_with_bootstrap,lightweight_cdx=None,run_cdx=sample_cdx,
+              run_topics=discover_topics):
     if not 1<=cycles<=96 or not 300<=interval<=86400:
         raise ValueError("invalid cycle/interval bounds")
     if encoder is not None and not dsn:
@@ -137,6 +239,19 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
         if dataset_crawl=='latest':
             dataset_crawl=latest_collection()
             print(json.dumps({'selected_collection':dataset_crawl}),flush=True)
+        if lightweight_cdx and not auto_discover:
+            raise ValueError('lightweight CDX requires automatic discovery')
+        cdx_selection_status="disabled" if not lightweight_cdx else "ok"
+        if lightweight_cdx=='latest':
+            try:
+                lightweight_cdx=latest_collection()
+            except (OSError,ValueError,EOFError) as exc:
+                # An unavailable optional collection directory must not stop
+                # publisher discovery or the already persisted crawl frontier.
+                lightweight_cdx=None
+                cdx_selection_status="unavailable"
+                print(json.dumps({"cdx_collection_status":"unavailable",
+                                  "error_type":type(exc).__name__}),flush=True)
         for n in range(cycles):
             if min(shutil.disk_usage(data).free,shutil.disk_usage(work).free)<512*1024**2:
                 raise RuntimeError("disk reserve reached")
@@ -144,6 +259,28 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
             extra=[u for path in candidate_files for u in read_lines(path)]
             stage="discovery"
             try:
+                # Retry an already validated export before starting another
+                # crawl. A failed DB connection must not lose an idle frontier's
+                # last export or trigger unnecessary repeated crawling.
+                if dsn:
+                    stage="publication"
+                    retry=pending_publication(work,dsn)
+                    if retry is not None:
+                        scope=set(hosts)
+                        registry=work/"publisher-registry.sqlite"
+                        if auto_discover and registry.exists():
+                            with closing(sqlite3.connect(registry.resolve().as_uri()+"?mode=ro",uri=True,timeout=5)) as db:
+                                scope.update(h for h, in db.execute("SELECT host FROM publisher"))
+                        publication=run_publish(retry,scope,dsn,encoder=encoder)
+                        clear_pending_publication(work)
+                        last={"cycle":n+1,"status":"ok","latest_snapshot":str(retry),
+                              "publication_recovered":True,**publication,
+                              "cdx_collection_status":cdx_selection_status}
+                        atomic_write(work/"lifecycle-status.json",json.dumps(last).encode())
+                        print(json.dumps(last),flush=True)
+                        if n+1<cycles: sleep(interval)
+                        continue
+                stage="discovery"
                 if dataset_crawl:
                     stage="dataset"
                     paths=rotate(work/"datasets"/dataset_crawl,dataset_crawl,max_mib=dataset_mib,
@@ -168,20 +305,59 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
                     options["archive_candidates"]=archive_urls
                     extra.extend(archive_urls)
                     stage="discovery"
+                catalogue_urls=[]
+                if federated and auto_discover:
+                    stage="federated_discovery"
+                    catalogue_path=work/"federated-catalogue.json"
+                    catalogue_urls=run_catalogue(catalogue_path)
+                    options["catalogue_path"]=catalogue_path
+                    options["catalogue_candidates"]=catalogue_urls
+                    extra.extend(catalogue_urls)
+                    print(json.dumps({"federated_candidates":len(catalogue_urls)}),flush=True)
+                    stage="discovery"
+                topic_urls=[]
+                if federated and auto_discover:
+                    stage="public_topic_discovery"
+                    topic_path=work/"public-topic-catalogue.json"
+                    try:
+                        topic_urls=run_topics(topic_path,dsn=dsn)
+                    except (OSError,ValueError,EOFError) as exc:
+                        print(json.dumps({"public_topic_catalogue":"unavailable","error_type":type(exc).__name__}),flush=True)
+                    options["topic_path"]=topic_path
+                    options["topic_candidates"]=topic_urls
+                    extra.extend(topic_urls)
+                    stage="discovery"
+                cdx_urls=[]
+                if lightweight_cdx:
+                    stage="lightweight_cdx"
+                    cdx_work=work/"lightweight-cdx"/lightweight_cdx
+                    cdx_urls=run_cdx(cdx_work,lightweight_cdx)
+                    options["cdx_work"]=cdx_work
+                    options["cdx_candidates"]=cdx_urls
+                    extra.extend(cdx_urls)
+                    stage="discovery"
                 if auto_discover:
-                    hosts,selected,added=expand_scope(data,work,hosts,extra,archive_urls)
+                    hosts,selected,added=expand_scope(data,work,hosts,extra,[*catalogue_urls,*topic_urls,*archive_urls,*cdx_urls])
                     options["sitemap_hosts"]=selected
                     print(json.dumps({"automatic_scope":len(hosts),"new_hosts":added,
                                       "sitemap_hosts":len(selected)}),flush=True)
-                result=run_cycle(binary,data,work,hosts,extra,**options)
                 publication={"database_applied":False,"embeddings_written":0}
+                stage="discovery"
+                result=run_cycle(binary,data,work,hosts,extra,**options)
+                snapshot=None
                 if dsn and result["latest_snapshot"]:
                     stage="publication"
-                    snapshot=Path(result["latest_snapshot"]).resolve()
-                    if snapshot.parent!=(work/"exports").resolve():
-                        raise ValueError("unexpected snapshot location")
+                    snapshot=checked_snapshot(work,result["latest_snapshot"])
+                    save_pending_publication(work,dsn,snapshot)
+                if auto_discover:
+                    stage="discovery"
+                    update_discovery_schedule(work,selected)
+                if snapshot is not None:
+                    stage="publication"
                     publication=run_publish(snapshot,set(hosts),dsn,encoder=encoder)
-                last={"cycle":n+1,"status":"ok",**result,**publication,"archive_status":archive_status}
+                    clear_pending_publication(work)
+                last={"cycle":n+1,"status":"ok",**result,**publication,"archive_status":archive_status,
+                      "cdx_collection_status":cdx_selection_status}
             except Exception as exc:
                 last={"cycle":n+1,"status":"error","stage":stage,"error_type":type(exc).__name__,
                       "database_applied":False if stage!="publication" else None}
@@ -210,6 +386,8 @@ def main():
     p.add_argument("--rehearsal-host")
     p.add_argument("--embeddings",action="store_true")
     p.add_argument("--auto-discover",action="store_true",help="automatically expand bounded provisional crawl scope")
+    p.add_argument("--federated-catalogue",action="store_true",help="include public federated publisher catalogue discovery")
+    p.add_argument("--lightweight-cdx",help="rotate bounded public CDX range and publisher-prefix discovery; latest or collection ID")
     p.add_argument("--dataset-crawl",help="opt in to downloading additional URL-index partitions")
     p.add_argument("--dataset-mib",type=int,default=768)
     p.add_argument("--dataset-partitions",type=int,default=4)
@@ -218,7 +396,9 @@ def main():
     p.add_argument("--archive-limit",type=int,default=120)
     p.add_argument("--archive-mib",type=int,default=24)
     args=p.parse_args()
+    if args.federated_catalogue and not args.auto_discover: p.error("federated catalogue requires --auto-discover")
     if args.archive_parquet and not args.auto_discover: p.error("archive bootstrap requires --auto-discover")
+    if args.lightweight_cdx and not args.auto_discover: p.error('lightweight CDX requires --auto-discover')
     if args.dataset_crawl and not args.auto_discover: p.error("dataset rotation requires --auto-discover")
     if len(args.candidates)>8: p.error("at most eight candidate files")
     if args.embeddings and not args.apply_rehearsal: p.error("embeddings require rehearsal publication")
@@ -232,7 +412,8 @@ def main():
               max_maps=args.max_maps,dsn=dsn,encoder=encoder,auto_discover=args.auto_discover,
               dataset_crawl=args.dataset_crawl,dataset_mib=args.dataset_mib,
               dataset_partitions=args.dataset_partitions,existing_samples=args.existing_sample,
-              archive_parquet=args.archive_parquet,archive_limit=args.archive_limit,archive_mib=args.archive_mib)
+              archive_parquet=args.archive_parquet,archive_limit=args.archive_limit,archive_mib=args.archive_mib,
+              federated=args.federated_catalogue,lightweight_cdx=args.lightweight_cdx)
 
 
 if __name__=="__main__":

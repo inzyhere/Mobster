@@ -9,10 +9,15 @@ from pathlib import Path
 import re
 import sqlite3
 import time
+from urllib.parse import urlsplit
 
-from discover_video_publishers import approved_hosts, atomic_write, discover
-from video_ingestion import candidate_host, is_navigation, read_lines, ingest
+from discover_video_publishers import approved_hosts, atomic_write, discover, acknowledge
+from video_ingestion import candidate_host, is_navigation, read_lines, ingest, frontier_status
 from mobster.video_search import public_url, document_page
+from federated_video_catalogue import acknowledge_catalogue
+from public_topic_catalogue import acknowledge_topics
+from lightweight_video_discovery import acknowledge as acknowledge_cdx
+from open_web_video_seeds import WATCH as ARCHIVE_WATCH
 
 WATCH = re.compile(r"/(?:watch|watch-online|video|videos|episode|episodes|shorts|reels|talks|w)/[^/?]+", re.I)
 MAX_INVENTORY = 200
@@ -25,7 +30,8 @@ def group(host):
 
 def is_watch(url):
     return bool(candidate_host(url) and not is_navigation(url) and
-                (WATCH.search(url.split("?",1)[0]) or re.search(r"/watch\?v=[\w-]+",url)))
+                (WATCH.search(url.split("?",1)[0]) or
+                 re.search(ARCHIVE_WATCH,urlsplit(url).path,re.I) or re.search(r"/watch\?v=[\w-]+",url)))
 
 
 def publisher_inventory(data, approved, extra, *, now=None):
@@ -68,15 +74,19 @@ def reviewed_frontier_candidates(data, approved):
     path=Path(data)/"frontier.sqlite"
     if not path.exists() or not approved:
         return []
-    found=[]
+    lanes=defaultdict(list)
     with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=5)) as db:
-        for host in sorted(approved):
-            for url, in db.execute("""SELECT url FROM frontier
-                WHERE host=? AND depth>0 AND state='queued'
-                ORDER BY discovered_at DESC,url LIMIT 300""",(host,)):
-                if candidate_host(url)==host and is_watch(url):
-                    found.append(url)
-    return found
+        # Sitemap cooldowns are unrelated to links already in the frontier.
+        # Inspect a bounded shared window, then interleave exact approved hosts.
+        for url,host in db.execute("""SELECT url,host FROM frontier
+            WHERE depth>0 AND state='queued'
+            ORDER BY discovered_at ASC,url LIMIT 100000"""):
+            if (host in approved and len(lanes[host])<300 and
+                    candidate_host(url)==host and public_url(url) and
+                    not document_page(url) and is_watch(url)):
+                lanes[host].append(url)
+    return [lanes[h][i] for i in range(max(map(len,lanes.values()),default=0))
+            for h in sorted(lanes) if i<len(lanes[h])][:MAX_SEEDS]
 
 
 def merge_seeds(sources, approved, *, metadata_candidates=()):
@@ -103,7 +113,9 @@ def merge_seeds(sources, approved, *, metadata_candidates=()):
 
 
 def cycle(binary,data,work,hosts,extra,*,max_maps=2,pages=100,seconds=120,rounds=1,
-          run_discovery=discover,run_ingestion=ingest,sitemap_hosts=None,archive_candidates=()):
+          run_discovery=discover,run_ingestion=ingest,sitemap_hosts=None,archive_candidates=(),
+          catalogue_path=None,catalogue_candidates=(),cdx_work=None,cdx_candidates=(),
+          topic_path=None,topic_candidates=()):
     data,work=Path(data).resolve(),Path(work).resolve()
     if data==work or data in work.parents:
         raise ValueError("work directory must be outside crawler data")
@@ -114,19 +126,35 @@ def cycle(binary,data,work,hosts,extra,*,max_maps=2,pages=100,seconds=120,rounds
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         approved=set(hosts)
         sitemap=run_discovery(hosts if sitemap_hosts is None else sitemap_hosts,work/"publisher-state",work/"sitemap-seeds.txt",
-                              max_maps=max_maps)
+                              max_maps=max_maps,require_ack=True)
+        # Previously observed links can enter the seed queue independently
+        # of the sitemap schedule. The Rust origin policy still gates fetching.
         observed=reviewed_frontier_candidates(data,approved)
-        seeds=merge_seeds([observed,extra],approved,metadata_candidates=[*archive_candidates,*sitemap])
+        seeds=merge_seeds([cdx_candidates,observed,extra],approved,metadata_candidates=[*catalogue_candidates,*topic_candidates,*archive_candidates,*sitemap])
         atomic_write(work/"combined-seeds.txt",("".join(u+"\n" for u in seeds)).encode())
         result=None
-        if seeds:
+        acknowledged=0
+        # A persisted frontier is independent of fresh discovery output.
+        if seeds or frontier_status(data,approved)["ready"]:
             result=run_ingestion(binary,data,work/"exports",seeds,approved,
                                  rounds=rounds,pages=pages,seconds=seconds)
+            accepted=result.get("acknowledged_seeds",[])
+            acknowledged=acknowledge(work/"publisher-state",accepted)
+            if catalogue_path is not None:
+                acknowledge_catalogue(catalogue_path,set(accepted))
+            if cdx_work is not None:
+                acknowledge_cdx(cdx_work,set(accepted))
+            if topic_path is not None:
+                acknowledge_topics(topic_path,set(accepted))
         review=publisher_inventory(data,approved,extra)
         atomic_write(work/"publisher-review.json",json.dumps(review,ensure_ascii=False,indent=2).encode())
         summary={"approved_hosts":len(hosts),"sitemap_candidates":len(sitemap),
-                 "combined_seeds":len(seeds),"reviewed_link_candidates":len(observed),"new_review_candidates":len(review),
+                 "sitemap_acknowledged":acknowledged,"public_topic_candidates":len(topic_candidates),"combined_seeds":len(seeds),"reviewed_link_candidates":len(observed),"new_review_candidates":len(review),
                  "latest_snapshot":result["snapshot"] if result else None,
+                 "exported_records":result.get("exported_records",0) if result else None,
+                 "exported_shards":result.get("shards",0) if result else None,
+                 "seed_acknowledgements":len(set(accepted)) if result else 0,
+                 "frontier":frontier_status(data,approved),
                  "database_applied":False}
         atomic_write(work/"last-cycle.json",json.dumps(summary,indent=2).encode())
         print(json.dumps(summary),flush=True)

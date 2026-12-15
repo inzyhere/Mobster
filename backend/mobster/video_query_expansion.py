@@ -13,6 +13,18 @@ _GROUPS = (
     ("astronomy", "खगोलशास्त्र", "فلکیات"),
     ("documentary", "डॉक्यूमेंट्री", "دستاویزی"),
     ("animation", "एनिमेशन", "اینیمیشن"),
+    ("story", "कहानी", "کہانی", "kahani", "kahaani"),
+    ("shayari", "शायरी", "شاعری", "shairi"),
+    ("comedy", "कॉमेडी", "کامیڈی"),
+    ("song", "गाना", "گانا", "gaana", "gana"),
+    ("recipe", "रेसिपी", "ریسپی", "recipie"),
+    ("tutorial", "ट्यूटोरियल", "ٹیوٹوریل", "tutoral", "tutorials"),
+    ("interview", "साक्षात्कार", "انٹرویو", "interviews", "इंटरव्यू"),
+    ("highlights", "हाइलाइट्स", "جھلکیاں", "highlight"),
+    ("hindi", "हिंदी", "ہندی", "हिन्दी"),
+    ("urdu", "उर्दू", "اردو"),
+    ("dance", "नृत्य", "رقص", "nritya", "raqs"),
+    ("history", "इतिहास", "تاریخ", "itihaas", "itihas"),
 )
 _ALIASES = {word: group for group in _GROUPS for word in group}
 MAX_VARIANTS = 8
@@ -32,6 +44,10 @@ def variants(words):
     # unrecognized tokens unchanged (including names and numeric intent).
     for language in range(3):
         add(_ALIASES[word][language] if word in _ALIASES else word for word in original)
+    # Prefer one complete romanized form for known topics before single-word
+    # alternatives; never generate a phonetic rewrite of unknown names.
+    add(_ALIASES[word][3] if word in _ALIASES and len(_ALIASES[word])>3
+        else word for word in original)
     for i,word in enumerate(original):
         for alternative in _ALIASES.get(word,()):
             add(original[:i]+(alternative,)+original[i+1:])
@@ -42,3 +58,9 @@ def expanded_match(words, title_words):
     """Require every original concept via one complete alternative."""
     title = set(title_words)
     return any(set(variant)<=title for variant in variants(words)[1:])
+
+
+def topic_concept(word):
+    """Canonical key for reviewed topic aliases only, not arbitrary names."""
+    group=_ALIASES.get(word)
+    return group[0] if group else None

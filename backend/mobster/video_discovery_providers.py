@@ -1,0 +1,174 @@
+"""Public keyword discovery. Results are hints, never review or playback data."""
+from dataclasses import dataclass
+from typing import Callable, Iterable
+import json
+import os
+import re
+import unicodedata
+from urllib.parse import urlencode
+from urllib.request import Request, build_opener
+
+from .video_provider_discovery import NoRedirect
+from .video_search import peertube_page, archive_page, tokens, _EPISODE, row
+from .video_watch import target
+
+# One independently attested common word. Never send a phrase, rare identifier,
+# address, account id, user language/location, authorization header or history.
+_PRIVATE = re.compile(
+    r'\b(?:my|mine|me|our|password|passcode|token|secret|address|email|phone|private|'
+    r'login|patient|diagnosis|medical|bank|account|suicide|pregnant|hiv|cancer|porn|sex|'
+    r'depression|anxiety|therapy|prescription|disease|symptoms|pregnancy|abortion|'
+    r'addiction|assault|abuse|passport|ssn|otp|pin|key|wallet|near|address|family|'
+    r'मेरा|मेरी|पासवर्ड|میرا|پاسورڈ)\b', re.I)
+_WEAK = {'season', 'episode', 'movie', 'series', 'interviews', 'interview',
+         'tutorial', 'tutorials', 'highlights', 'music', 'official', 'live', 'songs'}
+
+
+def public_words(query):
+    text = unicodedata.normalize('NFKC', query).casefold().strip()
+    if len(text) > 100 or _PRIVATE.search(text):
+        return None
+    text = _EPISODE.sub(' ', text)
+    if any(c != ' ' and unicodedata.category(c)[0] not in 'LM' for c in text):
+        return None
+    words = tokens(text)
+    if not 1 <= len(words) <= 10:
+        return None
+    return words
+
+
+def keyword(query):
+    from wordfreq import get_frequency_dict
+    words = public_words(query)
+    if not words:
+        return None
+    choices = []
+    for word in words:
+        cjk = '\u3040' <= word[0] <= '\u30ff' or '\u4e00' <= word[0] <= '\u9fff'
+        if not (2 if cjk else 3) <= len(word) <= 20:
+            continue
+        language = ('ja' if cjk else 'hi' if '\u0900' <= word[0] <= '\u097f' else
+                    'ur' if '\u0600' <= word[0] <= '\u06ff' else
+                    'ru' if '\u0400' <= word[0] <= '\u04ff' else 'en')
+        frequency = get_frequency_dict(language, 'small').get(word)
+        if frequency:
+            choices.append((word in _WEAK, frequency, word))
+    return min(choices)[2] if choices else None
+
+
+@dataclass(frozen=True)
+class Provider:
+    name: str
+    lookup: Callable[[str], Iterable[dict]]
+    interval: int
+
+
+def _client():
+    return build_opener(NoRedirect())
+
+
+def _request(url, headers, body=None):
+    request = Request(url, headers={'Accept': 'application/json', **headers}, data=body)
+    with _client().open(request, timeout=3) as response:
+        raw = response.read(524289)
+    if len(raw) > 524288:
+        raise ValueError('oversized discovery response')
+    return json.loads(raw)
+
+
+def _hints(items, field):
+    if not isinstance(items, list) or len(items)>20:
+        raise ValueError('invalid discovery response')
+    for item in items:
+        if not isinstance(item, dict) or not target(item.get(field)):
+            continue
+        hit = row(item.get('title'), item[field], provider='candidate')
+        if hit:
+            yield hit
+
+
+def google(word):
+    # Programmable Search is web, not a Google Videos API. Restrict results
+    # to structured video hints and check the original publisher independently.
+    params = urlencode({'q': word+' more:pagemap:videoobject', 'safe': 'active',
+                        'cx': os.environ['MOBSTER_GOOGLE_CX'], 'num': 10})
+    data = _request('https://customsearch.googleapis.com/customsearch/v1?'+params,
+                    {'X-Goog-Api-Key': os.environ['MOBSTER_GOOGLE_SEARCH_KEY']})
+    return _hints(data.get('items', []), 'link')
+
+
+def brave(word):
+    params = urlencode({'q': word, 'safesearch': 'strict', 'count': 12})
+    data = _request('https://api.search.brave.com/res/v1/videos/search?'+params,
+                    {'X-Subscription-Token': os.environ['MOBSTER_BRAVE_SEARCH_KEY']})
+    return _hints(data['results'], 'url')
+
+
+def tavily_key():
+    # Reuse the deployed server-side variable. Reject ambiguous dual
+    # configuration rather than silently selecting a different billing account.
+    existing = os.getenv('MOBSTER_TAVILY_API_KEY', '').strip()
+    alternate = os.getenv('MOBSTER_TAVILY_KEY', '').strip()
+    if existing and alternate and existing != alternate:
+        return None
+    return existing or alternate or None
+
+
+def tavily_free_credit_available(usage):
+    """Require a known free plan, positive remaining credits, and no paid allowance.
+
+    Missing/nullable billing fields are ambiguous; stop rather than infer zero.
+    This supplements, not replaces, the provider-side hard spending stop.
+    """
+    if not isinstance(usage, dict):
+        return False
+    account, key = usage.get('account'), usage.get('key')
+    if not isinstance(account, dict) or not isinstance(key, dict):
+        return False
+    plan = account.get('current_plan')
+    if not isinstance(plan, str) or plan.strip().casefold() not in ('researcher', 'free', 'researcher (free)'):
+        return False
+    used, limit = account.get('plan_usage'), account.get('plan_limit')
+    paid, paid_limit = account.get('paygo_usage'), account.get('paygo_limit')
+    if not all(type(v) is int for v in (used, limit, paid, paid_limit)):
+        return False
+    # Leave one spare credit to reduce races with other users of the account.
+    if not (0 <= used < limit - 1 and 0 < limit <= 1000 and paid == paid_limit == 0):
+        return False
+    key_used, key_limit = key.get('usage'), key.get('limit')
+    if type(key_used) is not int or key_used < 0:
+        return False
+    if 'limit' not in key:
+        return False
+    return key_limit is None or (type(key_limit) is int and key_used < key_limit)
+
+
+def tavily(word):
+    key = tavily_key()
+    if not key:
+        raise ValueError('Tavily credential unavailable or ambiguous')
+    headers = {'Authorization': 'Bearer '+key}
+    if not tavily_free_credit_available(_request('https://api.tavily.com/usage', headers)):
+        raise ValueError('Tavily free-credit or spending status unverified')
+    body = json.dumps({'query': word+' video', 'max_results': 10, 'search_depth': 'basic',
+                       'auto_parameters': False, 'include_answer': False,
+                       'include_raw_content': False}).encode()
+    data = _request('https://api.tavily.com/search',
+                    {'Authorization': 'Bearer '+key,
+                     'Content-Type': 'application/json'}, body)
+    return _hints(data['results'], 'url')
+
+
+def providers():
+    # Key presence alone is never authorization to use credits or retain URLs.
+    yield Provider('sepia', lambda w: peertube_page(_client(), w, 0, 20)[0], 5)
+    yield Provider('archive', lambda w: archive_page(_client(), w, 0, 20)[0], 5)
+    grants = set(os.getenv('MOBSTER_FREE_URL_DISCOVERY', '').split(','))
+    for name, method, required in (
+        ('google', google, ('MOBSTER_GOOGLE_CX', 'MOBSTER_GOOGLE_SEARCH_KEY')),
+        ('brave', brave, ('MOBSTER_BRAVE_SEARCH_KEY',)),
+    ):
+        if name in grants and all(os.getenv(k) for k in required):
+            yield Provider(name, method, 3600)
+    if 'tavily' in grants and tavily_key():
+        yield Provider('tavily', tavily, 3600)

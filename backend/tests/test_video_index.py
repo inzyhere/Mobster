@@ -80,3 +80,40 @@ class VideoIndexTests(unittest.TestCase):
                     b'<video:platform relationship="deny">mobile</video:platform>'):
             xml=SITEMAP.replace(b'<video:duration>2418</video:duration>',tag)
             self.assertEqual(parse_sitemap(xml,"https://example.org/video-sitemap.xml"),[])
+
+
+    def test_mixed_cjk_retrieval_preserves_non_cjk_terms_before_pagination(self):
+        db=MagicMock()
+        cur=db.cursor.return_value.__enter__.return_value
+        cur.fetchall.return_value=[]
+        search_index(db,"カレー recipe 2026",2,10)
+        sql,args=cur.execute.call_args.args
+        self.assertIn("regexp_split_to_array",sql)
+        self.assertIn("title_tokens @@ plainto_tsquery('simple',%s)",sql)
+        self.assertEqual(args,(sorted(set("カレー")),"カレー","recipe 2026","カレー recipe 2026",11,20))
+
+
+    def test_exact_title_and_phrase_priority_apply_before_pagination(self):
+        db=MagicMock()
+        cur=db.cursor.return_value.__enter__.return_value
+        cur.fetchall.return_value=[]
+        search_index(db,"Camera lenses",2,10,safe_only=True)
+        sql,args=cur.execute.call_args.args
+        self.assertIn("FROM mobster_general_video_search_document",sql)
+        self.assertLess(sql.index("lower(normalize(title,NFKC))"),
+                        sql.index("phraseto_tsquery"))
+        self.assertLess(sql.index("phraseto_tsquery"),sql.index("LIMIT"))
+        self.assertEqual(args,("camera lenses","camera lenses",
+                               "camera lenses","camera lenses",11,20))
+
+    def test_expanded_search_prioritizes_original_query_before_phrase_and_limit(self):
+        db=MagicMock()
+        cur=db.cursor.return_value.__enter__.return_value
+        cur.fetchall.return_value=[]
+        search_index(db,"kahani india",1,10)
+        sql,args=cur.execute.call_args.args
+        order=sql.split("ORDER BY",1)[1]
+        self.assertLess(order.index("plainto_tsquery"),order.index("phraseto_tsquery"))
+        self.assertLess(order.index("phraseto_tsquery"),order.index("LIMIT"))
+        self.assertIn("कहानी india",args)
+        self.assertEqual(args[-2:],(11,10))

@@ -25,8 +25,20 @@ from video_ingestion import read_lines, candidate_host, is_navigation
 MAX_HOSTS = 32
 MAX_CANDIDATES = 10000
 MAX_PER_HOST = 300
-MAX_STATE = 4 * 1024 * 1024
+MAX_BUFFER = 5000
+MAX_STATE = 16 * 1024 * 1024
 REFRESH_SECONDS = 86400
+MIN_REFRESH_SECONDS = 21600
+MAX_REFRESH_SECONDS = 172800
+
+
+def failure_delay(failures):
+    return min(86400,3600*2**min(max(failures-1,0),5))
+
+
+def refresh_delay(yield_score):
+    # Candidate discovery yield, not a ranking or playback signal.
+    return MIN_REFRESH_SECONDS if yield_score>=40 else (REFRESH_SECONDS if yield_score>=1 else MAX_REFRESH_SECONDS)
 
 
 def atomic_write(path, data):
@@ -59,19 +71,35 @@ def load_state(path, origin):
     if not isinstance(state.get("urls"),list) or len(state["urls"])>MAX_PER_HOST:
         raise ValueError("invalid checkpoint URLs")
     host = urlsplit(origin).hostname
+    buffer=state.get("buffer",[])
+    if not isinstance(buffer,list) or len(buffer)>MAX_BUFFER:
+        raise ValueError("invalid checkpoint backlog")
     if any(not isinstance(u,str) or candidate_host(u)!=host or is_navigation(u)
-           for u in state["urls"]):
+           for u in [*state["urls"],*buffer]):
         raise ValueError("invalid checkpoint candidate")
     return state
 
 
-def discover_one(host, directory, max_maps, *, now=None, fetch=harvest):
+def discover_one(host, directory, max_maps, *, now=None, fetch=harvest, require_ack=False):
     now = int(time.time()) if now is None else now
     origin = "https://" + host
     path = directory / (host + ".json")
     state = load_state(path, origin)
+    if require_ack and state["urls"]:
+        return state["urls"], {"host":host,"status":"awaiting_admission","new":0,"total":len(state["urls"])}
     if now < state["next_run"]:
         return state["urls"], {"host":host,"status":"deferred","new":0,"total":len(state["urls"])}
+    # Drain an already fetched sitemap batch before making more HTTP requests.
+    # Each bounded seed batch remains persisted until its next due time.
+    buffer=state.get("buffer",[])
+    if buffer:
+        urls=buffer[:MAX_PER_HOST]
+        remaining=buffer[MAX_PER_HOST:]
+        delay=60 if remaining else (failure_delay(state.get("failures",0))
+              if state.get("failures",0) else (60 if state["pending"] else refresh_delay(state.get("yield_score",1))))
+        state.update(urls=urls,buffer=remaining,next_run=now+delay)
+        atomic_write(path,json.dumps(state).encode())
+        return urls,{"host":host,"status":"backlog","new":len(urls),"total":len(urls),"remaining":len(remaining)}
     # At the start of a new cycle refresh candidates, not prior database rows.
     pending = state["pending"]
     seen = state["seen"] if pending is not None else None
@@ -81,7 +109,8 @@ def discover_one(host, directory, max_maps, *, now=None, fetch=harvest):
         docs, following, done, requests = fetch(origin,pending,seen,max_maps=max_maps,
                                                 on_error=errors.append)
     except (OSError, ValueError, HTTPException) as exc:
-        state["next_run"] = now + 3600
+        failures=min(10,int(state.get("failures",0))+1)
+        state.update(failures=failures,next_run=now+failure_delay(failures))
         atomic_write(path,json.dumps(state).encode())
         return state["urls"], {"host":host,"status":"unavailable","error":type(exc).__name__}
     discovered = []
@@ -90,17 +119,29 @@ def discover_one(host, directory, max_maps, *, now=None, fetch=harvest):
         if (public_url(url) and candidate_host(url)==host and not is_navigation(url)
                 and specific_video_metadata(doc[4],url,doc[5])):
             discovered.append(url)
-    urls = list(dict.fromkeys(previous + discovered))[:MAX_PER_HOST]
-    # Avoid losing previous candidates on a failed first refresh.
+    # Harvest can return up to 5000 validated rows. Never truncate its
+    # remaining rows or sitemap frontier simply because the output batch is 300.
+    combined=list(dict.fromkeys(discovered))
+    # Preserve earlier small batches while an index is being traversed.
+    if len(previous)+len(combined)<=MAX_PER_HOST:
+        combined=list(dict.fromkeys(previous+combined))
+    if len(combined)>MAX_BUFFER:
+        raise ValueError("harvest exceeds candidate backlog budget")
+    urls,buffer=combined[:MAX_PER_HOST],combined[MAX_PER_HOST:]
     if errors and not urls:
-        urls = state["urls"]
-    complete = not following or len(urls)>=MAX_PER_HOST
-    state = {"origin":origin,"pending":None if complete else following,
-             "seen":[] if complete else done,"urls":urls,
-             "next_run":now+(REFRESH_SECONDS if complete else (3600 if errors else 60))}
+        urls=state["urls"]
+    complete=not following
+    failures=min(10,int(state.get("failures",0))+1) if errors else 0
+    score=(3*int(state.get("yield_score",0))+min(len(set(discovered)),300)+3)//4
+    # Cooldowns override refresh priority after a publisher error.
+    delay=failure_delay(failures) if errors else (refresh_delay(score) if complete else 60)
+    state={"origin":origin,"pending":None if complete else following,
+           "seen":[] if complete else done,"urls":urls,"buffer":buffer,
+           "yield_score":score,"failures":failures,
+           "next_run":now+(60 if buffer else delay)}
     atomic_write(path,json.dumps(state).encode())
     return urls, {"host":host,"status":"partial" if errors else "ok",
-                  "maps":requests,"new":len(set(urls)-set(previous)),"total":len(urls)}
+                  "maps":requests,"new":len(set(urls)-set(previous)),"total":len(urls),"remaining":len(buffer)}
 
 
 def approved_hosts(path, *, max_hosts=MAX_HOSTS):
@@ -113,7 +154,7 @@ def approved_hosts(path, *, max_hosts=MAX_HOSTS):
     return hosts
 
 
-def discover(hosts, directory, output, *, max_maps=2, workers=3, run=discover_one):
+def discover(hosts, directory, output, *, max_maps=2, workers=3, run=discover_one, require_ack=False):
     if not 1<=max_maps<=6 or not 1<=workers<=4:
         raise ValueError("invalid discovery budget")
     directory.mkdir(parents=True,exist_ok=True)
@@ -126,7 +167,7 @@ def discover(hosts, directory, output, *, max_maps=2, workers=3, run=discover_on
         for h in hosts:
             groups.setdefault(h.removeprefix("www."),[]).append(h)
         def group(items):
-            return [run(h,directory,max_maps) for h in items]
+            return [run(h,directory,max_maps,**({"require_ack":True} if require_ack else {})) for h in items]
         batches=[]
         with ThreadPoolExecutor(max_workers=workers) as pool:
             for result in pool.map(group,groups.values()):
@@ -140,6 +181,32 @@ def discover(hosts, directory, output, *, max_maps=2, workers=3, run=discover_on
         print(json.dumps({"candidates":len(urls),"hosts":len(hosts),
                           "indexed":False,"database_applied":False}),flush=True)
         return urls
+
+
+def acknowledge(directory, accepted):
+    """Remove only explicitly persisted seed URLs; replay after a crash is safe."""
+    if not accepted or not directory.is_dir():
+        return 0
+    by_host={}
+    for url in accepted:
+        host=candidate_host(url)
+        if host:
+            by_host.setdefault(host,set()).add(url)
+    count=0
+    with (directory/".discovery.lock").open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        for host,urls in by_host.items():
+            path=directory/(host+".json")
+            if not path.is_file():
+                continue
+            state=load_state(path,"https://"+host)
+            previous=state["urls"]
+            state["urls"]=[u for u in previous if u not in urls]
+            removed=len(previous)-len(state["urls"])
+            if removed:
+                atomic_write(path,json.dumps(state).encode())
+                count+=removed
+    return count
 
 
 def main():

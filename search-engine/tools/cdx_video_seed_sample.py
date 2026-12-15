@@ -121,13 +121,14 @@ def sample(crawl, prefixes, cap, *, opener=None, sleep=time.sleep):
                 raw=response.read(MAX_RESPONSE+1)
             batches.append(extract(raw,prefix,cap))
         except HTTPError as exc:
-            if exc.code==404:
-                batches.append([])
-                continue
-            failures.append({"prefix":prefix,"status":exc.code})
-            if exc.code in (429,503):
-                stopped=True
-                break
+            with exc:
+                if exc.code==404:
+                    batches.append([])
+                    continue
+                failures.append({"prefix":prefix,"status":exc.code})
+                if exc.code in (429,503):
+                    stopped=True
+                    break
         except (OSError,ValueError):
             failures.append({"prefix":prefix,"status":"unavailable"})
     # Round robin so one prefix cannot dominate the front of the seed file.

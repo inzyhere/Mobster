@@ -2723,6 +2723,12 @@ fn validate_query(raw: &str) -> Result<String, String> {
 }
 
 fn seed_frontier_from_file(frontier: &mut frontier::Frontier, input: &Path) -> Result<usize> {
+    seed_frontier_from_file_with_ack(frontier, input, None)
+}
+
+fn seed_frontier_from_file_with_ack(
+    frontier: &mut frontier::Frontier, input: &Path, mut acknowledged: Option<&mut Vec<String>>,
+) -> Result<usize> {
     const MAX_SEED_LINES: usize = 10_000;
     const PER_HOST_SEED_LIMIT: u32 = 1_000;
     let file = File::open(input).with_context(|| format!("open seed list {}", input.display()))?;
@@ -2758,6 +2764,11 @@ fn seed_frontier_from_file(frontier: &mut frontier::Frontier, input: &Path) -> R
         };
         if frontier.enqueue(&url, &host, 0, now, PER_HOST_SEED_LIMIT)? {
             accepted += 1;
+        }
+        if let Some(report) = acknowledged.as_mut() {
+            if frontier.has_explicit_seed(&url, &host)? {
+                report.push(raw.to_owned());
+            }
         }
     }
     Ok(accepted)
@@ -2921,6 +2932,9 @@ async fn run_crawl_daemon(seed: &str, data_dir: &Path) -> Result<()> {
                 }
                 crawler::CrawlOutcome::Disallowed { url } => {
                     info!(%url, "robots policy disallowed this URL");
+                }
+                crawler::CrawlOutcome::Rejected { url, reason } => {
+                    info!(%url, reason, "crawl URL rejected by safety policy");
                 }
                 crawler::CrawlOutcome::Deferred { url, retry_at } => {
                     info!(%url, retry_at, "crawl deferred");
@@ -3196,7 +3210,16 @@ async fn main() -> Result<()> {
             let input = args.get(1).ok_or_else(|| anyhow!("missing seed file path"))?;
             let data_dir = PathBuf::from(args.get(2).map(String::as_str).unwrap_or(DEFAULT_DATA_DIR));
             let mut frontier = frontier::Frontier::open(&data_dir.join("frontier.sqlite"))?;
-            let accepted = seed_frontier_from_file(&mut frontier, Path::new(input))?;
+            let accepted = if let Some(report_path) = args.get(3) {
+                let mut acknowledged = Vec::new();
+                let count = seed_frontier_from_file_with_ack(&mut frontier, Path::new(input), Some(&mut acknowledged))?;
+                // Caller supplies a fresh temporary file, never a live index file.
+                let report = std::fs::OpenOptions::new().write(true).create_new(true).open(report_path)?;
+                serde_json::to_writer(report, &acknowledged)?;
+                count
+            } else {
+                seed_frontier_from_file(&mut frontier, Path::new(input))?
+            };
             info!(accepted, "safe public URL seeds queued");
         }
         "common-crawl-hosts" => {
@@ -3250,6 +3273,9 @@ async fn main() -> Result<()> {
                 }
                 crawler::CrawlOutcome::Disallowed { url } => {
                     info!(%url, "robots policy disallowed this URL");
+                }
+                crawler::CrawlOutcome::Rejected { url, reason } => {
+                    info!(%url, reason, "crawl URL rejected by safety policy");
                 }
                 crawler::CrawlOutcome::Deferred { url, retry_at } => {
                     info!(%url, retry_at, "crawl deferred by origin or network policy");
@@ -3338,6 +3364,7 @@ async fn main() -> Result<()> {
                         }
                         Some(Ok(Ok(crawler::CrawlOutcome::NotModified {url}))) => info!(%url,"page unchanged"),
                         Some(Ok(Ok(crawler::CrawlOutcome::Disallowed {url}))) => info!(%url,"robots policy disallowed this URL"),
+                        Some(Ok(Ok(crawler::CrawlOutcome::Rejected {url,reason}))) => info!(%url,reason,"crawl URL rejected by safety policy"),
                         Some(Ok(Ok(crawler::CrawlOutcome::Deferred {url,retry_at}))) => info!(%url,retry_at,"crawl deferred by origin or network policy"),
                         Some(Ok(Err(error))) => {
                             warn!(%error,"crawl worker failed; draining before checkpoint");
@@ -4047,6 +4074,21 @@ mod tests {
         let (url, host) = normalize_url("https://Example.COM/path#section").unwrap();
         assert_eq!(url, "https://example.com/path");
         assert_eq!(host, "example.com");
+    }
+
+    #[test]
+    fn seed_ack_reports_existing_explicit_seeds_but_not_unadmitted_rows() {
+        let temp = tempfile::tempdir().unwrap();
+        let input = temp.path().join("seeds.txt");
+        fs::write(&input, "https://example.org/watch/one#fragment\nhttps://example.org/watch/two\nhttp://127.0.0.1/private\n").unwrap();
+        let mut frontier = frontier::Frontier::open(&temp.path().join("frontier.sqlite")).unwrap();
+        frontier.enqueue("https://example.org/watch/one", "example.org", 0, 1, 1000).unwrap();
+        for n in 0..999 {
+            frontier.enqueue(&format!("https://example.org/watch/existing-{n}"), "example.org", 0, 1, 1000).unwrap();
+        }
+        let mut acknowledged = Vec::new();
+        assert_eq!(seed_frontier_from_file_with_ack(&mut frontier, &input, Some(&mut acknowledged)).unwrap(), 0);
+        assert_eq!(acknowledged, vec!["https://example.org/watch/one#fragment".to_owned()]);
     }
 
     #[test]

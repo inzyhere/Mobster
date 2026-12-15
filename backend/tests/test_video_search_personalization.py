@@ -46,3 +46,50 @@ class SearchPersonalizationTests(unittest.TestCase):
         loader.assert_called_once_with(OWNER)
         self.assertFalse(result["personalized"])
         self.assertEqual(len(result["results"]),1)
+
+
+    def test_zero_strength_preserves_base_order_without_model(self):
+        rows=[dict(video_id="a",title="exact",relevance_tier=100),
+              dict(video_id="b",title="exact two",relevance_tier=100)]
+        with patch("backend.mobster.video_search_personalization.engine.rank_candidates") as model:
+            self.assertEqual(rerank(rows,"exact",{"personalization_strength":0},{}),rows)
+            model.assert_not_called()
+
+    def test_search_surface_uses_only_verified_video_feedback(self):
+        rows=[dict(video_id="a",title="camera",relevance_tier=100,
+                   thumbnail_url="https://example.org/preview.jpg",published_at="2026-12-01T00:00:00Z")]
+        events=[{"surface":"shorts","media_type":"video","title":"camera","creator":"Native creator"},
+                {"surface":"music","media_type":"audio","title":"song"},
+                {"surface":"search","media_type":"video","title":"lenses"}]
+        with patch("backend.mobster.video_search_personalization.adapt_profile",
+                   return_value={"feedback_events":events,"personalization_strength":0.65}), \
+             patch("backend.mobster.video_search_personalization.engine.rank_candidates",
+                   return_value=[]) as model:
+            self.assertEqual(rerank(rows,"camera",{},{}),rows)
+        prepared,profile=model.call_args.args
+        self.assertEqual(model.call_args.kwargs["surface"],"search")
+        self.assertEqual([e["title"] for e in profile["feedback_events"]],["camera","lenses"])
+        self.assertTrue(all(e["surface"]=="search" and not e["creator"] for e in profile["feedback_events"]))
+        self.assertEqual(events[0]["surface"],"shorts")
+        self.assertEqual(prepared[0]["upload_date"],"20261201")
+        self.assertEqual(prepared[0]["thumbnail"],rows[0]["thumbnail_url"])
+
+
+    def test_multilingual_history_reorders_ties_without_crossing_relevance(self):
+        rows=[dict(video_id="a",title="Camera equipment",relevance_tier=100),
+              dict(video_id="b",title="Camera कहानी",relevance_tier=100),
+              dict(video_id="c",title="Camera کہانی",relevance_tier=60)]
+        profile={"personalization_strength":1,
+                 "searched_queries":["kahani","story","kahaani"]}
+        with patch("backend.mobster.video_search_personalization.engine.rank_candidates",
+                   return_value=[{"url":"indexed-video:"+r["video_id"]} for r in rows]):
+            self.assertEqual([r["video_id"] for r in rerank(rows,"camera",profile,{})],["b","a","c"])
+            self.assertEqual([r["video_id"] for r in rerank(rows,"camera",{}, {})],["a","b","c"])
+            self.assertEqual([r["video_id"] for r in rerank(rows,"camera",
+                dict(profile,disliked_titles=["کہانی"]),{})],["a","b","c"])
+
+    def test_history_interest_excludes_active_query_and_bounds_counts(self):
+        from backend.mobster.video_search_personalization import _history_interests
+        self.assertEqual(_history_interests({"searched_queries":["kahani"]*30},"कहानी"),{})
+        self.assertEqual(_history_interests({"searched_queries":["kahani"]*30},"camera"),
+                         {"topic:story":3})

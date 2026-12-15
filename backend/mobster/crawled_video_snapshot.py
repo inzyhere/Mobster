@@ -63,7 +63,21 @@ def import_snapshot(connection,docs):
             published_at=excluded.published_at,admission_kind=excluded.admission_kind,season_number=excluded.season_number,
             episode_number=excluded.episode_number,observed_at=excluded.observed_at
           WHERE mobster_video_search_document.domain=excluded.domain
-            AND mobster_video_search_document.observed_at<=excluded.observed_at""",docs)
+            AND mobster_video_search_document.observed_at<=excluded.observed_at
+            AND (mobster_video_search_document.observed_at<excluded.observed_at
+                 OR (mobster_video_search_document.watch_url,
+                     mobster_video_search_document.publisher_sitemap,
+                     mobster_video_search_document.title,
+                     mobster_video_search_document.thumbnail_url,
+                     mobster_video_search_document.duration_seconds,
+                     mobster_video_search_document.published_at,
+                     mobster_video_search_document.admission_kind,
+                     mobster_video_search_document.season_number,
+                     mobster_video_search_document.episode_number)
+                 IS DISTINCT FROM
+                    (excluded.watch_url,excluded.publisher_sitemap,excluded.title,
+                     excluded.thumbnail_url,excluded.duration_seconds,excluded.published_at,
+                     excluded.admission_kind,excluded.season_number,excluded.episode_number))""",docs)
     return len(docs)
 
 SHARD_ROWS=500
