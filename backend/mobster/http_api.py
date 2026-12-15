@@ -40,6 +40,24 @@ _MAX_BODY_BYTES = 64 * 1024
 _ALLOWED_SURFACES = {"home", "shorts", "topic", "creator", "music", "live"}
 
 
+
+def native_media_options(query):
+    # Only the existing exact opt-in queries and known quality tiers are accepted.
+    if query=="thumbnail=1":
+        return {"include_thumbnail":True}
+    if query=="caption=1":
+        return {"include_caption":True}
+    if query=="qualities=1":
+        return {"include_qualities":True}
+    if query=="quality=0":
+        return {"include_caption":True}
+    if query in {"quality="+str(tier) for tier in (144,240,360,480,720,1080)}:
+        return {"include_caption":True,"quality":int(query.split("=")[1])}
+    if query.startswith(("quality=","qualities=")):
+        raise ValueError("invalid native video quality")
+    return {}
+
+
 class MediaDeliveryAdapter(Protocol):
     """Trusted signer for published catalogue objects whose stored object-version snapshot still matches storage."""
 
@@ -729,8 +747,7 @@ class FeedHttpApi:
                     result = set_avatar(connection, account_id, self._read_json(environ))
                 else:
                     result = resolve_asset(connection, account_id, asset_grant_match.group(1), self.media_delivery,
-                        **({"include_thumbnail": True} if environ.get("QUERY_STRING") == "thumbnail=1" else
-                            {"include_caption": True} if environ.get("QUERY_STRING") == "caption=1" else {}))
+                        **native_media_options(environ.get("QUERY_STRING", "")))
                     if result is None:
                         return self._response(start_response, "503 Service Unavailable",
                             self._problem(request_id, 503, "media_unavailable", "Media unavailable"))
@@ -780,8 +797,7 @@ class FeedHttpApi:
                     raise PermissionError("sign-in is required")
                 from .community_service import resolve_post_media
                 result = resolve_post_media(connection, account_id, community_media_match.group(1), self.media_delivery,
-                    **({"include_thumbnail": True} if environ.get("QUERY_STRING") == "thumbnail=1" else
-                            {"include_caption": True} if environ.get("QUERY_STRING") == "caption=1" else {}))
+                    **native_media_options(environ.get("QUERY_STRING", "")))
                 if result is None:
                     return self._response(start_response, "503 Service Unavailable",
                         self._problem(request_id, 503, "media_unavailable", "Media unavailable"))
