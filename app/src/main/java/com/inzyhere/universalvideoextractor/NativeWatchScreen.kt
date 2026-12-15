@@ -1395,7 +1395,9 @@ internal fun ResolvedMediaPlayer(
                 onMetadata(json.optString("description"))
                 val subtitleArray = json.optJSONArray("subtitles")
                 subtitleConfigurations = buildList {
-                    var defaultTrackAssigned = false
+                    val nativeTrack = MobsterNativeCaption.configuration(json, pageUrl)
+                    nativeTrack?.let { add(it) }
+                    var defaultTrackAssigned = nativeTrack != null
                     if (subtitleArray != null) for (index in 0 until subtitleArray.length()) {
                         val track = subtitleArray.optJSONObject(index) ?: continue
                         val trackUrl = track.optString("url")
