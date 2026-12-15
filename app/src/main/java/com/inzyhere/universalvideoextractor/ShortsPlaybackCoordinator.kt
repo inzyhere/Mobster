@@ -217,14 +217,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
                 if (updated != tuning) {
                     tuning = updated
                     preloadPolicy.tuning = updated
-                    dynamicLoadControl.updatePolicy(
-                        updated.minBufferMs,
-                        updated.maxBufferMs,
-                        updated.playbackBufferMs,
-                        updated.rebufferMs,
-                        if (updated.preloadDepth >= 2) 12 * 1024 * 1024 else 8 * 1024 * 1024,
-                        prioritizeTimeOverSize = true
-                    )
+                    adaptiveQualityController.refreshPolicy()
                     if (!poolAllowed()) discardStandby()
                     preloadManager.invalidate()
                     if (preloadPolicy.currentIndex != C.INDEX_UNSET) {

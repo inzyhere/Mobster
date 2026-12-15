@@ -329,3 +329,29 @@ storage, token reader and inventory validation dependencies. Four repository
 regression tests added; full backend suite unavailable. No real HLS storage
 redirect, client renewal or streaming latency benchmark performed. No
 production mutation, migration, dependency, deployment, APK or CI dispatch.
+
+## Android adaptive buffer ownership checkpoint
+
+Home and Shorts previously allowed the device/network tuning observer and
+active adaptive controller to overwrite the same mutable load-control policy.
+A tuning update could temporarily replace low-memory or delivery-recovery
+thresholds with generic preload defaults. The observers now update preload
+depth/window as before, but request a fresh decision from the existing
+adaptive controller rather than writing active buffer thresholds directly.
+The active controller is authoritative after initialization. Equal normalized
+load-control policy updates no longer republish the policy.
+
+Existing Live/VOD thresholds and delivery, memory, startup and recovery
+priority order were extracted into a pure Kotlin decision helper. No
+threshold retuning, new player, source replacement, network request or
+additional adaptive algorithm was introduced.
+
+The exact helper Git blob 806e2bc77a3b2cfc4b344acff6b81e0775a7f7b9 was
+compiled locally with kotlinc and passed all 32 Boolean signal combinations
+against the existing threshold values and bounds. Four repository JUnit
+tests were added but the full Android build and JUnit execution were not
+performed. Static source audit confirmed that the two tuning observers no
+longer directly update the shared load control. Device measurements, actual
+buffering behavior, promoted Shorts standby adaptive ownership and native
+grant renewal remain pending. No production mutation, schema change,
+deployment, APK build or CI dispatch.
