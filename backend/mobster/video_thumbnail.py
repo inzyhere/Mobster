@@ -3,7 +3,6 @@
 This is a derivative, not a safety verdict. Never fetch a URL supplied by users.
 """
 import hashlib
-import os
 import re
 import subprocess
 import tempfile
@@ -11,10 +10,37 @@ import time
 from pathlib import Path
 
 from .comment_image import normalize_comment_image
+from .storage_lifecycle import quota_limits, reserve_capacity
 
 MAX_POSTER_BYTES = 256 * 1024
 DEFAULT_SOURCE_LIMIT = 128 * 1024**2
 HASH = re.compile(r"[0-9a-f]{64}")
+WORKER_LOCK = "mobster:video-poster-worker:v1"
+
+# Source eligibility must agree with the generation and cleanup paths.
+SOURCE_GATE = """c.source_type='catalogue_asset' AND c.media_type='video'
+              AND c.mime_type IN ('video/mp4','video/webm')
+              AND c.visibility='public' AND c.publication_state='published'
+              AND c.rights_state='cleared' AND c.moderation_state='approved'
+              AND c.safety_state IN ('clean','unscanned') AND c.availability_state='available'
+              AND c.deleted_at IS NULL AND a.account_status='active'
+              AND u.creator_account_id=c.creator_account_id AND u.state='verified'
+              AND u.storage_provider='neon_object_storage'
+              AND u.storage_object_key='private/fluxhub/immutable/' || c.content_id::text || '/' || u.verified_sha256
+              AND u.object_version IS NOT NULL"""
+
+
+def _worker_lock(cur):
+    cur.execute("SELECT pg_try_advisory_xact_lock(hashtextextended(%s,0))",(WORKER_LOCK,))
+    return cur.fetchone()[0]
+
+
+def _source_still_eligible(cur, cid, digest, owner):
+    cur.execute("""SELECT 1 FROM content_item c JOIN fluxhub_upload_session u ON u.content_id=c.content_id
+        JOIN fluxhub_account a ON a.account_id=c.creator_account_id
+        WHERE c.content_id=%s AND u.verified_sha256=%s AND c.creator_account_id=%s AND """ + SOURCE_GATE,
+        (cid,digest,owner))
+    return cur.fetchone() is not None
 
 
 def poster_key(content_id, source_sha):
@@ -72,41 +98,55 @@ def download_bounded(storage, key, destination, size, digest):
 def process_one(connection, storage, *, source_limit=DEFAULT_SOURCE_LIMIT):
     if type(source_limit) is not int or not 1 <= source_limit <= 512*1024**2:
         raise ValueError("invalid poster source limit")
-    # Serialize this low-throughput maintenance lane across workers.
-    # Commit or rollback releases the lock; no abandoned processing state.
+    if getattr(storage,"PROVIDER",None) != "neon_object_storage":
+        raise ValueError("configured platform storage required")
     with connection.cursor() as cur:
-        cur.execute("SELECT pg_try_advisory_xact_lock(hashtextextended(%s,0))",
-                    ("mobster:video-poster-worker:v1",))
-        if not cur.fetchone()[0]:
+        if not _worker_lock(cur):
             return False
         cur.execute("""SELECT c.content_id::text,u.storage_object_key,u.verified_sha256,
-                              u.object_version,u.actual_size_bytes
+                              u.object_version,u.actual_size_bytes,c.creator_account_id::text,
+                              t.content_id IS NOT NULL
             FROM content_item c JOIN fluxhub_upload_session u ON u.content_id=c.content_id
             JOIN fluxhub_account a ON a.account_id=c.creator_account_id
             LEFT JOIN mobster_video_thumbnail t ON t.content_id=c.content_id
-            WHERE c.source_type='catalogue_asset' AND c.media_type='video'
-              AND c.mime_type IN ('video/mp4','video/webm')
-              AND c.visibility='public' AND c.publication_state='published'
-              AND c.rights_state='cleared' AND c.moderation_state='approved'
-              AND c.safety_state IN ('clean','unscanned') AND c.availability_state='available'
-              AND c.deleted_at IS NULL AND a.account_status='active'
-              AND u.creator_account_id=c.creator_account_id AND u.state='verified'
-              AND u.storage_provider='neon_object_storage'
+            WHERE """ + SOURCE_GATE + """
               AND u.actual_size_bytes BETWEEN 1 AND %s
-              AND u.storage_object_key='private/fluxhub/immutable/' || c.content_id::text || '/' || u.verified_sha256
-              AND u.object_version IS NOT NULL
               AND (t.content_id IS NULL OR (t.source_sha256=u.verified_sha256 AND t.state='pending'
+                    AND t.owner_id=c.creator_account_id AND t.reserved_bytes>0
                     AND t.attempts<3 AND t.next_attempt_at<=now()))
-            ORDER BY c.published_at DESC,c.content_id LIMIT 1 FOR UPDATE OF c SKIP LOCKED""",(source_limit,))
+            ORDER BY (t.content_id IS NOT NULL) DESC,c.published_at DESC,c.content_id
+            LIMIT 1 FOR UPDATE OF c SKIP LOCKED""",(source_limit,))
         row = cur.fetchone()
         if not row:
             return False
-        cid,key,digest,version,size = row
-        cur.execute("""INSERT INTO mobster_video_thumbnail(content_id,source_sha256)
-            VALUES (%s,%s) ON CONFLICT (content_id) DO NOTHING""",(cid,digest))
-        cur.execute("""UPDATE mobster_video_thumbnail SET attempts=attempts+1
-            WHERE content_id=%s AND source_sha256=%s AND state='pending' RETURNING attempts""",(cid,digest))
-        attempt = cur.fetchone()[0]
+        cid,key,digest,version,size,owner,existing = row
+        if not existing:
+            owner_limit,total_limit = quota_limits()
+            if not reserve_capacity(cur,owner,MAX_POSTER_BYTES,owner_limit=owner_limit,total_limit=total_limit):
+                return False
+            cur.execute("""INSERT INTO mobster_video_thumbnail(content_id,source_sha256,owner_id)
+                VALUES (%s,%s,%s) ON CONFLICT (content_id) DO NOTHING""",(cid,digest,owner))
+    # Commit BEFORE any provider write. A crash cannot lose the charged row.
+    connection.commit()
+    with connection.cursor() as cur:
+        if not _worker_lock(cur):
+            return False
+        cur.execute("SELECT 1 FROM content_item WHERE content_id=%s FOR UPDATE",(cid,))
+        if not cur.fetchone() or not _source_still_eligible(cur,cid,digest,owner):
+            return False
+        cur.execute("""SELECT 1 FROM fluxhub_upload_session WHERE content_id=%s AND creator_account_id=%s
+            AND storage_object_key=%s AND verified_sha256=%s AND object_version=%s
+            AND actual_size_bytes=%s AND state='verified' FOR SHARE""",(cid,owner,key,digest,version,size))
+        if not cur.fetchone():
+            return False
+        cur.execute("""UPDATE mobster_video_thumbnail SET attempts=attempts+1,stale_since=NULL
+            WHERE content_id=%s AND source_sha256=%s AND owner_id=%s AND state='pending'
+              AND reserved_bytes>0 AND attempts<3 AND next_attempt_at<=now() RETURNING attempts""",
+            (cid,digest,owner))
+        attempt_row=cur.fetchone()
+        if not attempt_row:
+            return False
+        attempt=attempt_row[0]
         try:
             if storage.get_object_version(key,digest)!=version:
                 raise ValueError("source changed")
@@ -130,7 +170,7 @@ def process_one(connection, storage, *, source_limit=DEFAULT_SOURCE_LIMIT):
                 ("failed" if attempt>=3 else "pending",cid))
             return True
         cur.execute("""UPDATE mobster_video_thumbnail SET state='ready',
-            thumbnail_sha256=%s,object_version=%s WHERE content_id=%s""",
+            thumbnail_sha256=%s,object_version=%s,stale_since=NULL WHERE content_id=%s""",
             (fingerprint,poster_version,cid))
         cur.execute("UPDATE content_item SET has_thumbnail=TRUE WHERE content_id=%s",(cid,))
         return True
@@ -139,7 +179,7 @@ def process_one(connection, storage, *, source_limit=DEFAULT_SOURCE_LIMIT):
 def resolve_poster(connection, storage, asset_id, source_sha, expires_in):
     with connection.cursor() as cur:
         cur.execute("""SELECT thumbnail_sha256,object_version FROM mobster_video_thumbnail
-            WHERE content_id=%s AND source_sha256=%s AND state='ready'""",(asset_id,source_sha))
+            WHERE content_id=%s AND source_sha256=%s AND state='ready' AND reserved_bytes>0""",(asset_id,source_sha))
         row = cur.fetchone()
     if not row:
         return None
