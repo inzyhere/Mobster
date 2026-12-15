@@ -1504,6 +1504,7 @@ internal fun ResolvedMediaPlayer(
                             error = ""
                             automaticNetworkRecoveryAttempts = 0
                             automaticDecoderRecoveryAttempts = 0
+                            nativeRecoveryAttempts = 0
                             retryDelayMs = 0L
                             resolveAttempt += 1
                         }) { Text("Retry") }
