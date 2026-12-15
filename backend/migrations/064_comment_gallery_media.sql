@@ -1,8 +1,9 @@
 -- Dedicated comment media is not a content_item and cannot enter catalogue feeds.
 CREATE TABLE mobster_comment_media (
     media_id uuid PRIMARY KEY,
-    author_id uuid NOT NULL REFERENCES fluxhub_account(account_id),
-    post_id uuid NOT NULL REFERENCES content_item(content_id) ON DELETE CASCADE,
+    -- Keep reservations even if the account or post is deleted, until storage cleanup.
+    author_id uuid NOT NULL,
+    post_id uuid NOT NULL,
     request_sha256 char(64) NOT NULL,
     normalized_sha256 char(64) NOT NULL,
     mime_type text NOT NULL CHECK (mime_type IN ('image/jpeg','image/png','image/webp','image/gif')),
