@@ -1102,7 +1102,7 @@ internal fun ResolvedMediaPlayer(
             if (connectedBinder === connected) playbackBinder = connected
         }
     }
-    DisposableEffect(context, pageUrl, foregroundOnly) {
+    DisposableEffect(context, pageUrl, contentContext, foregroundOnly) {
         val appContext = context.applicationContext
         var disposed = false
         var localBinder: MobsterPlaybackService.LocalBinder? = null
