@@ -80,7 +80,8 @@ class MobsterPlaybackService : MediaSessionService() {
         val source: MediaSource,
         val index: Int,
         val transportFingerprint: String?,
-        val expiresAtMs: Long
+        val expiresAtMs: Long,
+        val sessionGeneration: Long? = null
     )
 
     private lateinit var player: ExoPlayer
@@ -95,6 +96,7 @@ class MobsterPlaybackService : MediaSessionService() {
     private var intentCurrentIndex: Int = C.INDEX_UNSET
     private var mediaSession: MediaSession? = null
     private var activePlaybackKey: String? = null
+    private var activeNativeSessionGeneration: Long? = null
     private val restrictedOwner = MutableStateFlow<Any?>(null)
     @Volatile private var prepareStartedAtMs: Long = 0L
     private var bufferingStartedAtMs: Long = 0L
@@ -168,7 +170,8 @@ class MobsterPlaybackService : MediaSessionService() {
         val localUri: android.net.Uri? = null,
         val feedOwner: String? = null,
         val loading: Boolean = true,
-        val error: String = ""
+        val error: String = "",
+        val sessionGeneration: Long = MobsterSession.sessionGeneration.value
     )
     private val audioUiSession = MutableStateFlow<AudioUiSession?>(null)
     private var audioLoadJob: Job? = null
@@ -247,6 +250,9 @@ class MobsterPlaybackService : MediaSessionService() {
                     payload.optBoolean("is_live")) return@launch
                 coroutineContext.ensureActive()
                 val current = audioUiSession.value
+                if (MediaPlaybackCache.isAccountScoped(next.url) &&
+                    (session.sessionGeneration != MobsterSession.sessionGeneration.value ||
+                        payload.optLong("native_session_generation", -1L) != session.sessionGeneration)) return@launch
                 if (MobsterInstantPlaybackEngine.speculationPaused() || generation != audioGeneration || owner != MobsterSession.accountId.value ||
                     current == null || current.shuffle || current.repeatMode == 1 ||
                     current.queue.firstOrNull()?.url != next.url || !player.isPlaying ||
@@ -261,7 +267,8 @@ class MobsterPlaybackService : MediaSessionService() {
                 // the manager's bounded in-memory allocator, not the disk cache.
                 val source = if (nativeNext || MobsterCommunityMedia.isReference(next.url))
                     MediaPlaybackCache.accountScopedSourceFactory(this@MobsterPlaybackService,
-                        resolvedAudioHeaders(payload), readTimeoutMs = 5_000).createMediaSource(item)
+                        resolvedAudioHeaders(payload), readTimeoutMs = 5_000,
+                        sessionGeneration = payload.getLong("native_session_generation")).createMediaSource(item)
                 else MediaPlaybackCache.publicAudioSourceFactory(this@MobsterPlaybackService,
                     resolvedAudioHeaders(payload)).createMediaSource(item)
                 val rank = if (activeWarmAudio?.rank == AUDIO_WARM_RANK) AUDIO_WARM_RANK + 1 else AUDIO_WARM_RANK
@@ -283,6 +290,8 @@ class MobsterPlaybackService : MediaSessionService() {
     private fun takeAudioWarmup(session: AudioUiSession, retry: Boolean): WarmAudio? {
         val pending = warmAudio ?: return null
         if (retry || pending.key != session.playbackKey || pending.generation != audioGeneration ||
+            (MediaPlaybackCache.isAccountScoped(pending.key) &&
+                pending.payload.optLong("native_session_generation", -1L) != MobsterSession.sessionGeneration.value) ||
             pending.owner != session.feedOwner || pending.owner != MobsterSession.accountId.value ||
             SystemClock.elapsedRealtime() - pending.issuedAt !in 0..MobsterAudioWarmupPolicy.MAX_AGE_MS ||
             !MobsterAudioWarmupPolicy.networkAllowed(this)) return null
@@ -304,6 +313,8 @@ class MobsterPlaybackService : MediaSessionService() {
 
     private fun loadAudio(session: AudioUiSession, retry: Boolean = false,
                           restartAtBeginning: Boolean = false) {
+        if (MediaPlaybackCache.isAccountScoped(session.track.url) &&
+            session.sessionGeneration != MobsterSession.sessionGeneration.value) return
         restrictedOwner.value = null
         recordMusicListening(force = true)
         musicEvidence.discontinuity()
@@ -345,7 +356,9 @@ class MobsterPlaybackService : MediaSessionService() {
                     MobsterOfflineAudioIndex.find(this@MobsterPlaybackService, track.url, session.feedOwner)
                 }
                 coroutineContext.ensureActive()
-                if (generation != audioGeneration) return@launch
+                if (generation != audioGeneration ||
+                    (MediaPlaybackCache.isAccountScoped(track.url) &&
+                        session.sessionGeneration != MobsterSession.sessionGeneration.value)) return@launch
                 if ((MobsterMusicFeedApi.contentId(track.url) != null || MobsterCommunityMedia.isReference(track.url)) &&
                     session.feedOwner != MobsterSession.accountId.value) {
                     audioUiSession.value = session.copy(loading = false, error = "Account changed. Reopen Music.")
@@ -364,7 +377,9 @@ class MobsterPlaybackService : MediaSessionService() {
                     else JSONObject(PlaybackStreamResolver.resolve(
                         this@MobsterPlaybackService, track.url, "{}", forceRefresh = retry, audioOnly = true))
                     coroutineContext.ensureActive()
-                    if (generation != audioGeneration) return@launch
+                    if (generation != audioGeneration ||
+                    (MediaPlaybackCache.isAccountScoped(track.url) &&
+                        session.sessionGeneration != MobsterSession.sessionGeneration.value)) return@launch
                     if ((MobsterMusicFeedApi.contentId(track.url) != null || MobsterCommunityMedia.isReference(track.url)) && session.feedOwner != MobsterSession.accountId.value) {
                         audioUiSession.value = session.copy(loading = false, error = "Account changed. Reopen Music.")
                         return@launch
@@ -524,6 +539,8 @@ class MobsterPlaybackService : MediaSessionService() {
 
         internal fun canAttachVideo(pageUrl: String, contentContext: CatalogContentContext?): Boolean =
             !activeAudioOnly && activePlaybackKey == pageUrl &&
+                (!MediaPlaybackCache.isAccountScoped(pageUrl) ||
+                    activeNativeSessionGeneration == MobsterSession.sessionGeneration.value) &&
                 player.currentMediaItem != null && player.playerError == null &&
                 player.playbackState != Player.STATE_IDLE &&
                 currentCatalogContext() == contentContext
@@ -536,8 +553,14 @@ class MobsterPlaybackService : MediaSessionService() {
             forceSourceReplacement: Boolean = false,
             startPositionMs: Long? = null,
             startPlaying: Boolean = true,
-            resumeSavedPosition: Boolean = true
+            resumeSavedPosition: Boolean = true,
+            nativeSessionGeneration: Long? = null
         ) {
+            val scopedGeneration = if (MediaPlaybackCache.isAccountScoped(playbackKey))
+                requireNotNull(nativeSessionGeneration) else null
+            check(scopedGeneration == null || scopedGeneration == MobsterSession.sessionGeneration.value) {
+                "Playback account changed"
+            }
             restrictedOwner.value = null
             val wasAudioOnly = activeAudioOnly
             activeAudioOnly = false
@@ -549,13 +572,14 @@ class MobsterPlaybackService : MediaSessionService() {
             val requestedMediaUri = mediaItem?.localConfiguration?.uri
             val currentMediaUri = player.currentMediaItem?.localConfiguration?.uri
             if (!forceSourceReplacement && !wasAudioOnly && activePlaybackKey == playbackKey &&
-                player.playerError == null &&
+                activeNativeSessionGeneration == scopedGeneration && player.playerError == null &&
                 player.playbackState != Player.STATE_IDLE &&
                 player.playbackState != Player.STATE_ENDED &&
                 (requestedMediaUri == null || requestedMediaUri == currentMediaUri)
             ) return
             persistPlaybackPosition()
             activePlaybackKey = playbackKey
+            activeNativeSessionGeneration = scopedGeneration
             val state = preferences.edit().putString(KEY_ACTIVE_PLAYBACK_KEY, playbackKey)
             if (MobsterCommunityMedia.isReference(playbackKey)) {
                 // A private native grant is not a restorable transport descriptor.
@@ -574,6 +598,7 @@ class MobsterPlaybackService : MediaSessionService() {
             val managedSource = mediaItem?.let { item ->
                 val existing = preloadedHomeSources[item.mediaId]
                 if (existing == null || existing.item != item ||
+                    existing.sessionGeneration != scopedGeneration ||
                     !mobsterCanReusePreload(existing.transportFingerprint, fingerprint,
                         existing.expiresAtMs, nowMs, forceSourceReplacement)) {
                     // A retry can resolve the same page to a refreshed signed
@@ -583,7 +608,7 @@ class MobsterPlaybackService : MediaSessionService() {
                     val ranking = homePreloadPolicy.currentIndex.takeIf { it != C.INDEX_UNSET } ?: 0
                     preloadManager.add(source, ranking)
                     preloadedHomeSources[item.mediaId] = HomeRegisteredSource(item, source, ranking,
-                        fingerprint, expiryMs)
+                        fingerprint, expiryMs, scopedGeneration)
                     preloadManager.invalidate()
                 }
                 preloadManager.getMediaSource(item)
@@ -637,12 +662,18 @@ class MobsterPlaybackService : MediaSessionService() {
         }
 
         fun playAudioResolved(payload: String, playbackKey: String, managedAudio: Boolean = false) {
+            val resolved = JSONObject(payload)
+            val scopedGeneration = if (MediaPlaybackCache.isAccountScoped(playbackKey))
+                resolved.getLong("native_session_generation") else null
+            check(scopedGeneration == null || scopedGeneration == MobsterSession.sessionGeneration.value) {
+                "Playback account changed"
+            }
             restrictedOwner.value = null
             if (!managedAudio) cancelAudioQueue()
             musicActive.value = true
             ensureMediaSession()
             if (activeAudioOnly && activePlaybackKey == playbackKey &&
-                player.playerError == null &&
+                activeNativeSessionGeneration == scopedGeneration && player.playerError == null &&
                 player.playbackState != Player.STATE_IDLE &&
                 player.playbackState != Player.STATE_ENDED
             ) {
@@ -654,7 +685,6 @@ class MobsterPlaybackService : MediaSessionService() {
             restoreJob?.cancel()
             restoreJob = null
             persistPlaybackPosition()
-            val resolved = JSONObject(payload)
             MobsterAudioStream.normalize(resolved)
             // Use a separately resolved audio rendition instead of merging and
             // downloading a video track which the user never watches.
@@ -668,7 +698,8 @@ class MobsterPlaybackService : MediaSessionService() {
                 val audioItem = MobsterAudioStream.mediaItem(resolved, playbackKey)
                 if (MobsterMusicFeedApi.contentId(playbackKey) != null || MobsterCommunityMedia.isReference(playbackKey)) {
                     // Account-scoped grants must not populate the public disk cache.
-                    MediaPlaybackCache.accountScopedSourceFactory(this@MobsterPlaybackService, map)
+                    MediaPlaybackCache.accountScopedSourceFactory(this@MobsterPlaybackService, map,
+                        sessionGeneration = requireNotNull(scopedGeneration))
                         .createMediaSource(audioItem)
                 } else MediaPlaybackCache.publicAudioSourceFactory(this@MobsterPlaybackService, map)
                     .createMediaSource(audioItem)
@@ -678,6 +709,7 @@ class MobsterPlaybackService : MediaSessionService() {
             homePreloadPolicy.currentIndex = C.INDEX_UNSET
             if (pending == null) preloadManager.invalidate()
             activePlaybackKey = playbackKey
+            activeNativeSessionGeneration = scopedGeneration
             preferences.edit()
                 .putString(KEY_ACTIVE_PLAYBACK_KEY, playbackKey)
                 .remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR)
@@ -732,6 +764,11 @@ class MobsterPlaybackService : MediaSessionService() {
             restrictedOwner.value = null
             if (!managedAudio) cancelAudioQueue()
             val wasAudioOnly = activeAudioOnly
+            val scopedGeneration = if (MediaPlaybackCache.isAccountScoped(playbackKey))
+                audioUiSession.value?.sessionGeneration ?: MobsterSession.sessionGeneration.value else null
+            check(scopedGeneration == null || scopedGeneration == MobsterSession.sessionGeneration.value) {
+                "Playback account changed"
+            }
             require(uri.scheme.equals("content", true) || uri.scheme.equals("file", true)) {
                 "Local media URI must use content:// or file://"
             }
@@ -739,7 +776,7 @@ class MobsterPlaybackService : MediaSessionService() {
             restoreJob = null
             val currentUri = player.currentMediaItem?.localConfiguration?.uri
             if (wasAudioOnly == audioOnly && activePlaybackKey == playbackKey && currentUri == uri &&
-                player.playerError == null && player.playbackState != Player.STATE_IDLE &&
+                activeNativeSessionGeneration == scopedGeneration && player.playerError == null && player.playbackState != Player.STATE_IDLE &&
                 player.playbackState != Player.STATE_ENDED
             ) {
                 player.playWhenReady = startPlaying
@@ -755,6 +792,7 @@ class MobsterPlaybackService : MediaSessionService() {
             homePreloadPolicy.currentIndex = C.INDEX_UNSET
             preloadManager.invalidate()
             activePlaybackKey = playbackKey
+            activeNativeSessionGeneration = scopedGeneration
             preferences.edit()
                 .putString(KEY_ACTIVE_PLAYBACK_KEY, playbackKey)
                 .remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR)
@@ -805,6 +843,7 @@ class MobsterPlaybackService : MediaSessionService() {
             homePreloadPolicy.currentIndex = C.INDEX_UNSET
             preloadManager.invalidate()
             activePlaybackKey = null
+            activeNativeSessionGeneration = null
             activeAudioOnly = false
             musicActive.value = false
             preferences.edit().remove(KEY_ACTIVE_PLAYBACK_KEY)
@@ -1025,12 +1064,35 @@ class MobsterPlaybackService : MediaSessionService() {
                 resetHomePreloadWindow()
             }
         }
+        val initialSessionGeneration = MobsterSession.sessionGeneration.value
         restoreScope.launch {
-            MobsterSession.accountId.collect { owner ->
+            var observedGeneration = initialSessionGeneration
+            MobsterSession.sessionGeneration.collect { generation ->
+                if (generation == observedGeneration) return@collect
+                observedGeneration = generation
                 val session = audioUiSession.value
-                if (session != null && (MobsterMusicFeedApi.contentId(session.track.url) != null ||
-                    MobsterCommunityMedia.isReference(session.track.url)) && session.feedOwner != owner) {
+                val hasNativeQueue = session != null &&
+                    (MediaPlaybackCache.isAccountScoped(session.track.url) ||
+                        session.queue.any { MediaPlaybackCache.isAccountScoped(it.url) } ||
+                        session.history.any { MediaPlaybackCache.isAccountScoped(it.url) })
+                if (restrictedOwner.value != null ||
+                    (hasNativeQueue && session?.sessionGeneration != generation) ||
+                    (activePlaybackKey?.let(MediaPlaybackCache::isAccountScoped) == true &&
+                        activeNativeSessionGeneration != generation)) {
                     localBinder.stopPlayback()
+                } else {
+                    // Preserve active public playback; discard only native speculative sources.
+                    val iterator = preloadedHomeSources.entries.iterator()
+                    while (iterator.hasNext()) {
+                        val entry = iterator.next()
+                        if (MediaPlaybackCache.isAccountScoped(entry.key) && entry.value.sessionGeneration != generation) {
+                            preloadManager.remove(entry.value.source)
+                            iterator.remove()
+                        }
+                    }
+                    clearAudioWarmup()
+                    preloadManager.invalidate()
+                    MobsterVideoHandoff.clearNative()
                 }
             }
         }
@@ -1228,6 +1290,9 @@ class MobsterPlaybackService : MediaSessionService() {
         try {
             val json = JSONObject(payload)
             if (!json.optBoolean("ok")) return
+            val scopedGeneration = if (MediaPlaybackCache.isAccountScoped(pageUrl))
+                json.optLong("native_session_generation", -1L) else null
+            if (scopedGeneration != null && scopedGeneration != MobsterSession.sessionGeneration.value) return
             val ttlMs = PlaybackStreamResolver.cacheTtlMs(json, System.currentTimeMillis())
             val fingerprint = mobsterTransportFingerprint(json) ?: return
             if (ttlMs <= 0L) return
@@ -1241,7 +1306,7 @@ class MobsterPlaybackService : MediaSessionService() {
             homePreloadPolicy.currentIndex = intentCurrentIndex.takeIf { it != C.INDEX_UNSET } ?: index
             preloadedHomeSources[pageUrl]?.let { existing ->
                 if (existing.item == item && existing.index == index &&
-                    mobsterCanReusePreload(existing.transportFingerprint, fingerprint,
+                    existing.sessionGeneration == scopedGeneration && mobsterCanReusePreload(existing.transportFingerprint, fingerprint,
                         existing.expiresAtMs, nowMs, false)) {
                     preloadManager.setCurrentPlayingIndex(homePreloadPolicy.currentIndex)
                     preloadManager.invalidate()
@@ -1258,7 +1323,7 @@ class MobsterPlaybackService : MediaSessionService() {
                     "media_source_build_ms=${SystemClock.elapsedRealtime() - mediaSourceBuildStartedAtMs}"
             )
             preloadedHomeSources[pageUrl] = HomeRegisteredSource(item, source, index,
-                fingerprint, nowMs + ttlMs)
+                fingerprint, nowMs + ttlMs, scopedGeneration)
             preloadManager.add(source, index)
             preloadManager.setCurrentPlayingIndex(homePreloadPolicy.currentIndex)
             preloadManager.invalidate()
@@ -1307,10 +1372,13 @@ class MobsterPlaybackService : MediaSessionService() {
         }
         val videoUrl = json.optString("video_url")
         val audioUrl = json.optString("audio_url")
+        val scopedGeneration = if (MediaPlaybackCache.isAccountScoped(item.mediaId))
+            json.getLong("native_session_generation") else null
+        check(scopedGeneration == null || scopedGeneration == MobsterSession.sessionGeneration.value)
         return if (videoUrl.isNotBlank() && audioUrl.isNotBlank()) {
-            val video = MediaPlaybackCache.mediaSourceFactory(this, headers("video_headers"), playbackIdentity = item.mediaId)
+            val video = MediaPlaybackCache.mediaSourceFactory(this, headers("video_headers"), playbackIdentity = item.mediaId, sessionGeneration = scopedGeneration)
                 .createMediaSource(item)
-            val audio = MediaPlaybackCache.mediaSourceFactory(this, headers("audio_headers"), playbackIdentity = item.mediaId)
+            val audio = MediaPlaybackCache.mediaSourceFactory(this, headers("audio_headers"), playbackIdentity = item.mediaId, sessionGeneration = scopedGeneration)
                 .createMediaSource(MediaItem.fromUri(audioUrl))
             MergingMediaSource(true, video, audio)
         } else {
@@ -1319,7 +1387,7 @@ class MobsterPlaybackService : MediaSessionService() {
                 "Resolved playback URL is invalid"
             }
             MediaPlaybackCache.mediaSourceFactory(this, headers("http_headers").ifEmpty { headers("headers") },
-                playbackIdentity = item.mediaId)
+                playbackIdentity = item.mediaId, sessionGeneration = scopedGeneration)
                 .createMediaSource(item)
         }
     }

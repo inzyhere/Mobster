@@ -175,14 +175,16 @@ internal object MobsterMusicFeedApi {
         return request(owner, "GET", "/music/tracks/" + id + "/download")
     }
     suspend fun resolve(key: String, owner: String?): JSONObject {
+        val generation = MobsterSession.sessionGeneration.value
         val id = contentId(key) ?: error("Invalid music identity")
         val token = current?.takeIf { it.owner == owner }?.token ?: error("Open the Music feed again")
         val response = request(owner, "GET", "/feed/music/" + id + "/playback", token = token)
-        require(response.optString("contentId") == id)
+        require(MobsterSession.sessionGeneration.value == generation && response.optString("contentId") == id)
         val url = response.getString("mediaUrl")
         val uri = Uri.parse(url)
         require(uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null)
         return JSONObject().put("ok", true).put("audio_url", url)
+            .put("native_session_generation", generation)
             .put("expiresInSeconds", response.optInt("expiresInSeconds", 0))
     }
     suspend fun event(key: String, kind: String, watchedMs: Long = 0L, owner: String? = MobsterSession.accountId.value) {

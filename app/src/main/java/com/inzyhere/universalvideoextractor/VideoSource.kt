@@ -21,7 +21,8 @@ internal class VideoSource(
     val videoHeaders: Map<String, String>,
     val audio: String,
     val audioHeaders: Map<String, String>,
-    val subtitles: List<MediaItem.SubtitleConfiguration>
+    val subtitles: List<MediaItem.SubtitleConfiguration>,
+    val nativeSessionGeneration: Long? = null
 ) {
     val separate = video.isNotBlank() && audio.isNotBlank()
 
@@ -46,6 +47,8 @@ internal fun MobsterPlaybackService.LocalBinder.submitVideo(
     startPositionMs: Long? = null, startPlaying: Boolean = true, resumeSavedPosition: Boolean = true
 ) {
     with(source) {
+        if (MediaPlaybackCache.isAccountScoped(page))
+            check(nativeSessionGeneration == MobsterSession.sessionGeneration.value) { "Playback account changed" }
         val uri = if (separate) video else stream
         val item = MediaItem.Builder().setMediaId(page).setUri(uri)
             .setMimeType(MobsterInstantPlaybackEngine.inferMimeType(uri, mime))
@@ -54,14 +57,16 @@ internal fun MobsterPlaybackService.LocalBinder.submitVideo(
                     ?.let(Uri::parse)).build())
             .setSubtitleConfigurations(subtitles).build()
         val primary = MediaPlaybackCache.mediaSourceFactory(context.applicationContext,
-            if (separate) videoHeaders else headers, playbackIdentity = page).createMediaSource(item)
+            if (separate) videoHeaders else headers, playbackIdentity = page,
+            sessionGeneration = nativeSessionGeneration).createMediaSource(item)
         val media = if (separate) {
-            val sound = MediaPlaybackCache.mediaSourceFactory(context.applicationContext, audioHeaders, playbackIdentity = page)
+            val sound = MediaPlaybackCache.mediaSourceFactory(context.applicationContext, audioHeaders, playbackIdentity = page,
+                sessionGeneration = nativeSessionGeneration)
                 .createMediaSource(MediaItem.fromUri(audio))
             MergingMediaSource(true, primary, sound)
         } else primary
         play(media, page, descriptor(), item, forceSourceReplacement,
-            startPositionMs, startPlaying, resumeSavedPosition)
+            startPositionMs, startPlaying, resumeSavedPosition, nativeSessionGeneration)
     }
 }
 

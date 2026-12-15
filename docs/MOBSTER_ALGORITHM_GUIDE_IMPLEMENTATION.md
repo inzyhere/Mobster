@@ -440,3 +440,38 @@ The Android SDK/Media3 runtime is unavailable in this execution environment;
 no Android compilation, Robolectric execution, network capture, cache
 filesystem verification, or device playback was performed. No new
 dependencies, migration, production mutation, deployment, APK or CI.
+
+## Native playback session ownership checkpoint
+
+AccountReadFence exposes its existing session incarnation as an observable
+generation, advanced by accept/forget but not ordinary token rotation or
+metadata mutations. The community and native music playback resolvers stamp
+local transport payloads with their issuing generation. Community grant
+requests also guard session replacement at the account transport boundary.
+Home/fullscreen submission, existing-source attachment, preload reuse,
+Shorts registration/quality replacement, native audio queue handoff and
+uncached native data sources check that generation. Uncached source reads
+check before and after opening/reading; this is a client-side fence, not
+revocation of a previously issued server URL.
+
+The shared playback service observes session replacement, stops stale native
+playback/queues and restricted foreground playback, and evicts old native
+preloads while retaining unrelated active public playback. The Shorts
+coordinator conservatively resets its existing source pool on session changes;
+native resolution effects and recovery results are fenced accordingly.
+No new identity system or player, and no grant persistence was added.
+A previously resolved native watch view requires a fresh authorization on
+retry after its session changes. Already-written disk-cache bytes are not
+deleted by this checkpoint.
+
+Exact AccountReadCoordinator.kt Git blob
+5d47255fc532fa9a71ec4f5f2783e0321ae62c9d compiled locally with kotlinc and
+passed six standalone checks: initial state, 100 credential rotations,
+mutation/session distinction, cross-thread observation, repeated acceptance,
+and 10,000 consecutive generation replacements. Two additional JUnit/
+Robolectric regression cases authored but not run. Full Android compilation,
+device-side session-transition timing, buffered-frame teardown, live grant
+lease interaction, and previously cached bytes cleanup remain pending.
+The new generation checks do not prove instantaneous network cancellation,
+complete feed metadata isolation, or seamless proactive HLS renewal.
+No production mutation, migration, deployment, APK build or CI dispatch.

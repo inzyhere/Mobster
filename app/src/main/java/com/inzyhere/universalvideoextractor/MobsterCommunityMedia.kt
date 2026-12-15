@@ -38,6 +38,7 @@ internal object MobsterCommunityMedia {
     suspend fun grant(owner: String, post: String, asset: Boolean = false,
                       includeThumbnail: Boolean = false, includeCaption: Boolean = false, includeQualities: Boolean = false,
                       quality: Int? = null): JSONObject {
+        val generation = MobsterSession.sessionGeneration.value
         val id = UUID.fromString(post).toString()
         val route = if (asset) "/community/assets/$id" else "/community/media/$id"
         val result = MobsterSession.authenticated("POST",
@@ -48,11 +49,12 @@ internal object MobsterCommunityMedia {
                 includeThumbnail -> "?thumbnail=1"
                 includeCaption -> "?caption=1"
                 else -> ""
-            }, expectedId = owner)
-        check(MobsterSession.accountId.value == owner && result.getString(if (asset) "assetId" else "postId") == id)
+            }, expectedId = owner, requestGuard = { MobsterSession.sessionGeneration.value == generation })
+        check(MobsterSession.sessionGeneration.value == generation &&
+            MobsterSession.accountId.value == owner && result.getString(if (asset) "assetId" else "postId") == id)
         val url = Uri.parse(result.getString("url"))
         check(url.scheme == "https" && !url.host.isNullOrBlank() && url.userInfo == null && url.fragment == null)
-        return result
+        return result.put("native_session_generation", generation)
     }
 
     suspend fun qualities(url: String): List<Int> {
@@ -83,6 +85,7 @@ internal object MobsterCommunityMedia {
             JSONObject().put("ok", true).put("url", adaptive ?: media.getString("url"))
                 .put("mime_type", if (adaptive != null) HLS_MIME else media.getString("mimeType"))
                 .put("provider_id", "mobster").put("mode", if (adaptive != null) "hls" else "direct")
+                .put("native_session_generation", media.getLong("native_session_generation"))
                 .put("http_headers", JSONObject())
                 .put("native_caption", media.optJSONObject("caption"))
                 .put("selected_quality", if (adaptive != null) AUTO_QUALITY else media.optInt("selectedQuality",0)).toString()
