@@ -201,3 +201,23 @@ candidates, and a refresh discards old live observations. Pulse activity
 never enters ranking. No new cross-provider ranking model, presence count,
 or realtime transport is claimed. Device behavior, source availability and
 consolidated compilation/tests remain pending.
+
+
+## Mixed Community swipe viewer and Me cleanup
+
+Community now opens a shared vertical viewer with native and external live
+entries in feed order. The viewer takes a bounded snapshot of already-loaded
+metadata (at most 40 entries, up to ten before the selection). Only the settled
+entry mounts playback. Native entries retain protected room grants, chat and
+Pulse. External entries reuse the shared authorized resolver/player, with
+foreground-only ownership and canonical Pulse identity where supported;
+the native chat API is not used for external broadcasts. No provider bypass
+or speculative playback grant. Realtime presence and reactions remain for
+the final event gateway. Extending the mixed pager beyond its loaded window,
+device gesture/ownership testing and provider playback verification remain
+pending.
+
+The native Me root now groups library and creator actions, with less-used
+account tools collapsed. Existing privacy, moderation, library and publishing
+routes are retained; redundant guest sign-in text and duplicate Community
+label removed. No backend, schema or deployment changes.
