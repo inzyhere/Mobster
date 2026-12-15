@@ -66,9 +66,8 @@ internal fun MobsterNativeQualitySheet(reference: String, onDismiss: () -> Unit,
                         try {
                             val raw = MobsterCommunityMedia.resolvePlayback(reference, tier)
                             val payload = JSONObject(raw)
-                            if (!stillCurrent() ||
-                                payload.optLong("native_session_generation", -1L) != initialGeneration &&
-                                payload.optBoolean("ok")) return@launch
+                            if (!stillCurrent() || (payload.optBoolean("ok") &&
+                                payload.optLong("native_session_generation", -1L) != initialGeneration)) return@launch
                             if (payload.optBoolean("ok") && payload.optInt("selected_quality", Int.MIN_VALUE) == tier) {
                                 resolvedCallback(raw)
                             } else {
