@@ -34,6 +34,11 @@ def drain_followers(connect):
             if not cur.fetchone()[0]:
                 db.rollback()
                 return 0
+            cur.execute("SELECT enabled FROM mobster_realtime_producer_config WHERE singleton FOR SHARE")
+            config=cur.fetchone()
+            if not config or not config[0]:
+                db.rollback()
+                return 0
             cur.execute("""SELECT q.content_id,q.after_account FROM mobster_realtime_follower_pending q
                 WHERE EXISTS (SELECT 1 FROM mobster_realtime_producer_config WHERE singleton AND enabled)
                 ORDER BY q.updated_at,q.content_id LIMIT 1 FOR UPDATE OF q SKIP LOCKED""")
