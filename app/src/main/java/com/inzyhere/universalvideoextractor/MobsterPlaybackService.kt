@@ -96,6 +96,7 @@ class MobsterPlaybackService : MediaSessionService() {
     private var intentCurrentIndex: Int = C.INDEX_UNSET
     private var mediaSession: MediaSession? = null
     private var activePlaybackKey: String? = null
+    private var activeCatalogContext: CatalogContentContext? = null
     private var activeNativeSessionGeneration: Long? = null
     private val restrictedOwner = MutableStateFlow<Any?>(null)
     @Volatile private var prepareStartedAtMs: Long = 0L
@@ -335,6 +336,8 @@ class MobsterPlaybackService : MediaSessionService() {
         // immediately; an unresolved or failed selection must not expose it.
         if (activePlaybackKey != session.playbackKey) {
             activePlaybackKey = null
+            activeCatalogContext = null
+            activeNativeSessionGeneration = null
             if (warmed == null) {
                 player.stop()
                 player.clearMediaItems()
@@ -529,21 +532,18 @@ class MobsterPlaybackService : MediaSessionService() {
             audioUiSession.value?.let { audioUiSession.value = it.copy(repeatMode = (it.repeatMode + 1) % 3) }
         }
 
-        // Only expose the validated catalogue identity, not signed URLs or headers.
-        internal fun currentCatalogContext(): CatalogContentContext? {
-            val encrypted = preferences.getString(KEY_ACTIVE_PLAYBACK_DESCRIPTOR, null) ?: return null
-            return runCatching {
-                CatalogContentContext.fromJson(JSONObject(decryptPlaybackDescriptor(encrypted)).optJSONObject("content_context"))
-            }.getOrNull()
-        }
+        // The active source, not its persisted restore descriptor, owns the identity.
+        internal fun currentCatalogContext(): CatalogContentContext? = activeCatalogContext
+
+        internal fun ownsVideo(pageUrl: String, contentContext: CatalogContentContext?): Boolean =
+            matchesActiveVideoIdentity(pageUrl, contentContext, activePlaybackKey, activeCatalogContext,
+                player.currentMediaItem?.mediaId, !destroying && !activeAudioOnly && restrictedOwner.value == null,
+                MediaPlaybackCache.isAccountScoped(pageUrl), activeNativeSessionGeneration,
+                MobsterSession.sessionGeneration.value)
 
         internal fun canAttachVideo(pageUrl: String, contentContext: CatalogContentContext?): Boolean =
-            !activeAudioOnly && activePlaybackKey == pageUrl &&
-                (!MediaPlaybackCache.isAccountScoped(pageUrl) ||
-                    activeNativeSessionGeneration == MobsterSession.sessionGeneration.value) &&
-                player.currentMediaItem != null && player.playerError == null &&
-                player.playbackState != Player.STATE_IDLE &&
-                currentCatalogContext() == contentContext
+            ownsVideo(pageUrl, contentContext) && player.playerError == null &&
+                player.playbackState != Player.STATE_IDLE
 
         fun play(
             source: MediaSource,
@@ -571,7 +571,10 @@ class MobsterPlaybackService : MediaSessionService() {
             restoreJob = null
             val requestedMediaUri = mediaItem?.localConfiguration?.uri
             val currentMediaUri = player.currentMediaItem?.localConfiguration?.uri
+            val descriptor = runCatching { JSONObject(restoreDescriptor) }.getOrNull()
+            val requestedCatalogContext = CatalogContentContext.fromJson(descriptor?.optJSONObject("content_context"))
             if (!forceSourceReplacement && !wasAudioOnly && activePlaybackKey == playbackKey &&
+                activeCatalogContext == requestedCatalogContext &&
                 activeNativeSessionGeneration == scopedGeneration && player.playerError == null &&
                 player.playbackState != Player.STATE_IDLE &&
                 player.playbackState != Player.STATE_ENDED &&
@@ -579,6 +582,7 @@ class MobsterPlaybackService : MediaSessionService() {
             ) return
             persistPlaybackPosition()
             activePlaybackKey = playbackKey
+            activeCatalogContext = requestedCatalogContext
             activeNativeSessionGeneration = scopedGeneration
             val state = preferences.edit().putString(KEY_ACTIVE_PLAYBACK_KEY, playbackKey)
             if (MobsterCommunityMedia.isReference(playbackKey)) {
@@ -589,7 +593,6 @@ class MobsterPlaybackService : MediaSessionService() {
                 state.putString(KEY_ACTIVE_PLAYBACK_DESCRIPTOR, encryptPlaybackDescriptor(restoreDescriptor))
             } else state.remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR)
             state.putBoolean(KEY_PLAY_WHEN_READY, startPlaying).apply()
-            val descriptor = runCatching { JSONObject(restoreDescriptor) }.getOrNull()
             val fingerprint = descriptor?.let(::mobsterTransportFingerprint)
             val nowMs = SystemClock.elapsedRealtime()
             val expiryMs = nowMs + (descriptor?.let {
@@ -710,6 +713,7 @@ class MobsterPlaybackService : MediaSessionService() {
             homePreloadPolicy.currentIndex = C.INDEX_UNSET
             if (pending == null) preloadManager.invalidate()
             activePlaybackKey = playbackKey
+            activeCatalogContext = null
             activeNativeSessionGeneration = scopedGeneration
             preferences.edit()
                 .putString(KEY_ACTIVE_PLAYBACK_KEY, playbackKey)
@@ -793,6 +797,7 @@ class MobsterPlaybackService : MediaSessionService() {
             homePreloadPolicy.currentIndex = C.INDEX_UNSET
             preloadManager.invalidate()
             activePlaybackKey = playbackKey
+            activeCatalogContext = null
             activeNativeSessionGeneration = scopedGeneration
             preferences.edit()
                 .putString(KEY_ACTIVE_PLAYBACK_KEY, playbackKey)
@@ -844,6 +849,7 @@ class MobsterPlaybackService : MediaSessionService() {
             homePreloadPolicy.currentIndex = C.INDEX_UNSET
             preloadManager.invalidate()
             activePlaybackKey = null
+            activeCatalogContext = null
             activeNativeSessionGeneration = null
             activeAudioOnly = false
             musicActive.value = false
@@ -1146,7 +1152,7 @@ class MobsterPlaybackService : MediaSessionService() {
                     if (!restorationOwner.matchesCurrent() ||
                         preferences.getString(KEY_ACTIVE_PLAYBACK_KEY, null) != key ||
                         activePlaybackKey != null) return@launch
-                    val source = createResolvedMediaSource(fresh)
+                    val source = createResolvedMediaSource(fresh, createResolvedMediaItem(fresh, mediaId = key))
                     val freshDescriptor = JSONObject()
                         .put("page_url", pageUrl)
                         .put("content_context", contentContext?.toJson())
@@ -1163,6 +1169,7 @@ class MobsterPlaybackService : MediaSessionService() {
                     ).apply()
                     player.playWhenReady = false
                     activePlaybackKey = key
+                    activeCatalogContext = contentContext
                     player.setMediaSource(source)
                     if (!fresh.optBoolean("is_live") &&
                         !fresh.optString("live_status").equals("is_live", true)) player.seekTo(savedPosition)
@@ -1181,8 +1188,9 @@ class MobsterPlaybackService : MediaSessionService() {
         // Backward compatibility for descriptors written before source-page
         // restoration was introduced.
         runCatching {
-            val source = createResolvedMediaSource(json)
+            val source = createResolvedMediaSource(json, createResolvedMediaItem(json, mediaId = key))
             activePlaybackKey = key
+            activeCatalogContext = contentContext
             player.setMediaSource(source)
             player.seekTo(savedPosition)
             player.prepare()

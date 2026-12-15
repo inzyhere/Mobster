@@ -579,3 +579,28 @@ loader cancellation/redirect behavior, real storage streaming and
 long-session device playback remain unverified. No guarantee of gapless
 renewal or measured latency improvement. No backend/schema change,
 production mutation, deployment, dependency, APK or CI dispatch.
+
+## Cross-surface playback identity checkpoint
+
+Watch attachment and callback ownership now share a service-side predicate
+matching the active playback key, attached MediaItem ID, validated catalogue
+context and native session generation; audio/restricted/destroying service
+states are excluded. The service retains the active catalogue context in
+memory rather than decrypting a persisted descriptor during attachment.
+Restoration constructs a MediaItem with the saved stable key, and ordinary
+source reuse distinguishes catalogue episodes even when their URLs match.
+Watch effects include the catalogue context, reject disposed binding callbacks,
+and write progress only for the matching active video. In-process native
+handoff metadata and the quality picker also check session generation, so a
+same-account sign-in replacement cannot reuse old metadata or an old grant.
+
+Exact PlaybackIdentityGate.kt Git blob
+6e1aa1dcd97ca9d2c6c7af1c07bbce66a9da2773 was reconstructed and hash-verified;
+the first compiler invocation timed out, the retry using local kotlinc 1.9.0
+compiled and passed 10,368 Boolean/identity combinations plus four explicit
+regressions. Four JUnit cases authored, not executed as JUnit. The standalone
+predicate test does not execute service/Compose/Media3 integration. No full
+Android compilation or actual device transition test. Same-source overlapping
+UI hosts, delayed external resolver completion, episode-specific service
+resume checkpoints, and native HLS transport cancellation still need review.
+No production changes, schema changes, dependencies, deployment, APK or CI.

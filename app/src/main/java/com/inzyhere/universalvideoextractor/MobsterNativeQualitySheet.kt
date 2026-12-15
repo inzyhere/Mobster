@@ -16,6 +16,11 @@ internal fun MobsterNativeQualitySheet(reference: String, onDismiss: () -> Unit,
                                        onResolved: (String) -> Unit) {
     val owner by MobsterSession.accountId.collectAsState()
     val initialOwner = remember(reference) { owner }
+    val sessionGeneration by MobsterSession.sessionGeneration.collectAsState()
+    val initialGeneration = remember(reference) { sessionGeneration }
+    fun stillCurrent() = initialOwner != null &&
+        MobsterSession.accountId.value == initialOwner &&
+        MobsterSession.sessionGeneration.value == initialGeneration
     val scope = rememberCoroutineScope()
     val resolvedCallback by rememberUpdatedState(onResolved)
     var options by remember(reference, initialOwner) { mutableStateOf(emptyList<Int>()) }
@@ -24,15 +29,16 @@ internal fun MobsterNativeQualitySheet(reference: String, onDismiss: () -> Unit,
     var error by remember(reference, initialOwner) { mutableStateOf("") }
     var retry by remember(reference, initialOwner) { mutableIntStateOf(0) }
 
-    LaunchedEffect(owner) {
-        if (owner == null || owner != initialOwner) onDismiss()
+    LaunchedEffect(owner, sessionGeneration) {
+        if (!stillCurrent()) onDismiss()
     }
-    LaunchedEffect(reference, owner, retry) {
-        if (owner == null || owner != initialOwner) return@LaunchedEffect
+    LaunchedEffect(reference, owner, sessionGeneration, retry) {
+        if (!stillCurrent()) return@LaunchedEffect
         loading = true
         error = ""
         try {
-            options = MobsterCommunityMedia.qualities(reference)
+            val freshOptions = MobsterCommunityMedia.qualities(reference)
+            if (stillCurrent()) options = freshOptions
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { error = "Quality options are temporarily unavailable." }
         finally { loading = false }
@@ -50,15 +56,18 @@ internal fun MobsterNativeQualitySheet(reference: String, onDismiss: () -> Unit,
                 Text("Only the original quality is available.", style = MaterialTheme.typography.bodySmall)
             }
             (options.filter { it == MobsterCommunityMedia.AUTO_QUALITY } + listOf(0) + options.filter { it > 0 }).forEach { tier ->
-                TextButton(enabled = !loading && !selecting && owner == initialOwner && owner != null,
+                TextButton(enabled = !loading && !selecting && owner == initialOwner &&
+                        owner != null && sessionGeneration == initialGeneration,
                     modifier = Modifier.fillMaxWidth(), onClick = {
                     scope.launch {
+                        if (!stillCurrent()) return@launch
                         selecting = true
                         error = ""
                         try {
                             val raw = MobsterCommunityMedia.resolvePlayback(reference, tier)
                             val payload = JSONObject(raw)
-                            if (MobsterSession.accountId.value != initialOwner) return@launch
+                            if (!stillCurrent() || (payload.optBoolean("ok") &&
+                                payload.optLong("native_session_generation", -1L) != initialGeneration)) return@launch
                             if (payload.optBoolean("ok") && payload.optInt("selected_quality", Int.MIN_VALUE) == tier) {
                                 resolvedCallback(raw)
                             } else {

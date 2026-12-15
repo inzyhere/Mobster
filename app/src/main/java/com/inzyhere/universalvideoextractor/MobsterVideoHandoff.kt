@@ -5,6 +5,7 @@ package com.inzyhere.universalvideoextractor
 internal object MobsterVideoHandoff {
     data class Native(val item: PlayerQueueItem, val surface: String,
                       val queue: List<PlayerQueueItem>, val owner: MobsterFeedOwner,
+                      val sessionGeneration: Long,
                       val liveStreamId: String? = null, val liveProvider: String? = null,
                       val liveProviderStreamId: String? = null)
     // Metadata only; the service remains the authority on the live media and playhead.
@@ -13,11 +14,13 @@ internal object MobsterVideoHandoff {
                        liveStreamId: String? = null, liveProvider: String? = null,
                        liveProviderStreamId: String? = null) {
         native = Native(item, surface, queue.take(20), MobsterFeedOwner.capture(),
+            MobsterSession.sessionGeneration.value,
             liveStreamId, liveProvider, liveProviderStreamId)
     }
     fun nativeFor(url: String): Native? {
         val current = native ?: return null
-        if (!current.owner.matchesCurrent()) {
+        if (!current.owner.matchesCurrent() ||
+            current.sessionGeneration != MobsterSession.sessionGeneration.value) {
             native = null
             return null
         }
