@@ -518,7 +518,10 @@ class MobsterPlaybackService : MediaSessionService() {
             playbackKey: String,
             restoreDescriptor: String = "",
             mediaItem: MediaItem? = null,
-            forceSourceReplacement: Boolean = false
+            forceSourceReplacement: Boolean = false,
+            startPositionMs: Long? = null,
+            startPlaying: Boolean = true,
+            resumeSavedPosition: Boolean = true
         ) {
             val wasAudioOnly = activeAudioOnly
             activeAudioOnly = false
@@ -541,7 +544,7 @@ class MobsterPlaybackService : MediaSessionService() {
             if (restoreDescriptor.isNotBlank()) {
                 state.putString(KEY_ACTIVE_PLAYBACK_DESCRIPTOR, encryptPlaybackDescriptor(restoreDescriptor))
             } else state.remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR)
-            state.putBoolean(KEY_PLAY_WHEN_READY, true).apply()
+            state.putBoolean(KEY_PLAY_WHEN_READY, startPlaying).apply()
             val managedSource = mediaItem?.let { item ->
                 val existing = preloadedHomeSources[item.mediaId]
                 if (forceSourceReplacement || existing == null || existing.item != item) {
@@ -580,6 +583,8 @@ class MobsterPlaybackService : MediaSessionService() {
                 .build()
             player.setAudioAttributes(AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
+            // Never briefly resume the outgoing paused media while swapping sources.
+            player.playWhenReady = false
             player.setMediaSource(managedSource ?: source)
             releaseActiveWarmAudio()
             mediaItem?.let { item ->
@@ -589,16 +594,17 @@ class MobsterPlaybackService : MediaSessionService() {
                 preloadManager.setCurrentPlayingIndex(index)
                 preloadManager.invalidate()
             }
-            val savedPosition = preferences.getLong(positionKey(playbackKey), 0L)
-            if (savedPosition > 0L) player.seekTo(savedPosition)
+            val targetPosition = startPositionMs ?: if (resumeSavedPosition)
+                preferences.getLong(positionKey(playbackKey), 0L) else null
+            targetPosition?.let { player.seekTo(it.coerceAtLeast(0L)) }
             prepareStartedAtMs = SystemClock.elapsedRealtime()
             android.util.Log.i(
                 "MobsterPlaybackMetrics",
                 "stage=prepare_start surface=home playback_key_hash=" +
                     playbackKey.hashCode().toUInt().toString(16)
             )
+            player.playWhenReady = startPlaying
             player.prepare()
-            player.playWhenReady = true
         }
 
         fun playAudioResolved(payload: String, playbackKey: String, managedAudio: Boolean = false) {
@@ -693,7 +699,9 @@ class MobsterPlaybackService : MediaSessionService() {
             title: String,
             playbackKey: String,
             audioOnly: Boolean = false,
-            managedAudio: Boolean = false
+            managedAudio: Boolean = false,
+            startPositionMs: Long? = null,
+            startPlaying: Boolean = true
         ) {
             if (!managedAudio) cancelAudioQueue()
             val wasAudioOnly = activeAudioOnly
@@ -707,8 +715,7 @@ class MobsterPlaybackService : MediaSessionService() {
                 player.playerError == null && player.playbackState != Player.STATE_IDLE &&
                 player.playbackState != Player.STATE_ENDED
             ) {
-                player.playWhenReady = true
-                player.play()
+                player.playWhenReady = startPlaying
                 return
             }
 
@@ -724,7 +731,7 @@ class MobsterPlaybackService : MediaSessionService() {
             preferences.edit()
                 .putString(KEY_ACTIVE_PLAYBACK_KEY, playbackKey)
                 .remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR)
-                .putBoolean(KEY_PLAY_WHEN_READY, true)
+                .putBoolean(KEY_PLAY_WHEN_READY, startPlaying)
                 .apply()
             player.setAudioAttributes(
                 AudioAttributes.Builder()
@@ -745,12 +752,13 @@ class MobsterPlaybackService : MediaSessionService() {
                         .build()
                 )
                 .build()
+            player.playWhenReady = false
             player.setMediaItem(item)
             releaseActiveWarmAudio()
-            val saved = preferences.getLong(positionKey(playbackKey), 0L)
-            if (saved > 0L) player.seekTo(saved)
+            val saved = startPositionMs ?: preferences.getLong(positionKey(playbackKey), 0L)
+            if (saved > 0L || startPositionMs != null) player.seekTo(saved.coerceAtLeast(0L))
+            player.playWhenReady = startPlaying
             player.prepare()
-            player.playWhenReady = true
         }
         fun stopPlayback() {
             MobsterVideoHandoff.clearNative()

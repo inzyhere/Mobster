@@ -42,7 +42,8 @@ internal class VideoSource(
 
 @UnstableApi
 internal fun MobsterPlaybackService.LocalBinder.submitVideo(
-    context: Context, source: VideoSource, forceSourceReplacement: Boolean = false
+    context: Context, source: VideoSource, forceSourceReplacement: Boolean = false,
+    startPositionMs: Long? = null, startPlaying: Boolean = true, resumeSavedPosition: Boolean = true
 ) {
     with(source) {
         val uri = if (separate) video else stream
@@ -59,6 +60,7 @@ internal fun MobsterPlaybackService.LocalBinder.submitVideo(
                 .createMediaSource(MediaItem.fromUri(audio))
             MergingMediaSource(true, primary, sound)
         } else primary
-        play(media, page, descriptor(), item, forceSourceReplacement)
+        play(media, page, descriptor(), item, forceSourceReplacement,
+            startPositionMs, startPlaying, resumeSavedPosition)
     }
 }
