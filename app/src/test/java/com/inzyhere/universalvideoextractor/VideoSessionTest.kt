@@ -154,9 +154,11 @@ class VideoSessionTest {
             assertEquals("Original", player.currentMediaItem?.mediaMetadata?.title?.toString())
             assertFalse(player.playWhenReady)
             binder.play(factory.createMediaSource(refreshed), key, mediaItem = refreshed,
-                forceSourceReplacement = true)
+                forceSourceReplacement = true, startPositionMs = 3210L, startPlaying = false)
             assertSame(player, binder.player)
             assertEquals("Refreshed", player.currentMediaItem?.mediaMetadata?.title?.toString())
+            assertEquals(3210L, player.currentPosition)
+            assertFalse(player.playWhenReady)
         } finally {
             controller.destroy()
         }
