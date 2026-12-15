@@ -93,11 +93,13 @@ internal data class ShortFeedVideo(
     val width: Int = 0,
     val height: Int = 0,
     val imagePost: NativePost? = null,
-    val liveRoom: MobsterNativeLiveApi.Room? = null
+    val liveRoom: MobsterNativeLiveApi.Room? = null,
+    val externalLive: CommunityLiveEntry.External? = null,
+    val liveObservedAt: Long = 0L
 ) {
-    init { require(imagePost == null || liveRoom == null) }
-    val isClip: Boolean get() = imagePost == null && liveRoom == null
-    val mediaType: String get() = when { imagePost != null -> "image"; liveRoom != null -> "live"; else -> "video" }
+    init { require(listOf(imagePost,liveRoom,externalLive).count { it != null } <= 1) }
+    val isClip: Boolean get() = imagePost == null && liveRoom == null && externalLive == null
+    val mediaType: String get() = when { imagePost != null -> "image"; liveRoom != null || externalLive != null -> "live"; else -> "video" }
 }
 
 private fun formatShortCount(value: Long): String = when {
@@ -114,6 +116,7 @@ private fun formatShortCount(value: Long): String = when {
 internal fun shortsDedupKey(video: ShortFeedVideo): String {
     video.imagePost?.let { return "image-post:" + it.id }
     video.liveRoom?.let { return communityRoomKey(it) }
+    // Reuse canonical media identity for the same external broadcast and VOD.
     MobsterPlaybackRouter.youtubeVideoId(video.url)?.let { return "youtube:$it" }
     if (socialEmbed(video.url) != null) return MobsterFeedIdentity.key(video.url)
     val parsed = runCatching { android.net.Uri.parse(video.url) }.getOrNull()
@@ -146,6 +149,30 @@ private fun readSafePlaybackHeaders(json: JSONObject?): Map<String, String> {
     return result
 }
 
+internal fun parseExternalSwipeLive(json:JSONObject,observedAt:Long):List<ShortFeedVideo> {
+    val rows=json.optJSONArray("videos") ?: return emptyList()
+    return (0 until rows.length()).mapNotNull { index ->
+        val row=rows.optJSONObject(index) ?: return@mapNotNull null
+        val status=row.optString("live_status").lowercase(java.util.Locale.ROOT)
+        if(status in setOf("is_upcoming","was_live","post_live","not_live") ||
+            (row.opt("is_live")!=true && status!="is_live")) return@mapNotNull null
+        val url=row.optString("url")
+        val uri=runCatching { java.net.URI(url) }.getOrNull() ?: return@mapNotNull null
+        if(uri.scheme!="https" || uri.host.isNullOrBlank() || uri.userInfo!=null) return@mapNotNull null
+        val platform=row.optString("platform")
+        val provider=platform.trim().lowercase(java.util.Locale.ROOT)
+        if(provider !in setOf("youtube","peertube")) return@mapNotNull null
+        val stream=mobsterPulseProviderStreamId(provider,row.optString("id"),url) ?: return@mapNotNull null
+        val pulse=mobsterPulseStreamId(provider,stream)
+        val item=PlayerQueueItem(url=url,title=row.optString("title","Live"),thumbnail=row.optString("thumbnail"),
+            uploader=row.optString("uploader"),platform=platform,channelId=row.optString("channel_id"),
+            channelUrl=row.optString("channel_url"))
+        ShortFeedVideo(url,item.title,item.thumbnail,item.uploader,platform,0,channelId=item.channelId,
+            channelUrl=item.channelUrl,externalLive=CommunityLiveEntry.External(item,provider,stream,pulse),
+            liveObservedAt=observedAt)
+    }.distinctBy(::shortsDedupKey)
+}
+
 private fun parseShortDiscoveryVideos(json: JSONObject): List<ShortFeedVideo> {
     val array = json.optJSONArray("videos")
     return buildList {
@@ -153,6 +180,7 @@ private fun parseShortDiscoveryVideos(json: JSONObject): List<ShortFeedVideo> {
             val item = array.optJSONObject(i) ?: continue
             val url = item.optString("url")
             val duration = item.optInt("duration")
+            if(item.optBoolean("is_live") || item.optString("live_status") in setOf("is_live","is_upcoming","was_live","post_live")) continue
             if ((url.startsWith("https://") || url.startsWith("http://")) &&
                 isShortFeedCandidate(url, duration, item.optInt("width"), item.optInt("height"))) {
                 add(ShortFeedVideo(url, item.optString("title", "Short video"),
@@ -214,10 +242,6 @@ internal fun ShortsFeedScreen(
     var retryScheduled by remember { mutableStateOf(false) }
     // Keep the next Shorts batch ready before the viewer reaches the end.
     var initialPagePrefetchStarted by remember { mutableStateOf(false) }
-    var autoScroll by remember {
-        mutableStateOf(MobsterFeedOwner.capture().preferences(context, "mobster_shorts")
-            .getBoolean("auto_scroll", false))
-    }
     val selectedUrl = navigationSnapshot?.anchor ?: initialVideos.getOrNull(initialIndex)?.let(::shortsDedupKey)
     val deduplicatedIndex = videos.indexOfFirst { shortsDedupKey(it) == selectedUrl }
     val pager = rememberPagerState(initialPage = deduplicatedIndex.coerceAtLeast(0), pageCount = { videos.size })
@@ -271,8 +295,6 @@ internal fun ShortsFeedScreen(
     var error by remember { mutableStateOf("") }
     var downloadTarget by remember { mutableStateOf<ShortFeedVideo?>(null) }
     var lastPage by remember { mutableIntStateOf(-1) }
-    var stagedShorts by remember(requestGeneration) { mutableStateOf<MobsterStagedBatch<ShortFeedVideo>?>(null) }
-    var stagingBusy by remember { mutableStateOf(false) }
 
     val nativeAccount by MobsterSession.accountId.collectAsState()
     var nativeCursor by remember(nativeAccount) { mutableStateOf<NativePage?>(null) }
@@ -324,6 +346,7 @@ internal fun ShortsFeedScreen(
                                 val item = array.optJSONObject(i) ?: continue
                                 val url = item.optString("url")
                                 val duration = item.optInt("duration")
+                                if(item.optBoolean("is_live") || item.optString("live_status") in setOf("is_live","is_upcoming","was_live","post_live")) continue
                                 if ((url.startsWith("https://") || url.startsWith("http://")) &&
                                     isShortFeedCandidate(url, duration, item.optInt("width"), item.optInt("height"))) {
                                     add(ShortFeedVideo(url, item.optString("title", "Short video"),
@@ -433,6 +456,8 @@ internal fun ShortsFeedScreen(
                 ShortFeedVideo(communityRoomKey(it),it.title,"",it.creator,"Mobster",0,channelId=it.creatorId,liveRoom=it)
             }
             val json = JSONObject(raw)
+            val externalLiveRows=if(initialVideos.isEmpty() && onBack==null && json.optBoolean("ok"))
+                parseExternalSwipeLive(json,SystemClock.elapsedRealtime()) else emptyList()
             json.optJSONObject("providerContinuation")?.let { providerContinuation = it.toString() }
             json.remove("providerContinuation")
             if (!json.optBoolean("ok")) MobsterFeedMetrics.record(metricSurface, MobsterFeedMetrics.Metric.PAGE_ERROR, 1)
@@ -459,9 +484,9 @@ internal fun ShortsFeedScreen(
                     if (videos.isEmpty()) error = json.optString("error", "Short videos are temporarily unavailable.")
                 }
             } else {
-                val batch = mixNativeRows(if (json.optBoolean("ok")) parseShortDiscoveryVideos(json) else emptyList(), clips + imageRows + liveRows)
-                    .mapNotNull { it.first ?: it.second }
-                val incoming = if (clips.isEmpty() && imageRows.isEmpty() && liveRows.isEmpty()) batch else {
+                val batch = (if (json.optBoolean("ok")) parseShortDiscoveryVideos(json) else emptyList()) +
+                    clips + imageRows + liveRows + externalLiveRows
+                val incoming = if (clips.isEmpty() && imageRows.isEmpty() && liveRows.isEmpty() && externalLiveRows.isEmpty()) batch else {
                     val pool = batch.associateBy { it.url }
                     rankMixedPage(context, batch.map {
                         FeedCandidate(it.url, it.title, it.uploader, it.platform, it.channelId, it.duration, 0, it.likeCount,
@@ -612,30 +637,6 @@ internal fun ShortsFeedScreen(
         // A zero-page pager cannot be scrolled; the first real item starts at zero.
         load(freshPage, false)
     }
-    MobsterStagingPoll(requestGeneration, screenResumed && initialVideos.isEmpty() && onBack == null,
-        eligible = {
-            val batch = stagedShorts
-            if (batch != null && !MobsterFeedStaging.fresh(SystemClock.elapsedRealtime(), batch.issued, false))
-                stagedShorts = null
-            !loading && !retryScheduled && !stagingBusy && stagedShorts == null && videos.isNotEmpty() &&
-                MobsterAudioWarmupPolicy.networkAllowed(context)
-        }) {
-        val generation = requestGeneration
-        val nativeOwner = MobsterSession.accountId.value
-        val legacyOwner = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
-        stagingBusy = true
-        try {
-            val response = MobsterFeedStaging.discovery(context, "", "shorts", videos.map { it.url })
-            if (response.optBoolean("ok") && generation == requestGeneration && screenResumed &&
-                nativeOwner == MobsterSession.accountId.value &&
-                legacyOwner == com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid) {
-                val rows = MobsterFeedStaging.unseen(parseShortDiscoveryVideos(response).filter {
-                    MobsterFeedRestore.publicPage(it.url)
-                }, videos, ::shortsDedupKey)
-                if (rows.isNotEmpty()) stagedShorts = MobsterStagedBatch(rows)
-            }
-        } finally { stagingBusy = false }
-    }
     MobsterArtworkLookahead(screenResumed, requestGeneration, 360, 640) {
         MobsterArtworkBudget.upcoming(pager.currentPage, videos.size, 2)
             .mapNotNull { videos.getOrNull(it)?.thumbnail }
@@ -643,12 +644,12 @@ internal fun ShortsFeedScreen(
     LaunchedEffect(pager, initialVideos) {
         if (initialVideos.isNotEmpty()) return@LaunchedEffect
         snapshotFlow {
-            if (screenResumed && !loading && !retryScheduled && !stagingBusy && hasMore && videos.isNotEmpty() &&
+            if (screenResumed && !loading && !retryScheduled && hasMore && videos.isNotEmpty() &&
                 (!initialPagePrefetchStarted || MobsterFeedLookahead.needsPage(
                     videos.size, pager.currentPage, maxOf(MobsterFeedLookahead.SHORTS, playbackTuning.preloadDepth + 1))))
                 requestGeneration to (page + 1) else null
         }.filterNotNull().distinctUntilChanged().collect { (generation, next) ->
-            if (generation == requestGeneration && screenResumed && !loading && !retryScheduled && !stagingBusy) {
+            if (generation == requestGeneration && screenResumed && !loading && !retryScheduled) {
                 initialPagePrefetchStarted = true
                 load(next, true)
             }
@@ -657,7 +658,7 @@ internal fun ShortsFeedScreen(
     LaunchedEffect(pager.currentPage, videos.size, hasMore, loading, retryScheduled) {
         val current = videos.getOrNull(pager.currentPage)
         if (current != null && lastPage != pager.currentPage) {
-            if (lastPage >= 0) videos.getOrNull(lastPage)?.takeIf { it.isClip }?.let { previous ->
+            if (lastPage >= 0) videos.getOrNull(lastPage)?.takeIf { it.isClip && !FeedEngagement.wasWatched(context,it.url) }?.let { previous ->
                 FeedEngagement.record(context, "swipe_away", previous.url, previous.title,
                     previous.uploader, previous.platform, duration = previous.duration.toLong(),
                     surface = "shorts", position = lastPage, thumbnail = previous.thumbnail)
@@ -692,13 +693,21 @@ internal fun ShortsFeedScreen(
                 modifier = Modifier.fillMaxSize(),
                 beyondViewportPageCount = playbackTuning.preloadDepth,
                 userScrollEnabled = true,
-                key = { index -> videos.getOrNull(index)?.url ?: "short-page-$index" }
+                key = { index -> videos.getOrNull(index)?.let(::shortsDedupKey) ?: "short-page-$index" }
             ) { index ->
                 val video = videos.getOrNull(index) ?: return@VerticalPager
                 val active = index == pager.settledPage && screenResumed && !musicActive && !VideoPresentation.active
                 if (!video.isClip) {
                     val owner=nativeAccount
-                    if (active && owner!=null) {
+                    if (active && video.externalLive!=null) {
+                        val fresh=remember(video.url,video.liveObservedAt) {
+                            SystemClock.elapsedRealtime()-video.liveObservedAt in 0L..120_000L
+                        }
+                        if(fresh) CommunityExternalLivePlayer(video.externalLive)
+                        else Box(Modifier.fillMaxSize().background(Color.Black),contentAlignment=Alignment.Center) {
+                            Text("Live status expired. Swipe to continue.",color=Color.White)
+                        }
+                    } else if (active && owner!=null) {
                         video.imagePost?.let { post ->
                             NativePostCard(owner,post,immersiveImage=true) { all ->
                                 playbackCoordinator.resetFeed()
@@ -726,9 +735,6 @@ internal fun ShortsFeedScreen(
                         FeedEngagement.record(context, "watch_complete", video.url, video.title,
                             video.uploader, video.platform, value = video.duration.toLong(),
                             duration = video.duration.toLong(), surface = "shorts", position = index, thumbnail = video.thumbnail)
-                        if (autoScroll && index < videos.lastIndex) {
-                            scope.launch { pager.animateScrollToPage(index + 1) }
-                        }
                     },
                     onLike = { FeedEngagement.toggleReaction(context, "like", video.url, video.title, video.uploader, video.platform,
                         surface = "shorts", duration = video.duration.toLong(), thumbnail = video.thumbnail) },
@@ -758,10 +764,10 @@ internal fun ShortsFeedScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (retryScheduled) CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp)
-                Text(if (retryScheduled) "Finding Shorts…" else "No Shorts available",
+                Text(if (retryScheduled) "Finding content…" else "No content available",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onBackground)
-                Text(if (retryScheduled) "Checking more video sources." else "No eligible clips returned by the providers. Try again.",
+                Text(if (retryScheduled) "Checking more sources." else "No eligible content right now. Try again.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center)
@@ -790,31 +796,7 @@ internal fun ShortsFeedScreen(
                 TextButton(onClick = { MobsterPlaybackService.stopForExplicitVideo() }) {
                     Text("Play", color = chromeColor)
                 }
-            } else if (initialVideos.isEmpty() && videos.isNotEmpty() && selectedMixed?.isClip!=false) Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Auto-scroll", modifier = Modifier.padding(end = 10.dp), color = chromeColor, style = MaterialTheme.typography.labelMedium)
-                Switch(checked = autoScroll, modifier = Modifier.graphicsLayer { scaleX = .85f; scaleY = .85f },
-                    onCheckedChange = {
-                    autoScroll = it
-                    MobsterFeedOwner.capture().preferences(context, "mobster_shorts")
-                        .edit().putBoolean("auto_scroll", it).apply()
-                })
             }
-        }
-        stagedShorts?.let { batch ->
-            MobsterNewContentBanner(batch.rows.size, !loading && !stagingBusy && !retryScheduled,
-                onShow = {
-                    stagedShorts = null
-                    if (MobsterFeedStaging.fresh(SystemClock.elapsedRealtime(), batch.issued, false)) {
-                        val newRows = MobsterFeedStaging.unseen(batch.rows, videos, ::shortsDedupKey)
-                        if (newRows.isNotEmpty()) {
-                            val first = videos.size
-                            videos = videos + newRows
-                            scope.launch { pager.scrollToPage(first) }
-                        }
-                    }
-                }, onDismiss = { stagedShorts = null },
-                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 56.dp),
-                noun = "Shorts")
         }
         if (loading && videos.isNotEmpty()) {
             LinearProgressIndicator(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp))

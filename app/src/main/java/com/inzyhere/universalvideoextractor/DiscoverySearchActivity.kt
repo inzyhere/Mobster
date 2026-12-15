@@ -1300,6 +1300,11 @@ private fun DiscoverySearchScreen(
             }
         }
 
+        if (selectedTab=="Live") {
+            var showRooms by remember { mutableStateOf(false) }
+            TextButton(onClick={ showRooms=true }) { Text("Live rooms") }
+            if(showRooms) MobsterNativeLiveDiscovery(onDismiss={showRooms=false})
+        }
         if (hasSearched) {
             val visibleMedia = results.filter { item ->
                 (selectedProvider == "All providers" || item.platform.equals(selectedProvider, ignoreCase = true)) &&

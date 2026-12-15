@@ -391,7 +391,7 @@ private fun ExtractorScreen(
     }
     var activeTab by remember {
         mutableIntStateOf(
-            requestedTab.takeIf { it in setOf(0, 2, 3, 5, 6, 7, 12) }
+            requestedTab.takeIf { it in setOf(0, 2, 3, 5, 6, 7, 12) }?.let { if(it==6) 2 else it }
                 ?: if (initialNotificationId != null) 5 else 0
         )
     }
@@ -438,7 +438,7 @@ private fun ExtractorScreen(
         if (!initialNotificationId.isNullOrBlank()) activeTab = 5
     }
     LaunchedEffect(requestedTab, navigationSequence) {
-        if (requestedTab in setOf(0, 2, 3, 5, 6, 7, 12)) activeTab = requestedTab
+        if (requestedTab in setOf(0, 2, 3, 5, 6, 7, 12)) activeTab = if(requestedTab==6) 2 else requestedTab
     }
     BackHandler(enabled = true) {
         if (showCreate) {
@@ -591,14 +591,13 @@ private fun ExtractorScreen(
         contentWindowInsets = WindowInsets.safeDrawing,
         bottomBar = {
             Column {
-                if (activeTab !in setOf(2, 4, 8, 11, 13)) {
+                if (activeTab !in setOf(4, 8, 11, 13)) {
                     MobsterBottomBar(
                         selectedTab = when (activeTab) {
                             1 -> historyReturnTab
                             3 -> downloadsReturnTab
                             7 -> notificationsReturnTab
                             9 -> 5
-                            6 -> 0
                             else -> activeTab
                         }
                     ) { destination ->
@@ -627,24 +626,12 @@ private fun ExtractorScreen(
                     onOpenNotifications = { notificationsReturnTab = 0; activeTab = 7 },
                     onOpenMovies = { activeTab = 11 },
                     onOpenMusic = { activeTab = 12 },
-                    onOpenCommunity = { activeTab = 6 },
                     homeReselectKey = homeReselectKey,
                 )
             }
             1 -> Box(Modifier.fillMaxSize().padding(padding)) { WatchHistoryScreen() }
-            2 -> Box(Modifier.fillMaxSize()) { ShortsFeedScreen(modifier = Modifier.fillMaxSize()) }
-            6 -> Box(Modifier.fillMaxSize().padding(padding)) {
-                VideoDiscoverySection(
-                    modifier = Modifier.fillMaxSize(),
-                    initialFeedQuery = "Live videos",
-                    onBackFromCommunity = { activeTab = 0 },
-                    onSearch = {
-                        VideoPresentation.close()
-                        MobsterPlaybackService.stopForSurfaceChange()
-                        context.startActivity(android.content.Intent(context, DiscoverySearchActivity::class.java).putExtra(DiscoverySearchActivity.EXTRA_QUERY, ""))
-                    },
-                    onOpenNotifications = { notificationsReturnTab = 6; activeTab = 7 },
-                )
+            2 -> Box(Modifier.fillMaxSize().padding(bottom=padding.calculateBottomPadding())) {
+                ShortsFeedScreen(modifier=Modifier.fillMaxSize())
             }
             13 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 val owner = createOwner
