@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import java.util.concurrent.atomic.AtomicLong
 
 /** Explicitly audited metadata reads, not grants, feeds, security or mutations. */
 internal fun parallelAccountRead(method: String, path: String): Boolean =
@@ -12,18 +13,19 @@ internal fun parallelAccountRead(method: String, path: String): Boolean =
         "/me/recommendations/hidden-creators"
     )
 
-/** Accessed under the session mutex. Rotation changes credentials, not identity. */
+/** Session and credential changes use the session mutex. The mutation counter
+ * also accepts transfer completion outside that mutex. */
 internal class AccountReadFence {
     data class Stamp(val session: Long, val mutation: Long, val credential: Long)
     private var session = 0L
-    private var mutation = 0L
+    private val mutation = AtomicLong()
     private var credential = 0L
-    fun stamp() = Stamp(session, mutation, credential)
-    fun sessionChanged() { session++; mutation++; credential++ }
-    fun mutationStarted() { mutation++ }
+    fun stamp() = Stamp(session, mutation.get(), credential)
+    fun sessionChanged() { session++; mutation.incrementAndGet(); credential++ }
+    fun mutationStarted() { mutation.incrementAndGet() }
     fun credentialChanged() { credential++ }
     fun sameSession(stamp: Stamp) = stamp.session == session
-    fun sameData(stamp: Stamp) = sameSession(stamp) && stamp.mutation == mutation
+    fun sameData(stamp: Stamp) = sameSession(stamp) && stamp.mutation == mutation.get()
 }
 
 /** Share only currently running identical reads. No response TTL or disk cache.
