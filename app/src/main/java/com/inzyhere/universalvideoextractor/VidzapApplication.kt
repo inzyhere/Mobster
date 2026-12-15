@@ -13,6 +13,7 @@ import java.util.concurrent.TimeUnit
 class VidzapApplication : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
+        MediaPlaybackCache.retireLegacyCaches(this)
         MobsterSession.initialize(this)
         MobsterExternalSubscriptions.start()
         MobsterAccountRecommendationSignals.start()
