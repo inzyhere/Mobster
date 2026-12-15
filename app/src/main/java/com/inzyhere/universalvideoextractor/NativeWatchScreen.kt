@@ -1192,6 +1192,8 @@ internal fun ResolvedMediaPlayer(
         }
     }
     var resolveAttempt by remember(pageUrl, requestHeadersJson) { mutableStateOf(0) }
+    // A retry must not submit the previous attempt\u0027s resolved source while the new resolver starts.
+    var resolvedAttempt by remember(pageUrl, requestHeadersJson, contentContext) { mutableIntStateOf(-1) }
     var attachedExistingSource by remember(pageUrl, contentContext) { mutableStateOf(false) }
     var recoveryPlayWhenReady by remember(pageUrl, contentContext) { mutableStateOf<Boolean?>(null) }
     var recoveryVolume by remember(pageUrl, contentContext) { mutableStateOf<Float?>(null) }
@@ -1242,8 +1244,10 @@ internal fun ResolvedMediaPlayer(
     var gestureMessage by remember(pageUrl) { mutableStateOf("") }
     LaunchedEffect(pageUrl, requestHeadersJson, contentContext, resolveAttempt,
         if (attachActiveVideo && resolveAttempt == 0) playbackBinder else null) {
+        resolvedAttempt = -1
         attachedExistingSource = false
-        if (attachActiveVideo && resolveAttempt == 0) {
+        val attempt = resolveAttempt
+        if (attachActiveVideo && attempt == 0) {
             val binder = playbackBinder ?: return@LaunchedEffect
             if (binder.canAttachVideo(pageUrl, contentContext)) {
                 // Do not resubmit a source, seek to a stale checkpoint, or
@@ -1254,12 +1258,15 @@ internal fun ResolvedMediaPlayer(
                 firstFrameRendered = binder.player.playbackState == Player.STATE_READY ||
                     binder.player.playbackState == Player.STATE_ENDED
                 attachedExistingSource = true
+                resolvedAttempt = attempt
                 return@LaunchedEffect
             }
         }
         if (Uri.parse(pageUrl).scheme in setOf("file", "content")) {
             lifecycle.withResumed { }
+            firstFrameRendered = false
             streamUrl = pageUrl
+            resolvedAttempt = attempt
             return@LaunchedEffect
         }
         if (retryDelayMs > 0L) {
@@ -1373,6 +1380,7 @@ internal fun ResolvedMediaPlayer(
                         }
                     }
                 }
+                resolvedAttempt = attempt
             } else {
                 val detail = json.optString("error", "This source did not expose a playable stream.")
                 val retryableFailure = json.optBoolean("retryable") ||
@@ -1411,8 +1419,8 @@ internal fun ResolvedMediaPlayer(
         }
     }
 
-    val resolved = attachedExistingSource || streamUrl.isNotBlank() ||
-        (videoTrackUrl.isNotBlank() && audioTrackUrl.isNotBlank())
+    val resolved = resolvedAttempt == resolveAttempt && (attachedExistingSource || streamUrl.isNotBlank() ||
+        (videoTrackUrl.isNotBlank() && audioTrackUrl.isNotBlank()))
     if (!resolved) {
         Box(
             modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)
@@ -1444,6 +1452,9 @@ internal fun ResolvedMediaPlayer(
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         TextButton(onClick = {
                             error = ""
+                            automaticNetworkRecoveryAttempts = 0
+                            automaticDecoderRecoveryAttempts = 0
+                            retryDelayMs = 0L
                             resolveAttempt += 1
                         }) { Text("Retry") }
                     }
@@ -1683,7 +1694,9 @@ internal fun ResolvedMediaPlayer(
                 }
             } catch (playbackError: Exception) {
                 android.util.Log.e("MobsterPlayer", "Could not prepare media source host=${runCatching { Uri.parse(pageUrl).host }.getOrNull() ?: "unknown"} error=${playbackError.javaClass.simpleName}")
-                playerFailure = playbackError.message ?: "This video could not be prepared."
+                error = playbackError.message ?: "This video could not be prepared."
+                attachedExistingSource = false
+                resolvedAttempt = -1
             }
             onDispose {
                 if (!resolvedIsLive && playbackBinder?.currentPlaybackKey == pageUrl) {
