@@ -4,9 +4,11 @@ This module is deliberately framework-neutral. The API layer must hydrate all
 candidate/event metadata from trusted database records before calling it.
 """
 import base64
+import unicodedata
 from datetime import datetime, timezone
 
-from . import engine, community_affinity
+from . import engine, community_affinity, vector_index
+from ..video_search import tokens as search_tokens
 
 
 _EVENT_NAMES = {
@@ -203,6 +205,53 @@ def ranking_context(surface):
     return {"rankerVersion": RANKING_SERVING_VERSION, "surface": surface}
 
 
+def native_music_query_order(keys, originals, query):
+    """Query-first order over the existing bounded, eligible native music window.
+
+    Reuse the existing recommendation order as the behavioral tie-breaker.
+    Hashed metadata similarity is lexical evidence, not pretrained semantics.
+    No invented regional popularity, external provider requests or new model.
+    """
+    def normalized(value):
+        return " ".join(unicodedata.normalize("NFKC",str(value or "")).casefold().split())
+    exact_query=normalized(query)
+    if not exact_query:
+        return list(keys)
+    q=search_tokens(query)
+    qset=set(q)
+    qvector=vector_index.encode_title(query)
+    def score(pair):
+        position,key=pair
+        row=originals[key]
+        title=search_tokens(row.get("title") or "")
+        artist=search_tokens(row.get("creatorName") or row.get("creator_name") or "")
+        tags=row.get("topicNames") or row.get("topic_names") or []
+        if not isinstance(tags,list):
+            tags=[]
+        metadata=" ".join([str(row.get("title") or ""),str(row.get("creatorName") or row.get("creator_name") or ""),
+                           " ".join(str(tag) for tag in tags[:12]),str(row.get("language") or "")])
+        # Exact title, then exact artist, then title phrase/prefix, then
+        # full title/artist token coverage, then other admitted metadata.
+        if normalized(row.get("title"))==exact_query:
+            tier=5
+        elif normalized(row.get("creatorName") or row.get("creator_name"))==exact_query:
+            tier=4
+        elif q and (title[:len(q)]==q or any(title[i:i+len(q)]==q for i in range(len(title)-len(q)+1))):
+            tier=3
+        elif qset and qset <= set(title+artist):
+            tier=2
+        else:
+            tier=1
+        lex=len(qset & set(title+artist))/max(1,len(qset))
+        vector=vector_index.encode_title(metadata)
+        similarity=max(0.,sum(a*b for a,b in zip(qvector,vector))) if qvector and vector else 0.
+        # The existing ranker already incorporates engagement, retention,
+        # freshness and session signals. Bound its influence within a tier.
+        behavior=1.-position/max(1,len(keys)-1)
+        return (-tier,-(.45*lex+.25*similarity+.10*behavior),position)
+    return [key for _,key in sorted(enumerate(keys),key=score)]
+
+
 def rank_feed_candidates(candidates, profile=None, surface="home", *, eligibility_filtered=False,
                          interaction_catalogue=None, community_neighbors=None, current_public_ids=None):
     """Rank a pre-filtered catalogue page; eligibility must be asserted by the caller.
@@ -245,6 +294,8 @@ def rank_feed_candidates(candidates, profile=None, surface="home", *, eligibilit
     returned = set(keys)
     blocked = set(trusted.get("blocked_urls", []))
     keys.extend(key for key in originals if key not in returned and key not in blocked)
+    if surface=="music" and str(trusted.get("active_query") or "").strip():
+        keys=native_music_query_order(keys,originals,str(trusted["active_query"]))
     return [originals[key] for key in keys]
 
 

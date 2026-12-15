@@ -1,0 +1,30 @@
+# Mobster algorithm guide implementation
+
+Owner references (15 December 2026):
+- Endless Feed Architecture in Meta & YouTube and Implementation Blueprint for Mobster, pp. 1–5.
+- Zero-History Music Recommendation & Search Ranking, pp. 1–5.
+
+These are architecture guides, not evidence of Mobster's performance or access to commercial platforms' proprietary models. The current owner-approved mixed Home/Discover navigation supersedes the separate feeds and visible shelves suggested in the guides. No new required onboarding, precise location collection, provider account access, paid GPU or infrastructure.
+
+## Existing source audit (targeted, not full runtime verification)
+
+- Existing feed repository: signed session/account/surface/query-bound cursors, bounded ranked windows, pending IDs and served ledger.
+- Existing Android feed: virtualized lists/pagers, lookahead, cache and media lifecycle policies. Measure latency, dedup and memory; do not claim 60 FPS or instantaneous transitions without device evidence.
+- Existing recommendation engine: explicit identity-scoped follows/subscriptions, temporal interests, session sequence, multi-objective retention/satisfaction, contextual exploration, diversity policy, optional hybrid recall and deterministic hashed title vectors. Retain these authorities; do not add a parallel recommender.
+- Existing Mobster video search: strict video eligibility, query relevance tiers, optional vector/semantic retrieval, account-opt-in re-ranking within tiers and signed cursors. Do not alter external provider query/ranking contracts.
+- Native music search gap: title/creator query admission previously fed into the discovery ranker without a hard query-intent ordering. This slice expands prefix/topic retrieval and makes exact normalized title/artist and phrase matches lead within a ranked window. It reuses the recommendation order for a bounded behavioral signal and the existing hashed lexical encoder for metadata similarity. Eligibility, cursor scope and pending ledger remain unchanged.
+
+## Algorithm and scope
+
+Guide's illustrative search weights: lexical 0.45, semantic 0.25, regional completion-decay 0.20, session 0.10. This slice intentionally does not claim these are fully implemented: the 0.25 term is a lexical metadata cosine proxy, 0.10 is existing rank order (not a separately trained session vector), and verified regional completion aggregates are unavailable. Exact relevance tiers take precedence over those bounded tie-breakers. No external provider changes. Native music results remain chronological-window retrieval; exact results in older windows are not guaranteed first globally.
+
+## Remaining work in order
+
+1. Verify current migrations, Python tests, Android compilation, runtime and native search query plans; audit the entire dependency chain before extending.
+2. Improve existing search retrieval to query-relevance keyset/continuation across the entire eligible catalogue, add bounded typo recovery, and reuse available verified semantic index rather than a second vector store. Keep exact/numbered intent and eligibility protected.
+3. Validate existing cold-start language/context, exploration and session adaptation on Home, Discover and Music, including guests. Context should be optional, coarse and privacy-preserving; no hardcoded mood guesses or required setup. Use internal retrieval lanes, not visible shelves.
+4. Evaluate decay-weighted completion, artist diversity, actual watch-time accuracy, interaction calibration, and session feedback. Do not fabricate audio features, regional statistics, or proprietary embeddings.
+5. Benchmark cursor/lookahead, cache-first viewport stability, adjacent clip decoder pooling, artwork budgets, next-track-only audio preload and one focused live player. Use existing delivery infrastructure; new paid services are out of scope.
+6. Continue external publication detection based on Mobster's own subscriptions and default-on meaningful notifications. External provider search operations remain unchanged.
+
+Do not report completion or production readiness until measured. No APK or deployment in this slice.

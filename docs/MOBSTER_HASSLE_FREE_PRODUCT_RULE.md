@@ -40,6 +40,8 @@ These are placement decisions, not a fixed bottom-navigation layout or a mandate
 - Does switching between content types preserve playback lifecycle, accessibility, ranking and performance?
 - Have existing useful capabilities been preserved, actual implementation verified and device behavior tested?
 
+- Apply the cold-start, session-adaptation and query-first search principles from the supplied algorithm guides to Mobster-controlled ranking only; do not add new feed destinations or override external provider search operations.
+
 ## Engineering gate before every change
 
 Audit the canonical implementation and its dependencies, including overlapping frontend/backend behavior, API contracts, database ownership, lifecycle, ranking, and events. Fix genuine defects and duplication first. Reuse one authoritative implementation rather than creating parallel paths. Preserve functionality when removing obsolete code; verify affected callers and tests. State audit scope and unverified checks explicitly.
