@@ -30,6 +30,7 @@ try:
     from mobster.storage_lifecycle import cleanup_abandoned
     from mobster.comment_media_cleanup import cleanup_comment_media
     from mobster.video_thumbnail import process_one as process_thumbnail, cleanup_one as cleanup_thumbnail, DEFAULT_SOURCE_LIMIT
+    from mobster.video_rendition import process_one as process_rendition, cleanup_one as cleanup_rendition
     from mobster.video_caption import process_one as process_caption, configured as caption_runtime, configured_terabox as caption_terabox
     from mobster.native_live_chat_reports import cleanup_chat
     from mobster.worker_readiness import check_worker_dependencies, tools_ready
@@ -40,6 +41,7 @@ except ModuleNotFoundError:
     from backend.mobster.storage_lifecycle import cleanup_abandoned
     from backend.mobster.comment_media_cleanup import cleanup_comment_media
     from backend.mobster.video_thumbnail import process_one as process_thumbnail, cleanup_one as cleanup_thumbnail, DEFAULT_SOURCE_LIMIT
+    from backend.mobster.video_rendition import process_one as process_rendition, cleanup_one as cleanup_rendition
     from backend.mobster.video_caption import process_one as process_caption, configured as caption_runtime, configured_terabox as caption_terabox
     from backend.mobster.native_live_chat_reports import cleanup_chat
     from backend.mobster.worker_readiness import check_worker_dependencies, tools_ready
@@ -192,6 +194,25 @@ def main() -> None:
                 logger.warning("Creator caption processing unavailable; platform captions remain enabled")
                 cloud = None
             Thread(target=caption_loop, args=(runtime, cloud), name="video-captions", daemon=True).start()
+
+    def rendition_loop(generate, cleanup):
+        while not shutdown.is_set():
+            try:
+                if cleanup:
+                    with psycopg.connect(database_url, connect_timeout=10) as db:
+                        logger.info("Video rendition cleanup: %s", cleanup_rendition(db, storage))
+                if generate and not shutdown.is_set():
+                    with psycopg.connect(database_url, connect_timeout=10) as db:
+                        logger.info("Video rendition maintenance: processed=%s", process_rendition(db, storage))
+            except Exception:
+                logger.exception("Video rendition maintenance failed")
+            shutdown.wait(60)
+
+    generate_renditions = os.getenv("MOBSTER_ENABLE_VIDEO_RENDITIONS", "false").lower() == "true"
+    clean_renditions = os.getenv("MOBSTER_ENABLE_VIDEO_RENDITION_CLEANUP", "false").lower() == "true"
+    if not args.drain and (generate_renditions or clean_renditions):
+        Thread(target=rendition_loop, args=(generate_renditions,clean_renditions),
+               name="video-renditions", daemon=True).start()
 
     # Explicit operator opt-in: existing media is never swept by this job.
     cleanup_enabled = os.environ.get("MOBSTER_ENABLE_STAGING_CLEANUP", "false").lower() == "true"
