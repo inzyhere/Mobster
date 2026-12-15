@@ -233,11 +233,25 @@ def main() -> None:
     next_thumbnail = 0.0
     thumbnail_cleanup_enabled = os.environ.get("MOBSTER_ENABLE_VIDEO_THUMBNAIL_CLEANUP", "false").lower() == "true"
     next_thumbnail_cleanup = 0.0
+    pulse_cleanup_enabled = os.environ.get("MOBSTER_ENABLE_PULSE_CLEANUP", "false").lower() == "true"
+    next_pulse_cleanup = 0.0
     chat_cleanup_enabled = os.environ.get("MOBSTER_ENABLE_LIVE_CHAT_CLEANUP", "false").lower() == "true"
     next_chat_cleanup = 0.0
     last_tool_warning = -3600.0
     drain_cycles = 0
     while not shutdown.is_set():
+        if not args.drain and pulse_cleanup_enabled and time.monotonic() >= next_pulse_cleanup:
+            next_pulse_cleanup = time.monotonic() + 60
+            try:
+                try:
+                    from mobster.native_pulse import cleanup as cleanup_pulse
+                except ModuleNotFoundError:
+                    from backend.mobster.native_pulse import cleanup as cleanup_pulse
+                with psycopg.connect(database_url, connect_timeout=10) as pulse_connection:
+                    pulse_connection.execute("SET LOCAL statement_timeout = '5s'")
+                    logger.info("Pulse transient cleanup: %s", cleanup_pulse(pulse_connection))
+            except Exception:
+                logger.exception("Pulse cleanup failed")
         if not args.drain and chat_cleanup_enabled and time.monotonic() >= next_chat_cleanup:
             next_chat_cleanup = time.monotonic() + 600
             try:
