@@ -67,6 +67,37 @@ class NativePostTest {
         compose.onNodeWithText("Post comments").assertDoesNotExist()
     }
 
+    @Test fun mixedVerticalRowsKeepMediaIdentitiesSeparate() {
+        val id="11111111-1111-4111-8111-111111111111"
+        val image=NativePost(JSONObject().put("postId",id).put("postType","image"))
+        val clip=ShortFeedVideo("https://www.youtube.com/shorts/abcdefghijk","Clip","","Creator","YouTube",30)
+        val photo=ShortFeedVideo(image.reference,"Photo","","Creator","Mobster",0,imagePost=image)
+        val live=MobsterNativeLiveApi.Room(id,id,id,"Live","Creator","live",
+            java.time.Instant.parse("2026-12-15T06:00:00Z"),java.time.Instant.parse("2026-12-15T07:00:00Z"),
+            0L,true)
+        val room=ShortFeedVideo(communityRoomKey(live),"Live","","Creator","Mobster",0,liveRoom=live)
+        assertTrue(clip.isClip)
+        assertFalse(photo.isClip)
+        assertFalse(room.isClip)
+        assertEquals("image",photo.mediaType)
+        assertEquals("live",room.mediaType)
+        assertNotEquals(shortsDedupKey(photo),shortsDedupKey(room))
+        assertEquals(listOf(clip),listOf(clip,photo,room).filter { it.isClip })
+    }
+
+    @Test fun immersiveCarouselUsesBoundedViewport() {
+        compose.setContent {
+            Column(Modifier.width(260.dp).height(320.dp).testTag("immersive-gallery")) {
+                NativeCarousel(3,modifier=Modifier.weight(1f),immersive=true) { index, _ -> Text("Photo $index") }
+                Text("Post footer")
+            }
+        }
+        compose.onNodeWithText("1/3").assertIsDisplayed()
+        compose.onNodeWithText("Post footer").assertIsDisplayed()
+        compose.onNodeWithTag("immersive-gallery").performTouchInput { swipeLeft() }
+        compose.onNodeWithText("2/3").assertIsDisplayed()
+    }
+
     @Test fun nativeRowsAndIdentities() {
         val asset = NativePost(JSONObject().put("assetId","11111111-1111-4111-8111-111111111111")
             .put("title","VID_123.MP4").put("mediaType","video").put("username","ana"))

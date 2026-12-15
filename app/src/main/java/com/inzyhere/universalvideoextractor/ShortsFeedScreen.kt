@@ -111,7 +111,7 @@ private fun formatShortCount(value: Long): String = when {
  * Canonical identity for a Shorts item. Providers often return the same clip
  * with tracking parameters, short links, or alternate YouTube URL forms.
  */
-private fun shortsDedupKey(video: ShortFeedVideo): String {
+internal fun shortsDedupKey(video: ShortFeedVideo): String {
     video.imagePost?.let { return "image-post:" + it.id }
     video.liveRoom?.let { return communityRoomKey(it) }
     MobsterPlaybackRouter.youtubeVideoId(video.url)?.let { return "youtube:$it" }
