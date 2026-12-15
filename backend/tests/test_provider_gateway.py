@@ -46,14 +46,18 @@ class ProviderGatewayTests(unittest.TestCase):
     def test_aliases_share_all_quota_buckets_and_fail_closed(self):
         middleware = DatabaseRateLimitMiddleware(lambda *_: [b"ok"], lambda: None, SECRET)
         calls = []
-        middleware._consume = lambda *args: (calls.append(args) or (True, 1))
+        middleware._consume_many = lambda buckets: (calls.append(tuple(buckets)) or (True, 1))
         for path in ("/music/discover/openverse", "/feed/providers/openverse"):
-            middleware({"PATH_INFO": path, "REQUEST_METHOD": "GET"}, lambda *_: None)
-        self.assertEqual(calls[:3], calls[3:])
-        self.assertEqual(len(calls), 6)
+            self.assertEqual(middleware({"PATH_INFO": path, "REQUEST_METHOD": "GET"}, lambda *_: None), [b"ok"])
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0], calls[1])
+        self.assertEqual(len(calls[0]), 3)
+        self.assertEqual([(limit, window) for _, limit, window in calls[0]],
+                         [(6, 60), (3, 60), (60, 86400)])
+        self.assertEqual(len({key for key, _, _ in calls[0]}), 3)
         def unavailable(*args):
             raise RuntimeError("db unavailable")
-        middleware._consume = unavailable
+        middleware._consume_many = unavailable
         statuses = []
         middleware({"PATH_INFO": "/feed/providers/openverse", "REQUEST_METHOD": "GET"},
                    lambda status, headers: statuses.append(status))
