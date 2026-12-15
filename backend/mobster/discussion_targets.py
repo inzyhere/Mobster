@@ -1,4 +1,5 @@
 """Resolve public-page discussion identity without requesting external media."""
+import hashlib
 import re
 import uuid
 from urllib.parse import urlsplit, parse_qs
@@ -53,15 +54,45 @@ def canonical_external_key(raw):
     raise ValueError("unsupported external video reference")
 
 
+def indexed_external_key(cur, raw):
+    """Only a fresh, admitted index record can create an unknown-site thread.
+
+    Store a digest rather than a URL/query string. Never fetch a client URL.
+    """
+    from .video_search import public_url, document_page, video_navigation_url, identity
+    url = public_url(raw)
+    if not url or document_page(url) or video_navigation_url(url):
+        raise ValueError("unsupported external video reference")
+    # Known providers must use their canonical forms, not a second index thread.
+    host = (urlsplit(url).hostname or "").removeprefix("www.")
+    if host in {"youtube.com","m.youtube.com","music.youtube.com","youtu.be","youtube-nocookie.com",
+                "instagram.com","m.instagram.com","x.com","twitter.com","mobile.twitter.com",
+                "mobile.x.com","facebook.com","m.facebook.com","web.facebook.com","fb.watch"}:
+        raise ValueError("use a canonical provider video URL")
+    key = identity(url)
+    if len(key) > 2048:
+        raise ValueError("invalid index identity")
+    cur.execute("""SELECT canonical_key FROM mobster_general_video_search_document
+        WHERE canonical_key=%s AND admission_kind='primary_watch'
+          AND observed_at >= now()-interval '30 days'""", (key,))
+    row = cur.fetchone()
+    if not row:
+        raise ValueError("video is not in the eligible index")
+    return "indexed:" + hashlib.sha256(row[0].encode("utf-8")).hexdigest()
+
+
 def resolve_discussion(connection, account_id, payload):
     owner = _id(account_id)
     if not isinstance(payload,dict) or set(payload) != {"url"}:
         raise ValueError("video URL required")
-    key = canonical_external_key(payload["url"])
     with connection.cursor() as cur:
         cur.execute("SELECT 1 FROM fluxhub_account WHERE account_id=%s AND account_status='active'",(owner,))
         if not cur.fetchone():
             raise PermissionError("active account required")
+        try:
+            key = canonical_external_key(payload["url"])
+        except ValueError:
+            key = indexed_external_key(cur, payload["url"])
         cur.execute("""INSERT INTO mobster_discussion_target(target_id,external_key)
             VALUES (%s,%s) ON CONFLICT (external_key) DO NOTHING""", (str(uuid.uuid4()),key))
         cur.execute("SELECT target_id FROM mobster_discussion_target WHERE external_key=%s", (key,))
