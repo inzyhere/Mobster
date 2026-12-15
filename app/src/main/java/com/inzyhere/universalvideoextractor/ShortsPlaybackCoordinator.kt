@@ -121,7 +121,6 @@ internal class ShortsPlaybackCoordinator(context: Context) {
     private var standbyFailed = false
     private var lastStandbyAttempt: String? = null
     private var released = false
-    private var pressureUntilMs = 0L
     private var playbackRequested = false
     var activeQuality: Int by mutableStateOf(0)
         private set
@@ -141,7 +140,7 @@ internal class ShortsPlaybackCoordinator(context: Context) {
     }
 
     private fun poolAllowed(): Boolean = !standbyFailed &&
-        android.os.SystemClock.elapsedRealtime() >= pressureUntilMs && tuning.preloadDepth >= 2 &&
+        !MobsterInstantPlaybackEngine.speculationPaused() && tuning.preloadDepth >= 2 &&
         ShortsPoolPolicy.eligible(appContext, tuning.fastNetwork, decoderInstances)
 
     private fun warmNext() {
@@ -431,7 +430,6 @@ internal class ShortsPlaybackCoordinator(context: Context) {
      * promoted standby source, and discard only resources not in active use. */
     fun evictInactiveSources() {
         if (released) return
-        pressureUntilMs = android.os.SystemClock.elapsedRealtime() + 30_000L
         preloadPolicy.enabled = false
         discardStandby()
         lastStandbyAttempt = null
