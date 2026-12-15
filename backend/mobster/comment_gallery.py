@@ -80,6 +80,8 @@ def submit_gallery_comment(connection, account_id, payload, storage):
                 (media_id,author_id,post_id,request_sha256,normalized_sha256,mime_type,size_bytes,storage_key)
                 VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
                 (identifier,owner,post,request_hash,digest,mime,len(normalized),key))
+        cur.execute("UPDATE mobster_comment_media SET touched_at=clock_timestamp() WHERE media_id=%s",
+                    (identifier,))
     # Persist the reservation before remote I/O. A failed transfer remains charged
     # and is safely retryable using the same identifier and exact input.
     connection.commit()
@@ -95,13 +97,18 @@ def submit_gallery_comment(connection, account_id, payload, storage):
             if existing[1] != identifier:
                 raise ValueError("comment submission unavailable")
             return {"commentId": identifier, "state": existing[0]}
+        cur.execute("""SELECT 1 FROM mobster_comment_media WHERE media_id=%s
+            AND author_id=%s AND request_sha256=%s AND normalized_sha256=%s
+            AND storage_key=%s FOR UPDATE""", (identifier,owner,request_hash,digest,key))
+        if not cur.fetchone():
+            raise ValueError("comment reservation expired; retry submission")
         try:
             version = storage.put_comment_image(key, normalized, mime, digest)
         except Exception as exc:
             raise UploadStorageUnavailable("comment image transfer unavailable") from exc
         if not isinstance(version, str) or not version.startswith("sha256:" + digest + ":"):
             raise UploadStorageUnavailable("comment image integrity unavailable")
-        cur.execute("UPDATE mobster_comment_media SET object_version=%s WHERE media_id=%s",
+        cur.execute("UPDATE mobster_comment_media SET object_version=%s,touched_at=clock_timestamp() WHERE media_id=%s",
                     (version,identifier))
         cur.execute("""INSERT INTO mobster_post_comment
             (comment_id,post_id,author_id,body,parent_id,gallery_attachment_id)
