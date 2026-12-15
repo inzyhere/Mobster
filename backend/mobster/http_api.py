@@ -310,7 +310,7 @@ class FeedHttpApi:
         is_account_search = path == "/community/accounts/search"
         is_block_route = path == "/me/block"
         is_follow_route = path == "/me/follow"
-        is_notification_route = path == "/me/notifications"
+        is_notification_route = path in {"/me/notifications", "/me/notifications/preferences"}
         share_match = re.fullmatch(r"/community/posts/([0-9a-fA-F-]{36})", path)
         is_community_route = path in {"/community/posts", "/me/posts"} or share_match is not None
         is_engagement_sync_route = path == "/me/engagement"
@@ -980,6 +980,14 @@ class FeedHttpApi:
             if is_notification_route:
                 if not account_id:
                     raise PermissionError("sign-in is required")
+                if path == "/me/notifications/preferences":
+                    from .notification_preferences import preferences, change_preferences
+                    if environ.get("QUERY_STRING"):
+                        raise ValueError("invalid preference query")
+                    result = preferences(connection, account_id) if method == "GET" else change_preferences(
+                        connection, account_id, self._read_json(environ))
+                    connection.commit()
+                    return self._response(start_response, "200 OK", result)
                 from .notification_service import inbox, change_notification, unread_count
                 if method == "GET":
                     query = parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True)
