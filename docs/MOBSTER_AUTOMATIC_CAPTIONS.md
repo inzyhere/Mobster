@@ -28,7 +28,25 @@ not a validated speech detection verdict. Mixed-language speech may be assigned
 one dominant track language; code switching and Urdu/Hindi accuracy require
 real fixture testing. Transcripts are machine-generated, not verified text.
 
-Still required: authorized delivery API and Media3/Shorts integration,
-durable BYOS transcription, lifecycle pruning of withdrawn tracks, aggregate
+Still required: durable BYOS transcription, lifecycle pruning of withdrawn tracks, aggregate
 caption storage/compute budgeting, and migration and model inference rehearsal.
 Do not activate production before those gates are addressed.
+
+
+## Playback delivery
+
+Authenticated native asset and post grants accept the optional query
+`caption=1`. The original media must resolve first. Ready captions must match
+the verified source digest and object version; source eligibility, active viewer
+and block relationships are rechecked. Caption query failures are isolated in
+a savepoint; a missing track does not stop media playback.
+
+Android requests this payload only on native playback resolution, not thumbnail
+requests or external extractor calls. The original-language WebVTT is carried
+in memory and attached as a bounded inline Media3 subtitle track, selected by
+default on new playback with the existing CC toggle and track selector.
+Inline data bypasses the shared playback disk cache. Existing external subtitles
+remain unchanged. Captions that finish after playback starts appear on the next
+fresh resolution, not by interrupting active playback. Full Media3 runtime tests,
+account-switch behavior, caption-specific failure handling and actual inference
+remain to be verified before activation.
