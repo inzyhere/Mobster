@@ -1349,10 +1349,6 @@ fun VideoDiscoverySection(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    if (liveSurface) TextButton(onClick = {
-                        leaveVideoSurface()
-                        showNativeRooms = true
-                    }) { Text("Rooms") }
                     if (!liveSurface && onOpenCommunity != null) IconButton(onClick = {
                         leaveVideoSurface()
                         onOpenCommunity()
