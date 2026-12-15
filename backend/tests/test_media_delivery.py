@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from backend.mobster.media_delivery import NeonMediaDeliveryAdapter
 
@@ -174,6 +174,49 @@ class MediaDeliveryTests(unittest.TestCase):
         self.assertEqual(self.connection.value.executions, 2)
         self.assertEqual(len(self.storage.version_checks), 2)
         self.assertEqual(self.connection.value.params[-3:], (CREATOR,CREATOR,CREATOR))
+
+    def test_page_grants_bound_to_occurrence_not_shared_asset(self):
+        connection = MagicMock()
+        cur = connection.cursor.return_value.__enter__.return_value
+        cur.fetchall.return_value = [(0, *self.row), (2, *self.row)]
+        requests = [(0, ASSET, self.catalogue_item, ("media",)),
+                    (1, ASSET, dict(self.catalogue_item, sourceType="social_post",
+                                    contentId=POST), ("media",)),
+                    (2, ASSET, self.catalogue_item, ("media",))]
+        result = self.adapter.resolve_feed_page_urls(connection, requests,
+            expires_in_seconds=300, account_id=CREATOR)
+        self.assertEqual(set(result), {0, 2})
+        self.assertEqual(len(self.storage.version_checks), 2)
+        cur.execute.assert_called_once()
+        sql, params = cur.execute.call_args.args
+        self.assertIn("CROSS JOIN LATERAL", sql)
+        self.assertIn("sp.post_id = r.post", sql)
+        self.assertIn("account_follow", sql)
+        self.assertEqual(params[4:8], (1, ASSET, POST, "social_post"))
+        self.assertEqual(params[-1], CREATOR)
+
+    def test_page_authorization_groups_are_bounded_and_version_failures_deny(self):
+        connection = MagicMock()
+        cur = connection.cursor.return_value.__enter__.return_value
+        cur.fetchall.side_effect = [[(0, *self.row)], [(8, *self.row)]]
+        requests = [(i, ASSET, self.catalogue_item, ("media",)) for i in range(9)]
+        self.storage.current_version = "changed"
+        self.assertEqual(self.adapter.resolve_feed_page_urls(connection, requests,
+            expires_in_seconds=300), {})
+        self.assertEqual(cur.execute.call_count, 2)
+        self.assertEqual(len(cur.execute.call_args_list[0].args[1]), 33)
+        self.assertEqual(len(cur.execute.call_args_list[1].args[1]), 5)
+        self.assertEqual(self.storage.urls, [])
+
+    def test_page_rejects_ambiguous_positions_and_skips_nonvideo_posters(self):
+        connection = MagicMock()
+        row = (0, ASSET, self.catalogue_item, ("thumbnail",))
+        self.assertEqual(self.adapter.resolve_feed_page_urls(connection, [row],
+            expires_in_seconds=300), {})
+        with self.assertRaises(ValueError):
+            self.adapter.resolve_feed_page_urls(connection, [row, row],
+                expires_in_seconds=300)
+        connection.cursor.assert_not_called()
 
     def test_inline_download_is_not_allowed(self):
         with self.assertRaises(ValueError):
