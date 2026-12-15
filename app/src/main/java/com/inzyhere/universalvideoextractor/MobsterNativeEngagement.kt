@@ -152,6 +152,11 @@ internal object MobsterNativeEngagement {
             .sortedBy { it.optLong("at") }.takeLast(MAX_EVENTS).map { JSONObject(it.toString()) }
     }
 
+    /** Cloud snapshots contain local observations only, never derived server library rows. */
+    @Synchronized
+    fun snapshotRows(id: String): List<JSONObject> =
+        if (valid(id)) events.map { JSONObject(it.toString()) } else emptyList()
+
     @Synchronized
     fun updateAccountSignals(id: String, expectedPrivacyEpoch: Long, rows: List<JSONObject>): Boolean {
         if (!valid(id) || privacyEpoch != expectedPrivacyEpoch) return false
@@ -173,6 +178,10 @@ internal object MobsterNativeEngagement {
                 it.optString("type") == type && it.optString("url") == url &&
                     it.optString("surface") == surface && at - it.optLong("at") < 30_000L
             }) return
+        if (type in setOf("image_view_duration", "text_view_duration")) {
+            val expected = if(type=="image_view_duration") "image" else "text"
+            if(event.optString("media_type")!=expected || event.optLong("value") !in 1L..20L) return
+        }
         if (type == "watch_duration") events.removeAll {
             it.optString("type") == type && it.optString("url") == url && it.optString("surface") == surface
         }

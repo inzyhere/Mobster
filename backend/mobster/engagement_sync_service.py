@@ -18,9 +18,12 @@ TYPES = frozenset({
     "search", "like", "unlike", "dislike", "undislike", "save", "unsave",
     "not_interested", "undo_not_interested", "swipe_away", "satisfied",
     "not_satisfied", "undo_satisfaction", "share_intent",
+    "image_view_duration", "text_view_duration",
 })
 FIELDS = {"type", "url", "title", "creator", "platform", "topic", "query",
-          "value", "duration", "surface", "position", "at"}
+          "value", "duration", "surface", "position", "at", "media_type"}
+MEDIA_TYPES = frozenset({"image", "text", "audio", "video", "live"})
+STATIC_TYPES = {"image_view_duration": "image", "text_view_duration": "text"}
 
 
 class SyncConflict(ValueError):
@@ -64,6 +67,15 @@ def _url(value):
         return value
     if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in value):
         raise ValueError("invalid recommendation URL")
+    if value.startswith("mobster-audio:"):
+        # Stable catalogue identity, never a signed playback grant or arbitrary scheme.
+        identifier = value.removeprefix("mobster-audio:")
+        try:
+            if str(uuid.UUID(identifier)) == identifier:
+                return value
+        except ValueError:
+            pass
+        raise ValueError("invalid native audio identity")
     try:
         parsed = urlsplit(value)
         if (parsed.scheme not in {"http", "https"} or not parsed.hostname
@@ -88,7 +100,18 @@ def encode_snapshot(events):
         row = {"type": kind, "url": _url(event.get("url", "")),
                "at": _integer(event.get("at"), 0, 253402300799999)}
         if kind != "search" and not row["url"]:
-            raise ValueError("video URL is required")
+            raise ValueError("media identity is required")
+        if "media_type" in event:
+            media = event["media_type"]
+            if not isinstance(media, str) or media not in MEDIA_TYPES:
+                raise ValueError("invalid recommendation media type")
+            row["media_type"] = media
+        if kind in STATIC_TYPES:
+            if row.get("media_type") != STATIC_TYPES[kind] or row["url"].startswith("mobster-audio:"):
+                raise ValueError("invalid static media evidence")
+            _integer(event.get("value"), 1, 20)
+        if row["url"].startswith("mobster-audio:") and row.get("media_type", "audio") != "audio":
+            raise ValueError("invalid audio media type")
         for field, limit in (("title", 300), ("creator", 200), ("platform", 80),
                              ("topic", 300), ("query", 300), ("surface", 32)):
             if field in event:
