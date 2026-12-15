@@ -1263,7 +1263,11 @@ fun VideoDiscoverySection(
     // selecting playback never initiates speculative stream resolution.
     val speculativePauseUntil by MobsterInstantPlaybackEngine.speculativePauseUntil.collectAsState()
     LaunchedEffect(playbackRows, activePlayer, playbackTuning.preloadDepth, homeScreenResumed, initialFeedQuery, requestGeneration, speculativePauseUntil) {
-        if (activePlayer == null || !homeScreenResumed) return@LaunchedEffect
+        if (activePlayer == null) return@LaunchedEffect
+        if (!homeScreenResumed) {
+            activePlayer?.let { MobsterPlaybackService.retainHomeSuccessor(it.url,null) }
+            return@LaunchedEffect
+        }
         val remaining = speculativePauseUntil - android.os.SystemClock.elapsedRealtime()
         if (remaining > 0L) kotlinx.coroutines.delay(remaining)
         if (MobsterInstantPlaybackEngine.speculationPaused()) return@LaunchedEffect
