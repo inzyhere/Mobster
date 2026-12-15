@@ -1,6 +1,5 @@
 package com.inzyhere.universalvideoextractor
 
-import android.os.SystemClock
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -57,18 +56,20 @@ internal fun MobsterImmersiveLiveViewer(
         if (account != owner) onClose()
     }
     LaunchedEffect(owner, resumed, pager.settledPage, retry) {
-        if (!resumed || account != owner || failure && retry == 0) return@LaunchedEffect
+        if (!resumed || account != owner || failure) return@LaunchedEffect
         if (loaded && (next == null || noGrowth >= 3 || pager.settledPage < rooms.lastIndex - 1)) return@LaunchedEffect
         loading = true
         failure = false
         try {
-            val result = MobsterNativeLiveApi.page(owner, if (loaded) next else null)
-            if (MobsterSession.accountId.value != owner) return@LaunchedEffect
-            val previous = rooms.size
-            rooms = mergeLiveViewerRooms(rooms,result.rooms,Instant.now())
-            next = result.next
-            loaded = true
-            noGrowth = if (rooms.size == previous) noGrowth + 1 else 0
+            do {
+                val result = MobsterNativeLiveApi.page(owner, if (loaded) next else null)
+                if (MobsterSession.accountId.value != owner) return@LaunchedEffect
+                val previous = rooms.size
+                rooms = mergeLiveViewerRooms(rooms,result.rooms,Instant.now())
+                next = result.next
+                loaded = true
+                noGrowth = if (rooms.size == previous) noGrowth + 1 else 0
+            } while (next != null && noGrowth < 3 && pager.settledPage >= rooms.lastIndex-1)
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { failure = true }
         finally { loading = false }
