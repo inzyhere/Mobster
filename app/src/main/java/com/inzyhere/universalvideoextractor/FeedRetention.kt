@@ -35,3 +35,14 @@ internal fun retainedPageCacheKeys(entries:Map<String,Long>,now:Long,
         .sortedWith(compareByDescending<Map.Entry<String,Long>> { it.value }.thenBy { it.key })
         .take(limit).map { it.key }.toSet()
 }
+
+// Pager compaction may only run at a settled anchor. Keep all unseen rows
+// and use an absolute base index for decoder/engagement continuity.
+internal fun retiredPagerPrefixCount(size: Int, current: Int, settled: Int,
+                                    target: Int, scrolling: Boolean, pressure: Boolean): Int {
+    val threshold = if (pressure) 128 else 512
+    val keepBehind = if (pressure) 32 else 128
+    if (scrolling || current != settled || current != target ||
+        current !in 0 until size || size <= threshold) return 0
+    return (current - keepBehind).coerceAtLeast(0)
+}
