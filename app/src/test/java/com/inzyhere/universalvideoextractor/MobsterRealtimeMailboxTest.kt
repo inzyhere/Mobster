@@ -47,4 +47,18 @@ class MobsterRealtimeMailboxTest {
         assertTrue(realtimeNeedsInitialFrame("0", true))
         assertFalse(realtimeNeedsInitialFrame("0", false))
     }
+    @Test fun replayCursorSurvivesSameAccountButNotAccountChanges() {
+        val replay=RealtimeAccountCursor()
+        assertTrue(replay.switchAccount("a"))
+        replay.cursor="42"
+        assertFalse(replay.switchAccount("a"))
+        assertEquals("42",replay.cursor)
+        assertTrue(replay.switchAccount("b"))
+        assertNull(replay.cursor)
+        replay.cursor="99"
+        assertTrue(replay.switchAccount(null))
+        assertNull(replay.cursor)
+        assertTrue(replay.switchAccount("b"))
+        assertNull(replay.cursor)
+    }
 }
