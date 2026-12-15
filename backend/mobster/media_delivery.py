@@ -12,107 +12,7 @@ from urllib.parse import urlsplit
 from .music_offline_policy import listener_downloads_enabled, LISTENER_CONDITION
 
 
-class NeonMediaDeliveryAdapter:
-    _MEDIA_TYPES = {"image", "video", "audio"}
-    _SAFE_MIME_TYPES = {
-        "image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp",
-        "video/mp4", "video/webm",
-        "audio/mpeg", "audio/mp3", "audio/flac", "audio/ogg", "audio/mp4",
-        "application/ogg",
-    }
-
-    def __init__(self, storage):
-        if storage is None or not callable(getattr(storage, "create_media_url", None)):
-            raise ValueError("configured Neon media storage is required")
-        if not callable(getattr(storage, "get_object_version", None)):
-            raise ValueError("storage adapter must expose object version inspection")
-        self.storage = storage
-
-    def resolve_published_asset(
-        self, connection, content_id, *, purpose: str, expires_in_seconds: int,
-        feed_item=None, account_id=None,
-    ) -> str | dict | list | None:
-        if purpose not in {"media", "download", "thumbnail", "renditions", "hls"}:
-            return None
-        if purpose in {"thumbnail", "renditions", "hls"} and (
-            not isinstance(feed_item, dict) or feed_item.get("mediaType") != "video"
-        ):
-            return None
-        if purpose in {"renditions", "hls"} and account_id is None:
-            return None
-        verified = self._verified_asset(
-            connection, content_id, feed_item, account_id, download=purpose == "download",
-        )
-        if verified is None:
-            return None
-        return self._issue_verified_url(
-            connection, verified, purpose, expires_in_seconds, feed_item, account_id,
-        )
-
-    def resolve_feed_asset_urls(
-        self, connection, content_id, *, purposes, expires_in_seconds: int,
-        feed_item=None, account_id=None,
-    ) -> dict:
-        """Authorize and inspect a single feed item once for its inline URLs.
-
-        Never share verification across items, viewers or requests. Download and
-        other grants continue through their dedicated authorization paths.
-        """
-        if not isinstance(feed_item, dict):
-            return {}
-        requested = tuple(dict.fromkeys(purposes))
-        if any(purpose not in {"media", "thumbnail"} for purpose in requested):
-            raise ValueError("invalid inline feed purpose")
-        requested = tuple(purpose for purpose in requested
-                          if purpose != "thumbnail" or feed_item.get("mediaType") == "video")
-        if not requested:
-            return {}
-        verified = self._verified_asset(connection, content_id, feed_item, account_id)
-        if verified is None:
-            return {}
-        return {
-            purpose: self._issue_verified_url(
-                connection, verified, purpose, expires_in_seconds, feed_item, account_id,
-            )
-            for purpose in requested
-        }
-
-    def _verified_asset(self, connection, content_id, feed_item, account_id, *, download=False):
-        try:
-            asset_id = str(uuid.UUID(str(content_id)))
-        except (ValueError, TypeError, AttributeError):
-            return None
-        if not isinstance(feed_item, dict):
-            return None
-        source_type = feed_item.get("sourceType")
-        if source_type not in {"catalogue_asset", "social_post"}:
-            return None
-        if feed_item.get("mediaType") not in self._MEDIA_TYPES:
-            return None
-
-        # Playback clearance is not a listener download entitlement.
-        if download:
-            if source_type != "catalogue_asset" or feed_item.get("mediaType") != "audio":
-                return None
-            try:
-                account_id = str(uuid.UUID(str(account_id)))
-            except (ValueError, TypeError, AttributeError):
-                return None
-            if not callable(getattr(self.storage, "create_download_url", None)):
-                return None
-
-        download_condition = ""
-        if download:
-            download_condition = " AND c.creator_account_id = %s::uuid"
-            if listener_downloads_enabled():
-                download_condition = (
-                    " AND (c.creator_account_id = %s::uuid OR " + LISTENER_CONDITION + ")"
-                )
-            download_condition += (" AND EXISTS (SELECT 1 FROM fluxhub_account listener "
-                                   "WHERE listener.account_id=%s::uuid AND listener.account_status='active')")
-        with connection.cursor() as cur:
-            cur.execute(
-                """SELECT u.storage_object_key, u.object_version, u.verified_sha256,
+_ASSET_LOOKUP = """SELECT u.storage_object_key, u.object_version, u.verified_sha256,
                           c.mime_type, c.media_type
                    FROM fluxhub_upload_session u
                    JOIN content_item c ON c.content_id = u.content_id
@@ -179,13 +79,176 @@ class NeonMediaDeliveryAdapter:
                          SELECT 1 FROM account_block b
                          WHERE (b.blocker_account_id = %s::uuid AND b.blocked_account_id = c.creator_account_id)
                             OR (b.blocked_account_id = %s::uuid AND b.blocker_account_id = c.creator_account_id)
-                     ))""" + download_condition,
+                     ))"""
+
+
+class NeonMediaDeliveryAdapter:
+    _MEDIA_TYPES = {"image", "video", "audio"}
+    _SAFE_MIME_TYPES = {
+        "image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp",
+        "video/mp4", "video/webm",
+        "audio/mpeg", "audio/mp3", "audio/flac", "audio/ogg", "audio/mp4",
+        "application/ogg",
+    }
+
+    def __init__(self, storage):
+        if storage is None or not callable(getattr(storage, "create_media_url", None)):
+            raise ValueError("configured Neon media storage is required")
+        if not callable(getattr(storage, "get_object_version", None)):
+            raise ValueError("storage adapter must expose object version inspection")
+        self.storage = storage
+
+    def resolve_published_asset(
+        self, connection, content_id, *, purpose: str, expires_in_seconds: int,
+        feed_item=None, account_id=None,
+    ) -> str | dict | list | None:
+        if purpose not in {"media", "download", "thumbnail", "renditions", "hls"}:
+            return None
+        if purpose in {"thumbnail", "renditions", "hls"} and (
+            not isinstance(feed_item, dict) or feed_item.get("mediaType") != "video"
+        ):
+            return None
+        if purpose in {"renditions", "hls"} and account_id is None:
+            return None
+        verified = self._verified_asset(
+            connection, content_id, feed_item, account_id, download=purpose == "download",
+        )
+        if verified is None:
+            return None
+        return self._issue_verified_url(
+            connection, verified, purpose, expires_in_seconds, feed_item, account_id,
+        )
+
+    def resolve_feed_asset_urls(
+        self, connection, content_id, *, purposes, expires_in_seconds: int,
+        feed_item=None, account_id=None,
+    ) -> dict:
+        """Authorize and inspect a single feed item once for its inline URLs.
+
+        Never share verification across items, viewers or requests. Download and
+        other grants continue through their dedicated authorization paths.
+        """
+        if not isinstance(feed_item, dict):
+            return {}
+        requested = tuple(dict.fromkeys(purposes))
+        if any(purpose not in {"media", "thumbnail"} for purpose in requested):
+            raise ValueError("invalid inline feed purpose")
+        requested = tuple(purpose for purpose in requested
+                          if purpose != "thumbnail" or feed_item.get("mediaType") == "video")
+        if not requested:
+            return {}
+        verified = self._verified_asset(connection, content_id, feed_item, account_id)
+        if verified is None:
+            return {}
+        return {
+            purpose: self._issue_verified_url(
+                connection, verified, purpose, expires_in_seconds, feed_item, account_id,
+            )
+            for purpose in requested
+        }
+
+    def resolve_feed_page_urls(self, connection, requests, *, expires_in_seconds, account_id=None):
+        """Batch only DB authorization, never storage verification or signed URLs.
+
+        Requests are indexed by their original page position, not asset ID:
+        one asset can occur in multiple distinct post authorization contexts.
+        Use bounded groups to limit time between authorization and signing.
+        """
+        if len(requests) > 50:
+            raise ValueError("too many inline feed items")
+        output = {}
+        for start in range(0, len(requests), 8):
+            contexts, entries = [], {}
+            for index, content_id, item, purposes in requests[start:start + 8]:
+                if not isinstance(item, dict) or item.get("sourceType") not in {"catalogue_asset", "social_post"}:
+                    continue
+                if item.get("mediaType") not in self._MEDIA_TYPES:
+                    continue
+                try:
+                    asset = str(uuid.UUID(str(content_id)))
+                    post = str(uuid.UUID(str(item.get("contentId"))))
+                except (ValueError, TypeError, AttributeError):
+                    continue
+                requested = tuple(dict.fromkeys(purposes))
+                if any(p not in {"media", "thumbnail"} for p in requested):
+                    raise ValueError("invalid inline feed purpose")
+                requested = tuple(p for p in requested if p != "thumbnail" or item["mediaType"] == "video")
+                if not requested:
+                    continue
+                contexts.append((index, asset, post, item["sourceType"]))
+                entries[index] = (asset, item, requested)
+            if not contexts:
+                continue
+            # Bind each occurrence to the same authoritative predicate used by
+            # single-item grants. All values are typed parameters, never SQL text.
+            args = [v for context in contexts for v in context]
+            rows = ", ".join(["(%s::int,%s::uuid,%s::uuid,%s::text)"] * len(contexts))
+            bindings = iter(("r.asset", "r.source", "r.asset", "r.source", "r.post",
+                             *("viewer.id",) * 8))
+            lookup = re.sub(r"%s", lambda _: next(bindings), _ASSET_LOOKUP)
+            with connection.cursor() as cur:
+                cur.execute("WITH requests(idx,asset,post,source) AS (VALUES " + rows +
+                            "), viewer(id) AS (VALUES (%s::uuid)) "
+                            "SELECT r.idx, verified.* FROM requests r CROSS JOIN viewer "
+                            "CROSS JOIN LATERAL (" + lookup + ") verified ORDER BY r.idx",
+                            (*args, account_id))
+                authorized = cur.fetchall()
+            for index, *row in authorized:
+                asset, item, purposes = entries[index]
+                verified = self._verify_asset_row(asset, item, row)
+                if verified is not None:
+                    output[index] = {
+                        purpose: self._issue_verified_url(connection, verified, purpose,
+                                                         expires_in_seconds, item, account_id)
+                        for purpose in purposes
+                    }
+        return output
+
+    def _verified_asset(self, connection, content_id, feed_item, account_id, *, download=False):
+        try:
+            asset_id = str(uuid.UUID(str(content_id)))
+        except (ValueError, TypeError, AttributeError):
+            return None
+        if not isinstance(feed_item, dict):
+            return None
+        source_type = feed_item.get("sourceType")
+        if source_type not in {"catalogue_asset", "social_post"}:
+            return None
+        if feed_item.get("mediaType") not in self._MEDIA_TYPES:
+            return None
+
+        # Playback clearance is not a listener download entitlement.
+        if download:
+            if source_type != "catalogue_asset" or feed_item.get("mediaType") != "audio":
+                return None
+            try:
+                account_id = str(uuid.UUID(str(account_id)))
+            except (ValueError, TypeError, AttributeError):
+                return None
+            if not callable(getattr(self.storage, "create_download_url", None)):
+                return None
+
+        download_condition = ""
+        if download:
+            download_condition = " AND c.creator_account_id = %s::uuid"
+            if listener_downloads_enabled():
+                download_condition = (
+                    " AND (c.creator_account_id = %s::uuid OR " + LISTENER_CONDITION + ")"
+                )
+            download_condition += (" AND EXISTS (SELECT 1 FROM fluxhub_account listener "
+                                   "WHERE listener.account_id=%s::uuid AND listener.account_status='active')")
+        with connection.cursor() as cur:
+            cur.execute(
+                _ASSET_LOOKUP + download_condition,
                 (asset_id, source_type, asset_id, source_type,
                  feed_item.get("contentId"), account_id, account_id,
                  account_id, account_id, account_id, account_id, account_id, account_id)
                 + ((account_id, account_id) if download else ()),
             )
             row = cur.fetchone()
+        return self._verify_asset_row(asset_id, feed_item, row, download=download)
+
+    def _verify_asset_row(self, asset_id, feed_item, row, *, download=False):
         if not row:
             return None
         object_key, stored_version, verified_hash, mime_type, asset_media_type = row
