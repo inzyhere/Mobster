@@ -1171,10 +1171,7 @@ internal fun ResolvedMediaPlayer(
     val nativeRecovery = remember(pageUrl, contentContext, resolverSession) { NativeGrantRecovery() }
     var pendingQualitySeekPositionMs by remember(pageUrl, requestHeadersJson, localProgressKey, initialPositionMs, foregroundOnly, resolverSession) {
         val saved = if (foregroundOnly) null else LocalPlaybackProgressStore.get(context, localProgressKey)
-        mutableStateOf(initialPositionMs.takeIf { it > 0L } ?: saved?.takeIf {
-            !it.completed && it.positionMs > 0L &&
-                (it.durationMs <= 0L || it.positionMs < it.durationMs)
-        }?.positionMs)
+        mutableStateOf(initialPositionMs.takeIf { it > 0L } ?: saved?.resumePositionMs())
     }
     var resolvedIsLive by remember(pageUrl, requestHeadersJson, contentContext, resolverSession) { mutableStateOf(false) }
     var retryDelayMs by remember(pageUrl, requestHeadersJson, contentContext, resolverSession) { mutableStateOf(0L) }
