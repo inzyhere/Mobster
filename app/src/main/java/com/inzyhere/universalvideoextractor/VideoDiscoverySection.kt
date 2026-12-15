@@ -439,7 +439,19 @@ fun VideoDiscoverySection(
     var refreshing by remember { mutableStateOf(false) }
     var refreshMode by remember { mutableStateOf(false) }
     var downloadTarget by remember { mutableStateOf<FeedVideo?>(null) }
-    var activePlayer by remember { mutableStateOf<FeedVideo?>(null) }
+    var activePlayer by remember(interestOwner) { mutableStateOf<FeedVideo?>(null) }
+    fun leaveVideoSurface() {
+        activePlayer = null
+        VideoPresentation.close()
+        MobsterPlaybackService.stopForSurfaceChange()
+    }
+    var previousPlaybackOwner by remember { mutableStateOf(interestOwner) }
+    LaunchedEffect(interestOwner) {
+        if (previousPlaybackOwner != interestOwner) {
+            previousPlaybackOwner = interestOwner
+            leaveVideoSurface()
+        }
+    }
     LaunchedEffect(VideoPresentation.active) {
         if (VideoPresentation.active) activePlayer = null
     }
@@ -1120,6 +1132,8 @@ fun VideoDiscoverySection(
 
     fun openWebSearch(term: String) {
         val value = term.trim()
+        if (value.isBlank()) return
+        leaveVideoSurface()
         val candidate = if (value.startsWith("http://", true) || value.startsWith("https://", true)) value else "https://$value"
         val parsed = runCatching { Uri.parse(candidate) }.getOrNull()
         val host = parsed?.host.orEmpty()
@@ -1141,6 +1155,7 @@ fun VideoDiscoverySection(
     fun submitFeedSearch(term: String) {
         val value = term.trim()
         if (value.isBlank()) return
+        leaveVideoSurface()
         val candidateAddress = if (value.startsWith("http://", true) || value.startsWith("https://", true)) {
             value
         } else {
@@ -1295,8 +1310,7 @@ fun VideoDiscoverySection(
         videos.any { MobsterFeedIdentity.key(it.url) == MobsterFeedIdentity.key(row.sourcePage) }
     }
     fun openPrimarySource(url: String) {
-        activePlayer = null
-        if (!VideoPresentation.active) MobsterPlaybackService.stopForSurfaceChange()
+        leaveVideoSurface()
         openPrimaryProviderSource(context,url)
     }
 
@@ -1330,12 +1344,11 @@ fun VideoDiscoverySection(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     if (liveSurface) TextButton(onClick = {
-                        activePlayer = null
+                        leaveVideoSurface()
                         showNativeRooms = true
                     }) { Text("Rooms") }
                     IconButton(onClick = {
-                        activePlayer = null
-                        if (!VideoPresentation.active) MobsterPlaybackService.stopForSurfaceChange()
+                        leaveVideoSurface()
                         showOpenDiscovery = true
                     }) {
                         Icon(Icons.Outlined.Public, contentDescription = "Discover open videos")
@@ -1420,6 +1433,7 @@ fun VideoDiscoverySection(
                     .fillMaxWidth()
                     .padding(horizontal = MobsterSpacing.md)
                     .clickable {
+                        leaveVideoSurface()
                         context.startActivity(Intent(context, SearchActivity::class.java).apply {
                             putExtra(SearchActivity.EXTRA_ANALYZE_URL, playlist.url)
                             putExtra(SearchActivity.EXTRA_TITLE, playlist.title)
@@ -1562,8 +1576,7 @@ fun VideoDiscoverySection(
                         // before launching the original source and suppress this card's
                         // automatic restart when the user returns to the feed.
                         suppressedAutoPlayUrl = video.url
-                        if (!VideoPresentation.active) MobsterPlaybackService.stopForSurfaceChange()
-                        activePlayer = null
+                        leaveVideoSurface()
                         context.startActivity(Intent(context, BrowserActivity::class.java).apply {
                             putExtra(BrowserActivity.EXTRA_START_URL, video.url)
                         })
