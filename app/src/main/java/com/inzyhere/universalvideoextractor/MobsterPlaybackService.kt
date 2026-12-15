@@ -517,7 +517,8 @@ class MobsterPlaybackService : MediaSessionService() {
             source: MediaSource,
             playbackKey: String,
             restoreDescriptor: String = "",
-            mediaItem: MediaItem? = null
+            mediaItem: MediaItem? = null,
+            forceSourceReplacement: Boolean = false
         ) {
             val wasAudioOnly = activeAudioOnly
             activeAudioOnly = false
@@ -528,7 +529,7 @@ class MobsterPlaybackService : MediaSessionService() {
             restoreJob = null
             val requestedMediaUri = mediaItem?.localConfiguration?.uri
             val currentMediaUri = player.currentMediaItem?.localConfiguration?.uri
-            if (!wasAudioOnly && activePlaybackKey == playbackKey &&
+            if (!forceSourceReplacement && !wasAudioOnly && activePlaybackKey == playbackKey &&
                 player.playerError == null &&
                 player.playbackState != Player.STATE_IDLE &&
                 player.playbackState != Player.STATE_ENDED &&
@@ -543,7 +544,7 @@ class MobsterPlaybackService : MediaSessionService() {
             state.putBoolean(KEY_PLAY_WHEN_READY, true).apply()
             val managedSource = mediaItem?.let { item ->
                 val existing = preloadedHomeSources[item.mediaId]
-                if (existing == null || existing.item != item) {
+                if (forceSourceReplacement || existing == null || existing.item != item) {
                     // A retry can resolve the same page to a refreshed signed
                     // media URL. Replace the old preload entry instead of handing
                     // the player a stale source registered under the same page key.
