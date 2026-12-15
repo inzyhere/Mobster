@@ -653,7 +653,7 @@ class MobsterPlaybackService : MediaSessionService() {
             trimHomeSources()
             preloadManager.invalidate()
             val targetPosition = startPositionMs ?: if (resumeSavedPosition)
-                preferences.getLong(positionKey(playbackKey), 0L) else null
+                savedVideoPosition(playbackKey, requestedCatalogContext) else null
             targetPosition?.let { player.seekTo(it.coerceAtLeast(0L)) }
             prepareStartedAtMs = SystemClock.elapsedRealtime()
             android.util.Log.i(
@@ -983,7 +983,7 @@ class MobsterPlaybackService : MediaSessionService() {
                     bufferingStartedAtMs = 0L
                 }
                 if (playbackState == Player.STATE_ENDED) {
-                    activePlaybackKey?.let { preferences.edit().remove(positionKey(it)).apply() }
+                    persistPlaybackPosition()
                     // Schedule queue advancement outside the player callback.
                     preferences.edit().remove(KEY_ACTIVE_PLAYBACK_KEY)
                         .remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR).remove(KEY_PLAY_WHEN_READY).apply()
@@ -1111,7 +1111,6 @@ class MobsterPlaybackService : MediaSessionService() {
                 android.util.Log.w("MobsterPlayback", "Unable to secure legacy playback descriptor type=${it.javaClass.simpleName}")
             }
         }
-        val savedPosition = preferences.getLong(positionKey(key), 0L).coerceAtLeast(0L)
         // A process restart must never resume video in the background.
         val wasPlaying = false
         preferences.edit().putBoolean(KEY_PLAY_WHEN_READY, false).apply()
@@ -1121,6 +1120,7 @@ class MobsterPlaybackService : MediaSessionService() {
         }
         val pageUrl = json.optString("page_url")
         val contentContext = CatalogContentContext.fromJson(json.optJSONObject("content_context"))
+        val savedPosition = savedVideoPosition(key, contentContext)
         if (MobsterCommunityMedia.isReference(pageUrl)) {
             // Account-bound published media must be reopened through its normal
             // authorized route, not through a stored transport grant.
@@ -1499,9 +1499,30 @@ class MobsterPlaybackService : MediaSessionService() {
         return cipher.doFinal(ciphertext).toString(Charsets.UTF_8)
     }
 
+    private fun savedVideoPosition(key: String, contentContext: CatalogContentContext?): Long {
+        // The catalogue store already keys progress by exact movie/episode identity.
+        // Never fall back to a legacy URL-only checkpoint for an episode.
+        if (contentContext != null) {
+            val progress = LocalPlaybackProgressStore.get(this, LocalPlaybackProgressStore.key(key, contentContext))
+            return progress?.takeUnless { it.completed }?.positionMs?.coerceAtLeast(0L) ?: 0L
+        }
+        return preferences.getLong(positionKey(key), 0L).coerceAtLeast(0L)
+    }
+
     private fun persistPlaybackPosition() {
         if (!::player.isInitialized) return
         val key = activePlaybackKey ?: return
+        val contentContext = activeCatalogContext
+        if (contentContext != null) {
+            // A catalogue transition must not checkpoint the outgoing player under
+            // the incoming episode identity. Live streams do not have resume points.
+            if (player.currentMediaItem?.mediaId != key || player.playbackState == Player.STATE_IDLE ||
+                player.isCurrentMediaItemLive) return
+            LocalPlaybackProgressStore.save(this, LocalPlaybackProgressStore.key(key, contentContext),
+                player.currentPosition, player.duration, completed = player.playbackState == Player.STATE_ENDED)
+            preferences.edit().putBoolean(KEY_PLAY_WHEN_READY, player.playWhenReady).apply()
+            return
+        }
         if (player.playbackState == Player.STATE_ENDED) {
             preferences.edit().remove(positionKey(key)).apply()
             return
