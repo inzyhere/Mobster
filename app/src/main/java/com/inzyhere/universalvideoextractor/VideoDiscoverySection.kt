@@ -1553,6 +1553,7 @@ fun VideoDiscoverySection(
                             })
                         } else {
                             VideoPresentation.close()
+                            MobsterPlaybackService.selectExplicitVideo(video.url)
                             activePlayer = video
                         }
                     },
