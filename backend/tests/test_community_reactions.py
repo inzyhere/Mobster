@@ -38,10 +38,21 @@ class CommunityReactionsTests(unittest.TestCase):
         self.cur.fetchone.return_value = None
         with self.assertRaises(ValueError):
             set_post_like(self.conn, OWNER, {"postId": POST, "liked": True})
-        sql = self.cur.execute.call_args.args[0]
-        self.assertIn("ci.moderation_state = 'approved'", sql)
-        self.assertIn("account_block", sql)
-        self.assertEqual(self.cur.execute.call_count, 1)
+        self.assertEqual(self.cur.execute.call_count, 2)
+        native, external = self.cur.execute.call_args_list
+        self.assertIn("ci.moderation_state = 'approved'", native.args[0])
+        self.assertIn("account_block", native.args[0])
+        self.assertEqual(native.args[1], (POST, OWNER, OWNER))
+        self.assertIn("t.external_key IS NOT NULL", external.args[0])
+        self.assertIn("a.account_status='active'", external.args[0])
+        self.assertEqual(external.args[1], (OWNER, POST))
+
+    @patch("backend.mobster.community_reactions.emit_post_like")
+    def test_eligible_external_target_accepts_like_without_owner_notification(self, emit):
+        self.cur.fetchone.side_effect = [None, (1,), (True,), (4,)]
+        result = set_post_like(self.conn, OWNER, {"postId": POST, "liked": True})
+        self.assertEqual(result, {"postId": POST, "liked": True, "likeCount": 4})
+        emit.assert_not_called()
 
     def test_bad_payload_rejected_without_query(self):
         for payload in ({"postId": POST, "liked": "true"},
