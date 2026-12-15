@@ -210,3 +210,55 @@ def optional_thumbnail_url(connection, delivery, asset_id, feed_item, viewer):
             return url
     except Exception:
         return None
+
+
+def cleanup_one(connection, storage):
+    """Reconcile one stale derivative; never enumerate or delete video originals.
+
+    First observation starts a grace period. Retain failed-job tombstones
+    while their source is eligible, so cleanup cannot reset the retry budget.
+    A remote failure rolls back the row change and keeps capacity charged.
+    """
+    if getattr(storage,"PROVIDER",None) != "neon_object_storage":
+        raise ValueError("configured platform storage required")
+    with connection.cursor() as cur:
+        if not _worker_lock(cur):
+            return "busy"
+        cur.execute("""SELECT t.content_id::text,t.source_sha256,t.owner_id::text,
+                              t.state,t.reserved_bytes,t.stale_since
+            FROM mobster_video_thumbnail t
+            WHERE (t.state='failed' AND t.reserved_bytes>0 OR NOT EXISTS (
+                SELECT 1 FROM content_item c JOIN fluxhub_upload_session u ON u.content_id=c.content_id
+                JOIN fluxhub_account a ON a.account_id=c.creator_account_id
+                WHERE c.content_id=t.content_id AND u.verified_sha256=t.source_sha256
+                  AND c.creator_account_id=t.owner_id AND """ + SOURCE_GATE + """)
+                OR t.stale_since IS NOT NULL)
+              AND (t.stale_since IS NULL OR t.stale_since<=now()-interval '24 hours')
+            ORDER BY t.stale_since NULLS LAST,t.content_id LIMIT 1 FOR UPDATE OF t SKIP LOCKED""")
+        row=cur.fetchone()
+        if not row:
+            return "idle"
+        cid,digest,owner,state,reserved,stale_since=row
+        # Coordinate with withdrawal or republication of an existing source.
+        cur.execute("SELECT 1 FROM content_item WHERE content_id=%s FOR UPDATE",(cid,))
+        cur.fetchone()
+        eligible=_source_still_eligible(cur,cid,digest,owner)
+        if eligible and state!="failed":
+            cur.execute("UPDATE mobster_video_thumbnail SET stale_since=NULL WHERE content_id=%s",(cid,))
+            return "retained"
+        if eligible and state=="failed" and reserved==0:
+            cur.execute("UPDATE mobster_video_thumbnail SET stale_since=NULL WHERE content_id=%s",(cid,))
+            return "retained"
+        if stale_since is None:
+            cur.execute("UPDATE mobster_video_thumbnail SET stale_since=clock_timestamp() WHERE content_id=%s",(cid,))
+            return "marked"
+        # Exact deterministic derivative key; no mutable or user-provided paths.
+        if reserved:
+            storage.delete_object(poster_key(cid,digest))
+        cur.execute("UPDATE content_item SET has_thumbnail=FALSE WHERE content_id=%s",(cid,))
+        if eligible:
+            cur.execute("""UPDATE mobster_video_thumbnail SET reserved_bytes=0,
+                thumbnail_sha256=NULL,object_version=NULL,stale_since=NULL WHERE content_id=%s""",(cid,))
+        else:
+            cur.execute("DELETE FROM mobster_video_thumbnail WHERE content_id=%s",(cid,))
+        return "cleaned"
