@@ -1720,6 +1720,7 @@ private fun ShortsSearchGridCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+            MobsterDiscussionAction(item.url, modifier = Modifier.size(38.dp))
             IconButton(onClick = onDownload, modifier = Modifier.size(38.dp)) {
                 Icon(Icons.Outlined.Download, contentDescription = "Download Short",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1800,6 +1801,7 @@ private fun SearchResultCard(
                         }.joinToString(" · ")
                         if (metadata.isNotBlank()) Text(metadata, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
+                    if (!item.isLive) MobsterDiscussionAction(item.url)
                     if (onDownload != null) IconButton(onClick = onDownload) { Icon(Icons.Outlined.Download, contentDescription = "Download") }
                 }
             }
