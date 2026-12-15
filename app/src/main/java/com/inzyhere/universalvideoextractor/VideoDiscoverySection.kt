@@ -488,8 +488,24 @@ fun VideoDiscoverySection(
     val displayRoomRows = if(roomDiscoveryEnabled) communityRooms.filter { communityWall.isBefore(it.end) }
         .associateBy(::communityRoomKey) else emptyMap()
     val subscriptionState by MobsterExternalSubscriptions.state.collectAsState()
-    LaunchedEffect(rowsByKey,displayRoomRows,subscriptionState,remoteContentRevision) {
+    val adaptiveRevision=rememberAdaptiveRankingRevision(homeScreenResumed && !liveSurface &&
+        isGenericHomeDiscoveryQuery(feedQuery),interestOwner)
+    val exposedRankKeys=remember(interestOwner,feedQuery,requestGeneration) { linkedSetOf<String>() }
+    val rankDisplayMap=rowsByKey.map { (id,row) ->
+        (row.first?.url ?: row.second?.takeIf { it.kind=="video" }?.reference ?: "native:"+row.second!!.id) to id
+    }.toMap()
+    val currentRankDisplayMap by rememberUpdatedState(rankDisplayMap)
+    fun visibleRankKeys():Set<String> = listState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
+        (info.key as? String)?.let { currentRankDisplayMap[it] ?: it }
+    }.toSet()
+    LaunchedEffect(listState,interestOwner,feedQuery,requestGeneration) {
+        snapshotFlow { visibleRankKeys() }.collect { exposedRankKeys.addAll(it) }
+    }
+    LaunchedEffect(rowsByKey,displayRoomRows,subscriptionState,remoteContentRevision,adaptiveRevision,interestOwner,feedQuery,requestGeneration) {
         if(liveSurface) return@LaunchedEffect
+        val owner=MobsterFeedOwner.capture()
+        val generation=requestGeneration
+        val rankedQuery=feedQuery
         val candidates = rowsByKey.values.map { (video,post) ->
             if(video!=null) FeedCandidate(video.url,video.title,video.uploader,video.platform,
                 video.channelId,video.duration,video.viewCount,video.likeCount,
@@ -501,17 +517,18 @@ fun VideoDiscoverySection(
             FeedCandidate(id,room.title,room.creator,"Mobster",room.creatorId,0,0,0,mediaType="live")
         }
         val byKey=candidates.associateBy { it.url }
-        val displayToRank=rowsByKey.map { (id,row) ->
-            (row.first?.url ?: row.second?.takeIf { it.kind=="video" }?.reference ?: "native:"+row.second!!.id) to id
-        }.toMap()
-        val visible=listState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
-            (info.key as? String)?.let { displayToRank[it] ?: it }
-        }.toSet()
-        val (prefix,tail)=planMixedHomeRanking(rankedKeys,visible,byKey.keys.toList())
-        val ordered=tail.chunked(120).flatMap { keys ->
-            rankMixedPage(context,keys.mapNotNull(byKey::get),"home")
-        }
-        rankedKeys=(prefix+ordered).distinct()
+        // Protect the high-water mark, not just the current viewport. Scrolling
+        // backwards must not reshuffle content the user has already seen.
+        val prior=if(rankReady) rankedKeys else rowsByKey.keys.toList()
+        val (prefix,tail)=planMixedHomeRanking(prior,exposedRankKeys+visibleRankKeys(),byKey.keys.toList())
+        val window=tail
+        val ordered=rankMixedPage(context,window.mapNotNull(byKey::get),"home",maxRanked=120)
+        if(!owner.matchesCurrent() || requestGeneration!=generation || feedQuery!=rankedQuery) return@LaunchedEffect
+        // Recheck the viewport after Python returns. Preserve all newly exposed
+        // rows and leave more distant candidates in their existing order.
+        val available=(prior+byKey.keys).distinct().filter { it in byKey }
+        val latestPrefix=protectedFeedPrefix(available,exposedRankKeys+visibleRankKeys())
+        rankedKeys=applyAdaptiveFeedOrder(available,(prefix+latestPrefix).distinct(),window,ordered)
         rankReady=true
     }
     val mixedRows = remember(rowsByKey,rankedKeys,rankReady,liveSurface) {
