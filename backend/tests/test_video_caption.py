@@ -66,3 +66,37 @@ class CaptionGrantTests(unittest.TestCase):
             self.assertIsNone(optional_caption(db,"asset","viewer"))
         cur.execute.side_effect=RuntimeError("unavailable")
         self.assertIsNone(optional_caption(db,"asset","viewer"))
+
+
+class CaptionWindowTests(unittest.TestCase):
+    def test_absolute_timestamps_and_single_header(self):
+        from backend.mobster.video_caption import merge_window
+        doc={"model":{"multilingual":True},"params":{"translate":False},
+             "result":{"language":"hi"},"transcription":[
+             {"offsets":{"from":0,"to":1500},"text":"नमस्ते"}]}
+        lang,first=parse_transcript(doc,300000)
+        partial,weights=merge_window("",{},lang,first,300000)
+        doc["result"]["language"]="ur"
+        doc["transcription"][0]["text"]="سلام"
+        lang,second=parse_transcript(doc,300000,offset_ms=300000)
+        full,weights=merge_window(partial,weights,lang,second,300000)
+        self.assertEqual(full.count("WEBVTT"),1)
+        self.assertIn("00:05:00.000 --> 00:05:01.500",full)
+        self.assertIn("سلام",full)
+        self.assertEqual(weights,{"hi":300000,"ur":300000})
+
+    def test_silent_window_preserves_checkpoint_content(self):
+        from backend.mobster.video_caption import merge_window
+        text="WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nHello\n\n"
+        self.assertEqual(merge_window(text,{"en":300000},None,None,300000),
+                         (text,{"en":300000}))
+
+    def test_track_bound_rejects_instead_of_truncating(self):
+        from backend.mobster.video_caption import merge_window, MAX_TRACK_BYTES
+        with self.assertRaises(OverflowError):
+            merge_window("WEBVTT\n\n"+"x"*MAX_TRACK_BYTES,{},"en",
+                         "WEBVTT\n\nhello\n\n",1000)
+
+    def test_invalid_offset_is_rejected(self):
+        with self.assertRaises(ValueError):
+            parse_transcript({},1000,offset_ms=3600000)
