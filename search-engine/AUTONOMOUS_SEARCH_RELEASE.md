@@ -838,3 +838,34 @@ lifecycle, fresh indexed-but-unregistered rows not nominated by WAT,
 metadata-led non-watch-shaped URL validation, source-specific terms,
 and broader global coverage still require work. Robots compliance alone
 does not establish rights. No merge or deploy yet.
+
+## Existing index bootstrap and host-file-free worker
+
+Owner requested continuation without additional product restrictions.
+Audited existing docs, source registry, WAT lane, watch backfill,
+lifecycle registry, local worker and ingestion. Added indexed-origin
+nomination (1a10e76) and wired it into existing maintenance (3e8b0a2).
+The SELECT considers fresh primary-watch records from unregistered
+origins, excludes recorded negative decisions and the existing YouTube
+HTML exclusion, and supplies up to eight candidates per domain in a
+512-row shortlist to the existing bounded nomination helper. Existing
+registration, revalidation and editorial policies are not duplicated.
+
+Exact new SELECT executed read-only on Neon rehearsal: 127 candidates
+from 19 domains, before Python target filtering and nomination limits.
+SELECT-only fixture returned 8 and 1 candidates from two fresh origins,
+excluding known/disabled origins, stale, legacy, negative and YouTube
+rows. Added native regression 38162e2 (not executed).
+
+Local lifecycle now passes WAT candidates into existing automatic
+origin rotation and uses registry intersection after expansion; unknown
+origins deferred by the existing per-cycle budget remain pending.
+Initial host file is optional with automatic discovery; no host-file
+startup enables WAT. Worker CLI enables WAT by default with an explicit
+--no-wat switch. Code c05665c/1cc8cd0, tests 5a4e046 (not executed).
+Existing local frontier consistency checks remain; a previously populated
+frontier without its matching registry may need its original scope file.
+The backend and local metadata-led nonstandard target support still
+differ. No new crawler, queue or database. No migration applied, merge,
+deployment, APK, or production writes. Actual live crawl and full
+integration tests are pending; no Termux request at this checkpoint.
