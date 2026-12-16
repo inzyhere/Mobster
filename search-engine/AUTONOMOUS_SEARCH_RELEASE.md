@@ -1176,3 +1176,22 @@ publication. WARC compressed reference budget 24 MiB, WAT eight
 Archive metadata remains candidate evidence and must be live validated.
 The actual zero-export failure remains recorded. No production writes,
 migration, merge, paid service or APK.
+
+## Owner-directed consolidated Termux verification
+
+The owner rejected manual query-by-query browser testing against the older
+deployed API. Reuse the local direct-publisher acquisition strategy in the
+binding roadmap. Commit a9e45a7 adds verify_independent_search.py as an
+operator harness, not a new crawler or ranker. It reuses existing seed
+extraction, lifecycle and snapshot import; stops before batch retrieval if
+no primary-video export or public-index records exist; otherwise uses fresh
+Unix-socket-only NativePostgres and ten representative queries through
+the existing public index and ranker. Logs titles, relevance tiers, domain
+counts, duplicates, latency and zero-result rate. Structural nonempty
+results do not establish topical relevance, personalization, WSGI, live
+demand polling or release readiness; the report explicitly distinguishes
+these. No external catalogue query calls, Common Crawl range requests,
+WAT sampling, production writes, APK or merge. Full native runtime not
+executed here: container DNS for github.com and data.commoncrawl.org
+returned gaierror -3, postgres/initdb/psycopg unavailable. Existing
+Termux runtime required. No repeated manual searches.
