@@ -11,7 +11,6 @@ import logging
 import threading
 import time
 import unicodedata
-from urllib.parse import urlsplit
 import uuid
 
 from .video_discovery_providers import lookup_phrase, providers, public_words
@@ -224,12 +223,8 @@ class Discovery:
                         return
                     cur.execute("UPDATE mobster_video_provider_budget SET failures=0 WHERE provider=%s",
                                 (provider.name,))
-                    if provider.name == 'sepia':
-                        # Discovered origins are suggestions only. Never grant permissions.
-                        for origin in sorted({'https://'+urlsplit(url).hostname for url in urls})[:5]:
-                            cur.execute("""INSERT INTO mobster_video_crawl_source(origin)
-                                SELECT %s WHERE (SELECT count(*) FROM mobster_video_crawl_source
-                                WHERE NOT enabled)<500 ON CONFLICT DO NOTHING""", (origin,))
+                    # API-backed admission does not grant crawling permissions.
+                    # Unknown origins do not become disabled crawler placeholders.
                     queued = enqueue(db, urls, 2, key)
                 if queued:
                     self.wake.set()
