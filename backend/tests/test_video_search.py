@@ -31,6 +31,21 @@ class VideoSearchTests(unittest.TestCase):
             with self.subTest(url=url):
                 self.assertTrue(watch_page(url))
 
+    def test_complete_concept_or_spelling_matches_outrank_partial_literals(self):
+        for query, matched in (("music science cricket","संगीत science cricket"),
+                               ("pyhton science cricket","python science cricket")):
+            exact=row(query,"https://example.org/watch/exact",provider="Index")
+            complete=row(matched,"https://example.org/watch/complete",provider="Index")
+            partial=row("science cricket","https://example.org/watch/partial",provider="Index")
+            self.assertEqual([r["url"] for r in rank(query,[partial,complete,exact])],
+                             [exact["url"],complete["url"],partial["url"]])
+
+    def test_numbered_request_requires_complete_entity(self):
+        wrong=row("Star Trek season 1","https://example.org/watch/1",provider="Index")
+        right=row("Star Trek Discovery season 1","https://example.org/watch/2",provider="Index")
+        self.assertEqual([r["url"] for r in rank("star trek discovery season 1",[wrong,right])],
+                         [right["url"]])
+
     def test_episode_exactness_and_clips(self):
         def item(title,n,d=0): return row(title,"https://example.org/watch/"+str(n),duration=d,provider="Index")
         rows=[item("Suits - Season 6 Episode 2",1,2400),
