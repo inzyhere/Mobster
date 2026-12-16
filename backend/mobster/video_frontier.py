@@ -117,7 +117,7 @@ def project(db, cur, url, origin, observation, trusted):
         # Preserve operator audit records. A definitive withdrawal invalidates
         # even a current manual admission for this exact URL.
         cur.execute("""UPDATE mobster_video_search_document SET admission_kind='legacy',
-            observed_at=clock_timestamp() WHERE canonical_key=%s AND watch_url=%s""", (key, url))
+            observed_at=clock_timestamp(),video_description=NULL WHERE canonical_key=%s AND watch_url=%s""", (key, url))
         return 'withdrawn'
     stamp = datetime.now(timezone.utc)
     o = observation
