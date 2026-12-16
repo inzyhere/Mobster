@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "backend")]
 
 from video_lifecycle import lifecycle, checked_snapshot
+from video_dataset_rotation import cached_seed_files
 from video_ingestion import read_lines
 from mobster.crawled_video_snapshot import directory_manifest, directory_batches, import_snapshot
 from mobster.migrations import apply_migrations, migration_status
@@ -169,8 +170,9 @@ def main():
     if len(args.candidate_file) > 8:
         parser.error("at most eight cached candidate files")
     if args.snapshot_only is None and (args.binary is None or
-            (args.parquet is None and not args.rotate_from_sample and not args.candidate_file)):
-        parser.error("--binary and a discovery source are required for acquisition")
+            (args.parquet is None and not args.rotate_from_sample and not args.candidate_file
+             and not cached_seed_files(args.root.resolve()/"work"))):
+        parser.error("--binary and a discovery source or completed local dataset are required")
     if not 1 <= args.cycles <= 6:
         parser.error("verification supports one to six acquisition cycles")
     if not 1 <= args.crawl_rounds <= 6:
@@ -199,6 +201,10 @@ def main():
     else:
         dataset_options = {}
         candidate_files = list(dict.fromkeys(p.resolve() for p in args.candidate_file))
+        cached = cached_seed_files(work)
+        if cached:
+            report(stage="discovery_input", mode="completed_local_datasets",
+                   candidate_files=len(cached), dataset_download=False)
         if candidate_files:
             candidates = set(url for seeds in candidate_files for url in read_lines(seeds))
             report(stage="discovery_input", mode="cached_candidates",
