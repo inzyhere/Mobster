@@ -807,3 +807,34 @@ not executed. Migration 40f155b; lexical 99e8c4f, vector f6b9901, semantic
 cea047b, gateway 11d4f42, WSGI 997e2aa. Explicit publisher-grant checks
 for network crawling and automatic origin acquisition remain unchanged
 in this step. No false approval or blanket automatic publisher trust.
+
+## Automated open-web origin scheduling
+
+Audited AGENTS, roadmap, replacement/release docs, WAT discovery, source
+registry, watch frontier, pinned HTTPS and robots policy. Owner-directed
+public crawling no longer requires prior manual registration of each new
+WAT-origin candidate. Migration 092 adds discovery_source provenance
+(default operator); new open-web origins are inserted with enabled/watch
+scheduling flags, editorial_ratings=false, and ON CONFLICT DO NOTHING.
+An existing operator denial or editorial configuration is never modified
+by discovery; explicit operator registration records operator provenance.
+Maximum eight distinct new-origin nominations per WAT cycle; the existing
+24-URL queue, leases and robots checks remain authoritative. Known YouTube
+HTML-scraping exclusion is retained in this automatic lane. WAT discovery
+is on by default in enabled API maintenance; existing environment override
+and six-hour shared budget remain. Public scheduling is not an editorial
+certification or legal permission assertion. No new network transport.
+
+Migration 7942646, registry be3a8d3/42697b2, WAT a652564/1984e70,
+scheduler 5fa303b. Exact migration and INSERT executed against an ON
+COMMIT DROP temporary table cloned from the actual rehearsal registry:
+one fresh origin inserted, repeat inserted zero, disabled operator row
+and enabled editorial operator row unchanged. No persistent writes or
+production changes. Added durable test 9f19777 and WAT regression 10faf87;
+full Python suites and actual live automatic origin crawl not run.
+Migration 091/092 application and end-to-end API verification pending.
+This change covers the backend WAT lane only: older local host-file
+lifecycle, fresh indexed-but-unregistered rows not nominated by WAT,
+metadata-led non-watch-shaped URL validation, source-specific terms,
+and broader global coverage still require work. Robots compliance alone
+does not establish rights. No merge or deploy yet.
