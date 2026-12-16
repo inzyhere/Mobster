@@ -83,13 +83,7 @@ def choose_wat(*, reader=read_prefix, now=None):
 
 def metadata_video_hint(page, html):
     """Snapshot head tags nominate a crawl seed, never a verified video."""
-    if not public_url(page) or document_page(page) or video_navigation_url(page):
-        return False
-    p = urlsplit(page)
-    if (p.query or p.fragment or p.path in ('', '/') or p.netloc != p.hostname
-            or not re.fullmatch(r'/[\w./~-]+', p.path)
-            or set(p.path.split('/')) & {'.', '..'}
-            or p.path.lower().endswith(('.mp4', '.webm', '.m3u8', '.mpd', '.pdf', '.jpg', '.png'))):
+    if not target(page, metadata_evidence=True):
         return False
     head = html.get('Head')
     metas = head.get('Metas') if isinstance(head, dict) else None
@@ -110,7 +104,7 @@ def metadata_video_hint(page, html):
         tags.setdefault(key, set()).add(value.strip())
     kinds = tags.get('og:type', set())
     if len(kinds) != 1 or next(iter(kinds)).lower() not in (
-            'video.movie', 'video.episode', 'video.tv_show', 'video.other'):
+            'video', 'video.movie', 'video.episode', 'video.tv_show', 'video.other'):
         return False
     # Require corroborating video and thumbnail metadata, but do not
     # resolve or fetch the advertised media or image URLs.
@@ -223,8 +217,9 @@ def discover_once(connect, *, reader=read_prefix):
     # Registration is scheduling, not a license or editorial certification.
     # The existing worker rechecks robots and network policy before fetching.
     with connect() as db:
-        discovered = nominate_open_web(db, urls)
-        queued = enqueue(db, tuple(url for url in urls if open_web_target(url)), 0)
+        discovered = nominate_open_web(db, urls, metadata_evidence=True)
+        queued = enqueue(db, tuple(url for url in urls if open_web_target(url, metadata_evidence=True)),
+                         0, metadata_evidence=True)
     logging.info('Open web snapshot candidates=%d new_origins=%d queued=%d',
                  len(urls), discovered, queued)
     return queued
