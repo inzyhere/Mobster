@@ -223,7 +223,9 @@ def search_index(connection,query,page,count,*,safe_only=False,public_index=Fals
                 WHERE admission_kind='primary_watch'
                   AND observed_at >= now()-interval '30 days'
                   AND ({title_match}
-                       OR (video_description IS NOT NULL AND {context_vector} @@ plainto_tsquery('simple',%s)))
+                       OR (video_description IS NOT NULL AND
+                           ({context_vector} @@ plainto_tsquery('simple',%s)
+                            OR {context_vector} @@ ({conditions}))))
                 ORDER BY {title_match} DESC,
                     (lower(normalize(title,NFKC))=%s) DESC,
                     (title_tokens @@ plainto_tsquery('simple',%s)) DESC,
@@ -232,7 +234,7 @@ def search_index(connection,query,page,count,*,safe_only=False,public_index=Fals
                     ts_rank_cd(title_tokens,plainto_tsquery('simple',%s)) DESC,
                     ts_rank_cd({context_vector},plainto_tsquery('simple',%s)) DESC,
                     published_at DESC NULLS LAST,canonical_key
-                LIMIT %s OFFSET %s""",(*alias_params,*fuzzy_params,raw_query,term,
+                LIMIT %s OFFSET %s""",(*alias_params,*fuzzy_params,raw_query,term,*alias_params,
                     *alias_params,*fuzzy_params,raw_query,normalized,term,*alias_params,
                     term,term,term,count+1,page*count))
         elif alternatives or spelling:
