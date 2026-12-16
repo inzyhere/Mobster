@@ -8,6 +8,58 @@ from video_lifecycle import lifecycle, checked_database_url, expand_scope, updat
 
 
 class LifecycleTests(unittest.TestCase):
+    def test_wat_batch_persists_until_acknowledged_and_respects_due(self):
+        import json
+        from video_lifecycle import pending_wat
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            url="https://new.org/programs/ocean"
+            calls=[]
+            def acquire():
+                calls.append(1)
+                return [url,url,"https://example.org/search/videos"]
+            path,urls=pending_wat(root,acquire=acquire,now=100)
+            self.assertEqual(urls,[url])
+            self.assertEqual(pending_wat(root,acquire=acquire,now=101)[1],[url])
+            state=json.loads(path.read_text())
+            state["urls"]=[]
+            path.write_text(json.dumps(state))
+            self.assertEqual(pending_wat(root,acquire=acquire,now=102)[1],[])
+            self.assertEqual(len(calls),1)
+            self.assertEqual(pending_wat(root,acquire=acquire,now=21700)[1],[url])
+            self.assertEqual(len(calls),2)
+
+    def test_wat_failure_does_not_interrupt_existing_cycle(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            hosts=root/"hosts"
+            hosts.write_text("example.org\n")
+            def unavailable():
+                raise TimeoutError()
+            def crawl(*args,**kwargs):
+                self.assertEqual(kwargs["wat_candidates"],[])
+                self.assertIn("example.org",args[3])
+                return {"latest_snapshot":None,"database_applied":False}
+            result=lifecycle(root/"binary",root/"data",root/"work",hosts,[],
+                             auto_discover=True,wat=True,run_wat=unavailable,run_cycle=crawl)
+            self.assertEqual(result["status"],"ok")
+            self.assertFalse(result["database_applied"])
+
+    def test_wat_nonstandard_seed_enters_existing_crawl_scope(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            hosts=root/"hosts"
+            hosts.write_text("example.org\n")
+            url="https://new.org/programs/ocean"
+            def crawl(*args,**kwargs):
+                self.assertIn("new.org",args[3])
+                self.assertIn(url,args[4])
+                self.assertEqual(kwargs["wat_candidates"],[url])
+                return {"latest_snapshot":None,"database_applied":False}
+            result=lifecycle(root/"binary",root/"data",root/"work",hosts,[],
+                             auto_discover=True,wat=True,run_wat=lambda:[url],run_cycle=crawl)
+            self.assertFalse(result["database_applied"])
+
     def test_default_local_repeated_cycle(self):
         with TemporaryDirectory() as tmp:
             root=Path(tmp)
