@@ -1653,3 +1653,35 @@ re-export richer metadata from retained data before another
 live discovery run. Optional model absence is not a new core
 requirement. No owner command, production changes, merge, APK,
 dataset or model download in this iteration.
+
+
+### Consolidated native verification checkpoint
+
+Reviewed draft #161 at 1b0e068, AGENTS, the binding roadmap,
+release/replacement notes, actual snapshot export implementation,
+existing index schema check, verifier, sitemap checkpoint and
+affected test modules. The current container has no cargo,
+rustc, postgres, initdb, DuckDB or psycopg, ONNX or E5 runtime;
+GitHub DNS still fails. The owner's previous successful offline
+Rust test/build command and complete native rehearsal log establish
+the existing Termux target and retained corpus locations.
+
+Re-executed five focused unittest assertions locally against
+the staged complete query expansion module, whose git hash-object
+matches current GitHub blob 5201b2b36cdfb9ba34107baa97dd51000a692d88:
+mixed-script one-edit recall, retention of other terms, numeric
+guard, cross-language aliases and negative two-edit control.
+Five passed in 0.001s. This is not the full repository suite.
+
+The next single native checkpoint must run the affected Python
+suites and offline Rust tests/build, export descriptions from an
+isolated copy of the retained primary Tantivy index (existing
+description field; no need to recrawl or download), and evaluate
+with the same two historical snapshots and previous primary
+baseline in disposable PostgreSQL. Optional semantic comparison
+can run only with already configured local artifacts and pgvector;
+its absence does not block lexical verification. The copy must
+be made from a quiescent index. No original corpus rebuild,
+production mutation, merge, APK or bulk download. Native
+results are not yet available and the latest measured baseline
+remains 978 records, 22 domains, 1/26 nonempty original probes.
