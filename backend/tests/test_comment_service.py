@@ -14,11 +14,26 @@ class CommentTests(unittest.TestCase):
         self.cur = self.conn.cursor.return_value.__enter__.return_value
 
     def test_create_is_pending_and_owner_scoped(self):
-        self.cur.fetchone.side_effect = [(AUTHOR,), ("pending",)]
+        self.cur.fetchone.side_effect = [(AUTHOR,), None, ("pending",)]
         result = change_comment(self.conn, OWNER, {"action":"create","postId":POST,
             "commentId":COMMENT,"body":" Hello "})
         self.assertEqual(result["state"], "pending")
-        self.assertEqual(self.cur.execute.call_args_list[1].args[1], (COMMENT,POST,OWNER,"Hello"))
+        calls = self.cur.execute.call_args_list
+        collision = next(call for call in calls if "SELECT 1 FROM mobster_comment_media" in call.args[0])
+        insert = next(call for call in calls if "INSERT INTO mobster_post_comment" in call.args[0])
+        readback = next(call for call in calls if "SELECT state FROM mobster_post_comment" in call.args[0])
+        self.assertEqual(collision.args[1], (COMMENT,))
+        self.assertEqual(insert.args[1], (COMMENT, POST, OWNER, "Hello", None))
+        self.assertEqual(readback.args[1], (COMMENT, OWNER, POST, "Hello", None, None))
+        self.assertLess(calls.index(collision), calls.index(insert))
+
+    def test_create_rejects_existing_gallery_submission_id(self):
+        self.cur.fetchone.side_effect = [(AUTHOR,), (1,)]
+        with self.assertRaisesRegex(ValueError, "comment submission unavailable"):
+            change_comment(self.conn, OWNER, {"action":"create","postId":POST,
+                "commentId":COMMENT,"body":"Hello"})
+        self.assertFalse(any("INSERT INTO mobster_post_comment" in call.args[0]
+                             for call in self.cur.execute.call_args_list))
 
     def test_read_hides_other_pending_comments(self):
         self.cur.fetchone.return_value = (AUTHOR,)
@@ -38,17 +53,26 @@ class CommentTests(unittest.TestCase):
             review_comment(self.conn, OWNER, {"commentId":COMMENT,"decision":"approved"})
 
     def test_no_self_review(self):
-        self.cur.fetchone.side_effect = [(1,), (POST,OWNER,"pending")]
+        self.cur.fetchone.side_effect = [(1,), (POST,OWNER,"pending",None,None,None)]
         with self.assertRaises(ModeratorAccessDenied):
             review_comment(self.conn, OWNER, {"commentId":COMMENT,"decision":"approved"})
 
     @patch("backend.mobster.comment_service.emit_post_comment")
     def test_approval_notifies_only_after_review(self, emit):
-        self.cur.fetchone.side_effect = [(1,), (POST,AUTHOR,"pending"), (OWNER,)]
+        self.cur.fetchone.side_effect = [(1,), (POST,AUTHOR,"pending",None,None,None), (OWNER,), (1,)]
         result = review_comment(self.conn, OWNER, {"commentId":COMMENT,"decision":"approved"})
         self.assertEqual(result["state"], "approved")
         emit.assert_called_once_with(self.conn, OWNER, AUTHOR, POST)
         self.conn.commit.assert_not_called()
+
+    @patch("backend.mobster.comment_service.emit_post_comment")
+    def test_approval_rejects_inactive_author_without_notification(self, emit):
+        self.cur.fetchone.side_effect = [(1,), (POST,AUTHOR,"pending",None,None,None), (OWNER,), None]
+        with self.assertRaisesRegex(ValueError, "comment author unavailable"):
+            review_comment(self.conn, OWNER, {"commentId":COMMENT,"decision":"approved"})
+        emit.assert_not_called()
+        self.assertFalse(any("INSERT INTO mobster_comment_review" in call.args[0]
+                             for call in self.cur.execute.call_args_list))
 
     def test_attachment_types_share_one_query_and_preserve_contract(self):
         other = "55555555-5555-4555-8555-555555555555"
