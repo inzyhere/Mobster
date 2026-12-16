@@ -20,6 +20,7 @@ _PRIVATE = re.compile(
     r'depression|anxiety|therapy|prescription|disease|symptoms|pregnancy|abortion|'
     r'addiction|assault|abuse|passport|ssn|otp|pin|key|wallet|near|address|family|'
     r'मेरा|मेरी|पासवर्ड|میرا|پاسورڈ)\b', re.I)
+_SEASON = re.compile(r'\b(?:season|series)\s+0*\d{1,3}\b', re.I)
 _WEAK = {'season', 'episode', 'movie', 'series', 'interviews', 'interview',
          'tutorial', 'tutorials', 'highlights', 'music', 'official', 'live', 'songs'}
 
@@ -28,7 +29,7 @@ def public_words(query):
     text = unicodedata.normalize('NFKC', query).casefold().strip()
     if len(text) > 100 or _PRIVATE.search(text):
         return None
-    text = _EPISODE.sub(' ', text)
+    text = _SEASON.sub(' ', _EPISODE.sub(' ', text))
     if any(c != ' ' and unicodedata.category(c)[0] not in 'LM' for c in text):
         return None
     words = tokens(text)
