@@ -102,3 +102,17 @@ class VideoQueryExpansionTests(unittest.TestCase):
         self.assertIn("camera & tut:*",params)
         search_index(db,"camera tut",0,10)
         self.assertNotIn("tut:*",str(cur.execute.call_args.args))
+
+
+    def test_spelling_in_mixed_script_and_longer_phrases(self):
+        from backend.mobster.video_query_expansion import spelling_match,spelling_tsquery,spelling_groups
+        query=["pyhton","की","list","reverse","कैसे","करें"]
+        correct=["python","की","list","reverse","कैसे","करें"]
+        self.assertTrue(spelling_match(query,correct))
+        self.assertFalse(spelling_match(query,correct[:-1]))
+        self.assertFalse(spelling_match(query,["python","की","list","sort","कैसे","करें"]))
+        self.assertIn("'कैसे'",spelling_tsquery(query))
+        self.assertEqual(spelling_groups(["pyhton","की","2026"]),())
+        self.assertEqual(spelling_groups(["pyhton","की","x'|y"]),())
+        self.assertEqual(spelling_groups(["alpha","bravo","charlie","delta","echoes"]),())
+        self.assertEqual(spelling_groups(["pyhton"]*13),())
