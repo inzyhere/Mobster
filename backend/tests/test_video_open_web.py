@@ -14,6 +14,21 @@ def record(page, links=(), kind='response'):
 
 
 class OpenWebTests(unittest.TestCase):
+    def test_backend_wat_delegates_to_authorized_frontier(self):
+        from unittest.mock import MagicMock, patch
+        from backend.mobster.video_open_web import discover_once
+        connect=MagicMock()
+        urls=("https://example.org/watch/one","https://unknown.org/watch/two")
+        with patch("backend.mobster.video_demand.reserve",return_value=True), \
+             patch("backend.mobster.video_open_web.snapshot_candidates",return_value=urls), \
+             patch("backend.mobster.video_frontier.enqueue",return_value=1) as enqueue:
+            self.assertEqual(discover_once(connect),1)
+            enqueue.assert_called_once_with(connect.return_value.__enter__.return_value,urls,0)
+        with patch("backend.mobster.video_demand.reserve",return_value=False), \
+             patch("backend.mobster.video_open_web.snapshot_candidates") as acquire:
+            self.assertEqual(discover_once(connect),0)
+            acquire.assert_not_called()
+
     def test_latest_manifest_and_fixed_archive_host(self):
         path = 'crawl-data/CC-MAIN-2026-47/segments/1234.0/wat/CC-MAIN-test.wat.gz'
         calls = []
