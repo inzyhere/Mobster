@@ -29,6 +29,12 @@ class VideoQueryExpansionTests(unittest.TestCase):
         self.assertEqual(concept_groups(words)[-2:], (("india",), ("2026",)))
         self.assertEqual(concept_groups(["music"]*25), ())
 
+    def test_numeric_intent_is_not_dropped_by_partial_match(self):
+        wrong=row("music science cricket india 2025","https://example.org/watch/1",provider="Index")
+        right=row("music science cricket india 2026","https://example.org/watch/2",provider="Index")
+        self.assertEqual([r["url"] for r in rank("music science cricket india 2026",[wrong,right])],
+                         [right["url"]])
+
     def test_episode_queries_do_not_expand(self):
         candidate=row("क्रिकेट S01E06","https://example.org/watch/2",provider="Index")
         self.assertEqual(rank("cricket S01E06",[candidate]),[])
