@@ -1,4 +1,4 @@
-"""Public keyword discovery. Results are hints, never review or playback data."""
+"""Public search discovery. Results are hints, never playback grants."""
 from dataclasses import dataclass
 from typing import Callable, Iterable
 import json
@@ -55,6 +55,18 @@ def keyword(query):
         if frequency:
             choices.append((word in _WEAK, frequency, word))
     return min(choices)[2] if choices else None
+
+
+def lookup_phrase(query):
+    """Submitted search intent only; never account context or private identifiers.
+
+    Keep complete entity names and structured season/episode identifiers.
+    External providers receive this bounded phrase, not search history.
+    """
+    normalized = ' '.join(unicodedata.normalize('NFKC', query).casefold().split())
+    if not public_words(normalized):
+        return None
+    return normalized
 
 
 @dataclass(frozen=True)
@@ -162,7 +174,7 @@ def tavily(word):
 
 def providers():
     # Key presence alone is never authorization to use credits or retain URLs.
-    yield Provider('sepia', lambda w: peertube_page(_client(), w, 0, 20)[0], 5)
+    yield Provider('sepia', lambda w: peertube_page(_client(), w, 0, 20, evidence=True)[0], 5)
     yield Provider('archive', lambda w: archive_page(_client(), w, 0, 20)[0], 5)
     grants = set(os.getenv('MOBSTER_FREE_URL_DISCOVERY', '').split(','))
     for name, method, required in (
