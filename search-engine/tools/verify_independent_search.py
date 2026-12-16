@@ -226,6 +226,67 @@ def semantic_comparison(db, config, query, lexical_rows):
                     elapsed_ms=round((time.monotonic()-start)*1000,2))
 
 
+class RetrievalTrace:
+    """Capture the actual shared retrieval statement, without altering it."""
+    def __init__(self, db):
+        self.db = db
+        self.statement = None
+        self.params = None
+        self.sql_ms = 0.0
+
+    def cursor(self):
+        from contextlib import contextmanager
+        @contextmanager
+        def traced():
+            with self.db.cursor() as cur:
+                trace = self
+                class Cursor:
+                    def execute(self, statement, params):
+                        if trace.statement is not None:
+                            raise RuntimeError("unexpected second retrieval statement")
+                        trace.statement, trace.params = statement, params
+                        start = time.monotonic()
+                        try:
+                            return cur.execute(statement, params)
+                        finally:
+                            trace.sql_ms = (time.monotonic()-start)*1000
+
+                    def fetchall(self):
+                        start = time.monotonic()
+                        try:
+                            return cur.fetchall()
+                        finally:
+                            trace.sql_ms += (time.monotonic()-start)*1000
+                yield Cursor()
+        return traced()
+
+
+def explain_retrieval(db, trace):
+    """Bounded plan-only diagnostic on the disposable verifier database."""
+    if trace.statement is None:
+        return {"status":"no_statement"}
+    try:
+        with db.transaction():
+            db.execute("SET LOCAL statement_timeout='1500ms'")
+            result = db.execute("EXPLAIN (FORMAT JSON, COSTS TRUE) " + trace.statement,
+                                trace.params).fetchone()[0]
+        root = result[0]["Plan"]
+        pending = [root]
+        nodes = Counter()
+        indexes = set()
+        while pending and sum(nodes.values())<256:
+            node = pending.pop()
+            nodes[node["Node Type"]] += 1
+            if node.get("Index Name"):
+                indexes.add(node["Index Name"])
+            pending.extend(node.get("Plans", []))
+        return {"status":"complete","nodes":dict(nodes),"indexes":sorted(indexes),
+                "estimated_rows":root.get("Plan Rows"),"estimated_cost":root.get("Total Cost"),
+                "analyzed":False}
+    except Exception as exc:
+        return {"status":"unavailable","error":type(exc).__name__}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
@@ -252,6 +313,12 @@ def main():
     parser.add_argument("--compare-snapshot", type=Path, action="append", default=[],
                         help="prior local snapshot for coverage comparison, not crawl seeding")
     parser.add_argument("--query-file", type=Path, help="local UTF-8 query workload, one query per line; replaces default probes")
+    parser.add_argument("--wat", action="store_true",
+                        help="explicitly include existing bounded WAT discovery in acquisition")
+    parser.add_argument("--lightweight-cdx",
+                        help="explicitly include existing bounded CDX discovery: latest or collection ID")
+    parser.add_argument("--retrieval-profile", action="store_true",
+                        help="measure SQL and rank phases; include up to 12 estimated plans")
     parser.add_argument("--semantic-evaluation", action="store_true",
                         help="compare explicitly configured local semantic retrieval; optional, non-gating")
     parser.add_argument("--semantic-batches", type=int, default=64)
@@ -266,13 +333,14 @@ def main():
         parser.error("at most eight cached candidate files")
     if args.snapshot_only is None and (args.binary is None or
             (args.parquet is None and not args.rotate_from_sample and not args.candidate_file
+             and not args.wat and not args.lightweight_cdx
              and not cached_seed_files(args.root.resolve()/"work"))):
         parser.error("--binary and a discovery source or completed local dataset are required")
     if not 1 <= args.cycles <= 6:
         parser.error("verification supports one to six acquisition cycles")
     if not 1 <= args.crawl_rounds <= 6:
         parser.error("verification supports one to six crawl rounds per cycle")
-    if args.snapshot_only and (args.rotate_from_sample or args.candidate_file or args.parquet or args.cycles != 1 or args.crawl_rounds != 1):
+    if args.snapshot_only and (args.rotate_from_sample or args.candidate_file or args.parquet or args.wat or args.lightweight_cdx or args.cycles != 1 or args.crawl_rounds != 1):
         parser.error("snapshot-only verification cannot acquire discovery inputs")
     if not 1 <= args.dataset_mib <= 2048:
         parser.error("invalid dataset budget")
@@ -329,7 +397,8 @@ def main():
         hints = historical_hints(args.bootstrap_snapshot) if args.bootstrap_snapshot else []
         report(stage="bootstrap", historical_hints=len(hints), live_validation_required=True)
         result = lifecycle(args.binary, root / "data", work, None, candidate_files,
-                           auto_discover=True, wat=False, federated=False,
+                           auto_discover=True, wat=args.wat, federated=False,
+                           lightweight_cdx=args.lightweight_cdx,
                            pages=150, seconds=300, snapshot_hints=hints,
                            cycles=args.cycles, interval=300, crawl_rounds=args.crawl_rounds, **dataset_options)
         # A later idle cycle can have no export; retain the last actual
@@ -444,11 +513,15 @@ def main():
                 report(stage="positive_control_summary", controls=len(controls),
                        expected_retrieved=sum(c["expected_retrieved"] for c in controls),
                        expected_ranked=sum(c["expected_ranked"] for c in controls))
+                profile_plans = 0
                 for query, workload in queries:
+                    trace = RetrievalTrace(db) if args.retrieval_profile else None
                     start = time.monotonic()
-                    rows, more = search_index(db, query, 0, 10, public_index=True)
+                    rows, more = search_index(trace or db, query, 0, 10, public_index=True)
+                    retrieved_at = time.monotonic()
                     results = rank(query, rows)
-                    elapsed = round((time.monotonic()-start)*1000, 2)
+                    ranked_at = time.monotonic()
+                    elapsed = round((ranked_at-start)*1000, 2)
                     identities = [r["video_id"] for r in results]
                     check = dict(query=query, workload=workload, count=len(results), retrieved_count=len(rows), elapsed_ms=elapsed,
                                  domains=len({r["domain"] for r in results}),
@@ -459,6 +532,15 @@ def main():
                     check["contextual_tier_results"] = sum(r["relevance_tier"] in (27,28) for r in results) if contextual_query(query) else 0
                     if included:
                         check.update(result_coverage(results, primary_keys))
+                    if trace is not None:
+                        check["retrieval_profile"] = {
+                            "sql_ms":round(trace.sql_ms,2),
+                            "non_sql_retrieval_ms":round(max(0,(retrieved_at-start)*1000-trace.sql_ms),2),
+                            "rank_ms":round((ranked_at-retrieved_at)*1000,2)}
+                        if profile_plans < 12:
+                            db.commit()
+                            check["retrieval_profile"]["plan"] = explain_retrieval(db, trace)
+                            profile_plans += 1
                     if args.semantic_evaluation:
                         db.commit()
                         check["semantic_comparison"] = (semantic_comparison(db, semantic_config, query, rows)
