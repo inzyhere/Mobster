@@ -207,6 +207,7 @@ class Discovery:
                 # Independently validate public PeerTube API records, without
                 # requiring per-origin editorial grants. Other providers remain hints.
                 admitted = 0
+                indexed_before = web_indexed
                 if provider.name == 'sepia':
                     from .video_provider_admission import verify_peer, persist_peer
                     for hit in matches[:2]:
@@ -282,7 +283,8 @@ class Discovery:
                 if queued:
                     self.wake.set()
                 queued_total += queued + admitted
-                withheld |= bool(matches) and queued + admitted < len(matches)
+                newly_indexed = web_indexed - indexed_before
+                withheld |= bool(matches) and queued + admitted + newly_indexed < len(matches)
                 successes += 1
                 state = 'partial'
                 logging.info('video discovery provider=%s eligible_hints=%d queued=%d admitted=%d',
@@ -290,7 +292,7 @@ class Discovery:
             if successes == len(self.sources) and successes:
                 # This lookup started because verified coverage was insufficient.
                 # Provider completion is not verification or a searchable result.
-                state = 'partial' if queued_total else 'limited'
+                state = 'partial' if queued_total or web_indexed else 'limited'
             logging.info('Video discovery outcome=%s providers=%d/%d queued=%d unreviewed_indexed=%d withheld=%s',
                          state, successes, len(self.sources), queued_total, web_indexed, withheld)
         except Exception as error:
