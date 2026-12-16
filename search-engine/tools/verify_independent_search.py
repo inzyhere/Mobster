@@ -21,7 +21,7 @@ from video_lifecycle import lifecycle, checked_snapshot
 from mobster.crawled_video_snapshot import directory_manifest, directory_batches, import_snapshot
 from mobster.migrations import apply_migrations, migration_status
 from mobster.video_index import search_index
-from mobster.video_search import rank
+from mobster.video_search import identity, rank
 from backend.tests.native_postgres import NativePostgres, native_available
 
 QUERIES = ("cricket", "python tutorials", "shah rukh khan", "ocean currents",
@@ -50,10 +50,13 @@ def historical_hints(snapshot):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--binary", type=Path, required=True)
-    parser.add_argument("--parquet", type=Path, required=True)
+    parser.add_argument("--binary", type=Path)
+    parser.add_argument("--parquet", type=Path)
+    parser.add_argument("--snapshot-only", type=Path, help="evaluate an existing local export without any crawl or network acquisition")
     parser.add_argument("--bootstrap-snapshot", type=Path, help="previous primary-video snapshot; live validation still required")
     args = parser.parse_args()
+    if args.snapshot_only is None and (args.binary is None or args.parquet is None):
+        parser.error("--binary and --parquet are required for acquisition")
     for key in ("DATABASE_URL", "MOBSTER_DATABASE_URL"):
         os.environ.pop(key, None)
     if not native_available():
@@ -62,25 +65,30 @@ def main():
     root = args.root.resolve()
     work = root / "work"
     work.mkdir(parents=True, exist_ok=True)
-    seeds = work / "direct-publisher-seeds.txt"
-    if not seeds.exists():
-        subprocess.run([sys.executable, str(ROOT / "search-engine/tools/open_web_video_seeds.py"),
-                        str(args.parquet), "--output", str(seeds), "--engine", "cli",
-                        "--limit", "1000", "--per-domain", "8"], check=True)
-    hints = historical_hints(args.bootstrap_snapshot) if args.bootstrap_snapshot else []
-    report(stage="bootstrap", historical_hints=len(hints), live_validation_required=True)
-    result = lifecycle(args.binary, root / "data", work, None, [seeds],
-                       auto_discover=True, wat=False, federated=False,
-                       pages=150, seconds=300, snapshot_hints=hints)
-    report(stage="acquisition", exported=result.get("exported_records"),
-           frontier=result.get("frontier"), production_modified=False)
-    if not result.get("latest_snapshot") or not result.get("exported_records"):
-        report(passed=False, blocker="zero_primary_video_exports", batch_search="not_run")
-        return 2
-    snapshot = checked_snapshot(work, result["latest_snapshot"])
+    if args.snapshot_only is not None:
+        snapshot = checked_snapshot(work, args.snapshot_only)
+        report(stage="snapshot_replay", network_acquisition=False, production_modified=False)
+    else:
+        seeds = work / "direct-publisher-seeds.txt"
+        if not seeds.exists():
+            subprocess.run([sys.executable, str(ROOT / "search-engine/tools/open_web_video_seeds.py"),
+                            str(args.parquet), "--output", str(seeds), "--engine", "cli",
+                            "--limit", "1000", "--per-domain", "8"], check=True)
+        hints = historical_hints(args.bootstrap_snapshot) if args.bootstrap_snapshot else []
+        report(stage="bootstrap", historical_hints=len(hints), live_validation_required=True)
+        result = lifecycle(args.binary, root / "data", work, None, [seeds],
+                           auto_discover=True, wat=False, federated=False,
+                           pages=150, seconds=300, snapshot_hints=hints)
+        report(stage="acquisition", exported=result.get("exported_records"),
+               frontier=result.get("frontier"), production_modified=False)
+        if not result.get("latest_snapshot") or not result.get("exported_records"):
+            report(passed=False, blocker="zero_primary_video_exports", batch_search="not_run")
+            return 2
+        snapshot = checked_snapshot(work, result["latest_snapshot"])
     manifest = directory_manifest(snapshot)
     now = datetime.now(timezone.utc)
     checks = []
+    controls = []
     with tempfile.TemporaryDirectory(prefix="mobster-independent-") as temp:
         pg = NativePostgres(temp)
         try:
@@ -101,13 +109,36 @@ def main():
                 if not visible:
                     report(passed=False, blocker="zero_public_index_records", batch_search="not_run")
                     return 2
+                # Exact titles from the actual public projection are positive
+                # controls, not additional coverage queries or fabricated data.
+                samples = db.execute("""
+                    SELECT DISTINCT ON (domain) title,watch_url,domain
+                    FROM mobster_public_video_search_document
+                    ORDER BY domain,canonical_key
+                    LIMIT 20
+                """).fetchall()
+                for title, url, domain in samples:
+                    rows, more = search_index(db, title, 0, 20, public_index=True)
+                    results = rank(title, rows)
+                    key = identity(url)
+                    retrieved = any(identity(r["url"]) == key for r in rows)
+                    ranked = any(identity(r["url"]) == key for r in results)
+                    control = dict(query=title, domain=domain, expected_url=url,
+                                   retrieved_count=len(rows), ranked_count=len(results),
+                                   expected_retrieved=retrieved, expected_ranked=ranked,
+                                   has_more=more)
+                    controls.append(control)
+                    report(stage="positive_control", **control)
+                report(stage="positive_control_summary", controls=len(controls),
+                       expected_retrieved=sum(c["expected_retrieved"] for c in controls),
+                       expected_ranked=sum(c["expected_ranked"] for c in controls))
                 for query in QUERIES:
                     start = time.monotonic()
                     rows, more = search_index(db, query, 0, 10, public_index=True)
                     results = rank(query, rows)
                     elapsed = round((time.monotonic()-start)*1000, 2)
                     identities = [r["video_id"] for r in results]
-                    check = dict(query=query, count=len(results), elapsed_ms=elapsed,
+                    check = dict(query=query, count=len(results), retrieved_count=len(rows), elapsed_ms=elapsed,
                                  domains=len({r["domain"] for r in results}),
                                  duplicates=len(identities)-len(set(identities)), has_more=more,
                                  results=[dict(title=r["title"], url=r["url"],
@@ -117,10 +148,12 @@ def main():
         finally:
             pg.cleanup()
     found = sum(bool(c["count"]) for c in checks)
-    structural_pass = found == len(QUERIES) and not any(c["duplicates"] for c in checks)
+    positive_control_pass = bool(controls) and all(c["expected_ranked"] for c in controls)
+    structural_pass = positive_control_pass and found == len(QUERIES) and not any(c["duplicates"] for c in checks)
     report(stage="batch_summary", queries=len(checks), nonempty=found,
            zero_result_rate=(len(checks)-found)/len(checks),
            mean_ms=round(sum(c["elapsed_ms"] for c in checks)/len(checks),2),
+           positive_control_pass=positive_control_pass,
            structural_pass=structural_pass, topical_relevance_verified=False,
            release_passed=False, production_modified=False)
     return 0 if structural_pass else 3
