@@ -1104,3 +1104,39 @@ lifecycle workspace, not standalone downloader invocations,
 other workspaces or independent discovery adapters. No live
 query measurements, downloads, production writes, merge or
 APK. Stage 1 remains incomplete; no owner Termux run requested.
+
+
+### README and video-shaped candidate coverage — 2026-12-16
+
+Owner requested README update before further development.
+ccf5d17 documents the independent video search architecture,
+latest actual rehearsal measurements (944 public records,
+21 domains, 20/20 title controls, 1/10 smoke, 0/16 synthetic
+intent, 8.77 ms local mean), limitations and draft release
+status. Existing product vision and license retained.
+
+Audited AGENTS, roadmap, release/replacement notes, canonical
+extractor, draft #161 at 353cb41, shared Parquet/CDX candidate
+predicates, discovery cycle and native/backend primary-video
+admission. The shared weak-hint extractor excluded every
+podcast path even when the route had explicit episode/video
+shape, and omitted on-demand routes supported by native
+primary-video validation. 3e73a56 and corrective 536681c
+(final source checked exactly against the intended small diff)
+retain those candidate shapes. 074b878 was an intermediate
+correction to a malformed replacement; the final extractor
+restores the original body. Bare podcast and on-demand
+collections do not become watch-shaped solely by this change.
+Existing document exclusions, access/safety rules and actual
+primary-video admission remain unchanged. No audio-only result
+admission is authorized. 6d10bb5 updates regression fixtures.
+
+Five isolated Python unittest checks executed in the container
+against copied final regex literals and export helper; all five
+passed (0.005 s). GitHub direct DNS lookup failed; DuckDB, Rust
+and native PostgreSQL are unavailable, so the actual Parquet
+SQL and full repository tests remain pending. Previously
+committed seed files are not retroactively re-extracted by this
+patch. Live corpus size and yield are not remeasured.
+Stage 1 remains incomplete; no production write, merge, APK,
+new download or owner Termux command.
