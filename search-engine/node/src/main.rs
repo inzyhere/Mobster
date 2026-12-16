@@ -3061,6 +3061,25 @@ fn primary_watch_admission_rejects_embedded_articles() {
     assert!(!primary_video_page(html,"https://en.wikipedia.org/watch/one",&entries));
 }
 
+
+#[cfg(test)]
+#[test]
+fn primary_video_admission_handles_metadata_led_urls_and_rejects_profiles() {
+    let html=r#"<meta property="og:type" content="video.other"><meta property="og:title" content="Ocean currents"><meta property="og:image" content="https://example.org/thumb.jpg"><meta property="og:video" content="https://example.org/player/1">"#;
+    let nonstandard="https://example.org/programs/ocean-current";
+    let entries=extract_html_video_metadata_for_page(html,Some(nonstandard)).into_iter()
+        .map(|m|(nonstandard.to_owned(),m)).collect::<Vec<_>>();
+    assert!(primary_video_page(html,nonstandard,&entries));
+    let no_type=html.replace(r#"<meta property="og:type" content="video.other">"#,"");
+    for url in ["https://example.org/sports/recruiting/player/id/1",
+                "https://example.org/video/", "https://example.org/videos",
+                nonstandard] {
+        assert!(!primary_video_page(&no_type,url,&entries), "{url}");
+    }
+    assert!(primary_video_page(&no_type,"https://example.org/video/1",&entries));
+    assert!(!primary_video_page(&format!("{html}<meta property=\"og:type\" content=\"profile\">"),nonstandard,&entries));
+}
+
 fn validate_bind(bind: SocketAddr) -> Result<()> {
     if !bind.ip().is_loopback() {
         return Err(anyhow!("public API binding is disabled until authentication, TLS, and abuse controls are implemented; use a loopback address"));
