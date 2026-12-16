@@ -403,3 +403,47 @@ evidence. Existing lifecycle may still process known pending jobs.
 The new tests have not been executed here: direct git ls-remote
 again failed DNS; postgres and initdb not installed. Stage 1 remains
 incomplete; no ranking/serving changes, production writes, merge or APK.
+
+
+### Independent publisher expansion verified; low-yield frontier follow-up
+
+Owner Termux at a73a9e1: 40/40 focused tests passed. Without historical
+bootstrap hints, registry grew from 27 to 39 hosts; 18 sitemap hosts,
+zero sitemap candidates, 89 seed acknowledgements, 61 processed,
+55 archived, 66 general-index operations, 47 seconds. Cumulative
+export 27 records, nine public domains, nine of nine sampled title
+controls retrieved and ranked. Comparison against 758 distinct
+parser-eligible historical identities found two absent identities,
+both on kritikoi.com, 25 overlaps and one strictly newer observation.
+This demonstrates bounded new-domain acquisition and local serving,
+not a first-ever global discovery or scale guarantee. All ten
+representative queries remained empty, mean 6.30 ms. Production
+unchanged. Eight pending jobs remain.
+
+Reaudited AGENTS and binding roadmap, previous replacement/release
+audit, current inventory/seed merger, lifecycle and ingestion,
+verification harness and existing lightweight CDX sampler. The log
+shows recurring YouTube time variants and collection/trending routes.
+Direct candidate files were also spending the weak per-host allowance
+on seeds already owned by the persistent frontier. 2df4c48 filters
+active and recently completed depth-zero direct hints before budget
+selection, leaving due recrawls to the existing frontier, preserving
+source-specific acknowledgement lanes; extends weak collection
+rejection. 78d8603 adds regression coverage. 51c55f3 normalizes
+numeric time offsets on weak observed www.youtube.com watch links
+through the existing canonical helper, deduplicates them and skips
+aliases whose canonical depth-zero job is already active/completed.
+No change to source access, explicit metadata lane or serving policy.
+33e24dc adds regression fixtures. Existing already queued timestamp
+jobs are not deleted. No Rust rebuild, schema or ranker change.
+
+Next run one bounded continuation on the existing candidate pool,
+with all three prior snapshots as comparison-only baselines, and
+check new direct-hint suppression counts alongside actual live
+identity/domain gain. No repeated archive range requests, no manual
+publisher list or forced query results. If yield remains low, the
+next acquisition experiment must broaden independent inputs rather
+than repeatedly refine this fixed sample. New unit tests and live
+yield not yet verified. Local git ls-remote failed DNS resolution;
+postgres unavailable. Stage 1 remains incomplete, no merge, deploy,
+APK or paid service.
