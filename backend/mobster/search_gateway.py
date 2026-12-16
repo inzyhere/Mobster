@@ -237,7 +237,9 @@ class SearchGateway:
                             try:
                                 future.result(timeout=3.0)
                             except FutureTimeout:
-                                pass
+                                discovery_state = 'discovering'
+                            else:
+                                discovery_state = 'partial'
                             with self.index_connection_factory() as db:
                                 with db.cursor() as cur:
                                     cur.execute("SET LOCAL statement_timeout='1000ms'")
