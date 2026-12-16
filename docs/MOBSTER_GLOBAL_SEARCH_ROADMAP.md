@@ -1215,3 +1215,41 @@ and measure actual new video identities and independent
 query coverage before declaring Stage 1 complete. No
 production changes, merge, APK, new download or owner
 Termux command in this iteration.
+
+
+### Consolidated exact-source Python checkpoint — 2026-12-16
+
+Audited AGENTS, binding roadmap, replacement/release notes and
+active draft #161 at 9446698 (canonical base 82857c2). Reopened
+the actual latest retained-archive rehearsal log: its final
+batch summary still reports 1/26 nonempty queries, 96.15% zero
+results, 8.77 ms mean, structural/release false.
+
+Instead of adding another runtime patch, staged the complete
+current extractor and rotation modules and their complete
+repository test files in a disposable local directory. All
+four local git hash-object values matched the fetched GitHub
+blob IDs exactly:
+
+- video_dataset_rotation.py: cbe956b3a758827802191b673c6e32409ac6f670
+- test_video_dataset_rotation.py: 08c16b5e3b1784b5e463b6b74767b302e1df628d
+- open_web_video_seeds.py: d3215b6610aa05fdc135fa9bb7dd4c209cce5785
+- test_open_web_video_seeds.py: 414a15dd1b56259a211ef8f97abe42583e3ac86e
+
+Copied the actual read_lines, atomic_write and verify_parquet
+dependency functions; the network acquire dependency was a
+deliberately unavailable stub (rotation tests inject downloads).
+Executed python -m unittest test_video_dataset_rotation
+test_open_web_video_seeds -v: 11 cases, 9 passed, 2 skipped
+(DuckDB unavailable), zero failures/errors, 0.070s. This is
+a targeted run of exact source/test files with staged dependency
+helpers, not a full checkout or native integration run. Real
+Parquet extraction, lifecycle orchestration, Rust crawl and
+PostgreSQL serving remain untested at current head.
+
+Confirmed direct GitHub DNS fails and DuckDB CLI/Python, cargo,
+postgres/initdb and psycopg are absent. No code changes, live
+acquisition, APK, production write or merge. Do not count
+synthetic test fixture candidates as new indexed videos. The
+next substantive gate is consolidated native execution with
+retained local data, not additional small speculative patches.
