@@ -135,3 +135,17 @@ native runtime has worked. Use one consolidated runtime check when
 needed, no dependency reinstall or Rust rebuild merely to repeat tests.
 Rehearsal readback: 624 eligible records, 20 domains, one registry row,
 two watch jobs. No production mutation in this audit.
+
+### Stage 1 measured follow-up
+
+At efcd433 the automatic, host-file-free WAT lifecycle nominated three
+origins and acknowledged six seeds, processed six jobs (five archived,
+one deferred), and exported zero primary videos. Stage 1 remains
+INCOMPLETE; Stage 2's automatic nomination/queue-admission subcheck
+passed, but live primary-video acquisition did not. At e1cbce8 the
+sampler now distinguishes archived video evidence from weak URL hints;
+nine isolated assertions passed, native/live tests pending. Next use
+the existing Common Crawl Parquet/WARC bootstrap alongside WAT, with
+the same local-only lifecycle and no catalogue or manual publisher list.
+Measure actual live export and eligibility. No dependent feature work,
+production promotion or claim of global completeness.
