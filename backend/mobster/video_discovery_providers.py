@@ -11,6 +11,7 @@ from urllib.request import Request, build_opener
 from .video_provider_discovery import NoRedirect
 from .video_search import peertube_page, archive_page, tokens, _EPISODE, row
 from .video_watch import target
+from .video_discovery_urls import canonical_youtube_watch
 
 # Only submitted bounded search phrases may reach discovery providers.
 # Never attach account IDs, location, authorization headers or history.
@@ -94,9 +95,13 @@ def _hints(items, field):
     if not isinstance(items, list) or len(items)>20:
         raise ValueError('invalid discovery response')
     for item in items:
-        if not isinstance(item, dict) or not target(item.get(field)):
+        if not isinstance(item, dict):
             continue
-        hit = row(item.get('title'), item[field], provider='candidate')
+        raw = item.get(field)
+        url = canonical_youtube_watch(raw) or raw
+        if not target(url):
+            continue
+        hit = row(item.get('title'), url, provider='candidate')
         if hit:
             yield hit
 
