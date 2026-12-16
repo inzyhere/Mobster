@@ -176,6 +176,8 @@ class Discovery:
             successes = 0
             withheld = False
             queued_total = 0
+            web_attempts = 0
+            web_indexed = 0
             for task in as_completed(tasks, timeout=8):
                 provider = tasks[task]
                 try:
@@ -214,6 +216,27 @@ class Discovery:
                                 admitted += int(persist_peer(db, verified))
                         except Exception as error:
                             logging.warning('PeerTube validation failed=%s', type(error).__name__)
+                if provider.name in ('google', 'brave', 'tavily'):
+                    from .video_provider_admission import verify_public_watch, persist_public_watch
+                    for hit in matches:
+                        if web_attempts >= 2:
+                            break
+                        if not target(hit['url']):
+                            continue
+                        web_attempts += 1
+                        try:
+                            verified = verify_public_watch(hit)
+                            if verified is None or not rank(query, [row(verified[4], verified[1], provider='verified')]):
+                                continue
+                            with self.connect() as db, db.cursor() as cur:
+                                cur.execute("""SELECT 1 FROM mobster_video_demand
+                                    WHERE fingerprint=%s AND generation=%s AND expires_at>now() FOR UPDATE""",
+                                    (key, generation))
+                                if not cur.fetchone():
+                                    break
+                                web_indexed += int(persist_public_watch(db, verified))
+                        except Exception as error:
+                            logging.warning('Public watch validation failed=%s', type(error).__name__)
                 urls = [r['url'] for r in matches if target(r['url'])]
                 with self.connect() as db, db.cursor() as cur:
                     cur.execute("""SELECT 1 FROM mobster_video_demand
@@ -238,8 +261,8 @@ class Discovery:
                 # This lookup started because verified coverage was insufficient.
                 # Provider completion is not verification or a searchable result.
                 state = 'partial' if queued_total else 'limited'
-            logging.info('Video discovery outcome=%s providers=%d/%d queued=%d withheld=%s',
-                         state, successes, len(self.sources), queued_total, withheld)
+            logging.info('Video discovery outcome=%s providers=%d/%d queued=%d unreviewed_indexed=%d withheld=%s',
+                         state, successes, len(self.sources), queued_total, web_indexed, withheld)
         except Exception:
             logging.warning('Video discovery interrupted')
         finally:
