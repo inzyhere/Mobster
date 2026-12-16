@@ -139,6 +139,21 @@ class LifecycleTests(unittest.TestCase):
                           run_archive=archive,run_cycle=crawl)
             self.assertFalse(out["database_applied"])
 
+    def test_historical_snapshot_hints_use_existing_live_frontier(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            url="https://new.org/programs/ocean"
+            def crawl(binary,data,work,hosts,extra,**kw):
+                self.assertIn("new.org",hosts)
+                self.assertEqual(kw["archive_candidates"],[url])
+                self.assertIn(url,extra)
+                return {"latest_snapshot":None,"database_applied":False}
+            result=lifecycle(root/"binary",root/"data",root/"work",None,[],
+                             auto_discover=True,snapshot_hints=[url,url,
+                                 "https://www.youtube.com/watch?v=abcdefghijk"],
+                             run_cycle=crawl)
+            self.assertFalse(result["database_applied"])
+
     def test_endpoint_mismatch_and_default_environment(self):
         with patch.dict("os.environ",{"DATABASE_URL":"postgresql://a:b@production.neon.tech/db"},clear=True):
             with self.assertRaises(ValueError): checked_database_url("production.neon.tech")
