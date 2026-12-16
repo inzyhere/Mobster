@@ -82,7 +82,7 @@ class CoverageDeltaTests(unittest.TestCase):
             argv=["verify","--root",str(root/"crawl"),
                   "--binary",str(root/"node"),"--candidate-file",str(seeds),
                   "--candidate-file",str(other),"--candidate-file",str(seeds),
-                  "--cycles","3"]
+                  "--cycles","3","--crawl-rounds","2"]
             with patch.object(sys,"argv",argv), \
                  patch.dict(sys.modules,{"psycopg":ModuleType("psycopg")}), \
                  patch("verify_independent_search.native_available",return_value=True), \
@@ -93,6 +93,7 @@ class CoverageDeltaTests(unittest.TestCase):
                 self.assertEqual(main(),2)
             self.assertEqual(run.call_args.args[4],[seeds.resolve(),other.resolve()])
             self.assertEqual(run.call_args.kwargs["cycles"],3)
+            self.assertEqual(run.call_args.kwargs["crawl_rounds"],2)
             self.assertEqual(run.call_args.kwargs["interval"],300)
             self.assertNotIn("dataset_crawl",run.call_args.kwargs)
             self.assertNotIn("dsn",run.call_args.kwargs)
