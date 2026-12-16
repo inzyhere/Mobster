@@ -472,9 +472,17 @@ def main():
                 if not visible:
                     report(passed=False, blocker="zero_public_index_records", batch_search="not_run")
                     return 2
-                # Commit disposable projection before optional setup. This
-                # keeps savepoints and SET LOCAL scoped to the optional work.
+                # The verifier creates and bulk-loads a new database on every
+                # run. Refresh actual planner statistics before measuring;
+                # do not rely on asynchronous autovacuum to have analyzed it.
                 db.commit()
+                with db.transaction():
+                    db.execute("ANALYZE mobster_video_search_document")
+                    db.execute("ANALYZE mobster_video_crawl_source")
+                    db.execute("ANALYZE mobster_video_search_safety_review")
+                report(stage="planner_statistics", status="analyzed",
+                       scope="disposable evaluation database only",
+                       production_modified=False)
                 semantic_config = (prepare_semantic(db, max_batches=args.semantic_batches,
                                     max_seconds=args.semantic_seconds)
                                     if args.semantic_evaluation else None)
