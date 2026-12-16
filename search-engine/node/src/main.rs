@@ -3008,8 +3008,13 @@ async fn run_crawl_daemon(seed: &str, data_dir: &Path) -> Result<()> {
  /// No external search request and no topic list: iterate the live index itself.
 fn write_video_snapshot(output: &Path, records: &[serde_json::Value]) -> Result<()> {
     let payload = serde_json::json!({"version":1,"kind":"crawler_video_snapshot","admission":"primary-video-v1","records":records});
+    // Match the serving importer's existing ten-MiB per-file limit.
+    let encoded = serde_json::to_vec(&payload)?;
+    if encoded.len() + 1 > 10 * 1024 * 1024 {
+        return Err(anyhow!("video snapshot exceeds importer byte budget; use sharded export"));
+    }
     let mut file = fs::OpenOptions::new().write(true).create_new(true).open(output)?;
-    serde_json::to_writer(&mut file,&payload)?;
+    file.write_all(&encoded)?;
     file.write_all(b"\n")?;
     file.sync_all()?;
     Ok(())
@@ -4281,6 +4286,28 @@ mod tests {
             searcher.search(&parser.parse_query("indexgenerationrecoverymarker").unwrap(), &TopDocs::with_limit(10).order_by_score()).unwrap().len(),
             1
         );
+    }
+
+
+    #[test]
+    fn primary_snapshot_retains_bounded_video_description_without_page_body() {
+        let temp = tempfile::tempdir().unwrap();
+        let archive_path = temp.path().join("metadata.warc.gz");
+        let data_dir = temp.path().join("data");
+        let description = "海".repeat(400);
+        let html = format!(r#"<html><head><meta property="og:type" content="video.other"><meta property="og:title" content="Ocean currents"><meta property="og:image" content="https://example.org/cover.jpg"><meta property="og:video" content="https://example.org/player/1"><meta property="og:description" content="{description}"></head><body>unrelated navigation text</body></html>"#);
+        archive::append_response(&archive_path, "https://example.org/watch/one", "HTTP/1.1 200 OK",
+            &[("Content-Type".into(), "text/html; charset=utf-8".into())], html.as_bytes()).unwrap();
+        let (index, fields) = open_or_create_index(&data_dir).unwrap();
+        assert_eq!(ingest_warc(&index, &fields, &archive_path).unwrap(), 1);
+        drop(index);
+        let output = temp.path().join("snapshot.json");
+        assert_eq!(export_video_snapshot(&data_dir, &output, false).unwrap(), 1);
+        let payload: serde_json::Value = serde_json::from_slice(&fs::read(output).unwrap()).unwrap();
+        let record = &payload["records"][0];
+        assert_eq!(record["description"].as_str(), Some(truncate_utf8(&description, 1024)));
+        assert_eq!(record["title"].as_str(), Some("Ocean currents"));
+        assert!(!record.to_string().contains("unrelated navigation text"));
     }
 
     #[test]
