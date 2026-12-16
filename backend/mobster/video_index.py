@@ -14,7 +14,7 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 from urllib.parse import urlsplit
 from .video_search import public_url,document_page,row,identity,episode,tokens,_EPISODE,watch_page,specific_video_metadata,cjk_query_parts,suggestion_terms,season_intent,entity_terms
-from .video_query_expansion import concept_groups
+from .video_query_expansion import concept_groups, spelling_tsquery
 
 MAX_XML=10*1024*1024
 MAX_ROWS=5000
@@ -155,6 +155,7 @@ def search_index(connection,query,page,count,*,safe_only=False,public_index=Fals
     cjk=bool(cjk_parts)
     source=retrieval_source(safe_only=safe_only,public_index=public_index)
     prefix=suggestion_terms(query) if suggestions else None
+    spelling=spelling_tsquery(terms) if requested_season is None and not cjk and not suggestions else ''
     with connection.cursor() as cur:
         if prefix:
             # All tokens are restricted ASCII alphanumerics by suggestion_terms.
@@ -199,24 +200,28 @@ def search_index(connection,query,page,count,*,safe_only=False,public_index=Fals
                     ts_rank_cd(title_tokens,plainto_tsquery('simple',%s)) DESC,
                     published_at DESC NULLS LAST,canonical_key
                 LIMIT %s OFFSET %s""",(term,requested_season,requested_season,term,count+1,page*count))
-        elif alternatives:
-            # Construct only fixed SQL fragments, bind every text argument.
-            # Exact hits sort before expanded hits even on subsequent pages.
+        elif alternatives or spelling:
+            # Complete concept matches precede one-edit recall, before paging.
+            # All user-derived text is bound, including the ASCII tsquery.
             conditions = " && ".join(
                 "(" + " || ".join("plainto_tsquery('simple',%s)" for _ in group) + ")"
                 for group in groups)
             alias_params = tuple(word for group in groups for word in group)
+            fuzzy_condition = " OR title_tokens @@ to_tsquery('simple',%s)" if spelling else ""
+            fuzzy_params = (spelling,) if spelling else ()
             cur.execute(f"""SELECT title,watch_url,thumbnail_url,duration_seconds,published_at
                 FROM {source}
                 WHERE admission_kind='primary_watch'
                   AND observed_at >= now()-interval '30 days'
-                  AND title_tokens @@ ("""+conditions+""")
+                  AND (title_tokens @@ ("""+conditions+")"+fuzzy_condition+""")
                 ORDER BY (title_tokens @@ plainto_tsquery('simple',%s)) DESC,
+                    (title_tokens @@ ("""+conditions+""")) DESC,
                     (lower(normalize(title,NFKC))=%s) DESC,
                     (title_tokens @@ phraseto_tsquery('simple',%s)) DESC,
                     ts_rank_cd(title_tokens,plainto_tsquery('simple',%s)) DESC,
                     published_at DESC NULLS LAST,canonical_key
-                LIMIT %s OFFSET %s""",(*alias_params,term,normalized,term,term,count+1,page*count))
+                LIMIT %s OFFSET %s""",(*alias_params,*fuzzy_params,term,*alias_params,
+                                       normalized,term,term,count+1,page*count))
         elif season is None:
             # Apply the strongest lexical intent signals across the eligible
             # corpus before LIMIT/OFFSET, not just within each returned page.
