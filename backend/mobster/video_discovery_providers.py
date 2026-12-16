@@ -91,7 +91,7 @@ def _request(url, headers, body=None):
     return json.loads(raw)
 
 
-def _hints(items, field):
+def _hints(items, field, *, structured_video=False):
     if not isinstance(items, list) or len(items)>20:
         raise ValueError('invalid discovery response')
     for item in items:
@@ -99,10 +99,23 @@ def _hints(items, field):
             continue
         raw = item.get(field)
         url = canonical_youtube_watch(raw) or raw
-        if not target(url):
+        # A structured Google result can point to a publisher's real video
+        # page without a conventional /watch or /video path. This remains a
+        # weak discovery hint; publisher-side primary evidence is required.
+        pagemap = item.get('pagemap') if structured_video else None
+        objects = pagemap.get('videoobject') if isinstance(pagemap, dict) else None
+        evidence = isinstance(objects, list) and any(
+            isinstance(obj, dict) and isinstance(obj.get('name'), str)
+            and obj['name'].strip() and any(
+                isinstance(obj.get(k), str) and obj[k].strip()
+                for k in ('thumbnailurl', 'embedurl', 'contenturl', 'duration'))
+            for obj in objects[:20])
+        if not target(url, metadata_evidence=evidence):
             continue
         hit = row(item.get('title'), url, provider='candidate')
         if hit:
+            if evidence:
+                hit['_metadata_evidence'] = True
             yield hit
 
 
@@ -113,7 +126,7 @@ def google(word):
                         'cx': os.environ['MOBSTER_GOOGLE_CX'], 'num': 10})
     data = _request('https://customsearch.googleapis.com/customsearch/v1?'+params,
                     {'X-Goog-Api-Key': os.environ['MOBSTER_GOOGLE_SEARCH_KEY']})
-    return _hints(data.get('items', []), 'link')
+    return _hints(data.get('items', []), 'link', structured_video=True)
 
 
 def brave(word):
