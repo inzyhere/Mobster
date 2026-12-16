@@ -764,3 +764,23 @@ does not need to stop or restart; use its original output, and
 apply this reporting change in the next evaluation. Last observed
 48-record corpus and 0/10 representative queries remain unchanged.
 No production mutation, merge, APK, new download or category filter.
+
+
+### Cached autonomous continuation — 2026-12-16
+
+Reviewed AGENTS, roadmap, release/replacement notes, current draft PR
+at 39033d8, lifecycle, CLI and lifecycle tests. The existing lifecycle
+CLI forced WAT on whenever no manual host file was supplied, even when
+the operator already had cached candidates. 4153a98 fixes the CLI
+default: cached or other configured discovery inputs do not implicitly
+trigger WAT; host-free cold start without inputs retains WAT by default.
+Explicit --wat/--no-wat is supported. Automatic scope growth, robots,
+origin scheduling, persistent frontier, existing publication boundaries
+and video admission remain unchanged. No extra worker or scheduler.
+64d5f56 covers six CLI configurations without live acquisition.
+Tests pending: current container has no cargo or PostgreSQL and no
+GitHub DNS resolution. Last observed native replay and coverage remain
+48 records, five domains, 0/10 representative queries. No new user log
+received; if cumulative verification is running, do not start another
+worker against its data. No production changes, merge, APK, category
+filter or paid infrastructure.
