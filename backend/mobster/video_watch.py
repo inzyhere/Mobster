@@ -39,6 +39,7 @@ class Observation:
     rating: str | None
     links: tuple
     published: datetime | None
+    open_license: str | None = None
 
 
 class WatchPage(HTMLParser):
@@ -121,7 +122,13 @@ class WatchPage(HTMLParser):
                 published = date
         except (TypeError, ValueError):
             pass
-        return Observation(title.strip(), thumb, seconds, rating, tuple(self.links), published)
+        # Accept only explicit machine-readable reuse licenses on the video
+        # itself, not a page-level copyright claim or inferred permission.
+        license_url = video.get('license')
+        open_license = license_url if isinstance(license_url, str) and re.fullmatch(
+            r'https://creativecommons\.org/(?:licenses/(?:by|by-sa)/(?:3\.0|4\.0)|publicdomain/(?:zero|mark)/1\.0)/?',
+            license_url) else None
+        return Observation(title.strip(), thumb, seconds, rating, tuple(self.links), published, open_license)
 
 
 def observe(url, origin, fetcher=fetch, sleep=time.sleep):
