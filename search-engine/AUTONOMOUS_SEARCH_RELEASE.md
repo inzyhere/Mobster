@@ -998,3 +998,38 @@ Personalization model ordering was mocked; unchanged dependencies from
 older checkout. This is not full integrated current-branch testing.
 Cross-page diversity, live relevance and latency remain unmeasured.
 No migration applied, merge, deployment, APK or production mutation.
+
+## Real corpus evaluation and rehearsal schema 092 (2026-12-16)
+
+Audited AGENTS, roadmap, replacement/release documentation, durable
+search, cursor, demand, topic scheduler, migration runner and live
+verification tool. On the named Neon rehearsal branch
+br-shiny-sea-bdh25l2g, checked the contiguous 90-entry ledger and the
+previously verified v90 checksum, then applied exact migrations 091
+and 092 in one guarded advisory-locked transaction. Readback: 92
+entries, v91 3716dbb5a7b3cbcf209cdf59b5527a3e1ef8e6b270f80768c0b238d056de62f4,
+v92 a91a74beab281dacc8b5a3b63aead16a09c876aae85ed96216e8f009a058ad13.
+Production branch read-only check remains version 60.
+
+The actual public metadata view has 624 records across 20 domains,
+observed December 14. Ten representative queries (Shah Rukh Khan,
+Python tutorials, cricket, ocean currents, classical music, Suits,
+ABBA, Hindi story, Urdu cricket, Blender) return zero exact matches
+and zero candidates under an independently generated equivalent
+alias/single-edit predicate for these queries. Positive corpus controls:
+Mindustry 44 expanded candidates across four domains, cybersecurity
+15 across one, mindustyr 42 across three. These are pre-Python-rank
+candidate counts, not full API outputs or verified playability.
+Single read-only EXPLAIN ANALYZE control queries (LIMIT 11):
+Mindustry literal predicate 0.205 ms execution, 1.123 ms planning;
+mindustyr edit predicate 8.308 ms execution, 0.960 ms planning.
+Small-corpus SQL only, not network latency or scalability evidence.
+
+Fixed demand outcome accounting (0bf6226): public metadata indexed
+directly by a provider now counts as progress even when no watch job
+is queued, and per-provider withheld calculation includes it.
+Regression 9d14ea9 added, not executed. No claim that this fixes
+coverage. Actual live acquisition, integration verification,
+relevance evaluation on a broader corpus and production migration
+remain release blockers. No production write, merge, CI, APK or
+paid service. No Termux execution requested.
