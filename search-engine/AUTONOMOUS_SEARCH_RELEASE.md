@@ -589,3 +589,28 @@ the new seed inventory and execute the existing bounded local-only
 worker on permitted publisher scope; retain no production DSN or paid
 services. Do not infer authorization from an archived URL or scrape
 YouTube. No runtime implementation change or production deployment.
+
+## Native node build and multi-archive discovery probe
+
+Owner Termux output confirms the mobster-search development binary built
+offline in 57.29 seconds with seven nonfatal warnings. The revised
+single-file WAT sample was exactly one YouTube watch URL, also present
+in the previous sample. No publisher crawl was performed. This is a
+coverage bottleneck, not a Rust compilation or indexing error. Do not
+crawl YouTube merely because Common Crawl references it.
+
+Reviewed AGENTS.md, roadmap, search replacement/release docs, current
+WAT sampler, diagnostic CLI and existing tests. The sampler previously
+selected only one WAT file per six-hour window. An explicit diagnostic
+budget now allows 1–8 distinct files spread across the same latest
+manifest; catalogue and manifest are acquired once. Each sample remains
+limited to 2 MiB compressed and 16 MiB expanded, with a combined maximum
+128 candidates and four per exact host. Individual archive failures are
+isolated, all failures report an error. Default remains one sample,
+including deployed worker behavior; larger probe is opt-in only. No
+change to publisher authorization, index admission or serving policy.
+Code 93ffe95, CLI f688a86, fixture b068b51. New regression and live
+multi-archive probe not yet executed. Next owner command is the focused
+open-web unit suite followed by --wat-only --wat-samples 8 and seed
+inventory. No need to rebuild Rust or reinstall packages for this
+Python-only change. No production write, merge or deployment.
