@@ -1,0 +1,48 @@
+"""Fixture-only tests for bounded open-web snapshot discovery."""
+from datetime import datetime, timezone
+import gzip
+import json
+import unittest
+
+from backend.mobster.video_open_web import CATALOGUE, DATA, choose_wat, extract_urls
+
+
+def record(page, links=(), kind='response'):
+    return json.dumps({'Envelope': {'WARC-Header-Metadata': {
+        'WARC-Type': kind, 'WARC-Target-URI': page}, 'Payload-Metadata': {
+        'HTTP-Response-Metadata': {'HTML-Metadata': {'Links': list(links)}}}}}).encode() + b'\n'
+
+
+class OpenWebTests(unittest.TestCase):
+    def test_latest_manifest_and_fixed_archive_host(self):
+        path = 'crawl-data/CC-MAIN-2026-47/segments/1234.0/wat/CC-MAIN-test.wat.gz'
+        calls = []
+        def reader(url, limit):
+            calls.append(url)
+            if url == CATALOGUE:
+                return json.dumps([{'id': 'CC-MAIN-2025-43'}, {'id': 'CC-MAIN-2026-47'},
+                                   {'id': '../../other'}]).encode()
+            return gzip.compress((path + '\nhttps://elsewhere.example/evil.wat.gz\n').encode())
+        self.assertEqual(choose_wat(reader=reader, now=datetime(2026,12,16,tzinfo=timezone.utc)), path)
+        self.assertEqual(calls, [CATALOGUE, DATA+'crawl-data/CC-MAIN-2026-47/wat.paths.gz'])
+
+    def test_cross_domain_links_and_dedup(self):
+        a = 'https://publisher.example.org/watch/one'
+        b = 'https://another.example.org/watch/two'
+        raw = gzip.compress(record(a, [
+            {'path': 'A@/href', 'url': b},
+            {'path': 'A@/href', 'url': b},
+            {'path': 'A@/href', 'url': 'https://another.example.org/watch/hidden', 'rel': 'nofollow'},
+            {'path': 'IMG@/src', 'url': 'https://another.example.org/watch/image'},
+            {'path': 'A@/href', 'url': 'https://127.0.0.1/watch/private'}]))
+        self.assertEqual(extract_urls(raw), (a, b))
+        self.assertEqual(extract_urls(raw, limit=1), (a,))
+
+    def test_nonresponse_and_nonvideo_ignored(self):
+        raw = gzip.compress(record('https://example.org/watch/one', kind='request') +
+                            record('https://example.org/news/article'))
+        self.assertEqual(extract_urls(raw), ())
+
+
+if __name__ == '__main__':
+    unittest.main()
