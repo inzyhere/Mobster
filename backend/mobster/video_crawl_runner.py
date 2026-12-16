@@ -129,7 +129,7 @@ def claim(connection):
     return origin,token,pending,seen,failures
 
 
-def finish(connection,job,documents,pending,seen,error):
+def finish(connection,job,documents,pending,seen,error,*,weak_candidates=()):
     origin,token,_,_,failures=job
     with connection.cursor() as cur:
         cur.execute("""SELECT origin FROM mobster_video_crawl_source
@@ -140,6 +140,16 @@ def finish(connection,job,documents,pending,seen,error):
         # Index writes and checkpoint updates share a transaction. If either
         # fails the whole batch is replayable after lease expiry.
         count=import_documents(connection,documents)
+        # Ordinary sitemap URLs are only crawl hypotheses. Persist a bounded
+        # shortlist in the existing watch frontier in the same fenced
+        # transaction; never import them as video metadata.
+        if weak_candidates:
+            from .video_frontier import enqueue
+            from .video_sitemap_crawler import same_origin
+            hints=list(dict.fromkeys(u for u in weak_candidates
+                if open_web_target(u) and same_origin(u,origin)))[:24]
+            if hints:
+                enqueue(connection,hints,0)
         if error:
             failures=min(failures+1,10)
             delay=min(86400,300*2**min(failures-1,8)) if pending else 86400
@@ -166,18 +176,21 @@ def run_round(connection_factory,*,max_sources=MAX_SOURCES,harvester=harvest):
         if job is None: break
         origin,_,pending,seen,_=job
         errors=[]
+        weak=[]
         try:
             docs,following,done,requests=harvester(origin,pending or None,seen if pending else None,
-                max_maps=MAX_MAPS,on_error=errors.append)
+                max_maps=MAX_MAPS,on_error=errors.append,on_weak_candidates=weak.extend)
             error=errors[0] if errors else None
         except Exception:
             # No URL, raw payload or credentials in operational output.
             docs,following,done,requests=[],pending,seen,0
+            weak=[]
             error="publisher_unavailable"
         with connection_factory() as db:
-            accepted=finish(db,job,docs,following,done,error)
+            accepted=finish(db,job,docs,following,done,error,weak_candidates=weak)
         output.append({"origin":origin,"indexed":len(docs) if accepted else 0,
             "requests":requests,"pending":len(following),"checkpointed":accepted,
+            "weak_hints_observed":len(weak),
             "status":error or "ok" if accepted else "lease_lost"})
     return output
 
