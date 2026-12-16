@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from backend.mobster.video_provider_admission import verify_peer, peer_refresh_hint
+from backend.mobster.video_provider_admission import verify_peer, peer_refresh_hint, verify_archive
 
 UID = '7a7a7a7a-1234-4123-8123-123456789abc'
 ORIGIN = 'https://media.example.org'
@@ -57,6 +57,45 @@ class ProviderAdmissionTests(unittest.TestCase):
         record, calls = self.verify(metadata(), b'User-agent: *\nDisallow: /api/')
         self.assertIsNone(record)
         self.assertEqual(calls, [ORIGIN+'/robots.txt'])
+
+
+
+class ArchiveAdmissionTests(unittest.TestCase):
+    def verify(self, *, changes=None, files=None, url='https://archive.org/details/ocean-test', robots=b'User-agent: *\nDisallow:'):
+        meta = {'identifier': 'ocean-test', 'mediatype': 'movies', 'title': 'Ocean currents',
+                'licenseurl': 'https://creativecommons.org/licenses/by/4.0/'}
+        meta.update(changes or {})
+        data = {'metadata': meta, 'files': files if files is not None else [
+            {'name': 'movie.mp4', 'length': '180.25'}]}
+        calls = []
+        def fetcher(target, origin, size, **kwargs):
+            calls.append(target)
+            return robots if target.endswith('/robots.txt') else json.dumps(data).encode()
+        return verify_archive({'url': url}, fetcher=fetcher, sleeper=lambda _: None), calls
+
+    def test_public_metadata_verified_without_fetching_media(self):
+        record, calls = self.verify()
+        self.assertEqual(record[4], 'Ocean currents')
+        self.assertEqual(record[6], 180)
+        self.assertEqual(calls, ['https://archive.org/robots.txt',
+                                 'https://archive.org/metadata/ocean-test'])
+
+    def test_reject_unlicensed_restricted_wrong_identity_or_nonmovie(self):
+        for changes in ({'licenseurl': None}, {'access-restricted-item': 'true'},
+                        {'identifier': 'other'}, {'mediatype': 'texts'}, {'private': True}):
+            with self.subTest(changes=changes):
+                self.assertIsNone(self.verify(changes=changes)[0])
+        for files in ([], [{'name': 'book.pdf', 'length': '180'}],
+                      [{'name': 'movie.mp4', 'length': '180', 'private': 'true'}],
+                      [{'name': 'a.mp4', 'length': '180'}, {'name': 'b.mp4', 'length': '400'}]):
+            self.assertIsNone(self.verify(files=files)[0])
+
+    def test_reject_noncanonical_url_and_robots_denial(self):
+        for url in ('https://archive.org/details/..', 'https://archive.org/details/ocean-test?x=1',
+                    'https://other.example.org/details/ocean-test'):
+            self.assertEqual(self.verify(url=url), (None, []))
+        self.assertEqual(self.verify(robots=b'User-agent: *\nDisallow: /metadata/'),
+                         (None, ['https://archive.org/robots.txt']))
 
 
 if __name__ == '__main__':
