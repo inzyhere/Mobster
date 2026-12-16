@@ -741,3 +741,26 @@ treating old observations as newly discovered. Continue live
 acquisition from the cached candidate pool afterward; no category
 curation, production change, merge, APK or paid service. Stage 1
 remains incomplete pending useful real-world search coverage.
+
+
+### Cumulative retrieval attribution — 2026-12-16
+
+No new cumulative-run log received. Reviewed the latest PR at
+f4911f0, existing parser canonical identity, upsert and retrieval
+contracts. A combined nonempty query alone cannot show whether
+the primary crawl corpus contributed any matching video.
+67b28b4 reports ranked identity membership in the primary snapshot
+versus included snapshots only, per query and in an aggregate
+summary. The primary membership set is collected in the existing
+projection pass only for combined evaluation; no new database table,
+ranker, source fetch, admission policy or serving changes. A shared
+identity counts toward primary membership regardless of which
+snapshot contributed the newest metadata; this is not a measure
+of newly discovered identities or metadata provenance.
+a397609 adds canonical-URL attribution fixtures.
+New tests not run in this environment; no native PostgreSQL or
+GitHub DNS resolution available. Existing running acquisition
+does not need to stop or restart; use its original output, and
+apply this reporting change in the next evaluation. Last observed
+48-record corpus and 0/10 representative queries remain unchanged.
+No production mutation, merge, APK, new download or category filter.
