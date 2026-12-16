@@ -272,6 +272,8 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
               run_topics=discover_topics,wat=False,run_wat=None):
     if not 1<=cycles<=96 or not 300<=interval<=86400:
         raise ValueError("invalid cycle/interval bounds")
+    if host_file is None and not auto_discover:
+        raise ValueError('supply initial hosts or enable automatic discovery')
     if wat and not auto_discover:
         raise ValueError('WAT requires automatic discovery')
     if encoder is not None and not dsn:
@@ -307,7 +309,7 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
         for n in range(cycles):
             if min(shutil.disk_usage(data).free,shutil.disk_usage(work).free)<512*1024**2:
                 raise RuntimeError("disk reserve reached")
-            hosts=approved_hosts(host_file)
+            hosts=approved_hosts(host_file) if host_file is not None else []
             extra=[u for path in candidate_files for u in read_lines(path)]
             stage="discovery"
             try:
@@ -392,15 +394,20 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
                 if wat:
                     wat_path,wat_urls=pending_wat(work,acquire=run_wat)
                     options["wat_state"]=wat_path
-                    # The operator's current publisher scope is the authority
-                    # for WAT live fetches. Unknown archived hints stay pending;
-                    # they cannot promote their own host to crawl permission.
-                    permitted_wat=[u for u in wat_urls if candidate_host(u) in set(hosts)]
-                    options["wat_candidates"]=permitted_wat
-                    print(json.dumps({"wat_discovered":len(wat_urls),
-                                      "wat_review_required":len(wat_urls)-len(permitted_wat)}),flush=True)
+                    # Archived candidates enter the existing bounded origin
+                    # rotation, not a manual publisher approval queue.
+                    # Retain the existing YouTube HTML crawl exclusion.
+                    wat_urls=[u for u in wat_urls if candidate_host(u)
+                              and candidate_host(u) not in ('youtube.com','youtu.be')
+                              and not candidate_host(u).endswith('.youtube.com')]
                 if auto_discover:
-                    hosts,selected,added=expand_scope(data,work,hosts,extra,[*catalogue_urls,*topic_urls,*archive_urls,*cdx_urls])
+                    hosts,selected,added=expand_scope(data,work,hosts,extra,[*wat_urls,*catalogue_urls,*topic_urls,*archive_urls,*cdx_urls])
+                    if wat:
+                        known=set(hosts)
+                        permitted_wat=[u for u in wat_urls if candidate_host(u) in known]
+                        options["wat_candidates"]=permitted_wat
+                        print(json.dumps({"wat_discovered":len(wat_urls),
+                                          "wat_deferred":len(wat_urls)-len(permitted_wat)}),flush=True)
                     options["sitemap_hosts"]=selected
                     print(json.dumps({"automatic_scope":len(hosts),"new_hosts":added,
                                       "sitemap_hosts":len(selected)}),flush=True)
@@ -438,7 +445,7 @@ def main():
     p.add_argument("--binary",type=Path,required=True)
     p.add_argument("--data",type=Path,required=True)
     p.add_argument("--work",type=Path,required=True)
-    p.add_argument("--approved-hosts",type=Path,required=True)
+    p.add_argument("--approved-hosts",type=Path,help="optional initial publisher seed file")
     p.add_argument("--candidates",type=Path,action="append",default=[])
     p.add_argument("--cycles",type=int,default=1)
     p.add_argument("--interval",type=int,default=900)
@@ -460,6 +467,9 @@ def main():
     p.add_argument("--archive-limit",type=int,default=120)
     p.add_argument("--archive-mib",type=int,default=24)
     args=p.parse_args()
+    if args.approved_hosts is None:
+        args.auto_discover=True
+        args.wat=True
     if args.wat and not args.auto_discover: p.error('WAT requires --auto-discover')
     if args.federated_catalogue and not args.auto_discover: p.error("federated catalogue requires --auto-discover")
     if args.archive_parquet and not args.auto_discover: p.error("archive bootstrap requires --auto-discover")
