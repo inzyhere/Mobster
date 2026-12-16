@@ -8,6 +8,7 @@ from datetime import datetime, timezone, timedelta
 from hashlib import sha256
 import hmac
 import logging
+import os
 import threading
 import time
 import unicodedata
@@ -218,7 +219,8 @@ class Discovery:
                         except Exception as error:
                             logging.warning('PeerTube validation failed=%s', type(error).__name__)
                 if provider.name in ('google', 'brave', 'tavily'):
-                    from .video_provider_admission import verify_public_watch, persist_public_watch
+                    from .video_provider_admission import (inspect_public_watch, persist_public_watch,
+                        persist_screened_watch, eligible_web_screening)
                     for hit in matches:
                         if web_attempts >= 2:
                             break
@@ -226,7 +228,7 @@ class Discovery:
                             continue
                         web_attempts += 1
                         try:
-                            verified = verify_public_watch(hit)
+                            verified, rating = inspect_public_watch(hit)
                             if verified is None or not rank(query, [row(verified[4], verified[1], provider='verified')]):
                                 continue
                             with self.connect() as db, db.cursor() as cur:
@@ -235,7 +237,11 @@ class Discovery:
                                     (key, generation))
                                 if not cur.fetchone():
                                     break
-                                web_indexed += int(persist_public_watch(db, verified))
+                                if (os.getenv('MOBSTER_WEB_STRICT_ADMISSION', 'false').lower() == 'true'
+                                        and eligible_web_screening(provider.name, rating)):
+                                    admitted += int(persist_screened_watch(db, verified, provider=provider.name, rating=rating))
+                                else:
+                                    web_indexed += int(persist_public_watch(db, verified))
                         except Exception as error:
                             logging.warning('Public watch validation failed=%s', type(error).__name__)
                 urls = [r['url'] for r in matches if target(r['url'])]
@@ -253,7 +259,7 @@ class Discovery:
                 if queued:
                     self.wake.set()
                 queued_total += queued + admitted
-                withheld |= bool(matches) and queued < len(matches)
+                withheld |= bool(matches) and queued + admitted < len(matches)
                 successes += 1
                 state = 'partial'
                 logging.info('video discovery provider=%s eligible_hints=%d queued=%d admitted=%d',
