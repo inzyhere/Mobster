@@ -86,22 +86,26 @@ def main():
     source.add_argument("--parquet", type=Path)
     source.add_argument("--rotate-from-sample", type=Path,
                         help="reuse a prior download plan as exclusions and acquire one distinct partition")
-    source.add_argument("--candidate-file", type=Path,
-                        help="reuse an already extracted local discovery candidate file; no dataset download")
+    source.add_argument("--candidate-file", type=Path, action="append", default=[],
+                        help="reuse existing local discovery candidate files (repeatable); no dataset download")
     parser.add_argument("--cycles", type=int, default=1,
                         help="bounded acquisition cycles, respecting the existing 300-second interval")
     parser.add_argument("--dataset-mib", type=int, default=768,
                         help="maximum MiB for the explicitly requested new partition")
     parser.add_argument("--snapshot-only", type=Path, help="evaluate an existing local export without any crawl or network acquisition")
     parser.add_argument("--bootstrap-snapshot", type=Path, help="previous primary-video snapshot; live validation still required")
+    parser.add_argument("--include-snapshot", type=Path, action="append", default=[],
+                        help="include another existing primary-video export in the disposable evaluation index only; not crawl seeds")
     parser.add_argument('--postgres-locale', help='explicit locale for disposable PostgreSQL (for example C.UTF-8)')
     parser.add_argument("--compare-snapshot", type=Path, action="append", default=[],
                         help="prior local snapshot for coverage comparison, not crawl seeding")
     args = parser.parse_args()
-    if len(args.compare_snapshot) > 3:
-        parser.error("at most three comparison snapshots")
+    if len(args.compare_snapshot) > 3 or len(args.include_snapshot) > 3:
+        parser.error("at most three comparison and three included snapshots")
+    if len(args.candidate_file) > 8:
+        parser.error("at most eight cached candidate files")
     if args.snapshot_only is None and (args.binary is None or
-            (args.parquet is None and args.rotate_from_sample is None and args.candidate_file is None)):
+            (args.parquet is None and args.rotate_from_sample is None and not args.candidate_file)):
         parser.error("--binary and a discovery source are required for acquisition")
     if not 1 <= args.cycles <= 6:
         parser.error("verification supports one to six acquisition cycles")
@@ -133,11 +137,11 @@ def main():
             report(stage="discovery_input", mode="distinct_partition",
                    collection=plan["crawl"], max_download_mib=args.dataset_mib,
                    historical_seeds_used=bool(args.bootstrap_snapshot))
-        elif args.candidate_file is not None:
-            seeds = args.candidate_file.resolve()
+        elif args.candidate_file:
+            candidate_files = list(dict.fromkeys(p.resolve() for p in args.candidate_file))
+            candidates = set(url for seeds in candidate_files for url in read_lines(seeds))
             report(stage="discovery_input", mode="cached_candidates",
-                   candidates=len(read_lines(seeds)), dataset_download=False)
-            candidate_files.append(seeds)
+                   candidate_files=len(candidate_files), candidates=len(candidates), dataset_download=False)
         else:
             seeds = work / "direct-publisher-seeds.txt"
             if not seeds.exists():
@@ -163,6 +167,23 @@ def main():
         snapshot = checked_snapshot(work, exported)
     manifest = directory_manifest(snapshot)
     now = datetime.now(timezone.utc)
+    # Each included input is an immutable local export, not new discovery.
+    # Use the existing freshness- and domain-aware upsert; newest observation wins.
+    included = []
+    for supplied in args.include_snapshot:
+        candidate = supplied.resolve()
+        if supplied.is_symlink() or not candidate.is_dir():
+            raise ValueError("invalid included snapshot directory")
+        if candidate != snapshot and candidate not in [path for path, _ in included]:
+            included.append((candidate, directory_manifest(candidate)))
+    inputs = [(snapshot, manifest), *included]
+    if len(inputs)>1 and sum(counts[1] for _, counts in inputs)>100000:
+        raise ValueError("combined snapshot evaluation exceeds verification budget")
+    report(stage="evaluation_scope", primary_snapshot_records=manifest[1],
+           additional_snapshots=len(included),
+           additional_snapshot_records=sum(counts[1] for _,counts in included),
+           network_acquisition_from_included_snapshots=False,
+           production_modified=False)
     if args.compare_snapshot:
         report(stage="coverage_delta", **compare_snapshots(snapshot, args.compare_snapshot, now),
                baseline_scope="provided parser-eligible snapshots only",
@@ -184,14 +205,15 @@ def main():
                     raise RuntimeError("local schema not ready")
                 eligible = 0
                 projection_diagnostics = Counter()
-                for docs in directory_batches(snapshot, manifest, now, diagnostics=projection_diagnostics):
-                    eligible += len(docs)
-                    import_snapshot(db, docs)
+                for source_path, source_manifest in inputs:
+                    for docs in directory_batches(source_path, source_manifest, now, diagnostics=projection_diagnostics):
+                        eligible += len(docs)
+                        import_snapshot(db, docs)
                 raw = db.execute("SELECT count(*) FROM mobster_video_search_document").fetchone()[0]
                 visible, domains = db.execute(
                     "SELECT count(*),count(DISTINCT domain) FROM mobster_public_video_search_document"
                 ).fetchone()
-                report(stage="projection_diagnostics", snapshot_records=manifest[1],
+                report(stage="projection_diagnostics", snapshot_records=sum(counts[1] for _,counts in inputs),
                        counts=dict(projection_diagnostics), unique_database_records=raw,
                        public_records=visible, production_modified=False)
                 report(stage="projection", eligible=eligible, raw=raw, visible=visible, domains=domains,
@@ -259,6 +281,7 @@ def main():
            mean_ms=round(sum(c["elapsed_ms"] for c in checks)/len(checks),2),
            positive_control_pass=positive_control_pass,
            structural_pass=structural_pass, topical_relevance_verified=False,
+           evaluation_scope="combined_snapshots" if included else "primary_snapshot",
            release_passed=False, production_modified=False)
     return 0 if structural_pass else 3
 
