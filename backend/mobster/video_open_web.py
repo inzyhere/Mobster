@@ -215,7 +215,7 @@ def discover_once(connect, *, reader=read_prefix):
     """Discover new origins and schedule public hints in the existing frontier."""
     from .video_demand import reserve
     from .video_frontier import enqueue
-    from .video_crawl_runner import nominate_open_web
+    from .video_crawl_runner import nominate_open_web, open_web_target
     with connect() as db:
         if not reserve(db, Provider('open-web-wat', lambda _: (), 21600)):
             return 0
@@ -224,7 +224,7 @@ def discover_once(connect, *, reader=read_prefix):
     # The existing worker rechecks robots and network policy before fetching.
     with connect() as db:
         discovered = nominate_open_web(db, urls)
-        queued = enqueue(db, urls, 0)
+        queued = enqueue(db, tuple(url for url in urls if open_web_target(url)), 0)
     logging.info('Open web snapshot candidates=%d new_origins=%d queued=%d',
                  len(urls), discovered, queued)
     return queued
