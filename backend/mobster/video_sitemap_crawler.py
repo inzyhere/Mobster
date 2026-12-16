@@ -228,6 +228,7 @@ def harvest(origin, pending=None, seen=None, *, fetcher=fetch, sleeper=time.slee
     if len(queue)>MAX_QUEUE: raise ValueError("too many sitemap URLs")
     documents={}
     weak_hints={}
+    declared_video_urls=set()
     retry=[]
     requests=0
     while queue and requests<max_maps:
@@ -261,15 +262,19 @@ def harvest(origin, pending=None, seen=None, *, fetcher=fetch, sleeper=time.slee
                 documents.update((d[0],d) for d in batch)
                 if on_weak_candidates is not None:
                     for node in root.findall("s:url",NS):
-                        if len(weak_hints)>=MAX_WEAK_HINTS:
-                            break
-                        # Never circumvent explicit video metadata rejection
-                        # (restriction, expiration, subscription, etc.).
-                        if node.findall("v:video",NS):
-                            continue
                         hint=public_url(node.findtext("s:loc",default="",namespaces=NS))
-                        if (hint and same_origin(hint,origin) and allowed(hint)
-                                and watch_page(hint) and not video_navigation_url(hint)):
+                        if not hint or not same_origin(hint,origin):
+                            continue
+                        # An explicit video declaration belongs to the strict
+                        # metadata lane even when the same URL also appears
+                        # as a plain entry in another map in this harvest.
+                        if node.findall("v:video",NS):
+                            declared_video_urls.add(hint)
+                            weak_hints.pop(hint,None)
+                            continue
+                        if (len(weak_hints)<MAX_WEAK_HINTS and hint not in declared_video_urls
+                                and allowed(hint) and watch_page(hint)
+                                and not video_navigation_url(hint)):
                             weak_hints.setdefault(hint,None)
             else:
                 raise ValueError("unsupported sitemap root")
