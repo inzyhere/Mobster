@@ -477,3 +477,29 @@ Implementation 561c3bb and regression fixture 48599cc pushed. New tests
 not executed; live metadata-led candidate yield and downstream Rust
 classification/export compatibility remain unverified. No global
 coverage claim, new crawler, schema change, merge or production deploy.
+
+## Stage 2 preparation — existing Rust classifier reconciliation
+
+Audited AGENTS.md, global roadmap, search replacement/release docs,
+Rust primary-video classification, WARC ingestion, Tantivy export,
+Cargo configuration and existing Python snapshot importer. Canonical
+HEAD 82857c21 and repair branch were compared before edits (85 ahead,
+zero behind). The Rust classifier already supports unconventional paths
+when explicit video Open Graph metadata is present, and the snapshot
+importer does not require a watch-shaped path. No new crawler or importer
+is needed. The shared primary marker remains unchanged.
+
+The Rust fallback still treated any player segment and bare video
+directory as watch evidence, which contradicted the recent Python
+correction. Existing classifier now requires item-shaped paths, retains
+explicit video metadata and canonical YouTube watch hints, and rejects
+contradictory non-video Open Graph page types. This is conservative and
+may exclude some valid pages with generic Open Graph page types.
+Source change f594feb, regression e06da0e. GitHub readback confirmed
+updated source and test. No compilation or runtime test was executed:
+cargo/rustc are absent here and git ls-remote failed DNS resolution.
+Run the existing Rust tests and Python discovery tests on Termux.
+A passing primary classification is not a general-audience review,
+playback authorization or proof of broad coverage. Stage 1 still needs
+the revised sampler live retest; Stage 2 is preparation, not completed.
+No production writes, schema changes, deployment, APK or CI.
