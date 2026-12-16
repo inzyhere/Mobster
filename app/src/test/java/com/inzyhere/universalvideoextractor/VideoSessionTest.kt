@@ -65,10 +65,15 @@ class VideoSessionTest {
             returned.playLocalMedia(uri, "Local", uri.toString())
             assertFalse(MobsterPlaybackService.musicSessionActive.value)
             assertSame(player, returned.player)
-            returned.beginRestrictedMedia()
+            val lease = Any()
+            assertTrue(returned.beginRestrictedMedia(lease))
+            assertSame(lease, returned.restrictedMediaOwner.value)
             assertFalse(returned.canAttachVideo(uri.toString(), null))
             assertEquals(0, returned.player.mediaItemCount)
-            returned.endRestrictedMedia()
+            returned.endRestrictedMedia(Any())
+            assertSame(lease, returned.restrictedMediaOwner.value)
+            returned.endRestrictedMedia(lease)
+            assertNull(returned.restrictedMediaOwner.value)
         } finally {
             controller.destroy()
         }
