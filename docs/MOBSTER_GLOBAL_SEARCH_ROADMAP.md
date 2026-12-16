@@ -1369,3 +1369,50 @@ sitemap network requests. Latest measured corpus remains
 Stage 1 incomplete; live sitemap yield and complete
 integration verification pending. No merge, production
 change, APK, bulk download or new owner Termux command.
+
+
+### Preserve existing publisher video descriptions across snapshot boundary — 2026-12-16
+
+Audited AGENTS, binding roadmap, replacement/release notes,
+canonical node source, draft #161 at 8c197f2, latest complete
+native log, Rust video metadata extraction/storage/export,
+Python snapshot importer, lexical retrieval and relevance
+ranker, semantic encoder and affected verification tests.
+The actual latest run remains 76/78 tests passing with two
+skipped; 978 searchable records and 1/26 nonempty queries.
+It does not measure metadata completeness. The Rust node
+already extracts and stores publisher descriptions, but its
+primary-video export drops that field. The PostgreSQL bridge
+and ranking currently use titles; this is a verified data
+contract gap, not proof of the sole cause of empty results.
+
+258cf34 exports existing video descriptions (up to 1024 UTF-8
+bytes, not arbitrary body text) on the current admitted
+primary-video snapshot format, without requiring a new
+Tantivy index or changing freshness/admission. 93d2e94 adds
+the existing Python importer 10 MiB byte limit to snapshot
+serialization and a WARC-to-export multilingual regression.
+38a0284 and 2fb6b37 add optional completeness counters for
+the selected eligible records per shard, separately from
+projection rejection counts; old snapshots lacking a
+description remain valid. No duplicate database or ranker.
+35227c1 adds a Python regression for malformed/oversize/
+missing descriptions and selection by observation time.
+
+Executed seven local unittest cases (0.001s) against a
+manually copied description_status helper, covering legacy,
+blank, multilingual, byte bounds, invalid type, NUL and
+invalid Unicode. All passed. The new Rust WARC regression,
+full Python projection regression and native integration
+were not executed here; rustc/cargo/PostgreSQL unavailable.
+Description export and measurement are implemented in source;
+description persistence in PostgreSQL, lexical/semantic
+recall and ranking are NOT implemented by this change.
+Language metadata beyond Unicode description text is not
+added. Next complete the serving schema and shared retrieval
+contract, keeping title/episode constraints and freshness,
+before testing quality. Old native binaries cannot export
+the new field; updated binary build/re-export necessary at
+consolidated verification, not requested from owner now.
+No production write, merge, APK or new download. Stage 1
+remains incomplete.
