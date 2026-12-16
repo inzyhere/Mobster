@@ -130,3 +130,19 @@ class CrawlTests(unittest.TestCase):
         calls.clear()
         harvest(ORIGIN,fetcher=fetch,sleeper=lambda _:None,max_maps=1)
         self.assertEqual(calls,[ORIGIN+"/robots.txt"])
+
+
+    def test_declared_video_is_not_reclassified_as_plain_hint_in_same_harvest(self):
+        target=ORIGIN+"/watch/restricted"
+        robots=("User-agent: *\nSitemap: "+ORIGIN+"/a.xml\nSitemap: "+ORIGIN+"/b.xml\n").encode()
+        def xml(declared):
+            inner="<v:video><v:requires_subscription>yes</v:requires_subscription></v:video>" if declared else ""
+            return ('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:v="http://www.google.com/schemas/sitemap-video/1.1"><url><loc>'+target+'</loc>'+inner+'</url></urlset>').encode()
+        for first_declared in (True,False):
+            hints=[]
+            def fetch(url,origin,limit):
+                return robots if url.endswith("robots.txt") else xml(first_declared if url.endswith("a.xml") else not first_declared)
+            docs,_,_,_=harvest(ORIGIN,fetcher=fetch,sleeper=lambda _:None,
+                               on_weak_candidates=hints.extend,max_maps=2)
+            self.assertEqual(docs,[])
+            self.assertEqual(hints,[])
