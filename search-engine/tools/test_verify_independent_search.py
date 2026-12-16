@@ -77,8 +77,11 @@ class CoverageDeltaTests(unittest.TestCase):
             root=Path(tmp)
             seeds=root/"seeds.txt"
             seeds.write_text("https://example.org/watch/one\n")
+            other=root/"other.txt"
+            other.write_text("https://another.org/watch/two\n")
             argv=["verify","--root",str(root/"crawl"),
                   "--binary",str(root/"node"),"--candidate-file",str(seeds),
+                  "--candidate-file",str(other),"--candidate-file",str(seeds),
                   "--cycles","3"]
             with patch.object(sys,"argv",argv), \
                  patch.dict(sys.modules,{"psycopg":ModuleType("psycopg")}), \
@@ -88,9 +91,32 @@ class CoverageDeltaTests(unittest.TestCase):
                  patch("verify_independent_search.subprocess.run") as subprocess_run, \
                  patch("verify_independent_search.report"):
                 self.assertEqual(main(),2)
-            self.assertEqual(run.call_args.args[4],[seeds.resolve()])
+            self.assertEqual(run.call_args.args[4],[seeds.resolve(),other.resolve()])
             self.assertEqual(run.call_args.kwargs["cycles"],3)
             self.assertEqual(run.call_args.kwargs["interval"],300)
             self.assertNotIn("dataset_crawl",run.call_args.kwargs)
             self.assertNotIn("dsn",run.call_args.kwargs)
             subprocess_run.assert_not_called()
+
+
+    def test_combined_snapshot_inputs_are_unique_and_bounded(self):
+        from tempfile import TemporaryDirectory
+        from verify_independent_search import evaluation_inputs
+
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            primary=root/"primary"
+            other=root/"other"
+            primary.mkdir()
+            other.mkdir()
+            with patch("verify_independent_search.directory_manifest",
+                       return_value=(1,30)) as read:
+                result=evaluation_inputs(primary,(1,48),[other,primary,other])
+                self.assertEqual(result,[(primary,(1,48)),(other,(1,30))])
+                read.assert_called_once_with(other)
+            with patch("verify_independent_search.directory_manifest",
+                       return_value=(200,100000)):
+                with self.assertRaises(ValueError):
+                    evaluation_inputs(primary,(1,48),[other])
+            with self.assertRaises(ValueError):
+                evaluation_inputs(primary,(1,48),[root/"missing"])
