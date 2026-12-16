@@ -33,3 +33,30 @@ and provider safety policy, verify real public search results using
 verify_live_video_search.py, then merge/deploy. Nonempty structural results
 alone do not prove relevance, availability or rights. Do not deploy merely
 because HTTP status is 200. No APK build, GitHub Actions or paid service.
+
+## Owner-mandated implementation order
+
+1. Replace manual per-publisher admission bottlenecks with automated policy-based eligibility.
+2. Trigger live discovery when local coverage is insufficient.
+3. Return verified results progressively while indexing eligible public video metadata concurrently.
+4. Integrate authorized public discovery sources (Google where sustainable authorized access exists, public video APIs, Common Crawl and public publisher data) within hard zero-cost limits.
+5. Verify actual relevant video results and failure paths, not just HTTP 200.
+6. Verify schema against rehearsal and production, merge the tested PR into the canonical branch, then deploy and verify production.
+
+No manual indexing or hardcoded query-specific seeds; no duplicate search engine.
+No paid services, GitHub Actions or APK build during this repair.
+Google Custom Search JSON API is scheduled to discontinue January 1, 2027
+(https://developers.google.com/custom-search/v1/overview). Do not make it a
+required service or claim access to Google's complete index.
+
+## Evidence and commit discipline
+
+Before each change inspect canonical source, relevant docs, logs and schema.
+Use the existing PR and avoid unrelated or overlapping changes. Each commit
+must describe what actually changed; distinguish source implementation,
+static checks, executed tests, integration verification and deployed behavior.
+Never invent commit IDs, counts, successful tests, database writes, live
+results, provider access or deployment status. Record exact commands/checks
+and observed failures; mark unexecuted tests explicitly. Do not call search
+fixed until representative real queries return relevant verified results.
+Never claim a background task continued when no task was running.
