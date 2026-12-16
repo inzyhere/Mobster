@@ -905,3 +905,40 @@ seed text files. Manifest spread is a heuristic, not proof
 of domain diversity. Preserve old frontier and exports, no
 query-specific seeding, category filters or new crawler.
 Stage 1 remains incomplete; no production change, APK or merge.
+
+
+### Second dataset partition and observed-link discovery fairness — 2026-12-16
+
+Owner log Transfer Dock_Text_20261216175445.txt at 366dd17:
+9/9 focused tests passed in 0.120 s. New Common Crawl partition
+554.8 MiB, 4561 candidate URLs across 688 registered domains;
+rotation reached two completed partitions. Automatic scope
+120, no sitemap candidates from 32 attempted hosts. Two rounds
+exported 155 and 181 raw video records. Final snapshot
+1797423695368097517 contains 180 parser-eligible identities,
+46 absent from prior 134-identity snapshot, two new indexed
+domains. Combined input 978, eligible within shards 968,
+944 distinct public records across 21 domains. Exact-title
+controls 20/20; smoke 1/10, synthetic intent 0/16, overall
+8.77 ms, zero-result rate 96.15%, release false. Frontier
+ready 301, pending 371, done 1408, failed 0. No production writes.
+
+The owner explicitly objected to repeated manual Termux testing.
+Consolidate independent verification and avoid requesting a
+device run after each small change. Reaudited AGENTS, roadmap,
+release/replacement notes, PR #161, discovery cycle, lifecycle,
+ingestion, snapshot parser and regression tests. a5b8da0 gives
+observed links priority inside the existing weak seed budget
+and shares their four-slot cap across base/www aliases, leaving
+capacity for direct inputs. Weak path hints representing explicit
+pagination, cookie settings or email-like malformed relative links
+are rejected; metadata-backed routes retain their existing lane.
+Examples of wasted requests occur in the actual owner log.
+This is structural URL triage, not an editorial topic restriction.
+6df0d0e adds two regression tests. Eight isolated local Python
+predicate/quota assertions passed; these are not the full repo
+suite. Container git access failed DNS for github.com, cargo and
+postgres unavailable. Full regression/live verification deferred
+to a consolidated milestone, not another owner command now.
+Stage 1 incomplete; no new dataset download, production change,
+merge, APK or paid service. 
