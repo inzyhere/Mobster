@@ -84,6 +84,7 @@ def supplement_cached_seeds(work, *, extract=select_candidates_cli):
         return {"status":"duckdb_unavailable"}
     if shutil.disk_usage(work).free<1024*MIB:
         return {"status":"disk_reserve"}
+    skipped=[]
     for seeds in paths:
         if seeds.name!="seeds.txt":
             continue
@@ -117,18 +118,26 @@ def supplement_cached_seeds(work, *, extract=select_candidates_cli):
         if parquet.is_symlink():
             raise ValueError("invalid local parquet")
         if not parquet.is_file():
+            skipped.append({"collection":crawl,"partition":directory.name,"reason":"missing_parquet"})
             continue
         size=entry["bytes"]
         if type(size) is not int or not 8<=size<=2048*MIB:
             raise ValueError("invalid local parquet size")
-        verify_parquet(parquet,size)
+        try:
+            verify_parquet(parquet,size)
+        except ValueError:
+            # The retained archive is optional; do not extract from damaged
+            # data or discard the previously committed candidate sample.
+            skipped.append({"collection":crawl,"partition":directory.name,"reason":"invalid_parquet"})
+            continue
         prior=list(dict.fromkeys(read_lines(seeds)))
         if len(prior)>5000:
             raise ValueError("invalid original seed count")
         try:
             rows=extract(binary,[parquet],5000,10,excluded=prior)
         except subprocess.CalledProcessError:
-            return {"status":"extract_failed"}
+            return {"status":"extract_failed","collection":crawl,"partition":directory.name,
+                    "skipped":skipped}
         old=set(prior)
         temp=directory/"supplement.tmp"
         temp.unlink(missing_ok=True)
@@ -138,8 +147,10 @@ def supplement_cached_seeds(work, *, extract=select_candidates_cli):
         finally:
             temp.unlink(missing_ok=True)
         return {"status":"completed","collection":crawl,"partition":directory.name,
-                "previous_candidates":len(prior),"additional_candidates":report["candidate_urls"]}
-    return {"status":"no_pending_local_partition"}
+                "previous_candidates":len(prior),"additional_candidates":report["candidate_urls"],
+                "skipped":skipped}
+    return {"status":"no_usable_local_partition" if skipped else "no_pending_local_partition",
+            "skipped":skipped}
 
 
 def rotate(work,crawl,*,max_mib=768,max_partitions=4,existing=(),download=acquire,extract=select_candidates_cli):
