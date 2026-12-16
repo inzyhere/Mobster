@@ -4,6 +4,7 @@ import argparse
 from collections import Counter, defaultdict
 from contextlib import closing
 import fcntl
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -55,6 +56,7 @@ def publisher_inventory(data, approved, extra, *, now=None):
     evidence = defaultdict(set)
     counts = Counter()
     examples = {}
+    seen=set()
     path = Path(data) / "frontier.sqlite"
     if path.exists():
         with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=5)) as db:
@@ -65,10 +67,10 @@ def publisher_inventory(data, approved, extra, *, now=None):
                     evidence[dst].add(group(src))
             for url,host in db.execute("""SELECT url,host FROM frontier WHERE depth>0
                      AND state IN ('queued','done') ORDER BY discovered_at DESC,url LIMIT 100000"""):
-                if group(host) not in reviewed and candidate_host(url)==host and is_watch(url):
+                if group(host) not in reviewed and candidate_host(url)==host and is_watch(url) and url not in seen:
+                    seen.add(url)
                     counts[host]+=1
                     examples.setdefault(host,url)
-    seen=set()
     for url in extra:
         host=candidate_host(url)
         if host and group(host) not in reviewed and is_watch(url) and url not in seen:
@@ -77,7 +79,10 @@ def publisher_inventory(data, approved, extra, *, now=None):
             examples.setdefault(host,url)
     # Link evidence alone is not evidence of video hosting. Review list only
     # includes hosts with at least one video-shaped URL.
-    ranked=sorted(counts,key=lambda h:(-len(evidence[h]),-min(counts[h],50),h))
+    # Stable digest breaks equal-evidence ties without concentrating crawl
+    # scope in alphabetically adjacent publisher names.
+    ranked=sorted(counts,key=lambda h:(-len(evidence[h]),-min(counts[h],50),
+                                      hashlib.sha256(h.encode()).digest(),h))
     return [{"host":h,"observed_linking_publishers":len(evidence[h]),
              "candidate_observations":counts[h],"example_url":examples[h],
              "status":"review_required"} for h in ranked[:MAX_INVENTORY]]
