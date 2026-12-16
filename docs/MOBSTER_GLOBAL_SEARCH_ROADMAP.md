@@ -537,3 +537,39 @@ and actual eligible identity/domain gain. Multi-cycle continuation
 is a bounded acquisition experiment, not a completed autonomous
 production scheduler. Stage 1 and representative search coverage
 remain incomplete. No production writes, merge, APK or paid service.
+
+
+### Bounded exploration of single-candidate publishers — 2026-12-16
+
+No new Termux multi-cycle output supplied; do not infer a successful
+run. Latest observed result remains 54/54 tests and three indexed
+videos from the broad-v1 partition. Audited AGENTS, active draft
+PR #161 at 3bbc7bb, roadmap, replacement/release notes, publisher
+inventory and lifecycle registry, candidate extraction, sitemap
+checkpoint/acknowledgement and affected tests.
+
+The provisional registry required at least two distinct weak URL
+observations or a linking publisher, except for stronger archive
+hints. An origin with one otherwise eligible video-shaped URL could
+therefore never be explored; the 200-entry inventory could also hide
+all such origins. 600f0da exposes a bounded extra singleton sample to
+the existing nomination path, without expanding the normal review
+inventory. 956955d reserves up to three of the existing 12 new-origin
+slots per cycle for singleton exploration when stronger evidence is
+available; remaining slots can be filled from either lane if the
+other is exhausted. Strong archive hints retain precedence, exact
+origin/alias checks and sitemap/robots/network policies remain
+unchanged. This changes provisional crawl selection only, never
+index admission. 425d7e7 adds fixtures for more than 200 multi-URL
+origins and for a singleton-only pool across cycles. No new crawler,
+provider list, download, database or ranker. The new tests are not
+executed here; checked container DNS for github.com, which failed;
+postgres and duckdb executables absent.
+
+Use the already requested three-cycle broad-v1 cached candidate
+verification after pulling this update, if it has not started.
+If the earlier invocation is already running or complete, preserve
+its log and do not launch overlapping crawls. Measure actual eligible
+video/domain gain before further acquisition changes. Stage 1 remains
+incomplete; production unchanged, PR remains draft, no APK or paid
+service.
