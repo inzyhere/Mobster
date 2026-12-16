@@ -91,27 +91,37 @@ native evidence below for scope and limitations.
 | 7 | NOT PASSED: structural batch false; relevance and full cross-component checks outstanding |
 | 8 | PENDING: no merge/deploy until release evidence; last known rehearsal schema 090 and production 060 are historical observations, not a current ledger check |
 
-A separate hosted Buildkite cold-start run at 05da8a7 (build #5)
-compiled the native Rust node and completed real acquisition with working
-DNS. WAT yielded 12 acknowledged hints; global CDX yielded zero, ordinary
-sitemaps offered 64 weak hints (eight acknowledged). Six origins were
-nominated, 20 seeds queued, 16 HTML pages archived, 13 primary snapshot
-records exported and projection-eligible; frontier 0 ready / 4 pending /
-16 done. The private checkpoint artifact exists, but durable restore and
-serving retrieval have not been verified. No DB applied. These are not
-13 incremental public results against the retained native corpus, whose
-last 1020-record / 24-domain / 1-of-26 query baseline remains unchanged.
-One nominated origin includes adult-content URLs; eligibility counts do
-not establish general-audience safety or playback authorization.
+Hosted Buildkite cold-start build #5 at 05da8a7 compiled the native
+Rust node and acquired 13 parser-eligible identities. Build #6 at
+93a1a1e restored the exact private checkpoint and generated Cargo.lock
+(checksums passed, both SQLite quick checks passed, 16 done / 4 queued,
+WAT state and cooldown preserved). Resumed one bounded native cycle:
+222 seeds acknowledged (200 video sitemap, 5 ordinary sitemap, 17
+observed links); 100 processed, 99 archived, 97 general-indexed; 81
+primary snapshot records and 81 distinct eligible identities versus 13
+before (+68, all 13 retained, 3 new export domains with 56 identities).
+Seven nominated origins, frontier 123 ready / 127 pending / 115 done /
+0 failed. WAT not resampled due to persisted cooldown; global CDX zero.
+New private checkpoint artifact uploaded. No PostgreSQL import or
+serving retrieval evaluation. These are separate hosted-corpus
+measurements, not 68 additional public results against the retained
+Termux corpus, whose last serving baseline remains 1020 records /
+24 domains / 1 of 26 original probes. Export eligibility does not
+certify general-audience safety or playback authorization.
 
-Next milestone: restore the hosted checkpoint, honor persisted cooldowns,
-and measure another acquisition cycle from that state rather than a fresh
-bootstrap. Preserve the generated Cargo.lock. Separately recover the
-retained native corpus when available and compare against its latest
-primary snapshot, then measure retrieval with refreshed planner statistics.
-Confirm zero-cost hosted execution before another job. No later-stage
-feature loop, new gate, retry bypass, or repeated manual minor tests.
-Optional language and semantic diagnostics remain non-gating.
+Next milestone: reuse the build #6 checkpoint and existing disposable
+PostgreSQL verifier for local import, unique public projection count
+and real-world retrieval, with refreshed planner statistics; then
+resume bounded acquisition with durable state and compare breadth and
+topical diversity. Do not mistake syndicated publisher duplicates or
+embedded-provider observations for proof of broad coverage. Separately
+recover the retained Termux corpus when available. Keep the private,
+manual-only small runner, retained lockfile, no paid activation,
+no later-stage feature loop, new gate, retry bypass or repeated manual
+minor tests. Standard Free plan has 2000 monthly Linux AMD64 vCPU minutes;
+raw usage before build #6 corresponds to about 1208 vCPU minutes, but
+actual account subscription and remaining allowance were not directly
+verified. Recheck usage before additional jobs.
 
 Historical checkpoint (retained): Stage 1 is in progress, not complete. The existing repository already has
 Rust crawl/recrawl, SQLite frontier, WARC/Tantivy, snapshot export/import,
@@ -2011,3 +2021,34 @@ prior environment constraint can be bypassed through an independent
 hosted executor, not that Stage 1 is complete. Keep manual-only execution,
 no production writes, merge, APK, paid activation or new user commands.
 Build evidence: https://buildkite.com/inzy/mobster-stage-1-verification/builds/5
+
+### Hosted checkpoint restoration and actual acquisition growth — Buildkite #6 (2026-12-17 IST)
+
+At 93a1a1e, manual private linux-small build #6 passed (150.1 seconds
+from job start to finish). Both previously uploaded checkpoint and
+Cargo.lock matched recorded SHA-1; safe bounded extraction and SQLite
+quick_check on frontier and publisher registry succeeded. Source
+frontier 16 done / 4 queued; four outstanding WAT hints and active
+persisted cooldown verified. Reused exact lockfile with cargo --locked.
+Native build and actual open-web cycle succeeded, no hand-entered
+publishers, no fresh-start substitution. No new runtime source changes.
+
+One crawl round, limit 100 pages/120 seconds: 100 processed, 99 archived,
+97 general-indexed in 53 seconds; 222 seed acknowledgements including
+200 video sitemap, 5 ordinary sitemap, 17 observed links. Seven nominated
+hosts, 257 sitemap candidates (57 ordinary weak), CDX zero, no eligible WAT
+hints for this cycle and no fresh WAT sample. Snapshot
+snapshot-1797447908251577279: 81 raw and projection-eligible rows,
+all with descriptions. Existing compare_snapshots utility: 13 baseline
+identities, 81 current, 68 new, 13 overlap, zero reobserved, three new
+snapshot domains (two local news publishers and YouTube), 56 identities
+on the new domains. Do not infer 68 public serving additions or independent
+source diversity from these counts. Final frontier 123 ready / 127
+pending / 115 done / zero failed. Six private artifacts finished;
+checkpoint-next.tar.gz 4111016 bytes, SHA-1
+0494f43ee395cc7377e1508abdf7ab3bda62f573, source build UUID
+01a2803c-c9a1-46cb-a15a-8199713d5b90. No DB applied or queries tested.
+Native full regression suite, real coverage against retained corpus,
+and Stage 1 breadth remain outstanding. No paid upgrade, no production
+changes, merge, APK or Termux work requested.
+Build evidence: https://buildkite.com/inzy/mobster-stage-1-verification/builds/6
