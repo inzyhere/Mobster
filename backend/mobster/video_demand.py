@@ -14,7 +14,7 @@ import unicodedata
 from urllib.parse import urlsplit
 import uuid
 
-from .video_discovery_providers import keyword, providers, public_words
+from .video_discovery_providers import lookup_phrase, providers, public_words
 from .video_frontier import enqueue, run_one
 from .video_search import episode, rank, row, tokens, _EPISODE
 from .video_watch import target
@@ -107,6 +107,7 @@ class Discovery:
             self.capacity.release()
             raise
         future.add_done_callback(lambda _: self.capacity.release())
+        return future
 
     def done(self, key, generation, state):
         with self.connect() as db, db.cursor() as cur:
@@ -166,7 +167,7 @@ class Discovery:
                 self.prioritize(key, generation, query)
             except Exception:
                 logging.warning("Local validation scheduling deferred")
-            word = keyword(query)
+            word = lookup_phrase(query)
             if not word:
                 state = 'limited'
                 return
@@ -193,6 +194,27 @@ class Discovery:
                             next_at=greatest(next_at,now()+greatest(%s,60*(2^failures))*interval '1 second')
                             WHERE provider=%s""", (seconds, provider.name))
                     continue
+                # Independently validate public PeerTube API records, without
+                # requiring per-origin editorial grants. Other providers remain hints.
+                admitted = 0
+                if provider.name == 'sepia':
+                    from .video_provider_admission import verify_peer, persist_peer
+                    for hit in matches[:2]:
+                        if not hit.get('provider_video_uuid'):
+                            continue
+                        try:
+                            verified = verify_peer(hit)
+                            if verified is None:
+                                continue
+                            with self.connect() as db, db.cursor() as cur:
+                                cur.execute("""SELECT 1 FROM mobster_video_demand
+                                    WHERE fingerprint=%s AND generation=%s AND expires_at>now() FOR UPDATE""",
+                                    (key, generation))
+                                if not cur.fetchone():
+                                    break
+                                admitted += int(persist_peer(db, verified))
+                        except Exception as error:
+                            logging.warning('PeerTube validation failed=%s', type(error).__name__)
                 urls = [r['url'] for r in matches if target(r['url'])]
                 with self.connect() as db, db.cursor() as cur:
                     cur.execute("""SELECT 1 FROM mobster_video_demand
@@ -211,12 +233,12 @@ class Discovery:
                     queued = enqueue(db, urls, 2, key)
                 if queued:
                     self.wake.set()
-                queued_total += queued
+                queued_total += queued + admitted
                 withheld |= bool(matches) and queued < len(matches)
                 successes += 1
                 state = 'partial'
-                logging.info('video discovery provider=%s eligible_hints=%d queued=%d',
-                             provider.name, len(urls), queued)
+                logging.info('video discovery provider=%s eligible_hints=%d queued=%d admitted=%d',
+                             provider.name, len(urls), queued, admitted)
             if successes == len(self.sources) and successes:
                 # This lookup started because verified coverage was insufficient.
                 # Provider completion is not verification or a searchable result.
