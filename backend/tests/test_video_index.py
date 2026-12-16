@@ -103,7 +103,7 @@ class VideoIndexTests(unittest.TestCase):
         self.assertLess(sql.index("lower(normalize(title,NFKC))"),
                         sql.index("phraseto_tsquery"))
         self.assertLess(sql.index("phraseto_tsquery"),sql.index("LIMIT"))
-        self.assertEqual(args,("camera lenses","camera lenses",
+        self.assertEqual(args,("camera lenses","Camera lenses","camera lenses",
                                "camera lenses","camera lenses",11,20))
 
     def test_expanded_search_prioritizes_original_query_before_phrase_and_limit(self):
@@ -117,3 +117,19 @@ class VideoIndexTests(unittest.TestCase):
         self.assertLess(order.index("phraseto_tsquery"),order.index("LIMIT"))
         self.assertIn("कहानी india",args)
         self.assertEqual(args[-2:],(11,10))
+
+    def test_native_parser_recall_preserves_punctuation_and_entities(self):
+        db=MagicMock()
+        cur=db.cursor.return_value.__enter__.return_value
+        cur.fetchall.return_value=[]
+        for query in ("Climate conference 21/05/26",
+                      "Protecting Creative Momentum: When the &#39;Wrong&#39; Way Is the Right Way",
+                      "Music conference 21/05/26"):
+            with self.subTest(query=query):
+                search_index(db,query,0,10,public_index=True)
+                sql,args=cur.execute.call_args.args
+                self.assertIn("OR title_tokens @@ plainto_tsquery('simple',%s)",sql)
+                self.assertIn(query,args)
+                self.assertEqual(sql.count("%s"),len(args))
+                self.assertIn("admission_kind='primary_watch'",sql)
+                self.assertIn("observed_at >= now()-interval '30 days'",sql)
