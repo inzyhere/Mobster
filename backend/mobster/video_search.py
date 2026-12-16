@@ -406,12 +406,40 @@ def intent_conflict(query, title):
     return bool((full or requested) and not words & formats and set(tokens(title)) & formats)
 
 
+def contextual_query(query):
+    """Bound contextual recall to ordinary lexical intent; preserve strict title routes."""
+    words=tokens(query)
+    if (not 1<=len(words)<=24 or any(ch.isdigit() for ch in query)
+            or episode(query) or season_intent(query) is not None
+            or cjk_query_parts(query)[0] or re.search(r"\bfull\b",query,re.I)):
+        return False
+    return True
+
+
+def contextual_relevance(query,item):
+    # Only the existing trusted serving index attaches publisher context.
+    # Require all literal query tokens, not arbitrary body or partial overlap.
+    description=item.get("_publisher_description")
+    if not isinstance(description,str) or not description or not contextual_query(query):
+        return None
+    words=set(tokens(query))
+    title_words=set(tokens(item["title"]))
+    description_words=set(tokens(description))
+    if words<=title_words|description_words and words-title_words:
+        return 28
+    return None
+
+
 def rank(query,rows,*,semantic_keys=(),suggestions=False):
     best={}
     for item in rows:
         if not suggestions and intent_conflict(query, item["title"]):
             continue
         score=(suggestion_relevance if suggestions else relevance)(query,item)
+        if not suggestions:
+            contextual=contextual_relevance(query,item)
+            if contextual is not None and (score is None or contextual>score):
+                score=contextual
         key=identity(item["url"])
         # Only the trusted optional pretrained lane may admit a cross-language
         # match. Keep it below lexical/explicit alias matches and never for IDs.
@@ -421,6 +449,7 @@ def rank(query,rows,*,semantic_keys=(),suggestions=False):
         previous=best.get(key)
         if previous is None or score>previous["relevance_tier"]:
             best[key]=dict(item,relevance_tier=score,video_id=hashlib.sha256(key.encode()).hexdigest())
+            best[key].pop("_publisher_description",None)
     # Python sort is stable: preserve the upstream index ranking (BM25,
     # authority, freshness) within equal query-intent relevance tiers.
     ranked=sorted(best.values(),key=lambda r:-r["relevance_tier"])
