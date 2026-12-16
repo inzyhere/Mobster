@@ -1810,3 +1810,36 @@ Last measured corpus remains 978 videos/22 domains, 1/26 nonempty,
 31.98ms on the original 26-query workload. No live acquisition
 performed, no owner command, new bulk download, production write,
 merge or APK. Stage 1 remains incomplete.
+
+
+### Fair admission of independent weak discovery sources — 2026-12-16
+
+Audited AGENTS, binding roadmap, release/replacement notes, draft
+#161 at 8c0f067, lifecycle origin selection, CDX pending/acknowledgement,
+sitemap backlog, reviewed link promotion, direct-hint suppression,
+merge_seeds and existing ingestion budgets. Identified a deterministic
+starvation case: observed links and ordinary sitemap hints are processed
+before CDX and direct URLs, and can consume every weak slot in a group.
+
+6c76b6a and 37fd27c round-robin eligible weak candidates by source within
+each publisher group. The existing eight unique weak seeds per group per
+cycle and global 10000 seed limit remain unchanged, with metadata-backed
+priority, exact-origin scope, validation and host interleaving preserved.
+Unused source slots are reused. Cross-source duplicates do not consume
+extra slots. Per-source queues retain at most eight distinct candidates
+per group. Cycle summary records offered, selected and acknowledged URL
+counts for observed links, ordinary sitemaps, CDX, direct hints, WAT and
+video sitemaps; counts can overlap and must not be summed as distinct
+coverage. Acknowledgement is frontier persistence, not video publication.
+
+537c56c adds three repository regressions. Actually ran
+/tmp/mobster_source_fairness_check.py using the copied changed merge_seeds
+body and simplified URL predicates: six unittest cases passed in 0.142s,
+including 1000 randomized overlapping-source workloads, exact-origin
+boundary, alias budget, idle slot reuse and metadata priority.
+This is not a full checkout or native integration test. Actual crawl
+yield, retry behavior and PostgreSQL latency remain unmeasured in this
+iteration. No live requests, production writes, merge, model or dataset
+download, APK, or new owner command. Last measured native baseline
+remains 978 public records across 22 domains, 1/26 nonempty original
+queries. Stage 1 remains incomplete.
