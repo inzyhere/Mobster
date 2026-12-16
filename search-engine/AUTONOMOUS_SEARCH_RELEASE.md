@@ -541,3 +541,29 @@ Fresh git ls-remote failed DNS; cargo unavailable. No supervisor started,
 no production DB mutation, migration, APK, CI, merge or deployment.
 Next: fresh Termux checkout, run focused Python and Rust tests, then
 bounded local-only worker cycle with WAT and no federated catalogue.
+
+## Stage 2 pending-discovery starvation repair
+
+Docs-first review covered AGENTS.md, the global roadmap, search replacement
+and release docs, the lifecycle, existing crawl cycle and snapshot importer.
+The existing lifecycle already supports idempotent automatic projection
+and pending-publication recovery; do not add another indexing pipeline.
+A pending WAT hint that the Rust frontier never accepts could indefinitely
+block the next snapshot sample. The lifecycle now retires unacknowledged
+discovery hints after 24 hours, logs their count, and allows a fresh batch.
+Legacy version-one checkpoints remain readable. This does not delete,
+reset or expire any jobs already accepted by the Rust durable frontier.
+The 24-hour limit is a bounded discovery policy, not a video freshness
+guarantee; legitimate deferred hints can be rediscovered later.
+
+Code 930b555 and regression 3fb6c24. Locally patched the previously
+reconstructed checkout and verified exact Git blob hashes of both edited
+files: d125290ff3a711fda7cf5f64e97968041cd95d96 and
+08e5dddceae07969e6da0788c19ace415da9290b. Executed:
+    PYTHONPATH="$PWD:$PWD/backend:$PWD/search-engine/tools" python -m unittest test_video_lifecycle test_video_worker test_video_discovery_cycle -q
+27 tests passed in 0.204 seconds, including the new expiry/legacy test.
+Git ls-remote failed DNS resolution; cargo was not present. Full checkout,
+live WAT-to-Rust validation and current serving coverage remain unverified.
+No production write, schema change, merge, deployment, APK or CI.
+Do not advance to a new indexing architecture before the real worker cycle
+and Rust regression gate are exercised.
