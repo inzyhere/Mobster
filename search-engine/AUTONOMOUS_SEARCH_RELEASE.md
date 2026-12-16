@@ -1088,3 +1088,27 @@ external credit activation. Need richer metadata/topic relevance and
 independent web coverage, not provider-specific title bans. No new
 live run, production modification, deployment, merge or APK in this
 checkpoint. No further Termux command requested yet.
+
+## Metadata-led public page routing
+
+Audited AGENTS, roadmap, replacement/release docs, WAT extraction, origin
+nomination, indexed backfill, watch queue and live observer. A real
+coverage gap was present: WAT accepted explicit video metadata at
+nonstandard page paths but origin nomination and queue scheduling
+discarded them by requiring a watch-shaped URL. Commits aa5e10d,
+40c4c1c, 1d37354 and a8a3576 propagate metadata evidence through the
+existing registry and durable queue. Ordinary hyperlink hints retain
+the original URL-shape check. Fresh primary-watch index records and
+explicit WAT metadata can nominate safe public page paths even without
+a watch/video segment. Actual HTML revalidation, robots, origin and
+access checks still apply; no stream grants. WAT metadata now recognizes
+bare OG video type consistently with the live parser. No second queue,
+schema change or provider-specific whitelist added.
+
+Tests 7c6be86 and 9079056 update WAT delegation and add live observer/
+native backfill regressions. Executed 12 isolated non-YouTube URL policy
+assertions using the reconstructed target function and older local
+dependencies, all passed. Full current-branch tests, WAT network
+acquisition and native integration remain unexecuted. This fixes a
+routing gap, not measured corpus growth or contextual ranking. No
+production changes, migrations, APK, merge or deployment.
