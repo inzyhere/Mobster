@@ -64,6 +64,19 @@ class WatchTests(unittest.TestCase):
                     'https://127.0.0.1/watch/1', ORIGIN+'/articles/watch/2', ORIGIN):
             self.assertFalse(target(url))
 
+    def test_web_provider_single_video_hints(self):
+        from backend.mobster.video_discovery_providers import _hints
+        canonical = 'https://www.youtube.com/watch?v=abcdefghijk'
+        for url in (canonical, 'https://youtu.be/abcdefghijk?si=tracking',
+                    'https://m.youtube.com/shorts/abcdefghijk'):
+            rows = list(_hints([{'title': 'Example video', 'link': url}], 'link'))
+            self.assertEqual([r['url'] for r in rows], [canonical])
+        for url in (canonical+'&list=abc', canonical+'&token=private',
+                    canonical+'&v=12345678901', 'https://youtube.com/results?search_query=test',
+                    'https://www.youtube.com.evil.org/watch?v=abcdefghijk'):
+            self.assertFalse(list(_hints([{'title': 'Example video', 'link': url}], 'link')))
+        self.assertTrue(target(canonical))
+
     def test_robots_denial_before_fetch(self):
         requests = []
         def deny(url, *args, **kwargs):
