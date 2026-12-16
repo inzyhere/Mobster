@@ -354,6 +354,24 @@ class DurableTests(unittest.TestCase):
                                     classification='blocked')], source='test')
             self.assertFalse(persist_public_watch(db, record))
 
+    def test_web_discovery_nominates_new_public_origins(self):
+        url = 'https://new.example.org/watch/1'
+        hit = row('Ocean currents', url, provider='candidate')
+        self.service.sources = (Provider('brave', lambda _: [hit], 10),)
+        with self.connect() as db:
+            ticket = self.service.consider(db, 'ocean currents', [])[1]
+        with patch('backend.mobster.video_provider_admission.inspect_public_watch',
+                   return_value=(None, None)):
+            self.assertEqual(self.service.discover(*ticket), 'partial')
+        with self.connect() as db:
+            self.assertEqual(db.execute(
+                "SELECT enabled,watch_allowed,editorial_ratings,discovery_source "
+                "FROM mobster_video_crawl_source WHERE origin=%s", ('https://new.example.org',)
+            ).fetchone(), (True,True,False,'open-web'))
+            self.assertEqual(db.execute(
+                "SELECT watch_url FROM mobster_video_watch_job WHERE origin=%s", ('https://new.example.org',)
+            ).fetchone(), (url,))
+
     def test_public_metadata_indexing_counts_as_discovery_progress(self):
         url = 'https://archive.org/details/ocean-currents'
         hit = row('Ocean currents', url, provider='archive')
