@@ -82,7 +82,7 @@ native evidence below for scope and limitations.
 
 | Stage | Current disposition |
 | --- | --- |
-| 1 | ACTIVE: real cold-start demand gateway 5/5 on small workload; independent publisher/topic breadth and Google lane unverified |
+| 1 | ACTIVE: real cold-start gateway 5/5 with catalogues; independent web demand discovered 7 domains and processed 15/19 jobs but 0/1 verified results; Google lane unverified |
 | 2 | PARTIAL: native frontier demonstrated; scaling/recovery integration outstanding |
 | 3 | PARTIAL: native snapshot projection demonstrated; continuous coverage not proved |
 | 4 | PARTIAL: existing recrawl scheduling; longitudinal verification outstanding |
@@ -200,8 +200,22 @@ The next repair puts public web hints directly into the existing
 transactional frontier, removing duplicate direct HTML verification and
 delayed batch enqueue. Three bounded workers claim different origins via
 the existing per-origin leases/cooldowns, not three new crawlers. Strict
-screened and provider API evidence lanes remain unchanged. Verify native
-concurrent claims and repeat the same real query before claiming progress.
+screened and provider API evidence lanes remain unchanged. Build #11 at a7eed82: 67/67 focused native tests passed (including
+concurrent distinct-origin leases and deferred web validation). Repeated
+the same actual general-web-only Hindi Python query without catalogue
+providers or seeded index: 8 hints, 7 relevant across 7 publisher domains,
+7 eligible queued. WAT 8/8, 16 hints, six additional origins, 12 jobs.
+At 26.667s 13 origins and 19 durable typed jobs: 4 pending, 6 retry,
+9 withdrawn outcomes, 15 processed versus 5 processed in #10; no
+verified visible records. The upstream search call took 419ms vs 5745ms
+in #10, not an attributable latency improvement or serving success.
+The native lease parallelism is verified and the observed pending queue
+drained faster; release gate is still false. Next fix actual primary-video
+acquisition: discover relevant video links from public nonvideo candidate
+pages through the existing observer/frontier, without promoting articles,
+course navigation or embeds as results, and preserve publisher access
+policy. Do not repeat catalogue-only or snapshot-only tests as a primary
+milestone. No production mutation, merge or paid activation.
 
 Historical checkpoint (retained): Stage 1 is in progress, not complete. The existing repository already has
 Rust crawl/recrawl, SQLite frontier, WARC/Tantivy, snapshot export/import,
