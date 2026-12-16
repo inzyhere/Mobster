@@ -99,7 +99,7 @@ def validate_response(raw, params):
 
 
 class SearchGateway:
-    def __init__(self, application, *, enabled=False, index_connection_factory=None, rust_enabled=True, cursor_secret=None, authenticate_bearer=None, profile_loader=None, vector_enabled=False, semantic=None, safe_only=False, discovery=None, live_wait=False):
+    def __init__(self, application, *, enabled=False, index_connection_factory=None, rust_enabled=True, cursor_secret=None, authenticate_bearer=None, profile_loader=None, vector_enabled=False, semantic=None, safe_only=False, discovery=None, live_wait=False, public_index=False):
         self.application = application
         self.authenticate_bearer = authenticate_bearer
         self.profile_loader = profile_loader
@@ -107,12 +107,13 @@ class SearchGateway:
         self.semantic = semantic
         self.enabled = enabled
         self.index_connection_factory = index_connection_factory
-        self.safe_only = safe_only
-        self.discovery = discovery if safe_only else None
+        self.safe_only = safe_only or public_index
+        self.index_policy = {'public_index': True} if public_index else ({'safe_only': True} if safe_only else {})
+        self.discovery = discovery if self.safe_only else None
         self.live_wait = live_wait
         # The legacy Rust lane has no persisted review metadata. It must not
         # bypass the general-audience policy, including suggestions.
-        self.rust_enabled = rust_enabled and not safe_only
+        self.rust_enabled = rust_enabled and not self.safe_only
         self.cursor_codec=VideoSearchCursor(cursor_secret) if cursor_secret is not None else None
         self.slots = BoundedSemaphore(4)
         # No environment proxies, redirects, credentials or caller-selected host.
@@ -209,7 +210,7 @@ class SearchGateway:
                 with self.index_connection_factory() as db:
                     with db.cursor() as cur:
                         cur.execute("SET LOCAL statement_timeout='1500ms'")
-                    result=search_index(db,query,position,count,**({'safe_only':True} if self.safe_only else {}),
+                    result=search_index(db,query,position,count,**self.index_policy,
                                         **({'suggestions':True} if params.get('kind')=='suggest' else {}))
                     # Default coverage signal is a shared public topic count,
                     # never an account history event or arbitrary query text.
@@ -244,7 +245,7 @@ class SearchGateway:
                             with self.index_connection_factory() as db:
                                 with db.cursor() as cur:
                                     cur.execute("SET LOCAL statement_timeout='1000ms'")
-                                result = search_index(db,query,position,count,safe_only=True)
+                                result = search_index(db,query,position,count,**self.index_policy)
                     except Exception as error:
                         logging.warning('Video discovery dispatch failed=%s', type(error).__name__)
                         discovery_state = "unavailable"
@@ -273,7 +274,7 @@ class SearchGateway:
                     with self.index_connection_factory() as db:
                         with db.cursor() as cur:
                             cur.execute("SET LOCAL statement_timeout='1500ms'")
-                        return recall(db,query,position,count,**({'safe_only':True} if self.safe_only else {}))
+                        return recall(db,query,position,count,**self.index_policy)
                 retrieval.append(("vector",vector))
             if self.semantic is not None and self.index_connection_factory is not None and not episode(query) and limit>=2:
                 def semantic(count,position):
@@ -282,7 +283,7 @@ class SearchGateway:
                     with self.index_connection_factory() as db:
                         with db.cursor() as cur:
                             cur.execute("SET LOCAL statement_timeout='1500ms'")
-                        return recall(db,encoder,threshold,query,position,count,**({'safe_only':True} if self.safe_only else {}))
+                        return recall(db,encoder,threshold,query,position,count,**self.index_policy)
                 retrieval.append(("semantic",semantic))
             if not retrieval:
                 return self.reply(start_response,"503 Service Unavailable",{"code":"index_unavailable"})
