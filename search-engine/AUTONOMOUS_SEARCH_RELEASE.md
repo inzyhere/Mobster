@@ -368,3 +368,30 @@ To reproduce on Termux from the PR checkout:
     PYTHONPATH="$PWD:$PWD/backend" python search-engine/tools/verify_video_discovery.py --wat-only
 No merge/deployment, production changes or APK/CI activity. Stage 1 remains
 in progress pending real seed yield and domain diversity evidence.
+
+## Stage 1 host-diversity checkpoint
+
+Before this change read AGENTS.md, MOBSTER_GLOBAL_SEARCH_ROADMAP.md,
+the relevant replacement/release documentation, current WAT source and
+tests; compared canonical HEAD 82857c21 with the active PR (77 commits
+ahead, zero behind after implementation). The last actual live evidence
+remains 2/5 successful queries, not a verified global corpus.
+
+The WAT sampler previously stopped as soon as it encountered enough URLs,
+so a single site could fill the entire sample. Now it scans within the
+same 16 MiB expansion limit, collects at most 128 exact hosts and four
+distinct candidates per host, and returns round-robin across hosts.
+Candidate output is bounded at 1–128 (default 32). Exact-host fairness is
+not registered-domain fairness. No change to public serving eligibility,
+crawl permission, or existing index/queue contracts.
+
+Source reference: https://www.commoncrawl.org/get-started
+and https://github.com/commoncrawl/cc-pyspark/blob/main/wat_extract_links.py.
+Added a regression fixture for host skew and invalid candidate budgets.
+Five isolated assertions passed on the copied updated extraction function
+using the recovered snapshot's watch-target validator and canonical URL
+helper; not an exact full current-module or full-branch test. Fresh git
+ls-remote failed DNS resolution in the current runtime. Live WAT retrieval
+and the complete fixture suite must be run in the network-capable Termux
+checkout before Stage 1 can be closed. No new database schema, production
+writes, paid services, APK build, CI, merge or deployment.
