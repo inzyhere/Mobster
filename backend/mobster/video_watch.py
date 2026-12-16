@@ -20,8 +20,10 @@ def target(url):
         return False
     p = urlsplit(url)
     if p.hostname in {'youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be'}:
-        # Only canonical single-video identities may enter the frontier.
-        return canonical_youtube_watch(url) == url
+        # Keep existing query-free single-video targets valid. For watch
+        # query strings accept only the normalized public video identity.
+        canonical = canonical_youtube_watch(url)
+        return bool(canonical and (not p.query or canonical == url))
     return (not p.fragment and not p.query and p.netloc == p.hostname
             and len(p.hostname) <= 253 and len(url.encode()) <= 2048
             and re.fullmatch(r'/[\w./~-]+', p.path) is not None
