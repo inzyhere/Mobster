@@ -113,18 +113,46 @@ def metadata_video_hint(page, html):
     return any(public_url(x) for x in players) and any(public_url(x) for x in images)
 
 
-def extract_urls(raw, *, limit=32):
-    """Select distinct public watch hints fairly across hosts.
+def remember_hint(hosts, url, strong):
+    """Bound per-origin hints; archived video evidence can replace weak hints."""
+    host = urlsplit(url).hostname
+    if host not in hosts and len(hosts) >= 128:
+        return
+    bucket = hosts.setdefault(host, {})
+    if url in bucket:
+        bucket[url] = bucket[url] or strong
+    elif len(bucket) < 4:
+        bucket[url] = strong
+    elif strong:
+        weak = next((u for u, evidence in reversed(tuple(bucket.items())) if not evidence), None)
+        if weak is not None:
+            del bucket[weak]
+            bucket[url] = True
 
-    Preserve the archive's ordering within each host, but rotate across
-    hosts before taking second candidates. Never treat hints as reviews.
-    """
+
+def select_hints(hosts, limit):
+    """Prefer evidence across origins, then fair URL-shaped fallback."""
+    selected = []
+    for strong in (True, False):
+        groups = [tuple(u for u, evidence in bucket.items() if evidence == strong)
+                  for bucket in hosts.values()]
+        for offset in range(4):
+            for group in groups:
+                if offset < len(group):
+                    selected.append((group[offset], strong))
+                    if len(selected) == limit:
+                        return selected
+    return selected
+
+
+def extract_hints(raw, *, limit=32):
+    """Preserve archived video evidence separately from weak URL-shape hints."""
     if type(limit) is not int or not 1 <= limit <= 128:
         raise ValueError('invalid candidate budget')
     hosts = {}
     consumed = 0
     with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
-        while consumed < MAX_EXPANDED and len(hosts) < 128:
+        while consumed < MAX_EXPANDED:
             try:
                 line = stream.readline(min(1024 * 1024, MAX_EXPANDED-consumed))
             except EOFError:
@@ -143,34 +171,49 @@ def extract_urls(raw, *, limit=32):
                 html = envelope['Payload-Metadata']['HTTP-Response-Metadata']['HTML-Metadata']
                 if not isinstance(page, str) or not isinstance(html, dict):
                     continue
-                candidates = [page]
+                # An explicit non-video page type is contrary evidence for
+                # a self-URL hint, even when its path contains /videos/.
+                # Ordinary outbound links remain discovery hints.
+                head = html.get('Head')
+                metas = head.get('Metas', []) if isinstance(head, dict) else []
+                kinds = set()
+                directives = set()
+                if isinstance(metas, list):
+                    for meta in metas[:256]:
+                        if not isinstance(meta, dict):
+                            continue
+                        key = meta.get('property') or meta.get('name')
+                        value = meta.get('content')
+                        if not isinstance(key, str) or not isinstance(value, str):
+                            continue
+                        if key.lower() == 'og:type':
+                            kinds.add(value.strip().lower())
+                        if key.lower() in ('robots', 'mobsterbot', 'mobstervideobot'):
+                            directives.update(re.findall(r'[a-z]+', value.lower()))
+                opted_out = bool(directives & {'noindex','none','noarchive','nosnippet','noimageindex','nofollow'})
+                strong = metadata_video_hint(page, html)
+                canonical = canonical_youtube_watch(page) or page
+                if not opted_out and (strong or (not kinds and target(canonical))):
+                    remember_hint(hosts, canonical, strong)
+                if directives & {'nofollow','none'}:
+                    continue
                 links = html.get('Links', [])
                 if isinstance(links, list):
                     for link in links[:100]:
                         if (isinstance(link, dict) and link.get('path') == 'A@/href'
                                 and isinstance(link.get('url'), str)
                                 and 'nofollow' not in str(link.get('rel', '')).lower()):
-                            candidates.append(urljoin(page, link['url']))
-                for value in candidates:
-                    url = canonical_youtube_watch(value) or value
-                    if target(url) or (value == page and metadata_video_hint(page, html)):
-                        host = urlsplit(url).hostname
-                        if host not in hosts and len(hosts) >= 128:
-                            break
-                        bucket = hosts.setdefault(host, {})
-                        if len(bucket) < 4:
-                            bucket[url] = None
+                            value = urljoin(page, link['url'])
+                            url = canonical_youtube_watch(value) or value
+                            if url != canonical and target(url):
+                                remember_hint(hosts, url, False)
             except (ValueError, TypeError, KeyError, AttributeError):
                 continue
-    selected = []
-    groups = [tuple(bucket) for bucket in hosts.values()]
-    for offset in range(4):
-        for group in groups:
-            if offset < len(group):
-                selected.append(group[offset])
-                if len(selected) == limit:
-                    return tuple(selected)
-    return tuple(selected)
+    return select_hints(hosts, limit)
+
+
+def extract_urls(raw, *, limit=32):
+    return tuple(url for url, _ in extract_hints(raw, limit=limit))
 
 
 def snapshot_candidates(*, reader=read_prefix, now=None, samples=1):
@@ -180,29 +223,19 @@ def snapshot_candidates(*, reader=read_prefix, now=None, samples=1):
     failures = 0
     for path in paths:
         try:
-            urls = extract_urls(reader(DATA + path, MAX_SAMPLE), limit=128 if samples > 1 else 32)
+            hints = extract_hints(reader(DATA + path, MAX_SAMPLE), limit=128 if samples > 1 else 32)
         except (OSError, ValueError, EOFError):
             failures += 1
             continue
-        for url in urls:
-            host = urlsplit(url).hostname
-            if host not in hosts and len(hosts) >= 128:
-                continue
-            bucket = hosts.setdefault(host, {})
-            if len(bucket) < 4:
-                bucket[url] = None
+        for url, strong in hints:
+            remember_hint(hosts, url, strong)
     if paths and failures == len(paths):
         raise OSError('all WAT samples unavailable')
-    result = []
-    groups = [tuple(bucket) for bucket in hosts.values()]
-    budget = 32 if samples == 1 else 128
-    for i in range(4):
-        for group in groups:
-            if i < len(group):
-                result.append(group[i])
-                if len(result) == budget:
-                    return tuple(result)
-    return tuple(result)
+    selected = select_hints(hosts, 32 if samples == 1 else 128)
+    logging.info('WAT samples=%d failed=%d evidence_hints=%d shape_hints=%d',
+                 len(paths), failures, sum(strong for _, strong in selected),
+                 sum(not strong for _, strong in selected))
+    return tuple(url for url, _ in selected)
 
 
 def discover_once(connect, *, reader=read_prefix):
