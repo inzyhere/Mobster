@@ -8,12 +8,14 @@ from contextlib import closing
 import sqlite3
 from datetime import datetime, timezone
 import fcntl
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
 import shutil
 import time
 from urllib.parse import urlsplit, parse_qsl
+from urllib.error import HTTPError, URLError
 
 from discover_video_publishers import approved_hosts, atomic_write, load_state
 from video_discovery_cycle import cycle, publisher_inventory, group
@@ -21,6 +23,7 @@ from mobster.video_search import public_url, document_page
 from video_ingestion import read_lines, candidate_host
 from video_dataset_rotation import rotate, cached_seed_files
 from common_crawl_cdx_manifest import latest_collection
+from common_crawl_index_sample import DownloadDeferred
 from bulk_video_archive import bootstrap
 from federated_video_catalogue import discover_with_bootstrap
 from public_topic_catalogue import discover_topics
@@ -292,6 +295,14 @@ def pending_wat(work, *, acquire=None, now=None):
     return path,urls
 
 
+def temporary_dataset_error(exc):
+    # HTTPError subclasses URLError. Permanent HTTP failures and local
+    # integrity/configuration/storage errors must not be treated as retries.
+    if isinstance(exc,HTTPError):
+        return exc.code in (408,429,500,502,503,504)
+    return isinstance(exc,(DownloadDeferred,TimeoutError,ConnectionError,URLError,HTTPException))
+
+
 def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900,
               pages=100,seconds=120,max_maps=2,crawl_rounds=1,dsn=None,encoder=None,
               run_cycle=cycle,run_publish=publish,sleep=time.sleep,auto_discover=False,
@@ -325,9 +336,19 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
             raise ValueError("archive bootstrap requires automatic discovery")
         if not 1<=archive_limit<=999 or not 1<=archive_mib<=256 or len(archive_parquet)>16:
             raise ValueError("invalid archive bootstrap budget")
+        dataset_status="disabled" if not dataset_crawl else "ok"
+        dataset_error=None
         if dataset_crawl=='latest':
-            dataset_crawl=latest_collection()
-            print(json.dumps({'selected_collection':dataset_crawl}),flush=True)
+            try:
+                dataset_crawl=latest_collection()
+                print(json.dumps({'selected_collection':dataset_crawl}),flush=True)
+            except Exception as exc:
+                if not temporary_dataset_error(exc):
+                    raise
+                dataset_status="deferred"
+                dataset_error=type(exc).__name__
+                if isinstance(exc,HTTPError):
+                    exc.close()
         if lightweight_cdx and not auto_discover:
             raise ValueError('lightweight CDX requires automatic discovery')
         cdx_selection_status="disabled" if not lightweight_cdx else "ok"
@@ -371,11 +392,26 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
                         continue
                 stage="discovery"
                 rotated=[]
-                if dataset_crawl:
+                if dataset_crawl and dataset_status!="deferred":
                     stage="dataset"
-                    rotated=rotate(work/"datasets"/dataset_crawl,dataset_crawl,max_mib=dataset_mib,
-                                   max_partitions=dataset_partitions,existing=existing_samples)
+                    try:
+                        rotated=rotate(work/"datasets"/dataset_crawl,dataset_crawl,max_mib=dataset_mib,
+                                       max_partitions=dataset_partitions,existing=existing_samples)
+                    except Exception as exc:
+                        if not temporary_dataset_error(exc):
+                            raise
+                        # Never retry an interrupted optional acquisition in
+                        # this invocation. Keep committed inputs and native
+                        # frontier available; preserve partial download state.
+                        dataset_status="deferred"
+                        dataset_error=type(exc).__name__
+                        if isinstance(exc,HTTPError):
+                            exc.close()
                     stage="discovery"
+                if dataset_status=="deferred":
+                    print(json.dumps({"dataset_status":dataset_status,
+                                      "dataset_error_type":dataset_error,
+                                      "rotation_retry_in_invocation":False}),flush=True)
                 cached=cached_seed_files(work) if auto_discover else []
                 inputs=list(dict.fromkeys(Path(p).resolve() for p in [*candidate_files,*rotated,*cached]))
                 extra=list(dict.fromkeys(u for path in inputs for u in read_lines(path)))
@@ -481,6 +517,7 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
                     clear_pending_publication(work)
                 last={"cycle":n+1,"status":"ok",**result,**publication,"archive_status":archive_status,
                       "cdx_collection_status":cdx_selection_status,
+                      "dataset_status":dataset_status,"dataset_error_type":dataset_error,
                       "last_exported_snapshot":last_exported_snapshot,
                       "last_exported_records":last_exported_records}
             except Exception as exc:
