@@ -328,6 +328,29 @@ class DurableTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT state FROM mobster_video_demand').fetchone(), ('limited',))
             self.assertEqual(coverage(db)['general'], 0)
 
+    def test_public_metadata_search_without_positive_review(self):
+        from backend.mobster.video_index import search_index
+        from backend.mobster.crawled_video_snapshot import import_snapshot
+        from datetime import datetime, timezone
+        origin = 'https://public.example.org'
+        url = origin + '/watch/1'
+        stamp = datetime.now(timezone.utc)
+        with self.connect() as db:
+            import_snapshot(db, [(identity(url), url, url, 'public.example.org',
+                                  'Ocean currents', origin+'/picture.jpg', 180,
+                                  None, None, None, stamp)])
+            rows, _ = search_index(db, 'ocean currents', 0, 10, public_index=True)
+            self.assertEqual([r['url'] for r in rows], [url])
+            self.assertEqual(search_index(db, 'ocean currents', 0, 10, safe_only=True)[0], [])
+            self.assertEqual(coverage(db)['general'], 0)
+            register(db, origin, watch=True)
+            db.execute("UPDATE mobster_video_crawl_source SET enabled=false WHERE origin=%s", (origin,))
+            self.assertEqual(search_index(db, 'ocean currents', 0, 10, public_index=True)[0], [])
+            db.execute("UPDATE mobster_video_crawl_source SET enabled=true WHERE origin=%s", (origin,))
+            apply_reviews(db, [dict(canonical_key=identity(url), observed_at=stamp.isoformat(),
+                                    classification='blocked')], source='test')
+            self.assertEqual(search_index(db, 'ocean currents', 0, 10, public_index=True)[0], [])
+
     def test_readiness_tracks_existing_validation_without_exposing_urls(self):
         from backend.mobster.video_safety_review import admission_readiness
         from backend.mobster.crawled_video_snapshot import import_snapshot
