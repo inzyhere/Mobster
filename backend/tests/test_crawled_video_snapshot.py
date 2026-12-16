@@ -108,3 +108,25 @@ class CrawlProjectionTests(unittest.TestCase):
             self.assertEqual(counts[reason],1)
         self.assertEqual(counts.get("invalid_video_row",0)+
                          counts.get("nonspecific_video_metadata",0),1)
+
+
+    def test_description_completeness_counts_only_selected_eligible_rows(self):
+        now=datetime(2026,12,14,tzinfo=timezone.utc)
+        base={"url":"https://example.org/watch/one","fetchedUrl":"https://example.org/watch/one",
+              "title":"Ocean currents documentary","thumbnail":"https://example.org/covers/123.jpg",
+              "observedAt":int((now-timedelta(days=1)).timestamp())}
+        def record(name,**kw):
+            url="https://example.org/watch/"+name
+            return dict(base,url=url,fetchedUrl=url,**kw)
+        records=[base,dict(base,description="समुद्र की धाराएँ",observedAt=int(now.timestamp())),
+                 record("two",description="海"*400),
+                 record("three",description=123),record("four"),
+                 record("five",description="\x00"),
+                 dict(base,url="invalid",description="not eligible")]
+        raw=json.dumps({"version":1,"kind":"crawler_video_snapshot",
+                        "admission":"primary-video-v1","records":records}).encode()
+        counts={}
+        docs=parse_snapshot(raw,now,metadata_diagnostics=counts)
+        self.assertEqual(docs,parse_snapshot(raw,now))
+        self.assertEqual(len(docs),5)
+        self.assertEqual(counts,{"description_present":1,"description_invalid":3,"description_missing":1})
