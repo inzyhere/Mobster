@@ -64,6 +64,20 @@ class WatchTests(unittest.TestCase):
                      page()+'<meta name="robots" content="noindex">'):
             self.assertIsNone(parse(html))
 
+    def test_structured_video_variants_and_cdn_metadata(self):
+        for kind in (['Thing', 'VideoObject'], 'https://schema.org/VideoObject', 'schema:VideoObject'):
+            for thumbnail in (['https://cdn.example.org/photo.jpg'],
+                              {'@type': 'ImageObject', 'contentUrl': 'https://cdn.example.org/photo.jpg'}):
+                result = parse(page(**{'@type': kind, 'thumbnailUrl': thumbnail,
+                                      'embedUrl': 'https://player.example.org/embed/1'}))
+                self.assertEqual(result.thumbnail, 'https://cdn.example.org/photo.jpg')
+                self.assertEqual(result.title, 'Ocean currents')
+        self.assertIsNotNone(parse(page().replace(URL, '/watch/1', 1)))
+        self.assertIsNotNone(parse(page().replace('video.other', 'video')))
+        self.assertIsNone(parse(page(**{'@type': ['VideoObject', 'NewsArticle']})))
+        self.assertIsNone(parse(page(thumbnailUrl=['https://127.0.0.1/photo.jpg'])))
+        self.assertIsNone(parse(page(embedUrl='https://127.0.0.1/embed/1')))
+
     def test_private_or_non_video_targets(self):
         for url in (URL+'?token=example', URL+'/../secret', URL+'#player', URL+'.mp4',
                     'https://127.0.0.1/watch/1', ORIGIN+'/articles/watch/2', ORIGIN):
@@ -109,7 +123,7 @@ class WatchTests(unittest.TestCase):
             return observe(URL, ORIGIN, fetcher=reader, sleep=lambda _: None)
         for html in (b'<html>Temporary page</html>',
                      page().replace('video.other', 'website').encode(),
-                     page(thumbnailUrl='https://cdn.example.org/photo.jpg').encode()):
+                     page(thumbnailUrl='https://cdn.example.org/logo.jpg').encode()):
             with self.assertRaisesRegex(ValueError, 'inconclusive'):
                 check(html)
         for html in (page().encode()+b'<meta name="robots" content="noindex">',
