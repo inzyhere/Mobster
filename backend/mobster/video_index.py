@@ -134,7 +134,13 @@ def import_documents(connection,documents):
     return len(documents)
 
 
-def search_index(connection,query,page,count,*,safe_only=False,suggestions=False):
+def retrieval_source(*,safe_only=False,public_index=False):
+    if public_index:
+        return "mobster_public_video_search_document"
+    return "mobster_general_video_search_document" if safe_only else "mobster_video_search_document"
+
+
+def search_index(connection,query,page,count,*,safe_only=False,public_index=False,suggestions=False):
     if type(page) is not int or not 0<=page<=100 or type(count) is not int or not 1<=count<=20:
         raise ValueError("invalid index page")
     requested_season=season_intent(query)
@@ -146,7 +152,7 @@ def search_index(connection,query,page,count,*,safe_only=False,suggestions=False
     normalized=unicodedata.normalize("NFKC",query).casefold().strip()
     cjk_parts,other_parts=cjk_query_parts(query) if requested_season is None else ([],[])
     cjk=bool(cjk_parts)
-    source="mobster_general_video_search_document" if safe_only else "mobster_video_search_document"
+    source=retrieval_source(safe_only=safe_only,public_index=public_index)
     prefix=suggestion_terms(query) if suggestions else None
     with connection.cursor() as cur:
         if prefix:
