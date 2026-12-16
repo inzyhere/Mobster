@@ -3049,10 +3049,15 @@ fn export_video_snapshot(data_dir: &Path, output: &Path, sharded: bool) -> Resul
             if !sharded && records.len() >= MAX_EXPORT {
                 return Err(anyhow!("snapshot exceeds 5000 records; use the local Tantivy node for larger indexes"));
             }
+            // Carry only the existing publisher video description, never
+            // arbitrary page body, navigation text or a generated summary.
+            // Old index entries without this stored field remain compatible.
+            let description = text(fields.video_description);
             records.push(serde_json::json!({
                 "url":url,"fetchedUrl":source,"title":title,"thumbnail":thumbnail,
                 "duration":text(fields.duration),"publishedAt":text(fields.published_at),
-                "observedAt":fetched
+                "observedAt":fetched,
+                "description":truncate_utf8(description.trim(), 1024)
             }));
             total += 1;
             if sharded && records.len() == SHARD_ROWS {
