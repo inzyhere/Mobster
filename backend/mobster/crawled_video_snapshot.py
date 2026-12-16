@@ -105,7 +105,9 @@ def parse_snapshot(raw,now=None,*,diagnostics=None,metadata_diagnostics=None):
             count("duplicate_within_shard")
         else:
             count("eligible_within_shard")
-        if previous is None or previous[-1]<observed:
+        if (previous is None or previous[-1]<observed
+                or (previous[-1]==observed and previous[:10]==doc[:10]
+                    and previous[10] is None and doc[10] is not None)):
             docs[key]=doc
             if metadata_diagnostics is not None:
                 descriptions[key]=description_status(record)
