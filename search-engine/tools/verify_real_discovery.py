@@ -1,8 +1,8 @@
-"""Exercise real free provider discovery against an empty disposable database.
+"""Exercise actual search requests against an empty disposable database.
 
 No production connection, seeded video records, paid API calls, or mock provider
-results. Exercises demand dispatch, persistence, and index ranking, not WSGI
-or the continuous maintenance worker. Requires native PostgreSQL and psycopg.
+results. Uses the production SearchGateway, Discovery and maintenance worker.
+Requires native PostgreSQL and psycopg. Results remain source-page metadata.
 """
 import json
 import logging
@@ -12,12 +12,14 @@ import sys
 import tempfile
 import threading
 import time
+from urllib.parse import urlencode
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from backend.tests.native_postgres import NativePostgres, native_available
 from backend.mobster.migrations import apply_migrations, migration_status
 from backend.mobster.video_demand import Discovery
+from backend.mobster.search_gateway import SearchGateway
 from backend.mobster.video_discovery_providers import Provider, providers
 from backend.mobster.video_index import search_index
 from backend.mobster.video_search import rank
@@ -74,38 +76,65 @@ def main():
                 initial = db.execute("SELECT count(*) FROM mobster_video_search_document").fetchone()[0]
                 if initial != 0:
                     raise RuntimeError("expected empty index")
-            service = Discovery(connect, os.urandom(32), sources)
+            secret = os.urandom(32)
+            service = Discovery(connect, secret, sources, public_index=True)
+            gateway = SearchGateway(None, enabled=True, public_index=True, rust_enabled=False,
+                                    index_connection_factory=connect, cursor_secret=secret,
+                                    discovery=service, live_wait=True)
+
+            def request(query):
+                status = []
+                body = gateway(dict(PATH_INFO='/search', REQUEST_METHOD='GET',
+                                    QUERY_STRING=urlencode({'q':query,'limit':10})),
+                               lambda code, headers: status.append(code))
+                if status != ['200 OK']:
+                    raise RuntimeError('search gateway failed: '+str(status))
+                value = json.loads(b''.join(body))
+                if not isinstance(value.get('results'), list):
+                    raise RuntimeError('invalid search response')
+                return value
+
             for query in QUERIES:
                 start = time.monotonic()
                 with connect() as db:
                     before, _ = search_index(db, query, 0, 10, public_index=True)
-                    state, ticket = service.consider(db, query, before)
-                future = service.dispatch(ticket)
-                outcome = future.result(timeout=180) if future is not None else state
+                    before_total = db.execute("SELECT count(*) FROM mobster_public_video_search_document").fetchone()[0]
+                first = request(query)
+                result = first
+                polls = 0
+                while not result['results'] and time.monotonic()-start < 25:
+                    if result.get('discovery') == 'limited':
+                        break
+                    time.sleep(2)
+                    result = request(query)
+                    polls += 1
                 with connect() as db:
-                    rows, _ = search_index(db, query, 0, 10, public_index=True)
-                    matches = rank(query, rows)
                     indexed = db.execute("SELECT count(*) FROM mobster_video_search_document").fetchone()[0]
                     visible = db.execute("SELECT count(*) FROM mobster_public_video_search_document").fetchone()[0]
-                check = {"query": query, "initial_results": len(rank(query, before)),
-                         "discovery": outcome, "indexed_total": indexed,
-                         "public_visible_total": visible, "results": [
-                             {"title": item["title"], "url": item["url"]} for item in matches],
-                         "elapsed_ms": round((time.monotonic()-start)*1000)}
+                    origins = db.execute("SELECT count(*) FROM mobster_video_crawl_source").fetchone()[0]
+                    jobs = db.execute("SELECT count(*) FROM mobster_video_watch_job").fetchone()[0]
+                check = {"query":query,"initial_results":len(rank(query,before)),
+                         "first_response_results":len(first['results']),
+                         "first_discovery":first.get('discovery'),"discovery":result.get('discovery'),
+                         "polls":polls,"indexed_total":indexed,"public_visible_total":visible,
+                         "public_visible_before":before_total,"automatic_origins":origins,
+                         "durable_watch_jobs":jobs,"results":[
+                             {"title":item["title"],"url":item["url"]} for item in result['results']],
+                         "elapsed_ms":round((time.monotonic()-start)*1000)}
                 checks.append(check)
-                print(json.dumps(check, ensure_ascii=False), flush=True)
+                print(json.dumps(check,ensure_ascii=False),flush=True)
                 # Respect the shared free-provider minimum interval.
                 time.sleep(max(p.interval for p in sources)+0.1)
         finally:
             if service is not None:
-                service.workers.shutdown(wait=True, cancel_futures=True)
-                service.network.shutdown(wait=True, cancel_futures=True)
-                service.sitemaps.shutdown(wait=True, cancel_futures=True)
+                service.close()
             pg.cleanup()
     passed = bool(checks) and all(c["results"] for c in checks)
     print(json.dumps({"queries_with_results": sum(bool(c["results"]) for c in checks),
                       "queries": len(checks), "provider_calls": len(events),
-                      "passed": passed}, indent=2), flush=True)
+                      "gateway_requests":True, "initial_index_records":0,
+                      "all_queries_returned_results":passed, "release_passed":False,
+                      "passed":passed}), flush=True)
     return 0 if passed else 1
 
 
