@@ -155,7 +155,7 @@ def read_json(opener,url,limit=MAX_BYTES):
     return json.loads(data)
 
 
-def peertube_page(opener,query,page,count):
+def peertube_page(opener,query,page,count,*,evidence=False):
     data=read_json(opener,PEERTUBE+"?"+urlencode({"search":query,"start":page*count,
         "count":count,"sort":"-match","nsfw":"false"}))
     if not isinstance(data,dict) or not isinstance(data.get("data"),list) or len(data["data"])>count or type(data.get("total")) is not int:
@@ -173,7 +173,10 @@ def peertube_page(opener,query,page,count):
         candidate=row(video["title"],video["sourcePage"],thumbnail=thumb,
             duration=raw.get("duration"),published=raw.get("publishedAt"),
             creator=video.get("creator"),provider="PeerTube")
-        if candidate: out.append(candidate)
+        if candidate:
+            if evidence:
+                candidate['provider_video_uuid']=video['id'].split(':',1)[1]
+            out.append(candidate)
     return out,(page+1)*count<data["total"] and bool(data["data"])
 
 
