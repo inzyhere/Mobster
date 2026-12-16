@@ -52,9 +52,24 @@ INTENT_PROBES = (
     "why does my bike stop when i release the clutch",
 )
 
+# Additional diagnostics, not a new release requirement or discovery seeds.
+MIXED_LANGUAGE_PROBES = (
+    "AAI ko hindi translation kya hai aur iske maayne batao",
+    "why does my phone ophen restart while charging",
+    "pyhton की list reverse कैसे करें",
+    "camera focus ठीक करने का easy तरीका",
+    "ye Urdu shayari کا مطلب हिंदी में",
+    "cómo cambiar el battery de mi laptop",
+    "日本語 interview English subtitles",
+    "SRK का old interveiw about acting",
+)
+
+
 def evaluation_queries(path=None):
     if path is None:
-        return [(q,"smoke") for q in QUERIES]+[(q,"synthetic_intent") for q in INTENT_PROBES]
+        return ([(q,"smoke") for q in QUERIES]
+                +[(q,"synthetic_intent") for q in INTENT_PROBES]
+                +[(q,"mixed_language_diagnostic") for q in MIXED_LANGUAGE_PROBES])
     with path.open("rb") as stream:
         raw=stream.read(65537)
     if len(raw)>65536:
@@ -354,7 +369,7 @@ def main():
                                  results=[dict(title=r["title"], url=r["url"],
                                                relevance_tier=r["relevance_tier"]) for r in results])
                     check["contextual_query_eligible"] = contextual_query(query)
-                    check["contextual_tier_results"] = sum(r["relevance_tier"]==28 for r in results) if contextual_query(query) else 0
+                    check["contextual_tier_results"] = sum(r["relevance_tier"] in (27,28) for r in results) if contextual_query(query) else 0
                     if included:
                         check.update(result_coverage(results, primary_keys))
                     checks.append(check)
@@ -363,7 +378,10 @@ def main():
             pg.cleanup()
     found = sum(bool(c["count"]) for c in checks)
     positive_control_pass = bool(controls) and all(c["expected_ranked"] for c in controls)
-    structural_pass = positive_control_pass and found == len(queries) and not any(c["duplicates"] for c in checks)
+    # Extra language diagnostics supplement the established gate, not extend it.
+    gate_checks = [c for c in checks if c["workload"]!="mixed_language_diagnostic"]
+    gate_found = sum(bool(c["count"]) for c in gate_checks)
+    structural_pass = positive_control_pass and gate_found == len(gate_checks) and not any(c["duplicates"] for c in gate_checks)
     if included:
         report(stage="query_coverage_attribution",
                queries_with_primary_matches=sum(bool(c["primary_snapshot_matches"]) for c in checks),
@@ -378,6 +396,7 @@ def main():
                mean_ms=round(sum(c["elapsed_ms"] for c in subset)/len(subset),2),
                relevance_judged=False)
     report(stage="batch_summary", queries=len(checks), nonempty=found,
+           structural_gate_queries=len(gate_checks), structural_gate_nonempty=gate_found,
            zero_result_rate=(len(checks)-found)/len(checks),
            mean_ms=round(sum(c["elapsed_ms"] for c in checks)/len(checks),2),
            positive_control_pass=positive_control_pass,
