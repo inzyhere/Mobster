@@ -1,8 +1,9 @@
 import tempfile
+import re
 from pathlib import Path
 import unittest
 from types import SimpleNamespace
-from open_web_video_seeds import export_candidates, select_candidates, select_candidates_cli
+from open_web_video_seeds import export_candidates, select_candidates, select_candidates_cli, WATCH, DOCUMENT
 
 try:
     import duckdb
@@ -34,6 +35,8 @@ class OpenWebSeedsTests(unittest.TestCase):
                                  ("two.org","/watch/3"),("three.org","/blog/video/4"),
                                  ("four.org","/collections/shorts/products/item"),
                                  ("five.org","/podcast/episode/1"),
+                                 ("eight.org","/on-demand/conference"),
+                                 ("nine.org","/podcasts"),
                                  ("six.org","/videos/category/page/2"),
                                  ("seven.org","/w/index.php/Person"),
                                  ("adult.example","/video/1")]:
@@ -41,8 +44,8 @@ class OpenWebSeedsTests(unittest.TestCase):
                            ["https://"+domain+path,domain,path])
             db.execute("COPY captures TO '"+str(file).replace("'","''")+"' (FORMAT PARQUET)")
             rows = select_candidates(db,[file],10,1)
-            self.assertEqual({domain for _,domain in rows},{"one.org","two.org"})
-            self.assertEqual(len(rows),2)
+            self.assertEqual({domain for _,domain in rows},{"one.org","two.org","five.org","eight.org"})
+            self.assertEqual(len(rows),4)
 
     def test_cli_uses_same_query_and_escapes_paths(self):
         def run(args,**kwargs):
@@ -64,3 +67,22 @@ class OpenWebSeedsTests(unittest.TestCase):
                 ("https://adult.example/video/3","adult.example")],output)
             self.assertEqual(report["candidate_urls"],1)
             self.assertTrue(report["publisher_review_required"])
+
+
+    def test_video_shaped_podcast_and_on_demand_paths(self):
+        for path in ("/podcast/episode/1","/podcasts/video/interview",
+                     "/on-demand/conference"):
+            self.assertIsNotNone(re.search(WATCH,path))
+            self.assertIsNone(re.search(DOCUMENT,path))
+        for path in ("/podcast","/podcasts","/on-demand"):
+            self.assertIsNone(re.search(WATCH,path))
+        for path in ("/blog/podcast/episode/1","/podcasts/category/video/one"):
+            self.assertIsNotNone(re.search(DOCUMENT,path))
+        with tempfile.TemporaryDirectory() as tmp:
+            output=Path(tmp)/"seeds.txt"
+            urls=["https://example.org/podcast/episode/1",
+                  "https://example.org/on-demand/conference"]
+            report=export_candidates([(u,"example.org") for u in urls],output)
+            self.assertEqual(output.read_text(),"".join(u+"\n" for u in urls))
+            self.assertEqual(report["candidate_urls"],2)
+            self.assertFalse(report["indexed"])
