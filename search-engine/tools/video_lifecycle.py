@@ -492,7 +492,8 @@ def main():
     p.add_argument("--rehearsal-host")
     p.add_argument("--embeddings",action="store_true")
     p.add_argument("--auto-discover",action="store_true",help="automatically expand bounded provisional crawl scope")
-    p.add_argument("--wat",action="store_true",help="enable bounded open-web WAT discovery")
+    p.add_argument("--wat",action=argparse.BooleanOptionalAction,default=None,
+                   help="enable or disable bounded open-web WAT discovery (default: enabled for host-free cold start without cached inputs)")
     p.add_argument("--federated-catalogue",action="store_true",help="include public federated publisher catalogue discovery")
     p.add_argument("--lightweight-cdx",help="rotate bounded public CDX range and publisher-prefix discovery; latest or collection ID")
     p.add_argument("--dataset-crawl",help="opt in to downloading additional URL-index partitions")
@@ -505,7 +506,12 @@ def main():
     args=p.parse_args()
     if args.approved_hosts is None:
         args.auto_discover=True
-        args.wat=True
+    if args.wat is None:
+        # Cached acquisition can resume entirely from its existing inputs.
+        # Preserve autonomous WAT cold start when no inputs are configured.
+        args.wat=(args.approved_hosts is None and not args.candidates
+                  and not args.dataset_crawl and not args.archive_parquet
+                  and not args.federated_catalogue and not args.lightweight_cdx)
     if args.wat and not args.auto_discover: p.error('WAT requires --auto-discover')
     if args.federated_catalogue and not args.auto_discover: p.error("federated catalogue requires --auto-discover")
     if args.archive_parquet and not args.auto_discover: p.error("archive bootstrap requires --auto-discover")
