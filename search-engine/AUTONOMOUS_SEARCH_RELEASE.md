@@ -869,3 +869,30 @@ The backend and local metadata-led nonstandard target support still
 differ. No new crawler, queue or database. No migration applied, merge,
 deployment, APK, or production writes. Actual live crawl and full
 integration tests are pending; no Termux request at this checkpoint.
+
+## Recrawl: distinguish missing evidence from actual removal
+
+Audited current roadmap, AGENTS, replacement/release docs, watch parser,
+durable frontier, snapshot importer and public view. Previous watch
+observer returned None for every metadata mismatch, causing the durable
+frontier to mark an already indexed video withdrawn even when the
+publisher merely used a different metadata format. This becomes more
+important as automatic origin coverage grows. Commit 812d7b6 separates
+explicit opt-out/access-denial/withdrawal from inconclusive evidence.
+A nonempty page with incomplete metadata now raises a retryable error;
+the existing failed-job path preserves the stored observation and its
+timestamp, without falsely extending freshness. Explicit robots denial,
+HTML opt-out, existing HTTP denial/removal rules and explicit
+access restrictions retain the withdrawal behavior. No new queue,
+ranking rule or arbitrary publisher restriction.
+
+Reconstructed the changed watch module in a disposable local copy;
+git hash-object matched exact pushed blob 2ee9a83a63705a6945ba7192165497079da61c42.
+Canonical URL and pinned transport blobs also matched. Executed eight
+isolated watch-observer fixture scenarios, all passed (three inconclusive,
+four withdrawn and one successful). Dependencies from older local
+checkout were used for unrelated video-search helpers, so this is not a
+full current-branch suite. Added watch and native PostgreSQL regression
+73df936; native integration execution pending. No production change,
+migration, APK or deployment. Still outstanding: broader structured
+metadata support and actual live freshness/coverage verification.
