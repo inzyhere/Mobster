@@ -364,3 +364,29 @@ class LifecycleTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 lifecycle(root/"binary",root/"data",root/"work",hosts,[],
                           crawl_rounds=0,run_cycle=crawl)
+
+
+    def test_alternate_exact_origins_do_not_starve_new_publisher_groups(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            primary=[f"https://multi{i}.org/watch/{j}" for i in range(220)
+                     for j in range(2)]
+            singleton=[f"https://single{i}.org/watch/one" for i in range(20)]
+            alias=["https://www.base.org/watch/one","https://www.other.org/watch/two"]
+            hosts,batch,added=expand_scope(root,root,["base.org","other.org"],
+                                           primary+singleton+alias)
+            self.assertEqual(len(added),12)
+            self.assertTrue({"www.base.org","www.other.org"}<=set(added))
+            self.assertEqual(sum(h.startswith("single") for h in added),3)
+            self.assertEqual(sum(h.startswith("multi") for h in added),7)
+            self.assertTrue(set(added)<=set(batch))
+            self.assertTrue({"base.org","other.org"}<=set(hosts))
+            _,_,again=expand_scope(root,root,[],primary+singleton+alias)
+            self.assertFalse(set(again)&set(added))
+
+    def test_no_invented_alternate_origin(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            hosts,_,added=expand_scope(root,root,["base.org"],[])
+            self.assertEqual(hosts,["base.org"])
+            self.assertEqual(added,[])
