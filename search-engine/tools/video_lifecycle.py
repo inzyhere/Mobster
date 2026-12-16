@@ -370,13 +370,14 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
                         if n+1<cycles: sleep(interval)
                         continue
                 stage="discovery"
+                rotated=[]
                 if dataset_crawl:
                     stage="dataset"
-                    rotate(work/"datasets"/dataset_crawl,dataset_crawl,max_mib=dataset_mib,
-                           max_partitions=dataset_partitions,existing=existing_samples)
+                    rotated=rotate(work/"datasets"/dataset_crawl,dataset_crawl,max_mib=dataset_mib,
+                                   max_partitions=dataset_partitions,existing=existing_samples)
                     stage="discovery"
                 cached=cached_seed_files(work) if auto_discover else []
-                inputs=list(dict.fromkeys(Path(p).resolve() for p in [*candidate_files,*cached]))
+                inputs=list(dict.fromkeys(Path(p).resolve() for p in [*candidate_files,*rotated,*cached]))
                 extra=list(dict.fromkeys(u for path in inputs for u in read_lines(path)))
                 if cached:
                     print(json.dumps({"local_dataset_files":len(cached),
