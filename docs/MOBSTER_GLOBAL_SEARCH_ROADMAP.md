@@ -68,7 +68,7 @@ freshness without measured evidence.
 Stage 1 remains the active milestone. Subsequent-stage code exists but no
 stage is declared complete by implementation alone. Native metadata
 verification at 12b520c passed 144 Python and 234 Rust tests. Latest
-actual acquisition at 242309e passed 110 Python tests, acknowledged
+retained-corpus acquisition at 242309e passed 110 Python tests, acknowledged
 404 + 329 seeds across two cycles, and produced 256 eligible primary
 identities (+42 compared with the previous 214), two new indexed domains.
 Combined with historical snapshots: 1020 public records, 24 domains,
@@ -91,14 +91,27 @@ native evidence below for scope and limitations.
 | 7 | NOT PASSED: structural batch false; relevance and full cross-component checks outstanding |
 | 8 | PENDING: no merge/deploy until release evidence; last known rehearsal schema 090 and production 060 are historical observations, not a current ledger check |
 
-Next milestone evidence must come from a real resumed acquisition when
-the retained native frontier and network are available. Use existing
-cached data, the corrected bounded WAT multi-file path and global CDX;
-compare against the latest primary snapshot, not the older 214-record
-baseline. Collect source yield and retrieval timing with refreshed local
-planner statistics. No later-stage feature loop and no new numerical
-release gate. Do not bypass retry schedules or require repeated manual
-minor tests. Optional language and semantic diagnostics remain non-gating.
+A separate hosted Buildkite cold-start run at 05da8a7 (build #5)
+compiled the native Rust node and completed real acquisition with working
+DNS. WAT yielded 12 acknowledged hints; global CDX yielded zero, ordinary
+sitemaps offered 64 weak hints (eight acknowledged). Six origins were
+nominated, 20 seeds queued, 16 HTML pages archived, 13 primary snapshot
+records exported and projection-eligible; frontier 0 ready / 4 pending /
+16 done. The private checkpoint artifact exists, but durable restore and
+serving retrieval have not been verified. No DB applied. These are not
+13 incremental public results against the retained native corpus, whose
+last 1020-record / 24-domain / 1-of-26 query baseline remains unchanged.
+One nominated origin includes adult-content URLs; eligibility counts do
+not establish general-audience safety or playback authorization.
+
+Next milestone: restore the hosted checkpoint, honor persisted cooldowns,
+and measure another acquisition cycle from that state rather than a fresh
+bootstrap. Preserve the generated Cargo.lock. Separately recover the
+retained native corpus when available and compare against its latest
+primary snapshot, then measure retrieval with refreshed planner statistics.
+Confirm zero-cost hosted execution before another job. No later-stage
+feature loop, new gate, retry bypass, or repeated manual minor tests.
+Optional language and semantic diagnostics remain non-gating.
 
 Historical checkpoint (retained): Stage 1 is in progress, not complete. The existing repository already has
 Rust crawl/recrawl, SQLite frontier, WARC/Tantivy, snapshot export/import,
@@ -1971,3 +1984,30 @@ cargo, rustc, postgres, initdb, psycopg, pgserver, duckdb unavailable;
 DNS for GitHub, PyPI and data.commoncrawl.org fails. No live requests
 or actual coverage gain verified. No production write, merge, APK,
 new bulk download, owner command or stage transition.
+
+
+### Hosted native acquisition — Buildkite #5 (2026-12-17 IST)
+
+Buildkite private manual-only pipeline mobster-stage-1-verification,
+fixed commit 05da8a7a55545ebcf961e656a60c0f6bf5c66f00, linux-small agent.
+Build #5 passed; native debug compilation completed in 46.07s with seven
+nonfatal warnings. Generated an absent Cargo.lock in the isolated checkout,
+compiled with --locked and preserved the lockfile as an artifact. No tracked
+source change. Actual DNS and publisher HTTP requests succeeded; one
+publisher deferred under existing policy. Lifecycle reported cycle status
+ok, WAT 12, CDX 0, 64 weak sitemap candidates, 20 acknowledged seeds,
+17 processed, 16 archived and general-indexed, 13 primary records
+exported and eligible within one shard; all 13 had descriptions. No
+PostgreSQL projection applied, no query evaluation, no native test suite
+run, no retained Termux corpus loaded. Local dataset supplement reported
+unavailable and dataset status disabled. Raw acquisition includes adult
+URLs; existing admission policies are unchanged and safety not certified.
+
+Five artifacts uploaded successfully, including acquisition.log,
+cargo-build.log, generated Cargo.lock and checkpoint.tar.gz (889797 bytes).
+The checkpoint was not yet restored or inspected, and results must not be
+summed with historical serving coverage. Buildkite runtime proves the
+prior environment constraint can be bypassed through an independent
+hosted executor, not that Stage 1 is complete. Keep manual-only execution,
+no production writes, merge, APK, paid activation or new user commands.
+Build evidence: https://buildkite.com/inzy/mobster-stage-1-verification/builds/5
