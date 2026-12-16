@@ -110,6 +110,31 @@ class WatchTests(unittest.TestCase):
             self.assertFalse(list(_hints([{'title': 'Example video', 'link': url}], 'link')))
         self.assertTrue(target(canonical))
 
+    def test_google_structured_video_hint_routes_opaque_public_page_only(self):
+        from backend.mobster.video_discovery_providers import google, _hints
+        url = ORIGIN + '/programs/ocean-current'
+        item = {'title':'Ocean currents','link':url,
+                'pagemap':{'videoobject':[{'name':'Ocean currents','duration':'PT3M'}]}}
+        self.assertEqual(list(_hints([item], 'link')), [])
+        with patch.dict(os.environ, {'MOBSTER_GOOGLE_CX':'fixture','MOBSTER_GOOGLE_SEARCH_KEY':'fixture'}), \
+             patch('backend.mobster.video_discovery_providers._request', return_value={'items':[item]}):
+            rows = list(google('ocean currents'))
+        self.assertEqual(len(rows), 1)
+        self.assertTrue(rows[0]['_metadata_evidence'])
+        self.assertEqual(rows[0]['url'], url)
+        for invalid in (ORIGIN+'/articles/ocean', url+'?session=x', 'https://127.0.0.1/programs/ocean'):
+            self.assertEqual(list(_hints([dict(item,link=invalid)], 'link', structured_video=True)), [])
+
+    def test_public_listing_does_not_require_reuse_license(self):
+        from backend.mobster.video_provider_admission import inspect_public_watch
+        hit = {'url':URL, 'title':'Hint'}
+        observed = lambda *_: (parse(page()),2)
+        self.assertEqual(inspect_public_watch(hit, observer=observed), (None,None))
+        record, rating = inspect_public_watch(hit, observer=observed, public_metadata=True)
+        self.assertEqual(record[4], 'Ocean currents')
+        self.assertEqual(rating, 'TV-G')
+        self.assertEqual(inspect_public_watch(hit, observer=lambda *_:(None,2), public_metadata=True), (None,None))
+
     def test_automatic_watch_metadata_requires_explicit_video_license(self):
         from backend.mobster.video_provider_admission import verify_public_watch
         hit = {'url': URL, 'title': 'Untrusted provider title'}
@@ -385,6 +410,32 @@ class DurableTests(unittest.TestCase):
             self.assertEqual(db.execute(
                 "SELECT watch_url FROM mobster_video_watch_job WHERE origin=%s", ('https://new.example.org',)
             ).fetchone(), (url,))
+
+    def test_structured_google_demand_public_path_and_no_editorial_trust(self):
+        from backend.mobster.video_discovery_providers import _hints
+        url = 'https://new.example.org/programs/ocean-current'
+        item = {'title':'Ocean currents','link':url,'pagemap':{'videoobject':[
+            {'name':'Ocean currents','duration':'PT3M'}]}}
+        self.service.public_index = True
+        self.service.sources = (Provider('google', lambda _:list(_hints(
+            [item], 'link', structured_video=True)),10),)
+        html = page().replace(URL,url).replace(ORIGIN,'https://new.example.org')
+        parser = WatchPage(url)
+        parser.feed(html)
+        observation = parser.observation()
+        self.assertIsNotNone(observation)
+        self.assertIsNone(observation.open_license)
+        with self.connect() as db:
+            ticket = self.service.consider(db,'ocean currents',[])[1]
+        with patch.dict(os.environ, {'MOBSTER_WEB_STRICT_ADMISSION':'false'}), \
+             patch('backend.mobster.video_watch.observe', return_value=(observation,2)) as observe_mock:
+            self.assertEqual(self.service.discover(*ticket), 'partial')
+        observe_mock.assert_called_once_with(url,'https://new.example.org')
+        with self.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM mobster_public_video_search_document WHERE watch_url=%s",(url,)).fetchone(),(1,))
+            self.assertEqual(db.execute("SELECT count(*) FROM mobster_general_video_search_document WHERE watch_url=%s",(url,)).fetchone(),(0,))
+            self.assertEqual(db.execute("SELECT enabled,watch_allowed,editorial_ratings FROM mobster_video_crawl_source WHERE origin=%s",('https://new.example.org',)).fetchone(),(True,True,False))
+            self.assertEqual(db.execute("SELECT watch_url FROM mobster_video_watch_job WHERE watch_url=%s",(url,)).fetchone(),(url,))
 
     def test_public_metadata_indexing_counts_as_discovery_progress(self):
         url = 'https://archive.org/details/ocean-currents'
