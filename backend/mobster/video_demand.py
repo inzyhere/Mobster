@@ -277,8 +277,13 @@ class Discovery:
                         return
                     cur.execute("UPDATE mobster_video_provider_budget SET failures=0 WHERE provider=%s",
                                 (provider.name,))
-                    # API-backed admission does not grant crawling permissions.
-                    # Unknown origins do not become disabled crawler placeholders.
+                    # Independently returned web search hints can nominate
+                    # new origins through the same public discovery policy.
+                    # This schedules validation, never editorial trust.
+                    if provider.name in ('google', 'brave', 'tavily'):
+                        from .video_crawl_runner import nominate_open_web, open_web_target
+                        urls = [url for url in urls if open_web_target(url)]
+                        nominate_open_web(db, urls)
                     queued = enqueue(db, urls, 2, key)
                 if queued:
                     self.wake.set()
