@@ -75,3 +75,36 @@ class CrawlProjectionTests(unittest.TestCase):
         self.assertIn("observed_at<excluded.observed_at",sql)
         self.assertIn("IS DISTINCT FROM",sql)
         self.assertIn("excluded.admission_kind",sql)
+
+
+    def test_diagnostics_reconcile_records_without_changing_admission(self):
+        now=datetime(2026,12,14,tzinfo=timezone.utc)
+        base={"url":"https://example.org/watch/one",
+              "fetchedUrl":"https://example.org/watch/one",
+              "title":"Butter chicken recipe",
+              "thumbnail":"https://example.org/covers/123.jpg",
+              "observedAt":int(now.timestamp())}
+        records=[base, dict(base),
+                 None,
+                 dict(base,url="not-a-url"),
+                 dict(base,url="https://other.org/watch/one"),
+                 dict(base,url="https://example.org/articles/video/one"),
+                 dict(base,thumbnail=""),
+                 dict(base,observedAt="invalid"),
+                 dict(base,observedAt=1),
+                 dict(base,title="Example")]
+        raw=json.dumps({"version":1,"kind":"crawler_video_snapshot",
+                        "admission":"primary-video-v1","records":records}).encode()
+        counts={}
+        docs=parse_snapshot(raw,now,diagnostics=counts)
+        self.assertEqual(docs,parse_snapshot(raw,now))
+        self.assertEqual(len(docs),1)
+        self.assertEqual(counts.pop("raw_records"),len(records))
+        self.assertEqual(sum(counts.values()),len(records))
+        for reason in ("eligible_within_shard","duplicate_within_shard",
+                       "invalid_record","invalid_public_url","cross_origin",
+                       "document_or_navigation","invalid_thumbnail",
+                       "invalid_observation_time","outside_freshness_window"):
+            self.assertEqual(counts[reason],1)
+        self.assertEqual(counts.get("invalid_video_row",0)+
+                         counts.get("nonspecific_video_metadata",0),1)
