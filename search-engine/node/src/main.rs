@@ -1352,59 +1352,79 @@ fn html_has_video_metadata(input: &str) -> bool {
         return true;
     }
 
-    for needle in ["<meta", "<video", "<source", "<iframe"] {
-        let mut search_from = 0usize;
-        while let Some(relative) = lower.get(search_from..).and_then(|tail| tail.find(needle)) {
-            let start = search_from + relative;
-            let boundary = lower.as_bytes().get(start + needle.len()).copied();
-            if !matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n')) {
-                search_from = start + needle.len();
+    // Follow element context in one pass: a source nested in <video>
+    // is video evidence even when its URL has no extension or MIME hint.
+    // Do not interpret source tags inside scripts or comments as elements.
+    let mut position = 0usize;
+    let mut media_context = "";
+    while let Some(relative) = lower.get(position..).and_then(|tail| tail.find('<')) {
+        let start = position + relative;
+        if lower[start..].starts_with("<!--") {
+            let Some(close) = lower[start+4..].find("-->") else { break };
+            position = start + 4 + close + 3;
+            continue;
+        }
+        let Some(end) = find_html_tag_end(input, start) else { break };
+        let tag = &input[start..=end];
+        position = end + 1;
+        let tag_source = lower[start+1..end].trim_start();
+        let closing = tag_source.starts_with('/');
+        let name = tag_source.trim_start_matches('/').trim_start()
+            .split(|ch: char| ch.is_ascii_whitespace() || ch == '/')
+            .next().unwrap_or("");
+        if closing {
+            if matches!(name, "video" | "audio" | "picture") && media_context == name {
+                media_context = "";
+            }
+            continue;
+        }
+        if matches!(name, "script" | "style" | "textarea" | "title") {
+            let Some(close) = find_raw_text_close(&lower, position, name) else { break };
+            let Some(close_end) = find_html_tag_end(input, close) else { break };
+            position = close_end + 1;
+            continue;
+        }
+        if matches!(name, "video" | "audio" | "picture") {
+            media_context = name;
+        }
+        if name == "meta" {
+            let key = html_attribute(tag, "property")
+                .or_else(|| html_attribute(tag, "name"))
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let content = html_attribute(tag, "content").unwrap_or("").trim();
+            if matches!(key.as_str(), "og:video" | "og:video:url" | "og:video:secure_url" | "twitter:player:stream")
+                && Url::parse(content).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
+            {
+                return true;
+            }
+        } else if name == "video" || name == "source" {
+            if matches!(media_context, "audio" | "picture") {
                 continue;
             }
-            let Some(end) = find_html_tag_end(input, start) else { break };
-            let tag = &input[start..=end];
-            search_from = end + 1;
-
-            if needle == "<meta" {
-                let key = html_attribute(tag, "property")
-                    .or_else(|| html_attribute(tag, "name"))
-                    .unwrap_or("")
-                    .to_ascii_lowercase();
-                let content = html_attribute(tag, "content").unwrap_or("").trim();
-                if matches!(key.as_str(), "og:video" | "og:video:url" | "og:video:secure_url" | "twitter:player:stream")
-                    && Url::parse(content).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
+            let media_type = html_attribute(tag, "type").unwrap_or("")
+                .split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+            if let Some(url) = html_attribute(tag, "src")
+                .and_then(|src| Url::parse(src).ok())
+                .filter(|url| matches!(url.scheme(), "http" | "https"))
+            {
+                let path = url.path().to_ascii_lowercase();
+                let audio_path = [".mp3", ".m4a", ".aac", ".wav", ".oga", ".flac", ".opus"]
+                    .iter().any(|ext| path.ends_with(*ext));
+                let video_path = [".mp4", ".m4v", ".webm", ".mov", ".ogv"]
+                    .iter().any(|ext| path.ends_with(*ext));
+                if !audio_path && !media_type.starts_with("audio/")
+                    && !media_type.starts_with("image/")
+                    && (media_context == "video" || media_type.starts_with("video/")
+                        || (media_type.is_empty() && video_path))
                 {
                     return true;
                 }
-            } else if needle == "<video" || needle == "<source" {
-                // <source> is also used by <audio> and <picture>. A public
-                // URL by itself is not video evidence. Require a video MIME
-                // or recognizable video path for an otherwise untyped source.
-                // A native <video src> supplies the element context itself.
-                let media_type = html_attribute(tag, "type").unwrap_or("")
-                    .split(';').next().unwrap_or("").trim().to_ascii_lowercase();
-                if let Some(url) = html_attribute(tag, "src")
-                    .and_then(|src| Url::parse(src).ok())
-                    .filter(|url| matches!(url.scheme(), "http" | "https"))
-                {
-                    let path = url.path().to_ascii_lowercase();
-                    let audio_path = [".mp3", ".m4a", ".aac", ".wav", ".oga", ".flac", ".opus"]
-                        .iter().any(|ext| path.ends_with(*ext));
-                    let video_path = [".mp4", ".m4v", ".webm", ".mov", ".ogv"]
-                        .iter().any(|ext| path.ends_with(*ext));
-                    if !audio_path && !media_type.starts_with("audio/")
-                        && !media_type.starts_with("image/")
-                        && (needle == "<video" || media_type.starts_with("video/")
-                            || (media_type.is_empty() && video_path))
-                    {
-                        return true;
-                    }
-                }
-            } else if needle == "<iframe" {
-                let src = html_attribute(tag, "src").unwrap_or("").to_ascii_lowercase();
-                if src.contains("/embed/") || src.contains("video.php") || src.contains("/videos/") {
-                    return true;
-                }
+            }
+        } else if name == "iframe" {
+            let src = html_attribute(tag, "src").unwrap_or("").to_ascii_lowercase();
+            if src.contains("/embed/") || src.contains("video.php") || src.contains("/videos/") {
+                return true;
             }
         }
     }
@@ -4659,6 +4679,12 @@ mod tests {
         assert!(html_has_video_metadata(r#"<video><source type="video/mp4" src="https://example.org/stream"></video>"#));
         assert!(html_has_video_metadata(r#"<video><source src="https://example.org/clip.webm?token=example"></video>"#));
         assert!(html_has_video_metadata(r#"<video src="https://example.org/stream"></video>"#));
+        assert!(html_has_video_metadata(r#"<video><source src="https://example.org/stream"></video>"#));
+        assert!(html_has_video_metadata(r#"<VIDEO><SOURCE src="https://example.org/manifest" type="application/vnd.apple.mpegurl"></VIDEO>"#));
+        assert!(!html_has_video_metadata(r#"<video></video><audio><source src="https://example.org/stream"></audio>"#));
+        assert!(!html_has_video_metadata(r#"<audio><source src="https://example.org/clip.webm"></audio>"#));
+        assert!(!html_has_video_metadata(r#"<!-- <video src="https://example.org/stream"></video> -->"#));
+        assert!(!html_has_video_metadata(r#"<script>const markup = '<video src="https://example.org/stream">';</script>"#));
     }
 
     #[test]
