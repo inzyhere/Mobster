@@ -1140,3 +1140,36 @@ committed seed files are not retroactively re-extracted by this
 patch. Live corpus size and yield are not remeasured.
 Stage 1 remains incomplete; no production write, merge, APK,
 new download or owner Termux command.
+
+
+### Expand existing local samples before new downloads — 2026-12-16
+
+Audited AGENTS, binding roadmap, release/replacement docs,
+draft #161 at 4c9c0a9, rotation checkpoints, shared Parquet
+extractor, lifecycle caller, input bounds and tests. Existing
+completed partitions retain only the first bounded candidate
+sample; updating discovery predicates alone does not revisit
+those files. 7160612 adds an optional exclusion list to the
+existing balanced extractor before per-domain ranking.
+4630cd7 adds an atomic supplemental seed file per committed
+local partition, at most one extraction per lifecycle cycle,
+up to 5000 additional candidate URLs per partition. Original
+seeds, Parquet and rotation checkpoints remain untouched.
+Local plan identity, size and Parquet magic are checked.
+Missing local Parquet/CLI or insufficient disk does not
+trigger a download. 148d3bf integrates this into the existing
+lifecycle. No new crawler or publication route; candidates
+still require normal validation. 4980e07 and 500c040 add
+SQL and rotation regression cases.
+
+Executed 6 isolated Python unittest fixtures in the local
+container (0.023s), with the copied supplement function,
+fixture cache/export dependencies and injected extractor:
+novel-only output and no repeat, empty result checkpoint,
+missing Parquet, invalid magic, extraction failure and disk
+reserve. All passed. Actual DuckDB SQL, full repository
+suite and native crawler verification were NOT run (DuckDB,
+cargo, PostgreSQL unavailable). No real dataset was scanned
+or downloaded here. Last measured corpus remains 944 records,
+21 domains, 1/26 nonempty queries. Stage 1 remains incomplete.
+No production modification, merge, APK or owner Termux command.
