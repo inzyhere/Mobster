@@ -347,3 +347,24 @@ global index. Do not describe provider catalogue aggregation or a tiny
 snapshot sample as global coverage. Release acceptance is relevant real
 results across multiple languages, domains and fresh topics, measured
 latency, recrawl/withdrawal and full regression verification.
+
+## Docs-first global discovery checkpoint
+
+Binding owner development order is now in docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md
+and referenced by root AGENTS.md. Read it before future implementation.
+Audited existing search release/replacement docs, Rust crawl-round and ingestion
+interfaces, the CDX discovery probe and the current WAT sampler/maintenance
+path. Existing durable frontier and index must be reused.
+
+Stage 1: extracted shared snapshot_candidates() from the WAT implementation
+and wired --wat-only into the existing verify_video_discovery.py diagnostics
+and optional seed-file export. No new persistent crawler or index. This probe
+only retrieves Common Crawl metadata and produces URL candidates; it does not
+fetch publisher pages or write database records. Added a shared acquisition
+fixture test. Current source files and commits were verified by GitHub
+readback; tests and live WAT sampling have not been executed in this checkpoint.
+To reproduce on Termux from the PR checkout:
+    PYTHONPATH="$PWD:$PWD/backend" python -m unittest backend.tests.test_video_open_web -v
+    PYTHONPATH="$PWD:$PWD/backend" python search-engine/tools/verify_video_discovery.py --wat-only
+No merge/deployment, production changes or APK/CI activity. Stage 1 remains
+in progress pending real seed yield and domain diversity evidence.
