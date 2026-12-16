@@ -83,7 +83,7 @@ def load_state(path, origin):
     return state
 
 
-def discover_one(host, directory, max_maps, *, now=None, fetch=harvest, require_ack=False):
+def discover_one(host, directory, max_maps, *, now=None, fetch=harvest, require_ack=False, weak_filter=None):
     now = int(time.time()) if now is None else now
     origin = "https://" + host
     path = directory / (host + ".json")
@@ -131,7 +131,8 @@ def discover_one(host, directory, max_maps, *, now=None, fetch=harvest, require_
     # remaining rows or sitemap frontier simply because the output batch is 300.
     strong=set(discovered)
     weak=[u for u in dict.fromkeys(weak) if public_url(u) and candidate_host(u)==host
-          and not is_navigation(u) and u not in strong][:64]
+          and not is_navigation(u) and u not in strong
+          and (weak_filter is None or weak_filter(u))][:64]
     combined=list(dict.fromkeys(discovered))
     combined.extend(weak[:MAX_BUFFER-len(combined)])
     # Preserve earlier small batches while an index is being traversed.
@@ -169,7 +170,7 @@ def approved_hosts(path, *, max_hosts=MAX_HOSTS):
     return hosts
 
 
-def discover(hosts, directory, output, *, max_maps=2, workers=3, run=discover_one, require_ack=False, weak_sink=None):
+def discover(hosts, directory, output, *, max_maps=2, workers=3, run=discover_one, require_ack=False, weak_sink=None, weak_filter=None):
     if not 1<=max_maps<=6 or not 1<=workers<=4:
         raise ValueError("invalid discovery budget")
     directory.mkdir(parents=True,exist_ok=True)
@@ -182,7 +183,10 @@ def discover(hosts, directory, output, *, max_maps=2, workers=3, run=discover_on
         for h in hosts:
             groups.setdefault(h.removeprefix("www."),[]).append(h)
         def group(items):
-            return [run(h,directory,max_maps,**({"require_ack":True} if require_ack else {})) for h in items]
+            options={"require_ack":True} if require_ack else {}
+            if weak_filter is not None:
+                options["weak_filter"]=weak_filter
+            return [run(h,directory,max_maps,**options) for h in items]
         batches=[]
         with ThreadPoolExecutor(max_workers=workers) as pool:
             for result in pool.map(group,groups.values()):
