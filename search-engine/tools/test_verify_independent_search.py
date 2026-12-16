@@ -134,3 +134,25 @@ class CoverageDeltaTests(unittest.TestCase):
                          {"primary_snapshot_matches":2,"included_snapshot_only_matches":1})
         self.assertEqual(result_coverage([],set()),
                          {"primary_snapshot_matches":0,"included_snapshot_only_matches":0})
+
+
+    def test_query_workloads_distinguish_smoke_and_synthetic_intent(self):
+        from verify_independent_search import evaluation_queries, QUERIES, INTENT_PROBES
+        probes=evaluation_queries()
+        self.assertEqual([q for q, kind in probes if kind=="smoke"],list(QUERIES))
+        self.assertEqual([q for q, kind in probes if kind=="synthetic_intent"],list(INTENT_PROBES))
+
+    def test_custom_query_workload_preserves_unicode_and_order(self):
+        from tempfile import TemporaryDirectory
+        from verify_independent_search import evaluation_queries
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)/"queries.txt"
+            path.write_text("  phone charging but not increasing  \n\nहिंदी कहानी\nphone charging but not increasing\n",encoding="utf-8")
+            self.assertEqual(evaluation_queries(path),[
+                ("phone charging but not increasing","operator_supplied"),
+                ("हिंदी कहानी","operator_supplied"),
+            ])
+            for invalid in ("\n", "x"*301, "\n".join(str(i) for i in range(201)), "x"*65537):
+                path.write_text(invalid,encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    evaluation_queries(path)
