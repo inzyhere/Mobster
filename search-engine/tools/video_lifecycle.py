@@ -250,7 +250,9 @@ def pending_wat(work, *, acquire=None, now=None):
     from mobster.video_search import video_navigation_url
     if acquire is None:
         from mobster.video_open_web import snapshot_candidates
-        acquire=snapshot_candidates
+        # Use the already supported bounded, diverse archive sample on
+        # the operator lifecycle (eight prefixes, at most 16 MiB of WAT data).
+        acquire=lambda: snapshot_candidates(samples=8)
     now=int(time.time()) if now is None else now
     path=work/"wat-discovery.json"
     state={"version":1,"next_due":0,"urls":[]}
@@ -288,6 +290,11 @@ def pending_wat(work, *, acquire=None, now=None):
         print(json.dumps({"wat_status":"unavailable","error_type":type(exc).__name__}),flush=True)
         urls=[]
         delay=1800
+        if isinstance(exc,HTTPError):
+            try:
+                delay=max(delay,retry_after_seconds(exc,now=now) or 0)
+            finally:
+                exc.close()
     else:
         delay=21600
     atomic_write(path,json.dumps({"version":1,"next_due":now+delay,
