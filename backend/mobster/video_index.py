@@ -13,7 +13,7 @@ import unicodedata
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from urllib.parse import urlsplit
-from .video_search import public_url,document_page,row,identity,episode,tokens,_EPISODE,watch_page,specific_video_metadata,cjk_query_parts,suggestion_terms,season_intent,entity_terms
+from .video_search import public_url,document_page,row,identity,episode,tokens,_EPISODE,watch_page,specific_video_metadata,cjk_query_parts,suggestion_terms,season_intent,entity_terms,contextual_query
 from .video_query_expansion import concept_groups, spelling_tsquery
 
 MAX_XML=10*1024*1024
@@ -204,6 +204,37 @@ def search_index(connection,query,page,count,*,safe_only=False,public_index=Fals
                     ts_rank_cd(title_tokens,plainto_tsquery('simple',%s)) DESC,
                     published_at DESC NULLS LAST,canonical_key
                 LIMIT %s OFFSET %s""",(term,requested_season,requested_season,term,count+1,page*count))
+        elif public_index and not suggestions and contextual_query(query):
+            # One candidate set and one pagination contract: complete title
+            # matches and existing spelling/alias recall precede context-only
+            # matches. Context uses the bounded publisher description, not body.
+            conditions = " && ".join(
+                "(" + " || ".join("plainto_tsquery('simple',%s)" for _ in group) + ")"
+                for group in groups)
+            alias_params = tuple(word for group in groups for word in group)
+            fuzzy = " OR title_tokens @@ to_tsquery('simple',%s)" if spelling else ""
+            fuzzy_params = (spelling,) if spelling else ()
+            title_match = ("(title_tokens @@ ("+conditions+")"+fuzzy+
+                " OR title_tokens @@ plainto_tsquery('simple',%s))")
+            # Keep this expression identical to the migration's GIN expression.
+            context_vector = "(title_tokens || to_tsvector('simple'::regconfig,coalesce(video_description,'')))"
+            cur.execute(f"""SELECT title,watch_url,thumbnail_url,duration_seconds,published_at,video_description
+                FROM {source}
+                WHERE admission_kind='primary_watch'
+                  AND observed_at >= now()-interval '30 days'
+                  AND ({title_match}
+                       OR (video_description IS NOT NULL AND {context_vector} @@ plainto_tsquery('simple',%s)))
+                ORDER BY {title_match} DESC,
+                    (lower(normalize(title,NFKC))=%s) DESC,
+                    (title_tokens @@ plainto_tsquery('simple',%s)) DESC,
+                    (title_tokens @@ ({conditions})) DESC,
+                    (title_tokens @@ phraseto_tsquery('simple',%s)) DESC,
+                    ts_rank_cd(title_tokens,plainto_tsquery('simple',%s)) DESC,
+                    ts_rank_cd({context_vector},plainto_tsquery('simple',%s)) DESC,
+                    published_at DESC NULLS LAST,canonical_key
+                LIMIT %s OFFSET %s""",(*alias_params,*fuzzy_params,raw_query,term,
+                    *alias_params,*fuzzy_params,raw_query,normalized,term,*alias_params,
+                    term,term,term,count+1,page*count))
         elif alternatives or spelling:
             # Complete concept matches precede one-edit recall, before paging.
             # All user-derived text is bound, including the ASCII tsquery.
@@ -255,10 +286,14 @@ def search_index(connection,query,page,count,*,safe_only=False,public_index=Fals
             LIMIT %s OFFSET %s""",(term,season,season,number,season,number,term,count+1,page*count))
         records=cur.fetchall()
     out=[]
-    for title,url,thumb,duration,date in records[:count]:
+    for record in records[:count]:
+        title,url,thumb,duration,date=record[:5]
         item=row(title,url,thumbnail=thumb,duration=duration,
             published=date.isoformat() if date else None,provider="Mobster Index")
-        if item and specific_video_metadata(item['title'],item['url'],item['thumbnail_url']): out.append(item)
+        if item and specific_video_metadata(item['title'],item['url'],item['thumbnail_url']):
+            if len(record)==6 and isinstance(record[5],str) and record[5]:
+                item["_publisher_description"]=record[5]
+            out.append(item)
     return out,len(records)>count
 
 
