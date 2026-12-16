@@ -21,7 +21,7 @@ from video_lifecycle import lifecycle, checked_snapshot
 from mobster.crawled_video_snapshot import directory_manifest, directory_batches, import_snapshot
 from mobster.migrations import apply_migrations, migration_status
 from mobster.video_index import search_index
-from mobster.video_search import identity, rank
+from mobster.video_search import identity, rank, tokens
 from backend.tests.native_postgres import NativePostgres, native_available
 
 QUERIES = ("cricket", "python tutorials", "shah rukh khan", "ocean currents",
@@ -54,6 +54,7 @@ def main():
     parser.add_argument("--parquet", type=Path)
     parser.add_argument("--snapshot-only", type=Path, help="evaluate an existing local export without any crawl or network acquisition")
     parser.add_argument("--bootstrap-snapshot", type=Path, help="previous primary-video snapshot; live validation still required")
+    parser.add_argument('--postgres-locale', help='explicit locale for disposable PostgreSQL (for example C.UTF-8)')
     args = parser.parse_args()
     if args.snapshot_only is None and (args.binary is None or args.parquet is None):
         parser.error("--binary and --parquet are required for acquisition")
@@ -90,9 +91,15 @@ def main():
     checks = []
     controls = []
     with tempfile.TemporaryDirectory(prefix="mobster-independent-") as temp:
-        pg = NativePostgres(temp)
+        pg = NativePostgres(temp, locale_name=args.postgres_locale)
         try:
             with psycopg.connect(pg.get_uri()) as db:
+                locale_name, collation, encoding = db.execute(
+                    "SELECT datctype,datcollate,pg_encoding_to_char(encoding) "
+                    "FROM pg_database WHERE datname=current_database()"
+                ).fetchone()
+                report(stage="postgres_locale", lc_ctype=locale_name,
+                       lc_collate=collation, encoding=encoding)
                 apply_migrations(db)
                 if not migration_status(db)["ready"]:
                     raise RuntimeError("local schema not ready")
@@ -129,6 +136,20 @@ def main():
                                    has_more=more)
                     controls.append(control)
                     report(stage="positive_control", **control)
+                    if not retrieved:
+                        lexemes = db.execute("""
+                            SELECT title_tokens::text,
+                                   plainto_tsquery('simple',%s)::text,
+                                   plainto_tsquery('simple',%s)::text,
+                                   title_tokens @@ plainto_tsquery('simple',%s)
+                            FROM mobster_public_video_search_document
+                            WHERE watch_url=%s
+                        """, (" ".join(tokens(title)[:24]), title[:300],
+                              title[:300], url)).fetchone()
+                        if lexemes:
+                            report(stage="retrieval_lexemes", domain=domain,
+                                   indexed=lexemes[0], normalized_query=lexemes[1],
+                                   raw_query=lexemes[2], raw_match=lexemes[3])
                 report(stage="positive_control_summary", controls=len(controls),
                        expected_retrieved=sum(c["expected_retrieved"] for c in controls),
                        expected_ranked=sum(c["expected_ranked"] for c in controls))
