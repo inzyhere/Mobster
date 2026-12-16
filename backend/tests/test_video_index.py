@@ -221,3 +221,20 @@ class VideoIndexTests(unittest.TestCase):
                                      ["Ocean currents","Ocean documentary"])
             finally:
                 pg.cleanup()
+
+
+    def test_mixed_language_context_aliases_preserve_all_concepts(self):
+        from backend.mobster.video_search import rank
+        db=MagicMock()
+        cur=db.cursor.return_value.__enter__.return_value
+        cur.fetchall.return_value=[
+            ("क्रिकेट India","https://example.org/watch/one","https://example.org/cover.jpg",60,None,"खेल की جھلکیاں"),
+            ("क्रिकेट Pakistan","https://other.org/watch/two","https://other.org/cover.jpg",60,None,"جھلکیاں")]
+        rows,_=search_index(db,"cricket india highlights",0,10,public_index=True)
+        sql,args=cur.execute.call_args.args
+        self.assertIn("OR (title_tokens || to_tsvector",sql)
+        self.assertEqual(sql.count("%s"),len(args))
+        result=rank("cricket india highlights",rows)
+        self.assertEqual([x["title"] for x in result],["क्रिकेट India"])
+        self.assertEqual(result[0]["relevance_tier"],27)
+        self.assertNotIn("_publisher_description",result[0])
