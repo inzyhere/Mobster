@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """One bounded discovery/ingestion cycle; review new publishers separately."""
 import argparse
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from contextlib import closing
 import fcntl
 import hashlib
@@ -186,21 +186,50 @@ def fresh_direct_hints(data, urls):
 def merge_seeds(sources, approved, *, metadata_candidates=()):
     lanes=defaultdict(list)
     seen=set()
-    # The sitemap harvester already checked video metadata; archive hints
-    # are independently discovered video candidates. Neither grants admission.
-    metadata=set(metadata_candidates)
-    weak_counts=Counter()
-    for source in [metadata_candidates,*sources]:
+    metadata=tuple(dict.fromkeys(metadata_candidates))
+    # Preserve the existing metadata-backed priority. A hint does not
+    # grant publication; the native crawler still validates it.
+    for url in metadata:
+        host=candidate_host(url)
+        if (host in approved and public_url(url) and not document_page(url)
+                and not is_navigation(url)):
+            seen.add(url)
+            lanes[host].append(url)
+
+    # Each source gets a turn within each publisher group. Previously a
+    # continually full observed/sitemap lane could exhaust the entire weak
+    # quota before CDX or direct hints were even considered.
+    weak=defaultdict(dict)
+    for source_id,source in enumerate(sources):
+        source_seen=set()
         for url in source:
             host=candidate_host(url)
-            if (host in approved and url not in seen and public_url(url) and not document_page(url)
-                    and not is_navigation(url) and (url in metadata or is_watch(url))):
-                if url not in metadata:
-                    if weak_counts[group(host)] >= MAX_WEAK_PER_HOST:
-                        continue
-                    weak_counts[group(host)] += 1
-                seen.add(url)
-                lanes[host].append(url)
+            if (host not in approved or url in seen or url in source_seen
+                    or not public_url(url) or document_page(url)
+                    or is_navigation(url) or not is_watch(url)):
+                continue
+            source_seen.add(url)
+            bucket=weak[group(host)].setdefault(source_id,deque())
+            # Only the first eight unique hints of a source could win eight
+            # slots, except duplicates already selected from other sources.
+            # Retain the full queue so cross-source overlap never wastes turns.
+            bucket.append((host,url))
+    for buckets in weak.values():
+        remaining=MAX_WEAK_PER_HOST
+        active=deque(buckets.values())
+        while active and remaining:
+            bucket=active.popleft()
+            while bucket and bucket[0][1] in seen:
+                bucket.popleft()
+            if not bucket:
+                continue
+            host,url=bucket.popleft()
+            seen.add(url)
+            lanes[host].append(url)
+            remaining-=1
+            if bucket:
+                active.append(bucket)
+
     # Balanced, deterministic host ordering rather than a single big sitemap.
     result=[]
     for n in range(max(map(len,lanes.values()),default=0)):
@@ -233,9 +262,7 @@ def cycle(binary,data,work,hosts,extra,*,max_maps=2,pages=100,seconds=120,rounds
         # of the sitemap schedule. The Rust origin policy still gates fetching.
         observed=reviewed_frontier_candidates(data,approved)
         direct=fresh_direct_hints(data,extra)
-        # Observed links must have a chance to enter the same weak budget;
-        # otherwise a large static input file can fill all slots every cycle.
-        # The group-level observed cap leaves room for independent direct hints.
+        # Share the same group budget fairly across independent weak sources.
         seeds=merge_seeds([observed,weak_sitemap,cdx_candidates,direct],approved,metadata_candidates=[*wat_candidates,*catalogue_candidates,*topic_candidates,*archive_candidates,*strong_sitemap])
         atomic_write(work/"combined-seeds.txt",("".join(u+"\n" for u in seeds)).encode())
         result=None
@@ -264,7 +291,16 @@ def cycle(binary,data,work,hosts,extra,*,max_maps=2,pages=100,seconds=120,rounds
             atomic_write(Path(wat_state),json.dumps(state).encode())
         review=publisher_inventory(data,approved,extra)
         atomic_write(work/"publisher-review.json",json.dumps(review,ensure_ascii=False,indent=2).encode())
-        summary={"approved_hosts":len(hosts),"sitemap_candidates":len(sitemap),"sitemap_weak_candidates":len(weak_sitemap),
+        selected=set(seeds)
+        acknowledged_set=set(accepted) if result else set()
+        source_counts={name:{"offered":len(set(urls)),
+                             "selected":len(set(urls)&selected),
+                             "acknowledged":len(set(urls)&acknowledged_set)}
+                       for name,urls in (("observed_links",observed),
+                           ("ordinary_sitemap",weak_sitemap),("global_cdx",cdx_candidates),
+                           ("direct_hints",direct),("wat",wat_candidates),
+                           ("video_sitemap",strong_sitemap))}
+        summary={"source_candidate_counts":source_counts,"approved_hosts":len(hosts),"sitemap_candidates":len(sitemap),"sitemap_weak_candidates":len(weak_sitemap),
                  "sitemap_acknowledged":acknowledged,"wat_candidates":len(wat_candidates),"wat_acknowledged":wat_acknowledged,"public_topic_candidates":len(topic_candidates),"combined_seeds":len(seeds),"fresh_direct_hints":len(direct),"suppressed_direct_hints":len(set(extra))-len(direct),"reviewed_link_candidates":len(observed),"new_review_candidates":len(review),
                  "latest_snapshot":result["snapshot"] if result else None,
                  "exported_records":result.get("exported_records",0) if result else None,
