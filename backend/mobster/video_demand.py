@@ -57,6 +57,7 @@ class Discovery:
         self.slots = threading.BoundedSemaphore(5)
         self.network = ThreadPoolExecutor(5, thread_name_prefix='catalogue')
         self.wake = threading.Event()
+        self.stopping = threading.Event()
         self.lock = threading.Lock()
         self.worker = None
         self.sitemaps = ThreadPoolExecutor(1, thread_name_prefix="sitemap")
@@ -67,9 +68,21 @@ class Discovery:
     def start(self):
         # Lazy startup after Gunicorn fork. Never run from a build/migration.
         with self.lock:
+            if self.stopping.is_set():
+                return
             if not self.worker or not self.worker.is_alive():
                 self.worker = threading.Thread(target=self.maintain, daemon=True, name='watch')
                 self.worker.start()
+
+    def close(self):
+        """Stop the dispatcher and maintenance worker before disposable DB cleanup."""
+        self.stopping.set()
+        self.wake.set()
+        self.workers.shutdown(wait=True, cancel_futures=True)
+        if self.worker and self.worker.is_alive():
+            self.worker.join()
+        self.network.shutdown(wait=True, cancel_futures=True)
+        self.sitemaps.shutdown(wait=True, cancel_futures=True)
 
     def consider(self, db, query, results):
         if not insufficient(query, results):
@@ -272,17 +285,29 @@ class Discovery:
                 if provider.name in ('google', 'brave', 'tavily'):
                     from .video_provider_admission import (inspect_public_watch, persist_public_watch,
                         persist_screened_watch, eligible_web_screening)
+                    from .video_crawl_runner import open_web_target
+                    strict_web = os.getenv('MOBSTER_WEB_STRICT_ADMISSION', 'false').lower() == 'true'
                     for hit in matches:
                         if web_attempts >= 2:
                             break
-                        if not target(hit['url']):
+                        if not open_web_target(hit['url'], metadata_evidence=hit.get('_metadata_evidence') is True):
+                            continue
+                        # Respect explicit registry decisions before the immediate
+                        # publisher fetch, not only when attempting persistence.
+                        from urllib.parse import urlsplit
+                        origin = 'https://' + urlsplit(hit['url']).hostname
+                        with self.connect() as db, db.cursor() as cur:
+                            cur.execute("SELECT enabled,watch_allowed FROM mobster_video_crawl_source WHERE origin=%s", (origin,))
+                            grant = cur.fetchone()
+                        if grant is not None and not all(grant):
                             continue
                         web_attempts += 1
                         try:
                             if not self.renew(key, generation):
                                 state = 'partial' if queued_total or web_indexed or admitted else 'unavailable'
                                 return state
-                            verified, rating = inspect_public_watch(hit)
+                            verified, rating = inspect_public_watch(
+                                hit, public_metadata=self.public_index and not strict_web)
                             if verified is None or not rank(query, [row(verified[4], verified[1], provider='verified')]):
                                 continue
                             with self.connect() as db, db.cursor() as cur:
@@ -291,8 +316,7 @@ class Discovery:
                                     (key, generation))
                                 if not cur.fetchone():
                                     break
-                                if (os.getenv('MOBSTER_WEB_STRICT_ADMISSION', 'false').lower() == 'true'
-                                        and eligible_web_screening(provider.name, rating)):
+                                if strict_web and eligible_web_screening(provider.name, rating):
                                     admitted += int(persist_screened_watch(db, verified, provider=provider.name, rating=rating))
                                 else:
                                     web_indexed += int(persist_public_watch(db, verified))
@@ -313,9 +337,14 @@ class Discovery:
                     # This schedules validation, never editorial trust.
                     if provider.name in ('google', 'brave', 'tavily'):
                         from .video_crawl_runner import nominate_open_web, open_web_target
-                        urls = [url for url in urls if open_web_target(url)]
-                        nominate_open_web(db, urls)
-                    queued = enqueue(db, urls, 2, key)
+                        # Filter each candidate before using the existing metadata-
+                        # evidence route; unstructured hints retain URL checks.
+                        urls = [r['url'] for r in matches if open_web_target(
+                            r['url'], metadata_evidence=r.get('_metadata_evidence') is True)]
+                        nominate_open_web(db, urls, metadata_evidence=True)
+                        queued = enqueue(db, urls, 2, key, metadata_evidence=True)
+                    else:
+                        queued = enqueue(db, urls, 2, key)
                 if queued:
                     self.wake.set()
                 queued_total += queued + admitted
@@ -340,9 +369,11 @@ class Discovery:
     def maintain(self):
         next_scan = 0
         pause = 5
-        while True:
+        while not self.stopping.is_set():
             try:
                 self.wake.clear()
+                if self.stopping.is_set():
+                    break
                 if time.monotonic() >= next_scan:
                     next_scan = time.monotonic() + 60
                     self.scan()
