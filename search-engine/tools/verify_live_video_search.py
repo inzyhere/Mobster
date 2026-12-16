@@ -1,4 +1,6 @@
-"""Read-only live Web videos smoke gate. Run against the deployed HTTPS API."""
+"""Live Web videos smoke gate. Normal API calls may schedule discovery.
+Nonempty structural results are necessary, not proof of relevance or playback.
+"""
 import argparse
 import json
 import sys
