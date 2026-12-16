@@ -318,9 +318,9 @@ class Discovery:
     def scan(self):
         from .video_crawl_runner import run_round
         from .video_provider_admission import refresh_peer_once
-        # Optional independent open-web bootstrap uses the existing
+        # Independent open-web bootstrap uses the existing
         # background executor and cross-instance provider budget.
-        if os.getenv('MOBSTER_OPEN_WEB_DISCOVERY', 'false').strip().lower() == 'true':
+        if os.getenv('MOBSTER_OPEN_WEB_DISCOVERY', 'true').strip().lower() == 'true':
             from .video_open_web import discover_once
             if self.open_web is None or self.open_web.done():
                 if self.open_web is not None:
