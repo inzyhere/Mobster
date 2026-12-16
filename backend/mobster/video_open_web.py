@@ -70,11 +70,17 @@ def choose_wat(*, reader=read_prefix, now=None):
 
 
 def extract_urls(raw, *, limit=32):
-    """Read complete JSON metadata records only, with bounded expansion."""
-    urls = {}
+    """Select distinct public watch hints fairly across hosts.
+
+    Preserve the archive's ordering within each host, but rotate across
+    hosts before taking second candidates. Never treat hints as reviews.
+    """
+    if type(limit) is not int or not 1 <= limit <= 128:
+        raise ValueError('invalid candidate budget')
+    hosts = {}
     consumed = 0
     with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
-        while consumed < MAX_EXPANDED and len(urls) < limit:
+        while consumed < MAX_EXPANDED and len(hosts) < 128:
             try:
                 line = stream.readline(min(1024 * 1024, MAX_EXPANDED-consumed))
             except EOFError:
@@ -104,12 +110,23 @@ def extract_urls(raw, *, limit=32):
                 for value in candidates:
                     url = canonical_youtube_watch(value) or value
                     if target(url):
-                        urls[url] = None
-                        if len(urls) >= limit:
+                        host = urlsplit(url).hostname
+                        if host not in hosts and len(hosts) >= 128:
                             break
+                        bucket = hosts.setdefault(host, {})
+                        if len(bucket) < 4:
+                            bucket[url] = None
             except (ValueError, TypeError, KeyError, AttributeError):
                 continue
-    return tuple(urls)
+    selected = []
+    groups = [tuple(bucket) for bucket in hosts.values()]
+    for offset in range(4):
+        for group in groups:
+            if offset < len(group):
+                selected.append(group[offset])
+                if len(selected) == limit:
+                    return tuple(selected)
+    return tuple(selected)
 
 
 def snapshot_candidates(*, reader=read_prefix, now=None):
