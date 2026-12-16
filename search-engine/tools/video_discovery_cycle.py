@@ -210,10 +210,10 @@ def merge_seeds(sources, approved, *, metadata_candidates=()):
                 continue
             source_seen.add(url)
             bucket=weak[group(host)].setdefault(source_id,deque())
-            # Only the first eight unique hints of a source could win eight
-            # slots, except duplicates already selected from other sources.
-            # Retain the full queue so cross-source overlap never wastes turns.
-            bucket.append((host,url))
+            # Any overlap with earlier sources already consumes the shared
+            # group quota, so eight distinct candidates per source suffice.
+            if len(bucket)<MAX_WEAK_PER_HOST:
+                bucket.append((host,url))
     for buckets in weak.values():
         remaining=MAX_WEAK_PER_HOST
         active=deque(buckets.values())
@@ -297,7 +297,7 @@ def cycle(binary,data,work,hosts,extra,*,max_maps=2,pages=100,seconds=120,rounds
                              "selected":len(set(urls)&selected),
                              "acknowledged":len(set(urls)&acknowledged_set)}
                        for name,urls in (("observed_links",observed),
-                           ("ordinary_sitemap",weak_sitemap),("global_cdx",cdx_candidates),
+                           ("ordinary_sitemap",weak_sitemap),("cdx",cdx_candidates),
                            ("direct_hints",direct),("wat",wat_candidates),
                            ("video_sitemap",strong_sitemap))}
         summary={"source_candidate_counts":source_counts,"approved_hosts":len(hosts),"sitemap_candidates":len(sitemap),"sitemap_weak_candidates":len(weak_sitemap),
