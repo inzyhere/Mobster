@@ -946,3 +946,29 @@ fixture exercised six titles: exact and two mixed-language positives,
 wrong year, wrong name and missing concept negatives, all as expected.
 SQL predicate verification only; full Python suite and real-world
 search relevance are pending. No merge or production deployment.
+
+## Bounded single-edit spelling recall
+
+Audited AGENTS, roadmap, replacement/release docs, current query expansion,
+ranker, title index retrieval, tests and actual rehearsal index definitions.
+Added single-edit recall (insertion, deletion, substitution, adjacent
+transposition) for one token at a time in short Latin-letter queries.
+Existing literal and known multilingual concept matches precede spelling
+recall; other words must match literally in the spelling lane. No silent
+query rewrite, no external service, new index, schema or dependency.
+Numeric, explicit season/episode and CJK queries and autocomplete retain
+their existing paths. This is deliberately bounded initial recall, not
+universal typo correction; longer queries, non-Latin typo variants and
+multiple misspellings are not covered. Performance at large index sizes
+is unmeasured; generated tsqueries can be large (8297 characters for
+the two-word fixture). Python matching uses the same edit generator.
+
+Code 66aa1a5, 27f7140, 326e100; tests 08183a1. Reconstructed exact
+query-expansion blob locally (93ee12262b111adbb0d41c4450879db0afd7b036)
+and executed 11/11 spelling cases. Executed equivalent generated
+tsquery against six read-only Neon rehearsal fixture titles: all six
+exact/spelling outcomes as expected, including literal priority and
+rejection of a two-token misspelling. SQL predicate verification, not
+full API or integrated regression execution. No production changes,
+migration, merge, APK or deployment. Full ranking and latency regression
+remain pending.
