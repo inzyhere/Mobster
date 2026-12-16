@@ -680,7 +680,7 @@ class DurableTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT classification FROM mobster_video_search_safety_review").fetchone(),('blocked',))
 
 
-    def test_public_demand_does_not_revalidate_visible_metadata_or_blocked_records(self):
+    def test_public_demand_skips_visible_metadata_and_reports_local_progress(self):
         from backend.mobster.crawled_video_snapshot import import_snapshot
         from datetime import datetime, timezone
         self.service.public_index=True
@@ -700,3 +700,20 @@ class DurableTests(unittest.TestCase):
         with self.connect() as db:
             self.assertEqual(db.execute('SELECT priority FROM mobster_video_watch_job').fetchone(),(2,))
             self.assertEqual(db.execute('SELECT state FROM mobster_video_demand').fetchone(),('partial',))
+
+
+    def test_demand_does_not_reschedule_explicitly_blocked_metadata(self):
+        from backend.mobster.crawled_video_snapshot import import_snapshot
+        from datetime import datetime, timezone
+        stamp=datetime.now(timezone.utc)
+        self.service.public_index=True
+        self.service.sources=()
+        with self.connect() as db:
+            import_snapshot(db,[(identity(URL),URL,URL,'media.example.org','Ocean currents',
+                                ORIGIN+'/picture.jpg',180,None,None,None,stamp)])
+            apply_reviews(db,[dict(canonical_key=identity(URL),observed_at=stamp.isoformat(),
+                                   classification='blocked')],source='test')
+            ticket=self.service.consider(db,'ocean currents',[])[1]
+        self.assertEqual(self.service.discover(*ticket),'unavailable')
+        with self.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_watch_job').fetchone(),(0,))
