@@ -1,0 +1,148 @@
+"""Bounded independent URL discovery from Common Crawl WAT metadata.
+
+A snapshot is a source of candidate URLs, not current video or safety evidence.
+Reuse the existing origin transport, verifier, and canonical PostgreSQL index.
+No full archive download, raw query forwarding, playback grant, or provider
+specific host allowlist. Disabled until the deployment's crawl policy is set.
+"""
+from datetime import datetime, timezone
+from hashlib import sha256
+import gzip
+import io
+import json
+import logging
+import re
+from urllib.parse import urljoin, urlsplit
+from urllib.request import Request
+
+from .video_discovery_providers import Provider, _client
+from .video_discovery_urls import canonical_youtube_watch
+from .video_provider_admission import inspect_public_watch, persist_public_watch
+from .video_watch import target
+
+CATALOGUE = 'https://index.commoncrawl.org/collinfo.json'
+DATA = 'https://data.commoncrawl.org/'
+MAX_MANIFEST = 4 * 1024 * 1024
+MAX_SAMPLE = 2 * 1024 * 1024
+MAX_EXPANDED = 16 * 1024 * 1024
+
+
+def read_prefix(url, limit, *, opener=None):
+    request = Request(url, headers={'Range': 'bytes=0-' + str(limit-1),
+                                    'User-Agent': 'MobsterVideoBot/1.0',
+                                    'Accept-Encoding': 'identity'})
+    with (opener or _client()).open(request, timeout=8) as response:
+        return response.read(limit)
+
+
+def choose_wat(*, reader=read_prefix, now=None):
+    catalogue = json.loads(reader(CATALOGUE, 512 * 1024))
+    if not isinstance(catalogue, list):
+        raise ValueError('invalid crawl catalogue')
+    releases = sorted({x['id'] for x in catalogue if isinstance(x, dict)
+                       and isinstance(x.get('id'), str)
+                       and re.fullmatch(r'CC-MAIN-20\d{2}-\d{2}', x['id'])}, reverse=True)
+    if not releases:
+        return None
+    release = releases[0]
+    raw = reader(DATA + 'crawl-data/' + release + '/wat.paths.gz', MAX_MANIFEST)
+    paths = []
+    pattern = re.compile(r'crawl-data/' + release + r'/segments/[0-9.]+/wat/[A-Za-z0-9.-]+\.wat\.gz')
+    with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
+        total = 0
+        while total < MAX_EXPANDED:
+            try:
+                line = stream.readline(1024)
+            except EOFError:
+                break
+            if not line:
+                break
+            total += len(line)
+            value = line.decode('ascii', errors='ignore').strip()
+            if pattern.fullmatch(value):
+                paths.append(value)
+    if not paths:
+        return None
+    clock = now or datetime.now(timezone.utc)
+    window = int(clock.timestamp()) // 21600
+    offset = int.from_bytes(sha256(str(window).encode()).digest()[:8], 'big') % len(paths)
+    return paths[offset]
+
+
+def extract_urls(raw, *, limit=32):
+    """Read complete JSON metadata records only, with bounded expansion."""
+    urls = {}
+    consumed = 0
+    with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
+        while consumed < MAX_EXPANDED and len(urls) < limit:
+            try:
+                line = stream.readline(min(1024 * 1024, MAX_EXPANDED-consumed))
+            except EOFError:
+                break
+            if not line:
+                break
+            consumed += len(line)
+            if not line.startswith(b'{') or not line.endswith(b'\n'):
+                continue
+            try:
+                envelope = json.loads(line)['Envelope']
+                header = envelope['WARC-Header-Metadata']
+                if header.get('WARC-Type') != 'response':
+                    continue
+                page = header['WARC-Target-URI']
+                html = envelope['Payload-Metadata']['HTTP-Response-Metadata']['HTML-Metadata']
+                if not isinstance(page, str) or not isinstance(html, dict):
+                    continue
+                candidates = [page]
+                links = html.get('Links', [])
+                if isinstance(links, list):
+                    for link in links[:100]:
+                        if (isinstance(link, dict) and link.get('path') == 'A@/href'
+                                and isinstance(link.get('url'), str)
+                                and 'nofollow' not in str(link.get('rel', '')).lower()):
+                            candidates.append(urljoin(page, link['url']))
+                for value in candidates:
+                    url = canonical_youtube_watch(value) or value
+                    if target(url):
+                        urls[url] = None
+                        if len(urls) >= limit:
+                            break
+            except (ValueError, TypeError, KeyError, AttributeError):
+                continue
+    return tuple(urls)
+
+
+def discover_once(connect, *, reader=read_prefix, verifier=inspect_public_watch):
+    """Reserve one shared budget slot, then validate at most two origins."""
+    from .video_demand import reserve
+    with connect() as db:
+        if not reserve(db, Provider('open-web-wat', lambda _: (), 21600)):
+            return 0
+    path = choose_wat(reader=reader)
+    if path is None:
+        return 0
+    urls = extract_urls(reader(DATA + path, MAX_SAMPLE))
+    attempted = set()
+    indexed = 0
+    for url in urls:
+        origin = 'https://' + urlsplit(url).hostname
+        if origin in attempted:
+            continue
+        with connect() as db, db.cursor() as cur:
+            cur.execute("""SELECT 1 FROM mobster_video_crawl_source
+                           WHERE origin=%s AND NOT enabled""", (origin,))
+            if cur.fetchone():
+                continue
+        attempted.add(origin)
+        try:
+            record, _ = verifier({'url': url})
+            if record is not None:
+                with connect() as db:
+                    indexed += int(persist_public_watch(db, record))
+        except Exception as error:
+            logging.warning('Open web validation failed=%s', type(error).__name__)
+        if len(attempted) >= 2:
+            break
+    logging.info('Open web snapshot candidates=%d origins=%d indexed=%d',
+                 len(urls), len(attempted), indexed)
+    return indexed
