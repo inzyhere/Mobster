@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from backend.mobster.video_provider_admission import verify_peer
+from backend.mobster.video_provider_admission import verify_peer, peer_refresh_hint
 
 UID = '7a7a7a7a-1234-4123-8123-123456789abc'
 ORIGIN = 'https://media.example.org'
@@ -43,6 +43,15 @@ class ProviderAdmissionTests(unittest.TestCase):
                         {'thumbnailPath': '//other.example.org/file.jpg'}):
             with self.subTest(changes=changes):
                 self.assertIsNone(self.verify(metadata(**changes))[0])
+
+    def test_renewal_identity_is_bound_to_original_instance(self):
+        api = ORIGIN+'/api/v1/videos/'+UID
+        self.assertEqual(peer_refresh_hint(URL, api), HIT)
+        self.assertEqual(peer_refresh_hint(ORIGIN+'/w/abcd1234', api)['provider_video_uuid'], UID)
+        for endpoint in (api+'?token=private', api+'#fragment', api.replace(ORIGIN, 'https://other.example.org'),
+                         api+'/extra', api.replace(UID, 'invalid')):
+            self.assertIsNone(peer_refresh_hint(URL, endpoint))
+        self.assertIsNone(peer_refresh_hint(ORIGIN+'/videos/watch/not-the-id', api))
 
     def test_robots_denial_blocks_api(self):
         record, calls = self.verify(metadata(), b'User-agent: *\nDisallow: /api/')
