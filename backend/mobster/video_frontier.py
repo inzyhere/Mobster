@@ -42,6 +42,52 @@ def enqueue(db, urls, priority, fingerprint=None):
     return pending
 
 
+def enqueue_indexed(db):
+    """Backfill fresh crawler records fairly through the existing watch queue.
+
+    Each approved origin contributes a bounded shortlist; prefer origins
+    with less queued work. No metadata-only safety admission or new grants.
+    """
+    with db.cursor() as cur:
+        cur.execute("""SELECT candidate.watch_url,s.origin
+            FROM mobster_video_crawl_source s
+            CROSS JOIN LATERAL (
+                SELECT count(*) AS jobs FROM mobster_video_watch_job j
+                WHERE j.origin=s.origin
+            ) backlog
+            CROSS JOIN LATERAL (
+                SELECT d.watch_url,d.observed_at,d.canonical_key
+                FROM mobster_video_search_document d
+                WHERE d.domain=substring(s.origin from 9)
+                  AND d.admission_kind IN ('primary_watch','legacy')
+                  AND d.observed_at>=now()-interval '30 days'
+                  AND NOT EXISTS (SELECT 1 FROM mobster_video_watch_job j
+                                  WHERE j.watch_url=d.watch_url)
+                ORDER BY d.observed_at DESC,d.canonical_key LIMIT 64
+            ) candidate
+            WHERE s.enabled AND s.watch_allowed AND backlog.jobs<2000
+            ORDER BY backlog.jobs,
+                row_number() OVER (PARTITION BY s.origin ORDER BY
+                    candidate.observed_at DESC,candidate.canonical_key),
+                s.editorial_ratings DESC,s.origin
+            LIMIT 512""")
+        rows = cur.fetchall()
+    buckets = {}
+    for url, origin in rows:
+        if target(url):
+            buckets.setdefault(origin, []).append(url)
+    # Round-robin the filtered shortlists. Invalid hints must not consume
+    # the queue's 24 URL budget, and small origins get a turn.
+    urls = []
+    for offset in range(64):
+        for bucket in buckets.values():
+            if offset < len(bucket):
+                urls.append(bucket[offset])
+                if len(urls) == 24:
+                    return enqueue(db, urls, 1)
+    return enqueue(db, urls, 1)
+
+
 def claim(db):
     token = uuid.uuid4()
     with db.cursor() as cur:
