@@ -78,6 +78,22 @@ def compare_snapshots(snapshot, baselines, now):
                 new_identities_on_new_domains=sum(current[key][0] in new_hosts for key in new))
 
 
+def evaluation_inputs(snapshot, manifest, supplied_snapshots):
+    # Each included input is an immutable local export, not new discovery.
+    # Use the existing freshness- and domain-aware upsert; newest observation wins.
+    included = []
+    for supplied in supplied_snapshots:
+        candidate = supplied.resolve()
+        if supplied.is_symlink() or not candidate.is_dir():
+            raise ValueError("invalid included snapshot directory")
+        if candidate != snapshot and candidate not in [path for path, _ in included]:
+            included.append((candidate, directory_manifest(candidate)))
+    inputs = [(snapshot, manifest), *included]
+    if len(inputs)>1 and sum(counts[1] for _, counts in inputs)>100000:
+        raise ValueError("combined snapshot evaluation exceeds verification budget")
+    return inputs
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
@@ -167,18 +183,8 @@ def main():
         snapshot = checked_snapshot(work, exported)
     manifest = directory_manifest(snapshot)
     now = datetime.now(timezone.utc)
-    # Each included input is an immutable local export, not new discovery.
-    # Use the existing freshness- and domain-aware upsert; newest observation wins.
-    included = []
-    for supplied in args.include_snapshot:
-        candidate = supplied.resolve()
-        if supplied.is_symlink() or not candidate.is_dir():
-            raise ValueError("invalid included snapshot directory")
-        if candidate != snapshot and candidate not in [path for path, _ in included]:
-            included.append((candidate, directory_manifest(candidate)))
-    inputs = [(snapshot, manifest), *included]
-    if len(inputs)>1 and sum(counts[1] for _, counts in inputs)>100000:
-        raise ValueError("combined snapshot evaluation exceeds verification budget")
+    inputs = evaluation_inputs(snapshot, manifest, args.include_snapshot)
+    included = inputs[1:]
     report(stage="evaluation_scope", primary_snapshot_records=manifest[1],
            additional_snapshots=len(included),
            additional_snapshot_records=sum(counts[1] for _,counts in included),
