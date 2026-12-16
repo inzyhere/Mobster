@@ -81,28 +81,43 @@ def configured():
     return encoder,threshold
 
 
+def passage(title,description):
+    """Use bounded publisher context, preserving the title and old title-only input."""
+    if not isinstance(title,str) or not 1<=len(title)<=512:
+        raise ValueError("invalid semantic title")
+    if not description:
+        return title
+    if not isinstance(description,str) or len(description.encode("utf-8"))>1024:
+        raise ValueError("invalid semantic description")
+    # Both existing encoders accept at most 512 characters and truncate
+    # token sequences at 128. Title comes first, not page body or user data.
+    return (title+"\n"+description)[:512]
+
+
 def refresh_batch(connection,encoder,*,limit=16,after_key=None):
     if type(limit) is not int or not 1<=limit<=MAX_BATCH:
         raise ValueError("invalid batch size")
     with connection.cursor() as cur:
-        cur.execute("""SELECT d.canonical_key,d.title FROM mobster_video_search_document d
+        cur.execute("""SELECT d.canonical_key,d.title,d.video_description FROM mobster_video_search_document d
             LEFT JOIN mobster_video_semantic_v1 v ON v.canonical_key=d.canonical_key
             WHERE d.admission_kind='primary_watch' AND d.observed_at>=now()-interval '30 days'
               AND (%s::text IS NULL OR d.canonical_key>%s)
-              AND (v.canonical_key IS NULL OR v.source_title<>d.title OR v.model_id<>%s)
+              AND (v.canonical_key IS NULL OR v.source_title<>d.title OR v.model_id<>%s
+                   OR v.source_description IS DISTINCT FROM d.video_description)
             ORDER BY d.canonical_key LIMIT %s""",(after_key,after_key,encoder.model_id,limit))
         records=cur.fetchall()
-        vectors=encoder.encode([title for _,title in records]) if records else []
+        vectors=encoder.encode([passage(title,description) for _,title,description in records]) if records else []
         if len(vectors)!=len(records): raise ValueError("embedding batch mismatch")
         written=0
-        for (key,title),vector in zip(records,vectors):
-            cur.execute("""INSERT INTO mobster_video_semantic_v1(canonical_key,source_title,model_id,embedding)
-                SELECT canonical_key,title,%s,%s::vector FROM mobster_video_search_document
-                WHERE canonical_key=%s AND title=%s AND admission_kind='primary_watch'
+        for (key,title,description),vector in zip(records,vectors):
+            cur.execute("""INSERT INTO mobster_video_semantic_v1(canonical_key,source_title,source_description,model_id,embedding)
+                SELECT canonical_key,title,video_description,%s,%s::vector FROM mobster_video_search_document
+                WHERE canonical_key=%s AND title=%s AND video_description IS NOT DISTINCT FROM %s
+                  AND admission_kind='primary_watch'
                   AND observed_at>=now()-interval '30 days'
                 ON CONFLICT(canonical_key) DO UPDATE SET source_title=excluded.source_title,
-                model_id=excluded.model_id,embedding=excluded.embedding,indexed_at=now()""",
-                (encoder.model_id,vector,key,title))
+                source_description=excluded.source_description,model_id=excluded.model_id,embedding=excluded.embedding,indexed_at=now()""",
+                (encoder.model_id,vector,key,title,description))
             written+=max(0,cur.rowcount)
     return {"scanned":len(records),"written":written,
             "next_after_key":records[-1][0] if len(records)==limit else None}
@@ -122,7 +137,9 @@ def recall(connection,encoder,threshold,query,page,count,*,safe_only=False,publi
                 1-(v.embedding <=> %s::vector) AS similarity
             FROM mobster_video_semantic_v1 v JOIN {source} d
               ON d.canonical_key=v.canonical_key
-            WHERE v.model_id=%s AND v.source_title=d.title AND d.admission_kind='primary_watch'
+            WHERE v.model_id=%s AND v.source_title=d.title
+              AND v.source_description IS NOT DISTINCT FROM d.video_description
+              AND d.admission_kind='primary_watch'
               AND d.observed_at>=now()-interval '30 days'
               AND (v.embedding <=> %s::vector)<=%s
             ORDER BY v.embedding <=> %s::vector,d.canonical_key
