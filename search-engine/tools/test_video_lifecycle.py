@@ -422,3 +422,55 @@ class LifecycleTests(unittest.TestCase):
                 main()
                 self.assertFalse(run.call_args.kwargs["wat"])
                 self.assertIsNone(run.call_args.kwargs["dataset_crawl"])
+
+
+    def test_temporary_dataset_failure_preserves_cached_discovery_and_does_not_retry(self):
+        import json
+        from common_crawl_index_sample import DownloadDeferred
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            work=root/"work"
+            directory=work/"datasets"/"CC-MAIN-2026-47"
+            seed=directory/"partition-000"/"seeds.txt"
+            seed.parent.mkdir(parents=True)
+            url="https://example.org/watch/one"
+            seed.write_text(url+"\n")
+            (directory/"rotation.json").write_text(json.dumps({"crawl":directory.name,
+                "completed":[{"source":"old.parquet","directory":"partition-000","candidates":1}]}))
+            calls=[]
+            def crawl(binary,data,work,hosts,extra,**options):
+                self.assertEqual(extra,[url])
+                self.assertIn("example.org",hosts)
+                calls.append(extra)
+                return {"latest_snapshot":None}
+            with patch("video_lifecycle.rotate",side_effect=DownloadDeferred("backoff")) as acquire:
+                out=lifecycle(root/"node",root/"data",work,None,[],auto_discover=True,
+                    dataset_crawl=directory.name,cycles=2,interval=300,
+                    sleep=lambda _:None,run_cycle=crawl)
+                acquire.assert_called_once()
+            self.assertEqual(len(calls),2)
+            self.assertEqual(out["dataset_status"],"deferred")
+            self.assertEqual(out["dataset_error_type"],"DownloadDeferred")
+            self.assertEqual(seed.read_text(),url+"\n")
+
+    def test_dataset_integrity_failure_remains_fatal(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            with patch("video_lifecycle.rotate",side_effect=ValueError("invalid ETag")), \
+                 patch("video_lifecycle.cycle") as crawl:
+                with self.assertRaisesRegex(RuntimeError,"lifecycle stopped"):
+                    lifecycle(root/"node",root/"data",root/"work",None,[],
+                        auto_discover=True,dataset_crawl="CC-MAIN-2026-47",run_cycle=crawl)
+                crawl.assert_not_called()
+
+    def test_temporary_dataset_error_does_not_mask_permanent_or_local_errors(self):
+        from urllib.error import HTTPError, URLError
+        from video_lifecycle import temporary_dataset_error
+        from common_crawl_index_sample import DownloadDeferred
+        for exc in (DownloadDeferred("backoff"),TimeoutError(),ConnectionError(),URLError("DNS"),
+                    HTTPError("https://example.org",429,"rate limit",{},None)):
+            self.assertTrue(temporary_dataset_error(exc))
+        for exc in (ValueError(),PermissionError(),OSError(),RuntimeError(),
+                    HTTPError("https://example.org",403,"forbidden",{},None),
+                    HTTPError("https://example.org",412,"precondition failed",{},None)):
+            self.assertFalse(temporary_dataset_error(exc))
