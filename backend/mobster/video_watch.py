@@ -9,6 +9,7 @@ from urllib.parse import urljoin, urlsplit
 
 from .video_search import (public_url, watch_page, video_navigation_url,
                            duration_seconds, specific_video_metadata)
+from .video_discovery_urls import canonical_youtube_watch
 from .video_sitemap_crawler import (MAX_ROBOTS, PublisherHTTPError, fetch,
                                     robots_policy, same_origin)
 
@@ -18,6 +19,9 @@ def target(url):
     if not public_url(url) or not watch_page(url) or video_navigation_url(url):
         return False
     p = urlsplit(url)
+    if p.hostname in {'youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be'}:
+        # Only canonical single-video identities may enter the frontier.
+        return canonical_youtube_watch(url) == url
     return (not p.fragment and not p.query and p.netloc == p.hostname
             and len(p.hostname) <= 253 and len(url.encode()) <= 2048
             and re.fullmatch(r'/[\w./~-]+', p.path) is not None
