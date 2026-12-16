@@ -65,3 +65,32 @@ class CoverageDeltaTests(unittest.TestCase):
             self.assertFalse(options["wat"])
             self.assertFalse(options["federated"])
             self.assertNotIn("dsn",options)
+
+
+    def test_cached_candidate_continuation_uses_existing_lifecycle(self):
+        import sys
+        from tempfile import TemporaryDirectory
+        from types import ModuleType
+        from verify_independent_search import main
+
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            seeds=root/"seeds.txt"
+            seeds.write_text("https://example.org/watch/one\n")
+            argv=["verify","--root",str(root/"crawl"),
+                  "--binary",str(root/"node"),"--candidate-file",str(seeds),
+                  "--cycles","3"]
+            with patch.object(sys,"argv",argv), \
+                 patch.dict(sys.modules,{"psycopg":ModuleType("psycopg")}), \
+                 patch("verify_independent_search.native_available",return_value=True), \
+                 patch("verify_independent_search.lifecycle",return_value={
+                     "latest_snapshot":None,"exported_records":0}) as run, \
+                 patch("verify_independent_search.subprocess.run") as subprocess_run, \
+                 patch("verify_independent_search.report"):
+                self.assertEqual(main(),2)
+            self.assertEqual(run.call_args.args[4],[seeds.resolve()])
+            self.assertEqual(run.call_args.kwargs["cycles"],3)
+            self.assertEqual(run.call_args.kwargs["interval"],300)
+            self.assertNotIn("dataset_crawl",run.call_args.kwargs)
+            self.assertNotIn("dsn",run.call_args.kwargs)
+            subprocess_run.assert_not_called()
