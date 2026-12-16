@@ -41,6 +41,14 @@ def register(connection,origin, *, watch=False, ratings=False):
     return origin
 
 
+def open_web_target(url):
+    if not target(url):
+        return False
+    host = urlsplit(url).hostname
+    # The existing integration policy prohibits YouTube HTML scraping.
+    return not (host == 'youtu.be' or host == 'youtube.com' or host.endswith('.youtube.com'))
+
+
 def nominate_open_web(connection, urls):
     """Schedule previously unseen public origins without granting editorial trust.
 
@@ -51,13 +59,9 @@ def nominate_open_web(connection, urls):
     """
     origins = set()
     for url in urls:
-        if not target(url):
+        if not open_web_target(url):
             continue
-        host = urlsplit(url).hostname
-        # The existing integration policy prohibits YouTube HTML scraping.
-        if host == 'youtu.be' or host == 'youtube.com' or host.endswith('.youtube.com'):
-            continue
-        origins.add('https://' + host)
+        origins.add('https://' + urlsplit(url).hostname)
         if len(origins) >= 8:
             break
     if not origins:
