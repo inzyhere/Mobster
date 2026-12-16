@@ -47,7 +47,7 @@ def set_post_like(connection, account_id, payload):
                        WHERE content_id = %s AND feedback_type = 'like' AND is_active""", (post,))
         count = int(cur.fetchone()[0])
     liked = active and kind == "like"
-    if liked and changed and author != owner:
+    if liked and changed and author is not None and author != owner:
         emit_post_like(connection, author, owner, post)
     if preference:
         return {"postId": post, "notInterested": active}
