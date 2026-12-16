@@ -193,3 +193,26 @@ class DiscoveryCycleTests(unittest.TestCase):
                       "videos/topic/latest"):
             self.assertFalse(is_watch("https://a.org/"+route))
         self.assertTrue(is_watch("https://a.org/videos/trending-topic-interview"))
+
+    def test_observed_time_aliases_share_one_crawl_seed(self):
+        from video_discovery_cycle import observed_seed_url
+        base="https://www.youtube.com/watch?v=abcdefghijk"
+        self.assertEqual(observed_seed_url(base+"&t=129s"),base)
+        self.assertEqual(observed_seed_url(base+"&t=1328"),base)
+        for suffix in ("&t=129s&v=abcdefghijk","&t=abc","&t=1&list=example"):
+            self.assertEqual(observed_seed_url(base+suffix),base+suffix)
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)
+            with closing(sqlite3.connect(path/"frontier.sqlite")) as db, db:
+                db.execute("CREATE TABLE frontier(url,host,depth,state,discovered_at)")
+                db.executemany("INSERT INTO frontier VALUES(?,?,?,?,?)",[
+                    (base+"&t="+str(i),"www.youtube.com",1,"queued",i)
+                    for i in range(10)])
+                other="https://www.youtube.com/watch?v=12345678901"
+                db.execute("INSERT INTO frontier VALUES(?,?,?,?,?)",
+                           (other,"www.youtube.com",1,"queued",20))
+                db.commit()
+                self.assertEqual(reviewed_frontier_candidates(path,{"www.youtube.com"}),[base,other])
+                db.execute("INSERT INTO frontier VALUES(?,?,?,?,?)",
+                           (base,"www.youtube.com",0,"done",21))
+            self.assertEqual(reviewed_frontier_candidates(path,{"www.youtube.com"}),[other])
