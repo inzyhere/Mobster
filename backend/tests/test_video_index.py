@@ -177,3 +177,47 @@ class VideoIndexTests(unittest.TestCase):
             self.assertNotIn("video_description",cur.execute.call_args.args[0])
         search_index(db,"camera",0,10,public_index=True,suggestions=True)
         self.assertNotIn("video_description",cur.execute.call_args.args[0])
+
+
+    def test_native_context_retrieval_uses_public_projection_and_complete_terms(self):
+        from datetime import datetime,timezone,timedelta
+        from tempfile import TemporaryDirectory
+        from backend.tests.native_postgres import NativePostgres,native_available
+        from backend.mobster.migrations import apply_migrations
+        from backend.mobster.crawled_video_snapshot import import_snapshot
+        from backend.mobster.video_search import rank
+        if not native_available():
+            self.skipTest("native PostgreSQL unavailable")
+        try:
+            import psycopg
+        except ImportError:
+            self.skipTest("psycopg unavailable")
+        with TemporaryDirectory() as tmp:
+            pg=NativePostgres(tmp,locale_name="C.UTF-8")
+            try:
+                with psycopg.connect(pg.get_uri()) as db:
+                    apply_migrations(db)
+                    stamp=datetime.now(timezone.utc)-timedelta(minutes=1)
+                    def record(key,title,description,observed=stamp):
+                        url="https://example.org/watch/"+key
+                        return (key,url,url,"example.org",title,"https://example.org/cover.jpg",
+                                60,None,None,None,description,observed)
+                    import_snapshot(db,[
+                        record("exact","Ocean currents",None),
+                        record("context","Ocean documentary","Explains currents and marine ecosystems"),
+                        record("unrelated","Forest documentary","Ocean life"),
+                        record("stale","Marine documentary","Ocean currents",stamp-timedelta(days=31)),
+                        record("withdrawn","Water documentary","Ocean currents")])
+                    db.execute("UPDATE mobster_video_search_document SET admission_kind='legacy' WHERE canonical_key='withdrawn'")
+                    items,more=search_index(db,"ocean currents",0,10,public_index=True)
+                    self.assertFalse(more)
+                    self.assertEqual([r["title"] for r in rank("ocean currents",items)],
+                                     ["Ocean currents","Ocean documentary"])
+                    first,more=search_index(db,"ocean currents",0,1,public_index=True)
+                    self.assertTrue(more)
+                    second,more=search_index(db,"ocean currents",1,1,public_index=True)
+                    self.assertFalse(more)
+                    self.assertEqual([r["title"] for r in first+second],
+                                     ["Ocean currents","Ocean documentary"])
+            finally:
+                pg.cleanup()
