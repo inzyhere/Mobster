@@ -5,6 +5,30 @@ from backend.mobster.video_search import row,rank,indexed_rows,episode,duration_
 from backend.mobster.search_gateway import SearchGateway
 
 class VideoSearchTests(unittest.TestCase):
+    def test_watch_shape_rejects_profile_and_collection_hints(self):
+        for url in (
+            "https://africa.espn.com/college-sports/basketball/recruiting/player/_/id/266015/aj-williams",
+            "https://africa.espn.com/college-sports/basketball/recruiting/player/evaluation/_/id/266055/demarcus-henry",
+            "https://child.monlib.ru/video/",
+            "https://example.org/videos",
+            "https://example.org/player/123",
+            "https://www.youtube.com/watch",
+        ):
+            with self.subTest(url=url):
+                self.assertFalse(watch_page(url))
+        for url in (
+            "https://www.youtube.com/watch?v=2C1u2dXP8_E",
+            "https://example.org/videos/watch/abc",
+            "https://example.org/video/one",
+            "https://example.org/episodes/2",
+            "https://example.org/watch/one",
+            "https://archive.org/details/item",
+            "https://vimeo.com/123456",
+            "https://youtu.be/abcdefghijk",
+        ):
+            with self.subTest(url=url):
+                self.assertTrue(watch_page(url))
+
     def test_episode_exactness_and_clips(self):
         def item(title,n,d=0): return row(title,"https://example.org/watch/"+str(n),duration=d,provider="Index")
         rows=[item("Suits - Season 6 Episode 2",1,2400),
