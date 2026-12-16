@@ -1253,3 +1253,45 @@ acquisition, APK, production write or merge. Do not count
 synthetic test fixture candidates as new indexed videos. The
 next substantive gate is consolidated native execution with
 retained local data, not additional small speculative patches.
+
+
+### Consolidated native rehearsal outcome — 2026-12-16
+
+Owner-provided Transfer Dock_Text_20261216185926.txt was read
+in full (2,000 wrapped lines). The supplied fragment starts
+during sitemap discovery, omitting the checkout/test summary
+and supplemental extraction diagnostics; neither the exact
+tested revision nor a full unit-suite pass can be certified
+from this fragment. Active draft #161 head at review is
+090e138.
+
+The lifecycle reports 132 approved origins, 32 sitemap hosts
+with zero candidates, 580 acknowledged combined seeds, 9541
+fresh direct hints, 929 suppressed direct hints, 149 reviewed
+link candidates. Two native rounds processed 150 jobs each,
+archived 124 and 104, indexed 118 and 94 general documents,
+elapsed 193 and 233 seconds. Exports grew to 203 then 215
+raw records. Final snapshot 1797427211947542034 has 214
+parser-eligible identities, 34 absent from prior 180-identity
+baseline, one new indexed domain, zero reobservations.
+Final frontier ready 436, pending 719, done 1640, failed 0.
+Combined snapshots: 1012 raw input, 1002 eligible within
+shards, 978 unique public records across 22 domains, up
+from 944 across 21. Exact-title controls 20/20; smoke 1/10,
+synthetic intent 0/16, zero-result rate 96.15%, mean local
+lexical retrieval/ranking 10.63 ms. All returned probe
+results came from included historical data; none from
+primary corpus. Structural pass false, topical relevance
+unverified, release false, production modified false.
+Dataset rotation disabled; this log does not establish
+whether supplemental extraction ran or yielded new URLs.
+
+Stage 1 remains incomplete. Candidate count and exact-title
+retrieval are not evidence of broad intent coverage. The
+next substantive audit must distinguish corpus coverage
+from title-only retrieval failure, improve independently
+discovered domain/metadata diversity and evaluate the
+existing semantic and serving paths without benchmark
+seeding or new arbitrary topic restrictions. No further
+owner command requested for this log review; no runtime
+change, merge, deployment or APK.
