@@ -13,7 +13,22 @@ from urllib.parse import urlsplit
 from .video_index import MAX_XML,MAX_ROWS
 from .video_search import public_url,document_page,identity,episode,row,specific_video_metadata,video_navigation_url
 
-def parse_snapshot(raw,now=None,*,diagnostics=None):
+def description_status(record):
+    """Measure optional publisher metadata without changing video admission."""
+    value=record.get("description")
+    if value is None or isinstance(value,str) and not value.strip():
+        return "missing"
+    if not isinstance(value,str) or "\x00" in value:
+        return "invalid"
+    try:
+        if len(value.encode("utf-8"))>1024:
+            return "invalid"
+    except UnicodeError:
+        return "invalid"
+    return "present"
+
+
+def parse_snapshot(raw,now=None,*,diagnostics=None,metadata_diagnostics=None):
     def count(reason):
         if diagnostics is not None:
             diagnostics[reason]=diagnostics.get(reason,0)+1
@@ -25,6 +40,7 @@ def parse_snapshot(raw,now=None,*,diagnostics=None):
     if not isinstance(records,list) or len(records)>MAX_ROWS: raise ValueError("invalid records")
     now=now or datetime.now(timezone.utc)
     docs={}
+    descriptions={}
     for record in records:
         count("raw_records")
         if not isinstance(record,dict):
@@ -82,7 +98,14 @@ def parse_snapshot(raw,now=None,*,diagnostics=None):
             count("duplicate_within_shard")
         else:
             count("eligible_within_shard")
-        if previous is None or previous[-1]<observed: docs[key]=doc
+        if previous is None or previous[-1]<observed:
+            docs[key]=doc
+            if metadata_diagnostics is not None:
+                descriptions[key]=description_status(record)
+    if metadata_diagnostics is not None:
+        for status in descriptions.values():
+            name="description_"+status
+            metadata_diagnostics[name]=metadata_diagnostics.get(name,0)+1
     return list(docs.values())
 
 def import_snapshot(connection,docs):
@@ -135,13 +158,13 @@ def directory_manifest(directory):
         raise ValueError("incomplete or unexpected snapshot files")
     return shards,total
 
-def directory_batches(directory,manifest,now,*,diagnostics=None):
+def directory_batches(directory,manifest,now,*,diagnostics=None,metadata_diagnostics=None):
     shards,total=manifest
     for i in range(shards):
         path=directory/f"part-{i:06}.json"
         if path.is_symlink() or not path.is_file(): raise ValueError("invalid shard file")
         with path.open("rb") as f: raw=f.read(MAX_XML+1)
-        docs=parse_snapshot(raw,now,diagnostics=diagnostics)
+        docs=parse_snapshot(raw,now,diagnostics=diagnostics,metadata_diagnostics=metadata_diagnostics)
         records=json.loads(raw)["records"]
         expected=min(SHARD_ROWS,total-i*SHARD_ROWS)
         if len(records)!=expected: raise ValueError("shard count mismatch")
@@ -158,21 +181,23 @@ def main():
         # Validate all shards before any database write, retaining only a
         # bounded batch in memory. Operator must keep the directory immutable.
         diagnostics=Counter()
-        eligible=sum(len(batch) for batch in directory_batches(args.snapshot,manifest,now,diagnostics=diagnostics))
+        metadata=Counter()
+        eligible=sum(len(batch) for batch in directory_batches(args.snapshot,manifest,now,diagnostics=diagnostics,metadata_diagnostics=metadata))
         if args.apply:
             import psycopg
             with psycopg.connect(os.environ["DATABASE_URL"],connect_timeout=5) as db:
                 for batch in directory_batches(args.snapshot,manifest,now):
                     import_snapshot(db,batch)
-        print(json.dumps({"eligible":eligible,"shards":manifest[0],"records":manifest[1],"applied":args.apply,"projection_diagnostics":dict(diagnostics)}))
+        print(json.dumps({"eligible":eligible,"shards":manifest[0],"records":manifest[1],"applied":args.apply,"projection_diagnostics":dict(diagnostics),"metadata_diagnostics":dict(metadata)}))
         return
     diagnostics=Counter()
-    with args.snapshot.open("rb") as f: docs=parse_snapshot(f.read(MAX_XML+1),diagnostics=diagnostics)
+    metadata=Counter()
+    with args.snapshot.open("rb") as f: docs=parse_snapshot(f.read(MAX_XML+1),diagnostics=diagnostics,metadata_diagnostics=metadata)
     if args.apply:
         import psycopg
         with psycopg.connect(os.environ["DATABASE_URL"],connect_timeout=5) as db:
             import_snapshot(db,docs)
-    print(json.dumps({"eligible":len(docs),"domains":len({d[3] for d in docs}),"applied":args.apply,"projection_diagnostics":dict(diagnostics)}))
+    print(json.dumps({"eligible":len(docs),"domains":len({d[3] for d in docs}),"applied":args.apply,"projection_diagnostics":dict(diagnostics),"metadata_diagnostics":dict(metadata)}))
 
 if __name__=="__main__":
     main()
