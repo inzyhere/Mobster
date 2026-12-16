@@ -60,3 +60,19 @@ results, provider access or deployment status. Record exact commands/checks
 and observed failures; mark unexecuted tests explicitly. Do not call search
 fixed until representative real queries return relevant verified results.
 Never claim a background task continued when no task was running.
+
+## Discovery URL correctness checkpoint
+
+The web provider adapter previously rejected standard YouTube watch URLs
+because the frontier rejected every query string. Normalize watch, short and
+short-link identities, remove known tracking keys, reject duplicate IDs,
+playlist/search navigation and arbitrary parameters. These are discovery
+hints only; no provider permission or safety decision is granted.
+
+Verification: the new canonicalization module was copied into an isolated
+Python environment and its Git blob hash matched the repository:
+acea22562f58dc6554a04c2d425d070291191d0c.
+19 direct assertions passed (six accepted and thirteen rejected inputs).
+Full integration tests were added but not executed. A direct git ls-remote
+attempt failed with "Could not resolve host: github.com".
+No live Google or publisher retrieval, migration, merge or deploy was run.
