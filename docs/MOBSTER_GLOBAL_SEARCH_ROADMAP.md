@@ -269,3 +269,40 @@ of independent new-publisher discovery. Stage 1 remains incomplete.
 Production unchanged. Use the owner's already exported continuous
 snapshot 1797287321148910086 and existing automatic Termux command with
 --bootstrap-snapshot; no Rust rebuild or dependency installation.
+
+
+### Stage 1 warm-start result and offline retrieval isolation — 2026-12-16
+
+Owner Termux verification at 561fb4e: 23 historical hints, automatic
+scope 27 hosts, 14 sitemap hosts, zero sitemap/WAT/public-topic
+candidates, 76 combined seed acknowledgements, 55 processed, 52 archived
+and general-indexed pages, 25 primary-video snapshot records. Disposable
+PostgreSQL projection: 25 eligible/raw/public records across eight
+domains. All ten representative queries returned zero results (mean
+20.73 ms); release and structural gates failed. No production mutation.
+WAT was disabled for this run, so zero WAT candidates is not a new
+live WAT failure. Snapshot export is not proof of 25 newly acquired
+identities or new-publisher discovery; provenance and overlap remain
+unverified. Six pending frontier entries remained. Adult-oriented URL
+pages reached the general crawl archive; their serving eligibility was
+not established by the log. Timestamp variants of a YouTube watch URL
+also reached the archive; investigate normalization independently of
+serving deduplication.
+
+Audited active draft PR #161 (561fb4e, 210 ahead/zero behind canonical),
+AGENTS, roadmap, replacement and release docs, lifecycle and historical
+hint tuple contract, snapshot bridge, serving search_index and ranker.
+Commit c204670 adds a snapshot-only verification path and exact-title
+positive controls using one real projected record per domain, bounded
+to 20 controls. It records retrieval and post-rank identity matches,
+and the pre-rank returned count for each representative query.
+No changes to serving policy, ranking or crawler admission. A failed
+positive control requires investigation of the retrieval/normalization
+or ranking stage, not a blanket relaxation; a passing control plus
+zero representative matches calls for corpus coverage investigation.
+Positive controls do not satisfy broad topical coverage. Replay the
+existing snapshot 1797407898132227421 in disposable local PostgreSQL;
+no new crawl or native rebuild. Native PostgreSQL/Cargo unavailable in
+this environment and git ls-remote failed DNS resolution; connector
+source edit succeeded, runtime verification pending. Stage 1 remains
+incomplete. No production change, merge, APK or paid service.
