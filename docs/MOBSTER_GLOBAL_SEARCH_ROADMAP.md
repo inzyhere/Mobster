@@ -89,7 +89,7 @@ versus 10.63ms previously; cause unmeasured. Semantic not configured.
 | 7 | NOT PASSED: structural batch false; relevance and full cross-component checks outstanding |
 | 8 | PENDING: no merge/deploy until release evidence; last known rehearsal schema 090 and production 060 are historical observations, not a current ledger check |
 
-The next action is a consolidated native acquisition run on the retained
+The following historical action was executed; see the latest Stage 1 native acquisition evidence below. A consolidated native acquisition run on the retained
 Termux corpus, using the current source-fairness changes, ordinary sitemap
 discovery and explicitly bounded WAT/global CDX alongside cached candidates.
 Profile the same retrieval workload, compare the previous primary snapshot,
@@ -1899,3 +1899,45 @@ corpus exists on owner's device, not this container. No native run or
 new coverage can be honestly claimed here. Next single native checkpoint
 is required for real Stage 1 evidence, with no paid infrastructure,
 production writes, merge, APK or bulk partition download.
+
+
+### Stage 1 native acquisition and retrieval plan evidence — 2026-12-16
+
+Directly inspected owner log mobster-stage1-verification.log at 242309e.
+Git fast-forward succeeded despite 408 pack index warnings; repository
+integrity has not been verified. All 110 Python tests passed in 17.643s.
+No Rust rebuild in this run; existing binary reused. Cached partition
+001 supplemented by 2954 URLs, 13424 distinct input hints across four
+committed local files and explicit input. Global CDX four strata sampled
+with zero candidates; WAT unavailable (OSError). No new partition.
+Two cycles registered 144 then 156 origins; 404 then 329 acknowledged
+combined seeds. Three crawl rounds processed 150/150/110 jobs and
+archived 116/119/0, respectively. The final round had widespread DNS
+failures, and the final depth-zero frontier had 0 ready, 1198 pending,
+1881 done, zero failed. These are historical observations, not live
+queue state. Do not bypass publisher backoff or infer permanent failure.
+Final primary snapshot: snapshot-1797434711260997635, 257 raw, 256
+eligible identities (+42 vs 214, 3 reobserved, two new indexed domains
+with eight identities). Combined with historical snapshots: 1054 raw,
+1044 eligible within shards, 1020 unique public across 24 domains,
+199 with descriptions. Controls 20/20; original probes 1/26, additional
+mixed-language diagnostics 0/8. Only historical matches, zero primary
+matches; release false. No production modification.
+
+Mean original workload 39.49ms; all 34 probes 39.04ms. SQL execute/fetch
+mean 36.04ms, non-SQL retrieval 2.91ms, ranking 0.085ms over all 34.
+First twelve estimated plans used freshness and safety indexes but
+neither title nor context GIN index. This is planner evidence, not
+EXPLAIN ANALYZE or proof of why any particular index was omitted.
+The verifier had not explicitly collected planner statistics after
+bulk loading the fresh disposable database. 8e8cb45 adds ANALYZE of
+the three relevant tables after committing the import, before
+evaluation; no production SQL/ranking change. Actual planner impact
+and native test of this new change remain unverified.
+
+Owner requested installation of missing dependencies. Attempted apt-get
+update with bounded timeouts and pip install pgserver/psycopg-binary;
+Debian DNS failure and no available pip distribution. DNS lookup also
+failed for github.com, data.commoncrawl.org, pypi.org and static.rust-lang.org.
+No toolchain installed. No new native run, user command, production write,
+merge, APK or bulk download this turn. Stage 1 remains incomplete.
