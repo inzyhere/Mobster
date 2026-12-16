@@ -12,8 +12,9 @@ from .video_provider_discovery import NoRedirect
 from .video_search import peertube_page, archive_page, tokens, _EPISODE, row
 from .video_watch import target
 
-# One independently attested common word. Never send a phrase, rare identifier,
-# address, account id, user language/location, authorization header or history.
+# Only submitted bounded search phrases may reach discovery providers.
+# Never attach account IDs, location, authorization headers or history.
+# Block explicit private markers and unrelated numeric identifiers.
 _PRIVATE = re.compile(
     r'\b(?:my|mine|me|our|password|passcode|token|secret|address|email|phone|private|'
     r'login|patient|diagnosis|medical|bank|account|suicide|pregnant|hiv|cancer|porn|sex|'
