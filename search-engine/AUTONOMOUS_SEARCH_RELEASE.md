@@ -210,3 +210,31 @@ The next release gate is a fresh checkout in an environment with network
 access and backend dependencies, including PostgreSQL integration tests.
 Do not equate fixture success with live discovery. No migration was applied,
 no merge/deploy occurred, no paid providers or APK/CI were initiated.
+
+## Migration rehearsal checkpoint
+
+Verified checksums 001–060 using the owner-uploaded archive at
+57a9a8c06de81b422e44b2921ce4f1212e6b18d7, the migration runner's
+canonicalization (including the accepted legacy 014 checksum), and both
+Neon ledgers. Aggregate SHA-256 matches:
+2f6c4958b5082df3230af82350867605b252a1bfe633df9e7015e8e8f03f7ed4.
+GitHub comparison shows no changed historical migrations 001–060.
+Fetched exact GitHub migrations 061–089 and compared canonical SQL hashes
+with rehearsal's ledger using read-only PostgreSQL SHA-256 queries:
+29/29 match.
+
+Applied migration 090 ONLY on mobster-native-migration-rehearsal
+(br-shiny-sea-bdh25l2g), using one transaction with the same migration
+advisory lock key, expected ledger guard, exact GitHub SQL, and ledger
+insertion. Recorded canonical checksum:
+ca8e26af4d696bc5bc9a66e2e56372d43e5d3a0364ce60c1bc930cd9d77ee995.
+Separate readback confirmed 90 applied versions and the new view revocation
+condition. Production remains at 060 with no migration 090 entry.
+Both serving views currently have zero visible videos; migration success
+does not establish search coverage.
+
+Current runtime's git ls-remote failed DNS resolution; psycopg, pgserver,
+and wordfreq are missing. Full branch runtime tests and provider connectivity
+are not established. No merge, production migration, deploy, APK or CI run.
+Migration 090 is now immutable; any further schema changes must use a new
+version rather than edit its applied SQL.
