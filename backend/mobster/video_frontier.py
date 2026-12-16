@@ -14,14 +14,16 @@ def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False):
     with db.cursor() as cur:
         # Retain relevance order when choosing the bounded candidate set.
         # Acquire origin locks in deterministic order to avoid cross-query deadlocks.
-        selected = list(dict.fromkeys(url for url in urls if target(url, metadata_evidence=metadata_evidence)))[:24]
-        origins = sorted({"https://" + urlsplit(url).hostname for url in selected})
+        candidates = list(dict.fromkeys(url for url in urls if target(url, metadata_evidence=metadata_evidence)))[:128]
+        origins = sorted({"https://" + urlsplit(url).hostname for url in candidates})
         if not origins:
             return 0
         cur.execute("""SELECT origin FROM mobster_video_crawl_source
             WHERE origin=ANY(%s) AND enabled AND watch_allowed
             ORDER BY origin FOR UPDATE""", (origins,))
         permitted = {origin for origin, in cur.fetchall()}
+        selected = [url for url in candidates
+                    if "https://" + urlsplit(url).hostname in permitted][:24]
         for url in selected:
             origin = "https://" + urlsplit(url).hostname
             if origin not in permitted:
