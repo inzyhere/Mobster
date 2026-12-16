@@ -706,3 +706,38 @@ updated Rust node, then resume broad acquisition as previously
 documented. No new dataset download for replay, no change to
 production index or original frontier, no merge or APK. Existing
 category-related policy and heuristics not changed by this patch.
+
+
+### Verified native replay; accumulate coverage rather than isolate each sample — 2026-12-16
+
+Owner Termux at f7f688b: all 233 Rust node tests passed, zero
+failures (7.45 seconds test execution); debug binary built.
+Isolated archive replay root mobster-replay.sy7fgu reported 416
+document indexing operations and 48 video exports. All 48
+parser-eligible and public, five domains, all 48 identities overlap
+the prior broad-v1 snapshot, no new identities or observations.
+Five of five title controls passed; all ten representative queries
+empty, mean 9.75 ms. No network acquisition or production mutation.
+Build warnings and local timezone fallback did not prevent replay.
+No new classifier change justified by this run.
+
+Reaudited AGENTS, roadmap, release/replacement notes, draft PR #161,
+lifecycle, cached source extraction, existing projection upsert and
+verification tests. Earlier coverage comparisons counted identities
+across samples but retrieval evaluated only the current sample.
+d6f19b3 enables repeatable cached candidate files and explicit
+additional snapshot inputs for cumulative disposable evaluation.
+No historical snapshot becomes a crawl seed via --include-snapshot.
+The existing importer preserves observed timestamps and canonical
+upserts, no new serving index or ranker. Reports primary and
+additional input counts separately; coverage_delta remains primary
+snapshot only, batch_summary identifies combined evaluation scope.
+5c329ab and b29a709 add input validation and regressions. New Python
+tests not yet executed. No new Rust code, no native rebuild required.
+
+Next evaluate existing broad-v1 and previously acquired exports
+together in disposable PostgreSQL, without downloading anything or
+treating old observations as newly discovered. Continue live
+acquisition from the cached candidate pool afterward; no category
+curation, production change, merge, APK or paid service. Stage 1
+remains incomplete pending useful real-world search coverage.
