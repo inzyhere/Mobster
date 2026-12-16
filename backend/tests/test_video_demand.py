@@ -245,6 +245,33 @@ class DurableTests(unittest.TestCase):
                 db.execute("UPDATE mobster_video_search_document SET title='Changed'")
                 self.assertEqual(coverage(db)['general'], 0)
 
+    def test_peer_renewal_preserves_expiry_on_failure_and_respects_cooldown(self):
+        from backend.mobster.video_provider_admission import persist_peer, refresh_peer_once
+        uid = '7a7a7a7a-1234-4123-8123-123456789abc'
+        origin = 'https://renewal.example.org'
+        url = origin+'/videos/watch/'+uid
+        record = (identity(url), url, origin+'/api/v1/videos/'+uid, 'renewal.example.org',
+                  'Ocean currents', origin+'/thumbnail.jpg', 180, None, None, None)
+        with self.connect() as db:
+            self.assertTrue(persist_peer(db, record))
+            expiry, = db.execute("""UPDATE mobster_video_search_safety_review
+                SET expires_at=now()+interval '1 hour' WHERE canonical_key=%s
+                RETURNING expires_at""", (record[0],)).fetchone()
+        calls = []
+        self.assertFalse(refresh_peer_once(self.connect, verifier=lambda h: calls.append(h)))
+        with self.connect() as db:
+            self.assertEqual(db.execute("""SELECT expires_at FROM mobster_video_search_safety_review
+                WHERE canonical_key=%s""", (record[0],)).fetchone(), (expiry,))
+        self.assertFalse(refresh_peer_once(self.connect, verifier=lambda h: calls.append(h)))
+        self.assertEqual(len(calls), 1)
+        with self.connect() as db:
+            db.execute("UPDATE mobster_video_provider_budget SET next_at=now()-interval '1 minute'")
+        self.assertTrue(refresh_peer_once(self.connect, verifier=lambda _: record))
+        with self.connect() as db:
+            self.assertTrue(db.execute("""SELECT expires_at>%s FROM mobster_video_search_safety_review
+                WHERE canonical_key=%s""", (expiry, record[0])).fetchone()[0])
+            self.assertEqual(coverage(db)['general'], 1)
+
     def test_automatic_public_index_does_not_grant_general_visibility(self):
         from backend.mobster.video_provider_admission import verify_public_watch, persist_public_watch
         url = 'https://new.example.org/watch/1'
