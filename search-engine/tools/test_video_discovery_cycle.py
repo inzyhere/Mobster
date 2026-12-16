@@ -170,22 +170,21 @@ class DiscoveryCycleTests(unittest.TestCase):
             self.assertEqual(hosts,[row["host"] for row in second])
             self.assertNotEqual(hosts,sorted(hosts))
 
-    def test_direct_hint_budget_skips_active_and_fresh_completed_seeds(self):
+    def test_direct_hint_budget_skips_every_existing_explicit_seed(self):
         from video_discovery_cycle import fresh_direct_hints
-        from video_ingestion import RECRAWL_AGE_SECONDS
-        now=RECRAWL_AGE_SECONDS+100
         with TemporaryDirectory() as tmp:
             data=Path(tmp)
-            urls=["https://a.org/watch/"+str(i) for i in range(6)]
+            urls=["https://a.org/watch/"+str(i) for i in range(7)]
             with closing(sqlite3.connect(data/"frontier.sqlite")) as db, db:
                 db.execute("CREATE TABLE frontier(url,depth,state,completed_at)")
                 db.executemany("INSERT INTO frontier VALUES(?,?,?,?)",[
-                    (urls[0],0,"done",now-1),
+                    (urls[0],0,"done",604899),
                     (urls[1],0,"queued",None),
                     (urls[2],0,"leased",None),
-                    (urls[3],0,"done",now-RECRAWL_AGE_SECONDS),
-                    (urls[4],1,"queued",None)])
-            self.assertEqual(fresh_direct_hints(data,urls+urls,now=now),urls[3:])
+                    (urls[3],0,"done",100),
+                    (urls[4],1,"queued",None),
+                    (urls[5],0,"failed",None)])
+            self.assertEqual(fresh_direct_hints(data,urls+urls),[urls[4],urls[6]])
 
     def test_weak_collection_routes_are_not_video_hints(self):
         from video_discovery_cycle import is_watch
@@ -215,6 +214,9 @@ class DiscoveryCycleTests(unittest.TestCase):
                 self.assertEqual(reviewed_frontier_candidates(path,{"www.youtube.com"}),[base,other])
                 db.execute("INSERT INTO frontier VALUES(?,?,?,?,?)",
                            (base,"www.youtube.com",0,"done",21))
+            self.assertEqual(reviewed_frontier_candidates(path,{"www.youtube.com"}),[other])
+            with closing(sqlite3.connect(path/"frontier.sqlite")) as db, db:
+                db.execute("UPDATE frontier SET state='failed' WHERE url=?",(base,))
             self.assertEqual(reviewed_frontier_candidates(path,{"www.youtube.com"}),[other])
 
 
