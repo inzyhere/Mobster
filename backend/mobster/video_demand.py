@@ -316,7 +316,7 @@ class Discovery:
             pause = 5 if self.wake.wait(pause) else min(360, pause * 2)
 
     def scan(self):
-        from .video_crawl_runner import run_round
+        from .video_crawl_runner import run_round, nominate_indexed_origins
         from .video_provider_admission import refresh_peer_once
         # Independent open-web bootstrap uses the existing
         # background executor and cross-instance provider budget.
@@ -340,4 +340,5 @@ class Discovery:
             self.harvest = self.sitemaps.submit(run_round, self.connect, max_sources=1)
         with self.connect() as db, db.cursor() as cur:
             cur.execute('DELETE FROM mobster_video_demand WHERE expires_at<=now()')
+            nominate_indexed_origins(db)
             enqueue_indexed(db)
