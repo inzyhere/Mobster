@@ -75,6 +75,32 @@ def nominate_open_web(connection, urls):
         return len(cur.fetchall())
 
 
+def nominate_indexed_origins(connection):
+    """Reuse fresh independently indexed watch metadata to find new origins."""
+    with connection.cursor() as cur:
+        cur.execute("""WITH candidates AS (
+            SELECT d.watch_url,d.domain,d.observed_at,d.canonical_key,
+                   row_number() OVER (PARTITION BY d.domain
+                       ORDER BY d.observed_at DESC,d.canonical_key) AS position
+            FROM mobster_video_search_document d
+            WHERE d.admission_kind='primary_watch'
+              AND d.observed_at>=now()-interval '30 days'
+              AND d.domain NOT IN ('youtube.com','youtu.be')
+              AND d.domain NOT LIKE '%.youtube.com'
+              AND NOT EXISTS (
+                  SELECT 1 FROM mobster_video_crawl_source s
+                  WHERE s.origin='https://'||d.domain)
+              AND NOT EXISTS (
+                  SELECT 1 FROM mobster_video_search_safety_review r
+                  WHERE r.canonical_key=d.canonical_key
+                    AND r.classification IN ('blocked','restricted'))
+        )
+        SELECT watch_url FROM candidates WHERE position<=8
+        ORDER BY position,observed_at DESC,canonical_key LIMIT 512""")
+        urls = [url for url, in cur.fetchall()]
+    return nominate_open_web(connection, urls)
+
+
 def claim(connection):
     token=str(uuid.uuid4())
     with connection.cursor() as cur:
