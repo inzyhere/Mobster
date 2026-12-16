@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 import json
+import logging
 import re
 import time
 from urllib.parse import urljoin, urlsplit
@@ -95,7 +96,7 @@ class WatchPage(HTMLParser):
         if name == 'meta':
             key = (a.get('name') or a.get('property') or '').lower()
             value = (a.get('content') or '').lower()
-            if key in ('robots', 'mobstervideobot') and re.search(
+            if key in ('robots', 'mobsterbot', 'mobstervideobot') and re.search(
                     r'\b(noindex|none|nofollow|noarchive|nosnippet|noimageindex)\b', value):
                 self.denied = True
                 self.opted_out = True
@@ -110,7 +111,8 @@ class WatchPage(HTMLParser):
             if 'nofollow' not in rel and link != self.url and target(link):
                 if same_origin(link, self.url):
                     if len(self.links) < 8:
-                        self.links[link] = None
+                        self.links.setdefault(link, (a.get('title') or '')[:300])
+                        self.anchor = link
                 elif len(self.external_links) < 8 or link in self.external_links:
                     self.external_links.setdefault(link, (a.get('title') or '')[:300])
                     self.anchor = link
@@ -126,8 +128,9 @@ class WatchPage(HTMLParser):
     def handle_data(self, data):
         if not self.jsonld:
             if self.anchor and data.strip():
-                self.external_links[self.anchor] = (
-                    self.external_links[self.anchor] + ' ' + data.strip())[:300]
+                bucket = self.links if self.anchor in self.links else self.external_links
+                bucket[self.anchor] = (
+                    bucket[self.anchor] + ' ' + data.strip())[:300]
             return
         todo = [json.loads(data)]
         while todo:
@@ -177,6 +180,14 @@ class WatchPage(HTMLParser):
         return Observation(title.strip(), thumb, seconds, rating, tuple(self.links), published, open_license, tuple(self.external_links.items()))
 
 
+class InconclusiveWatch(ValueError):
+    """Keep public link candidates separate from verified video evidence."""
+    def __init__(self, page, delay):
+        self.delay = delay
+        super().__init__('watch evidence inconclusive')
+        self.links = dict((*page.links.items(), *page.external_links.items()))
+
+
 def observe(url, origin, fetcher=fetch, sleep=time.sleep):
     # Queued jobs may originate from independent primary-video metadata.
     # The caller already selected the candidate; live evidence is still required.
@@ -184,17 +195,20 @@ def observe(url, origin, fetcher=fetch, sleep=time.sleep):
         raise ValueError('outside publisher')
     allowed, _, delay = robots_policy(fetcher(origin + '/robots.txt', origin, MAX_ROBOTS))
     if not allowed(url):
+        logging.info('Watch host=%s result=robots_denied', urlsplit(origin).hostname)
         return None, delay
     sleep(delay)
     try:
         raw = fetcher(url, origin, 768 * 1024, accept='text/html', watch=True)
     except PublisherHTTPError as error:
+        logging.info("Watch host=%s HTTP=%s", urlsplit(origin).hostname, error.status)
         if error.status in (401, 403, 404, 410, 451) or error.has_redirect:
             return None, delay
         raise
     # An empty response from the watch transport indicates an explicit
     # retention/access restriction or a non-HTML response.
     if not raw:
+        logging.info("Watch host=%s result=transport_exclusion", urlsplit(origin).hostname)
         return None, delay
     page = WatchPage(url)
     page.feed(raw.decode('utf-8'))
@@ -209,5 +223,8 @@ def observe(url, origin, fetcher=fetch, sleep=time.sleep):
     if observation is None:
         # A different schema, generic OG type or missing metadata does not
         # establish withdrawal. Retry without refreshing the old timestamp.
-        raise ValueError('watch evidence inconclusive')
+        logging.info('Watch host=%s primary=%s videos=%d canonical=%s links=%d',
+                     urlsplit(origin).hostname, page.primary, len(page.videos),
+                     page.canonical == [url], len(page.links)+len(page.external_links))
+        raise InconclusiveWatch(page, delay)
     return observation, delay

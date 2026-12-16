@@ -784,6 +784,24 @@ class DurableTests(unittest.TestCase):
             self.assertTrue(run_one(self.connect,lambda *_:(observation,2)))
             self.assertEqual([r['url'] for r in self.search()['results']], [new])
 
+    def test_demand_landing_page_hops_once_without_serving_parent(self):
+        child = 'https://another.example.org/watch/lesson'
+        def inspect(url, origin):
+            link = child if url == URL else 'https://third.example.org/watch/other'
+            html = f'<a href="{link}">Ocean currents</a><a rel="nofollow" href="{link}2">Hidden</a>'
+            return observe(url, origin, fetcher=lambda u,*a,**kw:
+                b'User-agent: *' if u.endswith('robots.txt') else html.encode(), sleep=lambda _:None)
+        with self.connect() as db:
+            key,_,_ = self.service.consider(db,'ocean currents',[])[1]
+            enqueue(db,[URL],2,key)
+        self.assertTrue(run_one(self.connect,inspect))
+        with self.connect() as db:
+            self.assertEqual(db.execute('SELECT watch_url FROM mobster_video_validation').fetchall(),[(child,)])
+        self.assertTrue(run_one(self.connect,inspect))
+        with self.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_watch_job').fetchone(),(2,))
+            self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_search_document').fetchone(),(0,))
+
     def test_parallel_maintenance_claims_distinct_origins(self):
         from backend.mobster.video_crawl_runner import nominate_open_web
         origins = ['https://p'+str(i)+'.example.org' for i in range(3)]

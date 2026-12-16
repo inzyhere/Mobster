@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 from .crawled_video_snapshot import import_snapshot
 from .video_search import episode, identity, tokens
 from .video_sitemap_crawler import PublisherHTTPError
-from .video_watch import observe, target
+from .video_watch import InconclusiveWatch, observe, target
 
 
 def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False, hint_titles=None):
@@ -190,7 +190,7 @@ def project(db, cur, url, origin, observation, trusted):
     return 'review'
 
 
-def finish(db, job, observation, delay, failed=False):
+def finish(db, job, observation, delay, failed=False, *, page_delay=None):
     url, origin, failures, token = job
     with db.cursor() as cur:
         cur.execute("""SELECT s.editorial_ratings FROM mobster_video_watch_job j
@@ -215,13 +215,49 @@ def finish(db, job, observation, delay, failed=False):
             due=now()+%s*interval '1 second',priority=0,failures=%s,outcome=%s
             WHERE watch_url=%s""", (interval, failures, outcome, url))
         cur.execute("""UPDATE mobster_video_crawl_source
-            SET watch_after=now()+%s*interval '1 second' WHERE origin=%s""", (delay, origin))
+            SET watch_after=now()+%s*interval '1 second' WHERE origin=%s""", (delay if page_delay is None else page_delay, origin))
         if failed:
             cur.execute("""UPDATE mobster_video_demand SET state='partial'
                 WHERE state='complete' AND fingerprint IN
                 (SELECT fingerprint FROM mobster_video_validation WHERE watch_url=%s)""", (url,))
         cur.execute("DELETE FROM mobster_video_validation WHERE watch_url=%s", (url,))
         return True
+
+
+def expand_demand_links(connect, job, error):
+    """One bounded hop from a search landing page. Never project the parent."""
+    from .video_crawl_runner import nominate_open_web, open_web_target
+    from .video_open_web import hint_title
+    with connect() as db:
+        # Capture only active demand for a first-hop job. Finish fences the
+        # lease and removes the parent's validation rows in this transaction.
+        requests = db.execute("""SELECT v.fingerprint, d.generation, j.hint_terms
+            FROM mobster_video_validation v JOIN mobster_video_demand d USING(fingerprint)
+            JOIN mobster_video_watch_job j USING(watch_url)
+            WHERE j.watch_url=%s AND j.priority=2 AND v.deadline>now()
+              AND d.expires_at>now() ORDER BY v.fingerprint LIMIT 4""",(job[0],)).fetchall()
+        accepted = finish(db, job, None, 120, failed=True, page_delay=error.delay)
+    if not accepted or not requests:
+        return accepted
+    try:
+        hints = {url:hint_title(url, anchor=title) for url,title in error.links.items()
+                 if open_web_target(url)}
+        for key,generation,terms in requests:
+            topic = set((terms or '').split())
+            options = sorted(hints, key=lambda u:-len(topic.intersection(tokens(hints[u]))))[:6]
+            if not options:
+                continue
+            with connect() as db:
+                if not db.execute("""SELECT 1 FROM mobster_video_demand
+                    WHERE fingerprint=%s AND generation=%s AND expires_at>now()
+                    FOR UPDATE""",(key,generation)).fetchone():
+                    continue
+                nominate_open_web(db, options)
+                count = enqueue(db, options, 1, key, hint_titles=hints)
+                logging.info('Landing page host=%s queued_children=%d',urlsplit(job[0]).hostname,count)
+    except Exception as exc:
+        logging.warning('Landing page expansion deferred=%s',type(exc).__name__)
+    return accepted
 
 
 def run_one(connect, observer=observe):
@@ -233,7 +269,11 @@ def run_one(connect, observer=observe):
         result, delay = observer(*job[:2])
         with connect() as db:
             accepted = finish(db, job, result, delay)
+    except InconclusiveWatch as error:
+        return expand_demand_links(connect, job, error)
     except Exception as error:
+        logging.info('Watch host=%s failure=%s status=%s', urlsplit(job[1]).hostname,
+                     type(error).__name__, getattr(error, 'status', None))
         wait = 120
         if isinstance(error, PublisherHTTPError):
             retry = error.retry_after
