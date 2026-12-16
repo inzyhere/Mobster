@@ -390,3 +390,35 @@ class LifecycleTests(unittest.TestCase):
             hosts,_,added=expand_scope(root,root,["base.org"],[])
             self.assertEqual(hosts,["base.org"])
             self.assertEqual(added,[])
+
+
+    def test_resume_completed_local_datasets_without_download(self):
+        import json
+        import sys
+        from video_lifecycle import main
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            work=root/"work"
+            directory=work/"datasets"/"CC-MAIN-2026-47"
+            cached=directory/"partition-000"/"seeds.txt"
+            cached.parent.mkdir(parents=True)
+            url="https://example.org/watch/one"
+            cached.write_text(url+"\n")
+            (directory/"rotation.json").write_text(json.dumps({"crawl":directory.name,
+                "completed":[{"source":"old.parquet","directory":"partition-000","candidates":1}]}))
+            other=root/"explicit.txt"
+            other.write_text(url+"\nhttps://other.org/watch/two\n")
+            def crawl(binary,data,work,hosts,extra,**options):
+                self.assertEqual(extra,[url,"https://other.org/watch/two"])
+                self.assertEqual(set(hosts),{"example.org","other.org"})
+                return {"latest_snapshot":None}
+            with patch("video_lifecycle.rotate") as download:
+                lifecycle(root/"node",root/"data",work,None,[other,cached],
+                          auto_discover=True,run_cycle=crawl)
+                download.assert_not_called()
+            argv=["lifecycle","--binary",str(root/"node"),"--data",str(root/"data"),
+                  "--work",str(work)]
+            with patch.object(sys,"argv",argv), patch("video_lifecycle.lifecycle") as run:
+                main()
+                self.assertFalse(run.call_args.kwargs["wat"])
+                self.assertIsNone(run.call_args.kwargs["dataset_crawl"])
