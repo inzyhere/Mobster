@@ -9,12 +9,12 @@ from .video_sitemap_crawler import PublisherHTTPError
 from .video_watch import observe, target
 
 
-def enqueue(db, urls, priority, fingerprint=None):
+def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False):
     pending = 0
     with db.cursor() as cur:
         # Retain relevance order when choosing the bounded candidate set.
         # Acquire origin locks in deterministic order to avoid cross-query deadlocks.
-        selected = list(dict.fromkeys(url for url in urls if target(url)))[:24]
+        selected = list(dict.fromkeys(url for url in urls if target(url, metadata_evidence=metadata_evidence)))[:24]
         origins = sorted({"https://" + urlsplit(url).hostname for url in selected})
         if not origins:
             return 0
@@ -49,14 +49,14 @@ def enqueue_indexed(db):
     with less queued work. No metadata-only safety admission or new grants.
     """
     with db.cursor() as cur:
-        cur.execute("""SELECT candidate.watch_url,s.origin
+        cur.execute("""SELECT candidate.watch_url,s.origin,candidate.admission_kind
             FROM mobster_video_crawl_source s
             CROSS JOIN LATERAL (
                 SELECT count(*) AS jobs FROM mobster_video_watch_job j
                 WHERE j.origin=s.origin
             ) backlog
             CROSS JOIN LATERAL (
-                SELECT d.watch_url,d.observed_at,d.canonical_key
+                SELECT d.watch_url,d.observed_at,d.canonical_key,d.admission_kind
                 FROM mobster_video_search_document d
                 WHERE d.domain=substring(s.origin from 9)
                   AND d.admission_kind IN ('primary_watch','legacy')
@@ -73,8 +73,8 @@ def enqueue_indexed(db):
             LIMIT 512""")
         rows = cur.fetchall()
     buckets = {}
-    for url, origin in rows:
-        if target(url):
+    for url, origin, kind in rows:
+        if target(url, metadata_evidence=kind=='primary_watch'):
             buckets.setdefault(origin, []).append(url)
     # Round-robin the filtered shortlists. Invalid hints must not consume
     # the queue's 24 URL budget, and small origins get a turn.
@@ -84,8 +84,8 @@ def enqueue_indexed(db):
             if offset < len(bucket):
                 urls.append(bucket[offset])
                 if len(urls) == 24:
-                    return enqueue(db, urls, 1)
-    return enqueue(db, urls, 1)
+                    return enqueue(db, urls, 1, metadata_evidence=True)
+    return enqueue(db, urls, 1, metadata_evidence=True)
 
 
 def claim(db):
