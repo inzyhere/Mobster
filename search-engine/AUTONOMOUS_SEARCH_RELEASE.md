@@ -121,3 +121,37 @@ Executed verification: git ls-remote failed with DNS resolution error;
 all five renewal SQL statements passed read-only EXPLAIN on rehearsal.
 Regression tests for identity, renewal expiry and cooldown were added, not run.
 No migrations, production writes, deployment or APK build were performed.
+
+## Strict web-provider admission checkpoint
+
+A distinct optional automatic admission path now requires a server-selected
+Google (SafeSearch active) or Brave (strict SafeSearch) candidate, successful
+original watch-page observation, an explicit recognized open-license
+declaration, and publisher metadata declaring both family friendliness and
+G/TV-G/TV-Y. Observed title must still match the submitted query.
+These signals are automated screening, not proof of family suitability or
+a human review. Tavily and unknown providers remain metadata-only.
+
+The common screened-record persistence function preserves unrelated existing
+reviews and blocks. The still-unapplied migration 090 extends disabled-origin
+revocation to the new evidence source. Screened records expire after 24 hours;
+this lane can renew through subsequent discovery, not the PeerTube renewal
+worker. Set MOBSTER_WEB_STRICT_ADMISSION=true only after provider access,
+privacy disclosure, safety-policy review and integration tests are verified.
+It defaults off; no provider or deployment configuration was changed.
+
+Google ecosystem alternative research (official documentation): YouTube
+Data API has a default 100 search.list calls/day quota, requires source
+attribution, and requires non-authorized metadata to be refreshed or deleted
+within 30 days. It is not Google's general web index. Do not enable or add
+a permanent YouTube metadata corpus without a compliant design, actual
+credentials, and quota verification.
+https://developers.google.com/youtube/data/determine_quota_cost
+https://developers.google.com/youtube/data/reference/rest/v3/search/list
+https://developers.google.com/youtube/terms/developer-policies
+
+Executed verification: production ledger max 060, rehearsal max 089, neither
+contains 090. Proposed view SELECT and all three shared screened-persistence
+statements passed EXPLAIN on rehearsal; no data was written.
+Direct git ls-remote failed DNS resolution. Regression tests were added
+but not executed. No real search coverage, migration, merge or deploy verified.
