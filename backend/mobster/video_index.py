@@ -13,7 +13,7 @@ import unicodedata
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from urllib.parse import urlsplit
-from .video_search import public_url,document_page,row,identity,episode,tokens,_EPISODE,watch_page,specific_video_metadata,cjk_query_parts,suggestion_terms
+from .video_search import public_url,document_page,row,identity,episode,tokens,_EPISODE,watch_page,specific_video_metadata,cjk_query_parts,suggestion_terms,season_intent,entity_terms
 from .video_query_expansion import variants
 
 MAX_XML=10*1024*1024
@@ -137,13 +137,14 @@ def import_documents(connection,documents):
 def search_index(connection,query,page,count,*,safe_only=False,suggestions=False):
     if type(page) is not int or not 0<=page<=100 or type(count) is not int or not 1<=count<=20:
         raise ValueError("invalid index page")
-    terms=tokens(_EPISODE.sub(" ",query)) or tokens(query)
+    requested_season=season_intent(query)
+    terms=entity_terms(query) if requested_season is not None else tokens(query)
     if not terms: return [],False
     term=" ".join(terms[:24])
     season,number=episode(query) or (None,None)
-    alternatives = [" ".join(v) for v in variants(terms[:24])[1:]] if season is None else []
+    alternatives = [" ".join(v) for v in variants(terms[:24])[1:]] if requested_season is None else []
     normalized=unicodedata.normalize("NFKC",query).casefold().strip()
-    cjk_parts,other_parts=cjk_query_parts(query) if season is None else ([],[])
+    cjk_parts,other_parts=cjk_query_parts(query) if requested_season is None else ([],[])
     cjk=bool(cjk_parts)
     source="mobster_general_video_search_document" if safe_only else "mobster_video_search_document"
     prefix=suggestion_terms(query) if suggestions else None
@@ -178,6 +179,19 @@ def search_index(connection,query,page,count,*,safe_only=False,suggestions=False
                 ORDER BY (normalize(title,NFKC)=%s) DESC,
                     published_at DESC NULLS LAST,canonical_key
                 LIMIT %s OFFSET %s""",(chars,*cjk_parts,*other_params,normalized,count+1,page*count))
+        elif requested_season is not None and season is None:
+            # Known episode rows carry a normalized season_number. Keep
+            # season-only titles with NULL metadata for the strict ranker.
+            cur.execute(f"""SELECT title,watch_url,thumbnail_url,duration_seconds,published_at
+                FROM {source}
+                WHERE admission_kind='primary_watch'
+                  AND observed_at >= now()-interval '30 days'
+                  AND title_tokens @@ plainto_tsquery('simple',%s)
+                  AND (season_number=%s OR season_number IS NULL)
+                ORDER BY (season_number=%s) DESC NULLS LAST,
+                    ts_rank_cd(title_tokens,plainto_tsquery('simple',%s)) DESC,
+                    published_at DESC NULLS LAST,canonical_key
+                LIMIT %s OFFSET %s""",(term,requested_season,requested_season,term,count+1,page*count))
         elif alternatives:
             # Construct only fixed SQL fragments, bind every text argument.
             # Exact hits sort before expanded hits even on subsequent pages.
