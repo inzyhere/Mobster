@@ -148,6 +148,8 @@ def main():
                         help="reuse existing local discovery candidate files (repeatable); no dataset download")
     parser.add_argument("--cycles", type=int, default=1,
                         help="bounded acquisition cycles, respecting the existing 300-second interval")
+    parser.add_argument("--crawl-rounds", type=int, default=1,
+                        help="bounded ingestion rounds per cycle, stop when no ready jobs remain")
     parser.add_argument("--dataset-mib", type=int, default=768,
                         help="maximum MiB for the explicitly requested new partition")
     parser.add_argument("--snapshot-only", type=Path, help="evaluate an existing local export without any crawl or network acquisition")
@@ -169,7 +171,9 @@ def main():
         parser.error("--binary and a discovery source are required for acquisition")
     if not 1 <= args.cycles <= 6:
         parser.error("verification supports one to six acquisition cycles")
-    if args.snapshot_only and (args.rotate_from_sample or args.candidate_file or args.parquet or args.cycles != 1):
+    if not 1 <= args.crawl_rounds <= 6:
+        parser.error("verification supports one to six crawl rounds per cycle")
+    if args.snapshot_only and (args.rotate_from_sample or args.candidate_file or args.parquet or args.cycles != 1 or args.crawl_rounds != 1):
         parser.error("snapshot-only verification cannot acquire discovery inputs")
     if not 1 <= args.dataset_mib <= 2048:
         parser.error("invalid dataset budget")
@@ -214,12 +218,12 @@ def main():
         result = lifecycle(args.binary, root / "data", work, None, candidate_files,
                            auto_discover=True, wat=False, federated=False,
                            pages=150, seconds=300, snapshot_hints=hints,
-                           cycles=args.cycles, interval=300, **dataset_options)
+                           cycles=args.cycles, interval=300, crawl_rounds=args.crawl_rounds, **dataset_options)
         # A later idle cycle can have no export; retain the last actual
         # export from this invocation, never silently substitute old data.
         exported = result.get("latest_snapshot") or result.get("last_exported_snapshot")
         records = result.get("exported_records") if result.get("latest_snapshot") else result.get("last_exported_records")
-        report(stage="acquisition", exported=records, cycles=args.cycles,
+        report(stage="acquisition", exported=records, cycles=args.cycles, max_rounds_per_cycle=args.crawl_rounds,
                frontier=result.get("frontier"), production_modified=False)
         if not exported or not records:
             report(passed=False, blocker="zero_primary_video_exports", batch_search="not_run")
