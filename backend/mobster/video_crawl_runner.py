@@ -57,21 +57,30 @@ def nominate_open_web(connection, urls, *, metadata_evidence=False):
     the existing pinned transport and fresh robots check. Do not overwrite
     explicit operator decisions, including disabled sources.
     """
-    origins = set()
+    origins = {}
     for url in urls:
         if not open_web_target(url, metadata_evidence=metadata_evidence):
             continue
-        origins.add('https://' + urlsplit(url).hostname)
-        if len(origins) >= 8:
+        origins.setdefault('https://' + urlsplit(url).hostname, None)
+        if len(origins) >= 128:
             break
     if not origins:
         return 0
     with connection.cursor() as cur:
-        cur.execute("""INSERT INTO mobster_video_crawl_source
+        # Apply the eight-new-origin budget AFTER excluding every existing
+        # registry entry. Known or disabled origins cannot starve discovery.
+        # Preserve discovery order for selection and lock in origin order.
+        cur.execute("""WITH unseen AS (
+            SELECT t.origin FROM unnest(%s::text[]) WITH ORDINALITY AS t(origin,position)
+            WHERE NOT EXISTS (SELECT 1 FROM mobster_video_crawl_source s
+                              WHERE s.origin=t.origin)
+            ORDER BY t.position LIMIT 8
+        )
+        INSERT INTO mobster_video_crawl_source
             (origin,enabled,watch_allowed,editorial_ratings,discovery_source)
-            SELECT origin,true,true,false,'open-web' FROM unnest(%s::text[]) AS t(origin)
-            ORDER BY origin ON CONFLICT(origin) DO NOTHING
-            RETURNING origin""", (sorted(origins),))
+        SELECT origin,true,true,false,'open-web' FROM unseen
+        ORDER BY origin ON CONFLICT(origin) DO NOTHING
+        RETURNING origin""", (list(origins),))
         return len(cur.fetchall())
 
 
