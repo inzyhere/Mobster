@@ -1173,3 +1173,45 @@ cargo, PostgreSQL unavailable). No real dataset was scanned
 or downloaded here. Last measured corpus remains 944 records,
 21 domains, 1/26 nonempty queries. Stage 1 remains incomplete.
 No production modification, merge, APK or owner Termux command.
+
+
+### Isolate unavailable retained archives during supplemental discovery — 2026-12-16
+
+Audited AGENTS, binding roadmap, release/replacement docs,
+draft #161 at d013d41, cached rotation and supplement
+helpers, extractor SQL/CLI, existing lifecycle, downstream
+watch-route selection, ingestion input rules and regression
+fixtures. Optional retained Parquet files with incorrect
+size/header/footer previously raised a fatal ValueError
+before later committed partitions could be considered.
+170f207 skips missing or structurally damaged optional
+Parquet, reports collection/partition and reason, and
+continues looking for a usable retained partition. It
+preserves original seed files and rotation checkpoints and
+does not download replacements or extract from invalid
+archives. Invalid plan identity, unsafe paths and malformed
+checkpoints remain fatal. At most one SQL extraction attempt
+per cycle remains unchanged; a DuckDB failure is reported and
+the existing crawl can continue, but repeated SQL failure on
+the first eligible partition can still delay subsequent
+supplements. 5690c43 adds the regression case.
+
+Executed four local unittest fixtures against a manually
+copied supplement/cache helper and Parquet checks, with
+injected extractor and simplified seed export/read helpers.
+All four passed (0.022s): missing/corrupt followed by healthy
+partition, incorrect size rejection, plan identity mismatch,
+and SQL failure preserving original seeds. Actual DuckDB,
+full repository and Rust/PostgreSQL integration were not run.
+Container check confirmed no DuckDB Python module or CLI,
+cargo, postgres or psycopg; github.com DNS failed. No live
+data was acquired. Last measured checkpoint remains 944
+public records, 21 domains and 1/26 nonempty queries.
+
+Do not equate further helper patches with search quality
+progress. Prioritize consolidated execution of the changed
+discovery and serving paths on an available native runtime
+and measure actual new video identities and independent
+query coverage before declaring Stage 1 complete. No
+production changes, merge, APK, new download or owner
+Termux command in this iteration.
