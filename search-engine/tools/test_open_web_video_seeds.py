@@ -86,3 +86,21 @@ class OpenWebSeedsTests(unittest.TestCase):
             self.assertEqual(output.read_text(),"".join(u+"\n" for u in urls))
             self.assertEqual(report["candidate_urls"],2)
             self.assertFalse(report["indexed"])
+
+
+    @unittest.skipIf(duckdb is None, "optional DuckDB not installed")
+    def test_additional_sample_excludes_prior_urls_before_balancing(self):
+        with tempfile.TemporaryDirectory() as tmp, duckdb.connect() as db:
+            file=Path(tmp)/"index.parquet"
+            db.execute("""CREATE TABLE captures(url VARCHAR,url_host_registered_domain VARCHAR,
+                fetch_time TIMESTAMP,fetch_status INTEGER,content_mime_type VARCHAR,
+                url_protocol VARCHAR,url_path VARCHAR,url_query VARCHAR)""")
+            for i in range(3):
+                path=f"/video/{i}"
+                db.execute("INSERT INTO captures VALUES (?, 'one.org', now(),200,'text/html','https',?,NULL)",
+                           ["https://one.org"+path,path])
+            db.execute("COPY captures TO '"+str(file)+"' (FORMAT PARQUET)")
+            first=select_candidates(db,[file],1,1)
+            second=select_candidates(db,[file],2,2,excluded=[first[0][0]])
+            self.assertEqual(len(second),2)
+            self.assertNotIn(first[0][0],{u for u,_ in second})
