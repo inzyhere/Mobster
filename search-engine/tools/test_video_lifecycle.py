@@ -474,3 +474,37 @@ class LifecycleTests(unittest.TestCase):
                     HTTPError("https://example.org",403,"forbidden",{},None),
                     HTTPError("https://example.org",412,"precondition failed",{},None)):
             self.assertFalse(temporary_dataset_error(exc))
+
+
+    def test_dataset_backoff_survives_lifecycle_restart(self):
+        from common_crawl_index_sample import DownloadDeferred
+        from video_lifecycle import dataset_retry_due
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            def crawl(*args,**kw):
+                return {"latest_snapshot":None}
+            options=dict(auto_discover=True,dataset_crawl="CC-MAIN-2026-47",run_cycle=crawl)
+            with patch("video_lifecycle.time.time",return_value=100), \
+                 patch("video_lifecycle.rotate",side_effect=DownloadDeferred("busy",retry_after=7200)):
+                first=lifecycle(root/"node",root/"data",root/"work",None,[],**options)
+            self.assertEqual(first["dataset_retry_at"],7300)
+            self.assertEqual(dataset_retry_due(root/"work"),7300)
+            with patch("video_lifecycle.time.time",return_value=200), \
+                 patch("video_lifecycle.rotate") as acquire:
+                second=lifecycle(root/"node",root/"data",root/"work",None,[],**options)
+                acquire.assert_not_called()
+            self.assertEqual(second["dataset_error_type"],"persisted_backoff")
+            with patch("video_lifecycle.time.time",return_value=7301), \
+                 patch("video_lifecycle.rotate",return_value=[]) as acquire:
+                third=lifecycle(root/"node",root/"data",root/"work",None,[],**options)
+                acquire.assert_called_once()
+            self.assertEqual(third["dataset_status"],"ok")
+
+    def test_dataset_retry_checkpoint_never_shortens_existing_backoff(self):
+        from common_crawl_index_sample import DownloadDeferred
+        from video_lifecycle import defer_dataset, dataset_retry_due
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            self.assertEqual(defer_dataset(root,DownloadDeferred("busy",retry_after=9000),now=100),9100)
+            self.assertEqual(defer_dataset(root,TimeoutError(),now=200),9100)
+            self.assertEqual(dataset_retry_due(root),9100)
