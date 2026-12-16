@@ -676,3 +676,33 @@ the existing rebuild-index path, preferably in an isolated local
 data directory. Export and compare the reclassified corpus without
 network acquisition; do not replace the original live frontier or
 production index. Stage 1 incomplete, no merge/APK/paid service.
+
+
+### Owner clarification: universal video search, not editorial curation — 2026-12-16
+
+Owner explicitly rejected category-based product restrictions.
+A result from a particular content category, genre or podcast publisher
+is not by itself a search-engine defect or release blocker. Continue
+universal public video discovery, relevance and coverage, with existing
+explicit legal/access/safety policy, opt-outs and real video evidence.
+No new category filters or provider restrictions.
+
+Reaudited latest draft PR #161 at fd71596, AGENTS, roadmap,
+release/replacement notes, native media classifier and its fixtures,
+and cached dataset extraction. The prior 470f06b change was too
+narrow for genuine native video elements with extensionless nested
+sources. 5ed6fa5 follows native video/audio/picture context in the
+existing classifier; recognizes extensionless sources inside video,
+including HLS MIME hints; ignores commented or script-literal tags
+in the tag scan and does not treat audio/picture sources alone as
+video evidence. Existing JSON-LD, Open Graph, iframe and explicit
+source evidence lanes remain. Added regression assertions; compiler
+and cargo absent, github.com DNS resolution returned no address
+in this runtime. No new test execution claimed.
+
+Existing 48-record export remains the last measured live corpus.
+Next offline WARC replay in an isolated local index using the
+updated Rust node, then resume broad acquisition as previously
+documented. No new dataset download for replay, no change to
+production index or original frontier, no merge or APK. Existing
+category-related policy and heuristics not changed by this patch.
