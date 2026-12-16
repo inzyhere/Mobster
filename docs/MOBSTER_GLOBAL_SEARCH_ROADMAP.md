@@ -206,3 +206,32 @@ coverage or permission to publish. The current container DNS check
 for Common Crawl data/index hosts and GitHub returned gaierror -3.
 Live execution requires the owner's existing runtime. No source-code
 change or production mutation.
+
+### Stage 1 automatic direct acquisition — d1a070a
+
+Owner log: 1000 candidate URLs across 563 registered domains, 12 new
+origins (15 total), zero sitemap candidates, 83 acknowledged seeds
+including 59 observed-link candidates, 83 processed, 79 HTML archived,
+77 general HTML indexed, 85 seconds; 86 done/4 pending cumulative
+frontier, zero primary video exports and zero projection eligible.
+Batch search correctly did not run. No production write. Counting
+archive log host prefixes gives 58 of 79 pages from one previously
+nominated origin, mostly collection and sort routes. This confirms
+weak-link amplification, not a PostgreSQL or ranking failure.
+
+Audited AGENTS, roadmap, replacement/release docs, active PR (203 ahead,
+zero behind before changes), inventory, lifecycle, seed merger, URL
+filters and automatic verification harness. Commit 9d69666 prioritizes
+independent seeds before observed-link hints, bounds weak candidates
+to eight per host group per cycle (four observed links per exact host),
+rejects explicit collection browse/sort patterns in weak hints and
+applies existing public/document checks. Evidence-led metadata lane
+unchanged. Budgets defer candidates, not permanent domain limits.
+Regression fixtures 5fcbe2c added. Seven isolated assertions executed
+on reconstructed changed functions with previous local URL helpers;
+passed. Partial wrapped-log URL replay reconstructed only 33 of 79
+URLs; not a full replay or measured crawl improvement. Native suite
+and live acquisition unverified. Stage 1 remains incomplete; no
+ranking changes or production promotion. Next inspect archived HTML
+evidence offline before another live run; do not blindly repeat the
+same candidate crawl. Existing checkpoints preserved.
