@@ -348,3 +348,19 @@ class LifecycleTests(unittest.TestCase):
                 self.assertIs(run.call_args.kwargs["auto_discover"],
                               "--approved-hosts" not in flags)
                 self.assertIsNone(run.call_args.kwargs["dsn"])
+
+
+    def test_ready_frontier_rounds_reuse_existing_cycle_without_extra_sleep(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            hosts=root/"hosts"
+            hosts.write_text("example.org\n")
+            def crawl(*args,**kwargs):
+                self.assertEqual(kwargs["rounds"],3)
+                return {"latest_snapshot":None}
+            lifecycle(root/"binary",root/"data",root/"work",hosts,[],
+                      crawl_rounds=3,run_cycle=crawl,
+                      sleep=lambda _:self.fail("unexpected inter-round lifecycle sleep"))
+            with self.assertRaises(ValueError):
+                lifecycle(root/"binary",root/"data",root/"work",hosts,[],
+                          crawl_rounds=0,run_cycle=crawl)
