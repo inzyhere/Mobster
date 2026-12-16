@@ -21,7 +21,7 @@ from discover_video_publishers import approved_hosts, atomic_write, load_state
 from video_discovery_cycle import cycle, publisher_inventory, group
 from mobster.video_search import public_url, document_page
 from video_ingestion import read_lines, candidate_host
-from video_dataset_rotation import rotate, cached_seed_files
+from video_dataset_rotation import rotate, cached_seed_files, supplement_cached_seeds
 from common_crawl_cdx_manifest import latest_collection
 from common_crawl_index_sample import DownloadDeferred, retry_after_seconds
 from bulk_video_archive import bootstrap
@@ -447,6 +447,11 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
                                       "dataset_error_type":dataset_error,
                                       "dataset_retry_at":dataset_due,
                                       "rotation_retry_in_invocation":False}),flush=True)
+                if auto_discover:
+                    stage="local_dataset_supplement"
+                    supplement=supplement_cached_seeds(work)
+                    print(json.dumps({"local_dataset_supplement":supplement}),flush=True)
+                    stage="discovery"
                 cached=cached_seed_files(work) if auto_discover else []
                 inputs=list(dict.fromkeys(Path(p).resolve() for p in [*candidate_files,*rotated,*cached]))
                 extra=list(dict.fromkeys(u for path in inputs for u in read_lines(path)))
