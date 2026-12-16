@@ -241,7 +241,7 @@ from mobster.video_semantic_search import configured as configured_semantic_sear
 
 from mobster.video_demand import Discovery
 
-discovery = Discovery(connect_database, CURSOR_SECRET)
+discovery = Discovery(connect_database, CURSOR_SECRET, public_index=True)
 search_api = SearchGateway(api, discovery=discovery, semantic=configured_semantic_search(), authenticate_bearer=authenticate_bearer,
                            profile_loader=load_search_profile, enabled=os.environ.get("MOBSTER_SEARCH_GATEWAY_ENABLED", "false").strip().lower() == "true",
                            index_connection_factory=connect_database, cursor_secret=CURSOR_SECRET,
