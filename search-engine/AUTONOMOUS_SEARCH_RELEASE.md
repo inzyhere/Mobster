@@ -76,3 +76,26 @@ acea22562f58dc6554a04c2d425d070291191d0c.
 Full integration tests were added but not executed. A direct git ls-remote
 attempt failed with "Could not resolve host: github.com".
 No live Google or publisher retrieval, migration, merge or deploy was run.
+
+## Public watch-page automatic metadata checkpoint
+
+Google, Brave and Tavily hints now have a bounded direct validation path
+using the existing watch observer (robots, DNS pinning, HTTPS, no redirect,
+primary video metadata and free-access requirements). The video must carry
+an explicit recognized Creative Commons reuse declaration. Such a declaration
+is publisher-supplied evidence, not independent proof of ownership.
+Recheck relevance on the observed title. At most two web candidates are
+attempted per demand, and only a current demand lease can commit metadata.
+
+An eligible new publisher's metadata can be indexed without a manual crawler
+grant. Unknown origins are not automatically trusted as editorial authorities.
+No general-audience review is created, existing reviewed records are preserved,
+disabled origins remain disabled. The production safe-only serving view therefore
+does not expose these unreviewed records. Automatic general-audience admission,
+renewal, provider availability and real query coverage remain unresolved.
+
+Executed in this checkpoint: both new persistence SQL statements were planned
+using EXPLAIN against Neon rehearsal; no rows were written. View column order
+was read and matches migration 090's proposed projection. Direct git ls-remote
+failed with "Could not resolve host: github.com". Regression tests were added
+but not executed. No production mutation, migration application, merge or deploy.
