@@ -70,3 +70,40 @@ class DatasetRotationTests(unittest.TestCase):
             (partition/"seeds.txt").symlink_to(external)
             with self.assertRaises(ValueError):
                 cached_seed_files(work)
+
+
+    def test_supplement_reuses_completed_parquet_once_and_preserves_baseline(self):
+        from video_dataset_rotation import supplement_cached_seeds, SUPPLEMENT
+        with TemporaryDirectory() as tmp:
+            work=Path(tmp)
+            crawl="CC-MAIN-2026-47"
+            root=work/"datasets"/crawl
+            directory=root/"partition-000"
+            directory.mkdir(parents=True)
+            old="https://one.org/video/one"
+            new="https://one.org/video/two"
+            seeds=directory/"seeds.txt"
+            seeds.write_text(old+"\n")
+            name="part-test.parquet"
+            source=f"cc-index/table/cc-main/warc/crawl={crawl}/subset=warc/"+name
+            (directory/name).write_bytes(b"PAR1PAR1")
+            (directory/"download-plan.json").write_text(json.dumps({
+                "crawl":crawl,"partitions":[{"path":source,"bytes":8}]}))
+            (root/"rotation.json").write_text(json.dumps({"crawl":crawl,"completed":[
+                {"source":source,"directory":directory.name,"candidates":1}]}))
+            calls=[]
+            def extract(binary,paths,limit,per_domain,*,excluded):
+                calls.append((paths,excluded))
+                return [(old,"one.org"),(new,"one.org")]
+            with patch("video_dataset_rotation.shutil.which",return_value="/duckdb"), \
+                 patch("video_dataset_rotation.shutil.disk_usage") as disk:
+                disk.return_value.free=2*1024**3
+                result=supplement_cached_seeds(work,extract=extract)
+                self.assertEqual(result["additional_candidates"],1)
+                self.assertEqual(supplement_cached_seeds(work,extract=extract)["status"],
+                                 "no_pending_local_partition")
+            self.assertEqual(calls,[([directory/name],[old])])
+            self.assertEqual(seeds.read_text(),old+"\n")
+            output=directory/SUPPLEMENT
+            self.assertEqual(output.read_text(),new+"\n")
+            self.assertEqual(cached_seed_files(work),[seeds.resolve(),output.resolve()])
