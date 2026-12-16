@@ -420,3 +420,36 @@ the existing bounded ingestion path on reviewed candidates with a
 disposable/reusable dedicated crawler directory and dry-run snapshot
 validation. The six candidates are not hardcoded results or permission
 to crawl. Production remains unchanged.
+
+## WAT inventory — URL shape false positives
+
+Owner provided six actual candidate URLs from the previous WAT probe:
+four ESPN basketball recruiting/player profiles, one library /video/
+landing page, and one canonical YouTube watch URL. Only the latter is
+a plausible individual video from URL evidence alone, not a verified
+video or permission to crawl. The sample thus had five obvious
+non-watch hints. Do not treat its three hosts as three video publishers.
+
+Docs-first audit examined AGENTS.md, global roadmap, replacement and
+release documentation, shared watch_page/target classifiers, WAT
+extractor and relevant test/index/frontier paths. Root cause: a bare
+player path segment or a terminal video category satisfied _WATCH_PATH.
+The shared Python watch classifier now requires an item after the
+video-shaped segment and no longer treats player alone as a video hint.
+Explicit YouTube watch identities, numeric Vimeo and YouTube shortlink
+shapes remain accepted. No provider allowlist was added; this is still
+a heuristic, not independent primary-video evidence. This correction
+may reduce recall for genuine nonstandard URLs; assess metadata-led
+discovery before broadening it.
+
+Code d244a8e, regression test 0ee421a. Reconstructed the updated
+video_search.py from the recovered local file whose prior Git blob was
+716b295d5379ca1a88ad19e34b4c41d9fc147cad; updated file matches GitHub
+blob a530aecb3a43fdbd55cb411f89143d2490fa530e exactly. Executed 16
+direct classifier assertions (including all six owner candidates) and
+32 existing search/season/index tests on this partial local snapshot;
+all passed. Newly committed test file and complete current branch
+integration suite not yet executed. Fresh git ls-remote failed DNS
+resolution. Repeat live WAT sampling and measure precision before
+publisher validation; do not automatically authorize the discovered hosts.
+No schema/production change, deployment, APK, CI or paid services.
