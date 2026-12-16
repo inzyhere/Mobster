@@ -1377,11 +1377,28 @@ fn html_has_video_metadata(input: &str) -> bool {
                     return true;
                 }
             } else if needle == "<video" || needle == "<source" {
-                if html_attribute(tag, "src")
+                // <source> is also used by <audio> and <picture>. A public
+                // URL by itself is not video evidence. Require a video MIME
+                // or recognizable video path for an otherwise untyped source.
+                // A native <video src> supplies the element context itself.
+                let media_type = html_attribute(tag, "type").unwrap_or("")
+                    .split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+                if let Some(url) = html_attribute(tag, "src")
                     .and_then(|src| Url::parse(src).ok())
-                    .is_some_and(|url| matches!(url.scheme(), "http" | "https"))
+                    .filter(|url| matches!(url.scheme(), "http" | "https"))
                 {
-                    return true;
+                    let path = url.path().to_ascii_lowercase();
+                    let audio_path = [".mp3", ".m4a", ".aac", ".wav", ".oga", ".flac", ".opus"]
+                        .iter().any(|ext| path.ends_with(*ext));
+                    let video_path = [".mp4", ".m4v", ".webm", ".mov", ".ogv"]
+                        .iter().any(|ext| path.ends_with(*ext));
+                    if !audio_path && !media_type.starts_with("audio/")
+                        && !media_type.starts_with("image/")
+                        && (needle == "<video" || media_type.starts_with("video/")
+                            || (media_type.is_empty() && video_path))
+                    {
+                        return true;
+                    }
                 }
             } else if needle == "<iframe" {
                 let src = html_attribute(tag, "src").unwrap_or("").to_ascii_lowercase();
@@ -4620,6 +4637,28 @@ mod tests {
         assert!(html_has_video_metadata(r#"<script type="application/ld+json">{"@type":"VideoObject","contentUrl":"https://cdn.example/video.mp4"}</script>"#));
         assert!(html_has_video_metadata(r#"<iframe src="https://www.youtube.com/embed/abc123"></iframe>"#));        assert!(!html_has_video_metadata(r#"<meta property="og:title" content="A normal article"><p>Text</p>"#));
         assert!(!html_has_video_metadata(r#"<video src="javascript:alert(1)"></video>"#));
+    }
+
+    #[test]
+    fn generic_audio_or_picture_source_does_not_establish_video() {
+        let prefix = r#"<meta property="og:title" content="Example episode"><meta property="og:image" content="https://example.org/cover.jpg">"#;
+        for body in [
+            r#"<audio><source src="https://example.org/episode.mp3"></audio>"#,
+            r#"<audio><source type="audio/mpeg" src="https://example.org/stream"></audio>"#,
+            r#"<picture><source type="image/webp" src="https://example.org/cover.webp"></picture>"#,
+            r#"<source src="https://example.org/unknown">"#,
+            r#"<video src="https://example.org/episode.m4a"></video>"#,
+        ] {
+            let html = format!("{prefix}{body}");
+            assert!(!html_has_video_metadata(&html), "{body}");
+            let url = "https://example.org/episodes/one";
+            let entries = extract_html_video_metadata_for_page(&html, Some(url))
+                .into_iter().map(|metadata| (url.to_owned(), metadata)).collect::<Vec<_>>();
+            assert!(!primary_video_page(&html, url, &entries), "{body}");
+        }
+        assert!(html_has_video_metadata(r#"<video><source type="video/mp4" src="https://example.org/stream"></video>"#));
+        assert!(html_has_video_metadata(r#"<video><source src="https://example.org/clip.webm?token=example"></video>"#));
+        assert!(html_has_video_metadata(r#"<video src="https://example.org/stream"></video>"#));
     }
 
     #[test]
