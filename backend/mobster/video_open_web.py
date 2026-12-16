@@ -3,7 +3,7 @@
 A snapshot is a source of candidate URLs, not current video or safety evidence.
 Reuse the existing origin transport, verifier, and canonical PostgreSQL index.
 No full archive download, raw query forwarding, playback grant, or provider
-specific host allowlist. Disabled until the deployment's crawl policy is set.
+specific host allowlist. Uses the existing robots-aware crawl policy.
 """
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -212,16 +212,19 @@ def snapshot_candidates(*, reader=read_prefix, now=None, samples=1):
 
 
 def discover_once(connect, *, reader=read_prefix):
-    """Nominate archived hints through the existing authorized watch queue."""
+    """Discover new origins and schedule public hints in the existing frontier."""
     from .video_demand import reserve
     from .video_frontier import enqueue
+    from .video_crawl_runner import nominate_open_web
     with connect() as db:
         if not reserve(db, Provider('open-web-wat', lambda _: (), 21600)):
             return 0
     urls = snapshot_candidates(reader=reader)
-    # enqueue owns origin authorization, leases and subsequent validation.
-    # Archive evidence alone must not authorize a live publisher request.
+    # Registration is scheduling, not a license or editorial certification.
+    # The existing worker rechecks robots and network policy before fetching.
     with connect() as db:
+        discovered = nominate_open_web(db, urls)
         queued = enqueue(db, urls, 0)
-    logging.info('Open web snapshot candidates=%d queued=%d', len(urls), queued)
+    logging.info('Open web snapshot candidates=%d new_origins=%d queued=%d',
+                 len(urls), discovered, queued)
     return queued
