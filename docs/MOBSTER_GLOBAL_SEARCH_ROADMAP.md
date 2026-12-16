@@ -1074,3 +1074,33 @@ cargo and postgres absent. No live remeasurement, download,
 production change, merge or APK. Last measured search remains
 944 records, 21 domains, 1/26 nonempty queries; Stage 1 incomplete.
 No further owner Termux command at this checkpoint.
+
+
+### Durable dataset retry deadline — 2026-12-16
+
+Audited AGENTS, roadmap, release/replacement notes, draft #161
+at f82259d, lifecycle, rotation and Common Crawl downloader.
+e55320e preserves Retry-After duration in typed transfer
+deferrals, including HTTP-date values. 73112dc persists a
+workspace-local next-due checkpoint atomically under the
+existing lifecycle lock. Optional dataset acquisition is
+deferred across lifecycle invocations until the deadline;
+cached discovery and frontier processing remain independent.
+The default deferral is at least one hour, never shortening
+a longer recorded server delay. No new scheduler or network
+source. 2cbff61 and 6a95dc3 add date parsing, partial retention
+and restart regression cases.
+
+Actually executed seven isolated Python unittest checks in
+the local container, using copied retry parser, deadline
+helpers and existing atomic_write code: seconds, HTTP dates,
+malformed/missing headers, persistence, no deadline shortening,
+invalid checkpoint and HTTP-derived deadline. 7/7 passed in
+0.025 seconds. The new full lifecycle restart regression
+was added but not executed here. cargo/postgres absent and
+github.com hostname lookup returned no address.
+The cooldown applies to dataset acquisition within the same
+lifecycle workspace, not standalone downloader invocations,
+other workspaces or independent discovery adapters. No live
+query measurements, downloads, production writes, merge or
+APK. Stage 1 remains incomplete; no owner Termux run requested.
