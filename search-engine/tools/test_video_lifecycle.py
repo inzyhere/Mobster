@@ -61,7 +61,7 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(result["status"],"ok")
             self.assertFalse(result["database_applied"])
 
-    def test_wat_nonstandard_seed_respects_reviewed_crawl_scope(self):
+    def test_wat_nonstandard_seed_expands_existing_crawl_scope(self):
         with TemporaryDirectory() as tmp:
             root=Path(tmp)
             hosts=root/"hosts"
@@ -70,13 +70,25 @@ class LifecycleTests(unittest.TestCase):
             unknown="https://new.org/programs/ocean"
             def crawl(*args,**kwargs):
                 self.assertIn("example.org",args[3])
-                self.assertNotIn("new.org",args[3])
+                self.assertIn("new.org",args[3])
                 self.assertNotIn(unknown,args[4])
-                self.assertEqual(kwargs["wat_candidates"],[allowed])
+                self.assertEqual(kwargs["wat_candidates"],[allowed,unknown])
                 return {"latest_snapshot":None,"database_applied":False}
             result=lifecycle(root/"binary",root/"data",root/"work",hosts,[],
                              auto_discover=True,wat=True,run_wat=lambda:[allowed,unknown],run_cycle=crawl)
             self.assertFalse(result["database_applied"])
+
+    def test_autonomous_wat_start_without_host_file(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            url="https://new.org/programs/ocean"
+            def crawl(*args,**kwargs):
+                self.assertEqual(args[3],["new.org"])
+                self.assertEqual(kwargs["wat_candidates"],[url])
+                return {"latest_snapshot":None,"database_applied":False}
+            lifecycle(root/"binary",root/"data",root/"work",None,[],
+                      auto_discover=True,wat=True,run_wat=lambda:[url],
+                      run_cycle=crawl)
 
     def test_default_local_repeated_cycle(self):
         with TemporaryDirectory() as tmp:
