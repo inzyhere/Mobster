@@ -392,10 +392,15 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
                 if wat:
                     wat_path,wat_urls=pending_wat(work,acquire=run_wat)
                     options["wat_state"]=wat_path
-                    options["wat_candidates"]=wat_urls
-                    extra.extend(wat_urls)
+                    # The operator's current publisher scope is the authority
+                    # for WAT live fetches. Unknown archived hints stay pending;
+                    # they cannot promote their own host to crawl permission.
+                    permitted_wat=[u for u in wat_urls if candidate_host(u) in set(hosts)]
+                    options["wat_candidates"]=permitted_wat
+                    print(json.dumps({"wat_discovered":len(wat_urls),
+                                      "wat_review_required":len(wat_urls)-len(permitted_wat)}),flush=True)
                 if auto_discover:
-                    hosts,selected,added=expand_scope(data,work,hosts,extra,[*wat_urls,*catalogue_urls,*topic_urls,*archive_urls,*cdx_urls])
+                    hosts,selected,added=expand_scope(data,work,hosts,extra,[*catalogue_urls,*topic_urls,*archive_urls,*cdx_urls])
                     options["sitemap_hosts"]=selected
                     print(json.dumps({"automatic_scope":len(hosts),"new_hosts":added,
                                       "sitemap_hosts":len(selected)}),flush=True)
