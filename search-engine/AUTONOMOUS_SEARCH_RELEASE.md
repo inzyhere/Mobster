@@ -972,3 +972,29 @@ rejection of a two-token misspelling. SQL predicate verification, not
 full API or integrated regression execution. No production changes,
 migration, merge, APK or deployment. Full ranking and latency regression
 remain pending.
+
+## Complete-intent ranking and personalized publisher diversity
+
+Audited AGENTS, global roadmap, replacement/release and shared algorithm
+docs, canonical/active branch comparison, query expansion, ranker, gateway,
+account-profile loading and personalization tests. Partial literal matches
+could previously outrank a complete multilingual or spelling match.
+Complete literal, concept and spelling matches now precede incomplete
+literal matches; explicit season/episode requests require the entire
+requested entity, matching the existing durable lexical retrieval rule.
+Numeric intent remains preserved. Existing publisher rotation extracted
+into a shared diversify helper, treating bare/www aliases as one source.
+Personalization reapplies that same helper after shared-model and history
+tie-breaking, without changing the set of results or crossing relevance
+tiers. No additional ranker, schema, service or dependency.
+
+Code 3e17dd9/2c9a430; tests 2475833/eebb7c2. Reconstructed and hash-verified
+exact changed modules (967cd9e78cffc661d9a42b80e840fba08b5f0861 and
+ea50a5f2223946b22c1a13d3ad3e7483f558e8d9), and existing spelling module.
+Ran nine isolated assertions successfully: concept/spelling vs partial,
+two structured-intent cases, numeric mismatch, publisher alias fairness,
+personalized diversity, zero strength, candidate preservation.
+Personalization model ordering was mocked; unchanged dependencies from
+older checkout. This is not full integrated current-branch testing.
+Cross-page diversity, live relevance and latency remain unmeasured.
+No migration applied, merge, deployment, APK or production mutation.
