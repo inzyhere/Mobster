@@ -328,6 +328,24 @@ class DurableTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT state FROM mobster_video_demand').fetchone(), ('limited',))
             self.assertEqual(coverage(db)['general'], 0)
 
+    def test_readiness_tracks_existing_validation_without_exposing_urls(self):
+        from backend.mobster.video_safety_review import admission_readiness
+        from backend.mobster.crawled_video_snapshot import import_snapshot
+        from datetime import datetime, timezone
+        with self.connect() as db:
+            import_snapshot(db, [(identity(URL), URL, URL, 'media.example.org',
+                                  'Ocean currents', ORIGIN+'/picture.jpg', 180,
+                                  None, None, None, datetime.now(timezone.utc))])
+            self.assertEqual(admission_readiness(db)['validation_not_queued'], 1)
+            enqueue(db, [URL], 2)
+            self.assertEqual(admission_readiness(db)['awaiting_valid_evidence'], 1)
+            finish(db, claim(db), parse(page()), 2)
+            report = admission_readiness(db)
+            self.assertEqual(report['visible'], 1)
+            self.assertEqual(sum(report.values()), 1)
+            db.execute("UPDATE mobster_video_crawl_source SET editorial_ratings=false")
+            self.assertEqual(admission_readiness(db)['editorial_grant_missing'], 1)
+
     def test_snapshot_backfill_fair_and_requires_origin_grants(self):
         from backend.mobster.video_frontier import enqueue_indexed
         from backend.mobster.crawled_video_snapshot import import_snapshot
