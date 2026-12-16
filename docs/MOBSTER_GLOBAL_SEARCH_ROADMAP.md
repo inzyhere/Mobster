@@ -1685,3 +1685,46 @@ be made from a quiescent index. No original corpus rebuild,
 production mutation, merge, APK or bulk download. Native
 results are not yet available and the latest measured baseline
 remains 978 records, 22 domains, 1/26 nonempty original probes.
+
+
+### Consolidated offline metadata verification result — 2026-12-16
+
+Owner supplied mobster-metadata-verification.log, inspected directly in full.
+Fast-forward 090e138..12b520c. Python affected suites: 144 tests passed
+in 16.526 seconds, no skips or failures. Rust: 234 passed, zero failures,
+6.89 seconds; test compile 34.86s and debug build 25.43s successful.
+Both exit statuses zero. Actual native description upsert/view regression
+and contextual retrieval/pagination regression passed, as did Rust WARC
+description export regression. PostgreSQL Asia/Kolkata timezone warning
+fell back to UTC; explicit database locale C.UTF-8 and UTF8 verified.
+Rust emitted nonfatal unused/deprecated/dead-code warnings.
+
+Offline re-export: 215 raw primary records, 214 eligible identities,
+all overlapping the prior 214, no new identities or reobservations.
+Two historical snapshots add 797 raw rows. Combined 1012 raw, 1002
+eligible within shards, 10 nonspecific metadata rejections, 978 unique
+public records across 22 domains. 168 eligible shard records contain
+publisher descriptions, 834 lack them. Actual public projection has
+168/978 descriptions (17.18%). No network acquisition or production
+modification. Exact title controls 20/20 retrieved and ranked.
+
+Smoke 1/10, complex 0/16, additional mixed-language diagnostics 0/8.
+Across 34 queries, only Blender returned candidates (10, all historical
+snapshot membership); all 33 other queries had zero retrieved candidates.
+Zero contextual-tier results. Semantic setup not_configured; 0/34
+comparisons completed, so no semantic effectiveness measurement.
+Mean retrieval/ranking 32.08ms over 34 queries; recomputed same original
+26-query workload 31.98ms versus previous 10.63ms, approximately 3x.
+This is local component timing, not gateway latency; no execution-plan
+profiling or repeated controlled benchmark to isolate the cause.
+Structural gate remains 1/26, false; topical relevance unverified,
+release false. Mixed-language probes and optional model remain non-gating.
+
+Metadata export, persistence and fixture contextual retrieval now have
+native verification, but no broad real-corpus coverage gain. Stage 1
+remains incomplete. Prioritize independently discovered corpus diversity
+and demand-driven discovery evidence; separately inspect contextual
+SQL execution plans and compare same-workload latency before optimizing.
+Do not infer that all missing queries are absent from the corpus solely
+from zero returned candidates. No new owner command, production changes,
+merge, runtime patch, APK, model or dataset download in this log review.
