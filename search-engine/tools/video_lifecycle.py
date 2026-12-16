@@ -19,7 +19,7 @@ from discover_video_publishers import approved_hosts, atomic_write, load_state
 from video_discovery_cycle import cycle, publisher_inventory, group
 from mobster.video_search import public_url, document_page
 from video_ingestion import read_lines, candidate_host
-from video_dataset_rotation import rotate
+from video_dataset_rotation import rotate, cached_seed_files
 from common_crawl_cdx_manifest import latest_collection
 from bulk_video_archive import bootstrap
 from federated_video_catalogue import discover_with_bootstrap
@@ -345,7 +345,7 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
             if min(shutil.disk_usage(data).free,shutil.disk_usage(work).free)<512*1024**2:
                 raise RuntimeError("disk reserve reached")
             hosts=approved_hosts(host_file) if host_file is not None else []
-            extra=[u for path in candidate_files for u in read_lines(path)]
+            extra=[]
             stage="discovery"
             try:
                 # Retry an already validated export before starting another
@@ -372,10 +372,15 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
                 stage="discovery"
                 if dataset_crawl:
                     stage="dataset"
-                    paths=rotate(work/"datasets"/dataset_crawl,dataset_crawl,max_mib=dataset_mib,
-                                 max_partitions=dataset_partitions,existing=existing_samples)
-                    extra.extend(u for path in paths for u in read_lines(path))
+                    rotate(work/"datasets"/dataset_crawl,dataset_crawl,max_mib=dataset_mib,
+                           max_partitions=dataset_partitions,existing=existing_samples)
                     stage="discovery"
+                cached=cached_seed_files(work) if auto_discover else []
+                inputs=list(dict.fromkeys(Path(p).resolve() for p in [*candidate_files,*cached]))
+                extra=list(dict.fromkeys(u for path in inputs for u in read_lines(path)))
+                if cached:
+                    print(json.dumps({"local_dataset_files":len(cached),
+                                      "combined_candidate_urls":len(extra)}),flush=True)
                 options=dict(max_maps=max_maps,pages=pages,seconds=seconds,rounds=crawl_rounds)
                 # Historical primary-video observations are discovery hints,
                 # never fresh validation or automatic publication.
@@ -526,7 +531,8 @@ def main():
         # Preserve autonomous WAT cold start when no inputs are configured.
         args.wat=(args.approved_hosts is None and not args.candidates
                   and not args.dataset_crawl and not args.archive_parquet
-                  and not args.federated_catalogue and not args.lightweight_cdx)
+                  and not args.federated_catalogue and not args.lightweight_cdx
+                  and not cached_seed_files(args.work))
     if args.wat and not args.auto_discover: p.error('WAT requires --auto-discover')
     if args.federated_catalogue and not args.auto_discover: p.error("federated catalogue requires --auto-discover")
     if args.archive_parquet and not args.auto_discover: p.error("archive bootstrap requires --auto-discover")
