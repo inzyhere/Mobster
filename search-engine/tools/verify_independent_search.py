@@ -278,8 +278,10 @@ def main():
                     raise RuntimeError("local schema not ready")
                 eligible = 0
                 projection_diagnostics = Counter()
+                metadata_diagnostics = Counter()
                 for source_path, source_manifest in inputs:
-                    for docs in directory_batches(source_path, source_manifest, now, diagnostics=projection_diagnostics):
+                    for docs in directory_batches(source_path, source_manifest, now,
+                            diagnostics=projection_diagnostics,metadata_diagnostics=metadata_diagnostics):
                         eligible += len(docs)
                         if included and source_path == snapshot:
                             primary_keys.update(doc[0] for doc in docs)
@@ -291,6 +293,9 @@ def main():
                 report(stage="projection_diagnostics", snapshot_records=sum(counts[1] for _,counts in inputs),
                        counts=dict(projection_diagnostics), unique_database_records=raw,
                        public_records=visible, production_modified=False)
+                report(stage="metadata_completeness", counts=dict(metadata_diagnostics),
+                       scope="eligible records per snapshot shard, before cross-snapshot deduplication",
+                       description_used_for_retrieval=False, production_modified=False)
                 report(stage="projection", eligible=eligible, raw=raw, visible=visible, domains=domains,
                        production_modified=False)
                 if not visible:
