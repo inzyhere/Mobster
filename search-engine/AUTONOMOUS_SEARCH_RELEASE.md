@@ -395,3 +395,28 @@ ls-remote failed DNS resolution in the current runtime. Live WAT retrieval
 and the complete fixture suite must be run in the network-capable Termux
 checkout before Stage 1 can be closed. No new database schema, production
 writes, paid services, APK build, CI, merge or deployment.
+
+## Owner live independent discovery checkpoint
+
+Owner Termux output at 7c666a0c1afdfcacc59d499922039c6510e7f02b:
+34 focused tests passed in 9.632 seconds, including all five open-web
+tests, seven provider admission tests, and 22 demand/watch tests.
+The concurrent demand timeout warning is simulated and expected.
+The actual --wat-only probe returned six candidate URLs across three
+distinct exact hosts in 8.53 seconds and wrote a fresh local seed file.
+No provider catalogue lookup, live publisher crawl, index write or database
+application was performed by this probe. This establishes independent
+snapshot discovery feasibility, not global search coverage.
+
+Docs-first review also examined the existing Rust main, frontier, crawler
+and Cargo entry points and Python crawl-round/ingestion interfaces.
+The Rust frontier already has durable leases, origin scheduling, robots
+cache, requeue of stale observations and cross-domain link handling.
+Use that path for the next candidate validation run; do not create a
+second durable crawler. The seed file remains on the owner's Termux
+device and its publisher URLs have not been supplied or reviewed here.
+Inventory the actual discovered origins, verify crawl scope, then run
+the existing bounded ingestion path on reviewed candidates with a
+disposable/reusable dedicated crawler directory and dry-run snapshot
+validation. The six candidates are not hardcoded results or permission
+to crawl. Production remains unchanged.
