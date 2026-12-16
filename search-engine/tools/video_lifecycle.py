@@ -23,7 +23,7 @@ from mobster.video_search import public_url, document_page
 from video_ingestion import read_lines, candidate_host
 from video_dataset_rotation import rotate, cached_seed_files
 from common_crawl_cdx_manifest import latest_collection
-from common_crawl_index_sample import DownloadDeferred
+from common_crawl_index_sample import DownloadDeferred, retry_after_seconds
 from bulk_video_archive import bootstrap
 from federated_video_catalogue import discover_with_bootstrap
 from public_topic_catalogue import discover_topics
@@ -303,6 +303,34 @@ def temporary_dataset_error(exc):
     return isinstance(exc,(DownloadDeferred,TimeoutError,ConnectionError,URLError,HTTPException))
 
 
+def dataset_retry_due(work):
+    """Read the workspace-wide acquisition cooldown while holding lifecycle lock."""
+    path=Path(work)/"dataset-retry.json"
+    if not path.exists():
+        return 0
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("invalid dataset retry checkpoint")
+    with path.open("rb") as stream:
+        raw=stream.read(4097)
+    if len(raw)>4096:
+        raise ValueError("oversized dataset retry checkpoint")
+    state=json.loads(raw)
+    if (not isinstance(state,dict) or state.get("version")!=1
+            or type(state.get("next_due")) is not int or state["next_due"]<0):
+        raise ValueError("invalid dataset retry checkpoint")
+    return state["next_due"]
+
+
+def defer_dataset(work, exc, *, now=None):
+    now=int(time.time()) if now is None else now
+    delay=(exc.retry_after if isinstance(exc,DownloadDeferred)
+           else retry_after_seconds(exc,now=now) if isinstance(exc,HTTPError) else None)
+    due=max(dataset_retry_due(work),now+max(3600,delay or 0))
+    atomic_write(Path(work)/"dataset-retry.json",
+                 json.dumps({"version":1,"next_due":due}).encode())
+    return due
+
+
 def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900,
               pages=100,seconds=120,max_maps=2,crawl_rounds=1,dsn=None,encoder=None,
               run_cycle=cycle,run_publish=publish,sleep=time.sleep,auto_discover=False,
@@ -338,7 +366,11 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
             raise ValueError("invalid archive bootstrap budget")
         dataset_status="disabled" if not dataset_crawl else "ok"
         dataset_error=None
-        if dataset_crawl=='latest':
+        dataset_due=dataset_retry_due(work) if dataset_crawl else 0
+        if dataset_crawl and dataset_due>time.time():
+            dataset_status="deferred"
+            dataset_error="persisted_backoff"
+        if dataset_crawl=='latest' and dataset_status!="deferred":
             try:
                 dataset_crawl=latest_collection()
                 print(json.dumps({'selected_collection':dataset_crawl}),flush=True)
@@ -347,6 +379,7 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
                     raise
                 dataset_status="deferred"
                 dataset_error=type(exc).__name__
+                dataset_due=defer_dataset(work,exc)
                 if isinstance(exc,HTTPError):
                     exc.close()
         if lightweight_cdx and not auto_discover:
@@ -405,12 +438,14 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
                         # frontier available; preserve partial download state.
                         dataset_status="deferred"
                         dataset_error=type(exc).__name__
+                        dataset_due=defer_dataset(work,exc)
                         if isinstance(exc,HTTPError):
                             exc.close()
                     stage="discovery"
                 if dataset_status=="deferred":
                     print(json.dumps({"dataset_status":dataset_status,
                                       "dataset_error_type":dataset_error,
+                                      "dataset_retry_at":dataset_due,
                                       "rotation_retry_in_invocation":False}),flush=True)
                 cached=cached_seed_files(work) if auto_discover else []
                 inputs=list(dict.fromkeys(Path(p).resolve() for p in [*candidate_files,*rotated,*cached]))
@@ -518,6 +553,7 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
                 last={"cycle":n+1,"status":"ok",**result,**publication,"archive_status":archive_status,
                       "cdx_collection_status":cdx_selection_status,
                       "dataset_status":dataset_status,"dataset_error_type":dataset_error,
+                      "dataset_retry_at":dataset_due if dataset_status=="deferred" else None,
                       "last_exported_snapshot":last_exported_snapshot,
                       "last_exported_records":last_exported_records}
             except Exception as exc:
