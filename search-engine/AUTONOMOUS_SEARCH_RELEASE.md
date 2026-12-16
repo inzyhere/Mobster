@@ -896,3 +896,28 @@ full current-branch suite. Added watch and native PostgreSQL regression
 73df936; native integration execution pending. No production change,
 migration, APK or deployment. Still outstanding: broader structured
 metadata support and actual live freshness/coverage verification.
+
+## Broader structured watch-page metadata recognition
+
+Audited AGENTS, roadmap, replacement/release docs, the existing watch
+observer, structured metadata and video-only helpers, and regression
+fixtures. The same parser now recognizes schema.org VideoObject types
+expressed as arrays, full schema URLs or schema: names; ImageObject
+and thumbnail arrays; relative canonical links; explicit OG video
+types including bare video; and public HTTPS CDN thumbnails/player
+metadata without requiring the media host to match the publisher.
+Only the metadata references are parsed; no new media fetching or
+playback entitlement. Existing canonical, primary-video, article,
+private-address, explicit access/opt-out checks remain. Thumbnail
+query strings are still excluded by the existing privacy policy.
+No new dependencies or infrastructure.
+
+Code cded8a9; regression 57b8d32. Reconstructed exact changed module
+locally, verified git blob 1f8eab770c16d06405ed1ee238a01d840e4dcca6;
+17 isolated parser fixtures passed (9 accepted and 8 rejected).
+Unchanged dependencies are from the prior local checkout, not a full
+current-branch environment. Native database integration and live
+publisher verification still pending. No migrations applied, production
+writes, APK or deployment. JSON-LD and explicit primary-video evidence
+remain necessary; non-watch-shaped candidate routing and pages with
+only other forms of evidence still require further improvement.
