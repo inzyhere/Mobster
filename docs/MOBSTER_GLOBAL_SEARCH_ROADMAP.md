@@ -63,9 +63,45 @@ is not freely available; independent broad coverage grows with the
 available crawl budget. No claim of Google-scale completeness or real-time
 freshness without measured evidence.
 
-## Current audited checkpoint
+## Current audited checkpoint — milestone execution
 
-Stage 1 is in progress, not complete. The existing repository already has
+Stage 1 remains the active milestone. Subsequent-stage code exists but no
+stage is declared complete by implementation alone. The last native
+verification at 12b520c passed 144 Python and 234 Rust tests, including
+native metadata and contextual retrieval regressions. The latest real
+acquisition at 090e138 selected/acknowledged 580 seeds, produced 214
+eligible primary identities (+34 compared with the previous primary
+snapshot), and added one primary indexed domain relative to that snapshot.
+Combined with two historical snapshots: 978 public records, 22 domains,
+20/20 exact-title controls, 1/26 nonempty original intent probes (only
+historical matches), 0/8 optional mixed-language probes. Metadata-only
+replay did not grow coverage. Mean original-workload latency 31.98ms
+versus 10.63ms previously; cause unmeasured. Semantic not configured.
+
+| Stage | Current disposition |
+| --- | --- |
+| 1 | ACTIVE: independent acquisition, actual yield and breadth not sufficient |
+| 2 | PARTIAL: native frontier demonstrated; scaling/recovery integration outstanding |
+| 3 | PARTIAL: native snapshot projection demonstrated; continuous coverage not proved |
+| 4 | PARTIAL: existing recrawl scheduling; longitudinal verification outstanding |
+| 5 | PARTIAL: lexical/contextual fixtures passed; real multilingual effectiveness unproved |
+| 6 | PARTIAL: shared ranker exists; real relevance/personalization verification outstanding |
+| 7 | NOT PASSED: structural batch false; relevance and full cross-component checks outstanding |
+| 8 | PENDING: no merge/deploy until release evidence; last known rehearsal schema 090 and production 060 are historical observations, not a current ledger check |
+
+The next action is a consolidated native acquisition run on the retained
+Termux corpus, using the current source-fairness changes, ordinary sitemap
+discovery and explicitly bounded WAT/global CDX alongside cached candidates.
+Profile the same retrieval workload, compare the previous primary snapshot,
+and inspect source selection, acknowledgements, new identities/domains,
+query attribution and timing. Optional semantic/mixed-language diagnostics
+do not add release requirements. Do not add speculative improvements to
+later stages while this evidence is missing. If runtime is inaccessible,
+state the blocker and use one consolidated native execution rather than
+repeatedly asking for small tests. No new numerical gate or arbitrary
+category filter is introduced here.
+
+Historical checkpoint (retained): Stage 1 is in progress, not complete. The existing repository already has
 Rust crawl/recrawl, SQLite frontier, WARC/Tantivy, snapshot export/import,
 Common Crawl CDX/Parquet sampling and ingestion tooling. The new WAT source
 must complement those components, not replace them or create another
@@ -75,6 +111,7 @@ four visible records; broad coverage failed. Rehearsal schema 090,
 production 060. WAT live feasibility, automated eligibility, source policy,
 full regression and release remain unverified. No production deployment
 or paid service authorized by this document.
+
 
 Reference: https://developers.google.com/search/docs/fundamentals/how-search-works
 
@@ -1843,3 +1880,22 @@ iteration. No live requests, production writes, merge, model or dataset
 download, APK, or new owner command. Last measured native baseline
 remains 978 public records across 22 domains, 1/26 nonempty original
 queries. Stage 1 remains incomplete.
+
+
+### Milestone discipline correction — 2026-12-16
+
+Owner asked whether work follows the roadmap or an endless improvement
+loop. Re-audited current head e9995df, AGENTS and release/replacement
+documents and directly parsed the complete native metadata and prior
+consolidated acquisition logs. Real acquisition grew the combined corpus
+from 944 to 978 but the metadata replay left coverage unchanged. Existing
+436 ready / 719 pending depth-zero jobs are the prior acquisition's
+recorded state, not a live queue measurement. Test counts and hints are
+not milestones. This turn changes the current checkpoint above rather
+than adding more runtime improvements. Rechecked local environment:
+cargo/rustc/postgres/initdb/duckdb and psycopg/pgserver/onnxruntime absent;
+direct DNS for GitHub and data.commoncrawl.org fails. The retained native
+corpus exists on owner's device, not this container. No native run or
+new coverage can be honestly claimed here. Next single native checkpoint
+is required for real Stage 1 evidence, with no paid infrastructure,
+production writes, merge, APK or bulk partition download.
