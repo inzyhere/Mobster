@@ -74,3 +74,47 @@ def topic_concept(word):
     """Canonical key for reviewed topic aliases only, not arbitrary names."""
     group=_ALIASES.get(word)
     return group[0] if group else None
+
+
+def spelling_groups(words):
+    """Bounded one-edit recall, not a rewrite of the submitted query.
+
+    Return (position, alternatives) for one possible typo at a time.
+    Short words, numbers, non-Latin scripts and long queries stay literal.
+    """
+    if not 1 <= len(words) <= 3 or any(
+            not word.isascii() or not word.isalpha() for word in words):
+        return ()
+    alphabet = 'abcdefghijklmnopqrstuvwxyz'
+    result = []
+    for pos, word in enumerate(words):
+        if not 5 <= len(word) <= 12:
+            continue
+        edits = {word[:i]+word[i+1:] for i in range(len(word))}
+        edits.update(word[:i]+word[i+1]+word[i]+word[i+2:]
+                     for i in range(len(word)-1))
+        edits.update(word[:i]+letter+word[i+1:]
+                     for i in range(len(word)) for letter in alphabet)
+        edits.update(word[:i]+letter+word[i:]
+                     for i in range(len(word)+1) for letter in alphabet)
+        edits.discard(word)
+        result.append((pos, tuple(sorted(edits))))
+    return tuple(result)
+
+
+def spelling_match(words, title_words):
+    title = set(title_words)
+    missing = [i for i, word in enumerate(words) if word not in title]
+    if len(missing) != 1:
+        return False
+    return any(pos == missing[0] and title.intersection(edits)
+               for pos, edits in spelling_groups(words))
+
+
+def spelling_tsquery(words):
+    """Build a bound ASCII-only tsquery for the existing title GIN index."""
+    clauses = []
+    for pos, edits in spelling_groups(words):
+        parts = list(words[:pos]) + ['(' + ' | '.join(edits) + ')'] + list(words[pos+1:])
+        clauses.append('(' + ' & '.join(parts) + ')')
+    return ' | '.join(clauses)
