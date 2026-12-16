@@ -816,3 +816,9 @@ Python serving changes justified by this log alone. Preserve
 robots, Retry-After, existing frontier and all local exports.
 Stage 1 incomplete; no merge, APK, production changes or paid
 services.
+
+### Frontier diagnostics and realistic query evaluation — 2026-12-16
+
+Owner read-only frontier report: 370 no recorded error, 65 HTTP fetch failures, 39 robots endpoint failures, 12 DNS resolution failures, 2 HTTP 520, total 488. Underlying HTTP failure details unavailable; no evidence to weaken politeness or retry handling. Owner confirmed two cached primary inputs: broad-v1 partition-000/seeds.txt (242966 bytes) and global-n0h9_ya1/work/direct-publisher-seeds.txt (71444 bytes). Use both in existing lifecycle, no new dataset download. Other generated combined/sitemap files are not independent inputs.
+
+Owner rejected generic-only testing. b3af1a2 separates ten smoke queries from sixteen synthetic natural-language intent probes, supports a bounded independent UTF-8 --query-file, and reports per-workload coverage and latency without claiming judged relevance. cdae088 adds regression fixtures. These are evaluation-only; no query-driven corpus seeding, hardcoded serving results, category filter or ranking change. Synthetic examples are not real traffic; independently collected consented or labeled workloads remain necessary for true relevance evaluation. New tests pending; native runtime unavailable here. Resume existing broad-v1 frontier using both cached inputs and previous cumulative exports. No production changes, APK, merge or paid service.
