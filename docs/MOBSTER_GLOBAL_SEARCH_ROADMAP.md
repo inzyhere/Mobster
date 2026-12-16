@@ -1467,3 +1467,53 @@ relaxing exact title, episode/number constraints or access
 policy. No owner command, new download, merge, deployment or
 APK. Last measured 978 public records, 22 domains and 1/26
 nonempty queries unchanged. Stage 1 remains incomplete.
+
+
+### Contextual lexical recall on the existing public index — 2026-12-16
+
+Audited AGENTS, roadmap, release/replacement notes, draft
+#161 at 1933985 (canonical base 82857c2), migrations 093,
+the current shared search_index/relevance/rank contracts,
+gateway cursor and personalization calls, and existing title,
+CJK, expansion and episode regression cases. Latest measured
+native corpus is still 978 public records, 22 domains and
+1/26 nonempty queries; no new live quality measurement.
+
+b69fe88 adds a contextual relevance tier to the existing
+ranker. Every literal normalized query token must occur in
+the title and/or trusted publisher description, with at
+least one missing from title. Tier 28 ranks below full
+title/concept/spelling matches and above optional semantic
+tier 25; it may promote incomplete title matches. Internal
+publisher text is removed from final ranked output. No
+provider result gains this tier merely by claiming a
+description. 48cd1b3 integrates retrieval into the same
+public-index query, ordering title matches before context,
+with bound parameters and existing page bounds. 443f20d adds
+migration 094's partial GIN expression index on the existing
+serving table; no new service or independent search index.
+Existing strict projection, numbered/season/episode,
+explicit full-work, CJK and suggestion routes remain
+title-only. Context matching supports literal Unicode
+tokens including Hindi and Urdu, not semantic translation
+or fuzzy expansion inside descriptions.
+
+05baffd and 0043615 add mocked SQL/ranking regression and
+disposable native retrieval/pagination tests. c02d4b8 reports
+description coverage on the actual public projection and
+contextual eligibility/tier counts per evaluation query.
+Executed seven isolated local unittest cases (0.003s) with
+copied contextual helpers, tokenization and SQL construction,
+fixture intent classifiers/expansion inputs and a mock
+cursor. All passed; checks covered combined/description-only
+matches, partial/substring rejection, internal-field
+requirement, strict routes, multilingual tokens and SQL
+parameter counts. These are not full repository tests,
+PostgreSQL execution or end-to-end ranking verification.
+Native PostgreSQL/psycopg and cargo unavailable here.
+Migrations 093–094 and the new native regression remain
+unexecuted; semantic encoder still title-only, context
+recall for CJK and complex/structured intents not added.
+Do not claim measured relevance or corpus growth. No
+production writes, merge, APK, additional dataset download
+or owner Termux command. Stage 1 remains incomplete.
