@@ -53,6 +53,18 @@ class OpenWebTests(unittest.TestCase):
         self.assertEqual(calls, [CATALOGUE, DATA+'crawl-data/CC-MAIN-2026-47/wat.paths.gz',
                                  DATA+path])
 
+    def test_host_fairness_and_candidate_budget(self):
+        host = 'https://publisher.example.org/watch/'
+        others = ['https://second.example.org/watch/one',
+                  'https://third.example.org/watch/one']
+        raw = gzip.compress(b''.join(record(host+str(n)) for n in range(20))
+                            + b''.join(record(url) for url in others))
+        self.assertEqual(extract_urls(raw, limit=3), (host+'0', *others))
+        self.assertEqual(extract_urls(raw), (host+'0', *others, host+'1', host+'2', host+'3'))
+        for limit in (0, 129, True):
+            with self.assertRaises(ValueError):
+                extract_urls(raw, limit=limit)
+
     def test_nonresponse_and_nonvideo_ignored(self):
         raw = gzip.compress(record('https://example.org/watch/one', kind='request') +
                             record('https://example.org/news/article'))
