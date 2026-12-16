@@ -112,16 +112,22 @@ def extract_urls(raw, *, limit=32):
     return tuple(urls)
 
 
+def snapshot_candidates(*, reader=read_prefix, now=None):
+    """Shared seed acquisition for the existing crawler and diagnostics.
+
+    Does not crawl publisher pages or write to any database.
+    """
+    path = choose_wat(reader=reader, now=now)
+    return extract_urls(reader(DATA + path, MAX_SAMPLE)) if path else ()
+
+
 def discover_once(connect, *, reader=read_prefix, verifier=inspect_public_watch):
     """Reserve one shared budget slot, then validate at most two origins."""
     from .video_demand import reserve
     with connect() as db:
         if not reserve(db, Provider('open-web-wat', lambda _: (), 21600)):
             return 0
-    path = choose_wat(reader=reader)
-    if path is None:
-        return 0
-    urls = extract_urls(reader(DATA + path, MAX_SAMPLE))
+    urls = snapshot_candidates(reader=reader)
     attempted = set()
     indexed = 0
     for url in urls:
