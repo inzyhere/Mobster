@@ -822,3 +822,40 @@ services.
 Owner read-only frontier report: 370 no recorded error, 65 HTTP fetch failures, 39 robots endpoint failures, 12 DNS resolution failures, 2 HTTP 520, total 488. Underlying HTTP failure details unavailable; no evidence to weaken politeness or retry handling. Owner confirmed two cached primary inputs: broad-v1 partition-000/seeds.txt (242966 bytes) and global-n0h9_ya1/work/direct-publisher-seeds.txt (71444 bytes). Use both in existing lifecycle, no new dataset download. Other generated combined/sitemap files are not independent inputs.
 
 Owner rejected generic-only testing. b3af1a2 separates ten smoke queries from sixteen synthetic natural-language intent probes, supports a bounded independent UTF-8 --query-file, and reports per-workload coverage and latency without claiming judged relevance. cdae088 adds regression fixtures. These are evaluation-only; no query-driven corpus seeding, hardcoded serving results, category filter or ranking change. Synthetic examples are not real traffic; independently collected consented or labeled workloads remain necessary for true relevance evaluation. New tests pending; native runtime unavailable here. Resume existing broad-v1 frontier using both cached inputs and previous cumulative exports. No production changes, APK, merge or paid service.
+
+
+### Real-world workload result and ready-frontier draining — 2026-12-16
+
+Owner Termux at 219b561: seven verifier tests passed in 0.041 s.
+Two cached inputs 4221 distinct candidate URLs, scope 96, 35
+sitemap candidates, 184 combined acknowledged seeds. One crawl
+round processed 150 jobs, archived 137, 139 general document
+indexing operations, elapsed 154 seconds. Final frontier
+ready 456, pending 531, done 858, failed 0. Snapshot
+1797418729436796990: 103 raw, 102 parser eligible identities,
+21 absent from the immediately previous 81-identity baseline,
+three new domains, two reobservations. Combined 900 raw input
+records, 890 eligible within shards, 866 distinct public
+records, 19 domains. Exact title controls 19/19; smoke 1/10
+(Blender only, included historical snapshot), synthetic intent
+0/16, mean 10.06 ms overall; release false, no production changes.
+The verifier exercises lexical search plus rank, not the optional
+multilingual E5 semantic recall or full demand-serving route.
+Absence of candidates cannot alone distinguish content absence
+from retrieval weakness. Existing semantic module requires
+local model and runtime; do not claim semantic failure from this run.
+
+Reaudited AGENTS, roadmap, release/replacement notes, PR #161
+at 219b561, lifecycle, ingestion, crawl round, lexical/semantic
+retrieval and tests. 844c0c6 and 76af890 expose the existing
+ingestion rounds through the lifecycle and verifier so ready
+work can drain without repeating sitemap discovery or waiting
+five minutes between every 150-job batch. Existing ingestion
+stops when no ready jobs remain, keeps persistent frontier,
+disk checks, per-origin cooldowns and per-round immutable
+exports. Default remains one round; next verification uses two
+rounds and one discovery cycle, no sleep between rounds.
+5aac690 and ce39bdd add/extend regression assertions.
+No new scheduler, crawler, provider restrictions, Rust rebuild
+or dataset download. Tests pending. Stage 1 remains incomplete,
+no production mutation, merge, APK or paid infrastructure.
