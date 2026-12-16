@@ -82,7 +82,7 @@ class Discovery:
             cur.execute("SET LOCAL lock_timeout='50ms'")
             cur.execute("SET LOCAL statement_timeout='150ms'")
             cur.execute("""INSERT INTO mobster_video_demand AS d
-                VALUES (%s,%s,'discovering',now()+interval '20 seconds')
+                VALUES (%s,%s,'discovering',now()+interval '90 seconds')
                 ON CONFLICT(fingerprint) DO UPDATE SET generation=excluded.generation,
                     state=excluded.state,expires_at=excluded.expires_at
                 WHERE d.expires_at<=now() RETURNING generation""", (key, generation))
@@ -117,6 +117,18 @@ class Discovery:
                 expires_at=now()+%s*interval '1 second'
                 WHERE fingerprint=%s AND generation=%s""",
                 (state, 300 if state in ('complete', 'limited') else 30, key, generation))
+
+    def renew(self, key, generation):
+        # One bounded validation attempt may need two publisher fetches.
+        # Renew only the current, unexpired generation; never resurrect
+        # an expired lookup or overwrite a replacement worker.
+        with self.connect() as db, db.cursor() as cur:
+            cur.execute("""UPDATE mobster_video_demand
+                SET expires_at=clock_timestamp()+interval '90 seconds'
+                WHERE fingerprint=%s AND generation=%s
+                    AND state='discovering' AND expires_at>clock_timestamp()
+                RETURNING generation""", (key, generation))
+            return bool(cur.fetchone())
 
     def submit(self, provider, word):
         # Wall-clock expiry of a lookup does not necessarily stop a socket
@@ -214,6 +226,9 @@ class Discovery:
                         if not hit.get('provider_video_uuid'):
                             continue
                         try:
+                            if not self.renew(key, generation):
+                                state = 'partial' if queued_total or web_indexed or admitted else 'unavailable'
+                                return state
                             verified = verify_peer(hit)
                             if verified is None or not rank(query, [row(verified[4], verified[1], provider='verified')]):
                                 continue
@@ -230,6 +245,9 @@ class Discovery:
                     from .video_provider_admission import verify_archive, persist_public_watch
                     for hit in matches[:2]:
                         try:
+                            if not self.renew(key, generation):
+                                state = 'partial' if queued_total or web_indexed or admitted else 'unavailable'
+                                return state
                             verified = verify_archive(hit)
                             if verified is None or not rank(query, [row(verified[4], verified[1], provider='verified')]):
                                 continue
@@ -252,6 +270,9 @@ class Discovery:
                             continue
                         web_attempts += 1
                         try:
+                            if not self.renew(key, generation):
+                                state = 'partial' if queued_total or web_indexed or admitted else 'unavailable'
+                                return state
                             verified, rating = inspect_public_watch(hit)
                             if verified is None or not rank(query, [row(verified[4], verified[1], provider='verified')]):
                                 continue
@@ -274,7 +295,8 @@ class Discovery:
                         WHERE fingerprint=%s AND generation=%s AND expires_at>now() FOR UPDATE""",
                         (key, generation))
                     if not cur.fetchone():
-                        return
+                        state = 'partial' if queued_total or web_indexed or admitted else 'unavailable'
+                        return state
                     cur.execute("UPDATE mobster_video_provider_budget SET failures=0 WHERE provider=%s",
                                 (provider.name,))
                     # Independently returned web search hints can nominate
