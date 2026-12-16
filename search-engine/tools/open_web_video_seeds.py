@@ -20,7 +20,7 @@ MAX_SEEDS = 10000
 # Match path segments, not arbitrary substrings in hostnames or query values.
 # Podcast is a topic/format, not proof of audio-only content. Explicit watch,
 # video or episode paths remain weak hypotheses until the native video check.
-WATCH = r'/(watch|watch-online|video|videos|episode|episodes|talks|on-demand)/[^/]+|/v/[a-z0-9_-]{3,}/?$|/(shorts|reels|w)/([a-z0-9_-]{11}|[a-z0-9_-]{22}|[a-f0-9-]{36})/?
+WATCH = r'/(watch|watch-online|video|videos|episode|episodes|talks|on-demand)/[^/]+|/v/[a-z0-9_-]{3,}/?$|/(shorts|reels|w)/([a-z0-9_-]{11}|[a-z0-9_-]{22}|[a-f0-9-]{36})/?$'
 DOCUMENT = r'/(wiki|blog|blogs|article|articles|news|forums|forum|community|posts|threads|signup|subscribe|category|categories|tag|tags|topics|page|collections|products|product|shop|store|docs|documentation|people|photos|cookies|privacy|terms|playlist|playlists)(/|$)|/(index|default)(\.[a-z0-9]+)?(/|$)'
 # Coarse triage only; unknown domains still require publisher review.
 SENSITIVE = r'(^|[^a-z0-9])(adult|porn|xxx|sex|nude|nsfw|fetish|erotic|escort)([^a-z0-9]|$)'
