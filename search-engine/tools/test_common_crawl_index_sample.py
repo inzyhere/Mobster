@@ -107,8 +107,9 @@ class IndexSampleTests(unittest.TestCase):
             request=Mock(side_effect=HTTPError("https://example.org",429,"busy",
                                                {"Retry-After":"7200"},None))
             sleep=Mock()
-            with self.assertRaises(DownloadDeferred):
+            with self.assertRaises(DownloadDeferred) as caught:
                 download_partition(request,"part-a.parquet",12,'"test"',root,sleep=sleep)
+            self.assertEqual(caught.exception.retry_after,7200)
             request.assert_called_once()
             sleep.assert_not_called()
             self.assertEqual(partial.read_bytes(),b"PAR1")
@@ -128,3 +129,13 @@ class IndexSampleTests(unittest.TestCase):
             self.assertEqual(request.call_count,2)
             sleep.assert_called_once_with(1)
             self.assertEqual(partial.read_bytes(),b"PAR1")
+
+
+    def test_retry_after_seconds_and_http_date(self):
+        from urllib.error import HTTPError
+        from email.utils import formatdate
+        from common_crawl_index_sample import retry_after_seconds
+        for header,expected in [("7200",7200),(formatdate(7300,usegmt=True),7200),
+                                ("invalid",3600),("",None)]:
+            err=HTTPError("https://example.org",429,"busy",{"Retry-After":header},None)
+            self.assertEqual(retry_after_seconds(err,now=100),expected)
