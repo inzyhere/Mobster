@@ -1728,3 +1728,46 @@ SQL execution plans and compare same-workload latency before optimizing.
 Do not infer that all missing queries are absent from the corpus solely
 from zero returned candidates. No new owner command, production changes,
 merge, runtime patch, APK, model or dataset download in this log review.
+
+
+### Connect ordinary sitemap discovery to recurring backend and demand scheduling — 2026-12-16
+
+Audited AGENTS, roadmap, replacement/release notes, draft #161 at
+ede793a (base 82857c2), latest native verification, WSGI gateway,
+demand worker, provider adapters, coarse gap telemetry, existing
+open-web bootstrap, backend sitemap runner, watch queue and
+affected tests. Ordinary sitemap hints were wired into the
+local lifecycle but not the backend recurring sitemap runner.
+a94e913 connects the existing harvester callback to the runner.
+Within the existing fenced lease transaction, queue at most
+24 unique same-origin weak watch hints via the existing
+PostgreSQL watch frontier, subject to existing origin permission,
+URL policy, watch budget and live validation. No direct video
+admission from a URL-shaped hint. Excess hints are not promised
+durable retention by this backend path; existing refresh may
+revisit them. The local lifecycle checkpoint/backlog is unchanged.
+
+31e0d60 and 1747be2 align local demand validation selection
+with the application's public projection rather than the strict
+general view, preserving the strict view for its callers.
+Skip records already publicly visible and explicit blocked/
+restricted records. Count successfully queued local work as
+partial progress even when all external providers are absent or
+unavailable. No new privacy policy, query provider, source,
+category restriction, migration, or change to public admission.
+
+8b00f90, 3336bb3 and 3bf4daf add mocked lease/queue and native
+public demand regression cases. Actually executed five unittest
+cases in 0.009 seconds in /tmp/mobster-demand-check/check.py
+against manually copied finish/run_round functions and fixture
+URL predicates, mock database and queue. All passed: dedup/same
+origin, 24-hint bound, lost lease, callback integration, failed
+harvest isolation. This did not execute real PostgreSQL, actual
+watch validation, the demand native regressions, or any live
+provider or sitemap. Last native run remains 378 passing tests
+at 12b520c, not verification of these new commits. No actual
+corpus growth measured: 978 public videos/22 domains/1 of 26
+original probes. Next focus independent acquisition yield and
+actual demand-path outcomes, plus latency diagnosis, not more
+speculative ranking enhancements. No new owner command,
+production write, merge, APK, model or dataset download.
