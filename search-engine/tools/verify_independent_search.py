@@ -5,7 +5,7 @@ downloads. Reuses local Parquet or explicitly requested bounded dataset
 rotation, the existing lifecycle and serving index.
 """
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 import json
 import os
@@ -183,13 +183,17 @@ def main():
                 if not migration_status(db)["ready"]:
                     raise RuntimeError("local schema not ready")
                 eligible = 0
-                for docs in directory_batches(snapshot, manifest, now):
+                projection_diagnostics = Counter()
+                for docs in directory_batches(snapshot, manifest, now, diagnostics=projection_diagnostics):
                     eligible += len(docs)
                     import_snapshot(db, docs)
                 raw = db.execute("SELECT count(*) FROM mobster_video_search_document").fetchone()[0]
                 visible, domains = db.execute(
                     "SELECT count(*),count(DISTINCT domain) FROM mobster_public_video_search_document"
                 ).fetchone()
+                report(stage="projection_diagnostics", snapshot_records=manifest[1],
+                       counts=dict(projection_diagnostics), unique_database_records=raw,
+                       public_records=visible, production_modified=False)
                 report(stage="projection", eligible=eligible, raw=raw, visible=visible, domains=domains,
                        production_modified=False)
                 if not visible:
