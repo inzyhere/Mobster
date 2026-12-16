@@ -1033,3 +1033,27 @@ coverage. Actual live acquisition, integration verification,
 relevance evaluation on a broader corpus and production migration
 remain release blockers. No production write, merge, CI, APK or
 paid service. No Termux execution requested.
+
+## Acquisition: public metadata and demand-discovered origins
+
+Audited current roadmap, AGENTS, search replacement/release documents,
+provider validators, demand scheduling and provider configuration.
+Archive public movie metadata no longer requires a Creative Commons
+reuse license merely to index its source-page link (9fecef3). Existing
+canonical identity, explicit access restrictions, robots, movie-file
+metadata, duration consistency and negative decisions remain. No media
+file fetching or playback/download rights inferred. Regression e0c3164.
+Executed 12 isolated fixture cases against a reconstructed copy of the
+changed verifier function with existing local dependency modules; all
+passed. This is not a full current-branch test or exact whole-file hash
+verification.
+
+Permitted external web discovery hints now schedule new publisher origins
+via the existing nominate_open_web helper before enqueue (9979b3b).
+No new provider enabled or credit usage authorized; no editorial trust.
+Native regression added, not executed. Direct live network probes of
+Archive and Sepia from the working container both failed DNS resolution.
+No new live records acquired or published in this checkpoint; no corpus
+coverage gain demonstrated. Rehearsal remains 092, production unchanged.
+Full current-branch native suite and actual acquisition verification
+remain necessary. No merge, APK, deployment or paid service.
