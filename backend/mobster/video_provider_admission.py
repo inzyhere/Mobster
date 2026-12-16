@@ -155,11 +155,9 @@ def verify_archive(hit, *, fetcher=fetch, sleeper=time.sleep):
         for field in ('access-restricted-item', 'is_dark', 'dark', 'private'):
             if obj.get(field) not in (None, False, 0, 'false', '0'):
                 return None
-    license_url = meta.get('licenseurl')
-    if not isinstance(license_url, str) or not re.fullmatch(
-            r'https?://creativecommons\.org/(?:licenses/(?:by|by-sa)/(?:3\.0|4\.0)|publicdomain/(?:zero|mark)/1\.0)/?',
-            license_url):
-        return None
+    # Public item metadata and source-page links do not confer a media
+    # reuse license. Do not require a Creative Commons grant merely to list
+    # an independently verified public movie in the metadata index.
     files = data.get('files')
     if not isinstance(files, list) or len(files) > 1000:
         return None
