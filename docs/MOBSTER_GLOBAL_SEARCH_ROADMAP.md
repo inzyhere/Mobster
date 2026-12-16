@@ -971,3 +971,35 @@ native integration test; git DNS failed, cargo/postgres absent.
 Do not request another owner Termux run for this patch. Retain
 prior live 944-public-record / 21-domain checkpoint, release
 false; no production changes, merge, APK or new download.
+
+
+### Exact-origin discovery within shared publisher budgets — 2026-12-16
+
+Audited AGENTS, roadmap, release/replacement notes, draft PR #161
+at f5d0ad6, discovery cycle, lifecycle registry, sitemap discovery
+and affected tests. Found a structural coverage gap: weak
+candidate inventory and nomination excluded every host in an
+already registered base/www group, although merge_seeds requires
+the exact origin. Genuine observed or cached watch links on the
+other origin could therefore remain permanently unselected.
+
+d437a16 retains candidate-backed exact alternate origins in
+inventory, while novel groups retain priority and bounded
+exploration. 368eee8 gives existing-group alternate origins a
+two-slot reservation within the existing twelve-origin cycle
+budget and allows remaining capacity when novel groups run out.
+No speculative host synthesis, no permission or robots transfer,
+no change to group-level seed and politeness budgets. Strong
+archive hint priority is preserved. 6e8f00d and ebfc43d add
+regression cases for saturated new-group inventory, no invented
+aliases, observed-link evidence and exact seed admission.
+
+Executed six isolated Python selection fixtures reconstructed
+from the changed logic with simplified URL predicates; all
+passed in 0.011 seconds. This is not execution of the repository
+test suite or a native crawl. Container has no cargo/postgres
+and github.com hostname resolution failed. Consolidate full
+verification; no additional owner Termux command now. Last
+live checkpoint remains 944 public records, 21 domains, 1/26
+nonempty queries. Stage 1 incomplete. No production changes,
+merge, APK, dataset download or new content restriction.
