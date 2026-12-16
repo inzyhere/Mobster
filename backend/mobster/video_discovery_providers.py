@@ -84,9 +84,9 @@ def _client():
     return build_opener(NoRedirect())
 
 
-def _request(url, headers, body=None):
+def _request(url, headers, body=None, *, timeout=3):
     request = Request(url, headers={'Accept': 'application/json', **headers}, data=body)
-    with _client().open(request, timeout=3) as response:
+    with _client().open(request, timeout=timeout) as response:
         raw = response.read(524289)
     if len(raw) > 524288:
         raise ValueError('oversized discovery response')
@@ -136,6 +136,22 @@ def brave(word):
     data = _request('https://api.search.brave.com/res/v1/videos/search?'+params,
                     {'X-Subscription-Token': os.environ['MOBSTER_BRAVE_SEARCH_KEY']})
     return _hints(data['results'], 'url')
+
+
+def firecrawl(word):
+    """Anonymous official web search API: URL hints only, never scrape.
+
+    Deliberately send no authentication or billing account credentials.
+    Daily per-IP free caps and Retry-After are honored; no quota workaround.
+    """
+    body = json.dumps({'query':word+' video','limit':12,
+                       'sources':[{'type':'web'}],'safe':True,
+                       'timeout':5000}).encode()
+    data = _request('https://api.firecrawl.dev/v2/search',
+                    {'Content-Type':'application/json'}, body, timeout=7)
+    if data.get('success') is not True or not isinstance(data.get('data'), dict):
+        raise ValueError('invalid web discovery response')
+    return _hints(data['data'].get('web', []), 'url')
 
 
 def tavily_key():
@@ -204,5 +220,7 @@ def providers():
     ):
         if name in grants and all(os.getenv(k) for k in required):
             yield Provider(name, method, 3600, web_hints=True)
+    if 'firecrawl' in grants:
+        yield Provider('firecrawl', firecrawl, 60, web_hints=True)
     if 'tavily' in grants and tavily_key():
         yield Provider('tavily', tavily, 3600, web_hints=True)

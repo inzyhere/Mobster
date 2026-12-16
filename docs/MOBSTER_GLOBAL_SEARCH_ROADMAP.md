@@ -167,7 +167,13 @@ into the same frontier, preserving denied origins and robots policy.
 Generic authorized web discovery routing now uses an adapter capability
 rather than a hardcoded Google/Brave/Tavily name list; Google remains an
 optional authorized input. Backend WAT acquisition uses up to eight
-samples, reusing existing bounds and backoff. No new service, manual
+samples, reusing existing bounds and backoff. Anonymous Firecrawl web search is also an optional URL-hint input via the
+same web capability, not a publisher list. Its official keyless REST
+allowance is free and per-IP capped; no credentials, billing activation,
+scrape options, or quota circumvention. See https://docs.firecrawl.dev/rate-limits
+and https://www.firecrawl.dev/search. Availability and result quality must be
+measured in live gateway requests with the catalogue lanes disabled.
+No new service, manual
 publisher registry, ranking engine or duplicate index. Native and live
 verification pending at this implementation checkpoint; no claim that a
 random WAT sample finds arbitrary searches or matches Google's breadth.

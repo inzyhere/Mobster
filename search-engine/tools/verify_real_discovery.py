@@ -4,6 +4,7 @@ No production connection, seeded video records, paid API calls, or mock provider
 results. Uses the production SearchGateway, Discovery and maintenance worker.
 Requires native PostgreSQL and psycopg. Results remain source-page metadata.
 """
+import argparse
 import json
 import logging
 import os
@@ -30,12 +31,18 @@ QUERIES = ("ocean currents", "python tutorials", "classical music", "cricket",
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--web-only', action='store_true',
+                        help='Test anonymous general open-web search without video catalogues')
+    parser.add_argument('--query', action='append', help='Independent submitted query; repeat for workload')
+    args = parser.parse_args()
+    queries = tuple(args.query or QUERIES)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     if not native_available():
         raise RuntimeError("native PostgreSQL is unavailable")
     os.environ.pop("DATABASE_URL", None)
     os.environ.pop("MOBSTER_DATABASE_URL", None)
-    os.environ["MOBSTER_FREE_URL_DISCOVERY"] = ""
+    os.environ["MOBSTER_FREE_URL_DISCOVERY"] = "firecrawl" if args.web_only else ""
     os.environ["MOBSTER_WEB_STRICT_ADMISSION"] = "false"
     events = []
     lock = threading.Lock()
@@ -60,7 +67,7 @@ def main():
                 print(json.dumps(event), flush=True)
         return Provider(provider.name, lookup, provider.interval, web_hints=provider.web_hints)
 
-    sources = [instrument(p) for p in providers() if p.name in ("sepia", "archive")]
+    sources = [instrument(p) for p in providers() if (p.web_hints if args.web_only else p.name in ("sepia", "archive"))]
     checks = []
     with tempfile.TemporaryDirectory(prefix="mobster-real-") as directory:
         pg = NativePostgres(directory)
@@ -94,7 +101,7 @@ def main():
                     raise RuntimeError('invalid search response')
                 return value
 
-            for query in QUERIES:
+            for index, query in enumerate(queries):
                 start = time.monotonic()
                 with connect() as db:
                     before, _ = search_index(db, query, 0, 10, public_index=True)
@@ -113,18 +120,21 @@ def main():
                     visible = db.execute("SELECT count(*) FROM mobster_public_video_search_document").fetchone()[0]
                     origins = db.execute("SELECT count(*) FROM mobster_video_crawl_source").fetchone()[0]
                     jobs = db.execute("SELECT count(*) FROM mobster_video_watch_job").fetchone()[0]
+                    hints = db.execute("SELECT count(*) FROM mobster_video_watch_job WHERE hint_terms IS NOT NULL").fetchone()[0]
+                    domains = db.execute("SELECT count(DISTINCT domain) FROM mobster_public_video_search_document").fetchone()[0]
                 check = {"query":query,"initial_results":len(rank(query,before)),
                          "first_response_results":len(first['results']),
                          "first_discovery":first.get('discovery'),"discovery":result.get('discovery'),
                          "polls":polls,"indexed_total":indexed,"public_visible_total":visible,
                          "public_visible_before":before_total,"automatic_origins":origins,
-                         "durable_watch_jobs":jobs,"results":[
+                         "durable_watch_jobs":jobs,"topic_hints":hints,"public_domains":domains,"results":[
                              {"title":item["title"],"url":item["url"]} for item in result['results']],
                          "elapsed_ms":round((time.monotonic()-start)*1000)}
                 checks.append(check)
                 print(json.dumps(check,ensure_ascii=False),flush=True)
                 # Respect the shared free-provider minimum interval.
-                time.sleep(max(p.interval for p in sources)+0.1)
+                if index+1 < len(queries) and sources:
+                    time.sleep(max(p.interval for p in sources)+0.1)
         finally:
             if service is not None:
                 service.close()
@@ -133,6 +143,7 @@ def main():
     print(json.dumps({"queries_with_results": sum(bool(c["results"]) for c in checks),
                       "queries": len(checks), "provider_calls": len(events),
                       "gateway_requests":True, "initial_index_records":0,
+                      "web_only":args.web_only, "configured_discovery_inputs":[p.name for p in sources],
                       "all_queries_returned_results":passed, "release_passed":False,
                       "passed":passed}), flush=True)
     return 0 if passed else 1

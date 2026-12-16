@@ -211,6 +211,29 @@ class WatchTests(unittest.TestCase):
         self.assertIsNone(public_words('Suits season 1 5551234'))
         self.assertIsNone(public_words('alice@example.org season 1'))
 
+    def test_keyless_general_web_discovery_uses_original_publisher_hints(self):
+        from backend.mobster.video_discovery_providers import firecrawl
+        response = {'success':True,'data':{'web':[
+            {'url':'https://unseen.example.org/watch/lesson','title':'Ocean currents'},
+            {'url':'https://second.example.org/videos/lecture','title':'Ocean lesson'},
+            {'url':'https://unseen.example.org/articles/ocean','title':'Article'},
+            {'url':'https://127.0.0.1/watch/private','title':'Private'}]}}
+        with patch.dict(os.environ, {'MOBSTER_FREE_URL_DISCOVERY':'firecrawl'}, clear=True), \
+             patch('backend.mobster.video_discovery_providers._request',return_value=response) as request:
+            provider = next(p for p in providers() if p.name=='firecrawl')
+            self.assertTrue(provider.web_hints)
+            self.assertEqual([r['url'] for r in provider.lookup('ocean currents')],
+                             ['https://unseen.example.org/watch/lesson','https://second.example.org/videos/lecture'])
+            endpoint, headers, body = request.call_args.args
+            self.assertEqual(endpoint,'https://api.firecrawl.dev/v2/search')
+            self.assertEqual(headers,{'Content-Type':'application/json'})
+            query=json.loads(body)
+            self.assertEqual(query['query'],'ocean currents video')
+            self.assertNotIn('scrapeOptions',query)
+            self.assertNotIn('includeDomains',query)
+        with patch.dict(os.environ,{},clear=True):
+            self.assertNotIn('firecrawl',[p.name for p in providers()])
+
     def test_tavily_deployed_key_requires_grant_and_keeps_basic_search(self):
         from backend.mobster.video_discovery_providers import tavily
         from backend.mobster import video_discovery_providers as adapters
