@@ -15,7 +15,7 @@ import unicodedata
 import uuid
 
 from .video_discovery_providers import lookup_phrase, providers, public_words
-from .video_frontier import enqueue, run_one
+from .video_frontier import enqueue, enqueue_indexed, run_one
 from .video_search import episode, rank, row, tokens, _EPISODE
 from .video_watch import target
 
@@ -340,9 +340,4 @@ class Discovery:
             self.harvest = self.sitemaps.submit(run_round, self.connect, max_sources=1)
         with self.connect() as db, db.cursor() as cur:
             cur.execute('DELETE FROM mobster_video_demand WHERE expires_at<=now()')
-            cur.execute("""SELECT d.watch_url FROM mobster_video_search_document d
-                JOIN mobster_video_crawl_source s ON s.origin='https://'||d.domain
-                WHERE s.enabled AND s.watch_allowed AND NOT EXISTS (
-                    SELECT 1 FROM mobster_video_watch_job j WHERE j.watch_url=d.watch_url)
-                ORDER BY d.observed_at DESC LIMIT 128""")
-            enqueue(db, [url for url, in cur.fetchall() if target(url)], 1)
+            enqueue_indexed(db)
