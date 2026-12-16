@@ -704,3 +704,27 @@ safety reviews. Expect at most 749 records from the configured eight
 hosts after filtering and cross-shard deduplication. No external calls,
 production changes, migrations against Neon, or new runtime code in this
 checkpoint. Actual projection verification remains pending.
+
+## Real snapshot projection gate passed; serving gate remains closed
+
+Owner Termux output on 2026-12-16: the latest continuous snapshot was
+imported twice into a fresh disposable native PostgreSQL instance using
+the existing importer and host-file intersection. First import 749 raw
+records, second import 749 raw records; general-search view 0 both times.
+This verifies persistence and count-level idempotence, not per-row
+timestamp equality, real-world relevance, publisher permission or safety.
+No production database modification reported. No reason to rebuild Rust
+or repeat the same import solely to obtain a larger count.
+
+Reviewed AGENTS, roadmap, replacement/release docs, existing publisher
+rating admission, provider admission, watch frontier and search index.
+The existing general-audience view requires evidence absent from plain
+snapshot imports. Publisher-controlled editorial ratings can be used only
+under the existing verified origin grant. PeerTube non-NSFW/open-license
+metadata is not independent general-audience review; do not bulk label
+these 749 records safe. Existing optional provider-screened paths need
+policy review before broad activation. Next engineering gate: automate
+evidence collection through the existing durable watch frontier, establish
+a defensible general-audience screening policy and measure actual
+search-visible results. No new index, fake safety records, source code
+change, merge or production deployment in this checkpoint.
