@@ -41,15 +41,15 @@ def register(connection,origin, *, watch=False, ratings=False):
     return origin
 
 
-def open_web_target(url):
-    if not target(url):
+def open_web_target(url, *, metadata_evidence=False):
+    if not target(url, metadata_evidence=metadata_evidence):
         return False
     host = urlsplit(url).hostname
     # The existing integration policy prohibits YouTube HTML scraping.
     return not (host == 'youtu.be' or host == 'youtube.com' or host.endswith('.youtube.com'))
 
 
-def nominate_open_web(connection, urls):
+def nominate_open_web(connection, urls, *, metadata_evidence=False):
     """Schedule previously unseen public origins without granting editorial trust.
 
     Only trusted open-web discovery inputs may call this, never user-provided
@@ -59,7 +59,7 @@ def nominate_open_web(connection, urls):
     """
     origins = set()
     for url in urls:
-        if not open_web_target(url):
+        if not open_web_target(url, metadata_evidence=metadata_evidence):
             continue
         origins.add('https://' + urlsplit(url).hostname)
         if len(origins) >= 8:
@@ -98,7 +98,7 @@ def nominate_indexed_origins(connection):
         SELECT watch_url FROM candidates WHERE position<=8
         ORDER BY position,observed_at DESC,canonical_key LIMIT 512""")
         urls = [url for url, in cur.fetchall()]
-    return nominate_open_web(connection, urls)
+    return nominate_open_web(connection, urls, metadata_evidence=True)
 
 
 def claim(connection):
