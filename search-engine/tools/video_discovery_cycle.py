@@ -13,7 +13,7 @@ import time
 from urllib.parse import urlsplit, unquote
 
 from discover_video_publishers import approved_hosts, atomic_write, discover, acknowledge
-from video_ingestion import candidate_host, is_navigation, read_lines, ingest, frontier_status
+from video_ingestion import candidate_host, is_navigation, read_lines, ingest, frontier_status, RECRAWL_AGE_SECONDS
 from mobster.video_search import public_url, document_page
 from federated_video_catalogue import acknowledge_catalogue
 from public_topic_catalogue import acknowledge_topics
@@ -27,7 +27,7 @@ MAX_SEEDS = 10000
 MAX_WEAK_PER_HOST = 8
 MAX_OBSERVED_PER_HOST = 4
 _COLLECTION_ORDER = {'discussed', 'downloaded', 'favorited', 'featured',
-                     'longest', 'rated', 'viewed', 'watched', 'popular', 'latest', 'recent'}
+                     'longest', 'rated', 'viewed', 'watched', 'popular', 'latest', 'recent', 'trending'}
 
 
 def group(host):
@@ -41,9 +41,9 @@ def is_watch(url):
     parts = [p.casefold() for p in path.split("/") if p]
     # A collection browse/sort route is weak negative evidence, not a
     # judgement about the publisher. Explicit video metadata has its own lane.
-    if "browse" in parts or (len(parts) >= 3 and
+    if "browse" in parts or (len(parts) >= 2 and
             parts[-1] in _COLLECTION_ORDER and
-            any(p in ("video", "videos") for p in parts[:-2])):
+            any(p in ("video", "videos") for p in parts[:-1])):
         return False
     return bool(WATCH.search(url.split("?",1)[0]) or
                 re.search(ARCHIVE_WATCH,path,re.I) or re.search(r"/watch\?v=[\w-]+",url))
@@ -108,6 +108,32 @@ def reviewed_frontier_candidates(data, approved):
             for h in sorted(lanes) if i<len(lanes[h])][:MAX_SEEDS]
 
 
+def fresh_direct_hints(data, urls, *, now=None):
+    """Let the persistent frontier own active and recently completed seeds.
+
+    Filter only direct weak inputs before their per-host budget is spent.
+    Source-acknowledged inputs retain their existing acknowledgement path.
+    Due recrawls and failure recovery remain the Rust frontier's responsibility.
+    """
+    urls=list(dict.fromkeys(urls))
+    path=Path(data)/"frontier.sqlite"
+    if not path.exists() or not urls:
+        return urls
+    now=int(time.time()) if now is None else now
+    suppressed=set()
+    with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=5)) as db:
+        for start in range(0,len(urls),400):
+            batch=urls[start:start+400]
+            placeholders=",".join("?" for _ in batch)
+            for url, in db.execute(
+                    "SELECT url FROM frontier WHERE depth=0 AND url IN ("+placeholders+") "
+                    "AND (state IN ('queued','leased') OR "
+                    "(state='done' AND completed_at>?))",
+                    (*batch,now-RECRAWL_AGE_SECONDS)):
+                suppressed.add(url)
+    return [url for url in urls if url not in suppressed]
+
+
 def merge_seeds(sources, approved, *, metadata_candidates=()):
     lanes=defaultdict(list)
     seen=set()
@@ -154,7 +180,8 @@ def cycle(binary,data,work,hosts,extra,*,max_maps=2,pages=100,seconds=120,rounds
         # Previously observed links can enter the seed queue independently
         # of the sitemap schedule. The Rust origin policy still gates fetching.
         observed=reviewed_frontier_candidates(data,approved)
-        seeds=merge_seeds([cdx_candidates,extra,observed],approved,metadata_candidates=[*wat_candidates,*catalogue_candidates,*topic_candidates,*archive_candidates,*sitemap])
+        direct=fresh_direct_hints(data,extra)
+        seeds=merge_seeds([cdx_candidates,direct,observed],approved,metadata_candidates=[*wat_candidates,*catalogue_candidates,*topic_candidates,*archive_candidates,*sitemap])
         atomic_write(work/"combined-seeds.txt",("".join(u+"\n" for u in seeds)).encode())
         result=None
         acknowledged=0
@@ -183,7 +210,7 @@ def cycle(binary,data,work,hosts,extra,*,max_maps=2,pages=100,seconds=120,rounds
         review=publisher_inventory(data,approved,extra)
         atomic_write(work/"publisher-review.json",json.dumps(review,ensure_ascii=False,indent=2).encode())
         summary={"approved_hosts":len(hosts),"sitemap_candidates":len(sitemap),
-                 "sitemap_acknowledged":acknowledged,"wat_candidates":len(wat_candidates),"wat_acknowledged":wat_acknowledged,"public_topic_candidates":len(topic_candidates),"combined_seeds":len(seeds),"reviewed_link_candidates":len(observed),"new_review_candidates":len(review),
+                 "sitemap_acknowledged":acknowledged,"wat_candidates":len(wat_candidates),"wat_acknowledged":wat_acknowledged,"public_topic_candidates":len(topic_candidates),"combined_seeds":len(seeds),"fresh_direct_hints":len(direct),"suppressed_direct_hints":len(set(extra))-len(direct),"reviewed_link_candidates":len(observed),"new_review_candidates":len(review),
                  "latest_snapshot":result["snapshot"] if result else None,
                  "exported_records":result.get("exported_records",0) if result else None,
                  "exported_shards":result.get("shards",0) if result else None,
