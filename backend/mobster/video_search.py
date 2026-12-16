@@ -15,7 +15,7 @@ from urllib.parse import urlencode, urlsplit, urlunsplit, parse_qsl, unquote
 from urllib.request import Request
 
 from .video_provider_discovery import normalize_video
-from .video_query_expansion import expanded_match
+from .video_query_expansion import expanded_match, spelling_match
 
 PEERTUBE = "https://sepiasearch.org/api/v1/search/videos"
 ARCHIVE = "https://archive.org/advancedsearch.php"
@@ -306,11 +306,13 @@ def relevance(query,candidate):
         return None
     common=set(q)&set(t)
     coverage=len(common)/len(set(q))
+    if coverage < 1 and requested_season is None:
+        if expanded_match(q,t):
+            return 40
+        if spelling_match(q,t):
+            return 30
     if not common or coverage<0.6:
-        # Only explicit, complete concept matches may enter the lower tier.
-        # Never expand a named season/episode request.
-        if requested_season is not None or not expanded_match(q,t): return None
-        return 40
+        return None
     prefix=t[:len(q)]==q
     # Match whole consecutive tokens, not substrings such as 'car' in 'carpet'.
     phrase=any(t[i:i+len(q)]==q for i in range(len(t)-len(q)+1))
