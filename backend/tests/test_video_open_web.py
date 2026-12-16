@@ -156,5 +156,23 @@ class OpenWebTests(unittest.TestCase):
         self.assertEqual(extract_urls(raw), ())
 
 
+    def test_shared_archive_failure_stops_remaining_wat_reads(self):
+        from unittest.mock import patch
+        from urllib.error import HTTPError, URLError
+        from socket import gaierror
+        for error in (HTTPError(DATA,429,"busy",{"Retry-After":"7200"},None),
+                      URLError(gaierror(-3,"DNS unavailable"))):
+            with self.subTest(error=type(error).__name__), \
+                 patch("backend.mobster.video_open_web.choose_wat_paths",
+                       return_value=("one.wat.gz","two.wat.gz")):
+                calls=[]
+                def reader(url,limit):
+                    calls.append(url)
+                    raise error
+                with self.assertRaises(type(error)):
+                    snapshot_candidates(reader=reader,samples=2)
+                self.assertEqual(calls,[DATA+"one.wat.gz"])
+
+
 if __name__ == '__main__':
     unittest.main()
