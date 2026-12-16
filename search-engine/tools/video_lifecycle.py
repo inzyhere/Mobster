@@ -282,7 +282,7 @@ def pending_wat(work, *, acquire=None, now=None):
 
 
 def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900,
-              pages=100,seconds=120,max_maps=2,dsn=None,encoder=None,
+              pages=100,seconds=120,max_maps=2,crawl_rounds=1,dsn=None,encoder=None,
               run_cycle=cycle,run_publish=publish,sleep=time.sleep,auto_discover=False,
               dataset_crawl=None,dataset_mib=768,dataset_partitions=4,existing_samples=(),
               archive_parquet=(),archive_limit=120,archive_mib=24,run_archive=bootstrap,
@@ -290,6 +290,8 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
               run_topics=discover_topics,wat=False,run_wat=None,snapshot_hints=()):
     if not 1<=cycles<=96 or not 300<=interval<=86400:
         raise ValueError("invalid cycle/interval bounds")
+    if type(crawl_rounds) is not int or not 1<=crawl_rounds<=20:
+        raise ValueError("invalid ingestion rounds")
     if host_file is None and not auto_discover:
         raise ValueError('supply initial hosts or enable automatic discovery')
     if wat and not auto_discover:
@@ -363,7 +365,7 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
                                  max_partitions=dataset_partitions,existing=existing_samples)
                     extra.extend(u for path in paths for u in read_lines(path))
                     stage="discovery"
-                options=dict(max_maps=max_maps,pages=pages,seconds=seconds)
+                options=dict(max_maps=max_maps,pages=pages,seconds=seconds,rounds=crawl_rounds)
                 # Historical primary-video observations are discovery hints,
                 # never fresh validation or automatic publication.
                 archive_urls=[u for u in dict.fromkeys(snapshot_hints)
@@ -488,6 +490,8 @@ def main():
     p.add_argument("--pages",type=int,default=100)
     p.add_argument("--seconds",type=int,default=120)
     p.add_argument("--max-maps",type=int,default=2)
+    p.add_argument("--crawl-rounds",type=int,default=1,
+                   help="drain ready work in bounded ingestion rounds before the next discovery interval")
     p.add_argument("--apply-rehearsal",action="store_true")
     p.add_argument("--rehearsal-host")
     p.add_argument("--embeddings",action="store_true")
@@ -526,7 +530,7 @@ def main():
         encoder=make_encoder(os.environ["MOBSTER_E5_LOCAL_PATH"],os.environ["MOBSTER_E5_REVISION"])
     lifecycle(args.binary,args.data,args.work,args.approved_hosts,args.candidates,
               cycles=args.cycles,interval=args.interval,pages=args.pages,seconds=args.seconds,
-              max_maps=args.max_maps,dsn=dsn,encoder=encoder,auto_discover=args.auto_discover,
+              max_maps=args.max_maps,crawl_rounds=args.crawl_rounds,dsn=dsn,encoder=encoder,auto_discover=args.auto_discover,
               dataset_crawl=args.dataset_crawl,dataset_mib=args.dataset_mib,
               dataset_partitions=args.dataset_partitions,existing_samples=args.existing_sample,
               archive_parquet=args.archive_parquet,archive_limit=args.archive_limit,archive_mib=args.archive_mib,
