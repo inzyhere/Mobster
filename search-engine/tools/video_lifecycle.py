@@ -288,6 +288,8 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
     with (work/".lifecycle.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         last=None
+        last_exported_snapshot=None
+        last_exported_records=0
         if archive_parquet and not auto_discover:
             raise ValueError("archive bootstrap requires automatic discovery")
         if not 1<=archive_limit<=999 or not 1<=archive_mib<=256 or len(archive_parquet)>16:
@@ -425,6 +427,9 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
                 publication={"database_applied":False,"embeddings_written":0}
                 stage="discovery"
                 result=run_cycle(binary,data,work,hosts,extra,**options)
+                if result.get("latest_snapshot"):
+                    last_exported_snapshot=result["latest_snapshot"]
+                    last_exported_records=result.get("exported_records",0)
                 snapshot=None
                 if dsn and result["latest_snapshot"]:
                     stage="publication"
@@ -438,7 +443,9 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
                     publication=run_publish(snapshot,set(hosts),dsn,encoder=encoder)
                     clear_pending_publication(work)
                 last={"cycle":n+1,"status":"ok",**result,**publication,"archive_status":archive_status,
-                      "cdx_collection_status":cdx_selection_status}
+                      "cdx_collection_status":cdx_selection_status,
+                      "last_exported_snapshot":last_exported_snapshot,
+                      "last_exported_records":last_exported_records}
             except Exception as exc:
                 last={"cycle":n+1,"status":"error","stage":stage,"error_type":type(exc).__name__,
                       "database_applied":False if stage!="publication" else None}
