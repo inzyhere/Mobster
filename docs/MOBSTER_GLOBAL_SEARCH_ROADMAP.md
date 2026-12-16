@@ -859,3 +859,49 @@ rounds and one discovery cycle, no sleep between rounds.
 No new scheduler, crawler, provider restrictions, Rust rebuild
 or dataset download. Tests pending. Stage 1 remains incomplete,
 no production mutation, merge, APK or paid infrastructure.
+
+
+### Multi-round verification and incremental dataset rotation — 2026-12-16
+
+Owner Termux run: 32 focused tests passed in 2.182 seconds.
+Two cached input files yielded 4221 candidate URLs; automatic
+scope 108, 32 sitemap hosts, one sitemap candidate, 189 seeds
+acknowledged. Two consecutive ingestion rounds exported 118 and
+135 raw records respectively. Final snapshot
+1797420723314391801: 134 parser-eligible identities, 32 absent
+from the prior 102-identity baseline, no new indexed domains.
+Final frontier ready 418, pending 453, done 1125, failed 0.
+Combined 932 raw input records, 922 eligible within shards,
+898 distinct public records across 19 domains. Exact-title
+controls 19/19, smoke 1/10, synthetic intent 0/16, overall
+mean lexical retrieval/ranking 10.07 ms, release false. No
+production changes. The multi-round continuation works; more
+records from the same cached inputs did not improve query
+coverage or indexed domain diversity.
+
+Reaudited AGENTS, roadmap, release/replacement notes, draft
+PR #161 at 83e6d54, cached Parquet extraction, dataset rotation,
+existing downloader and verifier tests. The verifier previously
+made rotation mutually exclusive with cached candidates and
+always passed target total partitions=1, which prevents further
+rotation in a root that has completed its first partition.
+094ea97 permits cached candidate files alongside explicit
+rotation, repeatable exclusion plans from the same collection
+and an explicit total partition target. It reuses the existing
+rotation checkpoint, crawler data and frontier, preserves
+completed samples, and acquires at most one partition per cycle.
+8321309 adds regression coverage; latest changes not yet
+executed in Termux.
+
+Next optional live run: same broad-v1 root, existing two
+cached sources, one cycle with target two completed partitions
+and a 768 MiB maximum new partition download. This is a
+material network/storage cost even though no paid service is
+used; do not claim it is a no-download run. Previously consumed
+partition plans supplied by the operator are exclusions; all
+completed entries in this root are also excluded. Earlier
+separate samples are not automatically identified by their
+seed text files. Manifest spread is a heuristic, not proof
+of domain diversity. Preserve old frontier and exports, no
+query-specific seeding, category filters or new crawler.
+Stage 1 remains incomplete; no production change, APK or merge.
