@@ -169,3 +169,27 @@ class DiscoveryCycleTests(unittest.TestCase):
             hosts=[row["host"] for row in first]
             self.assertEqual(hosts,[row["host"] for row in second])
             self.assertNotEqual(hosts,sorted(hosts))
+
+    def test_direct_hint_budget_skips_active_and_fresh_completed_seeds(self):
+        from video_discovery_cycle import fresh_direct_hints
+        from video_ingestion import RECRAWL_AGE_SECONDS
+        now=RECRAWL_AGE_SECONDS+100
+        with TemporaryDirectory() as tmp:
+            data=Path(tmp)
+            urls=["https://a.org/watch/"+str(i) for i in range(6)]
+            with closing(sqlite3.connect(data/"frontier.sqlite")) as db, db:
+                db.execute("CREATE TABLE frontier(url,depth,state,completed_at)")
+                db.executemany("INSERT INTO frontier VALUES(?,?,?,?)",[
+                    (urls[0],0,"done",now-1),
+                    (urls[1],0,"queued",None),
+                    (urls[2],0,"leased",None),
+                    (urls[3],0,"done",now-RECRAWL_AGE_SECONDS),
+                    (urls[4],1,"queued",None)])
+            self.assertEqual(fresh_direct_hints(data,urls+urls,now=now),urls[3:])
+
+    def test_weak_collection_routes_are_not_video_hints(self):
+        from video_discovery_cycle import is_watch
+        for route in ("videos/trending?page_id=1", "videos/popular",
+                      "videos/topic/latest"):
+            self.assertFalse(is_watch("https://a.org/"+route))
+        self.assertTrue(is_watch("https://a.org/videos/trending-topic-interview"))
