@@ -7,16 +7,17 @@ import re
 import time
 from urllib.parse import urljoin, urlsplit
 
-from .video_search import (public_url, watch_page, video_navigation_url,
+from .video_search import (public_url, watch_page, video_navigation_url, document_page,
                            duration_seconds, specific_video_metadata)
 from .video_discovery_urls import canonical_youtube_watch
 from .video_sitemap_crawler import (MAX_ROBOTS, PublisherHTTPError, fetch,
                                     robots_policy, same_origin)
 
 
-def target(url):
+def target(url, *, metadata_evidence=False):
     """Never put arbitrary query strings, session paths or player URLs in the queue."""
-    if not public_url(url) or not watch_page(url) or video_navigation_url(url):
+    if (not public_url(url) or document_page(url) or video_navigation_url(url)
+            or (not metadata_evidence and not watch_page(url))):
         return False
     p = urlsplit(url)
     if p.hostname in {'youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be'}:
@@ -24,11 +25,11 @@ def target(url):
         # query strings accept only the normalized public video identity.
         canonical = canonical_youtube_watch(url)
         return bool(canonical and (not p.query or canonical == url))
-    return (not p.fragment and not p.query and p.netloc == p.hostname
+    return (not p.fragment and not p.query and p.path not in ('', '/') and p.netloc == p.hostname
             and len(p.hostname) <= 253 and len(url.encode()) <= 2048
             and re.fullmatch(r'/[\w./~-]+', p.path) is not None
             and not set(p.path.split('/')) & {'.', '..'}
-            and not p.path.lower().endswith(('.mp4', '.webm', '.m3u8', '.mpd', '.pdf')))
+            and not p.path.lower().endswith(('.mp4', '.webm', '.m3u8', '.mpd', '.pdf', '.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg', '.zip', '.exe', '.apk', '.mp3', '.mov', '.mkv', '.ogg', '.wav', '.aac', '.m4a', '.flac', '.avi', '.xml', '.json')))
 
 
 def schema_types(value):
@@ -162,7 +163,9 @@ class WatchPage(HTMLParser):
 
 
 def observe(url, origin, fetcher=fetch, sleep=time.sleep):
-    if not target(url) or not same_origin(url, origin):
+    # Queued jobs may originate from independent primary-video metadata.
+    # The caller already selected the candidate; live evidence is still required.
+    if not target(url, metadata_evidence=True) or not same_origin(url, origin):
         raise ValueError('outside publisher')
     allowed, _, delay = robots_policy(fetcher(origin + '/robots.txt', origin, MAX_ROBOTS))
     if not allowed(url):
