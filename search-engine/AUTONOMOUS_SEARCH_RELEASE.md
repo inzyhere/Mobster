@@ -567,3 +567,25 @@ live WAT-to-Rust validation and current serving coverage remain unverified.
 No production write, schema change, merge, deployment, APK or CI.
 Do not advance to a new indexing architecture before the real worker cycle
 and Rust regression gate are exercised.
+
+## Owner native regression verification — 29ec9f6
+
+Owner Termux log (2026-12-16) confirms exact tested commit
+29ec9f6196634a3bf2d4a9aa3523e3201d1f236b. Python focused suite:
+74 passed in 11.213 seconds. Rust mobster-search binary test target:
+232 passed, zero failed/ignored/filtered, 5.61 seconds test execution.
+Compilation completed in 8m19s with seven nonfatal warnings. Rust
+toolchain package upgrade downloaded 128 MB; do not repeat package
+installation unnecessarily. Revised WAT probe: one candidate, one exact
+host, 9.35 seconds, seed file written, indexed=false, database_applied=false.
+The actual new URL was not included in the supplied log. One candidate
+does not establish improved precision across different snapshot samples.
+No real WAT-to-Rust worker cycle or automatic database projection has
+been observed. Test-double publication reports are not production writes.
+
+Reviewed roadmap, AGENTS.md, replacement/release docs and current worker
+and lifecycle contracts before recording evidence. Next gate: inspect
+the new seed inventory and execute the existing bounded local-only
+worker on permitted publisher scope; retain no production DSN or paid
+services. Do not infer authorization from an archived URL or scrape
+YouTube. No runtime implementation change or production deployment.
