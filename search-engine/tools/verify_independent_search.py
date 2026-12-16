@@ -24,7 +24,7 @@ from video_ingestion import read_lines
 from mobster.crawled_video_snapshot import directory_manifest, directory_batches, import_snapshot
 from mobster.migrations import apply_migrations, migration_status
 from mobster.video_index import search_index
-from mobster.video_search import identity, rank, tokens
+from mobster.video_search import identity, rank, tokens, contextual_query
 from backend.tests.native_postgres import NativePostgres, native_available
 
 QUERIES = ("cricket", "python tutorials", "shah rukh khan", "ocean currents",
@@ -293,9 +293,13 @@ def main():
                 report(stage="projection_diagnostics", snapshot_records=sum(counts[1] for _,counts in inputs),
                        counts=dict(projection_diagnostics), unique_database_records=raw,
                        public_records=visible, production_modified=False)
+                with_description = db.execute(
+                    "SELECT count(*) FROM mobster_public_video_search_document WHERE video_description<>''"
+                ).fetchone()[0]
                 report(stage="metadata_completeness", counts=dict(metadata_diagnostics),
                        scope="eligible records per snapshot shard, before cross-snapshot deduplication",
-                       description_used_for_retrieval=False, production_modified=False)
+                       public_records_with_description=with_description,
+                       contextual_retrieval_enabled=True, production_modified=False)
                 report(stage="projection", eligible=eligible, raw=raw, visible=visible, domains=domains,
                        production_modified=False)
                 if not visible:
@@ -349,6 +353,8 @@ def main():
                                  duplicates=len(identities)-len(set(identities)), has_more=more,
                                  results=[dict(title=r["title"], url=r["url"],
                                                relevance_tier=r["relevance_tier"]) for r in results])
+                    check["contextual_query_eligible"] = contextual_query(query)
+                    check["contextual_tier_results"] = sum(r["relevance_tier"]==28 for r in results) if contextual_query(query) else 0
                     if included:
                         check.update(result_coverage(results, primary_keys))
                     checks.append(check)
