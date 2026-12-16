@@ -164,3 +164,88 @@ def persist_public_watch(db, record):
                               WHERE r.canonical_key=d.canonical_key)
             RETURNING canonical_key""", record)
         return cur.fetchone() is not None
+
+
+def peer_refresh_hint(url, endpoint):
+    """Reconstruct only a previously verified local API identity."""
+    if not public_url(url) or not public_url(endpoint):
+        return None
+    p, api = urlsplit(url), urlsplit(endpoint)
+    if (p.netloc != p.hostname or api.netloc != p.netloc
+            or p.query or api.query or p.fragment or api.fragment):
+        return None
+    prefix = '/api/v1/videos/'
+    if not api.path.startswith(prefix):
+        return None
+    uid = api.path[len(prefix):]
+    try:
+        if str(uuid.UUID(uid)) != uid:
+            return None
+    except (ValueError, TypeError, AttributeError):
+        return None
+    if not (p.path == '/videos/watch/' + uid or re.fullmatch(r'/w/[A-Za-z0-9_-]{8,64}', p.path)):
+        return None
+    return {'url': url, 'provider_video_uuid': uid}
+
+
+def refresh_peer_once(connect, *, verifier=verify_peer):
+    """Bounded cross-instance renewal; failures never extend old admission.
+
+    Use the existing provider budget for a shared global and per-item cooldown.
+    No raw queries or new source grants; no network while holding a DB lock.
+    """
+    from hashlib import sha256
+    with connect() as db, db.cursor() as cur:
+        cur.execute("""SELECT d.canonical_key,d.watch_url,d.publisher_sitemap,d.observed_at
+            FROM mobster_video_search_document d
+            JOIN mobster_video_search_safety_review r USING(canonical_key)
+            LEFT JOIN mobster_video_crawl_source s ON s.origin='https://'||d.domain
+            WHERE r.review_source=%s AND r.classification='general'
+              AND r.rating_origin IS NULL
+              AND d.admission_kind='primary_watch'
+              AND r.reviewed_observed_at=d.observed_at
+              AND r.expires_at BETWEEN now()-interval '7 days' AND now()+interval '2 hours'
+              AND (s.origin IS NULL OR s.enabled)
+            ORDER BY r.expires_at,d.canonical_key LIMIT 32""", (REVIEW_SOURCE,))
+        candidates = cur.fetchall()
+        if not candidates:
+            return False
+        cur.execute("""INSERT INTO mobster_video_provider_budget AS b(provider,next_at)
+            VALUES ('peer-renewal',now()+interval '60 seconds')
+            ON CONFLICT(provider) DO UPDATE SET next_at=excluded.next_at
+            WHERE b.next_at<=now() RETURNING provider""")
+        if not cur.fetchone():
+            return False
+        # A bounded shortlist and per-item retry cooldown avoid one bad
+        # publisher monopolizing every renewal round.
+        chosen = None
+        for key, url, endpoint, stamp in candidates:
+            hint = peer_refresh_hint(url, endpoint)
+            if hint is None:
+                continue
+            budget = 'peer-renewal:' + sha256(key.encode()).hexdigest()
+            cur.execute("""INSERT INTO mobster_video_provider_budget AS b(provider,next_at)
+                VALUES (%s,now()+interval '2 hours')
+                ON CONFLICT(provider) DO UPDATE SET next_at=excluded.next_at
+                WHERE b.next_at<=now() RETURNING provider""", (budget,))
+            if cur.fetchone():
+                chosen = (key, stamp, hint)
+                break
+        cur.execute("""DELETE FROM mobster_video_provider_budget
+            WHERE provider LIKE 'peer-renewal:%%' AND next_at<now()-interval '7 days'""")
+    if chosen is None:
+        return False
+    key, stamp, hint = chosen
+    record = verifier(hint)
+    if record is None or record[0] != key:
+        return False
+    with connect() as db, db.cursor() as cur:
+        cur.execute("""SELECT 1 FROM mobster_video_search_document d
+            JOIN mobster_video_search_safety_review r USING(canonical_key)
+            WHERE d.canonical_key=%s AND d.observed_at=%s
+              AND r.review_source=%s AND r.classification='general'
+              AND r.reviewed_observed_at=d.observed_at
+            FOR UPDATE OF d""", (key, stamp, REVIEW_SOURCE))
+        if not cur.fetchone():
+            return False
+        return persist_peer(db, record)
