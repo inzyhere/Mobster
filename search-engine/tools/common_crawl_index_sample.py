@@ -9,6 +9,8 @@ import re
 import sys
 import time
 import http.client
+import math
+from email.utils import parsedate_to_datetime
 from urllib.error import URLError, HTTPError
 from pathlib import Path
 from urllib.request import Request, build_opener, HTTPRedirectHandler, ProxyHandler
@@ -22,6 +24,23 @@ CRAWL = re.compile(r"CC-MAIN-\d{4}-\d{2}")
 
 class DownloadDeferred(RuntimeError):
     """Temporary transfer failure; keep the existing plan and partial file."""
+    def __init__(self, message, *, retry_after=3600):
+        super().__init__(message)
+        self.retry_after=retry_after
+
+
+def retry_after_seconds(error, *, now=None):
+    """Honor both HTTP Retry-After formats; malformed values defer conservatively."""
+    value=(error.headers or {}).get("Retry-After","").strip()
+    if not value:
+        return None
+    try:
+        if value.isascii() and value.isdigit():
+            return int(value)
+        clock=time.time() if now is None else now
+        return max(0,math.ceil(parsedate_to_datetime(value).timestamp()-clock))
+    except (ValueError,TypeError,OverflowError,OSError,AttributeError):
+        return 3600
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -108,6 +127,8 @@ def verify_parquet(path, size):
 
 def download_partition(request, path, size, etag, destination, *, attempts=6, sleep=time.sleep):
     """Resume only the same object using conditional, validated byte ranges."""
+    if attempts<1:
+        raise ValueError("positive download attempts required")
     target=destination/Path(path).name
     partial=target.with_suffix(".partial")
     if target.exists():
@@ -158,11 +179,13 @@ def download_partition(request, path, size, etag, destination, *, attempts=6, sl
             if exc.code not in (408,429,500,502,503,504):
                 raise
             error=str(exc)
-            delay=exc.headers.get("Retry-After","")
+            delay=retry_after_seconds(exc)
+            exc.close()
             # Do not ignore longer publisher backoff requests.
-            if delay and (not delay.isdigit() or int(delay)>120):
-                raise DownloadDeferred("Server requested backoff; rerun later, partial preserved") from exc
-            retry_delay=int(delay) if delay else 2**attempt
+            if delay is not None and delay>120:
+                raise DownloadDeferred("Server requested backoff; partial preserved",
+                                       retry_after=delay) from exc
+            retry_delay=delay if delay is not None else 2**attempt
         except (TimeoutError,ConnectionError,URLError,http.client.HTTPException,EOFError) as exc:
             error=str(exc)
             retry_delay=2**attempt
@@ -170,7 +193,8 @@ def download_partition(request, path, size, etag, destination, *, attempts=6, sl
         print(f"Transfer interrupted ({error}); saved {saved/MIB:.1f} MiB; attempt {attempt+1}/{attempts}",file=sys.stderr,flush=True)
         if attempt+1<attempts:
             sleep(retry_delay)
-    raise DownloadDeferred("Download retries exhausted; rerun with the same output directory to resume")
+    raise DownloadDeferred("Download retries exhausted; partial preserved",
+                           retry_after=max(3600,retry_delay))
 
 
 def acquire(crawl, destination, count=1, max_mib=512, *, opener=None, plan_only=False, excluded=()):
