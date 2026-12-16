@@ -189,6 +189,27 @@ class WatchTests(unittest.TestCase):
         self.assertIsNone(observe(URL, ORIGIN, fetcher=deny)[0])
         self.assertEqual(requests, [ORIGIN+'/robots.txt'])
 
+    def test_same_origin_video_api_validates_type_and_robots(self):
+        from backend.mobster.video_provider_admission import video_endpoint,verify_video_response
+        endpoint = ORIGIN+'/oembed'
+        registry = [{'endpoints':[{'schemes':[ORIGIN+'/watch/*'],'url':endpoint}]}]
+        self.assertEqual(video_endpoint(URL,registry),endpoint)
+        registry[0]['endpoints'][0]['url']='https://other.example.org/oembed'
+        self.assertIsNone(video_endpoint(URL,registry))
+        data = dict(type='video',version='1.0',title='Ocean currents',width=800,height=600,
+                    thumbnail_url=ORIGIN+'/photo.jpg',html='<iframe></iframe>')
+        def verify(robots=b'User-agent: *'):
+            def fetcher(url,*args,**kwargs):
+                if url.endswith('/robots.txt'):
+                    return robots
+                self.assertTrue(url.startswith(endpoint+'?'))
+                return json.dumps(data).encode()
+            return verify_video_response(URL,endpoint,fetcher=fetcher,sleeper=lambda _:None)
+        self.assertEqual(verify()[4],'Ocean currents')
+        self.assertIsNone(verify(b'User-agent: *\nDisallow: /oembed'))
+        data['type']='rich'
+        self.assertIsNone(verify())
+
     def test_identifier_and_history_exclusion(self):
         for private in ('alice@example.org', 'phone 1234', 'my medical record',
                         'https://example.com', 'PASSWORD ocean', 'میرا پاسورڈ', 'ocean_567'):
@@ -238,7 +259,7 @@ class WatchTests(unittest.TestCase):
             self.assertEqual(query['query'],'ocean currents video')
             self.assertNotIn('scrapeOptions',query)
             self.assertNotIn('includeDomains',query)
-            self.assertEqual(query['excludeDomains'],['youtube.com','youtu.be'])
+            self.assertNotIn('excludeDomains',query)
         with patch.dict(os.environ,{},clear=True):
             self.assertNotIn('firecrawl',[p.name for p in providers()])
 

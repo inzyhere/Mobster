@@ -99,7 +99,7 @@ class PinnedHTTPS(http.client.HTTPSConnection):
         raise error or OSError("publisher has no usable public address")
 
 
-def fetch(url, origin, max_bytes, *, watch=False, accept="application/xml,text/xml,text/plain,application/gzip"):
+def fetch(url, origin, max_bytes, *, watch=False, metadata=False, accept="application/xml,text/xml,text/plain,application/gzip"):
     if not same_origin(url,origin):
         raise ValueError("outside approved publisher")
     p=urlsplit(url)
@@ -113,7 +113,7 @@ def fetch(url, origin, max_bytes, *, watch=False, accept="application/xml,text/x
         response=connection.getresponse()
         if response.status!=200:
             raise PublisherHTTPError(response.status,response.getheader("Location"),response.getheader("Retry-After"))
-        if watch and (response.headers.get_content_type() != "text/html"
+        if (watch or metadata) and (response.headers.get_content_type() != ("application/json" if metadata else "text/html")
                       or response.getheader("X-Robots-Tag")
                       or "no-store" in response.getheader("Cache-Control","").lower()
                       or "private" in response.getheader("Cache-Control","").lower()):

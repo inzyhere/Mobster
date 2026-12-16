@@ -347,3 +347,53 @@ def refresh_peer_once(connect, *, verifier=verify_peer):
         if not cur.fetchone():
             return False
         return persist_peer(db, record)
+
+
+def video_endpoint(url, registry):
+    """Match an official oEmbed scheme without delegating to another host."""
+    from fnmatch import fnmatchcase
+    from .video_watch import target
+    if not target(url):
+        return None
+    origin = 'https://' + urlsplit(url).hostname
+    for entry in registry:
+        for service in entry.get('endpoints', []):
+            endpoint = service.get('url','').replace('{format}','json')
+            if (not endpoint.startswith(origin+'/') or
+                    not re.fullmatch(r'/[a-zA-Z0-9_./-]+', endpoint[len(origin):]) or
+                    '..' in endpoint or 'oembed' not in endpoint.lower()):
+                continue
+            if any(fnmatchcase(url, pattern) for pattern in service.get('schemes',[]) if isinstance(pattern,str)):
+                return endpoint
+    return None
+
+
+def verify_video_response(url, endpoint, *, fetcher=fetch, sleeper=time.sleep):
+    """Fetch only the publisher JSON endpoint. Never render the HTML field."""
+    from urllib.parse import urlencode
+    from .video_watch import target
+    if not target(url):
+        return None
+    origin = 'https://' + urlsplit(url).hostname
+    if not endpoint.startswith(origin+'/') or not url.isascii() or '&' in url:
+        return None
+    api = endpoint + '?' + urlencode({'url':url,'format':'json'},safe=':/?=')
+    allowed, _, delay = robots_policy(fetcher(origin+'/robots.txt',origin,MAX_ROBOTS))
+    if not allowed(api) or not allowed(url):
+        return None
+    sleeper(delay)
+    raw = fetcher(api,origin,65536,accept='application/json', metadata=True)
+    if not raw:
+        return None
+    obj = json.loads(raw)
+    title, thumb = obj.get('title'), public_url(obj.get('thumbnail_url'))
+    if (obj.get('type') != 'video' or str(obj.get('version')) != '1.0'
+            or not isinstance(obj.get('html'),str) or not obj['html'].strip()
+            or any(type(obj.get(k)) is not int or obj[k]<=0 for k in ('width','height'))
+            or not thumb or urlsplit(thumb).query or not specific_video_metadata(title,url,thumb)
+            or len(title)>300 or obj.get('isAccessibleForFree') is False
+            or any(k in obj for k in ('requiresSubscription','regionsAllowed','ineligibleRegion','expires'))
+            or ('cache_age' in obj and int(obj['cache_age']) < 2592000)):
+        return None
+    return (identity(url),url,endpoint,urlsplit(url).hostname,title.strip(),thumb,
+            duration_seconds(obj.get('duration')) or None,None,*(episode(title) or (None,None)))

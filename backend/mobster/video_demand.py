@@ -209,6 +209,39 @@ class Discovery:
             self.wake.set()
         return count
 
+    def verify_endpoints(self, matches, key, generation, query):
+        from .video_provider_admission import video_endpoint, verify_video_response, persist_public_watch
+        from .video_discovery_providers import _request, Provider
+        from .video_crawl_runner import open_web_target
+        urls = [r['url'] for r in matches if target(r['url']) and not open_web_target(r['url'])]
+        if not urls:
+            return 0
+        registry = _request('https://oembed.com/providers.json', {})
+        for url in urls:
+            endpoint = video_endpoint(url, registry)
+            if not endpoint:
+                continue
+            from urllib.parse import urlsplit
+            host = urlsplit(url).hostname
+            with self.connect() as db:
+                grant = db.execute("SELECT enabled,watch_allowed FROM mobster_video_crawl_source WHERE origin=%s",
+                                   ('https://'+host,)).fetchone()
+                if grant is not None and not all(grant):
+                    continue
+                if not reserve(db,Provider('oembed:'+sha256(host.encode()).hexdigest(),lambda _:(),90)):
+                    continue
+            if not self.renew(key,generation):
+                return 0
+            record = verify_video_response(url,endpoint)
+            if not record or not rank(query,[row(record[4],url,provider='verified')]):
+                logging.info('Publisher JSON host=%s no eligible metadata',host)
+                return 0
+            with self.connect() as db:
+                if db.execute("""SELECT 1 FROM mobster_video_demand WHERE fingerprint=%s
+                    AND generation=%s AND expires_at>now() FOR UPDATE""",(key,generation)).fetchone():
+                    return int(persist_public_watch(db,record))
+        return 0
+
     def discover(self, key, generation, query):
         state = 'unavailable'
         queued_total = 0
@@ -367,6 +400,12 @@ class Discovery:
                         queued = enqueue(db, urls, 2, key)
                 if queued:
                     self.wake.set()
+                if provider.web_hints and self.public_index and not strict_web:
+                    try:
+                        web_indexed += self.verify_endpoints(matches,key,generation,query)
+                    except Exception as exc:
+                        logging.warning('Publisher JSON failed=%s status=%s',type(exc).__name__,
+                                        getattr(exc,'status',getattr(exc,'code',None)))
                 queued_total += queued + admitted
                 newly_indexed = web_indexed - indexed_before
                 withheld |= bool(matches) and queued + admitted + newly_indexed < len(matches)

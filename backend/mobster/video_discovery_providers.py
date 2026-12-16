@@ -153,10 +153,6 @@ def firecrawl(word):
     """
     body = json.dumps({'query':word+' video','limit':12,
                        'sources':[{'type':'web'}],'safe':True,
-                       # These hosts already have a different access policy:
-                       # do not waste this direct publisher HTML search lane on
-                       # URLs it cannot fetch. No fixed included publisher list.
-                       'excludeDomains':['youtube.com','youtu.be'],
                        'timeout':5000}).encode()
     data = _request('https://api.firecrawl.dev/v2/search',
                     {'Content-Type':'application/json'}, body, timeout=7)
