@@ -40,6 +40,15 @@ def is_watch(url):
         return False
     path = unquote(urlsplit(url).path)
     parts = [p.casefold() for p in path.split("/") if p]
+    # Links scraped from watch pages can be relative UI routes or email
+    # addresses resolved as paths. Do not spend weak-hint crawl slots on
+    # those or explicit collection pagination. Metadata-backed candidates
+    # retain their separate path through merge_seeds.
+    if (any(re.fullmatch(r"[^/@\s]+@[^/@\s]+\.[^/@\s]+",p) for p in parts)
+            or (parts and parts[-1] in {"cookie-settings","cookie-preferences"})
+            or any(p=="page" and parts[i+1].isdigit()
+                   for i,p in enumerate(parts[:-1]))):
+        return False
     # A collection browse/sort route is weak negative evidence, not a
     # judgement about the publisher. Explicit video metadata has its own lane.
     if "browse" in parts or (len(parts) >= 2 and
@@ -122,6 +131,7 @@ def reviewed_frontier_candidates(data, approved):
     if not path.exists() or not approved:
         return []
     lanes=defaultdict(list)
+    group_counts=Counter()
     seen=set()
     with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=5)) as db:
         # Sitemap cooldowns are unrelated to links already in the frontier.
@@ -129,7 +139,7 @@ def reviewed_frontier_candidates(data, approved):
         for url,host in db.execute("""SELECT url,host FROM frontier
             WHERE depth>0 AND state='queued'
             ORDER BY discovered_at ASC,url LIMIT 100000"""):
-            if (host in approved and len(lanes[host])<MAX_OBSERVED_PER_HOST and
+            if (host in approved and group_counts[group(host)]<MAX_OBSERVED_PER_HOST and
                     candidate_host(url)==host and public_url(url) and
                     not document_page(url) and is_watch(url)):
                 seed=observed_seed_url(url)
@@ -142,6 +152,7 @@ def reviewed_frontier_candidates(data, approved):
                     continue
                 seen.add(seed)
                 lanes[host].append(seed)
+                group_counts[group(host)]+=1
     return [lanes[h][i] for i in range(max(map(len,lanes.values()),default=0))
             for h in sorted(lanes) if i<len(lanes[h])][:MAX_SEEDS]
 
@@ -219,7 +230,10 @@ def cycle(binary,data,work,hosts,extra,*,max_maps=2,pages=100,seconds=120,rounds
         # of the sitemap schedule. The Rust origin policy still gates fetching.
         observed=reviewed_frontier_candidates(data,approved)
         direct=fresh_direct_hints(data,extra)
-        seeds=merge_seeds([cdx_candidates,direct,observed],approved,metadata_candidates=[*wat_candidates,*catalogue_candidates,*topic_candidates,*archive_candidates,*sitemap])
+        # Observed links must have a chance to enter the same weak budget;
+        # otherwise a large static input file can fill all slots every cycle.
+        # The group-level observed cap leaves room for independent direct hints.
+        seeds=merge_seeds([observed,cdx_candidates,direct],approved,metadata_candidates=[*wat_candidates,*catalogue_candidates,*topic_candidates,*archive_candidates,*sitemap])
         atomic_write(work/"combined-seeds.txt",("".join(u+"\n" for u in seeds)).encode())
         result=None
         acknowledged=0
