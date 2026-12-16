@@ -1136,3 +1136,43 @@ deployment, APK or merge. WAT batches exceeding available registration
 or queue capacity may still lose deferred hints; durable preservation
 of those hints and live corpus growth remain unverified. Actual
 contextual relevance remains a separate outstanding issue.
+
+## Stage 1 live host-file-free acquisition checkpoint (efcd433)
+
+Owner Termux output: eight-file WAT sample selected six hints from three
+origins, all six acknowledged by the existing Rust frontier. Five HTML
+pages archived/indexed locally, one Facebook Reel deferred by origin or
+network policy, zero primary-video exports, zero importer-eligible rows.
+No database applied. Five completed pages comprise four apparent adult
+site category paths and one product-show path; their archived head/body
+metadata was not supplied, so specific rejection causes are unverified.
+The crawler correctly did not manufacture video exports from them.
+Stage 1 remains incomplete despite successful automatic scheduling.
+
+Audited roadmap, AGENTS, replacement/release docs, WAT extraction,
+existing local lifecycle, frontier acknowledgement and archive bootstrap.
+Path-only hints previously filled per-origin slots before stronger
+archived video metadata; the archive response's explicit non-video
+page type could also be ignored for self-URL nominations. e1cbce8
+distinguishes strong metadata and weak shape hints, prefers stronger
+evidence across sampled files, replaces weak per-origin entries when
+strong evidence arrives, suppresses explicit non-video self-hints,
+and honors archived nofollow for link discovery. No fixed provider
+list, new index, crawl system, or publication permission. Weak URL
+hints still exist; no claim of filtering every category or adult page.
+Aggregate WAT evidence/shape counts now logged. Regression ccd6154.
+Executed nine isolated assertions on reconstructed changed functions
+with prior local URL helpers; all passed. Full repository tests and
+live candidate quality still pending. DNS resolution in this container
+again failed for data.commoncrawl.org and github.com.
+
+Do not repeat random WAT-only crawl as a substitute for the milestone.
+Next bounded acquisition check combines the corrected WAT sampler with
+the existing isolated WARC bootstrap from the owner's previously
+downloaded Common Crawl Parquet partition, using the existing Rust
+executable, no manual host list, no catalogue provider, local-only
+publication. WARC compressed reference budget 24 MiB, WAT eight
+2 MiB prefixes, live crawl 150 jobs/300-second soft budget.
+Archive metadata remains candidate evidence and must be live validated.
+The actual zero-export failure remains recorded. No production writes,
+migration, merge, paid service or APK.
