@@ -47,9 +47,10 @@ def reserve(db, provider):
 
 
 class Discovery:
-    def __init__(self, connect, secret, sources=None):
+    def __init__(self, connect, secret, sources=None, *, public_index=False):
         self.connect = connect
         self.secret = secret
+        self.public_index = public_index
         self.sources = tuple(providers() if sources is None else sources)
         self.capacity = threading.BoundedSemaphore(2)
         self.workers = ThreadPoolExecutor(2, thread_name_prefix='demand')
@@ -149,14 +150,19 @@ class Discovery:
         # unrelated background work, even when all network providers fail.
         terms = tokens(_EPISODE.sub(' ', query)) or tokens(query)
         if not terms:
-            return
+            return 0
+        from .video_index import retrieval_source
+        source = retrieval_source(safe_only=True, public_index=self.public_index)
         with self.connect() as db, db.cursor() as cur:
             cur.execute("SET LOCAL statement_timeout='750ms'")
-            cur.execute("""SELECT d.title,d.watch_url FROM mobster_video_search_document d
+            cur.execute(f"""SELECT d.title,d.watch_url FROM mobster_video_search_document d
                 JOIN mobster_video_crawl_source s ON s.origin='https://'||d.domain
                 WHERE s.enabled AND s.watch_allowed
                   AND d.title_tokens @@ plainto_tsquery('simple',%s)
-                  AND NOT EXISTS (SELECT 1 FROM mobster_general_video_search_document g
+                  AND NOT EXISTS (SELECT 1 FROM mobster_video_search_safety_review r
+                                  WHERE r.canonical_key=d.canonical_key
+                                    AND r.classification IN ('blocked','restricted'))
+                  AND NOT EXISTS (SELECT 1 FROM {source} g
                                   WHERE g.canonical_key=d.canonical_key
                                     AND g.admission_kind='primary_watch'
                                     AND g.observed_at>=now()-interval '30 days')
@@ -164,33 +170,36 @@ class Discovery:
             matches = [row(title, url, provider='index') for title, url in cur.fetchall()]
             urls = [r['url'] for r in rank(query, filter(None, matches))]
             if not urls:
-                return
+                return 0
             cur.execute("""SELECT 1 FROM mobster_video_demand
                 WHERE fingerprint=%s AND generation=%s AND expires_at>now() FOR UPDATE""",
                         (key, generation))
             if not cur.fetchone():
-                return
+                return 0
             count = enqueue(db, urls, 2, key)
         if count:
             self.wake.set()
+        return count
 
     def discover(self, key, generation, query):
         state = 'unavailable'
+        queued_total = 0
         try:
             try:
-                self.prioritize(key, generation, query)
+                queued_total = self.prioritize(key, generation, query)
+                if queued_total:
+                    state = 'partial'
             except Exception:
                 logging.warning("Local validation scheduling deferred")
             word = lookup_phrase(query)
             if not word:
-                state = 'limited'
+                state = 'partial' if queued_total else 'limited'
                 return state
             with self.connect() as db:
                 allowed = [p for p in self.sources if reserve(db, p)]
             tasks = {task: p for p in allowed if (task := self.submit(p, word)) is not None}
             successes = 0
             withheld = False
-            queued_total = 0
             web_attempts = 0
             web_indexed = 0
             # Bound catalogue lookup separately from downstream validation.
