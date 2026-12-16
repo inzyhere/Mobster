@@ -342,3 +342,25 @@ Replay the same immutable snapshot with --postgres-locale C.UTF-8
 if supported by Termux, and run the focused index unit tests. Native
 end-to-end pass, full regression and corpus growth remain pending;
 do not proceed to ranking refinement or merge on a partial result.
+
+
+### Focused index test follow-up — 2026-12-16
+
+Owner Termux at 65abfbd: 12 index unit tests executed, 10 passed,
+two failed. The new native-parser recall mock test passed. The
+exact-title priority test expected the ordinary lexical parameter
+tuple, although both words select the existing one-edit expansion
+branch. The multilingual test expected a whole-query alias, although
+the current implementation uses separately bound concept groups.
+These failures do not establish a native SQL failure. The shell's
+&& prevented snapshot replay and locale testing from running.
+
+17f7ace corrects both assertions to check the actual bound concept
+groups, native raw-query alternative, spelling predicate, original
+query, ranking-order checks and pagination parameter count. No
+serving-code change, no weakened eligibility or ranking gates. Re-run
+the focused suite and snapshot-only verification independently so
+both outputs are available even if one fails. Direct Git DNS still
+fails in the assistant environment; local PostgreSQL unavailable.
+Updated assertions have not been executed here. Stage 1 incomplete;
+production unchanged.
