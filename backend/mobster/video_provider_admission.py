@@ -126,6 +126,66 @@ def _persist_screened(db, record, source):
     return True
 
 
+def verify_archive(hit, *, fetcher=fetch, sleeper=time.sleep):
+    """Verify public movie metadata using Archive's documented item API.
+
+    An uploader-declared license is metadata evidence, not proof of rights
+    or a content safety review. Never resolve media file URLs.
+    """
+    origin = 'https://archive.org'
+    url = hit.get('url')
+    if not isinstance(url, str):
+        return None
+    match = re.fullmatch(r'https://archive\.org/details/([A-Za-z0-9_.-]{1,180})', url)
+    if not match or match[1] in ('.', '..'):
+        return None
+    identifier = match[1]
+    endpoint = origin + '/metadata/' + identifier
+    allowed, _, delay = robots_policy(fetcher(origin + '/robots.txt', origin, MAX_ROBOTS))
+    if not allowed(url) or not allowed(endpoint):
+        return None
+    sleeper(delay)
+    data = json.loads(fetcher(endpoint, origin, 1024 * 1024, accept='application/json'))
+    if not isinstance(data, dict) or not isinstance(data.get('metadata'), dict):
+        return None
+    meta = data['metadata']
+    if meta.get('identifier') != identifier or meta.get('mediatype') != 'movies':
+        return None
+    for obj in (meta, data):
+        for field in ('access-restricted-item', 'is_dark', 'dark', 'private'):
+            if obj.get(field) not in (None, False, 0, 'false', '0'):
+                return None
+    license_url = meta.get('licenseurl')
+    if not isinstance(license_url, str) or not re.fullmatch(
+            r'https?://creativecommons\.org/(?:licenses/(?:by|by-sa)/(?:3\.0|4\.0)|publicdomain/(?:zero|mark)/1\.0)/?',
+            license_url):
+        return None
+    files = data.get('files')
+    if not isinstance(files, list) or len(files) > 1000:
+        return None
+    lengths = set()
+    for item in files:
+        if not isinstance(item, dict) or item.get('private') not in (None, False, 0, 'false', '0'):
+            continue
+        name = item.get('name')
+        if not isinstance(name, str) or not name.lower().endswith(('.mp4', '.webm', '.ogv', '.mov', '.mkv')):
+            continue
+        seconds = duration_seconds(item.get('length'))
+        if not seconds and isinstance(item.get('length'), str) and re.fullmatch(r'[0-9]{1,6}\.\d{1,6}', item['length']):
+            seconds = duration_seconds(int(float(item['length'])))
+        if seconds:
+            lengths.add(seconds)
+    if not lengths or max(lengths)-min(lengths) > 2:
+        return None
+    thumbnail = origin + '/services/img/' + identifier
+    candidate = row(meta.get('title'), url, thumbnail=thumbnail,
+                    duration=max(lengths), provider='Internet Archive')
+    if not candidate or not specific_video_metadata(candidate['title'], url, thumbnail):
+        return None
+    return (identity(url), url, endpoint, 'archive.org', candidate['title'],
+            thumbnail, max(lengths), None, *(episode(candidate['title']) or (None, None)))
+
+
 def verify_public_watch(hit, *, observer=None):
     """Independently inspect a public watch page with explicit reuse evidence.
 
