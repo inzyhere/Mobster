@@ -300,6 +300,10 @@ def relevance(query,candidate):
     t=entity_terms(title) if requested_season is not None else tokens(title)
     if not q: q=tokens(query)
     if not q: return None
+    # A numbered request must not gain relevance by silently dropping its
+    # number, even when recalled by a provider or optional vector lane.
+    if not {word for word in q if word.isdecimal()} <= set(t):
+        return None
     common=set(q)&set(t)
     coverage=len(common)/len(set(q))
     if not common or coverage<0.6:
