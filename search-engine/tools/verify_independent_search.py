@@ -30,6 +30,41 @@ QUERIES = ("cricket", "python tutorials", "shah rukh khan", "ocean currents",
            "classical music", "ABBA", "Blender", "हिंदी कहानी", "کرکٹ", "Suits season 1 episode 6")
 
 
+# Synthetic intent probes, independent of the current corpus. These are
+# illustrative, not sampled user traffic or relevance judgments.
+INTENT_PROBES = (
+    "woh movie jisme hero apni memory kho deta hai",
+    "phone charging dikha raha hai par battery percentage nahi badh raha",
+    "arijit ka wo gana jisme baarish wala scene hai",
+    "pyhton me bina loop ke list reverse kaise kare",
+    "old interview where SRK talks about rejection",
+    "kal ke match ka last over",
+    "اچھی اردو کہانی بچوں کے لیے",
+    "बिना ओवन के चॉकलेट केक कैसे बनाएं",
+    "how to fix blender render black screen after changing camera",
+    "documentary about people living on floating villages in Cambodia",
+    "เพลงไทยเก่า ผู้หญิงร้อง",
+    "como reparar una cremallera que no cierra",
+    "雨の日の東京の街を歩く動画",
+    "that scene where two lawyers argue about a settlement suits",
+    "beginner guitar fingerpicking without a pick slow tutorial",
+    "why does my bike stop when i release the clutch",
+)
+
+def evaluation_queries(path=None):
+    if path is None:
+        return [(q,"smoke") for q in QUERIES]+[(q,"synthetic_intent") for q in INTENT_PROBES]
+    with path.open("rb") as stream:
+        raw=stream.read(65537)
+    if len(raw)>65536:
+        raise ValueError("query file exceeds evaluation budget")
+    queries=list(dict.fromkeys(q.strip() for q in raw.decode("utf-8").splitlines()
+                              if q.strip()))
+    if not 1<=len(queries)<=200 or any(len(q)>300 or any(ord(c)<32 for c in q) for q in queries):
+        raise ValueError("provide 1-200 distinct queries, each at most 300 characters")
+    return [(q,"operator_supplied") for q in queries]
+
+
 def report(**fields):
     print(json.dumps(fields, ensure_ascii=False), flush=True)
 
@@ -122,7 +157,9 @@ def main():
     parser.add_argument('--postgres-locale', help='explicit locale for disposable PostgreSQL (for example C.UTF-8)')
     parser.add_argument("--compare-snapshot", type=Path, action="append", default=[],
                         help="prior local snapshot for coverage comparison, not crawl seeding")
+    parser.add_argument("--query-file", type=Path, help="local UTF-8 query workload, one query per line; replaces default probes")
     args = parser.parse_args()
+    queries = evaluation_queries(args.query_file)
     if len(args.compare_snapshot) > 3 or len(args.include_snapshot) > 3:
         parser.error("at most three comparison and three included snapshots")
     if len(args.candidate_file) > 8:
@@ -274,13 +311,13 @@ def main():
                 report(stage="positive_control_summary", controls=len(controls),
                        expected_retrieved=sum(c["expected_retrieved"] for c in controls),
                        expected_ranked=sum(c["expected_ranked"] for c in controls))
-                for query in QUERIES:
+                for query, workload in queries:
                     start = time.monotonic()
                     rows, more = search_index(db, query, 0, 10, public_index=True)
                     results = rank(query, rows)
                     elapsed = round((time.monotonic()-start)*1000, 2)
                     identities = [r["video_id"] for r in results]
-                    check = dict(query=query, count=len(results), retrieved_count=len(rows), elapsed_ms=elapsed,
+                    check = dict(query=query, workload=workload, count=len(results), retrieved_count=len(rows), elapsed_ms=elapsed,
                                  domains=len({r["domain"] for r in results}),
                                  duplicates=len(identities)-len(set(identities)), has_more=more,
                                  results=[dict(title=r["title"], url=r["url"],
@@ -293,7 +330,7 @@ def main():
             pg.cleanup()
     found = sum(bool(c["count"]) for c in checks)
     positive_control_pass = bool(controls) and all(c["expected_ranked"] for c in controls)
-    structural_pass = positive_control_pass and found == len(QUERIES) and not any(c["duplicates"] for c in checks)
+    structural_pass = positive_control_pass and found == len(queries) and not any(c["duplicates"] for c in checks)
     if included:
         report(stage="query_coverage_attribution",
                queries_with_primary_matches=sum(bool(c["primary_snapshot_matches"]) for c in checks),
@@ -301,6 +338,12 @@ def main():
                queries_answered_only_by_included_snapshots=sum(c["primary_snapshot_matches"]==0 and c["included_snapshot_only_matches"]>0 for c in checks),
                attribution="ranked identity membership; not newly discovered or metadata provenance",
                production_modified=False)
+    for workload in dict.fromkeys(c["workload"] for c in checks):
+        subset=[c for c in checks if c["workload"]==workload]
+        report(stage="workload_summary", workload=workload, queries=len(subset),
+               nonempty=sum(bool(c["count"]) for c in subset),
+               mean_ms=round(sum(c["elapsed_ms"] for c in subset)/len(subset),2),
+               relevance_judged=False)
     report(stage="batch_summary", queries=len(checks), nonempty=found,
            zero_result_rate=(len(checks)-found)/len(checks),
            mean_ms=round(sum(c["elapsed_ms"] for c in checks)/len(checks),2),
