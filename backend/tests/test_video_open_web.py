@@ -124,6 +124,32 @@ class OpenWebTests(unittest.TestCase):
         self.assertEqual(extract_urls(sample(metas + [{'property': 'og:type', 'content': 'article'}])), ())
         self.assertEqual(extract_urls(sample([dict(metas[0], content='article'), *metas[1:]])), ())
 
+    def test_archived_nonvideo_pages_are_not_self_seeds(self):
+        page = 'https://publisher.example.org/videos/product-show/'
+        link = 'https://another.example.org/watch/individual'
+        envelope = json.loads(record(page, [{'path':'A@/href','url':link}]))
+        html = envelope['Envelope']['Payload-Metadata']['HTTP-Response-Metadata']['HTML-Metadata']
+        html['Head'] = {'Metas':[{'property':'og:type','content':'website'}]}
+        raw = gzip.compress(json.dumps(envelope).encode()+b'\n')
+        self.assertEqual(extract_urls(raw), (link,))
+        html['Head']['Metas'].append({'name':'robots','content':'nofollow'})
+        self.assertEqual(extract_urls(gzip.compress(json.dumps(envelope).encode()+b'\n')), ())
+
+    def test_strong_video_evidence_replaces_full_weak_bucket(self):
+        from backend.mobster.video_open_web import extract_hints
+        host = 'https://publisher.example.org'
+        page = host+'/programs/ocean'
+        envelope = json.loads(record(page))
+        html = envelope['Envelope']['Payload-Metadata']['HTTP-Response-Metadata']['HTML-Metadata']
+        html['Head'] = {'Metas':[
+            {'property':'og:type','content':'video.other'},
+            {'property':'og:video','content':host+'/player/1'},
+            {'property':'og:image','content':host+'/cover.jpg'}]}
+        weak = b''.join(record(host+'/videos/category'+str(i)) for i in range(4))
+        raw = gzip.compress(weak+json.dumps(envelope).encode()+b'\n')
+        self.assertEqual(extract_hints(raw, limit=1), [(page,True)])
+        self.assertEqual(len(extract_hints(raw)),4)
+
     def test_nonresponse_and_nonvideo_ignored(self):
         raw = gzip.compress(record('https://example.org/watch/one', kind='request') +
                             record('https://example.org/news/article'))
