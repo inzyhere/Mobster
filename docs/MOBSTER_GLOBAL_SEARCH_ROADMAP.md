@@ -177,3 +177,32 @@ again returns 503, retain checkpoint and report upstream unavailability;
 no alternate endpoint or repeated immediate retry. Continue to distinguish
 archive candidates from live-verified video records. No ranking changes,
 new crawler, paid API, or production promotion justified by this log.
+
+### Stage 1 strategy correction — repeated archive 503 (2026-12-16)
+
+Owner resumed the immutable archive checkpoint at 559e985. Import
+resumed after line 3, imported/indexed three further HTML records, then
+HTTP 503 at line 7. Five total imported across both attempts; zero
+primary-video candidates. Checkpoint recovery worked. Do not retry
+archive range reads again as the next milestone check. Retain the
+archive checkpoint and its cooldown.
+
+Separate the URL-index input from archived-response retrieval. Reuse
+the existing open_web_video_seeds.py Parquet URL extraction (local
+DuckDB), then video_lifecycle.lifecycle with automatic scope, candidate
+file input, WAT=False, federated=False, no archive_parquet and no DSN.
+This directly validates automatically extracted public publisher URLs
+under existing crawler network/robots policies, without a Common Crawl
+range request, fixed host list or new implementation. Use a bounded
+1000-candidate extraction, up to 8 per registered domain, and existing
+150-page/300-second live cycle budget. Keep the existing data/work
+directories; no re-download or rebuild. Existing registry policy needs
+multiple candidate observations or linking-publisher evidence for
+ordinary URL hints; do not label URL references as verified metadata.
+If no new publishers are selected or exports remain zero, record
+failure rather than relaxing the policy or repeating blindly.
+This is a different acquisition experiment, not proof of global
+coverage or permission to publish. The current container DNS check
+for Common Crawl data/index hosts and GitHub returned gaierror -3.
+Live execution requires the owner's existing runtime. No source-code
+change or production mutation.
