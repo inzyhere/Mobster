@@ -1042,3 +1042,35 @@ coverage not remeasured. Last verified checkpoint remains
 944 public records across 21 domains, 1/26 query coverage.
 No new owner command, data download, production mutation,
 APK, merge, category restriction or paid service.
+
+
+### Optional dataset transfer failure isolation — 2026-12-16
+
+Audited AGENTS, roadmap, release/replacement docs, active draft
+#161 at b7c39b3, existing cache resume, lifecycle, Common Crawl
+downloader and affected tests. A temporary failure in explicitly
+requested optional dataset rotation could terminate otherwise
+available cached discovery and frontier processing. 3e6bf47
+introduces DownloadDeferred (RuntimeError subclass) for exhausted
+transfer retries and long server backoff. 001e131 distinguishes
+temporary connection/HTTP failures from local integrity,
+permanent HTTP, storage and configuration failures. After a
+temporary failure, committed cache inputs and existing frontier
+can continue; no further rotation attempt in that invocation.
+Dataset deferral is logged and retained in cycle status.
+Partial files, conditional range/ETag validation, retry policy
+and disk checks are unchanged. Restart still requires observing
+the server's backoff; no persistent cross-invocation cooldown
+added. a174787 and 1f1d413 add regression cases.
+
+Locally executed six isolated fixtures (copied transfer loop,
+cache helper and simplified lifecycle flow), 6/6 passed in
+0.023s, including backoff, exhausted retries, unchanged partial
+bytes, fatal ETag, cache continuation and error classification.
+Also reran prior cache (7/7) and alias (6/6) isolated fixtures.
+These 19 checks are not the repository/native integration suite.
+Current container git hostname resolution remains unavailable;
+cargo and postgres absent. No live remeasurement, download,
+production change, merge or APK. Last measured search remains
+944 records, 21 domains, 1/26 nonempty queries; Stage 1 incomplete.
+No further owner Termux command at this checkpoint.
