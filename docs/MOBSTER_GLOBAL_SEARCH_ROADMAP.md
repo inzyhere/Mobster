@@ -1517,3 +1517,50 @@ recall for CJK and complex/structured intents not added.
 Do not claim measured relevance or corpus growth. No
 production writes, merge, APK, additional dataset download
 or owner Termux command. Stage 1 remains incomplete.
+
+
+### Publisher context in existing multilingual semantic retrieval — 2026-12-16
+
+Audited AGENTS, binding roadmap, release/replacement notes,
+draft #161 at 20fee99 (base 82857c2), canonical semantic
+module, original semantic schema commit ce6e843, current
+optional schema, both E5 runtimes, gateway and lifecycle
+backfill callers and semantic regression cases.
+
+e148831 updates the existing OPTIONAL semantic schema with
+nullable source_description provenance, bounded to 1024 UTF-8
+bytes. No mandatory vector extension or new vector table.
+After mandatory migration 093, rerun this idempotent optional
+schema if semantic retrieval is explicitly provisioned.
+042a055 combines title and publisher description in the
+existing E5 passage input (title first, maximum 512
+characters; existing 128-token model limit retained).
+Missing/empty descriptions preserve the title-only input.
+Backfill selects changed title, description or model ID,
+and checks source metadata again at write time. Recall
+requires matching title and description provenance, current
+admission and freshness, and the existing visibility view.
+Existing title-only embeddings for NULL descriptions remain
+valid; stale vectors with newly available descriptions
+are excluded until refreshed. Existing numeric/episode
+guards, rank fusion, model ID and batching bounds retained.
+
+6aad5ea adds regression cases for Unicode passage bounds,
+backfill parameters and recall provenance. Actually ran
+/tmp/mobster_semantic_context_check.py in the local container:
+six unittest cases passed (0.013s) with copied changed
+functions, mock encoder/cursor and fixture search helpers.
+No actual E5 inference, pgvector SQL execution or full
+repository test was performed. Container inspection found
+no psycopg, onnxruntime, sentence_transformers, pgserver
+or cargo. The optional schema and mandatory migrations
+093–094 remain unapplied. Real cross-language relevance,
+threshold calibration, memory/latency, actual embedding
+refresh and integrated verification remain pending.
+Semantic retrieval remains disabled by default, no model
+download or production flag change. Next add consolidated
+evaluation of the actual lexical and optional semantic
+serving paths on independently supplied queries, then
+measure on native runtime. No production write, merge, APK
+or owner command. Last measured corpus remains 978 public
+records across 22 domains and 1/26 nonempty probes.
