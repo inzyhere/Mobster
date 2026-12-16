@@ -213,15 +213,55 @@ def clear_pending_publication(work):
         os.close(fd)
 
 
+def pending_wat(work, *, acquire=None, now=None):
+    """Persist a bounded batch until the existing frontier acknowledges it."""
+    from mobster.video_search import video_navigation_url
+    if acquire is None:
+        from mobster.video_open_web import snapshot_candidates
+        acquire=snapshot_candidates
+    now=int(time.time()) if now is None else now
+    path=work/"wat-discovery.json"
+    state={"version":1,"next_due":0,"urls":[]}
+    if path.exists():
+        with path.open("rb") as stream:
+            raw=stream.read(300001)
+        if len(raw)>300000:
+            raise ValueError("oversized WAT checkpoint")
+        state=json.loads(raw)
+        if (not isinstance(state,dict) or state.get("version")!=1
+                or type(state.get("next_due")) is not int
+                or not isinstance(state.get("urls"),list) or len(state["urls"])>128
+                or any(not public_url(u) or document_page(u) or video_navigation_url(u)
+                       for u in state["urls"])):
+            raise ValueError("invalid WAT checkpoint")
+    if state["urls"] or state["next_due"]>now:
+        return path,state["urls"]
+    try:
+        urls=list(dict.fromkeys(u for u in acquire()
+                               if public_url(u) and not document_page(u)
+                               and not video_navigation_url(u)))[:128]
+    except Exception as exc:
+        # A snapshot source outage must not interrupt queued crawl work.
+        print(json.dumps({"wat_status":"unavailable","error_type":type(exc).__name__}),flush=True)
+        urls=[]
+        delay=1800
+    else:
+        delay=21600
+    atomic_write(path,json.dumps({"version":1,"next_due":now+delay,"urls":urls}).encode())
+    return path,urls
+
+
 def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900,
               pages=100,seconds=120,max_maps=2,dsn=None,encoder=None,
               run_cycle=cycle,run_publish=publish,sleep=time.sleep,auto_discover=False,
               dataset_crawl=None,dataset_mib=768,dataset_partitions=4,existing_samples=(),
               archive_parquet=(),archive_limit=120,archive_mib=24,run_archive=bootstrap,
               federated=False,run_catalogue=discover_with_bootstrap,lightweight_cdx=None,run_cdx=sample_cdx,
-              run_topics=discover_topics):
+              run_topics=discover_topics,wat=False,run_wat=None):
     if not 1<=cycles<=96 or not 300<=interval<=86400:
         raise ValueError("invalid cycle/interval bounds")
+    if wat and not auto_discover:
+        raise ValueError('WAT requires automatic discovery')
     if encoder is not None and not dsn:
         raise ValueError("embedding backfill requires explicit rehearsal publication")
     data,work=Path(data).resolve(),Path(work).resolve()
@@ -336,8 +376,14 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
                     options["cdx_candidates"]=cdx_urls
                     extra.extend(cdx_urls)
                     stage="discovery"
+                wat_urls=[]
+                if wat:
+                    wat_path,wat_urls=pending_wat(work,acquire=run_wat)
+                    options["wat_state"]=wat_path
+                    options["wat_candidates"]=wat_urls
+                    extra.extend(wat_urls)
                 if auto_discover:
-                    hosts,selected,added=expand_scope(data,work,hosts,extra,[*catalogue_urls,*topic_urls,*archive_urls,*cdx_urls])
+                    hosts,selected,added=expand_scope(data,work,hosts,extra,[*wat_urls,*catalogue_urls,*topic_urls,*archive_urls,*cdx_urls])
                     options["sitemap_hosts"]=selected
                     print(json.dumps({"automatic_scope":len(hosts),"new_hosts":added,
                                       "sitemap_hosts":len(selected)}),flush=True)
@@ -386,6 +432,7 @@ def main():
     p.add_argument("--rehearsal-host")
     p.add_argument("--embeddings",action="store_true")
     p.add_argument("--auto-discover",action="store_true",help="automatically expand bounded provisional crawl scope")
+    p.add_argument("--wat",action="store_true",help="enable bounded open-web WAT discovery")
     p.add_argument("--federated-catalogue",action="store_true",help="include public federated publisher catalogue discovery")
     p.add_argument("--lightweight-cdx",help="rotate bounded public CDX range and publisher-prefix discovery; latest or collection ID")
     p.add_argument("--dataset-crawl",help="opt in to downloading additional URL-index partitions")
@@ -396,6 +443,7 @@ def main():
     p.add_argument("--archive-limit",type=int,default=120)
     p.add_argument("--archive-mib",type=int,default=24)
     args=p.parse_args()
+    if args.wat and not args.auto_discover: p.error('WAT requires --auto-discover')
     if args.federated_catalogue and not args.auto_discover: p.error("federated catalogue requires --auto-discover")
     if args.archive_parquet and not args.auto_discover: p.error("archive bootstrap requires --auto-discover")
     if args.lightweight_cdx and not args.auto_discover: p.error('lightweight CDX requires --auto-discover')
@@ -413,7 +461,7 @@ def main():
               dataset_crawl=args.dataset_crawl,dataset_mib=args.dataset_mib,
               dataset_partitions=args.dataset_partitions,existing_samples=args.existing_sample,
               archive_parquet=args.archive_parquet,archive_limit=args.archive_limit,archive_mib=args.archive_mib,
-              federated=args.federated_catalogue,lightweight_cdx=args.lightweight_cdx)
+              federated=args.federated_catalogue,lightweight_cdx=args.lightweight_cdx,wat=args.wat)
 
 
 if __name__=="__main__":
