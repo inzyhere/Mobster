@@ -266,3 +266,59 @@ class CoverageDeltaTests(unittest.TestCase):
             self.assertIsNone(prepare_semantic(db,max_batches=1,max_seconds=1))
         self.assertFalse(db.mock_calls)
         self.assertEqual(report.call_args.kwargs["status"],"not_configured")
+
+
+    def test_trace_preserves_statement_and_bound_parameters(self):
+        from unittest.mock import MagicMock
+        from verify_independent_search import RetrievalTrace, explain_retrieval
+        db=MagicMock()
+        cur=db.cursor.return_value.__enter__.return_value
+        cur.fetchall.return_value=[("title",)]
+        trace=RetrievalTrace(db)
+        sql="SELECT title FROM example WHERE title=%s"
+        params=("example",)
+        with trace.cursor() as cursor:
+            cursor.execute(sql,params)
+            self.assertEqual(cursor.fetchall(),[("title",)])
+        cur.execute.assert_called_once_with(sql,params)
+        db.execute.return_value.fetchone.return_value=([{"Plan":{
+            "Node Type":"Limit","Plan Rows":1,"Total Cost":2.0,
+            "Plans":[{"Node Type":"Index Scan","Index Name":"example_idx"}]}}],)
+        plan=explain_retrieval(db,trace)
+        self.assertEqual(plan["nodes"],{"Limit":1,"Index Scan":1})
+        self.assertEqual(plan["indexes"],["example_idx"])
+        self.assertFalse(plan["analyzed"])
+        db.execute.assert_called_with("EXPLAIN (FORMAT JSON, COSTS TRUE) "+sql,params)
+        self.assertGreaterEqual(trace.sql_ms,0)
+
+    def test_profile_failure_does_not_poison_lexical_results(self):
+        from unittest.mock import MagicMock
+        from verify_independent_search import RetrievalTrace, explain_retrieval
+        db=MagicMock()
+        trace=RetrievalTrace(db)
+        self.assertEqual(explain_retrieval(db,trace),{"status":"no_statement"})
+        trace.statement="SELECT title FROM example"
+        trace.params=()
+        db.execute.side_effect=TimeoutError()
+        self.assertEqual(explain_retrieval(db,trace),{"status":"unavailable","error":"TimeoutError"})
+
+    def test_optional_global_discovery_uses_existing_lifecycle(self):
+        import sys
+        from tempfile import TemporaryDirectory
+        from types import ModuleType
+        from verify_independent_search import main, sample_global_cdx
+        with TemporaryDirectory() as tmp:
+            argv=["verify","--root",tmp,"--binary","node","--wat",
+                  "--lightweight-cdx","CC-MAIN-2026-47"]
+            with patch.object(sys,"argv",argv), \
+                 patch.dict(sys.modules,{"psycopg":ModuleType("psycopg")}), \
+                 patch("verify_independent_search.native_available",return_value=True), \
+                 patch("verify_independent_search.lifecycle",return_value={
+                     "latest_snapshot":None,"exported_records":0}) as run, \
+                 patch("verify_independent_search.report"):
+                self.assertEqual(main(),2)
+            self.assertTrue(run.call_args.kwargs["wat"])
+            self.assertEqual(run.call_args.kwargs["lightweight_cdx"],"CC-MAIN-2026-47")
+            self.assertIs(run.call_args.kwargs["run_cdx"],sample_global_cdx)
+            self.assertFalse(run.call_args.kwargs["federated"])
+            self.assertNotIn("dsn",run.call_args.kwargs)
