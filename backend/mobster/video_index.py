@@ -156,6 +156,10 @@ def search_index(connection,query,page,count,*,safe_only=False,public_index=Fals
     source=retrieval_source(safe_only=safe_only,public_index=public_index)
     prefix=suggestion_terms(query) if suggestions else None
     spelling=spelling_tsquery(terms) if requested_season is None and not cjk and not suggestions else ''
+    # The stored vector uses PostgreSQL's parser on the original title.
+    # Python-split dates or HTML entities can create nonexistent lexemes.
+    # Preserve a bounded raw-parser alternative alongside normalized recall.
+    raw_query=query[:300]
     with connection.cursor() as cur:
         if prefix:
             # All tokens are restricted ASCII alphanumerics by suggestion_terms.
@@ -213,14 +217,15 @@ def search_index(connection,query,page,count,*,safe_only=False,public_index=Fals
                 FROM {source}
                 WHERE admission_kind='primary_watch'
                   AND observed_at >= now()-interval '30 days'
-                  AND (title_tokens @@ ("""+conditions+")"+fuzzy_condition+""")
+                  AND (title_tokens @@ ("""+conditions+")"+fuzzy_condition+"""
+                       OR title_tokens @@ plainto_tsquery('simple',%s))
                 ORDER BY (title_tokens @@ plainto_tsquery('simple',%s)) DESC,
                     (title_tokens @@ ("""+conditions+""")) DESC,
                     (lower(normalize(title,NFKC))=%s) DESC,
                     (title_tokens @@ phraseto_tsquery('simple',%s)) DESC,
                     ts_rank_cd(title_tokens,plainto_tsquery('simple',%s)) DESC,
                     published_at DESC NULLS LAST,canonical_key
-                LIMIT %s OFFSET %s""",(*alias_params,*fuzzy_params,term,*alias_params,
+                LIMIT %s OFFSET %s""",(*alias_params,*fuzzy_params,raw_query,term,*alias_params,
                                        normalized,term,term,count+1,page*count))
         elif season is None:
             # Apply the strongest lexical intent signals across the eligible
@@ -229,12 +234,13 @@ def search_index(connection,query,page,count,*,safe_only=False,public_index=Fals
                 FROM {source}
                 WHERE admission_kind='primary_watch'
                   AND observed_at >= now()-interval '30 days'
-                  AND title_tokens @@ plainto_tsquery('simple',%s)
+                  AND (title_tokens @@ plainto_tsquery('simple',%s)
+                       OR title_tokens @@ plainto_tsquery('simple',%s))
                 ORDER BY (lower(normalize(title,NFKC))=%s) DESC,
                     (title_tokens @@ phraseto_tsquery('simple',%s)) DESC,
                     ts_rank_cd(title_tokens,plainto_tsquery('simple',%s)) DESC,
                     published_at DESC NULLS LAST,canonical_key
-                LIMIT %s OFFSET %s""",(term,normalized,term,term,count+1,page*count))
+                LIMIT %s OFFSET %s""",(term,raw_query,normalized,term,term,count+1,page*count))
         else:
             cur.execute(f"""SELECT title,watch_url,thumbnail_url,duration_seconds,published_at
             FROM {source}
