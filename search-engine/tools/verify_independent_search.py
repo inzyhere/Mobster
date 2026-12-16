@@ -94,6 +94,13 @@ def evaluation_inputs(snapshot, manifest, supplied_snapshots):
     return inputs
 
 
+def result_coverage(results, primary_keys):
+    """Attribute ranked identities to input membership, not discovery time."""
+    primary = sum(identity(result["url"]) in primary_keys for result in results)
+    return {"primary_snapshot_matches": primary,
+            "included_snapshot_only_matches": len(results)-primary}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
@@ -196,6 +203,7 @@ def main():
                production_modified=False)
     checks = []
     controls = []
+    primary_keys = set()
     with tempfile.TemporaryDirectory(prefix="mobster-independent-") as temp:
         pg = NativePostgres(temp, locale_name=args.postgres_locale)
         try:
@@ -214,6 +222,8 @@ def main():
                 for source_path, source_manifest in inputs:
                     for docs in directory_batches(source_path, source_manifest, now, diagnostics=projection_diagnostics):
                         eligible += len(docs)
+                        if included and source_path == snapshot:
+                            primary_keys.update(doc[0] for doc in docs)
                         import_snapshot(db, docs)
                 raw = db.execute("SELECT count(*) FROM mobster_video_search_document").fetchone()[0]
                 visible, domains = db.execute(
@@ -275,6 +285,8 @@ def main():
                                  duplicates=len(identities)-len(set(identities)), has_more=more,
                                  results=[dict(title=r["title"], url=r["url"],
                                                relevance_tier=r["relevance_tier"]) for r in results])
+                    if included:
+                        check.update(result_coverage(results, primary_keys))
                     checks.append(check)
                     report(**check)
         finally:
@@ -282,6 +294,13 @@ def main():
     found = sum(bool(c["count"]) for c in checks)
     positive_control_pass = bool(controls) and all(c["expected_ranked"] for c in controls)
     structural_pass = positive_control_pass and found == len(QUERIES) and not any(c["duplicates"] for c in checks)
+    if included:
+        report(stage="query_coverage_attribution",
+               queries_with_primary_matches=sum(bool(c["primary_snapshot_matches"]) for c in checks),
+               queries_with_included_only_matches=sum(bool(c["included_snapshot_only_matches"]) for c in checks),
+               queries_answered_only_by_included_snapshots=sum(c["primary_snapshot_matches"]==0 and c["included_snapshot_only_matches"]>0 for c in checks),
+               attribution="ranked identity membership; not newly discovered or metadata provenance",
+               production_modified=False)
     report(stage="batch_summary", queries=len(checks), nonempty=found,
            zero_result_rate=(len(checks)-found)/len(checks),
            mean_ms=round(sum(c["elapsed_ms"] for c in checks)/len(checks),2),
