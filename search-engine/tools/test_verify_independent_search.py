@@ -120,3 +120,17 @@ class CoverageDeltaTests(unittest.TestCase):
                     evaluation_inputs(primary,(1,48),[other])
             with self.assertRaises(ValueError):
                 evaluation_inputs(primary,(1,48),[root/"missing"])
+
+
+    def test_result_coverage_counts_shared_identity_only_once(self):
+        from verify_independent_search import result_coverage
+        results=[
+            {"url":"https://www.example.org/video/one?utm_source=test"},
+            {"url":"https://example.org/video/two"},
+            {"url":"https://another.org/watch/three"},
+        ]
+        self.assertEqual(result_coverage(results,{"https://example.org/video/one",
+                                                  "https://example.org/video/two"}),
+                         {"primary_snapshot_matches":2,"included_snapshot_only_matches":1})
+        self.assertEqual(result_coverage([],set()),
+                         {"primary_snapshot_matches":0,"included_snapshot_only_matches":0})
