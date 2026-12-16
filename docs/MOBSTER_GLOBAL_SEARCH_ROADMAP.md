@@ -1,0 +1,79 @@
+# Mobster global video search — binding development order
+
+Owner direction, 2026-12-16. Build a Google-inspired independent, global,
+continuously refreshed video search engine, not a provider-catalogue
+aggregator. Providers are optional discovery inputs, not coverage boundaries.
+
+## Development order
+
+Complete the stages in this order; fix blockers and shared-contract defects
+before dependent features. Existing implementations count only after audit
+and verification, not merely because their files exist.
+
+1. **Independent open-web discovery** — discover diverse public video URL
+   candidates from web snapshots, links, sitemaps and authorized indexes.
+   Measure actual yield and domain diversity. No manual video indexing or
+   hardcoded results.
+2. **Scalable autonomous crawler** — reuse the existing Rust persistent
+   frontier and robots-aware transport; durable scheduling, host fairness,
+   checkpoints, failure isolation and bounded resource use. Reconcile with
+   the existing PostgreSQL watch-validation frontier; no competing crawler.
+3. **Continuous global indexing** — validate primary video evidence, dedupe,
+   retain provenance, index verified metadata automatically. Keep Mobster's
+   existing serving index authoritative. Coverage and safety admission are
+   separate; never invent a safety decision or rights grant.
+4. **Intelligent recrawling and freshness** — adapt revisit priority to
+   changes, popularity, staleness and availability. Respect opt-outs and
+   removals. Preserve last verified data where appropriate; don't serve
+   withdrawn or expired evidence.
+5. **Multilingual query intelligence** — recognize names, language,
+   spelling, structured intents and exact episode/season constraints.
+6. **Relevance and personalized ranking** — intent first, freshness,
+   source quality, diversity and user signals second. Keep one canonical
+   search API, ranker and pagination contract.
+7. **Real-world coverage verification** — representative multilingual
+   queries, changing topics, unrelated-domain discovery, measurable
+   relevance and latency, durable indexing and recrawl/withdrawal tests.
+   Full backend and cross-component regression checks. Never substitute
+   provider hint counts or HTTP 200 for relevant serving results.
+8. **Production deployment** — rehearsal migrations and release gates
+   verified, merge into the canonical branch, deploy and verify live
+   results. APK only with explicit owner permission.
+
+## Mandatory audit before every change
+
+Read this roadmap, root AGENTS.md, docs/MOBSTER_VIDEO_SEARCH_REPLACEMENT.md,
+search-engine/AUTONOMOUS_SEARCH_RELEASE.md, and any relevant feature docs.
+Inspect canonical branch and active PR head, trace existing implementation
+and callers (crawler, queues, index, ranking, API, UI, schema, tests),
+review latest logs and evidence, and identify overlap. Fix actual defects
+first. Document what was audited, the reason for each change, the exact
+verification performed, and outstanding blockers. If docs conflict, follow
+this owner direction for the goal while preserving existing security,
+privacy, revocation, rights and budget constraints. Record reconciliations
+explicitly; don't silently rewrite historical evidence.
+
+## Constraints
+
+Zero paid services; no manual indexing, hardcoded results or mandatory
+fixed provider list. No duplicate crawler, index, backend, or ranker.
+Respect robots, access controls, publisher permissions, privacy and
+content safety. Do not bypass platform restrictions. Google's full index
+is not freely available; independent broad coverage grows with the
+available crawl budget. No claim of Google-scale completeness or real-time
+freshness without measured evidence.
+
+## Current audited checkpoint
+
+Stage 1 is in progress, not complete. The existing repository already has
+Rust crawl/recrawl, SQLite frontier, WARC/Tantivy, snapshot export/import,
+Common Crawl CDX/Parquet sampling and ingestion tooling. The new WAT source
+must complement those components, not replace them or create another
+durable crawler. Existing PostgreSQL watch validation remains the serving
+admission path. The observed Termux run at db6d0c8 returned 2/5 queries and
+four visible records; broad coverage failed. Rehearsal schema 090,
+production 060. WAT live feasibility, automated eligibility, source policy,
+full regression and release remain unverified. No production deployment
+or paid service authorized by this document.
+
+Reference: https://developers.google.com/search/docs/fundamentals/how-search-works
