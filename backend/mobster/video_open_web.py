@@ -14,6 +14,8 @@ import logging
 import re
 from urllib.parse import urljoin, urlsplit
 from urllib.request import Request
+from urllib.error import HTTPError, URLError
+from socket import gaierror
 
 from .video_discovery_providers import Provider, _client
 from .video_discovery_urls import canonical_youtube_watch
@@ -224,6 +226,21 @@ def snapshot_candidates(*, reader=read_prefix, now=None, samples=1):
     for path in paths:
         try:
             hints = extract_hints(reader(DATA + path, MAX_SAMPLE), limit=128 if samples > 1 else 32)
+        except HTTPError as exc:
+            # Every sample shares the archive host. A throttle or explicit
+            # Retry-After is a source-level pause, not a reason to try another file.
+            if exc.code in (429, 503) or (exc.headers or {}).get('Retry-After'):
+                raise
+            exc.close()
+            failures += 1
+            continue
+        except URLError as exc:
+            if isinstance(exc.reason, gaierror):
+                raise
+            failures += 1
+            continue
+        except gaierror:
+            raise
         except (OSError, ValueError, EOFError):
             failures += 1
             continue
