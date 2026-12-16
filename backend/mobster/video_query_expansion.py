@@ -3,6 +3,8 @@
 Do not translate names, episode numbers, or arbitrary user text. Every
 alternative is explicit; exact query words always have higher priority.
 """
+import unicodedata
+
 # Only conservative, unambiguous topic aliases. No external translation API.
 _GROUPS = (
     ("music", "संगीत", "موسیقی"),
@@ -80,16 +82,23 @@ def spelling_groups(words):
     """Bounded one-edit recall, not a rewrite of the submitted query.
 
     Return (position, alternatives) for one possible typo at a time.
-    Short words, numbers, non-Latin scripts and long queries stay literal.
+    Only Latin ASCII words are edited; other scripts are retained literally.
+    Bound mixed-language phrases and total candidate expansion. Never
+    rewrite numeric intent or drop other words.
     """
-    if not 1 <= len(words) <= 3 or any(
-            not word.isascii() or not word.isalpha() for word in words):
+    if not 1 <= len(words) <= 12 or any(
+            not word or len(word)>64 or not word[0].isalpha()
+            or any(unicodedata.category(ch)[0] not in ("L","M") for ch in word)
+            for word in words):
+        return ()
+    positions=[i for i,word in enumerate(words)
+               if word.isascii() and word.isalpha() and 5<=len(word)<=12]
+    if len(positions)>4:
         return ()
     alphabet = 'abcdefghijklmnopqrstuvwxyz'
     result = []
-    for pos, word in enumerate(words):
-        if not 5 <= len(word) <= 12:
-            continue
+    for pos in positions:
+        word=words[pos]
         edits = {word[:i]+word[i+1:] for i in range(len(word))}
         edits.update(word[:i]+word[i+1]+word[i]+word[i+2:]
                      for i in range(len(word)-1))
@@ -112,9 +121,10 @@ def spelling_match(words, title_words):
 
 
 def spelling_tsquery(words):
-    """Build a bound ASCII-only tsquery for the existing title GIN index."""
+    """Build a bound tsquery; keep non-Latin tokens quoted and unchanged."""
     clauses = []
     for pos, edits in spelling_groups(words):
-        parts = list(words[:pos]) + ['(' + ' | '.join(edits) + ')'] + list(words[pos+1:])
+        fixed=[word if word.isascii() else "'"+word+"'" for word in words]
+        parts = fixed[:pos] + ['(' + ' | '.join(edits) + ')'] + fixed[pos+1:]
         clauses.append('(' + ' & '.join(parts) + ')')
     return ' | '.join(clauses)
