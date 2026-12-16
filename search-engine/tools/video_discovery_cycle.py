@@ -50,7 +50,7 @@ def is_watch(url):
                 re.search(ARCHIVE_WATCH,path,re.I) or re.search(r"/watch\?v=[\w-]+",url))
 
 
-def publisher_inventory(data, approved, extra, *, now=None):
+def publisher_inventory(data, approved, extra, *, now=None, exploration_limit=0):
     """Read observed links and queued watch URLs; never fetch unknown hosts."""
     now = int(time.time()) if now is None else now
     reviewed = {group(h) for h in approved}
@@ -84,9 +84,18 @@ def publisher_inventory(data, approved, extra, *, now=None):
     # scope in alphabetically adjacent publisher names.
     ranked=sorted(counts,key=lambda h:(-len(evidence[h]),-min(counts[h],50),
                                       hashlib.sha256(h.encode()).digest(),h))
+    # The display inventory is bounded, but a nomination pass can reserve
+    # an independent sample of low-evidence origins beyond the first page.
+    # These are crawl hypotheses, never verified video or safety evidence.
+    if not 0 <= exploration_limit <= MAX_INVENTORY:
+        raise ValueError("invalid exploration limit")
+    selected=ranked[:MAX_INVENTORY]
+    if exploration_limit:
+        singletons=[h for h in ranked if counts[h]==1 and not evidence[h]]
+        selected=list(dict.fromkeys([*selected,*singletons[:exploration_limit]]))
     return [{"host":h,"observed_linking_publishers":len(evidence[h]),
              "candidate_observations":counts[h],"example_url":examples[h],
-             "status":"review_required"} for h in ranked[:MAX_INVENTORY]]
+             "status":"review_required"} for h in selected]
 
 
 def observed_seed_url(url):
