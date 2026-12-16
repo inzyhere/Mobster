@@ -99,7 +99,7 @@ def _persist_screened(db, record, source):
                 title=excluded.title,thumbnail_url=excluded.thumbnail_url,
                 duration_seconds=excluded.duration_seconds,published_at=excluded.published_at,
                 season_number=excluded.season_number,episode_number=excluded.episode_number,
-                observed_at=excluded.observed_at,admission_kind='primary_watch'
+                observed_at=excluded.observed_at,admission_kind='primary_watch',video_description=NULL
             WHERE d.domain=excluded.domain AND d.observed_at<=excluded.observed_at
                 AND NOT EXISTS (SELECT 1 FROM mobster_video_search_safety_review r
                     WHERE r.canonical_key=d.canonical_key
@@ -246,7 +246,7 @@ def persist_public_watch(db, record):
                 title=excluded.title,thumbnail_url=excluded.thumbnail_url,
                 duration_seconds=excluded.duration_seconds,published_at=excluded.published_at,
                 season_number=excluded.season_number,episode_number=excluded.episode_number,
-                observed_at=excluded.observed_at,admission_kind=excluded.admission_kind
+                observed_at=excluded.observed_at,admission_kind=excluded.admission_kind,video_description=NULL
             WHERE d.domain=excluded.domain AND d.observed_at<=excluded.observed_at
               AND NOT EXISTS (SELECT 1 FROM mobster_video_search_safety_review r
                               WHERE r.canonical_key=d.canonical_key)
