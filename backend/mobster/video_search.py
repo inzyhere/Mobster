@@ -313,6 +313,13 @@ def relevance(query,candidate):
             return 30
     if not common or coverage<0.6:
         return None
+    if coverage < 1:
+        # A complete concept or spelling match must beat an incomplete
+        # literal match. Numbered episode/season requests require the
+        # entire requested entity, as the durable lexical lane already does.
+        if requested_season is not None:
+            return None
+        return round(20*coverage)
     prefix=t[:len(q)]==q
     # Match whole consecutive tokens, not substrings such as 'car' in 'carpet'.
     phrase=any(t[i:i+len(q)]==q for i in range(len(t)-len(q)+1))
@@ -417,18 +424,26 @@ def rank(query,rows,*,semantic_keys=(),suggestions=False):
     # Python sort is stable: preserve the upstream index ranking (BM25,
     # authority, freshness) within equal query-intent relevance tiers.
     ranked=sorted(best.values(),key=lambda r:-r["relevance_tier"])
-    # Within equal relevance, round-robin publishers. Do not displace an
-    # exact episode with a lower-relevance result just for diversity.
+    return diversify(ranked)
+
+
+def diversify(ranked):
+    """Preserve tier priority and within-publisher order, including reranks."""
     output=[]
-    for score in sorted({r["relevance_tier"] for r in ranked},reverse=True):
+    tiers={}
+    for candidate in ranked:
+        tiers.setdefault(candidate["relevance_tier"],[]).append(candidate)
+    for score in sorted(tiers,reverse=True):
         groups={}
-        for candidate in ranked:
-            if candidate["relevance_tier"]==score:
-                groups.setdefault(candidate["domain"],[]).append(candidate)
+        for candidate in tiers[score]:
+            domain=candidate.get("domain")
+            # Bare and www aliases are one publisher, not extra diversity.
+            key=domain.removeprefix("www.") if domain else candidate["video_id"]
+            groups.setdefault(key,[]).append(candidate)
         while groups:
-            for domain in list(groups):
-                output.append(groups[domain].pop(0))
-                if not groups[domain]: del groups[domain]
+            for key in list(groups):
+                output.append(groups[key].pop(0))
+                if not groups[key]: del groups[key]
     return output
 
 
