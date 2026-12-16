@@ -389,6 +389,24 @@ class DurableTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT count(*) FROM mobster_general_video_search_document').fetchone(), (0,))
             self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_watch_job').fetchone(), (0,))
 
+    def test_demand_renewal_is_fenced_and_expiry_returns_explicit_state(self):
+        with self.connect() as db:
+            ticket = self.service.consider(db, 'ocean currents', [])[1]
+            key, generation, query = ticket
+            db.execute("UPDATE mobster_video_demand SET expires_at=now()+interval '1 second'")
+        self.assertTrue(self.service.renew(key, generation))
+        with self.connect() as db:
+            self.assertTrue(db.execute(
+                "SELECT expires_at>now()+interval '60 seconds' FROM mobster_video_demand"
+            ).fetchone()[0])
+            db.execute("UPDATE mobster_video_demand SET expires_at=now()-interval '1 second'")
+        self.assertFalse(self.service.renew(key, generation))
+        with self.connect() as db:
+            replacement = self.service.consider(db, query, [])[1]
+        self.assertNotEqual(replacement[1], generation)
+        self.assertFalse(self.service.renew(key, generation))
+        self.assertTrue(self.service.renew(key, replacement[1]))
+
     def test_successful_provider_without_candidates_is_limited(self):
         self.service.sources = (Provider('empty', lambda _: [], 10),)
         with self.connect() as db:
