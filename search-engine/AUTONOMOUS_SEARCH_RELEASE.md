@@ -294,3 +294,15 @@ requirements in Conscrypt/Robolectric on Android's Bionic runtime.
 That is separate from Python search testing. No Android test fix or
 successful Android runtime test is claimed here.
 No production migration, merge, deploy, APK build, or paid service.
+
+## Owner Termux regression rerun
+
+Owner-provided terminal output confirms checkout
+e168c7986470ae32b6b76a226bef61728430002e.
+All 47 focused tests passed in 9.013 seconds; all four progressive smoke
+fixture tests passed in 0.004 seconds (51 total, no failures/errors/skips
+reported). This includes 11 native PostgreSQL DurableTests and the formerly
+failing missing-license regression. The simulated TimeoutError warning
+in the concurrent demand test is expected and the test passed.
+The full backend suite and actual external-provider search have not yet
+been run on this checkout. No production mutation or deployment verified.
