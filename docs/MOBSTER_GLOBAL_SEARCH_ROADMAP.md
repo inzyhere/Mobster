@@ -77,3 +77,19 @@ full regression and release remain unverified. No production deployment
 or paid service authorized by this document.
 
 Reference: https://developers.google.com/search/docs/fundamentals/how-search-works
+
+## Owner correction — public metadata search (2026-12-16)
+
+Do not require manually registered publishers or a positive general-audience
+review merely to return independently verified public video metadata links.
+Public discovery and general-audience certification are separate policies.
+Keep explicit publisher opt-outs, known restricted/blocked decisions,
+withdrawals, freshness, video-only evidence, URL checks, legal/access
+restrictions and privacy. Unknown is not certified safe. Do not invent
+publisher grants, rights, ratings or playback guarantees. Existing strict
+general-audience view remains available for that distinct purpose. Replace
+manual-only origin acquisition with automated policy-aware eligibility,
+not automatic editorial trust. Migration 091 and all serving lanes implement
+the public metadata policy in the active PR; source acquisition policy and
+full release verification remain outstanding. This correction supersedes
+conflicting earlier mandatory positive-review serving requirements.
