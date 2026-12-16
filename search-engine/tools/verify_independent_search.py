@@ -47,6 +47,35 @@ def historical_hints(snapshot):
     return [group[i] for i in range(4) for group in groups if i < len(group)][:128]
 
 
+def snapshot_identities(snapshot, now):
+    manifest = directory_manifest(snapshot)
+    # This is a bounded local verification utility, not the serving index.
+    if manifest[1] > 100000:
+        raise ValueError("comparison snapshot exceeds verification budget")
+    return {doc[0]: (doc[3], doc[-1])
+            for batch in directory_batches(snapshot, manifest, now)
+            for doc in batch}
+
+
+def compare_snapshots(snapshot, baselines, now):
+    current = snapshot_identities(snapshot, now)
+    known = {}
+    for baseline in baselines:
+        previous = snapshot_identities(baseline, now)
+        for key, value in previous.items():
+            if key not in known or known[key][1] < value[1]:
+                known[key] = value
+    new = current.keys() - known.keys()
+    overlap = current.keys() & known.keys()
+    old_hosts = {value[0] for value in known.values()}
+    new_hosts = {current[key][0] for key in new} - old_hosts
+    return dict(baseline_records=len(known), current_records=len(current),
+                identities_not_in_baselines=len(new), overlapping_identities=len(overlap),
+                reobserved_identities=sum(current[key][1] > known[key][1] for key in overlap),
+                domains_not_in_baselines=sorted(new_hosts),
+                new_identities_on_new_domains=sum(current[key][0] in new_hosts for key in new))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
@@ -55,7 +84,11 @@ def main():
     parser.add_argument("--snapshot-only", type=Path, help="evaluate an existing local export without any crawl or network acquisition")
     parser.add_argument("--bootstrap-snapshot", type=Path, help="previous primary-video snapshot; live validation still required")
     parser.add_argument('--postgres-locale', help='explicit locale for disposable PostgreSQL (for example C.UTF-8)')
+    parser.add_argument("--compare-snapshot", type=Path, action="append", default=[],
+                        help="prior local snapshot for coverage comparison, not crawl seeding")
     args = parser.parse_args()
+    if len(args.compare_snapshot) > 3:
+        parser.error("at most three comparison snapshots")
     if args.snapshot_only is None and (args.binary is None or args.parquet is None):
         parser.error("--binary and --parquet are required for acquisition")
     for key in ("DATABASE_URL", "MOBSTER_DATABASE_URL"):
@@ -88,6 +121,10 @@ def main():
         snapshot = checked_snapshot(work, result["latest_snapshot"])
     manifest = directory_manifest(snapshot)
     now = datetime.now(timezone.utc)
+    if args.compare_snapshot:
+        report(stage="coverage_delta", **compare_snapshots(snapshot, args.compare_snapshot, now),
+               baseline_scope="provided parser-eligible snapshots only",
+               production_modified=False)
     checks = []
     controls = []
     with tempfile.TemporaryDirectory(prefix="mobster-independent-") as temp:
