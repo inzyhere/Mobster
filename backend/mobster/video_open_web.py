@@ -147,7 +147,26 @@ def select_hints(hosts, limit):
     return selected
 
 
-def extract_hints(raw, *, limit=32):
+def hint_title(url, head=None, anchor=None):
+    """Return bounded public discovery text, not verified video metadata."""
+    from .video_search import tokens
+    if isinstance(head, dict):
+        for meta in (head.get('Metas') or [])[:256] if isinstance(head.get('Metas'), list) else ():
+            if isinstance(meta, dict) and str(meta.get('property') or meta.get('name')).lower() == 'og:title':
+                value = meta.get('content')
+                if isinstance(value, str) and tokens(value[:300]):
+                    return value[:300]
+        value = head.get('Title')
+        if isinstance(value, str) and tokens(value[:300]):
+            return value[:300]
+    if isinstance(anchor, str) and tokens(anchor[:300]):
+        return anchor[:300]
+    # No host, query-string or user identifiers: only the observed public
+    # path's slug may provide a weak routing hint.
+    return re.sub(r'[/_.~-]+', ' ', urlsplit(url).path)[:300]
+
+
+def extract_hints(raw, *, limit=32, titles=None):
     """Preserve archived video evidence separately from weak URL-shape hints."""
     if type(limit) is not int or not 1 <= limit <= 128:
         raise ValueError('invalid candidate budget')
@@ -197,6 +216,8 @@ def extract_hints(raw, *, limit=32):
                 canonical = canonical_youtube_watch(page) or page
                 if not opted_out and (strong or (not kinds and target(canonical))):
                     remember_hint(hosts, canonical, strong)
+                    if titles is not None and canonical in hosts.get(urlsplit(canonical).hostname, {}):
+                        titles[canonical] = hint_title(canonical, head)
                 if directives & {'nofollow','none'}:
                     continue
                 links = html.get('Links', [])
@@ -209,6 +230,8 @@ def extract_hints(raw, *, limit=32):
                             url = canonical_youtube_watch(value) or value
                             if url != canonical and target(url):
                                 remember_hint(hosts, url, False)
+                                if titles is not None and url in hosts.get(urlsplit(url).hostname, {}):
+                                    titles.setdefault(url, hint_title(url, anchor=None if opted_out else link.get('text')))
             except (ValueError, TypeError, KeyError, AttributeError):
                 continue
     return select_hints(hosts, limit)
@@ -218,14 +241,16 @@ def extract_urls(raw, *, limit=32):
     return tuple(url for url, _ in extract_hints(raw, limit=limit))
 
 
-def snapshot_candidates(*, reader=read_prefix, now=None, samples=1):
+def snapshot_candidates(*, reader=read_prefix, now=None, samples=1, titles=None):
     """Acquire bounded seed hints across distinct WAT files, without DB writes."""
     paths = choose_wat_paths(reader=reader, now=now, samples=samples)
     hosts = {}
     failures = 0
     for path in paths:
         try:
-            hints = extract_hints(reader(DATA + path, MAX_SAMPLE), limit=128 if samples > 1 else 32)
+            sample_titles = {} if titles is not None else None
+            hints = extract_hints(reader(DATA + path, MAX_SAMPLE),
+                                  limit=128 if samples > 1 else 32, titles=sample_titles)
         except HTTPError as exc:
             # Every sample shares the archive host. A throttle or explicit
             # Retry-After is a source-level pause, not a reason to try another file.
@@ -246,6 +271,8 @@ def snapshot_candidates(*, reader=read_prefix, now=None, samples=1):
             continue
         for url, strong in hints:
             remember_hint(hosts, url, strong)
+            if titles is not None and url in hosts.get(urlsplit(url).hostname, {}):
+                titles[url] = sample_titles.get(url) or hint_title(url)
     if paths and failures == len(paths):
         raise OSError('all WAT samples unavailable')
     selected = select_hints(hosts, 32 if samples == 1 else 128)
@@ -263,13 +290,14 @@ def discover_once(connect, *, reader=read_prefix):
     with connect() as db:
         if not reserve(db, Provider('open-web-wat', lambda _: (), 21600)):
             return 0
-    urls = snapshot_candidates(reader=reader)
+    titles = {}
+    urls = snapshot_candidates(reader=reader, samples=8, titles=titles)
     # Registration is scheduling, not a license or editorial certification.
     # The existing worker rechecks robots and network policy before fetching.
     with connect() as db:
         discovered = nominate_open_web(db, urls, metadata_evidence=True)
         queued = enqueue(db, tuple(url for url in urls if open_web_target(url, metadata_evidence=True)),
-                         0, metadata_evidence=True)
+                         0, metadata_evidence=True, hint_titles=titles)
     logging.info('Open web snapshot candidates=%d new_origins=%d queued=%d',
                  len(urls), discovered, queued)
     return queued

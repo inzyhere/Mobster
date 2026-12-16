@@ -26,11 +26,23 @@ class OpenWebTests(unittest.TestCase):
              patch("backend.mobster.video_frontier.enqueue",return_value=1) as enqueue:
             self.assertEqual(discover_once(connect),1)
             nominate.assert_called_once_with(connect.return_value.__enter__.return_value,urls,metadata_evidence=True)
-            enqueue.assert_called_once_with(connect.return_value.__enter__.return_value,urls[:2],0,metadata_evidence=True)
+            enqueue.assert_called_once_with(connect.return_value.__enter__.return_value,urls[:2],0,metadata_evidence=True,hint_titles={})
         with patch("backend.mobster.video_demand.reserve",return_value=False), \
              patch("backend.mobster.video_open_web.snapshot_candidates") as acquire:
             self.assertEqual(discover_once(connect),0)
             acquire.assert_not_called()
+
+    def test_snapshot_public_titles_and_anchor_text_are_discovery_only(self):
+        from backend.mobster.video_open_web import extract_hints
+        watch = 'https://publisher.example.org/watch/one'
+        other = 'https://new.example.org/watch/two'
+        doc = json.loads(record(watch,[{'path':'A@/href','url':other,'text':'Mountain rescue'}]))
+        html = doc['Envelope']['Payload-Metadata']['HTTP-Response-Metadata']['HTML-Metadata']
+        html['Head'] = {'Title':'Ocean currents'}
+        titles = {}
+        hints = extract_hints(gzip.compress(json.dumps(doc).encode()+b'\n'),titles=titles)
+        self.assertEqual(hints,[(watch,False),(other,False)])
+        self.assertEqual(titles,{watch:'Ocean currents',other:'Mountain rescue'})
 
     def test_latest_manifest_and_fixed_archive_host(self):
         path = 'crawl-data/CC-MAIN-2026-47/segments/1234.0/wat/CC-MAIN-test.wat.gz'

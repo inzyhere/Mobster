@@ -1,15 +1,16 @@
 """Transactional watch-page queue shared by API processes and sitemap imports."""
 from datetime import datetime, timezone
 import uuid
+import logging
 from urllib.parse import urlsplit
 
 from .crawled_video_snapshot import import_snapshot
-from .video_search import episode, identity
+from .video_search import episode, identity, tokens
 from .video_sitemap_crawler import PublisherHTTPError
 from .video_watch import observe, target
 
 
-def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False):
+def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False, hint_titles=None):
     pending = 0
     with db.cursor() as cur:
         # Retain relevance order when choosing the bounded candidate set.
@@ -28,20 +29,57 @@ def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False):
             origin = "https://" + urlsplit(url).hostname
             if origin not in permitted:
                 continue
-            cur.execute("""INSERT INTO mobster_video_watch_job(watch_url,origin,priority)
-                SELECT %s,%s,%s WHERE
+            # Discovery-only terms never become a search document. The live
+            # watch observer must independently establish primary video evidence.
+            title = (hint_titles or {}).get(url)
+            terms = ' '.join(tokens(title[:300])[:48])[:300] if isinstance(title, str) else None
+            cur.execute("""INSERT INTO mobster_video_watch_job(watch_url,origin,priority,hint_terms)
+                SELECT %s,%s,%s,%s WHERE
                     (SELECT count(*) FROM mobster_video_watch_job WHERE origin=%s)<2000
                     OR EXISTS(SELECT 1 FROM mobster_video_watch_job WHERE watch_url=%s)
                 ON CONFLICT(watch_url) DO UPDATE SET priority=greatest(
-                    mobster_video_watch_job.priority,excluded.priority)
+                    mobster_video_watch_job.priority,excluded.priority),
+                    hint_terms=coalesce(excluded.hint_terms,mobster_video_watch_job.hint_terms)
                 WHERE mobster_video_watch_job.due<=now()
-                RETURNING watch_url""", (url, origin, priority, origin, url))
+                RETURNING watch_url""", (url, origin, priority, terms or None, origin, url))
             if cur.fetchone():
                 pending += 1
                 if fingerprint:
                     cur.execute("""INSERT INTO mobster_video_validation(fingerprint,watch_url)
                         VALUES (%s,%s) ON CONFLICT DO NOTHING""", (fingerprint, url))
     return pending
+
+
+def promote_discovery_hints(db, terms, fingerprint):
+    """Promote independently discovered pending URLs by submitted topic.
+
+    A GIN shortlist is bounded and interleaved by origin; the existing
+    enqueue path handles source permissions, deduplication and demand leases.
+    No unverified title or URL is served by the search index.
+    """
+    if not terms:
+        return 0
+    with db.cursor() as cur:
+        cur.execute("""WITH matched AS (
+            SELECT j.watch_url,j.origin,j.priority,j.due
+            FROM mobster_video_watch_job j
+            JOIN mobster_video_crawl_source s USING(origin)
+            WHERE s.enabled AND s.watch_allowed AND j.due<=now()
+              AND j.hint_terms IS NOT NULL
+              AND to_tsvector('simple',j.hint_terms) @@ plainto_tsquery('simple',%s)
+              AND NOT EXISTS (
+                SELECT 1 FROM mobster_video_search_document d
+                JOIN mobster_video_search_safety_review r USING(canonical_key)
+                WHERE d.watch_url=j.watch_url AND r.classification IN ('blocked','restricted'))
+            ORDER BY j.due,j.watch_url LIMIT 128
+        ), fair AS (
+            SELECT *,row_number() OVER (PARTITION BY origin ORDER BY due,watch_url) AS pos
+            FROM matched
+        )
+        SELECT watch_url FROM fair ORDER BY pos,due,watch_url LIMIT 24""",
+                    (' '.join(terms[:24]),))
+        urls = [url for url, in cur.fetchall()]
+    return enqueue(db, urls, 2, fingerprint, metadata_evidence=True)
 
 
 def enqueue_indexed(db):
@@ -194,7 +232,7 @@ def run_one(connect, observer=observe):
     try:
         result, delay = observer(*job[:2])
         with connect() as db:
-            return finish(db, job, result, delay)
+            accepted = finish(db, job, result, delay)
     except Exception as error:
         wait = 120
         if isinstance(error, PublisherHTTPError):
@@ -203,3 +241,18 @@ def run_one(connect, observer=observe):
                 wait = int(retry) if retry.isdecimal() and len(retry) <= 8 else 86400
         with connect() as db:
             return finish(db, job, None, wait, failed=True)
+    # Only links from a successfully committed, verified public watch page are
+    # eligible. A separate transaction avoids cross-origin lock inversion.
+    # Failure does not undo the original observation or reset its lease.
+    if accepted and result and getattr(result, 'external_links', ()):
+        try:
+            from .video_crawl_runner import nominate_open_web, open_web_target
+            from .video_open_web import hint_title
+            hints = {url: hint_title(url, anchor=title) for url,title in result.external_links
+                     if open_web_target(url)}
+            with connect() as db:
+                nominate_open_web(db, hints)
+                enqueue(db, hints, 0, hint_titles=hints)
+        except Exception as error:
+            logging.warning('Cross-origin watch discovery deferred=%s', type(error).__name__)
+    return accepted

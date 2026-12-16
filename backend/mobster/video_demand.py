@@ -15,7 +15,7 @@ import unicodedata
 import uuid
 
 from .video_discovery_providers import lookup_phrase, providers, public_words
-from .video_frontier import enqueue, enqueue_indexed, run_one
+from .video_frontier import enqueue, enqueue_indexed, promote_discovery_hints, run_one
 from .video_search import episode, rank, row, tokens, _EPISODE
 from .video_watch import target
 
@@ -182,14 +182,25 @@ class Discovery:
                 ORDER BY d.observed_at DESC,d.canonical_key LIMIT 24""", (' '.join(terms[:24]),))
             matches = [row(title, url, provider='index') for title, url in cur.fetchall()]
             urls = [r['url'] for r in rank(query, filter(None, matches))]
-            if not urls:
-                return 0
             cur.execute("""SELECT 1 FROM mobster_video_demand
                 WHERE fingerprint=%s AND generation=%s AND expires_at>now() FOR UPDATE""",
                         (key, generation))
             if not cur.fetchone():
                 return 0
             count = enqueue(db, urls, 2, key)
+        # Separate transaction: don't hold origin locks acquired while
+        # promoting indexed rows when acquiring the independent hint shortlist.
+        with self.connect() as db, db.cursor() as cur:
+            cur.execute("SET LOCAL statement_timeout='750ms'")
+            cur.execute("""SELECT 1 FROM mobster_video_demand
+                WHERE fingerprint=%s AND generation=%s AND expires_at>now() FOR UPDATE""",
+                        (key, generation))
+            if cur.fetchone():
+                try:
+                    with db.transaction():
+                        count += promote_discovery_hints(db, terms, key)
+                except Exception as error:
+                    logging.warning('Independent frontier promotion deferred=%s', type(error).__name__)
         if count:
             self.wake.set()
         return count
@@ -282,7 +293,7 @@ class Discovery:
                                 web_indexed += int(persist_public_watch(db, verified))
                         except Exception as error:
                             logging.warning('Archive metadata validation failed=%s', type(error).__name__)
-                if provider.name in ('google', 'brave', 'tavily'):
+                if provider.web_hints:
                     from .video_provider_admission import (inspect_public_watch, persist_public_watch,
                         persist_screened_watch, eligible_web_screening)
                     from .video_crawl_runner import open_web_target
@@ -335,14 +346,15 @@ class Discovery:
                     # Independently returned web search hints can nominate
                     # new origins through the same public discovery policy.
                     # This schedules validation, never editorial trust.
-                    if provider.name in ('google', 'brave', 'tavily'):
+                    if provider.web_hints:
                         from .video_crawl_runner import nominate_open_web, open_web_target
                         # Filter each candidate before using the existing metadata-
                         # evidence route; unstructured hints retain URL checks.
                         urls = [r['url'] for r in matches if open_web_target(
                             r['url'], metadata_evidence=r.get('_metadata_evidence') is True)]
                         nominate_open_web(db, urls, metadata_evidence=True)
-                        queued = enqueue(db, urls, 2, key, metadata_evidence=True)
+                        queued = enqueue(db, urls, 2, key, metadata_evidence=True,
+                                         hint_titles={r['url']:r['title'] for r in matches if r['url'] in urls})
                     else:
                         queued = enqueue(db, urls, 2, key)
                 if queued:

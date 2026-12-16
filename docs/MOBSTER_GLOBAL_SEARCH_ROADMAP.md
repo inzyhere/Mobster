@@ -151,6 +151,27 @@ growth as the main demand-search milestone. Standard Free plan 2000
 monthly Linux AMD64 vCPU minutes; actual subscription and remaining
 allowance not directly verified. Recheck raw usage before more jobs.
 
+### Independent demand-frontier expansion (implementation checkpoint)
+
+Owner reiteration: do not restrict discovery to a static list of video
+providers. Search requests must drive independently discovered publisher
+and topic coverage; no manual URL seeds or text-document search results.
+This change adds migration 095 to the existing watch frontier (not the
+serving index): independently discovered public WAT page/anchor/URL-slug
+terms are retained only as unverified scheduling hints, with a GIN lookup.
+Insufficient searches promote matching due jobs ahead of unrelated work,
+including when no catalogue is configured. The existing live observer
+must establish primary video evidence before canonical index projection.
+Verified watch pages can nominate bounded new cross-origin video links
+into the same frontier, preserving denied origins and robots policy.
+Generic authorized web discovery routing now uses an adapter capability
+rather than a hardcoded Google/Brave/Tavily name list; Google remains an
+optional authorized input. Backend WAT acquisition uses up to eight
+samples, reusing existing bounds and backoff. No new service, manual
+publisher registry, ranking engine or duplicate index. Native and live
+verification pending at this implementation checkpoint; no claim that a
+random WAT sample finds arbitrary searches or matches Google's breadth.
+
 Historical checkpoint (retained): Stage 1 is in progress, not complete. The existing repository already has
 Rust crawl/recrawl, SQLite frontier, WARC/Tantivy, snapshot export/import,
 Common Crawl CDX/Parquet sampling and ingestion tooling. The new WAT source

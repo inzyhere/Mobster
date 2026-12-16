@@ -76,6 +76,8 @@ class Provider:
     name: str
     lookup: Callable[[str], Iterable[dict]]
     interval: int
+    # Generic independent web indices supply hints for any public publisher.
+    web_hints: bool = False
 
 
 def _client():
@@ -201,6 +203,6 @@ def providers():
         ('brave', brave, ('MOBSTER_BRAVE_SEARCH_KEY',)),
     ):
         if name in grants and all(os.getenv(k) for k in required):
-            yield Provider(name, method, 3600)
+            yield Provider(name, method, 3600, web_hints=True)
     if 'tavily' in grants and tavily_key():
-        yield Provider('tavily', tavily, 3600)
+        yield Provider('tavily', tavily, 3600, web_hints=True)

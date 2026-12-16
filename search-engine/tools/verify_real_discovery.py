@@ -58,7 +58,7 @@ def main():
                 with lock:
                     events.append(event)
                 print(json.dumps(event), flush=True)
-        return Provider(provider.name, lookup, provider.interval)
+        return Provider(provider.name, lookup, provider.interval, web_hints=provider.web_hints)
 
     sources = [instrument(p) for p in providers() if p.name in ("sepia", "archive")]
     checks = []

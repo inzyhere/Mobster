@@ -68,6 +68,8 @@ class Observation:
     links: tuple
     published: datetime | None
     open_license: str | None = None
+    # Public cross-origin watch links are discovery hints only.
+    external_links: tuple = ()
 
 
 class WatchPage(HTMLParser):
@@ -77,6 +79,8 @@ class WatchPage(HTMLParser):
         self.videos = []
         self.canonical = []
         self.links = {}
+        self.external_links = {}
+        self.anchor = None
         self.jsonld = False
         self.denied = False
         self.opted_out = False
@@ -100,19 +104,30 @@ class WatchPage(HTMLParser):
                     self.primary = True
                 else:
                     self.denied = True
-        if name == 'a' and 'nofollow' not in rel and len(self.links) < 8:
+        if name == 'a':
+            self.anchor = None
             link = urljoin(self.url, a.get('href') or '')
-            if link != self.url and target(link) and same_origin(link, self.url):
-                self.links[link] = None
+            if 'nofollow' not in rel and link != self.url and target(link):
+                if same_origin(link, self.url):
+                    if len(self.links) < 8:
+                        self.links[link] = None
+                elif len(self.external_links) < 8 or link in self.external_links:
+                    self.external_links.setdefault(link, (a.get('title') or '')[:300])
+                    self.anchor = link
         if name == 'script':
             self.jsonld = (a.get('type') or '').lower() == 'application/ld+json'
 
     def handle_endtag(self, name):
+        if name == 'a':
+            self.anchor = None
         if name == 'script':
             self.jsonld = False
 
     def handle_data(self, data):
         if not self.jsonld:
+            if self.anchor and data.strip():
+                self.external_links[self.anchor] = (
+                    self.external_links[self.anchor] + ' ' + data.strip())[:300]
             return
         todo = [json.loads(data)]
         while todo:
@@ -159,7 +174,7 @@ class WatchPage(HTMLParser):
         open_license = license_url if isinstance(license_url, str) and re.fullmatch(
             r'https://creativecommons\.org/(?:licenses/(?:by|by-sa)/(?:3\.0|4\.0)|publicdomain/(?:zero|mark)/1\.0)/?',
             license_url) else None
-        return Observation(title.strip(), thumb, seconds, rating, tuple(self.links), published, open_license)
+        return Observation(title.strip(), thumb, seconds, rating, tuple(self.links), published, open_license, tuple(self.external_links.items()))
 
 
 def observe(url, origin, fetcher=fetch, sleep=time.sleep):

@@ -78,6 +78,14 @@ class WatchTests(unittest.TestCase):
         self.assertIsNone(parse(page(thumbnailUrl=['https://127.0.0.1/photo.jpg'])))
         self.assertIsNone(parse(page(embedUrl='https://127.0.0.1/embed/1')))
 
+    def test_cross_origin_links_are_hints_and_honor_no_follow(self):
+        html = page() + '<a href="https://new.example.org/watch/lecture">Ocean lesson</a>' \
+                      + '<a rel="nofollow" href="https://new.example.org/watch/hidden">Hidden</a>'
+        observation = parse(html)
+        self.assertEqual(observation.links, (ORIGIN+'/watch/next',))
+        self.assertIn(('https://new.example.org/watch/lecture', ' Ocean lesson'), observation.external_links)
+        self.assertNotIn('https://new.example.org/watch/hidden', dict(observation.external_links))
+
     def test_metadata_evidence_routes_nonstandard_public_video_path(self):
         url = ORIGIN+'/programs/ocean-current'
         self.assertFalse(target(url))
@@ -286,7 +294,7 @@ class DurableTests(unittest.TestCase):
         self.addCleanup(self.service.network.shutdown)
 
     def search(self, query='ocean currents', **params):
-        api = SearchGateway(None, enabled=True, safe_only=True, index_connection_factory=self.connect,
+        api = SearchGateway(None, enabled=True, safe_only=True, public_index=self.service.public_index, index_connection_factory=self.connect,
                             cursor_secret=b'x'*32, discovery=self.service)
         status = []
         body = api(dict(PATH_INFO='/search', REQUEST_METHOD='GET', QUERY_STRING=urlencode(dict(q=query, **params))),
@@ -396,7 +404,7 @@ class DurableTests(unittest.TestCase):
     def test_web_discovery_nominates_new_public_origins(self):
         url = 'https://new.example.org/watch/1'
         hit = row('Ocean currents', url, provider='candidate')
-        self.service.sources = (Provider('brave', lambda _: [hit], 10),)
+        self.service.sources = (Provider('arbitrary-web-index', lambda _: [hit], 10, web_hints=True),)
         with self.connect() as db:
             ticket = self.service.consider(db, 'ocean currents', [])[1]
         with patch('backend.mobster.video_provider_admission.inspect_public_watch',
@@ -418,7 +426,7 @@ class DurableTests(unittest.TestCase):
             {'name':'Ocean currents','duration':'PT3M'}]}}
         self.service.public_index = True
         self.service.sources = (Provider('google', lambda _:list(_hints(
-            [item], 'link', structured_video=True)),10),)
+            [item], 'link', structured_video=True)),10, web_hints=True),)
         html = page().replace(URL,url).replace(ORIGIN,'https://new.example.org')
         parser = WatchPage(url)
         parser.feed(html)
@@ -699,6 +707,59 @@ class DurableTests(unittest.TestCase):
             finish(db, claim(db), parse(page(contentRating=None)), 2)
             self.assertEqual(coverage(db)['unknown'], 1)
             self.assertEqual(coverage(db)['general'], 0)
+
+    def test_query_promotes_independent_archive_hints_without_catalogues(self):
+        import gzip
+        from backend.mobster.video_open_web import CATALOGUE, discover_once
+        from backend.tests.test_video_open_web import record
+        new = 'https://unseen.example.org/programs/episode'
+        unrelated = 'https://second.example.org/watch/other'
+        doc = json.loads(record(new))
+        html = doc['Envelope']['Payload-Metadata']['HTTP-Response-Metadata']['HTML-Metadata']
+        html['Head'] = {'Title':'Ocean currents', 'Metas':[
+            {'property':'og:type','content':'video.other'},
+            {'property':'og:video','content':'https://unseen.example.org/player/1'},
+            {'property':'og:image','content':'https://unseen.example.org/thumb.jpg'}]}
+        path = 'crawl-data/CC-MAIN-2026-47/segments/1234.0/wat/CC-MAIN-test.wat.gz'
+        def reader(url, limit):
+            if url == CATALOGUE:
+                return json.dumps([{'id':'CC-MAIN-2026-47'}]).encode()
+            if url.endswith('/wat.paths.gz'):
+                return gzip.compress((path+'\n').encode())
+            return gzip.compress(json.dumps(doc).encode()+b'\n'+record(unrelated))
+        self.assertEqual(discover_once(self.connect, reader=reader),2)
+        self.service.sources = ()
+        self.service.public_index = True
+        with patch.object(self.service, 'start'):
+            first = self.search()
+            self.assertEqual(first['results'],[])
+            self.service.workers.shutdown(wait=True)
+            with self.connect() as db:
+                rows = dict(db.execute('SELECT watch_url,priority FROM mobster_video_watch_job').fetchall())
+                self.assertEqual(rows, {new:2,unrelated:0})
+                self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_search_document').fetchone(),(0,))
+            parser = WatchPage(new)
+            parser.feed(page().replace(URL,new).replace(ORIGIN,'https://unseen.example.org'))
+            parser.close()
+            observation = parser.observation()
+            self.assertIsNotNone(observation)
+            self.assertTrue(run_one(self.connect,lambda *_:(observation,2)))
+            self.assertEqual([r['url'] for r in self.search()['results']], [new])
+
+    def test_cross_origin_discovery_after_verified_watch(self):
+        new = 'https://new.example.org/watch/lecture'
+        disabled = 'https://disabled.example.org/watch/lesson'
+        with self.connect() as db:
+            db.execute("INSERT INTO mobster_video_crawl_source(origin,enabled,watch_allowed) VALUES (%s,false,false)",
+                       ('https://disabled.example.org',))
+            enqueue(db,[URL],2)
+        observation = parse(page() + f'<a href="{new}">Ocean lesson</a><a href="{disabled}">Ocean lesson</a>')
+        self.assertTrue(run_one(self.connect,lambda *_:(observation,2)))
+        with self.connect() as db:
+            self.assertEqual(db.execute('SELECT hint_terms FROM mobster_video_watch_job WHERE watch_url=%s',(new,)).fetchone(),
+                             ('ocean lesson',))
+            self.assertIsNone(db.execute('SELECT 1 FROM mobster_video_watch_job WHERE watch_url=%s',(disabled,)).fetchone())
+            self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_search_document WHERE watch_url=%s',(new,)).fetchone(),(0,))
 
     def test_existing_unreviewed_document_is_prioritized_even_during_outage(self):
         with self.connect() as db:
