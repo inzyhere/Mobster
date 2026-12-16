@@ -921,3 +921,28 @@ publisher verification still pending. No migrations applied, production
 writes, APK or deployment. JSON-LD and explicit primary-video evidence
 remain necessary; non-watch-shaped candidate routing and pages with
 only other forms of evidence still require further improvement.
+
+## Mixed-language query retrieval
+
+Audited AGENTS, roadmap, replacement/release docs, existing tokenization,
+query expansion, ranker, durable index and query-expansion tests. Native
+PostgreSQL rehearsal confirmed that simple text search preserves Hindi
+combining marks and Urdu words in the sampled titles. Previously the
+eight-variant budget could omit combinations mixing multiple known
+concepts across Hindi, Urdu, English and romanized spellings. Now
+concept_groups supplies one bounded alias set per original token;
+PostgreSQL combines OR within a concept and AND between concepts with
+bound parameters before pagination. Python expanded_match uses the
+same concept sets; exact retrieval retains priority. Unknown names and
+numbers remain literal. Existing explicit season/episode and CJK paths
+are unchanged. Ranker also preserves standalone decimal tokens across
+partial matches. No dependency, new index, external translation,
+paid service or migration. This extends known aliases, not general
+arbitrary spelling correction or translation.
+
+Code 3fd658a, 81a9a7c, f6efb99; regression updates 00fa2e9 and
+subsequent numbered-query test. Actual read-only Neon rehearsal SQL
+fixture exercised six titles: exact and two mixed-language positives,
+wrong year, wrong name and missing concept negatives, all as expected.
+SQL predicate verification only; full Python suite and real-world
+search relevance are pending. No merge or production deployment.
