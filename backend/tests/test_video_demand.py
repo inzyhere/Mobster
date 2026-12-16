@@ -328,6 +328,34 @@ class DurableTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT state FROM mobster_video_demand').fetchone(), ('limited',))
             self.assertEqual(coverage(db)['general'], 0)
 
+    def test_snapshot_backfill_fair_and_requires_origin_grants(self):
+        from backend.mobster.video_frontier import enqueue_indexed
+        from backend.mobster.crawled_video_snapshot import import_snapshot
+        from datetime import datetime, timezone
+        second = 'https://second.example.org'
+        disabled = 'https://disabled.example.org'
+        unknown = 'https://unknown.example.org'
+        stamp = datetime.now(timezone.utc)
+        def record(origin, suffix):
+            url = origin + '/watch/' + str(suffix)
+            return (identity(url), url, url, origin[8:], 'Ocean currents',
+                    origin+'/picture.jpg', 180, None, None, None, stamp)
+        with self.connect() as db:
+            register(db, second, watch=True, ratings=True)
+            register(db, disabled, watch=True)
+            db.execute("UPDATE mobster_video_crawl_source SET enabled=false WHERE origin=%s",
+                       (disabled,))
+            docs = [record(ORIGIN, i) for i in range(40)]
+            docs += [record(origin, 1) for origin in (second, disabled, unknown)]
+            import_snapshot(db, docs)
+            self.assertEqual(enqueue_indexed(db), 24)
+            origins = dict(db.execute("SELECT origin,count(*) FROM mobster_video_watch_job GROUP BY origin"))
+            self.assertEqual(origins, {ORIGIN:23, second:1})
+            self.assertEqual(coverage(db)['general'], 0)
+            self.assertEqual(enqueue_indexed(db), 17)
+            self.assertEqual(enqueue_indexed(db), 0)
+            self.assertEqual(coverage(db)['general'], 0)
+
     def test_watch_queue_preserves_ranked_candidate_limit(self):
         urls = [ORIGIN+'/watch/'+str(i) for i in range(100, 130)]
         urls.reverse()
