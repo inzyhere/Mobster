@@ -36,7 +36,9 @@ def read_prefix(url, limit, *, opener=None):
         return response.read(limit)
 
 
-def choose_wat(*, reader=read_prefix, now=None):
+def choose_wat_paths(*, reader=read_prefix, now=None, samples=1):
+    if type(samples) is not int or not 1 <= samples <= 8:
+        raise ValueError('invalid WAT sample budget')
     catalogue = json.loads(reader(CATALOGUE, 512 * 1024))
     if not isinstance(catalogue, list):
         raise ValueError('invalid crawl catalogue')
@@ -44,7 +46,7 @@ def choose_wat(*, reader=read_prefix, now=None):
                        and isinstance(x.get('id'), str)
                        and re.fullmatch(r'CC-MAIN-20\d{2}-\d{2}', x['id'])}, reverse=True)
     if not releases:
-        return None
+        return ()
     release = releases[0]
     raw = reader(DATA + 'crawl-data/' + release + '/wat.paths.gz', MAX_MANIFEST)
     paths = []
@@ -62,12 +64,22 @@ def choose_wat(*, reader=read_prefix, now=None):
             value = line.decode('ascii', errors='ignore').strip()
             if pattern.fullmatch(value):
                 paths.append(value)
+    paths = list(dict.fromkeys(paths))
     if not paths:
-        return None
+        return ()
     clock = now or datetime.now(timezone.utc)
     window = int(clock.timestamp()) // 21600
     offset = int.from_bytes(sha256(str(window).encode()).digest()[:8], 'big') % len(paths)
-    return paths[offset]
+    # Spread reads across the manifest rather than repeatedly sampling its
+    # neighbouring files. Distinct offsets even for a short manifest.
+    count = min(samples, len(paths))
+    return tuple(paths[(offset + i * len(paths) // count) % len(paths)]
+                 for i in range(count))
+
+
+def choose_wat(*, reader=read_prefix, now=None):
+    paths = choose_wat_paths(reader=reader, now=now)
+    return paths[0] if paths else None
 
 
 def metadata_video_hint(page, html):
@@ -168,13 +180,36 @@ def extract_urls(raw, *, limit=32):
     return tuple(selected)
 
 
-def snapshot_candidates(*, reader=read_prefix, now=None):
-    """Shared seed acquisition for the existing crawler and diagnostics.
-
-    Does not crawl publisher pages or write to any database.
-    """
-    path = choose_wat(reader=reader, now=now)
-    return extract_urls(reader(DATA + path, MAX_SAMPLE)) if path else ()
+def snapshot_candidates(*, reader=read_prefix, now=None, samples=1):
+    """Acquire bounded seed hints across distinct WAT files, without DB writes."""
+    paths = choose_wat_paths(reader=reader, now=now, samples=samples)
+    hosts = {}
+    failures = 0
+    for path in paths:
+        try:
+            urls = extract_urls(reader(DATA + path, MAX_SAMPLE), limit=128 if samples > 1 else 32)
+        except (OSError, ValueError, EOFError):
+            failures += 1
+            continue
+        for url in urls:
+            host = urlsplit(url).hostname
+            if host not in hosts and len(hosts) >= 128:
+                continue
+            bucket = hosts.setdefault(host, {})
+            if len(bucket) < 4:
+                bucket[url] = None
+    if paths and failures == len(paths):
+        raise OSError('all WAT samples unavailable')
+    result = []
+    groups = [tuple(bucket) for bucket in hosts.values()]
+    budget = 32 if samples == 1 else 128
+    for i in range(4):
+        for group in groups:
+            if i < len(group):
+                result.append(group[i])
+                if len(result) == budget:
+                    return tuple(result)
+    return tuple(result)
 
 
 def discover_once(connect, *, reader=read_prefix, verifier=inspect_public_watch):
