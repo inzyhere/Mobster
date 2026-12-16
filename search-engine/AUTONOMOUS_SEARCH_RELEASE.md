@@ -614,3 +614,31 @@ multi-archive probe not yet executed. Next owner command is the focused
 open-web unit suite followed by --wat-only --wat-samples 8 and seed
 inventory. No need to rebuild Rust or reinstall packages for this
 Python-only change. No production write, merge or deployment.
+
+## Multi-file live results and WAT frontier authorization
+
+Owner Termux at 59f1645: seven open-web tests passed (0.031 s), the
+eight-file WAT probe returned 17 URL hints across six exact hosts in
+40.43 s. Counts: Vimeo 4, Amateur Cinema 4, YouTube 4, Internet Archive 3,
+Facebook 1, Illinois General Assembly 1. The last is a member profile,
+not a plausible video. Generic details-path hint removed from the Python
+classifier (434fbf0, regression 12689ac); Archive item hints preserved.
+No publisher fetched or record indexed by that probe.
+
+Reviewed AGENTS.md, roadmap, replacement/release docs, WAT sampler,
+PostgreSQL watch queue, demand scheduler, Rust ingestion wrapper and
+local lifecycle. The backend WAT task now nominates through existing
+video_frontier.enqueue (3c0ed3b), which enforces enabled/watch_allowed
+origin permissions and existing lease/retry policy; it no longer
+directly fetches unregistered publishers. Local lifecycle no longer
+promotes a WAT hint itself into permission to crawl (bfb9681); only
+current reviewed host-file matches enter its WAT seed lane, and unknown
+hints remain pending in the existing checkpoint. Other preexisting
+discovery lanes and their provisional scope behavior were not changed.
+Regression updates 29340b5 and d9ee348; GitHub source readback verified.
+Tests not executed in this turn. Rust generic details fallback remains
+to reconcile; no Rust build, database mutation, merge, deployment or CI.
+Next actual crawl: use existing video_ingestion.py on the latest WAT
+seed file intersected with a previously reviewed exact-host file,
+dedicated local data and export directories, bounded seed-only work.
+If no reviewed origins intersect, report that rather than inventing a grant.
