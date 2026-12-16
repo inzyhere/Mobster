@@ -224,8 +224,11 @@ def cycle(binary,data,work,hosts,extra,*,max_maps=2,pages=100,seconds=120,rounds
     with (work/".cycle.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         approved=set(hosts)
+        weak_sitemap=[]
         sitemap=run_discovery(hosts if sitemap_hosts is None else sitemap_hosts,work/"publisher-state",work/"sitemap-seeds.txt",
-                              max_maps=max_maps,require_ack=True)
+                              max_maps=max_maps,require_ack=True,weak_sink=weak_sitemap,weak_filter=is_watch)
+        weak_set=set(weak_sitemap)
+        strong_sitemap=[u for u in sitemap if u not in weak_set]
         # Previously observed links can enter the seed queue independently
         # of the sitemap schedule. The Rust origin policy still gates fetching.
         observed=reviewed_frontier_candidates(data,approved)
@@ -233,7 +236,7 @@ def cycle(binary,data,work,hosts,extra,*,max_maps=2,pages=100,seconds=120,rounds
         # Observed links must have a chance to enter the same weak budget;
         # otherwise a large static input file can fill all slots every cycle.
         # The group-level observed cap leaves room for independent direct hints.
-        seeds=merge_seeds([observed,cdx_candidates,direct],approved,metadata_candidates=[*wat_candidates,*catalogue_candidates,*topic_candidates,*archive_candidates,*sitemap])
+        seeds=merge_seeds([observed,weak_sitemap,cdx_candidates,direct],approved,metadata_candidates=[*wat_candidates,*catalogue_candidates,*topic_candidates,*archive_candidates,*strong_sitemap])
         atomic_write(work/"combined-seeds.txt",("".join(u+"\n" for u in seeds)).encode())
         result=None
         acknowledged=0
@@ -261,7 +264,7 @@ def cycle(binary,data,work,hosts,extra,*,max_maps=2,pages=100,seconds=120,rounds
             atomic_write(Path(wat_state),json.dumps(state).encode())
         review=publisher_inventory(data,approved,extra)
         atomic_write(work/"publisher-review.json",json.dumps(review,ensure_ascii=False,indent=2).encode())
-        summary={"approved_hosts":len(hosts),"sitemap_candidates":len(sitemap),
+        summary={"approved_hosts":len(hosts),"sitemap_candidates":len(sitemap),"sitemap_weak_candidates":len(weak_sitemap),
                  "sitemap_acknowledged":acknowledged,"wat_candidates":len(wat_candidates),"wat_acknowledged":wat_acknowledged,"public_topic_candidates":len(topic_candidates),"combined_seeds":len(seeds),"fresh_direct_hints":len(direct),"suppressed_direct_hints":len(set(extra))-len(direct),"reviewed_link_candidates":len(observed),"new_review_candidates":len(review),
                  "latest_snapshot":result["snapshot"] if result else None,
                  "exported_records":result.get("exported_records",0) if result else None,
