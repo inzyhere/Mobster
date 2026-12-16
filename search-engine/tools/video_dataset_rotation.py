@@ -22,6 +22,8 @@ def cached_seed_files(work):
     uncommitted partition, and never follow a checkpoint outside this root.
     """
     root=Path(work)/"datasets"
+    if root.is_symlink():
+        raise ValueError("invalid dataset root")
     if not root.is_dir():
         return []
     paths=[]
