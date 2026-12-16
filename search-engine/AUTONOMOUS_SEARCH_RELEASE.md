@@ -306,3 +306,44 @@ failing missing-license regression. The simulated TimeoutError warning
 in the concurrent demand test is expected and the test passed.
 The full backend suite and actual external-provider search have not yet
 been run on this checkout. No production mutation or deployment verified.
+
+## Global open-web architecture correction
+
+Owner requires independent global, updated video search, not a closed set
+of media provider catalogues. Google-inspired stages are discover, crawl,
+validate, index, recrawl and serve; demand discovery supplements rather than
+replaces a continuously maintained corpus. See:
+- https://developers.google.com/search/docs/fundamentals/how-search-works
+- https://developers.google.com/search/docs/appearance/video
+- https://www.commoncrawl.org/get-started
+- https://www.commoncrawl.org/url-index
+
+Owner's real Termux run at db6d0c8: ten successful provider lookups,
+two of five queries with results, four automatically indexed and visible
+videos. Archive supplied 81 relevant hints but no indexed records. The
+result is a failed coverage gate, not a successful release.
+
+First independent bootstrap implementation: video_open_web.py samples a
+bounded prefix of a rotating WAT file from the latest Common Crawl release
+and extracts watch-shaped page URLs and anchor links across origins.
+Reuses existing verifier, persistence, background executor and shared
+PostgreSQL budget. It writes only independently verified metadata; no
+automatic editorial grant or public safety classification. Off by default
+(MOBSTER_OPEN_WEB_DISCOVERY); one reservation every six hours, at most two
+origin validations per reservation. This is a small feasibility stage,
+not a comprehensive crawl, keyword search over Common Crawl, or an
+always-on global index. Three new fixture tests are committed but unrun.
+No live snapshot run or production deployment yet.
+
+Required next: measure live open-web seed extraction and indexing,
+implement scalable resumable URL frontier and freshness scheduling using
+existing infrastructure rather than a parallel search engine, improve
+generic watch-page discovery, establish automated independent safety
+evidence and authorized broad keyword discovery. Keep query intent,
+video-only results, rights, robots/opt-out, zero-spend, and existing
+block/revocation constraints. Google Custom Search JSON API is scheduled
+to discontinue January 1, 2027; do not depend on it as the permanent
+global index. Do not describe provider catalogue aggregation or a tiny
+snapshot sample as global coverage. Release acceptance is relevant real
+results across multiple languages, domains and fresh topics, measured
+latency, recrawl/withdrawal and full regression verification.
