@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "backend")]
 
 from video_lifecycle import lifecycle, checked_snapshot
+from video_ingestion import read_lines
 from mobster.crawled_video_snapshot import directory_manifest, directory_batches, import_snapshot
 from mobster.migrations import apply_migrations, migration_status
 from mobster.video_index import search_index
@@ -85,6 +86,10 @@ def main():
     source.add_argument("--parquet", type=Path)
     source.add_argument("--rotate-from-sample", type=Path,
                         help="reuse a prior download plan as exclusions and acquire one distinct partition")
+    source.add_argument("--candidate-file", type=Path,
+                        help="reuse an already extracted local discovery candidate file; no dataset download")
+    parser.add_argument("--cycles", type=int, default=1,
+                        help="bounded acquisition cycles, respecting the existing 300-second interval")
     parser.add_argument("--dataset-mib", type=int, default=768,
                         help="maximum MiB for the explicitly requested new partition")
     parser.add_argument("--snapshot-only", type=Path, help="evaluate an existing local export without any crawl or network acquisition")
@@ -96,10 +101,12 @@ def main():
     if len(args.compare_snapshot) > 3:
         parser.error("at most three comparison snapshots")
     if args.snapshot_only is None and (args.binary is None or
-            (args.parquet is None and args.rotate_from_sample is None)):
+            (args.parquet is None and args.rotate_from_sample is None and args.candidate_file is None)):
         parser.error("--binary and a discovery source are required for acquisition")
-    if args.snapshot_only and args.rotate_from_sample:
-        parser.error("snapshot-only verification cannot download a partition")
+    if not 1 <= args.cycles <= 6:
+        parser.error("verification supports one to six acquisition cycles")
+    if args.snapshot_only and (args.rotate_from_sample or args.candidate_file or args.parquet or args.cycles != 1):
+        parser.error("snapshot-only verification cannot acquire discovery inputs")
     if not 1 <= args.dataset_mib <= 2048:
         parser.error("invalid dataset budget")
     for key in ("DATABASE_URL", "MOBSTER_DATABASE_URL"):
@@ -126,6 +133,11 @@ def main():
             report(stage="discovery_input", mode="distinct_partition",
                    collection=plan["crawl"], max_download_mib=args.dataset_mib,
                    historical_seeds_used=bool(args.bootstrap_snapshot))
+        elif args.candidate_file is not None:
+            seeds = args.candidate_file.resolve()
+            report(stage="discovery_input", mode="cached_candidates",
+                   candidates=len(read_lines(seeds)), dataset_download=False)
+            candidate_files.append(seeds)
         else:
             seeds = work / "direct-publisher-seeds.txt"
             if not seeds.exists():
@@ -137,13 +149,18 @@ def main():
         report(stage="bootstrap", historical_hints=len(hints), live_validation_required=True)
         result = lifecycle(args.binary, root / "data", work, None, candidate_files,
                            auto_discover=True, wat=False, federated=False,
-                           pages=150, seconds=300, snapshot_hints=hints, **dataset_options)
-        report(stage="acquisition", exported=result.get("exported_records"),
+                           pages=150, seconds=300, snapshot_hints=hints,
+                           cycles=args.cycles, interval=300, **dataset_options)
+        # A later idle cycle can have no export; retain the last actual
+        # export from this invocation, never silently substitute old data.
+        exported = result.get("latest_snapshot") or result.get("last_exported_snapshot")
+        records = result.get("exported_records") if result.get("latest_snapshot") else result.get("last_exported_records")
+        report(stage="acquisition", exported=records, cycles=args.cycles,
                frontier=result.get("frontier"), production_modified=False)
-        if not result.get("latest_snapshot") or not result.get("exported_records"):
+        if not exported or not records:
             report(passed=False, blocker="zero_primary_video_exports", batch_search="not_run")
             return 2
-        snapshot = checked_snapshot(work, result["latest_snapshot"])
+        snapshot = checked_snapshot(work, exported)
     manifest = directory_manifest(snapshot)
     now = datetime.now(timezone.utc)
     if args.compare_snapshot:
