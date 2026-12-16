@@ -34,6 +34,34 @@ class DiscoveryCycleTests(unittest.TestCase):
         self.assertTrue(is_watch(url))
         self.assertEqual(merge_seeds([[url,"https://media.example.org/blog/v/article"]],{"media.example.org"}),[url])
 
+    def test_collection_routes_and_weak_origin_budget(self):
+        from video_discovery_cycle import is_watch
+        for route in ("videos/topic/featured/", "videos/topic/viewed/",
+                      "video/browse/conference/", "videos/topic/rated/"):
+            self.assertFalse(is_watch("https://a.org/"+route))
+        direct = ["https://a.org/watch/"+str(i) for i in range(20)]
+        alias = ["https://www.a.org/watch/"+str(i) for i in range(20)]
+        other = "https://b.org/watch/1"
+        strong = "https://a.org/programs/lecture"
+        selected = merge_seeds([direct+alias+[other]], {"a.org","www.a.org","b.org"},
+                               metadata_candidates=[strong])
+        self.assertEqual(len(selected),10)
+        self.assertIn(strong,selected)
+        self.assertIn(other,selected)
+
+    def test_observed_link_expansion_is_bounded(self):
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)
+            with closing(sqlite3.connect(path/"frontier.sqlite")) as db, db:
+                db.execute("CREATE TABLE frontier(url,host,depth,state,discovered_at)")
+                db.executemany("INSERT INTO frontier VALUES(?,?,?,?,?)",[
+                    ("https://a.org/watch/"+str(i),"a.org",1,"queued",i) for i in range(25)])
+                db.execute("INSERT INTO frontier VALUES(?,?,?,?,?)",
+                           ("https://b.org/watch/one","b.org",1,"queued",1))
+            seeds=reviewed_frontier_candidates(path,{"a.org","b.org"})
+            self.assertEqual(len(seeds),5)
+            self.assertIn("https://b.org/watch/one",seeds)
+
     def test_seed_balance_and_review_boundary(self):
         urls=["https://a.org/watch/1","https://a.org/watch/2","https://b.org/watch/1",
               "https://evil.org/watch/1","https://a.org/search/videos/x"]
