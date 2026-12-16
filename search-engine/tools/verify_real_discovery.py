@@ -78,18 +78,18 @@ def main():
             for query in QUERIES:
                 start = time.monotonic()
                 with connect() as db:
-                    before, _ = search_index(db, query, 0, 10, safe_only=True)
+                    before, _ = search_index(db, query, 0, 10, public_index=True)
                     state, ticket = service.consider(db, query, before)
                 future = service.dispatch(ticket)
                 outcome = future.result(timeout=180) if future is not None else state
                 with connect() as db:
-                    rows, _ = search_index(db, query, 0, 10, safe_only=True)
+                    rows, _ = search_index(db, query, 0, 10, public_index=True)
                     matches = rank(query, rows)
                     indexed = db.execute("SELECT count(*) FROM mobster_video_search_document").fetchone()[0]
-                    visible = db.execute("SELECT count(*) FROM mobster_general_video_search_document").fetchone()[0]
+                    visible = db.execute("SELECT count(*) FROM mobster_public_video_search_document").fetchone()[0]
                 check = {"query": query, "initial_results": len(rank(query, before)),
                          "discovery": outcome, "indexed_total": indexed,
-                         "visible_total": visible, "results": [
+                         "public_visible_total": visible, "results": [
                              {"title": item["title"], "url": item["url"]} for item in matches],
                          "elapsed_ms": round((time.monotonic()-start)*1000)}
                 checks.append(check)
