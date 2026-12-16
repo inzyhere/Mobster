@@ -63,6 +63,7 @@ def publisher_inventory(data, approved, extra, *, now=None, exploration_limit=0)
     """Read observed links and queued watch URLs; never fetch unknown hosts."""
     now = int(time.time()) if now is None else now
     reviewed = {group(h) for h in approved}
+    approved = set(approved)
     evidence = defaultdict(set)
     counts = Counter()
     examples = {}
@@ -73,17 +74,17 @@ def publisher_inventory(data, approved, extra, *, now=None, exploration_limit=0)
             for src,dst in db.execute("""SELECT source_host,destination_host FROM host_link_edges
                      WHERE last_seen_at>=? ORDER BY last_seen_at DESC,source_host,destination_host
                      LIMIT 100000""",(now-30*86400,)):
-                if src in approved and group(dst) not in reviewed:
+                if src in approved and dst not in approved:
                     evidence[dst].add(group(src))
             for url,host in db.execute("""SELECT url,host FROM frontier WHERE depth>0
                      AND state IN ('queued','done') ORDER BY discovered_at DESC,url LIMIT 100000"""):
-                if group(host) not in reviewed and candidate_host(url)==host and is_watch(url) and url not in seen:
+                if host not in approved and candidate_host(url)==host and is_watch(url) and url not in seen:
                     seen.add(url)
                     counts[host]+=1
                     examples.setdefault(host,url)
     for url in extra:
         host=candidate_host(url)
-        if host and group(host) not in reviewed and is_watch(url) and url not in seen:
+        if host and host not in approved and is_watch(url) and url not in seen:
             seen.add(url)
             counts[host]+=1
             examples.setdefault(host,url)
@@ -91,7 +92,7 @@ def publisher_inventory(data, approved, extra, *, now=None, exploration_limit=0)
     # includes hosts with at least one video-shaped URL.
     # Stable digest breaks equal-evidence ties without concentrating crawl
     # scope in alphabetically adjacent publisher names.
-    ranked=sorted(counts,key=lambda h:(-len(evidence[h]),-min(counts[h],50),
+    ranked=sorted(counts,key=lambda h:(group(h) in reviewed,-len(evidence[h]),-min(counts[h],50),
                                       hashlib.sha256(h.encode()).digest(),h))
     # The display inventory is bounded, but a nomination pass can reserve
     # an independent sample of low-evidence origins beyond the first page.
@@ -100,8 +101,11 @@ def publisher_inventory(data, approved, extra, *, now=None, exploration_limit=0)
         raise ValueError("invalid exploration limit")
     selected=ranked[:MAX_INVENTORY]
     if exploration_limit:
-        singletons=[h for h in ranked if counts[h]==1 and not evidence[h]]
-        selected=list(dict.fromkeys([*selected,*singletons[:exploration_limit]]))
+        singletons=[h for h in ranked if group(h) not in reviewed and counts[h]==1 and not evidence[h]]
+        # A known base/www group is not the same as an authorized exact
+        # origin. Keep real candidate URLs on the other origin discoverable.
+        aliases=[h for h in ranked if group(h) in reviewed]
+        selected=list(dict.fromkeys([*selected,*singletons[:exploration_limit],*aliases[:exploration_limit]]))
     return [{"host":h,"observed_linking_publishers":len(evidence[h]),
              "candidate_observations":counts[h],"example_url":examples[h],
              "status":"review_required"} for h in selected]
