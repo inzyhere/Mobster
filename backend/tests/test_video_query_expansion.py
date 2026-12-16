@@ -61,6 +61,37 @@ class VideoQueryExpansionTests(unittest.TestCase):
         self.assertIn(("kahani","gaana"),variants(["कहानी","गाना"]))
         self.assertEqual(variants(["unknownname","2026"]),[("unknownname","2026")])
 
+    def test_single_edit_spelling_recall_preserves_other_words(self):
+        from backend.mobster.video_query_expansion import spelling_match
+        for query in ("pyhton", "pythn", "pythonn", "pythom"):
+            self.assertTrue(spelling_match([query, "tutorial"], ["python", "tutorial"]))
+        self.assertFalse(spelling_match(["pyhton", "tutoral"], ["python", "tutorial"]))
+        self.assertFalse(spelling_match(["pyhton", "tutorial"], ["python", "cooking"]))
+        self.assertFalse(spelling_match(["pyhton", "2026"], ["python", "2026"]))
+        self.assertFalse(spelling_match(["car"], ["carp"]))
+        self.assertFalse(spelling_match(["हिंदी"], ["हिन्दी"]))
+
+    def test_spelling_rank_keeps_literal_first(self):
+        exact=row("Pyhton tutorial","https://example.org/watch/1",provider="Index")
+        corrected=row("Python tutorial","https://example.org/watch/2",provider="Index")
+        wrong=row("Python cooking","https://example.org/watch/3",provider="Index")
+        self.assertEqual([r["url"] for r in rank("pyhton tutorial",[corrected,wrong,exact])],
+                         [exact["url"],corrected["url"]])
+
+    def test_spelling_query_is_bound_and_disabled_for_numbered_intent(self):
+        from backend.mobster.video_query_expansion import spelling_tsquery
+        db=MagicMock()
+        cur=db.cursor.return_value.__enter__.return_value
+        cur.fetchall.return_value=[]
+        search_index(db,"pyhton tutorial",1,10,public_index=True)
+        sql,params=cur.execute.call_args.args
+        self.assertIn("FROM mobster_public_video_search_document",sql)
+        self.assertIn(spelling_tsquery(["pyhton","tutorial"]),params)
+        self.assertNotIn("pyhton",sql)
+        self.assertEqual(params[-2:],(11,10))
+        search_index(db,"pyhton 2026",0,10,public_index=True)
+        self.assertNotIn(" OR title_tokens @@ to_tsquery",cur.execute.call_args.args[0])
+
     def test_prefix_retrieval_only_for_autocomplete(self):
         db=MagicMock()
         cur=db.cursor.return_value.__enter__.return_value
