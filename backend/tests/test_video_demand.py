@@ -328,6 +328,33 @@ class DurableTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT state FROM mobster_video_demand').fetchone(), ('limited',))
             self.assertEqual(coverage(db)['general'], 0)
 
+    def test_existing_index_discovers_new_origins_automatically(self):
+        from backend.mobster.video_crawl_runner import nominate_indexed_origins
+        from backend.mobster.crawled_video_snapshot import import_snapshot
+        from datetime import datetime, timezone
+        fresh = 'https://fresh.example.org'
+        disabled = 'https://disabled.example.org'
+        stamp = datetime.now(timezone.utc)
+        with self.connect() as db:
+            register(db, disabled, watch=True)
+            db.execute("UPDATE mobster_video_crawl_source SET enabled=false WHERE origin=%s",
+                       (disabled,))
+            docs = []
+            for origin in (fresh, disabled, ORIGIN):
+                url = origin + '/watch/2'
+                docs.append((identity(url), url, url, origin[8:], 'Ocean currents',
+                             origin+'/picture.jpg', 180, None, None, None, stamp))
+            import_snapshot(db, docs)
+            self.assertEqual(nominate_indexed_origins(db), 1)
+            self.assertEqual(nominate_indexed_origins(db), 0)
+            self.assertEqual(db.execute(
+                "SELECT enabled,watch_allowed,editorial_ratings,discovery_source "
+                "FROM mobster_video_crawl_source WHERE origin=%s",(fresh,)
+            ).fetchone(),(True,True,False,'open-web'))
+            self.assertFalse(db.execute(
+                "SELECT enabled FROM mobster_video_crawl_source WHERE origin=%s",(disabled,)
+            ).fetchone()[0])
+
     def test_open_web_origin_nomination_preserves_operator_decisions(self):
         from backend.mobster.video_crawl_runner import nominate_open_web
         fresh = 'https://fresh.example.org'
