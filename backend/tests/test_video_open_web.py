@@ -4,7 +4,7 @@ import gzip
 import json
 import unittest
 
-from backend.mobster.video_open_web import CATALOGUE, DATA, choose_wat, extract_urls
+from backend.mobster.video_open_web import CATALOGUE, DATA, choose_wat, extract_urls, snapshot_candidates
 
 
 def record(page, links=(), kind='response'):
@@ -37,6 +37,21 @@ class OpenWebTests(unittest.TestCase):
             {'path': 'A@/href', 'url': 'https://127.0.0.1/watch/private'}]))
         self.assertEqual(extract_urls(raw), (a, b))
         self.assertEqual(extract_urls(raw, limit=1), (a,))
+
+    def test_snapshot_candidates_reuses_fixed_archive_seed_source(self):
+        path = 'crawl-data/CC-MAIN-2026-47/segments/1234.0/wat/CC-MAIN-test.wat.gz'
+        url = 'https://publisher.example.org/watch/one'
+        calls = []
+        def reader(source, limit):
+            calls.append(source)
+            if source == CATALOGUE:
+                return json.dumps([{'id': 'CC-MAIN-2026-47'}]).encode()
+            if source.endswith('/wat.paths.gz'):
+                return gzip.compress((path + '\n').encode())
+            return gzip.compress(record(url))
+        self.assertEqual(snapshot_candidates(reader=reader), (url,))
+        self.assertEqual(calls, [CATALOGUE, DATA+'crawl-data/CC-MAIN-2026-47/wat.paths.gz',
+                                 DATA+path])
 
     def test_nonresponse_and_nonvideo_ignored(self):
         raw = gzip.compress(record('https://example.org/watch/one', kind='request') +
