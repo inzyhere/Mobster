@@ -8,6 +8,26 @@ from video_discovery_cycle import merge_seeds, publisher_inventory, cycle, revie
 
 
 class DiscoveryCycleTests(unittest.TestCase):
+    def test_wat_nonstandard_seed_and_partial_queue_acknowledgement(self):
+        import json
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            work=root/"work"
+            work.mkdir()
+            state=work/"wat-discovery.json"
+            first="https://a.org/programs/ocean"
+            second="https://b.org/programs/forest"
+            state.write_text(json.dumps({"version":1,"next_due":500,"urls":[first,second]}))
+            def ingest(binary,data,exports,seeds,approved,**kwargs):
+                self.assertEqual(seeds,[first])
+                return {"snapshot":"example-snapshot","acknowledged_seeds":[first]}
+            result=cycle(root/"binary",root/"data",work,["a.org"],[first,second],
+                         wat_candidates=[first,second],wat_state=state,
+                         run_discovery=lambda *a,**k:[],run_ingestion=ingest)
+            self.assertEqual(result["wat_acknowledged"],1)
+            self.assertEqual(json.loads(state.read_text())["urls"],[second])
+            self.assertFalse(result["database_applied"])
+
     def test_open_web_short_video_path_candidates(self):
         from video_discovery_cycle import is_watch, merge_seeds
         url="https://media.example.org/v/conference-talk"
