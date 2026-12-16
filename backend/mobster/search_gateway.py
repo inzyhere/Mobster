@@ -235,11 +235,12 @@ class SearchGateway:
                         # delay a cache hit, and never serve unverified hints.
                         if self.live_wait and not result[0] and future is not None:
                             try:
-                                future.result(timeout=3.0)
+                                outcome = future.result(timeout=3.0)
                             except FutureTimeout:
                                 discovery_state = 'discovering'
                             else:
-                                discovery_state = 'partial'
+                                if outcome in ('complete','partial','limited','unavailable'):
+                                    discovery_state = outcome
                             with self.index_connection_factory() as db:
                                 with db.cursor() as cur:
                                     cur.execute("SET LOCAL statement_timeout='1000ms'")
