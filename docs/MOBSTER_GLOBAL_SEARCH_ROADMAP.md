@@ -66,17 +66,19 @@ freshness without measured evidence.
 ## Current audited checkpoint — milestone execution
 
 Stage 1 remains the active milestone. Subsequent-stage code exists but no
-stage is declared complete by implementation alone. The last native
-verification at 12b520c passed 144 Python and 234 Rust tests, including
-native metadata and contextual retrieval regressions. The latest real
-acquisition at 090e138 selected/acknowledged 580 seeds, produced 214
-eligible primary identities (+34 compared with the previous primary
-snapshot), and added one primary indexed domain relative to that snapshot.
-Combined with two historical snapshots: 978 public records, 22 domains,
-20/20 exact-title controls, 1/26 nonempty original intent probes (only
-historical matches), 0/8 optional mixed-language probes. Metadata-only
-replay did not grow coverage. Mean original-workload latency 31.98ms
-versus 10.63ms previously; cause unmeasured. Semantic not configured.
+stage is declared complete by implementation alone. Native metadata
+verification at 12b520c passed 144 Python and 234 Rust tests. Latest
+actual acquisition at 242309e passed 110 Python tests, acknowledged
+404 + 329 seeds across two cycles, and produced 256 eligible primary
+identities (+42 compared with the previous 214), two new indexed domains.
+Combined with historical snapshots: 1020 public records, 24 domains,
+20/20 exact-title controls, 1/26 nonempty original probes (only historical
+matches), 0/8 optional mixed-language probes. WAT unavailable, global CDX
+zero candidates. Final round archived zero pages after widespread DNS
+failures; final logged frontier 0 ready, 1198 pending. Mean original
+workload latency 39.49ms, predominantly SQL. Semantic not configured
+in the preceding metadata run. No production modification. See detailed
+native evidence below for scope and limitations.
 
 | Stage | Current disposition |
 | --- | --- |
@@ -89,17 +91,14 @@ versus 10.63ms previously; cause unmeasured. Semantic not configured.
 | 7 | NOT PASSED: structural batch false; relevance and full cross-component checks outstanding |
 | 8 | PENDING: no merge/deploy until release evidence; last known rehearsal schema 090 and production 060 are historical observations, not a current ledger check |
 
-The following historical action was executed; see the latest Stage 1 native acquisition evidence below. A consolidated native acquisition run on the retained
-Termux corpus, using the current source-fairness changes, ordinary sitemap
-discovery and explicitly bounded WAT/global CDX alongside cached candidates.
-Profile the same retrieval workload, compare the previous primary snapshot,
-and inspect source selection, acknowledgements, new identities/domains,
-query attribution and timing. Optional semantic/mixed-language diagnostics
-do not add release requirements. Do not add speculative improvements to
-later stages while this evidence is missing. If runtime is inaccessible,
-state the blocker and use one consolidated native execution rather than
-repeatedly asking for small tests. No new numerical gate or arbitrary
-category filter is introduced here.
+Next milestone evidence must come from a real resumed acquisition when
+the retained native frontier and network are available. Use existing
+cached data, the corrected bounded WAT multi-file path and global CDX;
+compare against the latest primary snapshot, not the older 214-record
+baseline. Collect source yield and retrieval timing with refreshed local
+planner statistics. No later-stage feature loop and no new numerical
+release gate. Do not bypass retry schedules or require repeated manual
+minor tests. Optional language and semantic diagnostics remain non-gating.
 
 Historical checkpoint (retained): Stage 1 is in progress, not complete. The existing repository already has
 Rust crawl/recrawl, SQLite frontier, WARC/Tantivy, snapshot export/import,
@@ -1941,3 +1940,34 @@ Debian DNS failure and no available pip distribution. DNS lookup also
 failed for github.com, data.commoncrawl.org, pypi.org and static.rust-lang.org.
 No toolchain installed. No new native run, user command, production write,
 merge, APK or bulk download this turn. Stage 1 remains incomplete.
+
+
+### Correct local WAT acquisition breadth and source failure handling
+
+Audited current PR head e183615, AGENTS, roadmap/replacement/release
+documents, latest complete native log and actual WAT/CDX/lifecycle source.
+The local lifecycle's default WAT callback used a single file even
+though the existing sampler supports eight distinct files. Latest
+WAT acquisition failed; its precise failure cause is not established.
+949b65d activates the existing eight-prefix maximum in the local
+operator lifecycle (up to 16 MiB WAT payload, plus existing bounded
+catalogue/manifest reads). Backend default remains one file.
+97b01f2 stops additional archive file reads on shared DNS failure,
+429/503 or an explicit Retry-After header. Ordinary per-file failures
+still permit successful partial samples. Source-wide failure discards
+uncommitted partial hints from that invocation; prior acknowledged
+frontier work remains untouched. The local checkpoint persists the
+longer of its 1800-second failure delay and server Retry-After; no
+retry bypass. Regression tests added in f8b2b45 and 465e867.
+
+Actually executed seven focused unittest cases in
+/tmp/mobster_wat_checkpoint_check.py (0.002s), using the copied sample
+function and changed checkpoint delay branch with mocked read/hint
+helpers. All passed: direct/wrapped DNS failure, throttling, partial
+timeout, ordinary HTTP failure, all-timeout behavior, numeric/date
+Retry-After, and default minimum failure delay. This is not full
+repository execution or live WAT acquisition. Rechecked local environment:
+cargo, rustc, postgres, initdb, psycopg, pgserver, duckdb unavailable;
+DNS for GitHub, PyPI and data.commoncrawl.org fails. No live requests
+or actual coverage gain verified. No production write, merge, APK,
+new bulk download, owner command or stage transition.
