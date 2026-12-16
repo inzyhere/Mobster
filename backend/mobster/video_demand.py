@@ -175,11 +175,14 @@ class Discovery:
             tasks = {task: p for p in allowed if (task := self.submit(p, word)) is not None}
             successes = 0
             withheld = False
+            queued_total = 0
             for task in as_completed(tasks, timeout=8):
                 provider = tasks[task]
                 try:
                     matches = rank(query, task.result())
                 except Exception as error:
+                    logging.warning('Video discovery provider=%s failed=%s',
+                                    provider.name, type(error).__name__)
                     headers = getattr(error, 'headers', None)
                     retry = headers.get('Retry-After') if headers else None
                     seconds = (int(retry) if retry and retry.isdecimal() and len(retry)<9
@@ -208,13 +211,18 @@ class Discovery:
                     queued = enqueue(db, urls, 2, key)
                 if queued:
                     self.wake.set()
-                withheld |= bool(matches) and not queued
+                queued_total += queued
+                withheld |= bool(matches) and queued < len(matches)
                 successes += 1
                 state = 'partial'
                 logging.info('video discovery provider=%s eligible_hints=%d queued=%d',
                              provider.name, len(urls), queued)
             if successes == len(self.sources) and successes:
-                state = 'limited' if withheld else 'complete'
+                # This lookup started because verified coverage was insufficient.
+                # Provider completion is not verification or a searchable result.
+                state = 'partial' if queued_total else 'limited'
+            logging.info('Video discovery outcome=%s providers=%d/%d queued=%d withheld=%s',
+                         state, successes, len(self.sources), queued_total, withheld)
         except Exception:
             logging.warning('Video discovery interrupted')
         finally:
