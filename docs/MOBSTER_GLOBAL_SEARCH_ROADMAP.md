@@ -1610,3 +1610,46 @@ or production write, merge, dataset or model download, APK.
 Latest measured 978 public records, 22 domains and 1/26 nonempty
 queries unchanged. Combined lexical/semantic evaluation still
 requires native execution and a provisioned local model.
+
+
+### Optional lexical / semantic component comparison — 2026-12-16
+
+Audited AGENTS, roadmap, release/replacement notes, canonical
+comparison (base 82857c2), draft #161 at 34fdf94, current
+independent verifier, gateway lane allocation, semantic module
+and optional schema. Existing verifier only measures lexical
+retrieval. 994d61d adds explicitly requested --semantic-evaluation:
+reuse configured local E5 and existing pgvector optional schema
+in the disposable native PostgreSQL instance, bounded backfill
+(default 64 batches of 16; soft 180 seconds, configurable within
+100 batches/600 seconds), count current public embeddings and
+compare semantic and fused top ten against lexical results.
+Preserve raw lexical candidates when invoking the existing
+ranker so contextual evidence is not lost. Report added unique
+identities, recovered empty queries, per-query comparison time
+and unavailable status. No new discovery seeds, model downloads,
+provider calls, user settings, or runtime search implementation.
+f4e4073 and ce223fe isolate optional SQL errors and statement
+timeouts from lexical checks. The mandatory lexical structural
+gate and separate non-gating mixed-language diagnostics remain
+unchanged. This is a component comparison using up to ten
+candidates from each lane, NOT actual gateway page allocation,
+latency, relevance judgments or release verification.
+
+c688278 adds three repository regression cases. Executed seven
+local unittest cases in 0.011 seconds using copied current
+prepare_semantic and semantic_comparison helpers, mocked
+configuration, database/encoder retrieval and a fixture ranker:
+missing configuration, bounded backfill, setup failure, raw
+context preservation, empty-query recovery, identity dedup and
+optional recall failure. All passed. This does not execute the
+actual E5 encoder, PostgreSQL, pgvector, full ranker or main
+verifier. Container check confirmed no postgres, cargo, psycopg,
+onnxruntime, sentence_transformers or pgserver. Mandatory
+migrations 093–094 and the optional schema remain unapplied.
+Latest real measured result remains 978 public records/22 domains
+and 1/26 original probes. Next consolidate native tests and
+re-export richer metadata from retained data before another
+live discovery run. Optional model absence is not a new core
+requirement. No owner command, production changes, merge, APK,
+dataset or model download in this iteration.
