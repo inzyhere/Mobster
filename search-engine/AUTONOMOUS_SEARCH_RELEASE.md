@@ -1112,3 +1112,27 @@ dependencies, all passed. Full current-branch tests, WAT network
 acquisition and native integration remain unexecuted. This fixes a
 routing gap, not measured corpus growth or contextual ranking. No
 production changes, migrations, APK, merge or deployment.
+
+## Origin and validation queue starvation repair
+
+Audited AGENTS, roadmap, replacement/release docs, existing registry,
+WAT acquisition, maintenance and durable watch queue. Existing registry
+entries previously consumed the eight-origin nomination budget, which
+could prevent new publishers from ever being selected in repeated
+discovery batches. Commit f14e451 preserves ordered distinct candidates
+(up to 128 origins), excludes all existing registry entries in SQL
+before LIMIT 8, and locks inserts in deterministic origin order.
+Operator decisions and disabled origins are preserved. Exact inserted
+SQL tested on a temporary clone of the rehearsal registry with 9
+existing and 9 new origins: successive calls inserted 8, 1, 0;
+disabled and editorial operator rows unchanged, final count 18.
+
+Commit f1fbcdc filters up to 128 distinct watch candidates against
+the existing enabled/watch-allowed registry before applying the
+24-job budget, so ineligible origins no longer consume those slots.
+Regression tests c7e5e9a added for both starvation paths; native Python
+suite not executed. No schema change, new service, production write,
+deployment, APK or merge. WAT batches exceeding available registration
+or queue capacity may still lose deferred hints; durable preservation
+of those hints and live corpus growth remain unverified. Actual
+contextual relevance remains a separate outstanding issue.
