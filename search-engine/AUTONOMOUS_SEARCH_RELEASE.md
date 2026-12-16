@@ -779,3 +779,31 @@ read-only SQL remains available. Genuine publisher authorization and
 defensible safety evidence are the operational blockers, not Termux
 execution. Do not label all imported records general, or equate
 readiness diagnostics with automated audiovisual moderation.
+
+## Owner-directed removal of mandatory positive-review search gate
+
+Reviewed existing roadmap, AGENTS, replacement and release docs, gateway,
+lexical/vector/semantic retrieval, demand scheduler, source registry,
+and actual rehearsal view. Owner explicitly rejects mandatory registration,
+editorial ratings and positive review as prerequisites for public metadata
+search. Migration 091 creates a separate public metadata view, leaving
+the general certification view intact. Public view requires fresh
+primary-watch metadata and excludes disabled origins and all current
+stored restricted/blocked decisions even if their review expiry passed.
+Unknown is not labelled safe; no stream or download grant. Retrieval
+source selector shared across lexical, semantic and vector lanes, and
+gateway uses same policy for autocomplete and first-page refresh; raw
+Rust fallback stays disabled. WSGI selects public_index=True. Existing
+strict mode remains for callers requiring certification.
+
+Read-only Neon rehearsal verification of exact migration SELECT: 624
+eligible records across 20 domains, versus prior zero general-visible.
+This is SQL-level candidate count, not tested API result count or content
+safety guarantee. SELECT-only nine-case fixture admitted registered,
+unregistered, unknown and general rows and excluded blocked, restricted,
+disabled, withdrawn and stale rows. No persistent fixtures, migration
+application or production change. Native regression f399702 added but
+not executed. Migration 40f155b; lexical 99e8c4f, vector f6b9901, semantic
+cea047b, gateway 11d4f42, WSGI 997e2aa. Explicit publisher-grant checks
+for network crawling and automatic origin acquisition remain unchanged
+in this step. No false approval or blanket automatic publisher trust.
