@@ -46,14 +46,26 @@ def sample_paths(paths, count):
     return [paths[(2*i+1)*len(paths)//(2*count)] for i in range(count)]
 
 
-def choose_partitions(paths, count, budget, size_of):
+def choose_partitions(paths, count, budget, size_of, *, excluded=()):
     """Try spaced partitions first; inspect at most 32 object headers.
 
     Never download data here. Return exactly count files or report the
     smallest measured feasible total, rather than suggesting count=0.
     """
-    primary = sample_paths(paths, count)
-    candidates = list(dict.fromkeys(primary + sample_paths(paths, min(len(paths), max(8, count * 2)))))
+    excluded=set(excluded)
+    remaining=[path for path in paths if path not in excluded]
+    primary = sample_paths(remaining, count)
+    candidates = list(dict.fromkeys(primary + sample_paths(remaining, min(len(remaining), max(8, count * 2)))))
+    # Rotation previously excluded a file but still selected another near
+    # the same midpoint. For a single new partition, prefer a distant
+    # manifest-ID stratum, subject to the existing object-size budget.
+    # Partition IDs are a spread heuristic, not verified geography.
+    if excluded and count == 1:
+        positions={path:i for i,path in enumerate(paths)}
+        used=[positions[path] for path in excluded if path in positions]
+        if used:
+            candidates.sort(key=lambda path:(-min(abs(positions[path]-i) for i in used),
+                                             positions[path]))
     measured = []
     for path in candidates:
         size = size_of(path)
@@ -196,8 +208,7 @@ def acquire(crawl, destination, count=1, max_mib=512, *, opener=None, plan_only=
     else:
         if not plan_only and destination.exists() and any(destination.iterdir()):
             raise ValueError("nonempty destination without a download plan")
-        remaining=[path for path in paths if path not in set(excluded)]
-        chosen=choose_partitions(remaining,count,max_mib*MIB,size_of)
+        chosen=choose_partitions(paths,count,max_mib*MIB,size_of,excluded=excluded)
     if plan_only:
         return {"crawl":crawl,"partitions":[{"source":BASE+p,"bytes":n}
                 for p,n in chosen],"bytes":sum(n for _,n in chosen),"plan_only":True,"indexed":False}
