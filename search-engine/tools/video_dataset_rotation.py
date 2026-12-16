@@ -15,6 +15,51 @@ from video_ingestion import read_lines
 MAX_PARTITIONS=32
 
 
+def cached_seed_files(work):
+    """Find completed local rotation inputs, without acquiring any data.
+
+    Only published checkpoints count. Never ingest a partially downloaded or
+    uncommitted partition, and never follow a checkpoint outside this root.
+    """
+    root=Path(work)/"datasets"
+    if not root.is_dir():
+        return []
+    paths=[]
+    for directory in sorted(root.iterdir()):
+        if not CRAWL.fullmatch(directory.name) or not directory.is_dir():
+            continue
+        if directory.is_symlink():
+            raise ValueError("invalid dataset directory")
+        checkpoint=directory/"rotation.json"
+        if not checkpoint.exists():
+            continue
+        if checkpoint.is_symlink():
+            raise ValueError("invalid dataset checkpoint")
+        with checkpoint.open("rb") as stream:
+            raw=stream.read(65537)
+        if len(raw)>65536:
+            raise ValueError("oversized rotation checkpoint")
+        state=json.loads(raw)
+        if not isinstance(state,dict) or state.get("crawl")!=directory.name:
+            raise ValueError("invalid rotation collection")
+        completed=state.get("completed")
+        if not isinstance(completed,list) or len(completed)>MAX_PARTITIONS:
+            raise ValueError("invalid rotation checkpoint")
+        for i,item in enumerate(completed):
+            name=f"partition-{i:03d}"
+            if (not isinstance(item,dict) or item.get("directory")!=name
+                    or type(item.get("candidates")) is not int
+                    or not 0<=item["candidates"]<=5000):
+                raise ValueError("invalid completed partition")
+            partition=directory/name
+            seeds=partition/"seeds.txt"
+            if partition.is_symlink() or seeds.is_symlink() or not seeds.is_file():
+                raise ValueError("completed dataset seeds unavailable")
+            paths.append(seeds.resolve())
+    return paths
+
+
+
 def rotate(work,crawl,*,max_mib=768,max_partitions=4,existing=(),download=acquire,extract=select_candidates_cli):
     if not CRAWL.fullmatch(crawl) or not 1<=max_mib<=2048 or not 1<=max_partitions<=MAX_PARTITIONS:
         raise ValueError("invalid dataset rotation budget")
