@@ -1416,3 +1416,54 @@ the new field; updated binary build/re-export necessary at
 consolidated verification, not requested from owner now.
 No production write, merge, APK or new download. Stage 1
 remains incomplete.
+
+
+### Persist publisher descriptions in existing serving index — 2026-12-16
+
+Audited AGENTS, roadmap, replacement/release notes, canonical
+comparison (base 82857c2), draft #161 at 7fe23fc, latest complete
+native log, migrations 090–092, snapshot importer and callers
+(verification, lifecycle and live watch frontier), provider
+admission, legacy imports, lexical/semantic retrieval contracts
+and affected tests. Default-branch code search returned no
+matches; audit of other writers was based on fetched relevant
+modules, not a complete repository checkout.
+
+444124c adds migration 093: nullable bounded video_description
+on the existing serving table, appended to both existing
+projection views without changing their predicates. b7e3bce
+retains validated publisher text (1024 UTF-8 bytes maximum) in
+the existing snapshot upsert, accepting both older eleven-field
+live-watch rows and enriched twelve-field rows. Same-observation
+legacy replay does not erase known metadata when key source
+fields agree; an explicit empty description clears it; newer
+observations replace or clear it; older observations and
+cross-domain conflicts remain rejected. a989d1c allows an
+otherwise identical record to fill missing description within
+a shard. Observation remains the final tuple field.
+
+33c909a, 16c8590 and c23384b clear stale descriptions in audited
+provider replacement, definitive withdrawal and legacy import
+paths. No new index, backend, provider requirement or admission
+criteria. fc8becd updates regression coverage including a
+disposable native PostgreSQL migration/upsert/view case.
+
+Actually executed eight unittest fixtures in 0.086s in the
+container, using manually copied normalization and import
+functions and their actual upsert SQL with only bind-marker
+translation against in-memory SQLite. All eight passed:
+legacy enrichment, identical replay, old observation rejection,
+newer missing metadata, explicit empty, changed title, domain
+conflict, malformed metadata/row. This is a SQL behavior proxy,
+NOT PostgreSQL execution. Native PostgreSQL/psycopg and Rust
+toolchain unavailable; migration 093, actual projection views,
+new native regression and full repository suite not executed.
+No production or rehearsal database was modified.
+
+Description persistence implemented in source; lexical and
+semantic retrieval still title-only. Next integrate description
+recall into the shared retrieval/ranking contract without
+relaxing exact title, episode/number constraints or access
+policy. No owner command, new download, merge, deployment or
+APK. Last measured 978 public records, 22 domains and 1/26
+nonempty queries unchanged. Stage 1 remains incomplete.
