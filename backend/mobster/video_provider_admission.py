@@ -200,7 +200,10 @@ def refresh_peer_once(connect, *, verifier=verify_peer):
             FROM mobster_video_search_document d
             JOIN mobster_video_search_safety_review r USING(canonical_key)
             LEFT JOIN mobster_video_crawl_source s ON s.origin='https://'||d.domain
-            WHERE r.review_source=%s AND r.classification='general'
+            LEFT JOIN mobster_video_provider_budget b ON b.provider=
+                'peer-renewal:'||encode(sha256(convert_to(d.canonical_key,'UTF8')),'hex')
+            WHERE (b.provider IS NULL OR b.next_at<=now())
+              AND r.review_source=%s AND r.classification='general'
               AND r.rating_origin IS NULL
               AND d.admission_kind='primary_watch'
               AND r.reviewed_observed_at=d.observed_at
@@ -232,7 +235,7 @@ def refresh_peer_once(connect, *, verifier=verify_peer):
                 chosen = (key, stamp, hint)
                 break
         cur.execute("""DELETE FROM mobster_video_provider_budget
-            WHERE provider LIKE 'peer-renewal:%%' AND next_at<now()-interval '7 days'""")
+            WHERE left(provider,13)='peer-renewal:' AND next_at<now()-interval '7 days'""")
     if chosen is None:
         return False
     key, stamp, hint = chosen
