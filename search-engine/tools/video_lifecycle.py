@@ -269,13 +269,15 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
               dataset_crawl=None,dataset_mib=768,dataset_partitions=4,existing_samples=(),
               archive_parquet=(),archive_limit=120,archive_mib=24,run_archive=bootstrap,
               federated=False,run_catalogue=discover_with_bootstrap,lightweight_cdx=None,run_cdx=sample_cdx,
-              run_topics=discover_topics,wat=False,run_wat=None):
+              run_topics=discover_topics,wat=False,run_wat=None,snapshot_hints=()):
     if not 1<=cycles<=96 or not 300<=interval<=86400:
         raise ValueError("invalid cycle/interval bounds")
     if host_file is None and not auto_discover:
         raise ValueError('supply initial hosts or enable automatic discovery')
     if wat and not auto_discover:
         raise ValueError('WAT requires automatic discovery')
+    if snapshot_hints and (not auto_discover or len(snapshot_hints)>128):
+        raise ValueError('snapshot hints require bounded automatic discovery')
     if encoder is not None and not dsn:
         raise ValueError("embedding backfill requires explicit rehearsal publication")
     data,work=Path(data).resolve(),Path(work).resolve()
@@ -342,7 +344,16 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
                     extra.extend(u for path in paths for u in read_lines(path))
                     stage="discovery"
                 options=dict(max_maps=max_maps,pages=pages,seconds=seconds)
-                archive_urls=[]
+                # Historical primary-video observations are discovery hints,
+                # never fresh validation or automatic publication.
+                archive_urls=[u for u in dict.fromkeys(snapshot_hints)
+                              if public_url(u) and candidate_host(u) and not document_page(u)
+                              and candidate_host(u) not in ('youtube.com','youtu.be')
+                              and not candidate_host(u).endswith('.youtube.com')]
+                if archive_urls:
+                    options["archive_candidates"]=archive_urls
+                    extra.extend(archive_urls)
+                    print(json.dumps({"historical_video_hints":len(archive_urls)}),flush=True)
                 archive_status=None
                 if archive_parquet:
                     stage="archive"
@@ -352,8 +363,8 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
                     source=Path(archive_parquet[n%len(archive_parquet)]).resolve()
                     info=source.stat()
                     key=hashlib.sha256(f"{source}:{info.st_size}:{info.st_mtime_ns}".encode()).hexdigest()[:24]
-                    archive_urls=run_archive([source],work/"archive-bootstrap"/key,binary,
-                                             limit=archive_limit,max_mib=archive_mib,allow_partial=True)
+                    archive_urls=list(dict.fromkeys([*archive_urls,*run_archive([source],work/"archive-bootstrap"/key,binary,
+                                             limit=archive_limit,max_mib=archive_mib,allow_partial=True)]))
                     progress=work/"archive-bootstrap"/key/"archive-progress.json"
                     archive_status=json.loads(progress.read_text()).get("status") if progress.exists() else "unknown"
                     options["archive_candidates"]=archive_urls
