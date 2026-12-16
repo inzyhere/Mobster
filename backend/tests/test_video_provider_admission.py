@@ -80,8 +80,15 @@ class ArchiveAdmissionTests(unittest.TestCase):
         self.assertEqual(calls, ['https://archive.org/robots.txt',
                                  'https://archive.org/metadata/ocean-test'])
 
-    def test_reject_unlicensed_restricted_wrong_identity_or_nonmovie(self):
-        for changes in ({'licenseurl': None}, {'access-restricted-item': 'true'},
+    def test_public_metadata_does_not_require_media_reuse_license(self):
+        for license_url in (None, 'https://creativecommons.org/licenses/by-nc/4.0/'):
+            with self.subTest(license_url=license_url):
+                record, calls = self.verify(changes={'licenseurl': license_url})
+                self.assertEqual(record[4], 'Ocean currents')
+                self.assertEqual(len(calls), 2)
+
+    def test_reject_restricted_wrong_identity_or_nonmovie(self):
+        for changes in ({'access-restricted-item': 'true'},
                         {'identifier': 'other'}, {'mediatype': 'texts'}, {'private': True}):
             with self.subTest(changes=changes):
                 self.assertIsNone(self.verify(changes=changes)[0])
