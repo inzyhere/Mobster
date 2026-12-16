@@ -14,7 +14,7 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 from urllib.parse import urlsplit
 from .video_search import public_url,document_page,row,identity,episode,tokens,_EPISODE,watch_page,specific_video_metadata,cjk_query_parts,suggestion_terms,season_intent,entity_terms
-from .video_query_expansion import variants
+from .video_query_expansion import concept_groups
 
 MAX_XML=10*1024*1024
 MAX_ROWS=5000
@@ -148,7 +148,8 @@ def search_index(connection,query,page,count,*,safe_only=False,public_index=Fals
     if not terms: return [],False
     term=" ".join(terms[:24])
     season,number=episode(query) or (None,None)
-    alternatives = [" ".join(v) for v in variants(terms[:24])[1:]] if requested_season is None else []
+    groups = concept_groups(terms[:24]) if requested_season is None else ()
+    alternatives = any(len(group)>1 for group in groups)
     normalized=unicodedata.normalize("NFKC",query).casefold().strip()
     cjk_parts,other_parts=cjk_query_parts(query) if requested_season is None else ([],[])
     cjk=bool(cjk_parts)
@@ -201,18 +202,21 @@ def search_index(connection,query,page,count,*,safe_only=False,public_index=Fals
         elif alternatives:
             # Construct only fixed SQL fragments, bind every text argument.
             # Exact hits sort before expanded hits even on subsequent pages.
-            conditions = " OR ".join("title_tokens @@ plainto_tsquery('simple',%s)" for _ in alternatives)
+            conditions = " && ".join(
+                "(" + " || ".join("plainto_tsquery('simple',%s)" for _ in group) + ")"
+                for group in groups)
+            alias_params = tuple(word for group in groups for word in group)
             cur.execute(f"""SELECT title,watch_url,thumbnail_url,duration_seconds,published_at
                 FROM {source}
                 WHERE admission_kind='primary_watch'
                   AND observed_at >= now()-interval '30 days'
-                  AND (title_tokens @@ plainto_tsquery('simple',%s) OR """+conditions+""")
+                  AND title_tokens @@ ("""+conditions+""")
                 ORDER BY (title_tokens @@ plainto_tsquery('simple',%s)) DESC,
                     (lower(normalize(title,NFKC))=%s) DESC,
                     (title_tokens @@ phraseto_tsquery('simple',%s)) DESC,
                     ts_rank_cd(title_tokens,plainto_tsquery('simple',%s)) DESC,
                     published_at DESC NULLS LAST,canonical_key
-                LIMIT %s OFFSET %s""",(term,*alternatives,term,normalized,term,term,count+1,page*count))
+                LIMIT %s OFFSET %s""",(*alias_params,term,normalized,term,term,count+1,page*count))
         elif season is None:
             # Apply the strongest lexical intent signals across the eligible
             # corpus before LIMIT/OFFSET, not just within each returned page.
