@@ -234,6 +234,17 @@ def pending_wat(work, *, acquire=None, now=None):
                 or any(not public_url(u) or document_page(u) or video_navigation_url(u)
                        for u in state["urls"])):
             raise ValueError("invalid WAT checkpoint")
+    # Pending hints are not a durable crawl queue. Only the Rust frontier
+    # owns admitted jobs. Expire unacknowledged hints after 24 hours so one
+    # permanently rejected seed cannot prevent fresh snapshot discovery.
+    expires=state.get("expires_at",state["next_due"]+64800)
+    if type(expires) is not int:
+        raise ValueError("invalid WAT expiry")
+    if state["urls"] and now>=expires:
+        print(json.dumps({"wat_status":"expired_pending","retired_hints":len(state["urls"])}),flush=True)
+        state["urls"]=[]
+        state["next_due"]=now
+        atomic_write(path,json.dumps(state).encode())
     if state["urls"] or state["next_due"]>now:
         return path,state["urls"]
     try:
@@ -247,7 +258,8 @@ def pending_wat(work, *, acquire=None, now=None):
         delay=1800
     else:
         delay=21600
-    atomic_write(path,json.dumps({"version":1,"next_due":now+delay,"urls":urls}).encode())
+    atomic_write(path,json.dumps({"version":1,"next_due":now+delay,
+                                  "expires_at":now+86400,"urls":urls}).encode())
     return path,urls
 
 
