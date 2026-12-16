@@ -272,6 +272,29 @@ class DurableTests(unittest.TestCase):
                 WHERE canonical_key=%s""", (expiry, record[0])).fetchone()[0])
             self.assertEqual(coverage(db)['general'], 1)
 
+    def test_strict_web_admission_requires_two_signals_and_preserves_blocks(self):
+        from backend.mobster.video_provider_admission import (inspect_public_watch,
+            persist_screened_watch, eligible_web_screening)
+        url = 'https://strict.example.org/watch/1'
+        html = page(license='https://creativecommons.org/licenses/by/4.0/').replace(ORIGIN, 'https://strict.example.org')
+        parser = WatchPage(url)
+        parser.feed(html)
+        record, rating = inspect_public_watch({'url': url}, observer=lambda *_: (parser.observation(), 2))
+        self.assertEqual(rating, 'TV-G')
+        self.assertIsNotNone(record)
+        for provider, value in [('tavily', 'G'), ('unknown', 'TV-G'), ('google', None), ('brave', 'PG')]:
+            self.assertFalse(eligible_web_screening(provider, value))
+        with self.connect() as db:
+            self.assertFalse(persist_screened_watch(db, record, provider='tavily', rating=rating))
+            self.assertTrue(persist_screened_watch(db, record, provider='google', rating=rating))
+            self.assertEqual(coverage(db)['general'], 1)
+            stamp = db.execute('SELECT observed_at FROM mobster_video_search_document WHERE canonical_key=%s',
+                               (record[0],)).fetchone()[0]
+            apply_reviews(db, [dict(canonical_key=record[0], observed_at=stamp.isoformat(),
+                                    classification='blocked')], source='test')
+            self.assertFalse(persist_screened_watch(db, record, provider='brave', rating=rating))
+            self.assertEqual(coverage(db)['general'], 0)
+
     def test_automatic_public_index_does_not_grant_general_visibility(self):
         from backend.mobster.video_provider_admission import verify_public_watch, persist_public_watch
         url = 'https://new.example.org/watch/1'
