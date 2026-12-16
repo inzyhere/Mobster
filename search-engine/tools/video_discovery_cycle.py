@@ -13,7 +13,7 @@ import time
 from urllib.parse import urlsplit, unquote, parse_qsl, urlencode, urlunsplit
 
 from discover_video_publishers import approved_hosts, atomic_write, discover, acknowledge
-from video_ingestion import candidate_host, is_navigation, read_lines, ingest, frontier_status, RECRAWL_AGE_SECONDS
+from video_ingestion import candidate_host, is_navigation, read_lines, ingest, frontier_status
 from mobster.video_search import public_url, document_page
 from mobster.video_discovery_urls import canonical_youtube_watch
 from federated_video_catalogue import acknowledge_catalogue
@@ -147,8 +147,7 @@ def reviewed_frontier_candidates(data, approved):
                     continue
                 # Existing depth-zero jobs own retry and recrawl scheduling.
                 if seed!=url and db.execute(
-                        "SELECT 1 FROM frontier WHERE url=? AND depth=0 "
-                        "AND state IN ('queued','leased','done') LIMIT 1",(seed,)).fetchone():
+                        "SELECT 1 FROM frontier WHERE url=? AND depth=0 LIMIT 1",(seed,)).fetchone():
                     continue
                 seen.add(seed)
                 lanes[host].append(seed)
@@ -157,28 +156,25 @@ def reviewed_frontier_candidates(data, approved):
             for h in sorted(lanes) if i<len(lanes[h])][:MAX_SEEDS]
 
 
-def fresh_direct_hints(data, urls, *, now=None):
-    """Let the persistent frontier own active and recently completed seeds.
+def fresh_direct_hints(data, urls):
+    """Reserve direct weak slots for new seeds or depth-positive promotions.
 
-    Filter only direct weak inputs before their per-host budget is spent.
-    Source-acknowledged inputs retain their existing acknowledgement path.
-    Due recrawls and failure recovery remain the Rust frontier's responsibility.
+    The native frontier owns every existing explicit seed, including stale
+    completed and terminal failed jobs. Re-enqueue cannot reset these jobs.
+    Source-acknowledged inputs retain their independent acknowledgement path.
     """
     urls=list(dict.fromkeys(urls))
     path=Path(data)/"frontier.sqlite"
     if not path.exists() or not urls:
         return urls
-    now=int(time.time()) if now is None else now
     suppressed=set()
     with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=5)) as db:
         for start in range(0,len(urls),400):
             batch=urls[start:start+400]
             placeholders=",".join("?" for _ in batch)
             for url, in db.execute(
-                    "SELECT url FROM frontier WHERE depth=0 AND url IN ("+placeholders+") "
-                    "AND (state IN ('queued','leased') OR "
-                    "(state='done' AND completed_at>?))",
-                    (*batch,now-RECRAWL_AGE_SECONDS)):
+                    "SELECT url FROM frontier WHERE depth=0 AND url IN ("+placeholders+")",
+                    batch):
                 suppressed.add(url)
     return [url for url in urls if url not in suppressed]
 
