@@ -30,3 +30,38 @@ class CoverageDeltaTests(unittest.TestCase):
             "reobserved_identities": 1, "domains_not_in_baselines": ["c.org"],
             "new_identities_on_new_domains": 1,
         })
+
+
+    def test_rotation_uses_only_new_partition_and_never_publishes(self):
+        import json
+        import sys
+        from tempfile import TemporaryDirectory
+        from types import ModuleType
+        from verify_independent_search import main
+
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            prior=root/"prior"
+            prior.mkdir()
+            (prior/"download-plan.json").write_text(json.dumps({
+                "crawl":"CC-MAIN-2026-47", "partitions":[{"path":"old.parquet"}]}))
+            argv=["verify","--root",str(root/"new"),
+                  "--binary",str(root/"node"),
+                  "--rotate-from-sample",str(prior),"--dataset-mib","512"]
+            with patch.object(sys,"argv",argv), \
+                 patch.dict(sys.modules,{"psycopg":ModuleType("psycopg")}), \
+                 patch("verify_independent_search.native_available",return_value=True), \
+                 patch("verify_independent_search.lifecycle",return_value={
+                     "latest_snapshot":None,"exported_records":0}) as run, \
+                 patch("verify_independent_search.report"):
+                self.assertEqual(main(),2)
+            self.assertEqual(run.call_args.args[4],[])
+            options=run.call_args.kwargs
+            self.assertEqual(options["dataset_crawl"],"CC-MAIN-2026-47")
+            self.assertEqual(options["dataset_mib"],512)
+            self.assertEqual(options["dataset_partitions"],1)
+            self.assertEqual(options["existing_samples"],[prior.resolve()])
+            self.assertEqual(options["snapshot_hints"],[])
+            self.assertFalse(options["wat"])
+            self.assertFalse(options["federated"])
+            self.assertNotIn("dsn",options)
