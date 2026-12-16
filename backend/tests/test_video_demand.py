@@ -12,7 +12,7 @@ from backend.mobster.search_gateway import SearchGateway
 from backend.mobster.video_demand import Discovery, insufficient
 from backend.mobster.video_crawl_runner import register
 from backend.mobster.video_index import import_documents
-from backend.mobster.video_discovery_providers import keyword, providers, Provider, public_words
+from backend.mobster.video_discovery_providers import keyword, providers, Provider, public_words, lookup_phrase
 from backend.mobster.video_frontier import enqueue, claim, finish, run_one
 from backend.mobster.video_safety_review import apply_reviews, coverage
 from backend.mobster.video_search import identity, rank, row
@@ -80,6 +80,13 @@ class WatchTests(unittest.TestCase):
             self.assertEqual(len(keyword(query).split()), 1)
         with patch.dict(os.environ, {'MOBSTER_BRAVE_SEARCH_KEY':'unused'}, clear=True):
             self.assertEqual([p.name for p in providers()], ['sepia', 'archive'])
+
+    def test_full_public_lookup_preserves_entity_and_episode(self):
+        self.assertEqual(lookup_phrase('  Shah Rukh Khan '), 'shah rukh khan')
+        self.assertEqual(lookup_phrase('Suits season 1 episode 6'), 'suits season 1 episode 6')
+        self.assertIsNone(lookup_phrase('my patient record'))
+        self.assertIsNone(lookup_phrase('alice@example.org'))
+        self.assertIsNone(lookup_phrase('Suits season 1 5551234'))
 
     def test_season_only_discovery_preserves_privacy_boundary(self):
         self.assertEqual(public_words('Suits season 1'), ['suits'])
