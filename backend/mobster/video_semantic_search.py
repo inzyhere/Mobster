@@ -108,14 +108,15 @@ def refresh_batch(connection,encoder,*,limit=16,after_key=None):
             "next_after_key":records[-1][0] if len(records)==limit else None}
 
 
-def recall(connection,encoder,threshold,query,page,count,*,safe_only=False):
+def recall(connection,encoder,threshold,query,page,count,*,safe_only=False,public_index=False):
     if not 0.0<threshold<1.0 or not 0<=page<=100 or not 1<=count<=20:
         raise ValueError("invalid semantic bounds")
     # Exact episodes, identifiers/numbers and very short queries stay lexical.
     if episode(query) or any(ch.isdigit() for ch in query) or len(query.strip())<3:
         return [],False
     vector=encoder.encode([query],query=True)[0]
-    source="mobster_general_video_search_document" if safe_only else "mobster_video_search_document"
+    from .video_index import retrieval_source
+    source=retrieval_source(safe_only=safe_only,public_index=public_index)
     with connection.cursor() as cur:
         cur.execute(f"""SELECT d.title,d.watch_url,d.thumbnail_url,d.duration_seconds,d.published_at,
                 1-(v.embedding <=> %s::vector) AS similarity
