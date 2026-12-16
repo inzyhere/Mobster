@@ -103,8 +103,15 @@ class VideoIndexTests(unittest.TestCase):
         self.assertLess(sql.index("lower(normalize(title,NFKC))"),
                         sql.index("phraseto_tsquery"))
         self.assertLess(sql.index("phraseto_tsquery"),sql.index("LIMIT"))
-        self.assertEqual(args,("camera lenses","Camera lenses","camera lenses",
-                               "camera lenses","camera lenses",11,20))
+        # Both words qualify for bounded spelling expansion. Assert the
+        # actual concept groups, original-query predicate and ordering.
+        self.assertEqual(args[:2],("camera","lenses"))
+        self.assertIn("to_tsquery('simple',%s)",sql)
+        self.assertEqual(args[3:],
+                         ("Camera lenses","camera lenses","camera","lenses",
+                          "camera lenses","camera lenses","camera lenses",11,20))
+        self.assertEqual(sql.count("%s"),len(args))
+        self.assertIn(" & lenses",args[2])
 
     def test_expanded_search_prioritizes_original_query_before_phrase_and_limit(self):
         db=MagicMock()
@@ -115,8 +122,16 @@ class VideoIndexTests(unittest.TestCase):
         order=sql.split("ORDER BY",1)[1]
         self.assertLess(order.index("plainto_tsquery"),order.index("phraseto_tsquery"))
         self.assertLess(order.index("phraseto_tsquery"),order.index("LIMIT"))
-        self.assertIn("कहानी india",args)
-        self.assertEqual(args[-2:],(11,10))
+        # Alternatives bind each concept independently: (story OR its
+        # aliases) AND india, rather than a list of whole-query variants.
+        self.assertEqual(args[:6],("kahani","story","कहानी","کہانی","kahaani","india"))
+        self.assertIn(") && (",sql)
+        self.assertIn(" | ",args[6])
+        self.assertEqual(args[7:],
+                         ("kahani india","kahani india","kahani","story",
+                          "कहानी","کہانی","kahaani","india",
+                          "kahani india","kahani india","kahani india",11,10))
+        self.assertEqual(sql.count("%s"),len(args))
 
     def test_native_parser_recall_preserves_punctuation_and_entities(self):
         db=MagicMock()
