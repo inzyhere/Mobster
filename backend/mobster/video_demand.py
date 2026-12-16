@@ -14,7 +14,7 @@ import time
 import unicodedata
 import uuid
 
-from .video_discovery_providers import lookup_phrase, providers, public_words
+from .video_discovery_providers import crawlable_hint, lookup_phrase, providers, public_words
 from .video_frontier import enqueue, enqueue_indexed, promote_discovery_hints, run_one
 from .video_search import episode, rank, row, tokens, _EPISODE
 from .video_watch import target
@@ -301,7 +301,7 @@ class Discovery:
                     for hit in matches:
                         if web_attempts >= 2:
                             break
-                        if not open_web_target(hit['url'], metadata_evidence=hit.get('_metadata_evidence') is True):
+                        if not open_web_target(hit['url'], metadata_evidence=crawlable_hint(hit)):
                             continue
                         # Respect explicit registry decisions before the immediate
                         # publisher fetch, not only when attempting persistence.
@@ -351,7 +351,7 @@ class Discovery:
                         # Filter each candidate before using the existing metadata-
                         # evidence route; unstructured hints retain URL checks.
                         urls = [r['url'] for r in matches if open_web_target(
-                            r['url'], metadata_evidence=r.get('_metadata_evidence') is True)]
+                            r['url'], metadata_evidence=crawlable_hint(r))]
                         nominate_open_web(db, urls, metadata_evidence=True)
                         queued = enqueue(db, urls, 2, key, metadata_evidence=True,
                                          hint_titles={r['url']:r['title'] for r in matches if r['url'] in urls})

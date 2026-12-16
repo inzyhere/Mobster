@@ -198,11 +198,13 @@ def inspect_public_watch(hit, *, observer=None, public_metadata=False):
     """Verify publisher evidence; a public listing is not a reuse grant.
 
     Keep the historical explicit-license requirement for the strict lane.
-    Only a server-validated provider hint may carry structured-path evidence.
+    Only server-produced search hints may nominate opaque paths; the original
+    public page must still independently prove primary-video evidence.
     """
     from .video_watch import observe, target
+    from .video_discovery_providers import crawlable_hint
     url = hit.get('url')
-    if not isinstance(url, str) or not target(url, metadata_evidence=hit.get('_metadata_evidence') is True):
+    if not isinstance(url, str) or not target(url, metadata_evidence=crawlable_hint(hit)):
         return None, None
     p = urlsplit(url)
     origin = 'https://' + p.hostname

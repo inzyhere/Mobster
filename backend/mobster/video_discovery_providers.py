@@ -93,7 +93,12 @@ def _request(url, headers, body=None, *, timeout=3):
     return json.loads(raw)
 
 
-def _hints(items, field, *, structured_video=False):
+def crawlable_hint(hit):
+    """Opaque page paths may enter validation, never the serving index."""
+    return hit.get('_metadata_evidence') is True or hit.get('_web_page_hint') is True
+
+
+def _hints(items, field, *, structured_video=False, public_web_pages=False):
     if not isinstance(items, list) or len(items)>20:
         raise ValueError('invalid discovery response')
     for item in items:
@@ -112,12 +117,14 @@ def _hints(items, field, *, structured_video=False):
                 isinstance(obj.get(k), str) and obj[k].strip()
                 for k in ('thumbnailurl', 'embedurl', 'contenturl', 'duration'))
             for obj in objects[:20])
-        if not target(url, metadata_evidence=evidence):
+        if not target(url, metadata_evidence=evidence or public_web_pages):
             continue
         hit = row(item.get('title'), url, provider='candidate')
         if hit:
             if evidence:
                 hit['_metadata_evidence'] = True
+            elif public_web_pages and not target(url):
+                hit['_web_page_hint'] = True
             yield hit
 
 
@@ -146,12 +153,16 @@ def firecrawl(word):
     """
     body = json.dumps({'query':word+' video','limit':12,
                        'sources':[{'type':'web'}],'safe':True,
+                       # These hosts already have a different access policy:
+                       # do not waste this direct publisher HTML search lane on
+                       # URLs it cannot fetch. No fixed included publisher list.
+                       'excludeDomains':['youtube.com','youtu.be'],
                        'timeout':5000}).encode()
     data = _request('https://api.firecrawl.dev/v2/search',
                     {'Content-Type':'application/json'}, body, timeout=7)
     if data.get('success') is not True or not isinstance(data.get('data'), dict):
         raise ValueError('invalid web discovery response')
-    return _hints(data['data'].get('web', []), 'url')
+    return _hints(data['data'].get('web', []), 'url', public_web_pages=True)
 
 
 def tavily_key():

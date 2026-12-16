@@ -216,14 +216,19 @@ class WatchTests(unittest.TestCase):
         response = {'success':True,'data':{'web':[
             {'url':'https://unseen.example.org/watch/lesson','title':'Ocean currents'},
             {'url':'https://second.example.org/videos/lecture','title':'Ocean lesson'},
+            {'url':'https://third.example.org/programs/lecture','title':'Ocean lecture'},
             {'url':'https://unseen.example.org/articles/ocean','title':'Article'},
             {'url':'https://127.0.0.1/watch/private','title':'Private'}]}}
         with patch.dict(os.environ, {'MOBSTER_FREE_URL_DISCOVERY':'firecrawl'}, clear=True), \
              patch('backend.mobster.video_discovery_providers._request',return_value=response) as request:
             provider = next(p for p in providers() if p.name=='firecrawl')
             self.assertTrue(provider.web_hints)
-            self.assertEqual([r['url'] for r in provider.lookup('ocean currents')],
-                             ['https://unseen.example.org/watch/lesson','https://second.example.org/videos/lecture'])
+            rows = list(provider.lookup('ocean currents'))
+            self.assertEqual([r['url'] for r in rows],
+                             ['https://unseen.example.org/watch/lesson','https://second.example.org/videos/lecture',
+                              'https://third.example.org/programs/lecture'])
+            self.assertTrue(rows[2]['_web_page_hint'])
+            self.assertNotIn('_metadata_evidence', rows[2])
             endpoint, headers, body = request.call_args.args
             self.assertEqual(endpoint,'https://api.firecrawl.dev/v2/search')
             self.assertEqual(headers,{'Content-Type':'application/json'})
@@ -231,6 +236,7 @@ class WatchTests(unittest.TestCase):
             self.assertEqual(query['query'],'ocean currents video')
             self.assertNotIn('scrapeOptions',query)
             self.assertNotIn('includeDomains',query)
+            self.assertEqual(query['excludeDomains'],['youtube.com','youtu.be'])
         with patch.dict(os.environ,{},clear=True):
             self.assertNotIn('firecrawl',[p.name for p in providers()])
 

@@ -174,9 +174,22 @@ scrape options, or quota circumvention. See https://docs.firecrawl.dev/rate-limi
 and https://www.firecrawl.dev/search. Availability and result quality must be
 measured in live gateway requests with the catalogue lanes disabled.
 No new service, manual
-publisher registry, ranking engine or duplicate index. Native and live
-verification pending at this implementation checkpoint; no claim that a
-random WAT sample finds arbitrary searches or matches Google's breadth.
+publisher registry, ranking engine or duplicate index. Build #9 at e5272d4: 66/66 native demand, provider admission and WAT tests
+passed. Two live gateway queries with video catalogues disabled got 9
+and 8 web hints (5/6 relevant according to the shared ranker), 2 and 0
+eligible direct publisher candidates, zero verified visible results in
+25.103s and 7.039s. Eight actual WAT files, no failures, zero strong
+evidence hints, 16 shape hints; six origins nominated and 12 jobs queued.
+At the second response seven origins, 14 typed frontier jobs, zero public
+domains. Build process passed; release gate failed. Thus do not declare
+Stage 1 complete. The measured bottleneck is between search hints and
+original-publisher observation. Generic web candidates with opaque public
+paths may enter the bounded existing validator without being called
+structured evidence; explicit content/access/robots checks and independent
+primary-video evidence remain binding. The web-only search request skips
+the hosts already excluded from direct HTML crawl by the pre-existing
+YouTube policy, not from the overall engine; no included publisher list.
+Actual live improvement from this change is unverified until rerun.
 
 Historical checkpoint (retained): Stage 1 is in progress, not complete. The existing repository already has
 Rust crawl/recrawl, SQLite frontier, WARC/Tantivy, snapshot export/import,

@@ -21,7 +21,8 @@ from backend.tests.native_postgres import NativePostgres, native_available
 from backend.mobster.migrations import apply_migrations, migration_status
 from backend.mobster.video_demand import Discovery
 from backend.mobster.search_gateway import SearchGateway
-from backend.mobster.video_discovery_providers import Provider, providers
+from backend.mobster.video_discovery_providers import Provider, providers, crawlable_hint
+from backend.mobster.video_crawl_runner import open_web_target
 from backend.mobster.video_index import search_index
 from backend.mobster.video_search import rank
 import psycopg
@@ -53,7 +54,10 @@ def main():
             event = {"provider": provider.name, "query": query}
             try:
                 rows = list(provider.lookup(query))
-                event.update(hints=len(rows), relevant_hints=len(rank(query, rows)))
+                ranked = rank(query,rows)
+                event.update(hints=len(rows), relevant_hints=len(ranked),
+                             relevant_domains=sorted({r['domain'] for r in ranked}),
+                             crawlable_hints=sum(open_web_target(r['url'], metadata_evidence=crawlable_hint(r)) for r in ranked))
                 return rows
             except Exception as exc:
                 event.update(error=type(exc).__name__)
@@ -122,12 +126,13 @@ def main():
                     jobs = db.execute("SELECT count(*) FROM mobster_video_watch_job").fetchone()[0]
                     hints = db.execute("SELECT count(*) FROM mobster_video_watch_job WHERE hint_terms IS NOT NULL").fetchone()[0]
                     domains = db.execute("SELECT count(DISTINCT domain) FROM mobster_public_video_search_document").fetchone()[0]
+                    outcomes = dict(db.execute("SELECT coalesce(outcome,'pending'),count(*) FROM mobster_video_watch_job GROUP BY 1").fetchall())
                 check = {"query":query,"initial_results":len(rank(query,before)),
                          "first_response_results":len(first['results']),
                          "first_discovery":first.get('discovery'),"discovery":result.get('discovery'),
                          "polls":polls,"indexed_total":indexed,"public_visible_total":visible,
                          "public_visible_before":before_total,"automatic_origins":origins,
-                         "durable_watch_jobs":jobs,"topic_hints":hints,"public_domains":domains,"results":[
+                         "durable_watch_jobs":jobs,"topic_hints":hints,"public_domains":domains,"watch_outcomes":outcomes,"results":[
                              {"title":item["title"],"url":item["url"]} for item in result['results']],
                          "elapsed_ms":round((time.monotonic()-start)*1000)}
                 checks.append(check)
