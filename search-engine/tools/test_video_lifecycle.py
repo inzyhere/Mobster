@@ -8,6 +8,23 @@ from video_lifecycle import lifecycle, checked_database_url, expand_scope, updat
 
 
 class LifecycleTests(unittest.TestCase):
+
+    def test_wat_operator_sampling_and_persisted_server_backoff(self):
+        import json
+        from urllib.error import HTTPError
+        from video_lifecycle import pending_wat
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            error=HTTPError("https://data.commoncrawl.org/",429,"busy",
+                            {"Retry-After":"7200"},None)
+            with patch("mobster.video_open_web.snapshot_candidates",side_effect=error) as acquire:
+                path,urls=pending_wat(root,now=100)
+                self.assertEqual(urls,[])
+                acquire.assert_called_once_with(samples=8)
+                self.assertEqual(json.loads(path.read_text())["next_due"],7300)
+                self.assertEqual(pending_wat(root,now=4000)[1],[])
+                acquire.assert_called_once()
+
     def test_wat_batch_persists_until_acknowledged_and_respects_due(self):
         import json
         from video_lifecycle import pending_wat
