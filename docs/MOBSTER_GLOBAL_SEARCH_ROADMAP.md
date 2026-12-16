@@ -492,3 +492,48 @@ or size bounds; never bypass those bounds. Reuse checkpoints if
 interrupted. Existing crawler data preserved. The representative
 query evaluation is on this run's snapshot alone, not the union of
 all historic corpora. Stage 1 incomplete.
+
+
+### Distinct partition acquired; drain existing candidate pool — 2026-12-16
+
+Owner Termux at ffb4d41: 54/54 focused tests passed. Distinct
+CC-MAIN-2026-47 partition downloaded (584.3 MiB), interrupted
+at 465.5 MiB and successfully resumed. Extracted 3221 URL hints
+across 566 registered domains. In isolated mobster-global-broad-v1
+root, 12 provisional origins added, 94 sitemap candidates from
+one host, 183 combined seeds acknowledged, 40 processed, 28 archived,
+24 general-index operations, 42 seconds. Frontier ready 0, pending
+155, done 28, failed 0; the trace reports origin/network cooldowns.
+Snapshot 1797411017217336223 contains three public eligible records
+from www.packingmach.com, all absent from 764 parser-eligible
+comparison identities. One of one sampled title controls passed;
+all ten representative queries empty, mean 7.83 ms. No production
+change. The candidate pool is not exhausted; no additional partition
+download is warranted on this evidence. 566 refers to registered
+domains in extracted hints, not validated publishers.
+
+Reaudited AGENTS, roadmap, replacement/release notes, draft PR #161
+at ffb4d41, scope expansion, cycle/ingestion, lifecycle, dataset
+rotation and verifier/test contracts. Keep origin cooldowns, robots,
+existing 12-origin per-cycle nomination budget, 150-job/300-second
+soft crawl budget and all admission rules. 62ac6b3 exposes cached
+automatically extracted seed files and one-to-six existing lifecycle
+cycles with 300-second spacing in the local-only verification harness.
+1001613 retains the last actual export from the same invocation
+when a later cycle is idle, without changing publication decisions
+or reading stale results from prior invocations. 40ea096 and
+6ed2c73 add regression fixtures. New tests have not been executed:
+direct Git DNS resolution failed; postgres/initdb/duckdb not installed
+in the assistant runtime.
+
+Next: three bounded cycles against the same broad-v1 data/work root
+and its existing dataset partition-000/seeds.txt, not the old K/L
+partition, with no dataset redownload, no historical bootstrap,
+no new crawler build or additional service. Compare against the
+current broad-v1 snapshot, latest old-root snapshot and historical
+continuous-index snapshot; evaluate the cumulative broad-v1 export
+in disposable C.UTF-8 PostgreSQL. Report per-cycle frontier states
+and actual eligible identity/domain gain. Multi-cycle continuation
+is a bounded acquisition experiment, not a completed autonomous
+production scheduler. Stage 1 and representative search coverage
+remain incomplete. No production writes, merge, APK or paid service.
