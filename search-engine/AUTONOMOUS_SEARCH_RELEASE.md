@@ -728,3 +728,27 @@ evidence collection through the existing durable watch frontier, establish
 a defensible general-audience screening policy and measure actual
 search-visible results. No new index, fake safety records, source code
 change, merge or production deployment in this checkpoint.
+
+## Fair automatic validation backfill
+
+Audited AGENTS, roadmap, replacement/release docs, current demand scan,
+watch-frontier queue, observation and editorial grants, and disposable
+PostgreSQL tests. Old maintenance selected the newest 128 records
+globally, then truncated valid URL hints at 24; high-volume publishers
+could repeatedly crowd out smaller ones. The existing frontier now owns
+enqueue_indexed: enabled/watch-allowed origins only, fresh metadata,
+64 candidates per origin, excludes already queued records and origins
+at the 2000-job cap; a bounded 512-row shortlist ordered by backlog
+and within-origin rank, then round-robin valid targets up to 24 jobs.
+Demand maintenance reuses that helper. No additional worker, queue,
+schema or admission policy. Existing per-origin lease, retry and
+editorial rating checks still apply. A nonstandard URL rejected by
+target() is still not queued; origins with only invalid hints or very
+large source registries need further pagination and performance work.
+New PostgreSQL regression checks a 40-record origin and one-record
+origin, exclusion of disabled/unregistered origins, repeat backfill,
+and zero fabricated general-audience decisions. Code a60b1f6,
+ea3d66d; test a03742f. Test execution pending. This improves scheduling
+of existing genuine evidence collection, not independent audiovisual
+moderation, and cannot open the 749-record corpus without valid
+evidence and publisher grants. No production change or CI.
