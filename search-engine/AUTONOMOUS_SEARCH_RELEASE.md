@@ -642,3 +642,24 @@ Next actual crawl: use existing video_ingestion.py on the latest WAT
 seed file intersected with a previously reviewed exact-host file,
 dedicated local data and export directories, bounded seed-only work.
 If no reviewed origins intersect, report that rather than inventing a grant.
+
+## Live local crawler gate — zero primary-video yield
+
+Owner log 2026-12-16: reviewed-host-file cycle visited 26 sitemap hosts.
+23 reported ok, three unavailable (two TimeoutError, one ValueError).
+Only www.lakewoodchurch.com emitted candidates: 300, with 753 remaining.
+All 300 seeds acknowledged; three Rust rounds each processed, archived
+and indexed 100 HTML documents in 111, 102 and 110 seconds respectively.
+Final durable frontier done=300, pending=0, ready=0, failed=0.
+All three cumulative primary-video exports and importer eligible counts
+were zero; database_applied=false. No claim of successful video indexing.
+
+Reviewed roadmap, AGENTS.md, replacement/release docs, native archive
+reader, primary_video_page and html_has_video_metadata gates. The raw
+response bodies were not supplied, so the specific rejection reason is
+unknown (possible canonical, metadata, thumbnail, page type, or opt-out
+constraints). Inspect the existing local crawl.warc.gz offline before
+changing admission logic. Do not recrawl those 300 pages, relax safety
+policy, or infer publisher permission from discovery. The sample is
+single-origin and does not verify global coverage. No source code change,
+production write or deployment in this step.
