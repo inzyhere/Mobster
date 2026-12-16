@@ -72,3 +72,25 @@ class IndexSampleTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"invalid resume range"):
                 download_partition(lambda *a,**k:Response(b"PAR1abcdPAR1"),"part-a.parquet",12,'"test"',root)
             self.assertEqual(partial.read_bytes(),b"PAR1")
+
+    def test_rotating_single_partition_prefers_a_distant_stratum(self):
+        paths=list(range(100))
+        probes=[]
+        def size_of(path):
+            probes.append(path)
+            return 200*MIB
+        choice=choose_partitions(paths,1,512*MIB,size_of,excluded={50})
+        self.assertNotEqual(choice[0][0],50)
+        self.assertGreaterEqual(abs(choice[0][0]-50),40)
+        self.assertEqual(len(probes),1)
+
+    def test_rotation_respects_budget_and_never_reuses_excluded_partitions(self):
+        paths=list(range(100))
+        probes=[]
+        def size_of(path):
+            probes.append(path)
+            return 900*MIB if len(probes)==1 else 200*MIB
+        chosen=choose_partitions(paths,1,512*MIB,size_of,excluded={6,50})
+        self.assertNotIn(chosen[0][0],{6,50})
+        self.assertEqual(chosen[0][1],200*MIB)
+        self.assertEqual(len(probes),2)
