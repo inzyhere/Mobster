@@ -82,7 +82,7 @@ native evidence below for scope and limitations.
 
 | Stage | Current disposition |
 | --- | --- |
-| 1 | ACTIVE: independent acquisition, actual yield and breadth not sufficient |
+| 1 | ACTIVE: real cold-start demand gateway 5/5 on small workload; independent publisher/topic breadth and Google lane unverified |
 | 2 | PARTIAL: native frontier demonstrated; scaling/recovery integration outstanding |
 | 3 | PARTIAL: native snapshot projection demonstrated; continuous coverage not proved |
 | 4 | PARTIAL: existing recrawl scheduling; longitudinal verification outstanding |
@@ -119,20 +119,37 @@ Termux baseline of 1020 public records / 24 domains / 1 of 26 original
 probes. Public-view eligibility does not certify general-audience
 safety or playback authorization.
 
-Next milestone: resume the build #6 durable data/work checkpoint (build
-#7 is evaluation-only), inspect the persisted CDX sampling record_metrics,
-cursor and due time before selecting the next eligible independent
-acquisition input; existing WAT and CDX cooldowns remain mandatory.
-Broaden independent publisher/topic coverage rather than optimize
-relevance on an almost-empty corpus or inflate counts with syndicated
-publisher duplicates or embedded-provider observations. Separately recover
-the retained Termux corpus when available. Keep manual-only small
-runner, retained lockfile, no paid activation, no later-stage feature
-loop, new gate, retry bypass or repeated manual minor tests. Raw account
-usage before build #7 corresponds to about 1213 vCPU minutes against
-the standard Free plan's 2000 monthly Linux AMD64 vCPU minutes; actual
-subscription and remaining allowance not directly verified. Recheck
-usage before additional jobs.
+Owner correction (2026-12-17): prioritize actual demand-triggered
+search. Independent background acquisition is complementary, not a
+manual indexing task or a substitute for query-driven coverage.
+An insufficient first-page search automatically dispatches relevant
+discovery, validates original publishers, stores crawl/index evidence,
+and returns newly indexed ranked videos progressively. Publisher and
+topic diversity must grow autonomously with real demand. Use existing
+Google public video-result adapter when authorized, zero-cost access is
+available; no Google HTML scraping, bypass, paid activation, or fixed
+publisher boundary. Existing providers remain optional discovery hints,
+not source-of-truth replacement.
+
+Build #8 at 3a63da6: native demand/admission regressions 50/50 passed
+in 1.616s; real SearchGateway + Discovery + maintenance against initially
+empty disposable PostgreSQL returned results for all five live queries
+(5/5, each initially zero, first response zero). First verified result
+elapsed 5.033/9.037/11.046/5.024/5.021s; mean 7.03s. Ten actual free
+provider calls (Archive and Sepia). At last query response nine public
+records, one automatically nominated background origin and four durable
+watch jobs; final count after worker cleanup not measured. No seeded
+results or manually registered publishers, no runtime Google credentials
+or live Google calls, no independent objective relevance judgments.
+This establishes actual cold-start demand path on a small workload,
+not universal coverage or a release pass. Prior historical corpus metrics
+remain separate. Continue verifying diverse long-tail queries and actual
+open-web demand acquisition, improve response time and publisher/topic
+breadth with existing durable frontier and only permitted free sources.
+Retain build #6 autonomous background checkpoint; do not use snapshot-only
+growth as the main demand-search milestone. Standard Free plan 2000
+monthly Linux AMD64 vCPU minutes; actual subscription and remaining
+allowance not directly verified. Recheck raw usage before more jobs.
 
 Historical checkpoint (retained): Stage 1 is in progress, not complete. The existing repository already has
 Rust crawl/recrawl, SQLite frontier, WARC/Tantivy, snapshot export/import,
@@ -2097,3 +2114,52 @@ APK, or Termux request. Stage 1 remains incomplete. Real acquisition
 diversity is the priority; do not tune ranking or jump stages based
 on exact controls alone.
 Build evidence: https://buildkite.com/inzy/mobster-stage-1-verification/builds/7
+
+
+### Owner correction — demand-triggered live verification (2026-12-17 IST)
+
+Audit: AGENTS, binding roadmap, replacement/release notes, active PR #161
+changed-file inventory, SearchGateway first-page dispatch, WSGI public-index
+wiring, Discovery budget and worker, watch frontier and publisher registry,
+watch observation and admission, Google/Brave/Tavily adapters, and existing
+native tests/verifier. The prior hosted work tested autonomous background
+acquisition and snapshot replay but not actual search-triggered gateway
+behavior. Do not treat that as the primary user-visible milestone.
+
+c9042d8 preserves Google structured VideoObject PageMap hints for valid
+nonstandard publisher watch URLs, without direct admission from search
+results; existing URL/privacy/navigation checks remain mandatory.
+6f3393a separates independently validated public metadata from explicit
+reuse-license requirement in the public lane; strict screening continues
+to require the existing evidence. 858a795 routes these verified per-hit
+candidates through the existing origin nomination/queue, respects explicit
+publisher decisions before immediate fetch and existing YouTube HTML
+restriction, and permits clean maintenance shutdown for native tests.
+44e26b7 adds regressions: structured hint, invalid URL, license-free public
+listing, strict admission preserved, automatic registry/frontier and public
+projection without general-audience certification. 3a63da6 upgrades existing
+verify_real_discovery.py to drive the actual SearchGateway WSGI request
+and progressive polling with the real Discovery worker on an empty
+disposable PostgreSQL DB. No new index, crawler, queue, category restriction
+or provider requirement. No production mutation.
+
+Buildkite #8 passed 50 native demand and provider-admission tests,
+then ran five real free-provider queries, initially zero matches and
+first responses empty, no operator seed or mocked live response:
+ocean currents 5.033s, python tutorials 9.037s, classical music
+11.046s, cricket 5.024s, shah rukh khan 5.021s; each acquired a
+source-page result through the gateway. Ten real provider calls;
+Archive and Sepia only. Background WAT automatically nominated one
+origin and queued four jobs. At final query response nine unique
+public projection rows; no final post-cleanup total. Mean first
+verified result time 7.03s. All 5 queries returned nonempty but
+no judged relevance/full long-tail workload, no production deployment,
+no release pass. Existing Google adapter was fixture-tested, not
+live-tested: official Custom Search JSON API is closed to new customers
+and existing customers must transition by January 1, 2027. See
+https://developers.google.com/custom-search/v1/overview and
+https://developers.google.com/search/docs/essentials/spam-policies.
+Use only authorized access and free quota; do not scrape Google results
+without permission or invent a working credential. Prior snapshot #6
+remains available for background acquisition; production unchanged.
+Build evidence: https://buildkite.com/inzy/mobster-stage-1-verification/builds/8
