@@ -1057,3 +1057,34 @@ No new live records acquired or published in this checkpoint; no corpus
 coverage gain demonstrated. Rehearsal remains 092, production unchanged.
 Full current-branch native suite and actual acquisition verification
 remain necessary. No merge, APK, deployment or paid service.
+
+## Live Termux verification at edb702c and lease repair
+
+Owner supplied a real empty-database discovery run. Both free catalogues
+responded for all five probes (10 provider calls). Four public records
+were indexed, with nonempty results for 3/5 queries; however only ocean
+currents returned plausibly relevant titles. Cricket returned a Muse
+concert at a cricket ground and Shah Rukh Khan returned a fighting-game
+match with that player name. Python tutorials and classical music were
+empty. Title-level assessment only, not watched video verification.
+Elapsed ms: 18679,17096,24922,21740,20011; mean 20489.6 ms. Gate failed.
+The phone's connectivity works; container DNS and production connectivity
+are separate issues. The timezone warning falls back to UTC.
+
+The 20-second discovery generation lease could expire during serial
+publisher verification, explaining the null outcomes as a code-level
+failure path (not a proved trace of every null). Commit e9ee786 uses a
+90-second initial lease and generation-fenced renewal before each
+bounded publisher validation attempt; explicit state returned on a
+lost lease. Exact renewal predicate verified in a disposable temporary
+table cloned from rehearsal schema: live generation renews, expired
+generation cannot renew, replaced generation cannot renew. Native
+regression 3f41c60 added, not executed. Archive demand lookup now prefers
+downloads descending then identifier ascending (3dd632c) instead of
+arbitrary alphabetical identifiers. This is a candidate-quality
+heuristic, not verified topical relevance. The official public item
+search API supports sorting metadata fields; no personalization or
+external credit activation. Need richer metadata/topic relevance and
+independent web coverage, not provider-specific title bans. No new
+live run, production modification, deployment, merge or APK in this
+checkpoint. No further Termux command requested yet.
