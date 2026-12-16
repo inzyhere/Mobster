@@ -17,7 +17,6 @@ from urllib.request import Request
 
 from .video_discovery_providers import Provider, _client
 from .video_discovery_urls import canonical_youtube_watch
-from .video_provider_admission import inspect_public_watch, persist_public_watch
 from .video_watch import target
 from .video_search import public_url, document_page, video_navigation_url
 
@@ -212,38 +211,17 @@ def snapshot_candidates(*, reader=read_prefix, now=None, samples=1):
     return tuple(result)
 
 
-def discover_once(connect, *, reader=read_prefix, verifier=inspect_public_watch):
-    """Reserve one shared budget slot, then validate at most two origins."""
+def discover_once(connect, *, reader=read_prefix):
+    """Nominate archived hints through the existing authorized watch queue."""
     from .video_demand import reserve
+    from .video_frontier import enqueue
     with connect() as db:
         if not reserve(db, Provider('open-web-wat', lambda _: (), 21600)):
             return 0
     urls = snapshot_candidates(reader=reader)
-    attempted = set()
-    indexed = 0
-    for url in urls:
-        # Nonstandard metadata-led seeds belong to the Rust crawler.
-        # Do not broaden the live watch verifier's transport boundary.
-        if not target(url):
-            continue
-        origin = 'https://' + urlsplit(url).hostname
-        if origin in attempted:
-            continue
-        with connect() as db, db.cursor() as cur:
-            cur.execute("""SELECT 1 FROM mobster_video_crawl_source
-                           WHERE origin=%s AND NOT enabled""", (origin,))
-            if cur.fetchone():
-                continue
-        attempted.add(origin)
-        try:
-            record, _ = verifier({'url': url})
-            if record is not None:
-                with connect() as db:
-                    indexed += int(persist_public_watch(db, record))
-        except Exception as error:
-            logging.warning('Open web validation failed=%s', type(error).__name__)
-        if len(attempted) >= 2:
-            break
-    logging.info('Open web snapshot candidates=%d origins=%d indexed=%d',
-                 len(urls), len(attempted), indexed)
-    return indexed
+    # enqueue owns origin authorization, leases and subsequent validation.
+    # Archive evidence alone must not authorize a live publisher request.
+    with connect() as db:
+        queued = enqueue(db, urls, 0)
+    logging.info('Open web snapshot candidates=%d queued=%d', len(urls), queued)
+    return queued
