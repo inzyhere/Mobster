@@ -152,6 +152,79 @@ def result_coverage(results, primary_keys):
             "included_snapshot_only_matches": len(results)-primary}
 
 
+def prepare_semantic(db, *, max_batches, max_seconds):
+    """Optional, local-only backfill on the verifier's disposable database."""
+    from mobster.video_semantic_search import configured, refresh_batch
+    start = time.monotonic()
+    try:
+        config = configured()
+        if config is None:
+            report(stage="semantic_setup", status="not_configured")
+            return None
+        encoder, threshold = config
+        schema = (ROOT / "backend/optional_schema/video_semantic_search_v1.sql").read_text()
+        # The existing optional schema contains explicit transaction wrappers.
+        # Keep them outside the SQL sent within our managed transaction.
+        statements = "\n".join(line for line in schema.splitlines()
+                               if line.strip().upper() not in ("BEGIN;", "COMMIT;"))
+        with db.transaction():
+            db.execute(statements)
+        after = None
+        written = 0
+        for _ in range(max_batches):
+            if time.monotonic() - start >= max_seconds:
+                break
+            with db.transaction():
+                db.execute("SET LOCAL statement_timeout='15000ms'")
+                result = refresh_batch(db, encoder, limit=16, after_key=after)
+            written += result["written"]
+            after = result["next_after_key"]
+            if after is None:
+                break
+        count = db.execute("""SELECT count(*) FROM mobster_video_semantic_v1 v
+            JOIN mobster_public_video_search_document d USING(canonical_key)
+            WHERE v.model_id=%s AND v.source_title=d.title
+              AND v.source_description IS NOT DISTINCT FROM d.video_description""",
+            (encoder.model_id,)).fetchone()[0]
+        report(stage="semantic_setup", status="ready" if count else "empty",
+               current_public_embeddings=count, written=written,
+               max_batches=max_batches, soft_seconds=max_seconds,
+               backfill_elapsed_ms=round((time.monotonic()-start)*1000,2),
+               threshold=threshold, production_modified=False)
+        return config if count else None
+    except Exception as exc:
+        report(stage="semantic_setup", status="unavailable", error=type(exc).__name__,
+               production_modified=False)
+        return None
+
+
+def semantic_comparison(db, config, query, lexical_rows):
+    """Compare bounded component retrieval, not gateway latency or judged relevance."""
+    from mobster.video_semantic_search import recall
+    encoder, threshold = config
+    start = time.monotonic()
+    try:
+        # Isolate SQL errors so one optional lane cannot poison lexical checks.
+        with db.transaction():
+            db.execute("SET LOCAL statement_timeout='1500ms'")
+            rows, more = recall(db, encoder, threshold, query, 0, 10, public_index=True)
+        keys = {identity(row["url"]) for row in rows}
+        semantic = rank(query, rows, semantic_keys=keys)
+        lexical_results = rank(query, lexical_rows)
+        fused = rank(query, [*lexical_rows, *rows], semantic_keys=keys)[:10]
+        lexical_ids = {identity(row["url"]) for row in lexical_results}
+        fused_ids = {identity(row["url"]) for row in fused}
+        return dict(status="complete", semantic_count=len(semantic),
+                    fused_count=len(fused), added_identities=len(fused_ids-lexical_ids),
+                    recovered_empty_query=not lexical_results and bool(fused),
+                    semantic_has_more=more, elapsed_ms=round((time.monotonic()-start)*1000,2),
+                    fused_results=[dict(title=row["title"],url=row["url"],
+                                        relevance_tier=row["relevance_tier"]) for row in fused])
+    except Exception as exc:
+        return dict(status="unavailable", error=type(exc).__name__,
+                    elapsed_ms=round((time.monotonic()-start)*1000,2))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
@@ -178,7 +251,13 @@ def main():
     parser.add_argument("--compare-snapshot", type=Path, action="append", default=[],
                         help="prior local snapshot for coverage comparison, not crawl seeding")
     parser.add_argument("--query-file", type=Path, help="local UTF-8 query workload, one query per line; replaces default probes")
+    parser.add_argument("--semantic-evaluation", action="store_true",
+                        help="compare explicitly configured local semantic retrieval; optional, non-gating")
+    parser.add_argument("--semantic-batches", type=int, default=64)
+    parser.add_argument("--semantic-seconds", type=int, default=180)
     args = parser.parse_args()
+    if not 1<=args.semantic_batches<=100 or not 1<=args.semantic_seconds<=600:
+        parser.error("invalid optional semantic backfill budget")
     queries = evaluation_queries(args.query_file)
     if len(args.compare_snapshot) > 3 or len(args.include_snapshot) > 3:
         parser.error("at most three comparison and three included snapshots")
@@ -320,6 +399,9 @@ def main():
                 if not visible:
                     report(passed=False, blocker="zero_public_index_records", batch_search="not_run")
                     return 2
+                semantic_config = (prepare_semantic(db, max_batches=args.semantic_batches,
+                                    max_seconds=args.semantic_seconds)
+                                    if args.semantic_evaluation else None)
                 # Exact titles from the actual public projection are positive
                 # controls, not additional coverage queries or fabricated data.
                 samples = db.execute("""
@@ -372,6 +454,9 @@ def main():
                     check["contextual_tier_results"] = sum(r["relevance_tier"] in (27,28) for r in results) if contextual_query(query) else 0
                     if included:
                         check.update(result_coverage(results, primary_keys))
+                    if args.semantic_evaluation:
+                        check["semantic_comparison"] = (semantic_comparison(db, semantic_config, query, rows)
+                                                        if semantic_config else {"status":"not_available"})
                     checks.append(check)
                     report(**check)
         finally:
@@ -395,6 +480,16 @@ def main():
                nonempty=sum(bool(c["count"]) for c in subset),
                mean_ms=round(sum(c["elapsed_ms"] for c in subset)/len(subset),2),
                relevance_judged=False)
+    if args.semantic_evaluation:
+        comparisons = [c["semantic_comparison"] for c in checks]
+        complete = [c for c in comparisons if c["status"]=="complete"]
+        report(stage="semantic_comparison_summary", attempted_queries=len(comparisons),
+               completed_queries=len(complete),
+               semantic_nonempty=sum(bool(c["semantic_count"]) for c in complete),
+               fused_nonempty=sum(bool(c["fused_count"]) for c in complete),
+               recovered_empty_queries=sum(c["recovered_empty_query"] for c in complete),
+               relevance_judged=False, release_gate_changed=False,
+               scope="component comparison; not gateway page allocation or latency")
     report(stage="batch_summary", queries=len(checks), nonempty=found,
            structural_gate_queries=len(gate_checks), structural_gate_nonempty=gate_found,
            zero_result_rate=(len(checks)-found)/len(checks),
