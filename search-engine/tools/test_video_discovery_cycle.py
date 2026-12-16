@@ -216,3 +216,33 @@ class DiscoveryCycleTests(unittest.TestCase):
                 db.execute("INSERT INTO frontier VALUES(?,?,?,?,?)",
                            (base,"www.youtube.com",0,"done",21))
             self.assertEqual(reviewed_frontier_candidates(path,{"www.youtube.com"}),[other])
+
+
+    def test_malformed_ui_links_do_not_spend_weak_crawl_slots(self):
+        from video_discovery_cycle import is_watch
+        weak = ["https://a.org/video/cookie-settings",
+                "https://a.org/video/talk/info%40a.org",
+                "https://a.org/videos/talk/page/17/"]
+        for url in weak:
+            self.assertFalse(is_watch(url))
+        legitimate = "https://a.org/video/cookie-settings-explained"
+        self.assertTrue(is_watch(legitimate))
+        self.assertEqual(merge_seeds([weak+[legitimate]],{"a.org"}),[legitimate])
+        self.assertEqual(merge_seeds([],{"a.org"},metadata_candidates=[weak[2]]),[weak[2]])
+
+    def test_observed_budget_is_shared_by_www_aliases(self):
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)
+            with closing(sqlite3.connect(path/"frontier.sqlite")) as db, db:
+                db.execute("CREATE TABLE frontier(url,host,depth,state,discovered_at)")
+                for host in ("a.org","www.a.org"):
+                    db.executemany("INSERT INTO frontier VALUES(?,?,?,?,?)",[
+                        ("https://"+host+"/watch/"+str(i),host,1,"queued",i)
+                        for i in range(8)])
+            observed=reviewed_frontier_candidates(path,{"a.org","www.a.org"})
+            self.assertEqual(len(observed),4)
+            direct=["https://a.org/watch/direct"+str(i) for i in range(12)]
+            merged=merge_seeds([observed,direct],{"a.org","www.a.org"})
+            self.assertEqual(len(merged),8)
+            self.assertTrue(set(observed)<=set(merged))
+            self.assertEqual(len(set(merged)&set(direct)),4)
