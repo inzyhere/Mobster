@@ -16,6 +16,9 @@ from .video_search import duration_seconds, episode, identity, public_url, row, 
 from .video_sitemap_crawler import MAX_ROBOTS, fetch, robots_policy
 
 REVIEW_SOURCE = 'peertube-public-api-v1'
+WEB_REVIEW_SOURCE = 'web-strict-rating-v1'
+STRICT_SEARCH_PROVIDERS = frozenset({'google', 'brave'})
+GENERAL_RATINGS = frozenset({'G', 'TV-G', 'TV-Y'})
 
 
 def verify_peer(hit, *, fetcher=fetch, sleeper=time.sleep):
@@ -75,6 +78,12 @@ def persist_peer(db, record):
     Non-NSFW plus public/open-license/published checks are provider evidence,
     not a human content review. Never modify an existing unrelated decision.
     """
+    return _persist_screened(db, record, REVIEW_SOURCE)
+
+
+def _persist_screened(db, record, source):
+    if source not in (REVIEW_SOURCE, WEB_REVIEW_SOURCE):
+        raise ValueError('unsupported evidence source')
     key, url, endpoint, domain, title, thumb, seconds, date, season, number = record
     with db.transaction(), db.cursor() as cur:
         cur.execute("""SELECT 1 FROM mobster_video_crawl_source
@@ -95,7 +104,7 @@ def persist_peer(db, record):
                 AND NOT EXISTS (SELECT 1 FROM mobster_video_search_safety_review r
                     WHERE r.canonical_key=d.canonical_key
                     AND (r.review_source<>%s OR r.classification<>'general'))
-            RETURNING observed_at""", (*record, REVIEW_SOURCE))
+            RETURNING observed_at""", (*record, source))
         observed = cur.fetchone()
         if not observed:
             return False
@@ -111,7 +120,7 @@ def persist_peer(db, record):
             WHERE r.review_source=%s AND r.classification='general'
                 AND r.rating_origin IS NULL AND r.reviewed_observed_at<=excluded.reviewed_observed_at
             RETURNING canonical_key""",
-            (key, observed[0], url, title, thumb, REVIEW_SOURCE, REVIEW_SOURCE))
+            (key, observed[0], url, title, thumb, source, source))
         if not cur.fetchone():
             raise ValueError('concurrent or existing review takes precedence')
     return True
@@ -123,18 +132,39 @@ def verify_public_watch(hit, *, observer=None):
     An unknown origin cannot grant itself trusted editorial review. This
     returns indexable metadata only, not a public general-audience result.
     """
+    record, _ = inspect_public_watch(hit, observer=observer)
+    return record
+
+
+def inspect_public_watch(hit, *, observer=None):
     from .video_watch import observe, target
     url = hit.get('url')
     if not isinstance(url, str) or not target(url):
-        return None
+        return None, None
     p = urlsplit(url)
     origin = 'https://' + p.hostname
     observation, _ = (observer or observe)(url, origin)
     if observation is None or not observation.open_license:
         return None
-    return (identity(url), url, url, p.hostname, observation.title,
-            observation.thumbnail, observation.duration, observation.published,
-            *(episode(observation.title) or (None, None)))
+    record = (identity(url), url, url, p.hostname, observation.title,
+              observation.thumbnail, observation.duration, observation.published,
+              *(episode(observation.title) or (None, None)))
+    return record, observation.rating
+
+
+def eligible_web_screening(provider, rating):
+    """Two separate screening signals; not independent human review.
+
+    Provider name is set by the server adapter, never by the candidate page.
+    Tavily and unknown providers do not supply a strict SafeSearch signal.
+    """
+    return provider in STRICT_SEARCH_PROVIDERS and rating in GENERAL_RATINGS
+
+
+def persist_screened_watch(db, record, *, provider, rating):
+    if not eligible_web_screening(provider, rating):
+        return False
+    return _persist_screened(db, record, WEB_REVIEW_SOURCE)
 
 
 def persist_public_watch(db, record):
