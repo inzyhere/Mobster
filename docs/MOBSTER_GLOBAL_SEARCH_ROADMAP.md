@@ -149,3 +149,31 @@ the existing Common Crawl Parquet/WARC bootstrap alongside WAT, with
 the same local-only lifecycle and no catalogue or manual publisher list.
 Measure actual live export and eligibility. No dependent feature work,
 production promotion or claim of global completeness.
+
+### Stage 1 acquisition follow-up — 1d0fe68 (2026-12-16)
+
+The owner ran the combined Parquet/WARC + WAT local-only lifecycle.
+Archive manifest: 119 references/119 hosts, 3,128,267 compressed bytes.
+Two archive records imported; range fetch at line 4 returned HTTP 503,
+checkpoint retained, archive status deferred with retry_at 1797402930.
+Zero archive primary-video candidates. Eight WAT samples, one failed,
+zero evidence-led hints, eleven shape hints; seven eligible seed URLs
+after filtering, three origins, seven acknowledgements, five archived
+HTML pages, two pending, zero primary-video exports/eligible rows.
+No DB applied. Stage 1 is still incomplete.
+
+Both WAT runs occurred in the same UTC six-hour sampling window; the
+sampler deterministically chooses its manifest offset by that window.
+Assuming unchanged manifest contents, restarting a fresh workspace
+during that window selects the same file paths. Repeating that probe
+is not an independent coverage experiment. Do not increase the sample
+budget or loosen admission merely to get nonzero counts.
+
+The existing archive checkpoint is at
+mobster-global-n0h9_ya1/work/archive-bootstrap/a4e405a74bf6d19b86309ce2.
+Reuse its immutable manifest and native node after its recorded
+cooldown; do not recreate a fresh archive workspace. If the retry
+again returns 503, retain checkpoint and report upstream unavailability;
+no alternate endpoint or repeated immediate retry. Continue to distinguish
+archive candidates from live-verified video records. No ranking changes,
+new crawler, paid API, or production promotion justified by this log.
