@@ -61,6 +61,7 @@ class Discovery:
         self.sitemaps = ThreadPoolExecutor(1, thread_name_prefix="sitemap")
         self.harvest = None
         self.renewal = None
+        self.open_web = None
 
     def start(self):
         # Lazy startup after Gunicorn fork. Never run from a build/migration.
@@ -317,6 +318,17 @@ class Discovery:
     def scan(self):
         from .video_crawl_runner import run_round
         from .video_provider_admission import refresh_peer_once
+        # Optional independent open-web bootstrap uses the existing
+        # background executor and cross-instance provider budget.
+        if os.getenv('MOBSTER_OPEN_WEB_DISCOVERY', 'false').strip().lower() == 'true':
+            from .video_open_web import discover_once
+            if self.open_web is None or self.open_web.done():
+                if self.open_web is not None:
+                    try:
+                        self.open_web.result()
+                    except Exception as error:
+                        logging.warning('Open web discovery failed=%s', type(error).__name__)
+                self.open_web = self.sitemaps.submit(discover_once, self.connect)
         if self.renewal is None or self.renewal.done():
             if self.renewal is not None:
                 try:
