@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import time
 import uuid
@@ -215,7 +216,8 @@ class SearchGateway:
                         try:
                             with db.transaction():
                                 discovery_state, ticket = self.discovery.consider(db, query, result[0])
-                        except Exception:
+                        except Exception as error:
+                            logging.warning('Video discovery coordination failed=%s', type(error).__name__)
                             discovery_state = "unavailable"
                             ticket = None
                     if (self.safe_only and page==0 and position==0 and count>=3
@@ -226,7 +228,8 @@ class SearchGateway:
                     try:
                         self.discovery.start()
                         self.discovery.dispatch(ticket)
-                    except Exception:
+                    except Exception as error:
+                        logging.warning('Video discovery dispatch failed=%s', type(error).__name__)
                         discovery_state = "unavailable"
                 return result
             index_lanes=[]
