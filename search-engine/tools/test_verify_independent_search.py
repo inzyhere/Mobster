@@ -157,3 +157,39 @@ class CoverageDeltaTests(unittest.TestCase):
                 path.write_text(invalid,encoding="utf-8")
                 with self.assertRaises(ValueError):
                     evaluation_queries(path)
+
+
+    def test_rotation_continues_existing_root_with_cached_inputs(self):
+        import json
+        import sys
+        from tempfile import TemporaryDirectory
+        from types import ModuleType
+        from verify_independent_search import main
+
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            prior=root/"prior"
+            prior.mkdir()
+            (prior/"download-plan.json").write_text(json.dumps({
+                "crawl":"CC-MAIN-2026-47","partitions":[{"path":"old.parquet"}]}))
+            cache=root/"seeds.txt"
+            cache.write_text("https://example.org/watch/one\n")
+            argv=["verify","--root",str(root/"existing"),
+                  "--binary",str(root/"node"),
+                  "--rotate-from-sample",str(prior),
+                  "--dataset-partitions","2","--dataset-mib","768",
+                  "--candidate-file",str(cache),"--cycles","1"]
+            with patch.object(sys,"argv",argv), \
+                 patch.dict(sys.modules,{"psycopg":ModuleType("psycopg")}), \
+                 patch("verify_independent_search.native_available",return_value=True), \
+                 patch("verify_independent_search.lifecycle",return_value={
+                     "latest_snapshot":None,"exported_records":0}) as run, \
+                 patch("verify_independent_search.report"):
+                self.assertEqual(main(),2)
+            self.assertEqual(run.call_args.args[4],[cache.resolve()])
+            options=run.call_args.kwargs
+            self.assertEqual(options["dataset_crawl"],"CC-MAIN-2026-47")
+            self.assertEqual(options["dataset_partitions"],2)
+            self.assertEqual(options["existing_samples"],[prior.resolve()])
+            self.assertEqual(options["cycles"],1)
+            self.assertNotIn("dsn",options)
