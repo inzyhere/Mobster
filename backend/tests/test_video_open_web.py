@@ -65,6 +65,24 @@ class OpenWebTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 extract_urls(raw, limit=limit)
 
+    def test_metadata_led_seed_without_watch_path(self):
+        page = 'https://publisher.example.org/programs/ocean-current'
+        envelope = json.loads(record(page))
+        html = envelope['Envelope']['Payload-Metadata']['HTTP-Response-Metadata']['HTML-Metadata']
+        metas = [
+            {'property': 'og:type', 'content': 'video.other'},
+            {'property': 'og:video', 'content': 'https://publisher.example.org/player/1'},
+            {'property': 'og:image', 'content': 'https://publisher.example.org/cover.jpg'},
+        ]
+        def sample(tags):
+            html['Head'] = {'Metas': tags}
+            return gzip.compress(json.dumps(envelope).encode() + b'\n')
+        self.assertEqual(extract_urls(sample(metas)), (page,))
+        self.assertEqual(extract_urls(sample(metas[:1])), ())
+        self.assertEqual(extract_urls(sample(metas + [{'name': 'robots', 'content': 'noindex'}])), ())
+        self.assertEqual(extract_urls(sample(metas + [{'property': 'og:type', 'content': 'article'}])), ())
+        self.assertEqual(extract_urls(sample([dict(metas[0], content='article'), *metas[1:]])), ())
+
     def test_nonresponse_and_nonvideo_ignored(self):
         raw = gzip.compress(record('https://example.org/watch/one', kind='request') +
                             record('https://example.org/news/article'))
