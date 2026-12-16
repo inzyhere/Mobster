@@ -142,6 +142,11 @@ class CoverageDeltaTests(unittest.TestCase):
         probes=evaluation_queries()
         self.assertEqual([q for q, kind in probes if kind=="smoke"],list(QUERIES))
         self.assertEqual([q for q, kind in probes if kind=="synthetic_intent"],list(INTENT_PROBES))
+        from verify_independent_search import MIXED_LANGUAGE_PROBES
+        self.assertEqual([q for q, kind in probes if kind=="mixed_language_diagnostic"],list(MIXED_LANGUAGE_PROBES))
+        self.assertEqual(len(probes),len(QUERIES)+len(INTENT_PROBES)+len(MIXED_LANGUAGE_PROBES))
+        self.assertIn("AAI ko hindi translation kya hai aur iske maayne batao",MIXED_LANGUAGE_PROBES)
+        self.assertTrue(any("ophen" in q for q in MIXED_LANGUAGE_PROBES))
 
     def test_custom_query_workload_preserves_unicode_and_order(self):
         from tempfile import TemporaryDirectory
