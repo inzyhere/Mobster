@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 import sqlite3
 import time
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, unquote
 
 from discover_video_publishers import approved_hosts, atomic_write, discover, acknowledge
 from video_ingestion import candidate_host, is_navigation, read_lines, ingest, frontier_status
@@ -22,6 +22,11 @@ from open_web_video_seeds import WATCH as ARCHIVE_WATCH
 WATCH = re.compile(r"/(?:watch|watch-online|video|videos|episode|episodes|shorts|reels|talks|w)/[^/?]+", re.I)
 MAX_INVENTORY = 200
 MAX_SEEDS = 10000
+# Per-cycle budgets for unverified hints, not publisher-wide coverage limits.
+MAX_WEAK_PER_HOST = 8
+MAX_OBSERVED_PER_HOST = 4
+_COLLECTION_ORDER = {'discussed', 'downloaded', 'favorited', 'featured',
+                     'longest', 'rated', 'viewed', 'watched', 'popular', 'latest', 'recent'}
 
 
 def group(host):
@@ -29,9 +34,18 @@ def group(host):
 
 
 def is_watch(url):
-    return bool(candidate_host(url) and not is_navigation(url) and
-                (WATCH.search(url.split("?",1)[0]) or
-                 re.search(ARCHIVE_WATCH,urlsplit(url).path,re.I) or re.search(r"/watch\?v=[\w-]+",url)))
+    if not candidate_host(url) or not public_url(url) or document_page(url) or is_navigation(url):
+        return False
+    path = unquote(urlsplit(url).path)
+    parts = [p.casefold() for p in path.split("/") if p]
+    # A collection browse/sort route is weak negative evidence, not a
+    # judgement about the publisher. Explicit video metadata has its own lane.
+    if "browse" in parts or (len(parts) >= 3 and
+            parts[-1] in _COLLECTION_ORDER and
+            any(p in ("video", "videos") for p in parts[:-2])):
+        return False
+    return bool(WATCH.search(url.split("?",1)[0]) or
+                re.search(ARCHIVE_WATCH,path,re.I) or re.search(r"/watch\?v=[\w-]+",url))
 
 
 def publisher_inventory(data, approved, extra, *, now=None):
@@ -81,7 +95,7 @@ def reviewed_frontier_candidates(data, approved):
         for url,host in db.execute("""SELECT url,host FROM frontier
             WHERE depth>0 AND state='queued'
             ORDER BY discovered_at ASC,url LIMIT 100000"""):
-            if (host in approved and len(lanes[host])<300 and
+            if (host in approved and len(lanes[host])<MAX_OBSERVED_PER_HOST and
                     candidate_host(url)==host and public_url(url) and
                     not document_page(url) and is_watch(url)):
                 lanes[host].append(url)
@@ -95,11 +109,16 @@ def merge_seeds(sources, approved, *, metadata_candidates=()):
     # The sitemap harvester already checked video metadata; archive hints
     # are independently discovered video candidates. Neither grants admission.
     metadata=set(metadata_candidates)
+    weak_counts=Counter()
     for source in [metadata_candidates,*sources]:
         for url in source:
             host=candidate_host(url)
             if (host in approved and url not in seen and public_url(url) and not document_page(url)
                     and not is_navigation(url) and (url in metadata or is_watch(url))):
+                if url not in metadata:
+                    if weak_counts[group(host)] >= MAX_WEAK_PER_HOST:
+                        continue
+                    weak_counts[group(host)] += 1
                 seen.add(url)
                 lanes[host].append(url)
     # Balanced, deterministic host ordering rather than a single big sitemap.
@@ -130,7 +149,7 @@ def cycle(binary,data,work,hosts,extra,*,max_maps=2,pages=100,seconds=120,rounds
         # Previously observed links can enter the seed queue independently
         # of the sitemap schedule. The Rust origin policy still gates fetching.
         observed=reviewed_frontier_candidates(data,approved)
-        seeds=merge_seeds([cdx_candidates,observed,extra],approved,metadata_candidates=[*wat_candidates,*catalogue_candidates,*topic_candidates,*archive_candidates,*sitemap])
+        seeds=merge_seeds([cdx_candidates,extra,observed],approved,metadata_candidates=[*wat_candidates,*catalogue_candidates,*topic_candidates,*archive_candidates,*sitemap])
         atomic_write(work/"combined-seeds.txt",("".join(u+"\n" for u in seeds)).encode())
         result=None
         acknowledged=0
