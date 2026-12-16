@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from .video_search import public_url
 from .video_index import import_documents
 from .video_sitemap_crawler import harvest
+from .video_watch import target
 
 MAX_SOURCES=5
 MAX_MAPS=3
@@ -34,9 +35,40 @@ def register(connection,origin, *, watch=False, ratings=False):
     with connection.cursor() as cur:
         cur.execute("""INSERT INTO mobster_video_crawl_source(origin,enabled,watch_allowed,editorial_ratings)
             VALUES (%s,true,%s,%s) ON CONFLICT(origin) DO UPDATE SET enabled=true,
-            watch_allowed=excluded.watch_allowed,editorial_ratings=excluded.editorial_ratings""",
+            watch_allowed=excluded.watch_allowed,editorial_ratings=excluded.editorial_ratings,
+                discovery_source='operator'""",
             (origin,watch,ratings))
     return origin
+
+
+def nominate_open_web(connection, urls):
+    """Schedule previously unseen public origins without granting editorial trust.
+
+    Only trusted open-web discovery inputs may call this, never user-provided
+    search strings or arbitrary API URLs. Actual network requests still pass
+    the existing pinned transport and fresh robots check. Do not overwrite
+    explicit operator decisions, including disabled sources.
+    """
+    origins = set()
+    for url in urls:
+        if not target(url):
+            continue
+        host = urlsplit(url).hostname
+        # The existing integration policy prohibits YouTube HTML scraping.
+        if host == 'youtu.be' or host == 'youtube.com' or host.endswith('.youtube.com'):
+            continue
+        origins.add('https://' + host)
+        if len(origins) >= 8:
+            break
+    if not origins:
+        return 0
+    with connection.cursor() as cur:
+        cur.execute("""INSERT INTO mobster_video_crawl_source
+            (origin,enabled,watch_allowed,editorial_ratings,discovery_source)
+            SELECT origin,true,true,false,'open-web' FROM unnest(%s::text[]) AS t(origin)
+            ORDER BY origin ON CONFLICT(origin) DO NOTHING
+            RETURNING origin""", (sorted(origins),))
+        return len(cur.fetchall())
 
 
 def claim(connection):
