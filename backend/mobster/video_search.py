@@ -29,7 +29,7 @@ _DOCUMENT_HOSTS = ("wikipedia.org","wikimedia.org","blogspot.com","wordpress.com
 _DOCUMENT_PATH = re.compile(r"/(?:wiki|blogs?|articles?|forums?|reviews?|news|posts|threads)(?:/|$)",re.I)
 # A bare "player" segment can identify an athlete or account rather than media.
 # Require an item after a video-shaped segment, not a collection landing page.
-_WATCH_PATH = re.compile(r"/(?:watch(?:-online)?|videos?|episodes?|on-demand|shorts|reels?|details)/[^/]+",re.I)
+_WATCH_PATH = re.compile(r"/(?:watch(?:-online)?|videos?|episodes?|on-demand|shorts|reels?)/[^/]+",re.I)
 
 def watch_page(url):
     """Conservative URL-shape evidence; never sufficient without video metadata."""
@@ -40,6 +40,9 @@ def watch_page(url):
     if _WATCH_PATH.search(path):
         return True
     host=p.hostname or ""
+    # Archive item URLs are a known metadata hint, not proof of a movie.
+    if host=="archive.org" and re.fullmatch(r"/details/[^/]+/?",path):
+        return True
     if host in {"youtube.com","www.youtube.com","m.youtube.com"} and path=="/watch":
         # The queue's canonicalization layer still validates the complete query.
         return any(k=="v" and re.fullmatch(r"[A-Za-z0-9_-]{11}",v)
