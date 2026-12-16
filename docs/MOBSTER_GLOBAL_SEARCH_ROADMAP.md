@@ -635,3 +635,44 @@ unless code changes. If acquisition is already underway, retain
 that run's results instead of launching a competing worker.
 Stage 1 remains incomplete; no deployment, merge, APK or paid
 service. No crawler or serving code change in this checkpoint.
+
+
+### Three-cycle live continuation and media evidence bug — 2026-12-16
+
+Owner log after 311bab1: three cycles completed with 150/145/150
+processed jobs, 146/134/129 archives and 144/129/120 general
+index operations. Scope 24/36/48 origins; cumulative exports
+22/28/48; pending 127/117/136; final 76 ready, 439 done, zero
+failed. Zero sitemap candidates across these cycles. Final snapshot
+1797413877938308932: 48/48 parser eligible and public rows on five
+domains, 45 identities absent from 767 comparison identities and
+three previously unseen domains; five of five exact-title controls
+passed. All ten representative queries empty, mean 6.07 ms.
+An explicitly adult-oriented result was retrievable in disposable
+public search. Podcast domains also contributed results; the log
+alone cannot distinguish audio-only versus video episodes.
+Production unchanged. No new product content restrictions inferred.
+
+Reaudited AGENTS, roadmap, release/replacement notes, draft PR #161
+at 311bab1, Rust metadata classifier, primary admission, export,
+rebuild-index and existing tests. Found a concrete classifier flaw:
+any absolute HTTP(S) src on an HTML source tag was accepted as
+video evidence, including audio and picture sources. 470f06b
+requires explicit video MIME or a recognizable video path for
+otherwise untyped source tags, rejects explicit audio/image MIME
+and common audio extensions, and retains native video src evidence.
+Regression fixtures cover audio, pictures, ambiguous source tags
+and legitimate video. JSON-LD, iframe and OG evidence unchanged;
+this is not proof that all podcast results are false positives or
+that all media URLs play. Extensionless untyped source-only video
+may now require other evidence. No publisher-specific exclusion or
+policy change. Rust compiler/cargo absent here and Git DNS lookup
+returned no result; new Rust tests not executed.
+
+Existing primary markers are not retroactively reclassified by
+the code change alone. Build the updated node in the existing
+Termux build cache and replay the already downloaded WARC using
+the existing rebuild-index path, preferably in an isolated local
+data directory. Export and compare the reclassified corpus without
+network acquisition; do not replace the original live frontier or
+production index. Stage 1 incomplete, no merge/APK/paid service.
