@@ -1564,3 +1564,49 @@ serving paths on independently supplied queries, then
 measure on native runtime. No production write, merge, APK
 or owner command. Last measured corpus remains 978 public
 records across 22 domains and 1/26 nonempty probes.
+
+
+### Mixed-language and spelling tolerance improvements — 2026-12-16
+
+Owner clarification: users often mix languages, transliteration and
+misspellings in ordinary search phrases. Treat support as incremental
+search intelligence, NOT a new core requirement or additional release
+blocker. Do not amend AGENTS to impose such a requirement. The example
+"AAI ko hindi translation kya hai aur iske maayne batao" should retain
+AAI without guessing its expansion.
+
+Audited AGENTS, roadmap, release/replacement notes, canonical comparison,
+draft #161 at 92cdc3b, existing tokenization, lexical expansion,
+contextual ranker, bound SQL, optional E5 and evaluation workload.
+2f3f733 extends existing one-edit ASCII spelling recall from three
+words to bounded mixed-script phrases (maximum 12 words, up to four
+editable positions, 5–12 letter editable words). Other scripts remain
+literal and quoted in the bound tsquery. Numeric intent, unsafe
+lexemes and excess expansion are excluded. The original query stays
+unchanged. This does not guarantee arbitrary spelling corrections;
+"ophen" to "often" is two edits and is not solved by this lane.
+32c7c30 and 022a630 reuse existing known concept groups across title
+and description, assigning contextual alias matches tier 27 below
+literal contextual matches at tier 28. All original concepts must
+match; no arbitrary names or acronyms are translated. No new index
+or provider, arbitrary translation API or language restriction.
+
+7618198 adds eight separately reported mixed-language/typo diagnostic
+queries, including the owner's AAI wording and an "ophen" example,
+without using them for discovery or expanding the established
+26-query structural gate. Operator workloads remain unchanged.
+80746a4, 4d0a15b and fcbd21a add regression cases.
+
+Executed eight local unittest cases against the complete fetched
+video_query_expansion.py staged at /tmp/mobster-language-check;
+git hash-object exactly matched GitHub blob
+5201b2b36cdfb9ba34107baa97dd51000a692d88. All eight passed
+in 0.004 seconds, including mixed script, one edit, missing
+concept, known aliases, numeric/unsafe inputs, expansion bounds,
+short acronym and the negative two-edit control. Actual PostgreSQL
+tsquery behavior, contextual ranking integration, E5 inference and
+full repository suite were not run. No additional native test
+or production write, merge, dataset or model download, APK.
+Latest measured 978 public records, 22 domains and 1/26 nonempty
+queries unchanged. Combined lexical/semantic evaluation still
+requires native execution and a provisioned local model.
