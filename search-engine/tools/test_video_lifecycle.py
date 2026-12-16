@@ -299,3 +299,31 @@ class LifecycleTests(unittest.TestCase):
                            run_cycle=lambda *a,**kw:{"latest_snapshot":None})
             self.assertIsNone(idle["last_exported_snapshot"])
             self.assertEqual(idle["last_exported_records"],0)
+
+
+    def test_singleton_exploration_survives_inventory_truncation(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            primary=[f"https://multi{i}.org/watch/{j}" for i in range(220)
+                     for j in range(2)]
+            singleton=[f"https://single{i}.org/watch/one" for i in range(20)]
+            first,selected,added=expand_scope(root,root,[],primary+singleton)
+            self.assertEqual(len(added),12)
+            self.assertEqual(sum(h.startswith("single") for h in added),3)
+            self.assertEqual(sum(h.startswith("multi") for h in added),9)
+            self.assertEqual(set(first),set(selected))
+            second,_,added2=expand_scope(root,root,[],primary+singleton)
+            self.assertEqual(len(second),24)
+            self.assertEqual(sum(h.startswith("single") for h in added2),3)
+            self.assertFalse(set(added)&set(added2))
+
+    def test_singleton_only_pool_rotates_without_manual_publishers(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            urls=[f"https://single{i}.org/watch/one" for i in range(18)]
+            hosts,_,added=expand_scope(root,root,[],urls)
+            self.assertEqual(len(added),12)
+            hosts,_,added2=expand_scope(root,root,[],urls)
+            self.assertEqual(len(hosts),18)
+            self.assertEqual(len(added2),6)
+            self.assertFalse(set(added)&set(added2))
