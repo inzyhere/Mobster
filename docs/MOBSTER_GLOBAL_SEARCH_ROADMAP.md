@@ -784,3 +784,35 @@ GitHub DNS resolution. Last observed native replay and coverage remain
 received; if cumulative verification is running, do not start another
 worker against its data. No production changes, merge, APK, category
 filter or paid infrastructure.
+
+
+### Cumulative live verification and network slowdown — 2026-12-16
+
+Owner Termux fast-forwarded f7f688b to 3bf030b; all 24 focused
+lifecycle/verifier tests passed in 1.868 seconds. Same cached 3221
+candidate URLs, no dataset download. Three live cycles: scope
+60/72/84, processed 150/150/84, archived 142/126/2, exports
+61/81/81. Final frontier ready 117, pending 488, done 721,
+failed 0. Third cycle log includes 80 explicit deferrals and
+two archived responses (one 200 and one 404); elapsed 220 seconds.
+Final snapshot 1797416891026286727 has 81 primary records,
+33 identities absent from 812 historical baseline identities,
+three new domains. Combined evaluation 878 input records,
+869 parser eligible, nine nonspecific metadata, 845 distinct
+public records across 16 domains. All 16 exact-title controls
+passed. One of ten representative queries returned results
+(Blender, ten results, all included-snapshot-only). Zero primary
+query matches, 14.97 ms average, release false. No production writes.
+
+Audited AGENTS, roadmap, release/replacement notes, PR #161
+at 3bf030b, crawler retry/robots paths, frontier cooldown logic
+and Python frontier status/ingestion tests. Third-cycle log does
+not distinguish robots, HTTP fetch, DNS/TLS or publisher status
+failures; the existing frontier persists last_error. Before
+altering scheduler/cooldown behavior, obtain read-only aggregate
+error categories from the local SQLite frontier and inventory
+cached candidate files for broader acquisition. No new Rust or
+Python serving changes justified by this log alone. Preserve
+robots, Retry-After, existing frontier and all local exports.
+Stage 1 incomplete; no merge, APK, production changes or paid
+services.
