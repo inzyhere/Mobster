@@ -3,7 +3,7 @@
 Query text lives only for the bounded lookup; after a crash, a new request
 can reclaim an expired lookup. Once discovered, watch jobs survive restarts.
 """
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from datetime import datetime, timezone, timedelta
 from hashlib import sha256
 import hmac
@@ -180,7 +180,13 @@ class Discovery:
             queued_total = 0
             web_attempts = 0
             web_indexed = 0
-            for task in as_completed(tasks, timeout=8):
+            # Bound catalogue lookup separately from downstream validation.
+            # Slow validation must not discard already-completed provider replies.
+            completed, pending = wait(tasks, timeout=8)
+            for task in pending:
+                task.cancel()
+                logging.warning('Video discovery provider=%s lookup deadline', tasks[task].name)
+            for task in as_completed(completed):
                 provider = tasks[task]
                 try:
                     matches = rank(query, task.result())
@@ -270,8 +276,8 @@ class Discovery:
                 state = 'partial' if queued_total else 'limited'
             logging.info('Video discovery outcome=%s providers=%d/%d queued=%d unreviewed_indexed=%d withheld=%s',
                          state, successes, len(self.sources), queued_total, web_indexed, withheld)
-        except Exception:
-            logging.warning('Video discovery interrupted')
+        except Exception as error:
+            logging.warning('Video discovery interrupted=%s', type(error).__name__)
         finally:
             self.done(key, generation, state)
         return state
