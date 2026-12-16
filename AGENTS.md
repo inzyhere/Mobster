@@ -65,6 +65,9 @@ See `docs/MOBSTER_HASSLE_FREE_PRODUCT_RULE.md` for the binding product direction
 
 ## Search and discovery
 
+- Mandatory: follow `docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md` in its exact development order. Before **every** search-related change, audit the roadmap, existing search architecture and release docs, canonical source, current PR, logs, tests and affected contracts. Reuse the existing crawler, frontier, index and ranking infrastructure; repair overlap before building dependent features. Record actual verification and remaining blockers. No fixed provider boundaries, manual video indexing or fabricated results. The roadmap is binding for future search work.
+
+
 - Use the supplied Endless Feed and Cold-Start Music Recommendation & Search Ranking guides as architecture references for Mobster's own feeds and in-app search. Keep query intent ahead of personalization; never change external providers' search operations or ranking contracts to implement Mobster personalization. Internal retrieval lanes are not separate user-facing feeds. See `docs/MOBSTER_ALGORITHM_GUIDE_IMPLEMENTATION.md` for implementation boundaries and verification gaps.
 
 - Treat web search as a core Mobster feature. Support internet-wide discovery across providers without a fixed provider list.
