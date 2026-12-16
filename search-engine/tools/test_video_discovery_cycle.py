@@ -285,3 +285,28 @@ class DiscoveryCycleTests(unittest.TestCase):
                       run_discovery=discovery,run_ingestion=ingestion)
             self.assertEqual(out["sitemap_weak_candidates"],20)
             self.assertEqual(out["combined_seeds"],9)
+
+
+    def test_weak_source_fairness_with_saturated_sitemap(self):
+        sources=[["https://a.org/watch/"+prefix+str(i) for i in range(20)]
+                 for prefix in ("observed","sitemap","cdx","direct")]
+        chosen=merge_seeds(sources,{"a.org"})
+        self.assertEqual(len(chosen),8)
+        self.assertEqual([len(set(chosen)&set(s)) for s in sources],[2,2,2,2])
+
+    def test_overlapping_sources_preserve_full_budget_and_metadata_priority(self):
+        urls=["https://a.org/watch/"+str(i) for i in range(20)]
+        strong="https://a.org/programs/lecture"
+        chosen=merge_seeds([urls[:8],urls[:8]+urls[8:],urls[2:]],{"a.org"},
+                           metadata_candidates=[strong,urls[0],strong])
+        self.assertEqual(chosen[:2],[strong,urls[0]])
+        self.assertEqual(len(chosen),10)
+        self.assertEqual(len(set(chosen)),10)
+
+    def test_idle_source_slots_reused_without_expanding_alias_budget(self):
+        urls=["https://a.org/watch/"+str(i) for i in range(20)]
+        alias=["https://www.a.org/watch/"+str(i) for i in range(20)]
+        chosen=merge_seeds([[],urls,[],alias],{"a.org","www.a.org"})
+        self.assertEqual(len(chosen),8)
+        self.assertEqual(len(set(chosen)&set(alias)),4)
+        self.assertEqual(merge_seeds([[],urls,[],[]],{"a.org"}),urls[:8])
