@@ -128,7 +128,7 @@ def import_documents(connection,documents):
               domain=excluded.domain,title=excluded.title,thumbnail_url=excluded.thumbnail_url,
               duration_seconds=excluded.duration_seconds,published_at=excluded.published_at,
               season_number=excluded.season_number,episode_number=excluded.episode_number,
-              observed_at=now()
+              observed_at=now(),video_description=NULL
             WHERE mobster_video_search_document.domain=excluded.domain
               AND mobster_video_search_document.admission_kind='legacy'""",documents)
     return len(documents)
