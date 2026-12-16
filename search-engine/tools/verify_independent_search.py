@@ -1,8 +1,8 @@
 """Bounded independent acquisition and batch evaluation in disposable PostgreSQL.
 
-Never publishes to a remote database. No catalogue lookups, WAT or WARC
-downloads. Reuses local Parquet or explicitly requested bounded dataset
-rotation, the existing lifecycle and serving index.
+Never publishes to a remote database. No catalogue lookups or WARC downloads.
+Reuses local Parquet, explicitly requested bounded dataset rotation or
+WAT/CDX samples, the existing lifecycle and serving index.
 """
 import argparse
 from collections import Counter, defaultdict
@@ -21,6 +21,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "backend")]
 from video_lifecycle import lifecycle, checked_snapshot
 from video_dataset_rotation import cached_seed_files
 from video_ingestion import read_lines
+from lightweight_video_discovery import CRAWL, sample as sample_global_cdx
 from mobster.crawled_video_snapshot import directory_manifest, directory_batches, import_snapshot
 from mobster.migrations import apply_migrations, migration_status
 from mobster.video_index import search_index
@@ -324,6 +325,8 @@ def main():
     parser.add_argument("--semantic-batches", type=int, default=64)
     parser.add_argument("--semantic-seconds", type=int, default=180)
     args = parser.parse_args()
+    if args.lightweight_cdx and args.lightweight_cdx!='latest' and not CRAWL.fullmatch(args.lightweight_cdx):
+        parser.error("invalid CDX collection")
     if not 1<=args.semantic_batches<=100 or not 1<=args.semantic_seconds<=600:
         parser.error("invalid optional semantic backfill budget")
     queries = evaluation_queries(args.query_file)
@@ -398,7 +401,7 @@ def main():
         report(stage="bootstrap", historical_hints=len(hints), live_validation_required=True)
         result = lifecycle(args.binary, root / "data", work, None, candidate_files,
                            auto_discover=True, wat=args.wat, federated=False,
-                           lightweight_cdx=args.lightweight_cdx,
+                           lightweight_cdx=args.lightweight_cdx, run_cdx=sample_global_cdx,
                            pages=150, seconds=300, snapshot_hints=hints,
                            cycles=args.cycles, interval=300, crawl_rounds=args.crawl_rounds, **dataset_options)
         # A later idle cycle can have no export; retain the last actual
