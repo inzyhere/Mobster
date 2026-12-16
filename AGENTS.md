@@ -75,7 +75,7 @@ See `docs/MOBSTER_HASSLE_FREE_PRODUCT_RULE.md` for the binding product direction
 - Preserve search quality under the ₹0 budget. Keep search failures isolated from playback, downloads, and authentication.
 
 
-- Owner correction (2026-12-16): public video metadata discovery must not require a manual publisher approval or a positive safety certificate. Keep explicit blocks, withdrawals, opt-outs, real video evidence, legal/access rules and privacy. Unknown is not certified safe. No new product restrictions without owner direction. Verify independently where possible; request Termux only for genuine inaccessible-runtime/device blockers.
+- Owner correction (2026-12-16): public video metadata discovery must not require a manual publisher approval or a positive safety certificate. Keep explicit blocks, withdrawals, opt-outs, real video evidence, legal/access rules and privacy. Unknown is not certified safe. No new product restrictions without owner direction. Owner clarification: Mobster is a universal video search engine, not a category-curated video platform. Topic, genre, publisher niche and the presence of video podcasts are not standalone release failures. Focus on verified video evidence, relevance, broad coverage, and existing explicit legal/access/safety obligations; do not add arbitrary topic filters or confuse media-type validation with editorial curation. Verify independently where possible; request Termux only for genuine inaccessible-runtime/device blockers.
 
 ## Playback and platform
 
