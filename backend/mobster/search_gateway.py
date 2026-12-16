@@ -366,7 +366,7 @@ class SearchGateway:
                 "skipped_empty_windows":skipped_empty_windows,
                 "has_more":more,"next_cursor":next_cursor,
                 "discovery":discovery_state,
-                "results":ranked,"partial":partial or discovery_state in ("partial","unavailable")
+                "results":ranked,"partial":partial or discovery_state in ("discovering","partial","unavailable")
                     or any(v[1] for v in following.values()),
                 "source_label":"Mobster Video Search"})
         except InvalidVideoCursor:
