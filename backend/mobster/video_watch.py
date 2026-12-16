@@ -51,6 +51,7 @@ class WatchPage(HTMLParser):
         self.links = {}
         self.jsonld = False
         self.denied = False
+        self.opted_out = False
         self.primary = False
 
     def handle_starttag(self, name, attrs):
@@ -64,6 +65,7 @@ class WatchPage(HTMLParser):
             if key in ('robots', 'mobstervideobot') and re.search(
                     r'\b(noindex|none|nofollow|noarchive|nosnippet|noimageindex)\b', value):
                 self.denied = True
+                self.opted_out = True
             if key == 'og:type':
                 if value.startswith('video.'):
                     self.primary = True
@@ -144,7 +146,22 @@ def observe(url, origin, fetcher=fetch, sleep=time.sleep):
         if error.status in (401, 403, 404, 410, 451) or error.has_redirect:
             return None, delay
         raise
+    # An empty response from the watch transport indicates an explicit
+    # retention/access restriction or a non-HTML response.
+    if not raw:
+        return None, delay
     page = WatchPage(url)
     page.feed(raw.decode('utf-8'))
     page.close()
-    return page.observation(), delay
+    if page.opted_out:
+        return None, delay
+    if any(v.get('isAccessibleForFree') is False or
+           any(k in v for k in ('expires', 'regionsAllowed', 'ineligibleRegion',
+                                'requiresSubscription')) for v in page.videos):
+        return None, delay
+    observation = page.observation()
+    if observation is None:
+        # A different schema, generic OG type or missing metadata does not
+        # establish withdrawal. Retry without refreshing the old timestamp.
+        raise ValueError('watch evidence inconclusive')
+    return observation, delay
