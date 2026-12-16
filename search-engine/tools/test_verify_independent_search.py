@@ -193,3 +193,32 @@ class CoverageDeltaTests(unittest.TestCase):
             self.assertEqual(options["existing_samples"],[prior.resolve()])
             self.assertEqual(options["cycles"],1)
             self.assertNotIn("dsn",options)
+
+
+    def test_resume_verifier_from_completed_local_dataset_without_source_flags(self):
+        import json
+        import sys
+        from tempfile import TemporaryDirectory
+        from types import ModuleType
+        from verify_independent_search import main
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            directory=root/"work"/"datasets"/"CC-MAIN-2026-47"
+            seed=directory/"partition-000"/"seeds.txt"
+            seed.parent.mkdir(parents=True)
+            seed.write_text("https://example.org/watch/one\n")
+            (directory/"rotation.json").write_text(json.dumps({"crawl":directory.name,
+                "completed":[{"source":"old.parquet","directory":"partition-000","candidates":1}]}))
+            argv=["verify","--root",str(root),"--binary",str(root/"node")]
+            with patch.object(sys,"argv",argv), \
+                 patch.dict(sys.modules,{"psycopg":ModuleType("psycopg")}), \
+                 patch("verify_independent_search.native_available",return_value=True), \
+                 patch("verify_independent_search.lifecycle",return_value={
+                     "latest_snapshot":None,"exported_records":0}) as run, \
+                 patch("verify_independent_search.subprocess.run") as acquire, \
+                 patch("verify_independent_search.report"):
+                self.assertEqual(main(),2)
+            self.assertEqual(run.call_args.args[4],[])
+            self.assertNotIn("dataset_crawl",run.call_args.kwargs)
+            self.assertFalse(run.call_args.kwargs["wat"])
+            acquire.assert_not_called()
