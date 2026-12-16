@@ -13,19 +13,25 @@ from urllib.parse import urlsplit
 from .video_index import MAX_XML,MAX_ROWS
 from .video_search import public_url,document_page,identity,episode,row,specific_video_metadata,video_navigation_url
 
+def normalized_description(value):
+    """None is unknown or malformed; an explicit empty string means absent."""
+    if not isinstance(value,str) or "\x00" in value:
+        return None
+    try:
+        if len(value.encode("utf-8"))>1024:
+            return None
+    except UnicodeError:
+        return None
+    return value.strip()
+
+
 def description_status(record):
     """Measure optional publisher metadata without changing video admission."""
     value=record.get("description")
-    if value is None or isinstance(value,str) and not value.strip():
-        return "missing"
-    if not isinstance(value,str) or "\x00" in value:
-        return "invalid"
-    try:
-        if len(value.encode("utf-8"))>1024:
-            return "invalid"
-    except UnicodeError:
-        return "invalid"
-    return "present"
+    normalized=normalized_description(value)
+    if normalized is None:
+        return "missing" if value is None else "invalid"
+    return "present" if normalized else "missing"
 
 
 def parse_snapshot(raw,now=None,*,diagnostics=None,metadata_diagnostics=None):
@@ -92,7 +98,8 @@ def parse_snapshot(raw,now=None,*,diagnostics=None,metadata_diagnostics=None):
             continue
         pair=episode(candidate["title"]) or (None,None)
         doc=(key,url,source,urlsplit(url).hostname,candidate["title"],thumb,
-            int(candidate["duration"]) if candidate["duration"] else None,date,*pair,observed)
+            int(candidate["duration"]) if candidate["duration"] else None,date,*pair,
+            normalized_description(record.get("description")),observed)
         previous=docs.get(key)
         if previous is not None:
             count("duplicate_within_shard")
@@ -110,16 +117,38 @@ def parse_snapshot(raw,now=None,*,diagnostics=None,metadata_diagnostics=None):
 
 def import_snapshot(connection,docs):
     if not isinstance(docs,list) or len(docs)>MAX_ROWS: raise ValueError("invalid batch")
+    # Older live-watch callers supply the original eleven fields. Preserve
+    # that contract, treating their absent description as unknown.
+    rows=[]
+    for doc in docs:
+        if not isinstance(doc,(tuple,list)) or len(doc) not in (11,12):
+            raise ValueError("invalid snapshot row")
+        if len(doc)==11:
+            doc=(*doc[:-1],None,doc[-1])
+        rows.append((*doc[:10],normalized_description(doc[10]),doc[-1]))
     with connection.cursor() as cur:
         cur.executemany("""INSERT INTO mobster_video_search_document
           (canonical_key,watch_url,publisher_sitemap,domain,title,thumbnail_url,duration_seconds,published_at,
-           season_number,episode_number,observed_at,admission_kind)
-          VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'primary_watch')
+           season_number,episode_number,video_description,observed_at,admission_kind)
+          VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'primary_watch')
           ON CONFLICT(canonical_key) DO UPDATE SET watch_url=excluded.watch_url,
             publisher_sitemap=excluded.publisher_sitemap,title=excluded.title,
             thumbnail_url=excluded.thumbnail_url,duration_seconds=excluded.duration_seconds,
             published_at=excluded.published_at,admission_kind=excluded.admission_kind,season_number=excluded.season_number,
-            episode_number=excluded.episode_number,observed_at=excluded.observed_at
+            episode_number=excluded.episode_number,observed_at=excluded.observed_at,
+            video_description=CASE
+              WHEN excluded.video_description IS NULL
+                AND mobster_video_search_document.observed_at=excluded.observed_at
+                AND (mobster_video_search_document.watch_url,
+                     mobster_video_search_document.publisher_sitemap,
+                     mobster_video_search_document.title,
+                     mobster_video_search_document.thumbnail_url,
+                     mobster_video_search_document.admission_kind)
+                   IS NOT DISTINCT FROM
+                    (excluded.watch_url,excluded.publisher_sitemap,excluded.title,
+                     excluded.thumbnail_url,excluded.admission_kind)
+              THEN mobster_video_search_document.video_description
+              ELSE excluded.video_description END
           WHERE mobster_video_search_document.domain=excluded.domain
             AND mobster_video_search_document.observed_at<=excluded.observed_at
             AND (mobster_video_search_document.observed_at<excluded.observed_at
@@ -135,7 +164,9 @@ def import_snapshot(connection,docs):
                  IS DISTINCT FROM
                     (excluded.watch_url,excluded.publisher_sitemap,excluded.title,
                      excluded.thumbnail_url,excluded.duration_seconds,excluded.published_at,
-                     excluded.admission_kind,excluded.season_number,excluded.episode_number))""",docs)
+                     excluded.admission_kind,excluded.season_number,excluded.episode_number)
+                 OR (excluded.video_description IS NOT NULL AND
+                     mobster_video_search_document.video_description IS DISTINCT FROM excluded.video_description))""",rows)
     return len(docs)
 
 SHARD_ROWS=500
