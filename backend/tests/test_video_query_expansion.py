@@ -19,6 +19,16 @@ class VideoQueryExpansionTests(unittest.TestCase):
         self.assertEqual([r["url"] for r in rank("cricket india",[translated,unrelated,exact])],
                          [exact["url"],translated["url"]])
 
+    def test_mixed_language_concepts_without_variant_truncation(self):
+        from backend.mobster.video_query_expansion import concept_groups
+        words = ["music", "science", "cricket", "india", "2026"]
+        mixed = ["संगीत", "سائنس", "क्रिकेट", "india", "2026"]
+        self.assertTrue(expanded_match(words, mixed))
+        self.assertFalse(expanded_match(words, mixed[:-1]+["2025"]))
+        self.assertFalse(expanded_match(words, mixed[:3]+["pakistan","2026"]))
+        self.assertEqual(concept_groups(words)[-2:], (("india",), ("2026",)))
+        self.assertEqual(concept_groups(["music"]*25), ())
+
     def test_episode_queries_do_not_expand(self):
         candidate=row("क्रिकेट S01E06","https://example.org/watch/2",provider="Index")
         self.assertEqual(rank("cricket S01E06",[candidate]),[])
@@ -30,7 +40,10 @@ class VideoQueryExpansionTests(unittest.TestCase):
         search_index(db,"cricket india",0,10)
         sql,params=cur.execute.call_args.args
         self.assertIn("admission_kind='primary_watch'",sql)
-        self.assertIn("क्रिकेट india",params)
+        self.assertIn("क्रिकेट",params)
+        self.assertIn("india",params)
+        self.assertIn(" && ",sql)
+        self.assertIn(" || ",sql)
         self.assertNotIn("क्रिकेट",sql)
         self.assertEqual(params[-2:],(11,0))
 
