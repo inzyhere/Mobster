@@ -447,3 +447,48 @@ than repeatedly refine this fixed sample. New unit tests and live
 yield not yet verified. Local git ls-remote failed DNS resolution;
 postgres unavailable. Stage 1 remains incomplete, no merge, deploy,
 APK or paid service.
+
+
+### Broaden independent input after fixed-sample coverage plateau — 2026-12-16
+
+Owner Termux at f975c6a: 43/43 focused tests passed, 51 registered
+origins (up from 39), 21 sitemap hosts, zero sitemap candidates,
+82 combined seeds/acknowledgements, 54 redundant direct hints
+suppressed, 58 observed link candidates, 84 processed, 75 archived,
+119 general-index operations in 62 seconds. Cumulative export 37
+raw records, 32 eligible/visible records on nine domains, versus
+27 previously. Relative to 760 parser-eligible baseline identities,
+four identities absent, 28 overlapping, one newer observation, zero
+new domains. Nine of nine sampled title controls retrieved and ranked.
+All ten representative queries empty, mean 5.49 ms. Production
+unchanged. Eleven pending jobs. The approximate 4/75 new-identity
+yield is not a per-page classification rate. This establishes limited
+coverage growth but not a useful global search corpus.
+
+Reaudited AGENTS, roadmap, replacement/release docs, active draft
+PR #161, existing downloader/rotation, lifecycle and extraction
+contracts. The prior verification uses a fixed local Parquet
+partition and cached candidate file. A hash tie-break cannot diversify
+the underlying domain distribution. Stop repeating this sample.
+92f9ccf makes single-partition rotation prefer sampled manifest
+positions farther from excluded partitions, subject to existing
+HEAD size checks and hard byte cap; ffa6c4d covers the selection.
+Manifest position is a heuristic, not proof of geographic, language
+or topic diversity. 1e68390 exposes the existing dataset rotation in
+the independent verification harness as an explicit mutually exclusive
+source; uses the prior download plan as exclusions, no old candidate
+file or historical seeds unless explicitly requested. 0aa4f29 adds
+a mocked lifecycle contract test. New code/tests not run here.
+
+Next use a separate disposable local crawler root to isolate the
+new partition's acquisition from old pending frontier jobs. One
+partition, up to 768 MiB explicitly requested by the operator,
+existing resumable transfer, 5000 candidate extraction limit,
+150-job/300-second soft live crawl budget, existing PostgreSQL
+projection and comparison against the latest and older snapshots.
+No provider-specific seeds, WAT/WARC sampling, production writes,
+merge, paid service or APK. New download can fail on storage, network
+or size bounds; never bypass those bounds. Reuse checkpoints if
+interrupted. Existing crawler data preserved. The representative
+query evaluation is on this run's snapshot alone, not the union of
+all historic corpora. Stage 1 incomplete.
