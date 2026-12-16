@@ -94,3 +94,37 @@ class IndexSampleTests(unittest.TestCase):
         self.assertNotIn(chosen[0][0],{6,50})
         self.assertEqual(chosen[0][1],200*MIB)
         self.assertEqual(len(probes),2)
+
+
+    def test_long_retry_after_defers_without_modifying_partial(self):
+        from urllib.error import HTTPError
+        from unittest.mock import Mock
+        from common_crawl_index_sample import DownloadDeferred
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            partial=root/"part-a.partial"
+            partial.write_bytes(b"PAR1")
+            request=Mock(side_effect=HTTPError("https://example.org",429,"busy",
+                                               {"Retry-After":"7200"},None))
+            sleep=Mock()
+            with self.assertRaises(DownloadDeferred):
+                download_partition(request,"part-a.parquet",12,'"test"',root,sleep=sleep)
+            request.assert_called_once()
+            sleep.assert_not_called()
+            self.assertEqual(partial.read_bytes(),b"PAR1")
+
+    def test_exhausted_transfer_raises_typed_deferral(self):
+        from unittest.mock import Mock
+        from common_crawl_index_sample import DownloadDeferred
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            partial=root/"part-a.partial"
+            partial.write_bytes(b"PAR1")
+            request=Mock(side_effect=TimeoutError())
+            sleep=Mock()
+            with self.assertRaises(DownloadDeferred):
+                download_partition(request,"part-a.parquet",12,'"test"',root,
+                                   attempts=2,sleep=sleep)
+            self.assertEqual(request.call_count,2)
+            sleep.assert_called_once_with(1)
+            self.assertEqual(partial.read_bytes(),b"PAR1")
