@@ -679,3 +679,28 @@ The next useful verification is the existing projection parser against
 previously collected nonempty local snapshots, plus a diverse reviewed
 publisher crawl if needed. No recrawl of this zero-yield batch, source
 code change, production publication or new indexing pipeline.
+
+## Existing real snapshot audit
+
+Owner local audit: continuous-index snapshot 1797287321148910086 contains
+760 exported records, 756 parser-eligible, across eight exact domains.
+Four PeerTube instances account for 727 (96.2%) of eligible records.
+Other domains: TED 20, media.ccc.de 2, YouTube 6, videos-libr.es 1.
+The older broad lifecycle snapshot 1797233770939336426 contains 920
+exported and 624 parser-eligible; includes unreviewed domains and must
+not be blindly published. Counts are cumulative across exports, and
+parser eligibility is neither a safety classification nor a playback
+or current availability assertion. Prior successful exports establish
+that the local pipeline can produce real video metadata, not that the
+latest branch passes end-to-end release gates.
+
+Reviewed docs and existing snapshot parser/importer, lifecycle publication
+and disposable NativePostgres integration harness. Next exercise the
+latest continuous snapshot using the existing exact-host configuration
+and a newly initialized Unix-socket-only local PostgreSQL instance.
+Import twice and check distinct canonical-key count, observation
+timestamps and general-audience view count; do not create synthetic
+safety reviews. Expect at most 749 records from the configured eight
+hosts after filtering and cross-shard deduplication. No external calls,
+production changes, migrations against Neon, or new runtime code in this
+checkpoint. Actual projection verification remains pending.
