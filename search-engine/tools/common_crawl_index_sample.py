@@ -20,6 +20,10 @@ MIB = 1024**2
 CRAWL = re.compile(r"CC-MAIN-\d{4}-\d{2}")
 
 
+class DownloadDeferred(RuntimeError):
+    """Temporary transfer failure; keep the existing plan and partial file."""
+
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -157,7 +161,7 @@ def download_partition(request, path, size, etag, destination, *, attempts=6, sl
             delay=exc.headers.get("Retry-After","")
             # Do not ignore longer publisher backoff requests.
             if delay and (not delay.isdigit() or int(delay)>120):
-                raise RuntimeError("Server requested backoff; rerun later, partial preserved") from exc
+                raise DownloadDeferred("Server requested backoff; rerun later, partial preserved") from exc
             retry_delay=int(delay) if delay else 2**attempt
         except (TimeoutError,ConnectionError,URLError,http.client.HTTPException,EOFError) as exc:
             error=str(exc)
@@ -166,7 +170,7 @@ def download_partition(request, path, size, etag, destination, *, attempts=6, sl
         print(f"Transfer interrupted ({error}); saved {saved/MIB:.1f} MiB; attempt {attempt+1}/{attempts}",file=sys.stderr,flush=True)
         if attempt+1<attempts:
             sleep(retry_delay)
-    raise RuntimeError("Download retries exhausted; rerun with the same output directory to resume")
+    raise DownloadDeferred("Download retries exhausted; rerun with the same output directory to resume")
 
 
 def acquire(crawl, destination, count=1, max_mib=512, *, opener=None, plan_only=False, excluded=()):
