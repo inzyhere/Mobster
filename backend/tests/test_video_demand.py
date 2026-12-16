@@ -1,4 +1,4 @@
-"""No external calls. Install pgserver==0.1.4 for disposable PostgreSQL integration tests."""
+"""No external calls. Use pgserver or a disposable native PostgreSQL cluster."""
 import json
 from concurrent.futures import ThreadPoolExecutor
 import os
@@ -18,9 +18,14 @@ from backend.mobster.video_safety_review import apply_reviews, coverage
 from backend.mobster.video_search import identity, rank, row
 from backend.mobster.video_watch import WatchPage, target, observe
 
+from backend.tests.native_postgres import NativePostgres, native_available
+
+try:
+    import psycopg
+except ImportError:
+    psycopg = None
 try:
     import pgserver
-    import psycopg
 except ImportError:
     pgserver = None
 
@@ -170,21 +175,20 @@ class WatchTests(unittest.TestCase):
         self.assertTrue(insufficient('Ocean', [candidate]*10))
 
 
-@unittest.skipUnless(pgserver is not None, 'optional pgserver not installed')
+@unittest.skipUnless(psycopg is not None and (native_available() or pgserver is not None),
+                     'requires psycopg and native PostgreSQL or pgserver')
 class DurableTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.temp = tempfile.TemporaryDirectory()
-        cls.pg = pgserver.get_server(cls.temp.name)
+        cls.addClassCleanup(cls.temp.cleanup)
+        cls.pg = (NativePostgres(cls.temp.name) if native_available()
+                  else pgserver.get_server(cls.temp.name))
+        cls.addClassCleanup(cls.pg.cleanup)
         with cls.connect() as db:
             apply_migrations(db)
             assert not apply_migrations(db)
             assert migration_status(db)['ready']
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.pg.cleanup()
-        cls.temp.cleanup()
 
     @classmethod
     def connect(cls):
