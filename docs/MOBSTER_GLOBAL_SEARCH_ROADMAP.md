@@ -609,3 +609,29 @@ not a new download or competing crawler. A read-only replay of a
 known export via mobster.crawled_video_snapshot can obtain counts
 without PostgreSQL or network. Stage 1 remains incomplete; no
 production mutation, merge, APK or paid service.
+
+
+### Latest focused regression verification — 2026-12-16
+
+Owner Termux fast-forwarded ffb4d41 to cb91b29 and ran
+test_common_crawl_index_sample, test_video_dataset_rotation,
+test_video_discovery_cycle, test_video_lifecycle,
+test_verify_independent_search, backend.tests.test_video_index
+and backend.tests.test_crawled_video_snapshot. All 65 tests
+passed in 2.670 seconds. This verifies the new singleton nomination,
+cached continuation, same-invocation export retention and projection
+diagnostics fixtures, alongside the existing regression suite.
+No live acquisition was invoked in this command. The simulated
+publication and network errors in unit test fixtures are expected
+and do not establish real network or database access. The last
+measured broad-v1 live corpus remains three eligible records from
+one domain; ten representative queries still empty. No new
+production evidence.
+
+Next run the previously documented three-cycle cached continuation
+on broad-v1 with its existing 3221 seed URLs and persistent frontier.
+Do not redownload a partition or repeat the now-passed test suite
+unless code changes. If acquisition is already underway, retain
+that run's results instead of launching a competing worker.
+Stage 1 remains incomplete; no deployment, merge, APK or paid
+service. No crawler or serving code change in this checkpoint.
