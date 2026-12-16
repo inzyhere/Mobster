@@ -47,7 +47,7 @@ def verify_peer(hit, *, fetcher=fetch, sleeper=time.sleep):
         if data.get('isFamilyFriendly') is False:
             return None
         thumb = data.get('thumbnailPath')
-        if not isinstance(thumb, str) or not re.fullmatch(r'/[A-Za-z0-9_./~-]+', thumb) or '..' in thumb.split('/'):
+        if not isinstance(thumb, str) or thumb.startswith('//') or not re.fullmatch(r'/[A-Za-z0-9_./~-]+', thumb) or set(thumb.split('/')) & {'.', '..'}:
             return None
         thumbnail = public_url(origin + thumb)
         seconds = duration_seconds(data.get('duration'))
