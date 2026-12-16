@@ -31,6 +31,33 @@ def target(url):
             and not p.path.lower().endswith(('.mp4', '.webm', '.m3u8', '.mpd', '.pdf')))
 
 
+def schema_types(value):
+    values = value if isinstance(value, list) else [value]
+    result = set()
+    for item in values:
+        if not isinstance(item, str):
+            continue
+        for prefix in ('https://schema.org/', 'http://schema.org/', 'schema:'):
+            if item.startswith(prefix):
+                item = item[len(prefix):]
+                break
+        result.add(item)
+    return result
+
+
+def video_thumbnail(value, title, url):
+    items = value if isinstance(value, list) else [value]
+    for item in items[:32]:
+        if isinstance(item, dict):
+            if 'ImageObject' not in schema_types(item.get('@type')):
+                continue
+            item = item.get('contentUrl') or item.get('url')
+        thumb = public_url(item)
+        if thumb and not urlsplit(thumb).query and specific_video_metadata(title, url, thumb):
+            return thumb
+    return None
+
+
 @dataclass(frozen=True)
 class Observation:
     title: str
@@ -58,7 +85,8 @@ class WatchPage(HTMLParser):
         a = dict(attrs)
         rel = (a.get('rel') or '').lower().split()
         if name == 'link' and 'canonical' in rel:
-            self.canonical.append(a.get('href'))
+            href = a.get('href')
+            self.canonical.append(urljoin(self.url, href) if href else None)
         if name == 'meta':
             key = (a.get('name') or a.get('property') or '').lower()
             value = (a.get('content') or '').lower()
@@ -67,7 +95,7 @@ class WatchPage(HTMLParser):
                 self.denied = True
                 self.opted_out = True
             if key == 'og:type':
-                if value.startswith('video.'):
+                if value in ('video', 'video.movie', 'video.episode', 'video.tv_show', 'video.other'):
                     self.primary = True
                 else:
                     self.denied = True
@@ -91,10 +119,10 @@ class WatchPage(HTMLParser):
             if isinstance(node, list):
                 todo.extend(node)
             elif isinstance(node, dict):
-                kind = node.get('@type')
-                if kind == 'VideoObject':
+                kinds = schema_types(node.get('@type'))
+                if 'VideoObject' in kinds:
                     self.videos.append(node)
-                elif kind and any(word in str(kind) for word in ('Article', 'Blog', 'Posting', 'Review')):
+                if any(word in kind for kind in kinds for word in ('Article', 'Blog', 'Posting', 'Review')):
                     self.denied = True
                 todo.extend(node.values())
 
@@ -103,14 +131,14 @@ class WatchPage(HTMLParser):
             return None
         video = self.videos[0]
         title = video.get('name')
-        thumb = public_url(video.get('thumbnailUrl'))
+        thumb = video_thumbnail(video.get('thumbnailUrl'), title, self.url)
         seconds = duration_seconds(video.get('duration'))
         player = public_url(video.get('embedUrl')) or public_url(video.get('contentUrl'))
-        if (video.get('url', self.url) != self.url or not player or player == self.url or not same_origin(player, self.url)
+        if (video.get('url', self.url) != self.url or not player or player == self.url
                 or video.get('isAccessibleForFree') is not True
                 or any(k in video for k in ('expires', 'regionsAllowed', 'ineligibleRegion',
                                             'requiresSubscription', 'hasPart', 'potentialAction'))
-                or not thumb or not same_origin(thumb, self.url) or urlsplit(thumb).query
+                or not thumb
                 or not isinstance(title, str) or len(title) > 300 or not seconds
                 or not specific_video_metadata(title, self.url, thumb)):
             return None
