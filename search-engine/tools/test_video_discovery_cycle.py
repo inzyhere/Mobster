@@ -146,3 +146,26 @@ class DiscoveryCycleTests(unittest.TestCase):
                 out=cycle(root/"node",data,root/"work",["a.org"],[],
                           sitemap_hosts=[],run_discovery=discover,run_ingestion=ingest)
             self.assertEqual(out["reviewed_link_candidates"],1)
+
+    def test_publisher_inventory_counts_distinct_urls_across_inputs(self):
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)
+            url="https://new.org/watch/one"
+            with closing(sqlite3.connect(path/"frontier.sqlite")) as db, db:
+                db.execute("CREATE TABLE host_link_edges(source_host,destination_host,last_seen_at)")
+                db.execute("CREATE TABLE frontier(url,host,depth,state,discovered_at)")
+                db.execute("INSERT INTO frontier VALUES(?,?,?,?,?)",
+                           (url,"new.org",1,"queued",100))
+            rows=publisher_inventory(path,set(),[url,url],now=101)
+            self.assertEqual(rows[0]["candidate_observations"],1)
+            rows=publisher_inventory(path,set(),[url,"https://new.org/watch/two"],now=101)
+            self.assertEqual(rows[0]["candidate_observations"],2)
+
+    def test_tied_publisher_order_is_stable_and_not_alphabetical(self):
+        with TemporaryDirectory() as tmp:
+            urls=["https://sample%d.org/watch/one"%i for i in range(12)]
+            first=publisher_inventory(Path(tmp),set(),urls)
+            second=publisher_inventory(Path(tmp),set(),list(reversed(urls)))
+            hosts=[row["host"] for row in first]
+            self.assertEqual(hosts,[row["host"] for row in second])
+            self.assertNotEqual(hosts,sorted(hosts))
