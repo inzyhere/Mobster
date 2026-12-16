@@ -1771,3 +1771,42 @@ original probes. Next focus independent acquisition yield and
 actual demand-path outcomes, plus latency diagnosis, not more
 speculative ranking enhancements. No new owner command,
 production write, merge, APK, model or dataset download.
+
+
+### Independent acquisition diversity and retrieval latency instrumentation — 2026-12-16
+
+Audited AGENTS, roadmap, replacement/release notes, draft #161 at
+1acbc75, last native result, publisher inventory/scheduling, lifecycle,
+seed merge, ingestion, CDX rotation, shared search_index and verifier.
+The consolidated verifier previously hard-disabled WAT/CDX, even
+though the existing lifecycle supports them. d676216 and 3d60090
+allow explicit bounded WAT and global CDX acquisition alongside
+cached candidate inputs (or as an independent input), without
+requiring a new Parquet partition or external catalogue provider.
+The verifier selects the existing global CDX sampler rather than
+the fixed-prefix rotation. Previously persisted CDX pending hints
+remain eligible; this does not assert all historical hints were
+globally sampled. Collection IDs validated before lifecycle entry.
+Default acquisition unchanged; snapshot-only mode rejects network
+acquisition options. No runtime search/production change.
+
+The same verifier now optionally traces the actual shared SQL
+statement with its bound parameters and measures SQL execute/fetch,
+non-SQL retrieval, and ranking separately. Up to twelve estimated
+EXPLAIN JSON plans per run record node types, index names and
+planner cost/row estimates without printing SQL or bind values.
+Plans are not EXPLAIN ANALYZE, and plan-only work is outside the
+reported retrieval latency. Native planner evidence is still
+needed before selecting an optimization for the observed 3x
+regression. No alternate ranker or index introduced.
+
+3c04fb5 adds regression tests for tracing, failures and lifecycle
+wiring. Executed /tmp/mobster_retrieval_trace_check.py: six local
+unittest cases, all passed in 0.009s, against copied RetrievalTrace
+and explain_retrieval functions with mocked cursors and plan data.
+Actual PostgreSQL plans, native integration and real WAT/CDX yield
+were not tested; container lacks cargo, postgres and psycopg.
+Last measured corpus remains 978 videos/22 domains, 1/26 nonempty,
+31.98ms on the original 26-query workload. No live acquisition
+performed, no owner command, new bulk download, production write,
+merge or APK. Stage 1 remains incomplete.
