@@ -942,3 +942,32 @@ postgres unavailable. Full regression/live verification deferred
 to a consolidated milestone, not another owner command now.
 Stage 1 incomplete; no new dataset download, production change,
 merge, APK or paid service. 
+
+
+### Existing explicit-seed quota ownership — 2026-12-16
+
+Audited current draft #161 at 8f70912, AGENTS, roadmap,
+release/replacement docs, discovery and test helpers, native
+Frontier::enqueue, requeue_stale_done, seed-file acknowledgement
+and crawl-run recrawl paths. Explicit depth-zero re-enqueue
+does not change an existing job, including old done and failed
+states. The previous weak direct-hint filter let those no-op
+entries consume discovery slots. ed47082 suppresses all exact
+existing depth-zero jobs from direct weak selection; stale
+recrawl remains owned by the existing native scheduler. Depth-
+positive promotion and new seeds remain available, and source
+acknowledgement inputs retain their original path. Known
+observed timestamp aliases also skip canonical explicit seeds
+in every state. No frontier rows changed, no retry bypass,
+no new category filter. 593706a updates regression fixtures.
+
+Executed four isolated Python/SQLite tests here using the
+changed helper and exact alias lookup SQL: all states plus
+promotion, read-only DB byte comparison, 1205 input URLs across
+multiple query batches, duplicate/order preservation, empty
+or missing frontier, and alias lookup across all four states.
+All four passed (0.026s). This is not a full checkout or
+native integration test; git DNS failed, cargo/postgres absent.
+Do not request another owner Termux run for this patch. Retain
+prior live 944-public-record / 21-domain checkpoint, release
+false; no production changes, merge, APK or new download.
