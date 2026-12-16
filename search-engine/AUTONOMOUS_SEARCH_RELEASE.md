@@ -503,3 +503,41 @@ A passing primary classification is not a general-audience review,
 playback authorization or proof of broad coverage. Stage 1 still needs
 the revised sampler live retest; Stage 2 is preparation, not completed.
 No production writes, schema changes, deployment, APK or CI.
+
+## Stage 2 — persistent worker WAT integration
+
+Docs-first audit reviewed AGENTS.md, global roadmap, replacement and release
+docs, existing video_worker.py, video_lifecycle.py, video_discovery_cycle.py,
+video_ingestion.py and video_crawl_round.py, including current fixture tests.
+The existing worker already supervises the persistent Rust frontier and
+publisher registry; a new daemon or crawler is unnecessary.
+
+Opt-in --wat on the lifecycle/worker now uses the shared WAT sampler,
+persists a bounded pending batch atomically, and retains URLs until the
+existing Rust seed acknowledgements confirm queue admission. Deferred
+origins remain pending. New acquisition is due after six hours; a source
+failure backs off for 30 minutes without discarding existing crawler work.
+Metadata-led nonstandard URLs enter the existing balanced seed path.
+--no-federated on the worker permits a WAT-only discovery lane (existing
+publisher sitemaps and observed-link work still run). Existing defaults,
+scope expansion limits, crawl policy, local-only mode, and publication
+controls are preserved. Queue admission is not video verification or
+public safety approval. A permanently unacknowledged URL can hold the next
+WAT batch; retry/retirement policy and real Rust acknowledgements remain
+integration verification tasks.
+
+Executed locally on the recovered source archive with all six changed
+Python source/test files reconstructed to match GitHub blob hashes:
+video_lifecycle 817a90ce, video_worker ac34a6a4, video_discovery_cycle
+5106224e, test_video_lifecycle 5d647962, test_video_worker 7a3a0928,
+test_video_discovery_cycle 30ed7f31. The prior shared video_search module
+also matched a530aecb. Command:
+    PYTHONPATH="$PWD:$PWD/backend:$PWD/search-engine/tools" python -m unittest test_video_lifecycle test_video_worker test_video_discovery_cycle -q
+26 tests passed in 0.147 seconds, including five new tests covering
+checkpoint recovery, cooldown, failure isolation, partial acknowledgement
+and independent worker configuration. These are focused fixture tests on
+a partial reconstructed checkout, not live WAT-to-Rust verification.
+Fresh git ls-remote failed DNS; cargo unavailable. No supervisor started,
+no production DB mutation, migration, APK, CI, merge or deployment.
+Next: fresh Termux checkout, run focused Python and Rust tests, then
+bounded local-only worker cycle with WAT and no federated catalogue.
