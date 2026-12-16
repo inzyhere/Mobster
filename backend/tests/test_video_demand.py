@@ -562,6 +562,27 @@ class DurableTests(unittest.TestCase):
             self.assertEqual(enqueue_indexed(db), 1)
             self.assertEqual(db.execute("SELECT watch_url FROM mobster_video_watch_job").fetchone(), (url,))
 
+    def test_existing_origins_do_not_starve_new_discovery(self):
+        from backend.mobster.video_crawl_runner import nominate_open_web
+        origins = ['https://fixture'+str(i)+'.example.org' for i in range(18)]
+        urls = [origin+'/watch/one' for origin in origins]
+        with self.connect() as db:
+            for origin in origins[:9]:
+                register(db, origin, watch=True)
+            db.execute("UPDATE mobster_video_crawl_source SET enabled=false WHERE origin=%s",
+                       (origins[0],))
+            self.assertEqual(nominate_open_web(db, urls), 8)
+            self.assertEqual(nominate_open_web(db, urls), 1)
+            self.assertEqual(nominate_open_web(db, urls), 0)
+            self.assertFalse(db.execute("SELECT enabled FROM mobster_video_crawl_source WHERE origin=%s",
+                                        (origins[0],)).fetchone()[0])
+
+    def test_unregistered_hints_do_not_starve_watch_queue(self):
+        urls = ['https://unregistered.example.org/watch/'+str(i) for i in range(30)]
+        with self.connect() as db:
+            self.assertEqual(enqueue(db, [*urls, URL], 2), 1)
+            self.assertEqual(db.execute("SELECT watch_url FROM mobster_video_watch_job").fetchone(), (URL,))
+
     def test_watch_queue_preserves_ranked_candidate_limit(self):
         urls = [ORIGIN+'/watch/'+str(i) for i in range(100, 130)]
         urls.reverse()
