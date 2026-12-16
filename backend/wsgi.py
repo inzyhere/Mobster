@@ -245,7 +245,7 @@ discovery = Discovery(connect_database, CURSOR_SECRET)
 search_api = SearchGateway(api, discovery=discovery, semantic=configured_semantic_search(), authenticate_bearer=authenticate_bearer,
                            profile_loader=load_search_profile, enabled=os.environ.get("MOBSTER_SEARCH_GATEWAY_ENABLED", "false").strip().lower() == "true",
                            index_connection_factory=connect_database, cursor_secret=CURSOR_SECRET,
-                           safe_only=True, live_wait=True,
+                           public_index=True, live_wait=True,
                            vector_enabled=os.environ.get("MOBSTER_VIDEO_VECTOR_SEARCH_ENABLED","false").strip().lower()=="true",
                            rust_enabled=os.environ.get("MOBSTER_RUST_VIDEO_SEARCH_ENABLED","false").strip().lower()=="true")
 app = PrefixAndHealthMiddleware(DatabaseRateLimitMiddleware(search_api, connect_database, CURSOR_SECRET))
