@@ -678,3 +678,25 @@ class DurableTests(unittest.TestCase):
             finish(db, claim(db), parse(page(name='Ocean currents edited')), 2)
             self.assertEqual(coverage(db)['general'], 0)
             self.assertEqual(db.execute("SELECT classification FROM mobster_video_search_safety_review").fetchone(),('blocked',))
+
+
+    def test_public_demand_does_not_revalidate_visible_metadata_or_blocked_records(self):
+        from backend.mobster.crawled_video_snapshot import import_snapshot
+        from datetime import datetime, timezone
+        self.service.public_index=True
+        self.service.sources=()
+        stamp=datetime.now(timezone.utc)
+        with self.connect() as db:
+            import_snapshot(db,[(identity(URL),URL,URL,'media.example.org','Ocean currents',
+                                ORIGIN+'/picture.jpg',180,None,None,None,stamp)])
+            ticket=self.service.consider(db,'ocean currents',[])[1]
+        self.assertEqual(self.service.discover(*ticket),'unavailable')
+        with self.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_watch_job').fetchone(),(0,))
+            db.execute("UPDATE mobster_video_search_document SET admission_kind='legacy'")
+            db.execute("UPDATE mobster_video_demand SET expires_at=now()-interval '1 second'")
+            ticket=self.service.consider(db,'ocean currents',[])[1]
+        self.assertEqual(self.service.discover(*ticket),'partial')
+        with self.connect() as db:
+            self.assertEqual(db.execute('SELECT priority FROM mobster_video_watch_job').fetchone(),(2,))
+            self.assertEqual(db.execute('SELECT state FROM mobster_video_demand').fetchone(),('partial',))
