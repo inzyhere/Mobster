@@ -663,3 +663,19 @@ changing admission logic. Do not recrawl those 300 pages, relax safety
 policy, or infer publisher permission from discovery. The sample is
 single-origin and does not verify global coverage. No source code change,
 production write or deployment in this step.
+
+## Offline WARC diagnosis of zero-yield publisher
+
+Owner offline diagnostic on the 300 archived pages: 300 have og:type
+website, an og:image field, at least one og:video-prefixed field and an
+iframe; zero native video tags and zero detected VideoObject strings.
+The first five have the identical generic og:title "Lakewood Church".
+The Rust classifier explicitly rejects website OG type. Separately the
+Python specific_video_metadata guard rejects titles matching host branding.
+The sample does not establish individual video identities or useful titles.
+Do not simply relax either guard to manufacture a positive export count.
+The presence of an og:video-prefixed field does not prove a valid player URL.
+The next useful verification is the existing projection parser against
+previously collected nonempty local snapshots, plus a diverse reviewed
+publisher crawl if needed. No recrawl of this zero-yield batch, source
+code change, production publication or new indexing pipeline.
