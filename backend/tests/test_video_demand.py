@@ -77,6 +77,21 @@ class WatchTests(unittest.TestCase):
             self.assertFalse(list(_hints([{'title': 'Example video', 'link': url}], 'link')))
         self.assertTrue(target(canonical))
 
+    def test_automatic_watch_metadata_requires_explicit_video_license(self):
+        from backend.mobster.video_provider_admission import verify_public_watch
+        hit = {'url': URL, 'title': 'Untrusted provider title'}
+        def verify(**changes):
+            return verify_public_watch(hit, observer=lambda *_: (parse(page(**changes)), 2))
+        self.assertIsNone(verify())
+        self.assertIsNone(verify(license='https://creativecommons.org/licenses/by-nc/4.0/'))
+        self.assertIsNone(verify(license='https://creativecommonsXorg/licenses/by/4X0/'))
+        self.assertIsNone(verify(license='https://creativecommons.org.evil.example/licenses/by/4.0/'))
+        self.assertIsNone(verify(license='https://creativecommons.org/licenses/by/4.0/',
+                                 isAccessibleForFree=False))
+        result = verify(license='https://creativecommons.org/licenses/by/4.0/')
+        self.assertEqual(result[1], URL)
+        self.assertEqual(result[4], 'Ocean currents')
+
     def test_robots_denial_before_fetch(self):
         requests = []
         def deny(url, *args, **kwargs):
@@ -229,6 +244,26 @@ class DurableTests(unittest.TestCase):
                 db.execute('UPDATE mobster_video_crawl_source SET editorial_ratings=true')
                 db.execute("UPDATE mobster_video_search_document SET title='Changed'")
                 self.assertEqual(coverage(db)['general'], 0)
+
+    def test_automatic_public_index_does_not_grant_general_visibility(self):
+        from backend.mobster.video_provider_admission import verify_public_watch, persist_public_watch
+        url = 'https://new.example.org/watch/1'
+        html = page(license='https://creativecommons.org/licenses/by/4.0/').replace(ORIGIN, 'https://new.example.org')
+        parser = WatchPage(url)
+        parser.feed(html)
+        record = verify_public_watch({'url': url}, observer=lambda *_: (parser.observation(), 2))
+        self.assertIsNotNone(record)
+        with self.connect() as db:
+            self.assertTrue(persist_public_watch(db, record))
+            self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_crawl_source WHERE origin=%s',
+                                        ('https://new.example.org',)).fetchone(), (0,))
+            self.assertEqual(coverage(db)['general'], 0)
+            self.assertEqual(coverage(db)['unknown'], 1)
+            stamp = db.execute('SELECT observed_at FROM mobster_video_search_document WHERE canonical_key=%s',
+                               (record[0],)).fetchone()[0]
+            apply_reviews(db, [dict(canonical_key=record[0], observed_at=stamp.isoformat(),
+                                    classification='blocked')], source='test')
+            self.assertFalse(persist_public_watch(db, record))
 
     def test_successful_provider_without_candidates_is_limited(self):
         self.service.sources = (Provider('empty', lambda _: [], 10),)
