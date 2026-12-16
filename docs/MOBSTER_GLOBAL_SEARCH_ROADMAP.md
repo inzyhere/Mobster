@@ -364,3 +364,42 @@ both outputs are available even if one fails. Direct Git DNS still
 fails in the assistant environment; local PostgreSQL unavailable.
 Updated assertions have not been executed here. Stage 1 incomplete;
 production unchanged.
+
+
+### Retrieval gate passed; resume independent acquisition — 2026-12-16
+
+Owner Termux at 8b798dc: 12/12 index unit tests passed (exit 0);
+disposable PostgreSQL C.UTF-8 collation and ctype, UTF8 encoding;
+25 eligible/raw/public records across eight domains. All eight sampled
+exact-title identities retrieved and ranked, versus four previously.
+All ten representative queries still returned zero, mean 5.08 ms.
+Snapshot exit 3, structural and release gates failed. No acquisition
+or production mutation. This verifies the sampled retrieval correction,
+not full multilingual relevance or representative coverage.
+
+Reaudited AGENTS, roadmap, replacement/release docs, active draft PR
+#161 at 8b798dc, lifecycle scope and publisher registry, Parquet seeds,
+inventory, seed merger, ingestion and verification harness. Inventory
+previously counted a URL separately when present in both the observed
+frontier and candidate input. Equal-evidence hosts were sorted
+alphabetically; the warm-start log showed adjacent Kristin-prefixed
+names among new hosts. f9bf16b deduplicates exact URL evidence across
+inputs and uses a stable host digest to break ties, retaining evidence
+priority and admission rules. This removes an ordering bias, not a
+guarantee of relevant publishers. ea773cf adds regression fixtures.
+2f70c76 adds bounded snapshot comparison with explicit baseline union,
+new identities, new domains and strictly newer observation timestamps;
+eef3cf2 adds comparison regression fixture. Baselines are currently
+parser-eligible records only, not an exhaustive historical inventory.
+
+Next: use the existing 1000-URL candidate file, persistent registry,
+frontier and native executable for one bounded 150-job/300-second
+cycle, without historical bootstrap seeding; compare the resulting
+cumulative export against both the 25-video snapshot and the older
+continuous-index snapshot. No new WAT/WARC/Parquet download, manual
+host list or provider API. Distinguish identities absent from these
+baselines from truly first-ever discovery; inspect live acquisition
+evidence. Existing lifecycle may still process known pending jobs.
+The new tests have not been executed here: direct git ls-remote
+again failed DNS; postgres and initdb not installed. Stage 1 remains
+incomplete; no ranking/serving changes, production writes, merge or APK.
