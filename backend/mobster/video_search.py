@@ -418,15 +418,21 @@ def contextual_query(query):
 
 def contextual_relevance(query,item):
     # Only the existing trusted serving index attaches publisher context.
-    # Require all literal query tokens, not arbitrary body or partial overlap.
+    # Require all literal tokens or known concepts, not arbitrary partial overlap.
     description=item.get("_publisher_description")
     if not isinstance(description,str) or not description or not contextual_query(query):
         return None
     words=set(tokens(query))
     title_words=set(tokens(item["title"]))
     description_words=set(tokens(description))
-    if words<=title_words|description_words and words-title_words:
+    combined=title_words|description_words
+    if words<=combined and words-title_words:
         return 28
+    # Known aliases can be mixed independently across languages and fields;
+    # all original concepts still have to match. Never translate unknown names.
+    query_words=tokens(query)
+    if expanded_match(query_words,combined) and not expanded_match(query_words,title_words):
+        return 27
     return None
 
 
