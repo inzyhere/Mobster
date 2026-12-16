@@ -183,3 +183,30 @@ Actual connectivity attempts from this runtime to GitHub, Sepia, Internet
 Archive and the production Render health endpoint failed DNS resolution.
 This does not establish production provider failure or success.
 No full backend suite, live result verification, migration, merge or deploy.
+
+## Release verification checkpoint
+
+The smoke probe now polls pending/partial empty responses within a bounded
+budget, reports observed titles and elapsed time, and rejects missing or
+duplicate video identities and non-video responses. A passing smoke probe
+still does not establish playback, rights or semantic relevance.
+
+Executed on the recovered source archive with selected current modules:
+- 37 previously focused tests rerun, all passed.
+- 52 additional tests passed across search cursor, gateway, evaluation,
+  query expansion, index, corpus, personalization and safety review.
+  These do not constitute a full current branch test.
+- Four new smoke-probe fixture tests passed, with the script and test
+  Git blob hashes matching the PR (6b1b2f66376f17f04b8ec7baea8c8ef3fe6eb914
+  and b9929cbf2bebbaab7a2ca9adf30198396026c687).
+- All five actual API probes failed with URLError from this runtime.
+  DNS checks for GitHub, Sepia, Archive and Render failed with gaierror -3.
+  Local psycopg, pgserver and wordfreq are unavailable.
+- Render's current live revision is 9b41ee903e342a23cb2805fb506396c38244b356.
+  Production: migration 060, 247 indexed, zero general-visible records.
+  Rehearsal: migration 089, 884 indexed, zero general-visible records.
+
+The next release gate is a fresh checkout in an environment with network
+access and backend dependencies, including PostgreSQL integration tests.
+Do not equate fixture success with live discovery. No migration was applied,
+no merge/deploy occurred, no paid providers or APK/CI were initiated.
