@@ -238,3 +238,37 @@ and wordfreq are missing. Full branch runtime tests and provider connectivity
 are not established. No merge, production migration, deploy, APK or CI run.
 Migration 090 is now immutable; any further schema changes must use a new
 version rather than edit its applied SQL.
+
+## Rehearsal admission lifecycle and network checkpoint
+
+Executed actual PostgreSQL statements, not just EXPLAIN, in a single
+transaction on rehearsal using temporary copies of the three affected
+tables (LIKE INCLUDING ALL, ON COMMIT DROP). The admission statements were
+extracted from the current provider-admission module and the serving
+projection from the applied 090 migration, with temporary-table qualifiers
+and synthetic test parameters. This checks SQL behavior and copied
+constraints; it is not a Python/psycopg integration test or a full foreign-key
+schema test.
+
+Observed visibility counts: metadata-only 0, screened 1, disabled origin 0,
+re-enabled origin 1, blocked 0, expired 0. Attempted screened upsert against
+the blocked review returned zero rows. All seven expectations met.
+Separate readback: rehearsal migration 090, 884 real indexed records,
+zero general-visible records, zero persisted fixture records.
+
+Executed four existing provider-admission unit tests on the recovered local
+source snapshot. The test file Git blob matches the PR
+(7842c87d8d8ee2f5a443e77ca7e07485231b67a5); the exercised
+verify_peer and peer_refresh_hint function bodies were compared to the
+current GitHub source by length and FNV-1a fingerprint
+(2615/9c978c27 and 812/7f4d8ab7). All four passed. The local admission module
+contains only extracted sections, so this is not full-module or full-branch
+verification.
+
+Git ls-remote still fails with DNS resolution; local psycopg, pgserver,
+and wordfreq absent. Public health and provider endpoint attempts through
+the separate web retrieval path also returned inaccessible. No conclusion
+about production provider reachability can be drawn from these failures.
+No new provider authorization, production writes, merge, deployment, APK,
+CI or paid services. Next required evidence is a full current checkout
+and actual provider search from a network-capable environment.
