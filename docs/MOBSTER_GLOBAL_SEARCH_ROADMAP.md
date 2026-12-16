@@ -573,3 +573,39 @@ its log and do not launch overlapping crawls. Measure actual eligible
 video/domain gain before further acquisition changes. Stage 1 remains
 incomplete; production unchanged, PR remains draft, no APK or paid
 service.
+
+
+### Projection rejection accounting — 2026-12-16
+
+No new multi-cycle runtime log supplied. Last measured 54/54 tests,
+three eligible broad-v1 records and zero of ten representative queries.
+Reaudited AGENTS, roadmap, release/replacement notes, draft PR #161
+at 7ec3e34, crawl-round export validation, ingestion, snapshot parser,
+actual URL/row/specific-metadata helpers, verification and projection
+tests. The older fixed sample exported 37 records but only 32 were
+parser eligible; the reasons for those five losses were not reported.
+This does not establish that rejected records ought to be admitted.
+
+9bdb9a8 adds optional aggregate first-rejection counters directly
+to the existing projection parser and directory iterator, also printed
+by its local CLI. Categories distinguish malformed records, invalid
+public URL, document/navigation, cross-origin, invalid thumbnail,
+observation time, freshness window, invalid video row, nonspecific
+metadata, invalid identity, and per-shard duplicates. No URLs or
+titles are added to diagnostics. Admission predicates, freshness,
+newest duplicate selection and database upsert remain unchanged.
+7d70b0a tests reconciliation and equality with diagnostics disabled.
+64a2c67 reports projection counts, raw manifest records, distinct
+database rows and public view rows in the existing verifier.
+Counters are per-shard and do not establish global distinctness;
+the report also gives actual database row count. Rust-side HTML
+classification failures before export are not measured by these
+counters; do not equate them with crawler-wide rejection reasons.
+
+New tests not executed here: actual container check returned no
+github.com DNS result and no postgres/initdb or DuckDB/psycopg
+Python modules. Use the same pending cached three-cycle experiment,
+not a new download or competing crawler. A read-only replay of a
+known export via mobster.crawled_video_snapshot can obtain counts
+without PostgreSQL or network. Stage 1 remains incomplete; no
+production mutation, merge, APK or paid service.
