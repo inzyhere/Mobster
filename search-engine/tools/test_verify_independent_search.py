@@ -227,3 +227,42 @@ class CoverageDeltaTests(unittest.TestCase):
             self.assertNotIn("dataset_crawl",run.call_args.kwargs)
             self.assertFalse(run.call_args.kwargs["wat"])
             acquire.assert_not_called()
+
+
+    def test_semantic_comparison_preserves_contextual_lexical_candidates(self):
+        from unittest.mock import MagicMock
+        from verify_independent_search import semantic_comparison
+        from mobster.video_search import row
+        db=MagicMock()
+        exact=row("Marine documentary","https://example.org/watch/one",provider="Mobster Index")
+        exact["_publisher_description"]="Ocean currents"
+        semantic=row("海流について","https://example.org/watch/two",provider="Mobster Index")
+        with patch("mobster.video_semantic_search.recall",return_value=([semantic],False)) as recall:
+            result=semantic_comparison(db,(MagicMock(),0.85),"ocean currents",[exact])
+        self.assertEqual(result["status"],"complete")
+        self.assertEqual(result["semantic_count"],1)
+        self.assertEqual(result["fused_count"],2)
+        self.assertEqual(result["added_identities"],1)
+        self.assertFalse(result["recovered_empty_query"])
+        self.assertEqual(result["fused_results"][0]["relevance_tier"],28)
+        self.assertEqual(recall.call_args.kwargs,{"public_index":True})
+
+    def test_semantic_comparison_failure_is_nonfatal(self):
+        from unittest.mock import MagicMock
+        from verify_independent_search import semantic_comparison
+        db=MagicMock()
+        with patch("mobster.video_semantic_search.recall",side_effect=RuntimeError("unavailable")):
+            result=semantic_comparison(db,(MagicMock(),0.85),"ocean currents",[])
+        self.assertEqual(result["status"],"unavailable")
+        self.assertEqual(result["error"],"RuntimeError")
+        db.transaction.assert_called_once()
+
+    def test_optional_semantic_setup_missing_configuration_does_not_touch_database(self):
+        from unittest.mock import MagicMock
+        from verify_independent_search import prepare_semantic
+        db=MagicMock()
+        with patch("mobster.video_semantic_search.configured",return_value=None), \
+             patch("verify_independent_search.report") as report:
+            self.assertIsNone(prepare_semantic(db,max_batches=1,max_seconds=1))
+        self.assertFalse(db.mock_calls)
+        self.assertEqual(report.call_args.kwargs["status"],"not_configured")
