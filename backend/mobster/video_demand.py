@@ -224,6 +224,22 @@ class Discovery:
                                 admitted += int(persist_peer(db, verified))
                         except Exception as error:
                             logging.warning('PeerTube validation failed=%s', type(error).__name__)
+                if provider.name == 'archive':
+                    from .video_provider_admission import verify_archive, persist_public_watch
+                    for hit in matches[:2]:
+                        try:
+                            verified = verify_archive(hit)
+                            if verified is None or not rank(query, [row(verified[4], verified[1], provider='verified')]):
+                                continue
+                            with self.connect() as db, db.cursor() as cur:
+                                cur.execute("""SELECT 1 FROM mobster_video_demand
+                                    WHERE fingerprint=%s AND generation=%s AND expires_at>now() FOR UPDATE""",
+                                    (key, generation))
+                                if not cur.fetchone():
+                                    break
+                                web_indexed += int(persist_public_watch(db, verified))
+                        except Exception as error:
+                            logging.warning('Archive metadata validation failed=%s', type(error).__name__)
                 if provider.name in ('google', 'brave', 'tavily'):
                     from .video_provider_admission import (inspect_public_watch, persist_public_watch,
                         persist_screened_watch, eligible_web_screening)
