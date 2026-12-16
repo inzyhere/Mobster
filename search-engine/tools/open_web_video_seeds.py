@@ -34,6 +34,7 @@ QUERY = """
             WHERE fetch_status=200 AND content_mime_type='text/html'
               AND url_protocol='https' AND url_host_registered_domain IS NOT NULL
               AND length(url) BETWEEN 1 AND 2048
+              AND url NOT IN (SELECT unnest(CAST(? AS VARCHAR[])))
               AND NOT regexp_matches(lower(url_path), ?)
               AND NOT regexp_matches(lower(url_host_registered_domain || '/' || url_path), ?)
               AND (regexp_matches(lower(url_path), ?)
@@ -56,14 +57,17 @@ SETTINGS = (
 )
 
 
-def parameters(paths,limit,per_domain):
+def parameters(paths,limit,per_domain,*,excluded=()):
     if not 1 <= limit <= MAX_SEEDS or not 1 <= per_domain <= 50:
         raise ValueError("invalid candidate budget")
-    return [list(map(str,paths)),DOCUMENT,SENSITIVE,WATCH,per_domain,limit]
+    excluded=list(dict.fromkeys(excluded))
+    if len(excluded)>MAX_SEEDS or any(not isinstance(u,str) or len(u)>2048 for u in excluded):
+        raise ValueError("invalid previously sampled candidate list")
+    return [list(map(str,paths)),excluded,DOCUMENT,SENSITIVE,WATCH,per_domain,limit]
 
 
-def select_candidates(connection, paths, limit, per_domain):
-    return connection.execute(QUERY,parameters(paths,limit,per_domain)).fetchall()
+def select_candidates(connection, paths, limit, per_domain, *, excluded=()):
+    return connection.execute(QUERY,parameters(paths,limit,per_domain,excluded=excluded)).fetchall()
 
 
 def sql_literal(value):
@@ -76,10 +80,10 @@ def sql_literal(value):
     return "'"+value.replace("'","''")+"'"
 
 
-def select_candidates_cli(binary,paths,limit,per_domain,*,run=subprocess.run):
+def select_candidates_cli(binary,paths,limit,per_domain,*,excluded=(),run=subprocess.run):
     # The SQL template is fixed; values are escaped once, not shell expanded.
     pieces=QUERY.split("?")
-    params=parameters(paths,limit,per_domain)
+    params=parameters(paths,limit,per_domain,excluded=excluded)
     if len(pieces)!=len(params)+1:
         raise RuntimeError("query parameter mismatch")
     sql=pieces[0]+"".join(sql_literal(value)+tail for value,tail in zip(params,pieces[1:]))
