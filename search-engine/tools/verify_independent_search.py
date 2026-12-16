@@ -1,7 +1,8 @@
 """Bounded independent acquisition and batch evaluation in disposable PostgreSQL.
 
 Never publishes to a remote database. No catalogue lookups, WAT or WARC
-downloads. Reuses the existing local Parquet, lifecycle and serving index.
+downloads. Reuses local Parquet or explicitly requested bounded dataset
+rotation, the existing lifecycle and serving index.
 """
 import argparse
 from collections import defaultdict
@@ -80,7 +81,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--binary", type=Path)
-    parser.add_argument("--parquet", type=Path)
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--parquet", type=Path)
+    source.add_argument("--rotate-from-sample", type=Path,
+                        help="reuse a prior download plan as exclusions and acquire one distinct partition")
+    parser.add_argument("--dataset-mib", type=int, default=768,
+                        help="maximum MiB for the explicitly requested new partition")
     parser.add_argument("--snapshot-only", type=Path, help="evaluate an existing local export without any crawl or network acquisition")
     parser.add_argument("--bootstrap-snapshot", type=Path, help="previous primary-video snapshot; live validation still required")
     parser.add_argument('--postgres-locale', help='explicit locale for disposable PostgreSQL (for example C.UTF-8)')
@@ -89,8 +95,13 @@ def main():
     args = parser.parse_args()
     if len(args.compare_snapshot) > 3:
         parser.error("at most three comparison snapshots")
-    if args.snapshot_only is None and (args.binary is None or args.parquet is None):
-        parser.error("--binary and --parquet are required for acquisition")
+    if args.snapshot_only is None and (args.binary is None or
+            (args.parquet is None and args.rotate_from_sample is None)):
+        parser.error("--binary and a discovery source are required for acquisition")
+    if args.snapshot_only and args.rotate_from_sample:
+        parser.error("snapshot-only verification cannot download a partition")
+    if not 1 <= args.dataset_mib <= 2048:
+        parser.error("invalid dataset budget")
     for key in ("DATABASE_URL", "MOBSTER_DATABASE_URL"):
         os.environ.pop(key, None)
     if not native_available():
@@ -103,16 +114,30 @@ def main():
         snapshot = checked_snapshot(work, args.snapshot_only)
         report(stage="snapshot_replay", network_acquisition=False, production_modified=False)
     else:
-        seeds = work / "direct-publisher-seeds.txt"
-        if not seeds.exists():
-            subprocess.run([sys.executable, str(ROOT / "search-engine/tools/open_web_video_seeds.py"),
-                            str(args.parquet), "--output", str(seeds), "--engine", "cli",
-                            "--limit", "1000", "--per-domain", "8"], check=True)
+        dataset_options = {}
+        candidate_files = []
+        if args.rotate_from_sample is not None:
+            prior = args.rotate_from_sample.resolve()
+            plan = json.loads((prior / "download-plan.json").read_text())
+            dataset_options = dict(dataset_crawl=plan["crawl"],
+                                   dataset_mib=args.dataset_mib,
+                                   dataset_partitions=1,
+                                   existing_samples=[prior])
+            report(stage="discovery_input", mode="distinct_partition",
+                   collection=plan["crawl"], max_download_mib=args.dataset_mib,
+                   historical_seeds_used=bool(args.bootstrap_snapshot))
+        else:
+            seeds = work / "direct-publisher-seeds.txt"
+            if not seeds.exists():
+                subprocess.run([sys.executable, str(ROOT / "search-engine/tools/open_web_video_seeds.py"),
+                                str(args.parquet), "--output", str(seeds), "--engine", "cli",
+                                "--limit", "1000", "--per-domain", "8"], check=True)
+            candidate_files.append(seeds)
         hints = historical_hints(args.bootstrap_snapshot) if args.bootstrap_snapshot else []
         report(stage="bootstrap", historical_hints=len(hints), live_validation_required=True)
-        result = lifecycle(args.binary, root / "data", work, None, [seeds],
+        result = lifecycle(args.binary, root / "data", work, None, candidate_files,
                            auto_discover=True, wat=False, federated=False,
-                           pages=150, seconds=300, snapshot_hints=hints)
+                           pages=150, seconds=300, snapshot_hints=hints, **dataset_options)
         report(stage="acquisition", exported=result.get("exported_records"),
                frontier=result.get("frontier"), production_modified=False)
         if not result.get("latest_snapshot") or not result.get("exported_records"):
