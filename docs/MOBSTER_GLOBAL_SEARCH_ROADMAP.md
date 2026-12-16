@@ -1319,3 +1319,53 @@ supplementation and existing native crawl/projection path, not broad
 search relevance or end-to-end serving. Stage 1 remains incomplete.
 No further owner command, runtime code change, merge or production
 modification is requested for this reconciliation.
+
+
+### Ordinary publisher sitemap discovery — 2026-12-16
+
+Audited AGENTS, binding roadmap, release/replacement notes,
+active draft #161 at d6d4bbf (canonical base 82857c2),
+native consolidated log, existing sitemap importer,
+policy-aware harvester, publisher checkpoint/acknowledgement,
+and weak seed merge contracts. The actual last run attempted
+32 sitemap hosts and obtained zero candidates. This does
+not prove why each host yielded zero. Source inspection
+identified that ordinary sitemap URL sets could never supply
+crawl hypotheses, even for watch-shaped paths, and a successful
+robots response without advertised maps ended discovery.
+
+a042cc4 adds opt-in conventional /sitemap.xml probing after
+successful robots retrieval when no maps are advertised,
+prioritizes video-named child maps within the existing map
+budget, and collects up to 64 same-origin, robots-allowed
+watch-shaped URLs lacking video declarations. The existing
+strict metadata importer does not ingest these weak hints.
+fbef3df excludes explicit video declarations from this weak
+lane across maps in the same harvest. This is not an
+override of explicit restrictions or access policies; it
+does not establish cross-invocation negative evidence.
+
+bad679d and dde9fda retain weak evidence in the existing
+publisher checkpoint, backlog and acknowledgement path,
+with downstream watch-shape validation before persistence.
+c59de23 shares the existing eight-per-publisher-group weak
+seed budget with observed/direct hints, not a new crawl
+quota or admission lane. Existing strict metadata
+candidates retain their separate priority; only normal
+native video validation can publish crawl results. Per-host
+diagnostics now expose sanitized failure stages and weak
+candidate counts. No fixed publisher list, new index,
+crawler, paid API, or arbitrary topic filtering.
+
+46ceed2, ed688e6, c6387ef and e6f26d0 add regression cases
+for ordinary sitemaps, duplicate explicit declarations,
+checkpoint replay/acknowledgement and shared seed budget.
+Executed six isolated local unittest cases in 0.007s
+against reconstructed candidate selection and checkpoint
+bookkeeping with simplified URL/robots fixtures. All six
+passed. These were NOT the full repository tests or real
+sitemap network requests. Latest measured corpus remains
+978 public records across 22 domains, 1/26 nonempty queries.
+Stage 1 incomplete; live sitemap yield and complete
+integration verification pending. No merge, production
+change, APK, bulk download or new owner Termux command.
