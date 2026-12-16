@@ -354,6 +354,23 @@ class DurableTests(unittest.TestCase):
                                     classification='blocked')], source='test')
             self.assertFalse(persist_public_watch(db, record))
 
+    def test_public_metadata_indexing_counts_as_discovery_progress(self):
+        url = 'https://archive.org/details/ocean-currents'
+        hit = row('Ocean currents', url, provider='archive')
+        record = (identity(url), url, url, 'archive.org', 'Ocean currents',
+                  'https://archive.org/services/img/ocean-currents',
+                  180, None, None, None)
+        self.service.sources = (Provider('archive', lambda _: [hit], 10),)
+        with self.connect() as db:
+            ticket = self.service.consider(db, 'ocean currents', [])[1]
+        with patch('backend.mobster.video_provider_admission.verify_archive', return_value=record):
+            self.assertEqual(self.service.discover(*ticket), 'partial')
+        with self.connect() as db:
+            self.assertEqual(db.execute('SELECT state FROM mobster_video_demand').fetchone(), ('partial',))
+            self.assertEqual(db.execute('SELECT count(*) FROM mobster_public_video_search_document').fetchone(), (1,))
+            self.assertEqual(db.execute('SELECT count(*) FROM mobster_general_video_search_document').fetchone(), (0,))
+            self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_watch_job').fetchone(), (0,))
+
     def test_successful_provider_without_candidates_is_limited(self):
         self.service.sources = (Provider('empty', lambda _: [], 10),)
         with self.connect() as db:
