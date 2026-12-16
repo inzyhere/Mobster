@@ -327,3 +327,24 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(len(hosts),18)
             self.assertEqual(len(added2),6)
             self.assertFalse(set(added)&set(added2))
+
+
+    def test_cli_cached_continuation_does_not_force_wat(self):
+        import sys
+        from video_lifecycle import main
+        base=["lifecycle","--binary","node","--data","data","--work","work"]
+        for flags, expected in [
+            ([],True),
+            (["--candidates","seeds.txt"],False),
+            (["--candidates","seeds.txt","--wat"],True),
+            (["--no-wat"],False),
+            (["--dataset-crawl","CC-MAIN-2026-47"],False),
+            (["--approved-hosts","hosts.txt"],False),
+        ]:
+            with self.subTest(flags=flags), patch.object(sys,"argv",base+flags), \
+                    patch("video_lifecycle.lifecycle") as run:
+                main()
+                self.assertIs(run.call_args.kwargs["wat"],expected)
+                self.assertIs(run.call_args.kwargs["auto_discover"],
+                              "--approved-hosts" not in flags)
+                self.assertIsNone(run.call_args.kwargs["dsn"])
