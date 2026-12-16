@@ -19,6 +19,7 @@ from .video_discovery_providers import Provider, _client
 from .video_discovery_urls import canonical_youtube_watch
 from .video_provider_admission import inspect_public_watch, persist_public_watch
 from .video_watch import target
+from .video_search import public_url, document_page, video_navigation_url
 
 CATALOGUE = 'https://index.commoncrawl.org/collinfo.json'
 DATA = 'https://data.commoncrawl.org/'
@@ -69,6 +70,44 @@ def choose_wat(*, reader=read_prefix, now=None):
     return paths[offset]
 
 
+def metadata_video_hint(page, html):
+    """Snapshot head tags nominate a crawl seed, never a verified video."""
+    if not public_url(page) or document_page(page) or video_navigation_url(page):
+        return False
+    p = urlsplit(page)
+    if (p.query or p.fragment or p.path in ('', '/') or p.netloc != p.hostname
+            or not re.fullmatch(r'/[\w./~-]+', p.path)
+            or set(p.path.split('/')) & {'.', '..'}
+            or p.path.lower().endswith(('.mp4', '.webm', '.m3u8', '.mpd', '.pdf', '.jpg', '.png'))):
+        return False
+    head = html.get('Head')
+    metas = head.get('Metas') if isinstance(head, dict) else None
+    if not isinstance(metas, list) or len(metas) > 256:
+        return False
+    tags = {}
+    for meta in metas:
+        if not isinstance(meta, dict):
+            continue
+        name = meta.get('property') or meta.get('name')
+        value = meta.get('content')
+        if not isinstance(name, str) or not isinstance(value, str):
+            continue
+        key = name.strip().lower()
+        if key in ('robots', 'mobsterbot', 'mobstervideobot') and re.search(
+                r'\b(noindex|none|nofollow|noarchive|nosnippet|noimageindex)\b', value.lower()):
+            return False
+        tags.setdefault(key, set()).add(value.strip())
+    kinds = tags.get('og:type', set())
+    if len(kinds) != 1 or next(iter(kinds)).lower() not in (
+            'video.movie', 'video.episode', 'video.tv_show', 'video.other'):
+        return False
+    # Require corroborating video and thumbnail metadata, but do not
+    # resolve or fetch the advertised media or image URLs.
+    players = tags.get('og:video', set()) | tags.get('og:video:url', set()) | tags.get('og:video:secure_url', set())
+    images = tags.get('og:image', set()) | tags.get('og:image:url', set()) | tags.get('og:image:secure_url', set())
+    return any(public_url(x) for x in players) and any(public_url(x) for x in images)
+
+
 def extract_urls(raw, *, limit=32):
     """Select distinct public watch hints fairly across hosts.
 
@@ -109,7 +148,7 @@ def extract_urls(raw, *, limit=32):
                             candidates.append(urljoin(page, link['url']))
                 for value in candidates:
                     url = canonical_youtube_watch(value) or value
-                    if target(url):
+                    if target(url) or (value == page and metadata_video_hint(page, html)):
                         host = urlsplit(url).hostname
                         if host not in hosts and len(hosts) >= 128:
                             break
@@ -148,6 +187,10 @@ def discover_once(connect, *, reader=read_prefix, verifier=inspect_public_watch)
     attempted = set()
     indexed = 0
     for url in urls:
+        # Nonstandard metadata-led seeds belong to the Rust crawler.
+        # Do not broaden the live watch verifier's transport boundary.
+        if not target(url):
+            continue
         origin = 'https://' + urlsplit(url).hostname
         if origin in attempted:
             continue
