@@ -12,7 +12,7 @@ from backend.mobster.search_gateway import SearchGateway
 from backend.mobster.video_demand import Discovery, insufficient
 from backend.mobster.video_crawl_runner import register
 from backend.mobster.video_index import import_documents
-from backend.mobster.video_discovery_providers import keyword, providers, Provider
+from backend.mobster.video_discovery_providers import keyword, providers, Provider, public_words
 from backend.mobster.video_frontier import enqueue, claim, finish, run_one
 from backend.mobster.video_safety_review import apply_reviews, coverage
 from backend.mobster.video_search import identity, rank, row
@@ -80,6 +80,14 @@ class WatchTests(unittest.TestCase):
             self.assertEqual(len(keyword(query).split()), 1)
         with patch.dict(os.environ, {'MOBSTER_BRAVE_SEARCH_KEY':'unused'}, clear=True):
             self.assertEqual([p.name for p in providers()], ['sepia', 'archive'])
+
+    def test_season_only_discovery_preserves_privacy_boundary(self):
+        self.assertEqual(public_words('Suits season 1'), ['suits'])
+        self.assertEqual(public_words('Suits series 02'), ['suits'])
+        self.assertEqual(public_words('Suits season 1 episode 6'), ['suits'])
+        self.assertIsNone(public_words('my season 1'))
+        self.assertIsNone(public_words('Suits season 1 5551234'))
+        self.assertIsNone(public_words('alice@example.org season 1'))
 
     def test_tavily_deployed_key_requires_grant_and_keeps_basic_search(self):
         from backend.mobster.video_discovery_providers import tavily
@@ -201,6 +209,15 @@ class DurableTests(unittest.TestCase):
                 db.execute('UPDATE mobster_video_crawl_source SET editorial_ratings=true')
                 db.execute("UPDATE mobster_video_search_document SET title='Changed'")
                 self.assertEqual(coverage(db)['general'], 0)
+
+    def test_successful_provider_without_candidates_is_limited(self):
+        self.service.sources = (Provider('empty', lambda _: [], 10),)
+        with self.connect() as db:
+            ticket = self.service.consider(db, 'ocean currents', [])[1]
+        self.service.discover(*ticket)
+        with self.connect() as db:
+            self.assertEqual(db.execute('SELECT state FROM mobster_video_demand').fetchone(), ('limited',))
+            self.assertEqual(coverage(db)['general'], 0)
 
     def test_watch_queue_preserves_ranked_candidate_limit(self):
         urls = [ORIGIN+'/watch/'+str(i) for i in range(100, 130)]
