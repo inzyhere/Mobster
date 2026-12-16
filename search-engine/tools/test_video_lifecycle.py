@@ -29,6 +29,22 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(pending_wat(root,acquire=acquire,now=21700)[1],[url])
             self.assertEqual(len(calls),2)
 
+    def test_stale_unacknowledged_wat_hints_do_not_block_new_batches(self):
+        import json
+        from video_lifecycle import pending_wat
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            old="https://old.org/programs/clip"
+            new="https://new.org/programs/clip"
+            path,urls=pending_wat(root,acquire=lambda:[old],now=100)
+            self.assertEqual(urls,[old])
+            self.assertEqual(pending_wat(root,acquire=lambda:[new],now=86499)[1],[old])
+            self.assertEqual(pending_wat(root,acquire=lambda:[new],now=86500)[1],[new])
+            self.assertEqual(json.loads(path.read_text())["expires_at"],172900)
+            # Old version-one checkpoints remain readable.
+            path.write_text(json.dumps({"version":1,"next_due":21700,"urls":[old]}))
+            self.assertEqual(pending_wat(root,acquire=lambda:[new],now=86500)[1],[new])
+
     def test_wat_failure_does_not_interrupt_existing_cycle(self):
         with TemporaryDirectory() as tmp:
             root=Path(tmp)
