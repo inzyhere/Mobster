@@ -145,7 +145,7 @@ def inspect_public_watch(hit, *, observer=None):
     origin = 'https://' + p.hostname
     observation, _ = (observer or observe)(url, origin)
     if observation is None or not observation.open_license:
-        return None
+        return None, None
     record = (identity(url), url, url, p.hostname, observation.title,
               observation.thumbnail, observation.duration, observation.published,
               *(episode(observation.title) or (None, None)))
