@@ -12,7 +12,7 @@ def native_available():
 
 
 class NativePostgres:
-    def __init__(self, directory):
+    def __init__(self, directory, *, locale_name=None):
         root = Path(directory).resolve()
         self.data = root / 'pgdata'
         self.socket = root / 'socket'
@@ -20,7 +20,8 @@ class NativePostgres:
         self.log = root / 'postgres.log'
         self.started = False
         subprocess.run(['initdb', '-D', str(self.data), '--auth=trust',
-                        '--username=mobster_test', '--no-locale', '--encoding=UTF8'],
+                        '--username=mobster_test', '--encoding=UTF8',
+                        *(['--locale='+locale_name] if locale_name else ['--no-locale'])],
                        check=True, timeout=90, capture_output=True, text=True)
         options = shlex.join(['-h', '', '-k', str(self.socket), '-p', '5432',
                               '-c', 'unix_socket_permissions=0700'])
