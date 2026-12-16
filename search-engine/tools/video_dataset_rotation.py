@@ -6,6 +6,7 @@ extractor. Keep completed samples rather than deleting user data.
 import json
 from pathlib import Path
 import shutil
+import subprocess
 
 from common_crawl_index_sample import acquire, CRAWL, MIB, verify_parquet
 from discover_video_publishers import atomic_write
@@ -13,6 +14,7 @@ from open_web_video_seeds import select_candidates_cli, export_candidates
 from video_ingestion import read_lines
 
 MAX_PARTITIONS=32
+SUPPLEMENT="seeds-supplement-v1.txt"
 
 
 def cached_seed_files(work):
@@ -58,8 +60,86 @@ def cached_seed_files(work):
             if partition.is_symlink() or seeds.is_symlink() or not seeds.is_file():
                 raise ValueError("completed dataset seeds unavailable")
             paths.append(seeds.resolve())
+            supplement=partition/SUPPLEMENT
+            if supplement.is_symlink():
+                raise ValueError("invalid supplemental seeds")
+            if supplement.exists():
+                if not supplement.is_file():
+                    raise ValueError("invalid supplemental seeds")
+                paths.append(supplement.resolve())
     return paths
 
+
+
+def supplement_cached_seeds(work, *, extract=select_candidates_cli):
+    """Extract one additional balanced sample from an already committed partition.
+
+    Never download, overwrite original seeds, or read an incomplete partition.
+    Called under the existing lifecycle lock. The atomic supplement itself is
+    the completion checkpoint; even an empty result is recorded.
+    """
+    paths=cached_seed_files(work)
+    binary=shutil.which("duckdb")
+    if not binary:
+        return {"status":"duckdb_unavailable"}
+    if shutil.disk_usage(work).free<1024*MIB:
+        return {"status":"disk_reserve"}
+    for seeds in paths:
+        if seeds.name!="seeds.txt":
+            continue
+        directory=seeds.parent
+        output=directory/SUPPLEMENT
+        if output.exists():
+            continue
+        plan=directory/"download-plan.json"
+        if not plan.is_file() or plan.is_symlink():
+            continue
+        with plan.open("rb") as stream:
+            raw=stream.read(65537)
+        if len(raw)>65536:
+            raise ValueError("oversized download plan")
+        saved=json.loads(raw)
+        crawl=directory.parent.name
+        entries=saved.get("partitions")
+        if saved.get("crawl")!=crawl or not isinstance(entries,list) or len(entries)!=1:
+            raise ValueError("invalid local partition plan")
+        entry=entries[0]
+        source=entry["path"]
+        prefix=f"cc-index/table/cc-main/warc/crawl={crawl}/subset=warc/"
+        name=Path(source).name
+        state=json.loads((directory.parent/"rotation.json").read_text())
+        index=int(directory.name.removeprefix("partition-"))
+        if (not source.startswith(prefix) or source!=prefix+name
+                or not name.startswith("part-") or not name.endswith(".parquet")
+                or state["completed"][index]["source"]!=source):
+            raise ValueError("local partition identity mismatch")
+        parquet=directory/name
+        if parquet.is_symlink():
+            raise ValueError("invalid local parquet")
+        if not parquet.is_file():
+            continue
+        size=entry["bytes"]
+        if type(size) is not int or not 8<=size<=2048*MIB:
+            raise ValueError("invalid local parquet size")
+        verify_parquet(parquet,size)
+        prior=list(dict.fromkeys(read_lines(seeds)))
+        if len(prior)>5000:
+            raise ValueError("invalid original seed count")
+        try:
+            rows=extract(binary,[parquet],5000,10,excluded=prior)
+        except subprocess.CalledProcessError:
+            return {"status":"extract_failed"}
+        old=set(prior)
+        temp=directory/"supplement.tmp"
+        temp.unlink(missing_ok=True)
+        try:
+            report=export_candidates(((u,d) for u,d in rows if u not in old),temp)
+            atomic_write(output,temp.read_bytes())
+        finally:
+            temp.unlink(missing_ok=True)
+        return {"status":"completed","collection":crawl,"partition":directory.name,
+                "previous_candidates":len(prior),"additional_candidates":report["candidate_urls"]}
+    return {"status":"no_pending_local_partition"}
 
 
 def rotate(work,crawl,*,max_mib=768,max_partitions=4,existing=(),download=acquire,extract=select_candidates_cli):
