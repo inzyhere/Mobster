@@ -102,26 +102,37 @@ primary snapshot records and 81 distinct eligible identities versus 13
 before (+68, all 13 retained, 3 new export domains with 56 identities).
 Seven nominated origins, frontier 123 ready / 127 pending / 115 done /
 0 failed. WAT not resampled due to persisted cooldown; global CDX zero.
-New private checkpoint artifact uploaded. No PostgreSQL import or
-serving retrieval evaluation. These are separate hosted-corpus
-measurements, not 68 additional public results against the retained
-Termux corpus, whose last serving baseline remains 1020 records /
-24 domains / 1 of 26 original probes. Export eligibility does not
-certify general-audience safety or playback authorization.
+New private checkpoint artifact uploaded. Build #7 at 71cb100 restored
+only both saved exports (checksum verified) and ran the existing
+snapshot-only verifier against disposable local PostgreSQL 16, C.UTF-8,
+UTF8. All 81 rows became unique public projection records across 5
+domains, all with descriptions. Migrations ready; planner statistics
+refreshed. Exact-title controls 5/5, original 0/26 and optional 0/8
+queries nonempty; all 34 returned zero retrieved candidates. Mean
+2.18ms across 34, 2.06ms across original 26, 1.94ms mean SQL; small
+corpus and empty results are not a comparable latency improvement over
+the retained native workload. Verifier exit 3 (structural gate false);
+hosted job completed successfully because the measurement executed.
+No relevance or release pass. No production connection or network
+acquisition. These hosted-corpus records are separate from the retained
+Termux baseline of 1020 public records / 24 domains / 1 of 26 original
+probes. Public-view eligibility does not certify general-audience
+safety or playback authorization.
 
-Next milestone: reuse the build #6 checkpoint and existing disposable
-PostgreSQL verifier for local import, unique public projection count
-and real-world retrieval, with refreshed planner statistics; then
-resume bounded acquisition with durable state and compare breadth and
-topical diversity. Do not mistake syndicated publisher duplicates or
-embedded-provider observations for proof of broad coverage. Separately
-recover the retained Termux corpus when available. Keep the private,
-manual-only small runner, retained lockfile, no paid activation,
-no later-stage feature loop, new gate, retry bypass or repeated manual
-minor tests. Standard Free plan has 2000 monthly Linux AMD64 vCPU minutes;
-raw usage before build #6 corresponds to about 1208 vCPU minutes, but
-actual account subscription and remaining allowance were not directly
-verified. Recheck usage before additional jobs.
+Next milestone: resume the build #6 durable data/work checkpoint (build
+#7 is evaluation-only), inspect the persisted CDX sampling record_metrics,
+cursor and due time before selecting the next eligible independent
+acquisition input; existing WAT and CDX cooldowns remain mandatory.
+Broaden independent publisher/topic coverage rather than optimize
+relevance on an almost-empty corpus or inflate counts with syndicated
+publisher duplicates or embedded-provider observations. Separately recover
+the retained Termux corpus when available. Keep manual-only small
+runner, retained lockfile, no paid activation, no later-stage feature
+loop, new gate, retry bypass or repeated manual minor tests. Raw account
+usage before build #7 corresponds to about 1213 vCPU minutes against
+the standard Free plan's 2000 monthly Linux AMD64 vCPU minutes; actual
+subscription and remaining allowance not directly verified. Recheck
+usage before additional jobs.
 
 Historical checkpoint (retained): Stage 1 is in progress, not complete. The existing repository already has
 Rust crawl/recrawl, SQLite frontier, WARC/Tantivy, snapshot export/import,
@@ -2052,3 +2063,37 @@ Native full regression suite, real coverage against retained corpus,
 and Stage 1 breadth remain outstanding. No paid upgrade, no production
 changes, merge, APK or Termux work requested.
 Build evidence: https://buildkite.com/inzy/mobster-stage-1-verification/builds/6
+
+
+### Hosted snapshot-only PostgreSQL measurement — Buildkite #7 (2026-12-17 IST)
+
+At 71cb100, build #7 on the existing private manual linux-small agent
+passed in 31.8 seconds after agent start. Downloaded build #6 checkpoint,
+verified its SHA-1, safely extracted only the two immutable snapshot
+exports, copied existing backend and tools into a disposable work area.
+Provisioned PostgreSQL 16 and Python dependencies; ran the existing
+verify_independent_search.py as non-root with a scrubbed environment,
+Unix-socket-only disposable database, snapshot-only and retrieval-profile
+options, and no Rust rebuild, production credentials or new crawling.
+Migration readiness verified by the verifier; C.UTF-8 and UTF8.
+81 raw eligible rows, 81 unique database documents, 81 public projection
+records in five domains; all 81 descriptions present. Prior comparison
+13 identities, 68 new and 13 retained. Planner statistics explicitly
+analyzed. Five of five per-domain title controls retrieved and ranked.
+
+All 34 queries retrieved zero candidates: smoke 0/10, synthetic intent
+0/16, optional mixed-language 0/8. Mean original 26-query workload
+2.06ms; all 34 2.18ms, SQL phase 1.94ms, non-SQL retrieval 0.24ms,
+rank rounded 0ms. First 12 estimated plans used sequential scans,
+none used indexes; no EXPLAIN ANALYZE. Tiny corpus and empty results
+are not comparable to historical 1020-record workload. No relevance
+judgment, structural pass false, release false. Verifier exit status 3
+was recorded separately from successful execution of the measurement
+job; this is not a passing coverage gate. Four private verification
+artifacts finished, including verification.log and verification-summary.json.
+The build #6 full checkpoint remains the next durable acquisition
+source. No production database application, merge, paid activation,
+APK, or Termux request. Stage 1 remains incomplete. Real acquisition
+diversity is the priority; do not tune ranking or jump stages based
+on exact controls alone.
+Build evidence: https://buildkite.com/inzy/mobster-stage-1-verification/builds/7
