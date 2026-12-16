@@ -12,6 +12,8 @@ class VideoSearchTests(unittest.TestCase):
             "https://child.monlib.ru/video/",
             "https://example.org/videos",
             "https://example.org/player/123",
+            "https://www.ilga.gov/Senate/Members/Details/3268",
+            "https://example.org/details/item",
             "https://www.youtube.com/watch",
         ):
             with self.subTest(url=url):
