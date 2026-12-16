@@ -99,3 +99,25 @@ using EXPLAIN against Neon rehearsal; no rows were written. View column order
 was read and matches migration 090's proposed projection. Direct git ls-remote
 failed with "Could not resolve host: github.com". Regression tests were added
 but not executed. No production mutation, migration application, merge or deploy.
+
+## Provider evidence renewal checkpoint
+
+Previously admitted PeerTube metadata expires after 24 hours; demand-only
+refresh could leave results unavailable after that interval. The existing
+maintenance executor now schedules bounded renewal using the original
+same-origin API identity. Existing shared provider budgets coordinate a
+global one-per-minute attempt and a per-item two-hour cooldown. Failed
+verification never extends admission, and an observation/decision change
+during network fetch prevents a stale renewal from committing. The shortlist
+excludes disabled origins and recently attempted records. This initial
+capacity is intentionally limited and is not a large-scale refresh guarantee.
+
+Discovery also reranks independently observed PeerTube titles, and active
+discovery is marked partial in the response. Unreviewed generic web metadata
+remains outside the public general-audience projection; no universal
+automatic safety classifier or Google provider access was established.
+
+Executed verification: git ls-remote failed with DNS resolution error;
+all five renewal SQL statements passed read-only EXPLAIN on rehearsal.
+Regression tests for identity, renewal expiry and cooldown were added, not run.
+No migrations, production writes, deployment or APK build were performed.
