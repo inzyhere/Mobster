@@ -97,6 +97,27 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(result[1], URL)
         self.assertEqual(result[4], 'Ocean currents')
 
+    def test_watch_uncertainty_is_not_withdrawal(self):
+        from backend.mobster.video_sitemap_crawler import PublisherHTTPError
+        def check(html):
+            def reader(url, *args, **kwargs):
+                if url.endswith('/robots.txt'):
+                    return b'User-agent: *'
+                if isinstance(html, Exception):
+                    raise html
+                return html
+            return observe(URL, ORIGIN, fetcher=reader, sleep=lambda _: None)
+        for html in (b'<html>Temporary page</html>',
+                     page().replace('video.other', 'website').encode(),
+                     page(thumbnailUrl='https://cdn.example.org/photo.jpg').encode()):
+            with self.assertRaisesRegex(ValueError, 'inconclusive'):
+                check(html)
+        for html in (page().encode()+b'<meta name="robots" content="noindex">',
+                     page(isAccessibleForFree=False).encode(),
+                     b'', PublisherHTTPError(410)):
+            self.assertIsNone(check(html)[0])
+        self.assertEqual(check(page().encode())[0].title, 'Ocean currents')
+
     def test_robots_denial_before_fetch(self):
         requests = []
         def deny(url, *args, **kwargs):
@@ -483,6 +504,24 @@ class DurableTests(unittest.TestCase):
         with self.connect() as db:
             self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_demand').fetchone(), (0,))
         self.assertFalse(self.calls)
+
+    def test_inconclusive_recrawl_preserves_existing_public_metadata(self):
+        from backend.mobster.video_index import search_index
+        with self.connect() as db:
+            enqueue(db, [URL], 2)
+            finish(db, claim(db), parse(page()), 2)
+            stamp = db.execute("SELECT observed_at FROM mobster_video_search_document").fetchone()[0]
+            db.execute("UPDATE mobster_video_watch_job SET due=now()")
+            db.execute("UPDATE mobster_video_crawl_source SET watch_after=now()")
+        def inconclusive(*_):
+            raise ValueError('watch evidence inconclusive')
+        self.assertTrue(run_one(self.connect, inconclusive))
+        with self.connect() as db:
+            self.assertEqual(db.execute(
+                "SELECT admission_kind,observed_at FROM mobster_video_search_document"
+            ).fetchone(), ('primary_watch', stamp))
+            self.assertEqual(len(search_index(db,'ocean currents',0,10,public_index=True)[0]), 1)
+            self.assertEqual(db.execute("SELECT outcome FROM mobster_video_watch_job WHERE watch_url=%s",(URL,)).fetchone(), ('retry',))
 
     def test_rating_required_and_stale_review_revoked(self):
         with self.connect() as db:
