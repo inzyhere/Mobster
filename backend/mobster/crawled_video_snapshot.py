@@ -5,6 +5,7 @@ Projection upserts retain real fetch timestamps; an export does not refresh a UR
 """
 import argparse
 from datetime import datetime,timezone,timedelta
+from collections import Counter
 import json
 import os
 from pathlib import Path
@@ -12,7 +13,10 @@ from urllib.parse import urlsplit
 from .video_index import MAX_XML,MAX_ROWS
 from .video_search import public_url,document_page,identity,episode,row,specific_video_metadata,video_navigation_url
 
-def parse_snapshot(raw,now=None):
+def parse_snapshot(raw,now=None,*,diagnostics=None):
+    def count(reason):
+        if diagnostics is not None:
+            diagnostics[reason]=diagnostics.get(reason,0)+1
     if not isinstance(raw,bytes) or len(raw)>MAX_XML: raise ValueError("invalid snapshot size")
     data=json.loads(raw)
     if not isinstance(data,dict) or data.get("version")!=1 or data.get("kind")!="crawler_video_snapshot" or data.get("admission")!="primary-video-v1":
@@ -22,19 +26,44 @@ def parse_snapshot(raw,now=None):
     now=now or datetime.now(timezone.utc)
     docs={}
     for record in records:
-        if not isinstance(record,dict): continue
+        count("raw_records")
+        if not isinstance(record,dict):
+            count("invalid_record")
+            continue
         url=public_url(record.get("url")); source=public_url(record.get("fetchedUrl"))
-        if not url or document_page(url) or not source or urlsplit(url).hostname!=urlsplit(source).hostname or document_page(source) or video_navigation_url(source): continue
+        if not url or not source:
+            count("invalid_public_url")
+            continue
+        if document_page(url) or document_page(source) or video_navigation_url(source):
+            count("document_or_navigation")
+            continue
+        if urlsplit(url).hostname!=urlsplit(source).hostname:
+            count("cross_origin")
+            continue
         thumb=public_url(record.get("thumbnail"))
         stamp=record.get("observedAt")
-        if not thumb or type(stamp) is not int: continue
+        if not thumb:
+            count("invalid_thumbnail")
+            continue
+        if type(stamp) is not int:
+            count("invalid_observation_time")
+            continue
         try:
             observed=datetime.fromtimestamp(stamp,timezone.utc)
-        except (ValueError,OverflowError,OSError): continue
-        if not now-timedelta(days=30)<=observed<=now: continue
+        except (ValueError,OverflowError,OSError):
+            count("invalid_observation_time")
+            continue
+        if not now-timedelta(days=30)<=observed<=now:
+            count("outside_freshness_window")
+            continue
         candidate=row(record.get("title"),url,thumbnail=thumb,duration=record.get("duration"),
             published=record.get("publishedAt"),provider="Mobster Index")
-        if not candidate or not specific_video_metadata(candidate['title'],url,thumb): continue
+        if not candidate:
+            count("invalid_video_row")
+            continue
+        if not specific_video_metadata(candidate['title'],url,thumb):
+            count("nonspecific_video_metadata")
+            continue
         date=None
         if candidate["published_at"]:
             try:
@@ -42,11 +71,17 @@ def parse_snapshot(raw,now=None):
                 if date.tzinfo is None: date=date.replace(tzinfo=timezone.utc)
             except ValueError: pass
         key=identity(url)
-        if len(key)>2048: continue
+        if len(key)>2048:
+            count("invalid_identity")
+            continue
         pair=episode(candidate["title"]) or (None,None)
         doc=(key,url,source,urlsplit(url).hostname,candidate["title"],thumb,
             int(candidate["duration"]) if candidate["duration"] else None,date,*pair,observed)
         previous=docs.get(key)
+        if previous is not None:
+            count("duplicate_within_shard")
+        else:
+            count("eligible_within_shard")
         if previous is None or previous[-1]<observed: docs[key]=doc
     return list(docs.values())
 
@@ -100,13 +135,13 @@ def directory_manifest(directory):
         raise ValueError("incomplete or unexpected snapshot files")
     return shards,total
 
-def directory_batches(directory,manifest,now):
+def directory_batches(directory,manifest,now,*,diagnostics=None):
     shards,total=manifest
     for i in range(shards):
         path=directory/f"part-{i:06}.json"
         if path.is_symlink() or not path.is_file(): raise ValueError("invalid shard file")
         with path.open("rb") as f: raw=f.read(MAX_XML+1)
-        docs=parse_snapshot(raw,now)
+        docs=parse_snapshot(raw,now,diagnostics=diagnostics)
         records=json.loads(raw)["records"]
         expected=min(SHARD_ROWS,total-i*SHARD_ROWS)
         if len(records)!=expected: raise ValueError("shard count mismatch")
@@ -122,20 +157,22 @@ def main():
         now=datetime.now(timezone.utc)
         # Validate all shards before any database write, retaining only a
         # bounded batch in memory. Operator must keep the directory immutable.
-        eligible=sum(len(batch) for batch in directory_batches(args.snapshot,manifest,now))
+        diagnostics=Counter()
+        eligible=sum(len(batch) for batch in directory_batches(args.snapshot,manifest,now,diagnostics=diagnostics))
         if args.apply:
             import psycopg
             with psycopg.connect(os.environ["DATABASE_URL"],connect_timeout=5) as db:
                 for batch in directory_batches(args.snapshot,manifest,now):
                     import_snapshot(db,batch)
-        print(json.dumps({"eligible":eligible,"shards":manifest[0],"records":manifest[1],"applied":args.apply}))
+        print(json.dumps({"eligible":eligible,"shards":manifest[0],"records":manifest[1],"applied":args.apply,"projection_diagnostics":dict(diagnostics)}))
         return
-    with args.snapshot.open("rb") as f: docs=parse_snapshot(f.read(MAX_XML+1))
+    diagnostics=Counter()
+    with args.snapshot.open("rb") as f: docs=parse_snapshot(f.read(MAX_XML+1),diagnostics=diagnostics)
     if args.apply:
         import psycopg
         with psycopg.connect(os.environ["DATABASE_URL"],connect_timeout=5) as db:
             import_snapshot(db,docs)
-    print(json.dumps({"eligible":len(docs),"domains":len({d[3] for d in docs}),"applied":args.apply}))
+    print(json.dumps({"eligible":len(docs),"domains":len({d[3] for d in docs}),"applied":args.apply,"projection_diagnostics":dict(diagnostics)}))
 
 if __name__=="__main__":
     main()
