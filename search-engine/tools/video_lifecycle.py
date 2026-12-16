@@ -69,12 +69,14 @@ def expand_scope(data,work,base,extra,archive_urls=(),*,now=None):
         hints=[{"host":candidate_host(u),"example_url":u,"candidate_observations":1,
                 "observed_linking_publishers":0} for u in archive_urls if public_url(u)]
         inventory=publisher_inventory(data,exact,extra,exploration_limit=NEW_HOSTS_PER_CYCLE)
-        primary=[item for item in inventory if item["candidate_observations"]>=2
+        novel=[item for item in inventory if group(item["host"]) not in groups]
+        aliases=[item for item in inventory if group(item["host"]) in groups]
+        primary=[item for item in novel if item["candidate_observations"]>=2
                  or item["observed_linking_publishers"]]
-        exploration=[item for item in inventory if item["candidate_observations"]==1
+        exploration=[item for item in novel if item["candidate_observations"]==1
                      and not item["observed_linking_publishers"]]
 
-        def nominate(items, limit):
+        def nominate(items, limit, *, alternate_origin=False):
             for item in items:
                 if len(added)>=limit:
                     break
@@ -82,7 +84,7 @@ def expand_scope(data,work,base,extra,archive_urls=(),*,now=None):
                 if (not host or host in exact or candidate_host(url)!=host
                         or not public_url(url) or document_page(url)):
                     continue
-                if host not in strong and group(host) in groups:
+                if not alternate_origin and host not in strong and group(host) in groups:
                     continue
                 db.execute("INSERT INTO publisher(host) VALUES(?)",(host,))
                 hosts.append(host)
@@ -96,11 +98,20 @@ def expand_scope(data,work,base,extra,archive_urls=(),*,now=None):
         # its actual public video evidence is still checked by the crawler.
         nominate(hints,NEW_HOSTS_PER_CYCLE)
         remaining=NEW_HOSTS_PER_CYCLE-len(added)
-        reserved=min(3,remaining) if exploration else 0
-        nominate(primary,NEW_HOSTS_PER_CYCLE-reserved)
-        nominate(exploration,min(NEW_HOSTS_PER_CYCLE,len(added)+reserved))
+        # Reserve a small lane for observed exact alternate origins, without
+        # counting them as new publisher groups or transferring robots policy.
+        alias_slots=min(2,remaining) if any(item["host"] not in exact for item in aliases) else 0
+        novel_limit=NEW_HOSTS_PER_CYCLE-alias_slots
+        reserved=min(3,novel_limit-len(added)) if exploration else 0
+        nominate(primary,novel_limit-reserved)
+        nominate(exploration,min(novel_limit,len(added)+reserved))
+        nominate(primary,novel_limit)
+        nominate(exploration,novel_limit)
+        nominate(aliases,min(NEW_HOSTS_PER_CYCLE,len(added)+alias_slots),alternate_origin=True)
         nominate(primary,NEW_HOSTS_PER_CYCLE)
         nominate(exploration,NEW_HOSTS_PER_CYCLE)
+        # When novel groups run out, use otherwise idle capacity.
+        nominate(aliases,NEW_HOSTS_PER_CYCLE,alternate_origin=True)
         # Preserve a fair lane for low-yield publishers. Only due publishers
         # qualify, with newly discovered origins receiving bounded priority.
         slots=ACTIVE_SITEMAP_HOSTS-len(added)
