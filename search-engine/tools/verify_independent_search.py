@@ -1,0 +1,111 @@
+"""Bounded independent acquisition and batch evaluation in disposable PostgreSQL.
+
+Never publishes to a remote database. No catalogue lookups, WAT or WARC
+downloads. Reuses the existing local Parquet, lifecycle and serving index.
+"""
+import argparse
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT), str(ROOT / "backend")]
+
+from video_lifecycle import lifecycle, checked_snapshot
+from mobster.crawled_video_snapshot import directory_manifest, directory_batches, import_snapshot
+from mobster.migrations import apply_migrations, migration_status
+from mobster.video_index import search_index
+from mobster.video_search import rank
+from backend.tests.native_postgres import NativePostgres, native_available
+
+QUERIES = ("cricket", "python tutorials", "shah rukh khan", "ocean currents",
+           "classical music", "ABBA", "Blender", "हिंदी कहानी", "کرکٹ", "Suits season 1 episode 6")
+
+
+def report(**fields):
+    print(json.dumps(fields, ensure_ascii=False), flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--binary", type=Path, required=True)
+    parser.add_argument("--parquet", type=Path, required=True)
+    args = parser.parse_args()
+    for key in ("DATABASE_URL", "MOBSTER_DATABASE_URL"):
+        os.environ.pop(key, None)
+    if not native_available():
+        raise RuntimeError("native PostgreSQL required")
+    import psycopg
+    root = args.root.resolve()
+    work = root / "work"
+    work.mkdir(parents=True, exist_ok=True)
+    seeds = work / "direct-publisher-seeds.txt"
+    if not seeds.exists():
+        subprocess.run([sys.executable, str(ROOT / "search-engine/tools/open_web_video_seeds.py"),
+                        str(args.parquet), "--output", str(seeds), "--engine", "cli",
+                        "--limit", "1000", "--per-domain", "8"], check=True)
+    result = lifecycle(args.binary, root / "data", work, None, [seeds],
+                       auto_discover=True, wat=False, federated=False,
+                       pages=150, seconds=300)
+    report(stage="acquisition", exported=result.get("exported_records"),
+           frontier=result.get("frontier"), production_modified=False)
+    if not result.get("latest_snapshot") or not result.get("exported_records"):
+        report(passed=False, blocker="zero_primary_video_exports", batch_search="not_run")
+        return 2
+    snapshot = checked_snapshot(work, result["latest_snapshot"])
+    manifest = directory_manifest(snapshot)
+    now = datetime.now(timezone.utc)
+    checks = []
+    with tempfile.TemporaryDirectory(prefix="mobster-independent-") as temp:
+        pg = NativePostgres(temp)
+        try:
+            with psycopg.connect(pg.get_uri()) as db:
+                apply_migrations(db)
+                if not migration_status(db)["ready"]:
+                    raise RuntimeError("local schema not ready")
+                eligible = 0
+                for docs in directory_batches(snapshot, manifest, now):
+                    eligible += len(docs)
+                    import_snapshot(db, docs)
+                raw = db.execute("SELECT count(*) FROM mobster_video_search_document").fetchone()[0]
+                visible, domains = db.execute(
+                    "SELECT count(*),count(DISTINCT domain) FROM mobster_public_video_search_document"
+                ).fetchone()
+                report(stage="projection", eligible=eligible, raw=raw, visible=visible, domains=domains,
+                       production_modified=False)
+                if not visible:
+                    report(passed=False, blocker="zero_public_index_records", batch_search="not_run")
+                    return 2
+                for query in QUERIES:
+                    start = time.monotonic()
+                    rows, more = search_index(db, query, 0, 10, public_index=True)
+                    results = rank(query, rows)
+                    elapsed = round((time.monotonic()-start)*1000, 2)
+                    identities = [r["video_id"] for r in results]
+                    check = dict(query=query, count=len(results), elapsed_ms=elapsed,
+                                 domains=len({r["domain"] for r in results}),
+                                 duplicates=len(identities)-len(set(identities)), has_more=more,
+                                 results=[dict(title=r["title"], url=r["url"],
+                                               relevance_tier=r["relevance_tier"]) for r in results])
+                    checks.append(check)
+                    report(**check)
+        finally:
+            pg.cleanup()
+    found = sum(bool(c["count"]) for c in checks)
+    structural_pass = found == len(QUERIES) and not any(c["duplicates"] for c in checks)
+    report(stage="batch_summary", queries=len(checks), nonempty=found,
+           zero_result_rate=(len(checks)-found)/len(checks),
+           mean_ms=round(sum(c["elapsed_ms"] for c in checks)/len(checks),2),
+           structural_pass=structural_pass, topical_relevance_verified=False,
+           release_passed=False, production_modified=False)
+    return 0 if structural_pass else 3
+
+
+if __name__ == "__main__":
+    sys.exit(main())
