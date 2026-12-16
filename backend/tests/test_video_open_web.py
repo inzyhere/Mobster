@@ -53,6 +53,29 @@ class OpenWebTests(unittest.TestCase):
         self.assertEqual(calls, [CATALOGUE, DATA+'crawl-data/CC-MAIN-2026-47/wat.paths.gz',
                                  DATA+path])
 
+    def test_multiple_distinct_archives_and_partial_failure(self):
+        paths = ['crawl-data/CC-MAIN-2026-47/segments/1234.0/wat/CC-MAIN-'+str(i)+'.wat.gz'
+                 for i in range(3)]
+        calls = []
+        def reader(url, limit):
+            calls.append(url)
+            if url == CATALOGUE:
+                return json.dumps([{'id': 'CC-MAIN-2026-47'}]).encode()
+            if url.endswith('/wat.paths.gz'):
+                return gzip.compress(('\n'.join(paths)+'\n').encode())
+            n = paths.index(url.removeprefix(DATA))
+            if n == 1:
+                raise TimeoutError()
+            return gzip.compress(record('https://host'+str(n)+'.example.org/watch/one'))
+        urls = snapshot_candidates(reader=reader, samples=3)
+        self.assertEqual(set(urls), {'https://host0.example.org/watch/one',
+                                     'https://host2.example.org/watch/one'})
+        self.assertEqual(len(calls), 5)
+        self.assertEqual(set(calls[2:]), {DATA+p for p in paths})
+        for invalid in (0,9,True):
+            with self.assertRaises(ValueError):
+                snapshot_candidates(reader=reader,samples=invalid)
+
     def test_host_fairness_and_candidate_budget(self):
         host = 'https://publisher.example.org/watch/'
         others = ['https://second.example.org/watch/one',
