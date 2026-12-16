@@ -194,15 +194,20 @@ def verify_public_watch(hit, *, observer=None):
     return record
 
 
-def inspect_public_watch(hit, *, observer=None):
+def inspect_public_watch(hit, *, observer=None, public_metadata=False):
+    """Verify publisher evidence; a public listing is not a reuse grant.
+
+    Keep the historical explicit-license requirement for the strict lane.
+    Only a server-validated provider hint may carry structured-path evidence.
+    """
     from .video_watch import observe, target
     url = hit.get('url')
-    if not isinstance(url, str) or not target(url):
+    if not isinstance(url, str) or not target(url, metadata_evidence=hit.get('_metadata_evidence') is True):
         return None, None
     p = urlsplit(url)
     origin = 'https://' + p.hostname
     observation, _ = (observer or observe)(url, origin)
-    if observation is None or not observation.open_license:
+    if observation is None or (not public_metadata and not observation.open_license):
         return None, None
     record = (identity(url), url, url, p.hostname, observation.title,
               observation.thumbnail, observation.duration, observation.published,
