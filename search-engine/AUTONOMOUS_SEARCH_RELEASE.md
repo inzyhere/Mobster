@@ -752,3 +752,30 @@ ea3d66d; test a03742f. Test execution pending. This improves scheduling
 of existing genuine evidence collection, not independent audiovisual
 moderation, and cannot open the 749-record corpus without valid
 evidence and publisher grants. No production change or CI.
+
+## Direct rehearsal readiness verification
+
+The owner requests independent verification rather than repeated Termux
+commands. Exact scheduler SELECT from c2ccd76 was executed read-only
+against Neon rehearsal: 3 candidates across one origin (including legacy
+metadata); a synthetic SELECT-only CTE fixture returned 39 and 1
+candidates across two permitted origins, excluding already queued,
+stale, disabled, denied and unregistered records. These are SQL checks,
+not full Python/PostgreSQL integration tests.
+
+Added opt-in --readiness to existing video_safety_review CLI
+(e5b8146), maintaining the existing coverage output by default. Seven
+mutually exclusive counts describe the first applicable admission
+blocker for fresh primary-watch records, with no raw URLs, user data,
+automatic grants, new reviews or serving changes. Executed exact new
+SQL read-only on rehearsal: all 624 fresh primary-watch rows fall in
+origin_unregistered. A SELECT-only synthetic fixture exercised all seven
+branches, one each, successfully. Added native integration regression
+ffbff6b (not run). No production SQL or persistent fixture writes.
+Reviewed roadmap, AGENTS, release/replacement docs and existing
+frontier and safety audit. Current sandbox cannot resolve github.com
+for cloning and lacks native PostgreSQL/psycopg/pgserver; connector
+read-only SQL remains available. Genuine publisher authorization and
+defensible safety evidence are the operational blockers, not Termux
+execution. Do not label all imported records general, or equate
+readiness diagnostics with automated audiovisual moderation.
