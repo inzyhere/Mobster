@@ -10,11 +10,12 @@ from pathlib import Path
 import re
 import sqlite3
 import time
-from urllib.parse import urlsplit, unquote
+from urllib.parse import urlsplit, unquote, parse_qsl, urlencode, urlunsplit
 
 from discover_video_publishers import approved_hosts, atomic_write, discover, acknowledge
 from video_ingestion import candidate_host, is_navigation, read_lines, ingest, frontier_status, RECRAWL_AGE_SECONDS
 from mobster.video_search import public_url, document_page
+from mobster.video_discovery_urls import canonical_youtube_watch
 from federated_video_catalogue import acknowledge_catalogue
 from public_topic_catalogue import acknowledge_topics
 from lightweight_video_discovery import acknowledge as acknowledge_cdx
@@ -88,12 +89,31 @@ def publisher_inventory(data, approved, extra, *, now=None):
              "status":"review_required"} for h in ranked[:MAX_INVENTORY]]
 
 
+def observed_seed_url(url):
+    """Collapse known YouTube time offsets in weak observed-link hints only."""
+    p=urlsplit(url)
+    if p.hostname!="www.youtube.com" or p.path!="/watch":
+        return url
+    try:
+        pairs=parse_qsl(p.query,keep_blank_values=True,strict_parsing=True,max_num_fields=12)
+    except ValueError:
+        return url
+    if len({key for key,_ in pairs})!=len(pairs):
+        return url
+    offsets=[value for key,value in pairs if key=="t"]
+    if len(offsets)!=1 or not re.fullmatch(r"[0-9]{1,10}s?",offsets[0]):
+        return url
+    cleaned=urlunsplit(p._replace(query=urlencode([(k,v) for k,v in pairs if k!="t"])))
+    return canonical_youtube_watch(cleaned) or url
+
+
 def reviewed_frontier_candidates(data, approved):
     """Promote observed watch URLs only after their exact host is reviewed."""
     path=Path(data)/"frontier.sqlite"
     if not path.exists() or not approved:
         return []
     lanes=defaultdict(list)
+    seen=set()
     with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=5)) as db:
         # Sitemap cooldowns are unrelated to links already in the frontier.
         # Inspect a bounded shared window, then interleave exact approved hosts.
@@ -103,7 +123,16 @@ def reviewed_frontier_candidates(data, approved):
             if (host in approved and len(lanes[host])<MAX_OBSERVED_PER_HOST and
                     candidate_host(url)==host and public_url(url) and
                     not document_page(url) and is_watch(url)):
-                lanes[host].append(url)
+                seed=observed_seed_url(url)
+                if seed in seen:
+                    continue
+                # Existing depth-zero jobs own retry and recrawl scheduling.
+                if seed!=url and db.execute(
+                        "SELECT 1 FROM frontier WHERE url=? AND depth=0 "
+                        "AND state IN ('queued','leased','done') LIMIT 1",(seed,)).fetchone():
+                    continue
+                seen.add(seed)
+                lanes[host].append(seed)
     return [lanes[h][i] for i in range(max(map(len,lanes.values()),default=0))
             for h in sorted(lanes) if i<len(lanes[h])][:MAX_SEEDS]
 
