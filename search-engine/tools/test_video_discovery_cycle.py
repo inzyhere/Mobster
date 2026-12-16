@@ -268,3 +268,20 @@ class DiscoveryCycleTests(unittest.TestCase):
             self.assertEqual(inventory[0]["observed_linking_publishers"],1)
             self.assertEqual(publisher_inventory(root,{"a.org","www.a.org"},[url],now=101),[])
             self.assertEqual(merge_seeds([[url]],{"a.org"}),[])
+
+
+    def test_sitemap_weak_hints_share_existing_budget(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            weak=["https://example.org/watch/"+str(i) for i in range(20)]
+            strong="https://example.org/programs/metadata"
+            def discovery(*args,**kwargs):
+                kwargs["weak_sink"].extend(weak)
+                return [strong]+weak
+            def ingestion(binary,data,exports,seeds,approved,**kwargs):
+                self.assertEqual(seeds,[strong]+weak[:8])
+                return {"snapshot":"test-snapshot","acknowledged_seeds":seeds}
+            out=cycle(root/"node",root/"data",root/"work",["example.org"],[],
+                      run_discovery=discovery,run_ingestion=ingestion)
+            self.assertEqual(out["sitemap_weak_candidates"],20)
+            self.assertEqual(out["combined_seeds"],9)
