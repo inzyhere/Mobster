@@ -16,6 +16,6 @@ WHERE r.classification='general'
   AND (r.rating_origin IS NULL OR
        (s.enabled AND s.watch_allowed AND s.editorial_ratings
         AND s.origin='https://'||d.domain))
-  AND (r.review_source<>'peertube-public-api-v1' OR NOT EXISTS (
+  AND (r.review_source NOT IN ('peertube-public-api-v1','web-strict-rating-v1') OR NOT EXISTS (
        SELECT 1 FROM mobster_video_crawl_source blocked
        WHERE blocked.origin='https://'||d.domain AND NOT blocked.enabled));
