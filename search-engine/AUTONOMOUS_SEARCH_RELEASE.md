@@ -155,3 +155,31 @@ contains 090. Proposed view SELECT and all three shared screened-persistence
 statements passed EXPLAIN on rehearsal; no data was written.
 Direct git ls-remote failed DNS resolution. Regression tests were added
 but not executed. No real search coverage, migration, merge or deploy verified.
+
+## Season-intent correctness and actual local test checkpoint
+
+A season-only request such as "Suits season 1" previously required literal
+season tokens in lexical retrieval and could miss titles using S01E06.
+The existing ranker now normalizes structured season markers, rejects
+mismatched or missing season evidence, and retains exact episode matching.
+PostgreSQL retrieves entity terms with matching season_number or NULL
+(the latter must pass the strict title ranker). Archive discovery uses
+entity terms instead of requiring a particular season spelling.
+
+Executed locally: recovered owner-uploaded source archive at commit
+57a9a8c06de81b422e44b2921ce4f1212e6b18d7 and reconstructed the relevant
+current modules. Git blob hashes matched the PR for video_search.py,
+video_index.py, video_provider_discovery.py, search_gateway.py and the
+new season test. Ran:
+
+    python -m unittest backend.tests.test_video_season_intent backend.tests.test_video_search backend.tests.test_video_provider_discovery backend.tests.test_video_sitemap_crawler -q
+
+37 focused tests passed, including 3 new season tests. This is not a
+full-current-checkout integration test; the remainder of the archive
+was not fully synchronized. The new season SQL SELECT also passed
+EXPLAIN on Neon rehearsal. No rows written.
+
+Actual connectivity attempts from this runtime to GitHub, Sepia, Internet
+Archive and the production Render health endpoint failed DNS resolution.
+This does not establish production provider failure or success.
+No full backend suite, live result verification, migration, merge or deploy.
