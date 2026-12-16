@@ -142,10 +142,12 @@ def main():
     parser.add_argument("--binary", type=Path)
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--parquet", type=Path)
-    source.add_argument("--rotate-from-sample", type=Path,
-                        help="reuse a prior download plan as exclusions and acquire one distinct partition")
-    source.add_argument("--candidate-file", type=Path, action="append", default=[],
-                        help="reuse existing local discovery candidate files (repeatable); no dataset download")
+    source.add_argument("--rotate-from-sample", type=Path, action="append", default=[],
+                        help="exclude prior download plans and explicitly rotate the existing dataset")
+    parser.add_argument("--candidate-file", type=Path, action="append", default=[],
+                        help="reuse existing local discovery candidate files, including alongside explicit rotation")
+    parser.add_argument("--dataset-partitions", type=int, default=1,
+                        help="total completed partitions in this root; at most one new partition per cycle")
     parser.add_argument("--cycles", type=int, default=1,
                         help="bounded acquisition cycles, respecting the existing 300-second interval")
     parser.add_argument("--crawl-rounds", type=int, default=1,
@@ -167,7 +169,7 @@ def main():
     if len(args.candidate_file) > 8:
         parser.error("at most eight cached candidate files")
     if args.snapshot_only is None and (args.binary is None or
-            (args.parquet is None and args.rotate_from_sample is None and not args.candidate_file)):
+            (args.parquet is None and not args.rotate_from_sample and not args.candidate_file)):
         parser.error("--binary and a discovery source are required for acquisition")
     if not 1 <= args.cycles <= 6:
         parser.error("verification supports one to six acquisition cycles")
@@ -177,6 +179,12 @@ def main():
         parser.error("snapshot-only verification cannot acquire discovery inputs")
     if not 1 <= args.dataset_mib <= 2048:
         parser.error("invalid dataset budget")
+    if not 1 <= args.dataset_partitions <= 32 or len(args.rotate_from_sample)>8:
+        parser.error("invalid rotation plan bounds")
+    if args.dataset_partitions!=1 and not args.rotate_from_sample:
+        parser.error("--dataset-partitions requires explicit rotation")
+    if args.parquet and args.candidate_file:
+        parser.error("extract parquet separately before combining cached inputs")
     for key in ("DATABASE_URL", "MOBSTER_DATABASE_URL"):
         os.environ.pop(key, None)
     if not native_available():
@@ -190,23 +198,27 @@ def main():
         report(stage="snapshot_replay", network_acquisition=False, production_modified=False)
     else:
         dataset_options = {}
-        candidate_files = []
-        if args.rotate_from_sample is not None:
-            prior = args.rotate_from_sample.resolve()
-            plan = json.loads((prior / "download-plan.json").read_text())
-            dataset_options = dict(dataset_crawl=plan["crawl"],
-                                   dataset_mib=args.dataset_mib,
-                                   dataset_partitions=1,
-                                   existing_samples=[prior])
-            report(stage="discovery_input", mode="distinct_partition",
-                   collection=plan["crawl"], max_download_mib=args.dataset_mib,
-                   historical_seeds_used=bool(args.bootstrap_snapshot))
-        elif args.candidate_file:
-            candidate_files = list(dict.fromkeys(p.resolve() for p in args.candidate_file))
+        candidate_files = list(dict.fromkeys(p.resolve() for p in args.candidate_file))
+        if candidate_files:
             candidates = set(url for seeds in candidate_files for url in read_lines(seeds))
             report(stage="discovery_input", mode="cached_candidates",
                    candidate_files=len(candidate_files), candidates=len(candidates), dataset_download=False)
-        else:
+        if args.rotate_from_sample:
+            prior = list(dict.fromkeys(p.resolve() for p in args.rotate_from_sample))
+            collections = {json.loads((p / "download-plan.json").read_text())["crawl"] for p in prior}
+            if len(collections)!=1:
+                parser.error("rotation exclusion plans must belong to one collection")
+            collection = collections.pop()
+            dataset_options = dict(dataset_crawl=collection,
+                                   dataset_mib=args.dataset_mib,
+                                   dataset_partitions=args.dataset_partitions,
+                                   existing_samples=prior)
+            report(stage="discovery_input", mode="distinct_partition",
+                   collection=collection, max_download_mib_per_partition=args.dataset_mib,
+                   target_total_partitions=args.dataset_partitions,
+                   existing_sample_plans=len(prior),
+                   historical_seeds_used=bool(args.bootstrap_snapshot))
+        elif args.parquet:
             seeds = work / "direct-publisher-seeds.txt"
             if not seeds.exists():
                 subprocess.run([sys.executable, str(ROOT / "search-engine/tools/open_web_video_seeds.py"),
