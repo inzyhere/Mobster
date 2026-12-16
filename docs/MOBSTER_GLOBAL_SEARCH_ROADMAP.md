@@ -1003,3 +1003,42 @@ verification; no additional owner Termux command now. Last
 live checkpoint remains 944 public records, 21 domains, 1/26
 nonempty queries. Stage 1 incomplete. No production changes,
 merge, APK, dataset download or new content restriction.
+
+
+### Automatic reuse of completed local dataset inputs — 2026-12-16
+
+Audited AGENTS, development order, release/replacement docs,
+canonical branch lifecycle and draft #161 at 94d2d03, dataset
+rotation, lifecycle, verifier and affected tests. Found that
+completed URL-index inputs stopped participating in subsequent
+runs unless the operator explicitly repeated the seed-file
+paths or opted into dataset rotation again. This is contrary
+to durable autonomous discovery and wastes operator effort.
+
+29a34b1 adds read-only completed-cache discovery using the
+existing rotation.json checkpoints. 889e4f0 rejects symlink
+dataset roots. Incomplete/uncommitted partitions are not read,
+invalid or missing committed checkpoint inputs are reported
+rather than silently discarded. 78789b4 and 91a331d combine
+completed cached inputs with explicitly supplied/rotated files
+in the existing lifecycle and deduplicate paths and URLs.
+Host-free CLI continuation defaults to no new WAT acquisition
+when a completed cache exists; explicit WAT and dataset
+rotation choices still work. 676e1b0 permits the verifier
+to resume a root with completed dataset inputs without
+repeating discovery source flags. No additional state store
+or crawler. External standalone seed files are still explicit
+inputs; this change does not infer paths in other workspaces.
+
+5e7e418, e2787f7 and 274402d add repository regression cases.
+Seven isolated local unittest fixtures executed in 0.019s
+using the copied changed cache helper and input union logic:
+missing cache, uncommitted files, multiple collections and
+read-only contents, invalid paths/missing entries, symlink
+seed/root, and duplicate explicit/cache inputs. All passed.
+Full repo and native integration tests not run here; git
+hostname resolution failed, cargo/postgres absent. Live
+coverage not remeasured. Last verified checkpoint remains
+944 public records across 21 domains, 1/26 query coverage.
+No new owner command, data download, production mutation,
+APK, merge, category restriction or paid service.
