@@ -148,3 +148,32 @@ class VideoIndexTests(unittest.TestCase):
                 self.assertEqual(sql.count("%s"),len(args))
                 self.assertIn("admission_kind='primary_watch'",sql)
                 self.assertIn("observed_at >= now()-interval '30 days'",sql)
+
+
+    def test_public_contextual_search_reuses_title_order_and_bound_parameters(self):
+        from backend.mobster.video_search import rank
+        db=MagicMock()
+        cur=db.cursor.return_value.__enter__.return_value
+        cur.fetchall.return_value=[
+            ("Ocean currents","https://example.org/watch/one","https://example.org/cover.jpg",60,None,None),
+            ("Marine documentary","https://other.org/watch/two","https://other.org/cover.jpg",60,None,"Ocean currents explained")]
+        items,more=search_index(db,"ocean currents",0,10,public_index=True)
+        sql,args=cur.execute.call_args.args
+        self.assertIn("FROM mobster_public_video_search_document",sql)
+        self.assertIn("title_tokens || to_tsvector",sql)
+        self.assertEqual(sql.count("%s"),len(args))
+        self.assertEqual(args[-2:],(11,0))
+        self.assertFalse(more)
+        ranked=rank("ocean currents",items)
+        self.assertEqual([r["title"] for r in ranked],["Ocean currents","Marine documentary"])
+        self.assertNotIn("_publisher_description",ranked[1])
+
+    def test_context_recall_keeps_structured_and_suggestion_routes_title_only(self):
+        db=MagicMock()
+        cur=db.cursor.return_value.__enter__.return_value
+        cur.fetchall.return_value=[]
+        for query in ("Suits season 1 episode 6","camera 2026","full movie","カレー"):
+            search_index(db,query,0,10,public_index=True)
+            self.assertNotIn("video_description",cur.execute.call_args.args[0])
+        search_index(db,"camera",0,10,public_index=True,suggestions=True)
+        self.assertNotIn("video_description",cur.execute.call_args.args[0])
