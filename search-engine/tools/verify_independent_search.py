@@ -181,11 +181,12 @@ def prepare_semantic(db, *, max_batches, max_seconds):
             after = result["next_after_key"]
             if after is None:
                 break
-        count = db.execute("""SELECT count(*) FROM mobster_video_semantic_v1 v
-            JOIN mobster_public_video_search_document d USING(canonical_key)
-            WHERE v.model_id=%s AND v.source_title=d.title
-              AND v.source_description IS NOT DISTINCT FROM d.video_description""",
-            (encoder.model_id,)).fetchone()[0]
+        with db.transaction():
+            count = db.execute("""SELECT count(*) FROM mobster_video_semantic_v1 v
+                JOIN mobster_public_video_search_document d USING(canonical_key)
+                WHERE v.model_id=%s AND v.source_title=d.title
+                  AND v.source_description IS NOT DISTINCT FROM d.video_description""",
+                (encoder.model_id,)).fetchone()[0]
         report(stage="semantic_setup", status="ready" if count else "empty",
                current_public_embeddings=count, written=written,
                max_batches=max_batches, soft_seconds=max_seconds,
