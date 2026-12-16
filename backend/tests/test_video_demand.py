@@ -78,6 +78,20 @@ class WatchTests(unittest.TestCase):
         self.assertIsNone(parse(page(thumbnailUrl=['https://127.0.0.1/photo.jpg'])))
         self.assertIsNone(parse(page(embedUrl='https://127.0.0.1/embed/1')))
 
+    def test_metadata_evidence_routes_nonstandard_public_video_path(self):
+        url = ORIGIN+'/programs/ocean-current'
+        self.assertFalse(target(url))
+        self.assertTrue(target(url, metadata_evidence=True))
+        for candidate in (ORIGIN, ORIGIN+'/articles/ocean', url+'?session=x',
+                          url+'#player', url+'.jpg', 'https://127.0.0.1/programs/ocean'):
+            self.assertFalse(target(candidate, metadata_evidence=True))
+        def fetcher(value, *_args, **_kwargs):
+            if value.endswith('/robots.txt'):
+                return b'User-agent: *'
+            return page().replace(URL, url).encode()
+        self.assertEqual(observe(url, ORIGIN, fetcher=fetcher, sleep=lambda _:None)[0].title,
+                         'Ocean currents')
+
     def test_private_or_non_video_targets(self):
         for url in (URL+'?token=example', URL+'/../secret', URL+'#player', URL+'.mp4',
                     'https://127.0.0.1/watch/1', ORIGIN+'/articles/watch/2', ORIGIN):
@@ -534,6 +548,19 @@ class DurableTests(unittest.TestCase):
             self.assertEqual(enqueue_indexed(db), 17)
             self.assertEqual(enqueue_indexed(db), 0)
             self.assertEqual(coverage(db)['general'], 0)
+
+    def test_indexed_metadata_backfills_nonstandard_video_url(self):
+        from backend.mobster.video_frontier import enqueue_indexed
+        from backend.mobster.crawled_video_snapshot import import_snapshot
+        from datetime import datetime, timezone
+        url = ORIGIN+'/programs/ocean-current'
+        with self.connect() as db:
+            self.assertEqual(enqueue(db, [url], 2), 0)
+            import_snapshot(db, [(identity(url), url, url, ORIGIN[8:], 'Ocean currents',
+                                  ORIGIN+'/picture.jpg', 180, None, None, None,
+                                  datetime.now(timezone.utc))])
+            self.assertEqual(enqueue_indexed(db), 1)
+            self.assertEqual(db.execute("SELECT watch_url FROM mobster_video_watch_job").fetchone(), (url,))
 
     def test_watch_queue_preserves_ranked_candidate_limit(self):
         urls = [ORIGIN+'/watch/'+str(i) for i in range(100, 130)]
