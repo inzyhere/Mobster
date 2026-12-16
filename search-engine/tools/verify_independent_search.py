@@ -400,9 +400,13 @@ def main():
                 if not visible:
                     report(passed=False, blocker="zero_public_index_records", batch_search="not_run")
                     return 2
+                # Commit disposable projection before optional setup. This
+                # keeps savepoints and SET LOCAL scoped to the optional work.
+                db.commit()
                 semantic_config = (prepare_semantic(db, max_batches=args.semantic_batches,
                                     max_seconds=args.semantic_seconds)
                                     if args.semantic_evaluation else None)
+                db.commit()
                 # Exact titles from the actual public projection are positive
                 # controls, not additional coverage queries or fabricated data.
                 samples = db.execute("""
@@ -456,6 +460,7 @@ def main():
                     if included:
                         check.update(result_coverage(results, primary_keys))
                     if args.semantic_evaluation:
+                        db.commit()
                         check["semantic_comparison"] = (semantic_comparison(db, semantic_config, query, rows)
                                                         if semantic_config else {"status":"not_available"})
                     checks.append(check)
