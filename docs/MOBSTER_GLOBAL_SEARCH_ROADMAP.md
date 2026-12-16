@@ -235,3 +235,37 @@ and live acquisition unverified. Stage 1 remains incomplete; no
 ranking changes or production promotion. Next inspect archived HTML
 evidence offline before another live run; do not blindly repeat the
 same candidate crawl. Existing checkpoints preserved.
+
+### Stage 1 offline diagnosis and evidence-led bootstrap
+
+Owner offline WARC inspection at 1e53dce: 85 archive records, 82 parsed
+HTTP 200 pages, 3 non-success responses, 11 publishers, largest 62
+pages, one structured VideoObject, zero explicit video OG types, zero
+OG video fields, two native video tags, 13 iframe pages, 68 self-canonical
+matches, ten denied by Python parser, zero opt-outs, zero parser errors,
+zero accepted Python observations. Archive data not modified. This is
+aggregate Python evidence, not an exact Rust rejection trace; the one
+structured object is not known to be a valid primary public video.
+Do not relax admission on this evidence.
+
+Read-only Neon rehearsal inventory: 624 public records across 20
+domains, including five earlier primary records at two origins from
+the failed direct crawl. The earlier individual video URLs differ
+from the recent browse/landing routes. This supports using historical
+video evidence for discovery, not treating the old records as current
+or assuming every page on those origins is a video.
+
+Commits fd4c3f4 and 0e95798 add optional prior-snapshot bootstrap to
+the existing automatic lifecycle/verification harness, reusing
+directory_batches and the existing metadata-candidate lane, four
+historical fetched URLs per exact host, total up to 128, retaining
+existing non-YouTube HTML policy. No manual publisher list, extra
+archive download or source API. Live validation remains necessary;
+old records are not directly imported to manufacture a positive gate.
+Fixture b210375 added, not run here. Compare current live exports
+separately from historical hints, and distinguish revalidated URLs
+from newly discovered ones. This is a warm-start experiment, not proof
+of independent new-publisher discovery. Stage 1 remains incomplete.
+Production unchanged. Use the owner's already exported continuous
+snapshot 1797287321148910086 and existing automatic Termux command with
+--bootstrap-snapshot; no Rust rebuild or dependency installation.
