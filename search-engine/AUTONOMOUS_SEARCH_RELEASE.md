@@ -453,3 +453,27 @@ integration suite not yet executed. Fresh git ls-remote failed DNS
 resolution. Repeat live WAT sampling and measure precision before
 publisher validation; do not automatically authorize the discovered hosts.
 No schema/production change, deployment, APK, CI or paid services.
+
+## Stage 1 metadata-led discovery checkpoint
+
+Reviewed AGENTS.md, the global roadmap, the relevant search replacement
+and release documentation, WAT extraction, watch validation and existing
+tests before editing. The prior owner inventory demonstrated URL-shape
+false positives; conversely real video pages may have unconventional paths.
+
+WAT HTML-Metadata.Head.Metas now supplies an additional discovery signal
+for such pages. Require an unambiguous video Open Graph type, public
+HTTPS video and image references, a bounded public page path and no
+recognized archival opt-out meta directive. These archived declarations
+are hints, not current page observations, verified structured VideoObject
+evidence, safety decisions or rights grants. The seed export can include
+these nonstandard URLs for the existing Rust crawler; the direct Python
+watch validation path retains its existing target restriction.
+No video or image payload is fetched by the metadata hint classifier.
+Reference: https://github.com/commoncrawl/cc-pyspark/blob/main/wat_extract_links.py
+and https://www.commoncrawl.org/get-started.
+
+Implementation 561c3bb and regression fixture 48599cc pushed. New tests
+not executed; live metadata-led candidate yield and downstream Rust
+classification/export compatibility remain unverified. No global
+coverage claim, new crawler, schema change, merge or production deploy.
