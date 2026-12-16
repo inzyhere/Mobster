@@ -23,6 +23,7 @@ MAX_BYTES = 1024 * 1024
 _POOL = ThreadPoolExecutor(max_workers=6, thread_name_prefix="mobster-video-search")
 _SLOTS = threading.BoundedSemaphore(6)
 _EPISODE = re.compile(r"\b(?:s(?:eason|eries)?\s*0*(\d{1,3})\s*[-:,. ]*e(?:p(?:isode)?)?\s*0*(\d{1,3}))\b",re.I)
+_SEASON = re.compile(r"\b(?:season|series|s)\s*0*(\d{1,3})\b",re.I)
 _STOP = {"watch","online","full","video","the","a","an","on","in","of","and","free"}
 _DOCUMENT_HOSTS = ("wikipedia.org","wikimedia.org","blogspot.com","wordpress.com","reddit.com","quora.com","medium.com")
 _DOCUMENT_PATH = re.compile(r"/(?:wiki|blogs?|articles?|forums?|reviews?|news|posts|threads)(?:/|$)",re.I)
@@ -188,7 +189,7 @@ def archive_page(opener,query,page,count):
     # item pages only: no file resolution or claims about downloadable rights.
     # Retrieve by entity words, not an exact season spelling. Relevance then
     # recognizes S1E6, Season 1 Episode 6 and Series 1: Episode 6 alike.
-    terms=tokens(_EPISODE.sub(" ",literal)) or tokens(literal)
+    terms=entity_terms(literal) or tokens(literal)
     terms=terms[:24]
     if not terms: return [],False
     title_query=" AND ".join('title:"'+term+'"' for term in terms)
@@ -234,6 +235,19 @@ def episode(value):
     return tuple(int(v) for v in m.groups()) if m else None
 
 
+def season_intent(value):
+    pair = episode(value)
+    if pair:
+        return pair[0]
+    match = _SEASON.search(value)
+    return int(match.group(1)) if match else None
+
+
+def entity_terms(value):
+    """Strip structured season/episode markers, not arbitrary numbers."""
+    return tokens(_SEASON.sub(" ", _EPISODE.sub(" ", value)))
+
+
 def _is_cjk(ch):
     cp=ord(ch)
     return any(lo<=cp<=hi for lo,hi in ((0x3041,0x309f),(0x30a1,0x30ff),
@@ -263,15 +277,18 @@ def _cjk_title_match(query,title):
 def relevance(query,candidate):
     title=candidate["title"]
     requested=episode(query); observed=episode(title)
+    requested_season=season_intent(query)
     if requested and observed and observed!=requested: return None
-    if not requested:
+    if requested_season is not None and season_intent(title)!=requested_season: return None
+    if requested_season is None:
         cjk=_cjk_title_match(query,title)
         if cjk is not None:
             if not cjk: return None
             normalized_query=unicodedata.normalize("NFKC",query).casefold().strip()
             normalized_title=unicodedata.normalize("NFKC",title).casefold().strip()
             return 90 if normalized_query==normalized_title else 75
-    q=tokens(_EPISODE.sub(" ",query)); t=tokens(_EPISODE.sub(" ",title))
+    q=entity_terms(query) if requested_season is not None else tokens(query)
+    t=entity_terms(title) if requested_season is not None else tokens(title)
     if not q: q=tokens(query)
     if not q: return None
     common=set(q)&set(t)
@@ -279,7 +296,7 @@ def relevance(query,candidate):
     if not common or coverage<0.6:
         # Only explicit, complete concept matches may enter the lower tier.
         # Never expand a named season/episode request.
-        if requested or not expanded_match(q,t): return None
+        if requested_season is not None or not expanded_match(q,t): return None
         return 40
     prefix=t[:len(q)]==q
     # Match whole consecutive tokens, not substrings such as 'car' in 'carpet'.
@@ -289,6 +306,8 @@ def relevance(query,candidate):
     # the query. Keep equal scores stable for upstream quality signals.
     if not requested and t==q:
         score+=10
+    if requested_season is not None and not requested:
+        score+=30
     if requested:
         score+=50 if observed==requested else 0
         if observed==requested:
@@ -358,6 +377,9 @@ def intent_conflict(query, title):
     words = set(tokens(query))
     full = bool(re.search(r"\bfull\b",query,re.I))
     if requested and episode(title) != requested:
+        return True
+    season=season_intent(query)
+    if season is not None and season_intent(title)!=season:
         return True
     return bool((full or requested) and not words & formats and set(tokens(title)) & formats)
 
