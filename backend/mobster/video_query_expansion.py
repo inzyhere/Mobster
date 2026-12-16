@@ -54,10 +54,20 @@ def variants(words):
     return output
 
 
+def concept_groups(words):
+    """One bounded synonym group per token, preserving names and numbers."""
+    if not words or len(words)>24:
+        return ()
+    return tuple(tuple(dict.fromkeys((word, *_ALIASES.get(word, ()))))
+                 for word in words)
+
+
 def expanded_match(words, title_words):
-    """Require every original concept via one complete alternative."""
+    """Require every original concept, independently of its language."""
+    groups = concept_groups(words)
     title = set(title_words)
-    return any(set(variant)<=title for variant in variants(words)[1:])
+    return bool(groups and any(len(group)>1 for group in groups)
+                and all(title.intersection(group) for group in groups))
 
 
 def topic_concept(word):
