@@ -7,6 +7,7 @@ import re
 import time
 import uuid
 from threading import BoundedSemaphore
+from concurrent.futures import TimeoutError as FutureTimeout
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Request
@@ -98,7 +99,7 @@ def validate_response(raw, params):
 
 
 class SearchGateway:
-    def __init__(self, application, *, enabled=False, index_connection_factory=None, rust_enabled=True, cursor_secret=None, authenticate_bearer=None, profile_loader=None, vector_enabled=False, semantic=None, safe_only=False, discovery=None):
+    def __init__(self, application, *, enabled=False, index_connection_factory=None, rust_enabled=True, cursor_secret=None, authenticate_bearer=None, profile_loader=None, vector_enabled=False, semantic=None, safe_only=False, discovery=None, live_wait=False):
         self.application = application
         self.authenticate_bearer = authenticate_bearer
         self.profile_loader = profile_loader
@@ -108,6 +109,7 @@ class SearchGateway:
         self.index_connection_factory = index_connection_factory
         self.safe_only = safe_only
         self.discovery = discovery if safe_only else None
+        self.live_wait = live_wait
         # The legacy Rust lane has no persisted review metadata. It must not
         # bypass the general-audience policy, including suggestions.
         self.rust_enabled = rust_enabled and not safe_only
@@ -227,7 +229,19 @@ class SearchGateway:
                 if self.discovery and not page and not position and params.get("kind") != "suggest":
                     try:
                         self.discovery.start()
-                        self.discovery.dispatch(ticket)
+                        future = self.discovery.dispatch(ticket)
+                        # Empty first-page requests can collect newly committed
+                        # verified hits within a bounded latency budget. Never
+                        # delay a cache hit, and never serve unverified hints.
+                        if self.live_wait and not result[0] and future is not None:
+                            try:
+                                future.result(timeout=3.0)
+                            except FutureTimeout:
+                                pass
+                            with self.index_connection_factory() as db:
+                                with db.cursor() as cur:
+                                    cur.execute("SET LOCAL statement_timeout='1000ms'")
+                                result = search_index(db,query,position,count,safe_only=True)
                     except Exception as error:
                         logging.warning('Video discovery dispatch failed=%s', type(error).__name__)
                         discovery_state = "unavailable"
