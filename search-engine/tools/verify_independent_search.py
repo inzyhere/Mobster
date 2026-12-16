@@ -4,6 +4,7 @@ Never publishes to a remote database. No catalogue lookups, WAT or WARC
 downloads. Reuses the existing local Parquet, lifecycle and serving index.
 """
 import argparse
+from collections import defaultdict
 from datetime import datetime, timezone
 import json
 import os
@@ -31,11 +32,27 @@ def report(**fields):
     print(json.dumps(fields, ensure_ascii=False), flush=True)
 
 
+def historical_hints(snapshot):
+    """Take a small, publisher-balanced sample of parser-eligible prior records."""
+    lanes = defaultdict(dict)
+    now = datetime.now(timezone.utc)
+    for batch in directory_batches(snapshot, directory_manifest(snapshot), now):
+        for doc in batch:
+            host = doc[3]
+            if host in ("youtube.com", "youtu.be") or host.endswith(".youtube.com"):
+                continue
+            if len(lanes[host]) < 4:
+                lanes[host][doc[2]] = None
+    groups = [list(lanes[host]) for host in sorted(lanes)]
+    return [group[i] for i in range(4) for group in groups if i < len(group)][:128]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--parquet", type=Path, required=True)
+    parser.add_argument("--bootstrap-snapshot", type=Path, help="previous primary-video snapshot; live validation still required")
     args = parser.parse_args()
     for key in ("DATABASE_URL", "MOBSTER_DATABASE_URL"):
         os.environ.pop(key, None)
@@ -50,9 +67,11 @@ def main():
         subprocess.run([sys.executable, str(ROOT / "search-engine/tools/open_web_video_seeds.py"),
                         str(args.parquet), "--output", str(seeds), "--engine", "cli",
                         "--limit", "1000", "--per-domain", "8"], check=True)
+    hints = historical_hints(args.bootstrap_snapshot) if args.bootstrap_snapshot else []
+    report(stage="bootstrap", historical_hints=len(hints), live_validation_required=True)
     result = lifecycle(args.binary, root / "data", work, None, [seeds],
                        auto_discover=True, wat=False, federated=False,
-                       pages=150, seconds=300)
+                       pages=150, seconds=300, snapshot_hints=hints)
     report(stage="acquisition", exported=result.get("exported_records"),
            frontier=result.get("frontier"), production_modified=False)
     if not result.get("latest_snapshot") or not result.get("exported_records"):
