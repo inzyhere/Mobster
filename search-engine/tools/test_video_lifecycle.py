@@ -275,3 +275,27 @@ class LifecycleTests(unittest.TestCase):
                              run_publish=no_publish)
             self.assertFalse(result["database_applied"])
             self.assertTrue((work/"pending-publication.json").exists())
+
+
+    def test_idle_cycle_preserves_last_export_from_same_invocation(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            hosts=root/"hosts"
+            hosts.write_text("example.org\n")
+            results=iter([
+                {"latest_snapshot":"first","exported_records":3},
+                {"latest_snapshot":"second","exported_records":5},
+                {"latest_snapshot":None,"exported_records":0},
+            ])
+            intervals=[]
+            result=lifecycle(root/"binary",root/"data",root/"work",hosts,[],
+                             cycles=3,interval=300,sleep=intervals.append,
+                             run_cycle=lambda *a,**kw:next(results))
+            self.assertIsNone(result["latest_snapshot"])
+            self.assertEqual(result["last_exported_snapshot"],"second")
+            self.assertEqual(result["last_exported_records"],5)
+            self.assertEqual(intervals,[300,300])
+            idle=lifecycle(root/"binary",root/"data",root/"work",hosts,[],
+                           run_cycle=lambda *a,**kw:{"latest_snapshot":None})
+            self.assertIsNone(idle["last_exported_snapshot"])
+            self.assertEqual(idle["last_exported_records"],0)
