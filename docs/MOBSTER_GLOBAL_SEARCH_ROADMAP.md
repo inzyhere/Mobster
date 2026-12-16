@@ -93,3 +93,45 @@ not automatic editorial trust. Migration 091 and all serving lanes implement
 the public metadata policy in the active PR; source acquisition policy and
 full release verification remain outstanding. This correction supersedes
 conflicting earlier mandatory positive-review serving requirements.
+
+## Reconciled execution checkpoint — 2026-12-16
+
+The binding development order remains 1–8 above. The active PR #161 at
+57b656c is 194 commits ahead of the canonical feature/mobster-discovery-feed
+branch, zero behind. Prior iterations implemented dependent ranking and
+query features before acquisition was proven. These implementations are
+retained but do not advance the verified milestone.
+
+| Stage | Evidence and disposition |
+| --- | --- |
+| 1 | INCOMPLETE. Live eight-file WAT sample at 59f1645 produced 17 hints across six hosts, including a false positive subsequently corrected. Latest autonomous nomination/routing not yet verified against live acquisition. |
+| 2 | PARTIAL. Existing Rust frontier and automatic local lifecycle implemented. Prior native Rust suite 232 passed; previous single-origin live crawl processed 300 HTML pages but exported zero primary videos. Host-file-free latest lifecycle unverified. |
+| 3 | PARTIAL. Previous real snapshot 749 raw rows after two imports; rehearsal public view now 624 records/20 domains, schema 092. Fresh independent acquisition-to-serving not demonstrated. |
+| 4 | PARTIAL. Recrawl/retry/withdrawal changes have isolated evidence, not current end-to-end verification. |
+| 5 | PARTIAL. Multilingual aliases and bounded typo recall implemented; full integration pending. |
+| 6 | PARTIAL. Intent-first and personalized diversity changes implemented; contextual relevance unproven. |
+| 7 | FAILED. edb702c live demand run: 3/5 nonempty, only 1/5 plausibly satisfactory on title review, four indexed, mean 20.49 s. Rehearsal representative corpus query coverage 0/10. |
+| 8 | PENDING. Rehearsal schema 092, production 060. No promotion. |
+
+**Resume at stage 1, not another ranking or scheduler refinement.**
+Use the existing WAT sampler and Rust lifecycle in a fresh local-only
+work directory, without a manual publisher file, catalogue providers,
+or production DSN. Sample eight WAT files with the existing function;
+measure actual candidate/domain yield, automatic registry expansion,
+seed acknowledgement, processed frontier jobs, and primary-video export
+count. Reuse the existing native executable: compare 59f1645 to 57b656c
+shows no Rust node changes. Zero verified export is a failed acquisition
+checkpoint, not a reason to manufacture metadata. A successful bounded
+run establishes a path, not worldwide completeness. Then prove durable
+resume, projection and recrawl, and only then repeat contextual search
+evaluation and release tests. Fix only measured defects blocking the
+earliest unfinished milestone. Keep historical release records intact.
+
+Independent execution blocker rechecked in this environment:
+DNS resolution for data.commoncrawl.org, index.commoncrawl.org,
+archive.org and github.com fails with EAI_AGAIN; local native PostgreSQL,
+Cargo, psycopg, pgserver and wordfreq are unavailable. Existing Termux
+native runtime has worked. Use one consolidated runtime check when
+needed, no dependency reinstall or Rust rebuild merely to repeat tests.
+Rehearsal readback: 624 eligible records, 20 domains, one registry row,
+two watch jobs. No production mutation in this audit.
