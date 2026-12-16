@@ -1327,12 +1327,19 @@ fn primary_video_page(input: &str, url: &str, entries: &[(String, VideoMetadata)
         let key=html_attribute(tag,"property").or_else(||html_attribute(tag,"name")).unwrap_or("").to_ascii_lowercase();
         let value=html_attribute(tag,"content").unwrap_or("").trim().to_ascii_lowercase();
         if key=="og:type" {
-            if value=="article" || value.starts_with("article.") { return false; }
-            explicit_video |= value=="video" || value.starts_with("video.");
+            // Contradictory non-video page types cannot establish a primary video.
+            if !matches!(value.as_str(), "video" | "video.movie" | "video.episode" | "video.tv_show" | "video.other") {
+                return false;
+            }
+            explicit_video = true;
         }
     }
-    let shaped=parts.iter().any(|p|matches!(*p,"watch"|"watch-online"|"video"|"videos"|"episode"|"episodes"|"on-demand"|"shorts"|"reel"|"reels"|"player"|"details"))
-        || parts.iter().any(|p|p.starts_with("episode-") || p.starts_with("watch-"));
+    // Match item-shaped paths, not bare collections or athlete/player profiles.
+    let shaped=parts.windows(2).any(|pair|matches!(pair[0],"watch"|"watch-online"|"video"|"videos"|"episode"|"episodes"|"on-demand"|"shorts"|"reel"|"reels"|"details"))
+        || parts.iter().any(|p|p.starts_with("episode-") || p.starts_with("watch-"))
+        || (matches!(host.as_str(), "youtube.com"|"www.youtube.com"|"m.youtube.com")
+            && path=="/watch" && parsed.query_pairs().any(|(key,value)| key=="v"
+                && value.len()==11 && value.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_')));
     let metadata=&entries[0].1;
     let titled=metadata.title.as_deref().is_some_and(|v|!v.trim().is_empty());
     let thumb=metadata.thumbnail_url.as_deref().is_some_and(|v|v.starts_with("https://"));
