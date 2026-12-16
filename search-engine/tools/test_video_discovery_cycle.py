@@ -248,3 +248,23 @@ class DiscoveryCycleTests(unittest.TestCase):
             self.assertEqual(len(merged),8)
             self.assertTrue(set(observed)<=set(merged))
             self.assertEqual(len(set(merged)&set(direct)),4)
+
+
+    def test_inventory_retains_observed_exact_alternate_origin(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            url="https://www.a.org/watch/next"
+            with closing(sqlite3.connect(root/"frontier.sqlite")) as db, db:
+                db.execute("CREATE TABLE host_link_edges(source_host,destination_host,last_seen_at)")
+                db.execute("CREATE TABLE frontier(url,host,depth,state,discovered_at)")
+                db.execute("INSERT INTO host_link_edges VALUES(?,?,?)",
+                           ("a.org","www.a.org",100))
+                db.execute("INSERT INTO frontier VALUES(?,?,?,?,?)",
+                           (url,"www.a.org",1,"queued",100))
+            inventory=publisher_inventory(root,{"a.org"},[url],now=101)
+            self.assertEqual(len(inventory),1)
+            self.assertEqual(inventory[0]["host"],"www.a.org")
+            self.assertEqual(inventory[0]["candidate_observations"],1)
+            self.assertEqual(inventory[0]["observed_linking_publishers"],1)
+            self.assertEqual(publisher_inventory(root,{"a.org","www.a.org"},[url],now=101),[])
+            self.assertEqual(merge_seeds([[url]],{"a.org"}),[])
