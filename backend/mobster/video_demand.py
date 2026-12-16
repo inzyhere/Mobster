@@ -59,6 +59,7 @@ class Discovery:
         self.worker = None
         self.sitemaps = ThreadPoolExecutor(1, thread_name_prefix="sitemap")
         self.harvest = None
+        self.renewal = None
 
     def start(self):
         # Lazy startup after Gunicorn fork. Never run from a build/migration.
@@ -205,7 +206,7 @@ class Discovery:
                             continue
                         try:
                             verified = verify_peer(hit)
-                            if verified is None:
+                            if verified is None or not rank(query, [row(verified[4], verified[1], provider='verified')]):
                                 continue
                             with self.connect() as db, db.cursor() as cur:
                                 cur.execute("""SELECT 1 FROM mobster_video_demand
@@ -287,6 +288,14 @@ class Discovery:
 
     def scan(self):
         from .video_crawl_runner import run_round
+        from .video_provider_admission import refresh_peer_once
+        if self.renewal is None or self.renewal.done():
+            if self.renewal is not None:
+                try:
+                    self.renewal.result()
+                except Exception as error:
+                    logging.warning('Provider renewal failed=%s', type(error).__name__)
+            self.renewal = self.sitemaps.submit(refresh_peer_once, self.connect)
         if self.harvest is None or self.harvest.done():
             self.harvest = self.sitemaps.submit(run_round, self.connect, max_sources=1)
         with self.connect() as db, db.cursor() as cur:
