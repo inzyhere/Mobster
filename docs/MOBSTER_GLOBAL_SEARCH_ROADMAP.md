@@ -189,7 +189,19 @@ structured evidence; explicit content/access/robots checks and independent
 primary-video evidence remain binding. The web-only search request skips
 the hosts already excluded from direct HTML crawl by the pre-existing
 YouTube policy, not from the overall engine; no included publisher list.
-Actual live improvement from this change is unverified until rerun.
+Build #10 at c768283: 66/66 native tests passed. Same failed Hindi Python
+query produced 8 hints / 7 relevant, 7 distinct eligible publisher
+domains (versus 0 previously), and 7 added jobs; actual WAT 8/8 samples
+again, 16 hints, 6 origins, 12 jobs. At 25.108s there were 13 origins,
+19 typed jobs (14 pending, 3 retry, 2 withdrawn outcome), zero indexed
+and zero public results. Build passed execution but serving gate failed.
+Publisher discovery breadth improved; video-result coverage did not.
+The next repair puts public web hints directly into the existing
+transactional frontier, removing duplicate direct HTML verification and
+delayed batch enqueue. Three bounded workers claim different origins via
+the existing per-origin leases/cooldowns, not three new crawlers. Strict
+screened and provider API evidence lanes remain unchanged. Verify native
+concurrent claims and repeat the same real query before claiming progress.
 
 Historical checkpoint (retained): Stage 1 is in progress, not complete. The existing repository already has
 Rust crawl/recrawl, SQLite frontier, WARC/Tantivy, snapshot export/import,

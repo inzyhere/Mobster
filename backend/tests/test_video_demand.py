@@ -3,6 +3,8 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 import os
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 from urllib.parse import urlencode
@@ -321,6 +323,7 @@ class DurableTests(unittest.TestCase):
             [Provider('ok', lookup, 10), Provider('fail', fail, 10)])
         self.addCleanup(self.service.workers.shutdown)
         self.addCleanup(self.service.network.shutdown)
+        self.addCleanup(self.service.watch_pool.shutdown)
 
     def search(self, query='ocean currents', **params):
         api = SearchGateway(None, enabled=True, safe_only=True, public_index=self.service.public_index, index_connection_factory=self.connect,
@@ -465,9 +468,15 @@ class DurableTests(unittest.TestCase):
         with self.connect() as db:
             ticket = self.service.consider(db,'ocean currents',[])[1]
         with patch.dict(os.environ, {'MOBSTER_WEB_STRICT_ADMISSION':'false'}), \
-             patch('backend.mobster.video_watch.observe', return_value=(observation,2)) as observe_mock:
+             patch('backend.mobster.video_provider_admission.inspect_public_watch') as direct:
             self.assertEqual(self.service.discover(*ticket), 'partial')
-        observe_mock.assert_called_once_with(url,'https://new.example.org')
+            direct.assert_not_called()
+        with self.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM mobster_video_search_document").fetchone(),(0,))
+        from unittest.mock import Mock
+        observer = Mock(return_value=(observation,2))
+        self.assertTrue(run_one(self.connect, observer))
+        observer.assert_called_once_with(url,'https://new.example.org')
         with self.connect() as db:
             self.assertEqual(db.execute("SELECT count(*) FROM mobster_public_video_search_document WHERE watch_url=%s",(url,)).fetchone(),(1,))
             self.assertEqual(db.execute("SELECT count(*) FROM mobster_general_video_search_document WHERE watch_url=%s",(url,)).fetchone(),(0,))
@@ -774,6 +783,34 @@ class DurableTests(unittest.TestCase):
             self.assertIsNotNone(observation)
             self.assertTrue(run_one(self.connect,lambda *_:(observation,2)))
             self.assertEqual([r['url'] for r in self.search()['results']], [new])
+
+    def test_parallel_maintenance_claims_distinct_origins(self):
+        from backend.mobster.video_crawl_runner import nominate_open_web
+        origins = ['https://p'+str(i)+'.example.org' for i in range(3)]
+        urls = [origin+'/watch/one' for origin in origins]
+        with self.connect() as db:
+            nominate_open_web(db, urls)
+            enqueue(db,urls,2)
+        barrier = threading.Barrier(3)
+        seen = []
+        lock = threading.Lock()
+        def observer(url, origin):
+            with lock:
+                seen.append(origin)
+            barrier.wait(timeout=5)
+            return None,2
+        with patch.object(self.service,'scan'), \
+            patch('backend.mobster.video_demand.run_one',side_effect=lambda conn:run_one(conn,observer)):
+            self.service.start()
+            deadline = time.monotonic()+10
+            while time.monotonic()<deadline:
+                with self.connect() as db:
+                    if db.execute("SELECT count(*) FROM mobster_video_watch_job WHERE outcome='withdrawn'").fetchone()[0]==3:
+                        break
+                time.sleep(.05)
+            self.service.close()
+        self.assertEqual(set(seen),set(origins))
+        self.assertEqual(len(seen),3)
 
     def test_cross_origin_discovery_after_verified_watch(self):
         new = 'https://new.example.org/watch/lecture'

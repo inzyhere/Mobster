@@ -61,6 +61,9 @@ class Discovery:
         self.lock = threading.Lock()
         self.worker = None
         self.sitemaps = ThreadPoolExecutor(1, thread_name_prefix="sitemap")
+        # Existing PostgreSQL origin leases prevent overlapping validation on
+        # the same publisher while unrelated origins progress concurrently.
+        self.watch_pool = ThreadPoolExecutor(3, thread_name_prefix='watch-origin')
         self.harvest = None
         self.renewal = None
         self.open_web = None
@@ -81,6 +84,7 @@ class Discovery:
         self.workers.shutdown(wait=True, cancel_futures=True)
         if self.worker and self.worker.is_alive():
             self.worker.join()
+        self.watch_pool.shutdown(wait=True, cancel_futures=True)
         self.network.shutdown(wait=True, cancel_futures=True)
         self.sitemaps.shutdown(wait=True, cancel_futures=True)
 
@@ -293,11 +297,15 @@ class Discovery:
                                 web_indexed += int(persist_public_watch(db, verified))
                         except Exception as error:
                             logging.warning('Archive metadata validation failed=%s', type(error).__name__)
-                if provider.web_hints:
+                # Public metadata uses the single durable watch path below.
+                # Do not fetch the same publisher twice or delay the entire
+                # candidate batch behind two synchronous direct observations.
+                # Explicit strict screening retains its separate evidence lane.
+                strict_web = os.getenv('MOBSTER_WEB_STRICT_ADMISSION', 'false').lower() == 'true'
+                if provider.web_hints and (not self.public_index or strict_web):
                     from .video_provider_admission import (inspect_public_watch, persist_public_watch,
                         persist_screened_watch, eligible_web_screening)
                     from .video_crawl_runner import open_web_target
-                    strict_web = os.getenv('MOBSTER_WEB_STRICT_ADMISSION', 'false').lower() == 'true'
                     for hit in matches:
                         if web_attempts >= 2:
                             break
@@ -389,7 +397,11 @@ class Discovery:
                 if time.monotonic() >= next_scan:
                     next_scan = time.monotonic() + 60
                     self.scan()
-                if run_one(self.connect):
+                # Every task claims a job through the same transactional
+                # queue. Source lease/cooldown enforces host fairness.
+                tasks = [self.watch_pool.submit(run_one, self.connect) for _ in range(3)]
+                processed = [task.result() for task in as_completed(tasks)]
+                if any(processed):
                     pause = 5
                     continue
             except Exception:
