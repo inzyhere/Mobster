@@ -328,6 +328,29 @@ class DurableTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT state FROM mobster_video_demand').fetchone(), ('limited',))
             self.assertEqual(coverage(db)['general'], 0)
 
+    def test_open_web_origin_nomination_preserves_operator_decisions(self):
+        from backend.mobster.video_crawl_runner import nominate_open_web
+        fresh = 'https://fresh.example.org'
+        disabled = 'https://disabled.example.org'
+        with self.connect() as db:
+            register(db, disabled, watch=True)
+            db.execute("UPDATE mobster_video_crawl_source SET enabled=false WHERE origin=%s",
+                       (disabled,))
+            urls = [fresh+'/watch/1', fresh+'/watch/2', disabled+'/watch/1', URL,
+                    'https://www.youtube.com/watch?v=abcdefghijk',
+                    'https://127.0.0.1/watch/1']
+            self.assertEqual(nominate_open_web(db, urls), 1)
+            self.assertEqual(nominate_open_web(db, urls), 0)
+            actual = {origin: (enabled, watch, editorial, source)
+                      for origin, enabled, watch, editorial, source in db.execute(
+                "SELECT origin,enabled,watch_allowed,editorial_ratings,discovery_source FROM mobster_video_crawl_source")}
+            self.assertEqual(actual, {
+                ORIGIN: (True, True, True, 'operator'),
+                disabled: (False, True, False, 'operator'),
+                fresh: (True, True, False, 'open-web')})
+            self.assertEqual(enqueue(db, [fresh+'/watch/1', disabled+'/watch/1'], 0), 1)
+            self.assertEqual(coverage(db)['general'], 0)
+
     def test_public_metadata_search_without_positive_review(self):
         from backend.mobster.video_index import search_index
         from backend.mobster.crawled_video_snapshot import import_snapshot
