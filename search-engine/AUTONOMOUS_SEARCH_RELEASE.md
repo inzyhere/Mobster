@@ -272,3 +272,25 @@ about production provider reachability can be drawn from these failures.
 No new provider authorization, production writes, merge, deployment, APK,
 CI or paid services. Next required evidence is a full current checkout
 and actual provider search from a network-capable environment.
+
+## Owner Termux runtime checkpoint
+
+Owner-provided mobster-runtime-verification.log records fresh checkout
+84506de73f4d510ddc00bd868279ba230502175c, Python 3.14.10, PostgreSQL 18.7.
+47 focused tests ran in 10.444 seconds: 46 passed, one error, no skips.
+All 11 DurableTests passed using native PostgreSQL, including local migration
+initialization and idempotency, and all four provider admission and three
+season-intent tests passed. The smoke suite did not run because the shell
+stopped on the failing test.
+
+The error was a return-contract mismatch in inspect_public_watch: missing
+open-license evidence or absent observation returned None instead of
+(None, None), causing a TypeError in both tuple-unpacking callers.
+Corrected in c39ff7e583337292d83f89461d7ca0fc37629d07 and verified by
+GitHub file readback. Existing failing regression remains in place.
+The corrected full focused suite has not yet been rerun.
+The separate Android native-error log shows Linux glibc shared-library
+requirements in Conscrypt/Robolectric on Android's Bionic runtime.
+That is separate from Python search testing. No Android test fix or
+successful Android runtime test is claimed here.
+No production migration, merge, deploy, APK build, or paid service.
