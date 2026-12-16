@@ -169,7 +169,7 @@ class Discovery:
             word = lookup_phrase(query)
             if not word:
                 state = 'limited'
-                return
+                return state
             with self.connect() as db:
                 allowed = [p for p in self.sources if reserve(db, p)]
             tasks = {task: p for p in allowed if (task := self.submit(p, word)) is not None}
@@ -244,6 +244,7 @@ class Discovery:
             logging.warning('Video discovery interrupted')
         finally:
             self.done(key, generation, state)
+        return state
 
     def maintain(self):
         next_scan = 0
