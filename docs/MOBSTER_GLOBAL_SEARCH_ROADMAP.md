@@ -1295,3 +1295,27 @@ existing semantic and serving paths without benchmark
 seeding or new arbitrary topic restrictions. No further
 owner command requested for this log review; no runtime
 change, merge, deployment or APK.
+
+
+### Complete native verification log reconciliation — 2026-12-16
+
+The owner supplied the original mobster-consolidated-verification.log,
+rather than the truncated Transfer Dock excerpt. It confirms a
+fast-forward from 366dd17 to 090e138 and the consolidated six-module
+unittest execution: 78 cases in 3.637 seconds, 76 passed, two skipped
+(optional Python DuckDB module absent), no failures or errors.
+
+Actual native DuckDB CLI supplemental extraction completed on
+CC-MAIN-2026-47 partition-000: 3221 previous candidates, 1688
+additional candidates, no skipped partitions. Three committed local
+seed files plus the explicit cached input produced 10470 distinct
+combined candidate URLs. No new dataset download. The earlier
+rehearsal entry's missing checkout, unit-suite and supplement evidence
+is therefore resolved. The original log confirms the same 214 primary
+eligible identities, 978 combined searchable records, 22 domains,
+20/20 exact-title controls, 1/26 nonempty probe queries, 0/16 complex
+probes, and false structural/release gates. This confirms the
+supplementation and existing native crawl/projection path, not broad
+search relevance or end-to-end serving. Stage 1 remains incomplete.
+No further owner command, runtime code change, merge or production
+modification is requested for this reconciliation.
