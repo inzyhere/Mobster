@@ -82,7 +82,7 @@ native evidence below for scope and limitations.
 
 | Stage | Current disposition |
 | --- | --- |
-| 1 | ACTIVE: cold-start gateway 5/5 with catalogues; web-only #13 returned one real publisher result for 1/1 query; independent publisher breadth and Google lane unverified |
+| 1 | ACTIVE: cold-start gateway 5/5 with catalogues; web-only #14 returned results for 1/3 queries, one serving publisher; independent publisher breadth and Google lane unverified |
 | 2 | PARTIAL: native frontier demonstrated; scaling/recovery integration outstanding |
 | 3 | PARTIAL: native snapshot projection demonstrated; continuous coverage not proved |
 | 4 | PARTIAL: existing recrawl scheduling; longitudinal verification outstanding |
@@ -2255,3 +2255,24 @@ cover previously unseen publishers, opaque URLs, conflicting/nonvideo
 signals and the existing PostgreSQL demand/frontier/projection. Broader
 live workload scheduled on the existing isolated Buildkite pipeline;
 actual outcome to be recorded separately. Stage 1 remains active.
+
+Hosted #14 at 2e99204: 71/71 focused native tests passed (2.040 s).
+Three real cold-index queries used anonymous web hints only: Hindi Python
+1 result in 3.013 s (YouTube); ocean currents documentary 0 results after
+25.096 s (5 ranked hints, 4 domains, three queued; PBS robots denial and
+other pages inconclusive); independent animated short films 0 after 5.035 s
+(9 returned hints, ALL removed by serving-rank filtering before crawl).
+1/3 nonempty, one serving publisher, 9 automatically nominated origins,
+18 durable jobs at final query, 1001 raw documents but only 1 public
+visible. Raw snapshot growth is not searchable coverage. #14 job exited 0
+because measurement executed; live coverage and release gates false.
+https://buildkite.com/inzy/mobster-stage-1-verification/builds/14
+
+Fix the last failure mode within Stage 1: keep strong ranked hints first,
+then add a bounded shortlist of independent, weaker web nominations when
+title-based serving relevance is missing. Prioritize publishers not already
+represented, then topic overlap, one extra candidate per publisher and six
+extra candidates maximum. No weaker hint enters the index directly; the
+original publisher must establish real video metadata, and normal serving
+relevance remains unchanged. Strict screening and catalogue behavior are
+unchanged. Targeted native and live regression to follow.

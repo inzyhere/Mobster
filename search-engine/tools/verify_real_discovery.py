@@ -56,6 +56,7 @@ def main():
                 rows = list(provider.lookup(query))
                 ranked = rank(query,rows)
                 event.update(hints=len(rows), relevant_hints=len(ranked),
+                             hint_domains=sorted({r['domain'] for r in rows}),
                              relevant_domains=sorted({r['domain'] for r in ranked}),
                              crawlable_hints=sum(open_web_target(r['url'], metadata_evidence=crawlable_hint(r)) for r in ranked))
                 return rows

@@ -16,7 +16,7 @@ import uuid
 
 from .video_discovery_providers import crawlable_hint, lookup_phrase, providers, public_words
 from .video_frontier import enqueue, enqueue_indexed, promote_discovery_hints, run_one
-from .video_search import episode, rank, row, tokens, _EPISODE
+from .video_search import episode, identity, rank, row, tokens, _EPISODE
 from .video_watch import target
 
 
@@ -35,6 +35,42 @@ def insufficient(query, results):
         except (TypeError, ValueError, KeyError):
             pass
     return True
+
+
+def discovery_candidates(query, rows, *, expand=False):
+    """Separate crawl nomination from serving relevance.
+
+    Search-index titles/snippets are hints and often omit intent terms.
+    Keep strong candidates first, then a bounded one-per-other-publisher
+    shortlist ordered by topic overlap. Actual publisher evidence and the
+    unchanged serving ranker remain mandatory for returned videos.
+    """
+    ranked = rank(query, rows)
+    if not expand:
+        return ranked
+    from urllib.parse import urlsplit
+    known = {identity(hit['url']) for hit in ranked}
+    represented = {urlsplit(hit['url']).hostname.removeprefix('www.') for hit in ranked}
+    topic = set(tokens(query))
+    buckets = {}
+    for hit in rows:
+        url = hit['url']
+        if (not target(url, metadata_evidence=crawlable_hint(hit))
+                or identity(url) in known):
+            continue
+        host = urlsplit(url).hostname.removeprefix('www.')
+        # The original hit has already passed the discovery URL policy.
+        # Generic web landing pages may reveal actual videos via crawl links.
+        score = len(topic.intersection(tokens(hit['title'])))
+        previous = buckets.get(host)
+        if previous is None or score > previous[0]:
+            buckets[host] = (score, hit)
+    # Try publishers not yet represented by the strong title matches first.
+    # One additional candidate per publisher prevents a dominant source
+    # from consuming the fallback budget even when every title is weak.
+    ordered = sorted(buckets.items(), key=lambda item:
+        (item[0] in represented, -item[1][0]))
+    return ranked + [hit for _, (_, hit) in ordered[:6]]
 
 
 def reserve(db, provider):
@@ -282,7 +318,13 @@ class Discovery:
             for task in as_completed(completed):
                 provider = tasks[task]
                 try:
-                    matches = rank(query, task.result())
+                    hints = task.result()
+                    strict = os.getenv('MOBSTER_WEB_STRICT_ADMISSION', 'false').lower() == 'true'
+                    matches = discovery_candidates(query, hints,
+                        expand=provider.web_hints and self.public_index and not strict)
+                    if provider.web_hints:
+                        logging.info('Web discovery provider=%s raw=%d shortlisted=%d',
+                                     provider.name, len(hints), len(matches))
                 except Exception as error:
                     logging.warning('Video discovery provider=%s failed=%s',
                                     provider.name, type(error).__name__)

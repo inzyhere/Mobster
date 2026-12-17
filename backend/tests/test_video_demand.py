@@ -882,6 +882,41 @@ class DurableTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_watch_job').fetchone(),(2,))
             self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_search_document').fetchone(),(0,))
 
+    def test_weak_web_titles_discover_publishers_without_becoming_results(self):
+        from backend.mobster.video_discovery_providers import _hints
+        from backend.mobster.video_demand import discovery_candidates
+        query = 'independent animated short films'
+        hosts = ['https://festival.example.org','https://studio.example.org']
+        urls = [host+'/programs/one' for host in hosts]
+        # Neither external title is sufficient to serve for this query.
+        items = [{'title':'Festival programme','url':urls[0]},
+                 {'title':'More from the festival','url':hosts[0]+'/programs/two'},
+                 {'title':'Studio catalogue','url':urls[1]}]
+        hints = list(_hints(items,'url',public_web_pages=True))
+        self.assertEqual(rank(query,hints),[])
+        self.assertEqual({hit['url'] for hit in discovery_candidates(query,hints,expand=True)},
+                         set(urls))
+        self.assertEqual(discovery_candidates(query,hints,expand=False),[])
+        self.service.public_index = True
+        self.service.sources = (Provider('general-web',lambda _:hints,10,web_hints=True),)
+        with self.connect() as db:
+            ticket = self.service.consider(db,query,[])[1]
+        self.assertEqual(self.service.discover(*ticket),'partial')
+        with self.connect() as db:
+            self.assertEqual({u for u, in db.execute("SELECT watch_url FROM mobster_video_watch_job")},set(urls))
+            self.assertEqual(db.execute("SELECT count(*) FROM mobster_public_video_search_document").fetchone(),(0,))
+        def inspect(url,origin):
+            html = page(name='Independent animated short films: Festival screening').replace(URL,url).replace(ORIGIN,origin)
+            parser = WatchPage(url)
+            parser.feed(html)
+            return parser.observation(),2
+        for _ in urls:
+            self.assertTrue(run_one(self.connect,inspect))
+        with patch.object(self.service,'start'):
+            result = self.search(query)
+            self.assertEqual({r['url'] for r in result['results']},set(urls))
+            self.assertTrue(all('Festival screening' in r['title'] for r in result['results']))
+
     def test_publisher_metadata_fallback_uses_existing_durable_queue(self):
         from backend.mobster.video_discovery_providers import _hints
         hosts = ['https://unlisted-one.example.org','https://unlisted-two.example.org']
