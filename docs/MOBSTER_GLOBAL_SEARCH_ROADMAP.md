@@ -82,7 +82,7 @@ native evidence below for scope and limitations.
 
 | Stage | Current disposition |
 | --- | --- |
-| 1 | ACTIVE: isolated public CI #1 verified 101 native tests, WAT 8/8 downloads, 1/3 actual web-only serving queries, 2 public records but only 1 serving domain; broad publisher coverage and Google live access unverified |
+| 1 | ACTIVE: isolated public CI #2 verified 103 native tests, adaptive diversity activated but upstream timed out; WAT 8/8 downloads, 1/3 actual web-only serving queries, 2 public records and 1 serving domain; broad publisher coverage and Google live access unverified |
 | 2 | PARTIAL: native frontier demonstrated; scaling/recovery integration outstanding |
 | 3 | PARTIAL: native snapshot projection demonstrated; continuous coverage not proved |
 | 4 | PARTIAL: existing recrawl scheduling; longitudinal verification outstanding |
@@ -2574,3 +2574,39 @@ Add fixture regressions for the one-shot transition, distinct hints,
 explicit publisher query, failure and unchanged call count. Re-run the
 same actual cold-index workload with the isolated free standard runner;
 release remains false until observed results establish broader coverage.
+
+Actual isolated CI #2 (24d3315):
+https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50179012238
+103/103 native regressions passed (3.552 s, no skips reported). First
+query's nine accepted hints were entirely YouTube; the adaptive route
+observed the dominant hostname. On the next authorized lookup for
+"how do glaciers shape valleys", it actually sent the temporary
+youtube.com exclusion. The remote request timed out after 7.148 s;
+no second call was attempted and ordinary unrestricted lookup resumed
+for the third query. Third lookup returned ten accepted hints from five
+hosts, two discovery-only landings, four watch jobs, and one relevant
+independently verified YouTube result. The actual filter activation is
+verified, but successful filtered retrieval and broad result coverage
+are not. Existing shared provider cooldown/failure accounting applied.
+Exactly three provider calls for three queries; no new provider or
+authenticated/paid request.
+
+| Query | Verified results | Elapsed | First-response results |
+| --- | ---: | ---: | ---: |
+| independent animated short films | 0 | 26.858 s | 0 |
+| how do glaciers shape valleys | 0 | 25.126 s | 0 |
+| jazz guitar fingerstyle lesson | 1 | 2.614 s | 1 |
+
+All began without initial matching records. Last measured response had
+2 raw/public records, 1 public domain, 8 automatically nominated origins,
+10 durable jobs (2 withdrawn, 6 pending, 2 retry), 10 topical hints.
+WAT again sampled 8/8 files successfully (10 shape-only hints, 4
+automatically nominated origins, 6 jobs). One observed response was
+faster than CI #1 (5.038 s to 2.614 s), but the live runs vary; there is
+no statistical performance or coverage improvement claim. The verifier
+correctly failed with exit 1 (1/3 nonempty, only YouTube serving,
+release false). This is a genuine failed live diversity attempt, not
+a milestone pass. Next: improve resilience and independent publisher
+yield within the existing authorized discovery/frontier; Google live
+access remains unverified. No new manual data, production changes,
+merge, APK or paid capacity. Stage 1 active; zero fully completed stages.
