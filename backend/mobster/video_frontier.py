@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 from .crawled_video_snapshot import import_snapshot
 from .video_search import episode, identity, tokens
 from .video_sitemap_crawler import PublisherHTTPError
-from .video_watch import InconclusiveWatch, observe, target
+from .video_watch import InconclusiveWatch, PermanentWatchMove, observe, target
 
 
 def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False, hint_titles=None):
@@ -245,12 +245,14 @@ def expand_demand_links(connect, job, error):
             JOIN mobster_video_watch_job j USING(watch_url)
             WHERE j.watch_url=%s AND j.priority=2 AND v.deadline>now()
               AND d.expires_at>now() ORDER BY v.fingerprint LIMIT 4""",(job[0],)).fetchall()
-        accepted = finish(db, job, None, 120, failed=True, page_delay=error.delay)
+        moved = isinstance(error,PermanentWatchMove)
+        accepted = finish(db, job, None, 120 if not moved else error.delay,
+                          failed=not moved, page_delay=error.delay)
     if not accepted or not requests:
         return accepted
     try:
         hints = {url:hint_title(url, anchor=title) for url,title in error.links.items()
-                 if open_web_target(url)}
+                 if open_web_target(url,metadata_evidence=moved)}
         for key,generation,terms in requests:
             topic = set((terms or '').split())
             options = sorted(hints, key=lambda u:-len(topic.intersection(tokens(hints[u]))))[:6]
@@ -261,8 +263,8 @@ def expand_demand_links(connect, job, error):
                     WHERE fingerprint=%s AND generation=%s AND expires_at>now()
                     FOR UPDATE""",(key,generation)).fetchone():
                     continue
-                nominate_open_web(db, options)
-                count = enqueue(db, options, 1, key, hint_titles=hints)
+                nominate_open_web(db, options, metadata_evidence=moved)
+                count = enqueue(db, options, 1, key, metadata_evidence=moved, hint_titles=hints)
                 logging.info('Landing page host=%s queued_children=%d',urlsplit(job[0]).hostname,count)
     except Exception as exc:
         logging.warning('Landing page expansion deferred=%s',type(exc).__name__)

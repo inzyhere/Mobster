@@ -210,6 +210,70 @@ class WatchTests(unittest.TestCase):
         data['type']='rich'
         self.assertIsNone(verify())
 
+    def test_explicit_schema_main_entity_without_og_or_duration(self):
+        origin='https://unlisted-schema.example.org'
+        url=origin+'/programme/ocean'
+        video={'@type':'VideoObject','@id':url+'#video','name':'Ocean lecture',
+               'thumbnailUrl':origin+'/cover.jpg','embedUrl':origin+'/player/one',
+               'mainEntityOfPage':{'@id':url+'#webpage'}}
+        def html(data,head=''):
+            return head+'<script type="application/ld+json">'+json.dumps(data)+'</script>'
+        def inspect(source,public=True):
+            def get(u,*a,**kw):
+                return b'User-agent: *' if u.endswith('/robots.txt') else source.encode()
+            with patch('backend.mobster.video_provider_admission.publisher_video_registry',return_value=[]):
+                return observe(url,origin,fetcher=get,sleep=lambda _:None,
+                               public_metadata=public)[0]
+        # Explicit mainEntityOfPage and exact publisher identity establish
+        # primary video independently of a missing or generic OG type.
+        result=inspect(html(video))
+        self.assertEqual((result.title,result.duration,result.rating,result.metadata_endpoint),
+                         ('Ocean lecture',None,None,url))
+        generic='<meta property="og:type" content="website">'
+        self.assertEqual(inspect(html(video,generic)).title,'Ocean lecture')
+        with self.assertRaisesRegex(ValueError,'inconclusive'):
+            inspect(html(video),public=False)
+        detached={k:v for k,v in video.items() if k!='mainEntityOfPage'}
+        graph={'@graph':[{'@type':'WebPage','@id':url+'#webpage','url':url,
+                          'mainEntity':{'@id':video['@id']}},detached]}
+        self.assertEqual(inspect(html(graph,generic)).title,'Ocean lecture')
+        for invalid in (html(detached,generic),html(dict(video,mainEntityOfPage=origin+'/other')),
+                        html(video,'<link rel="canonical" href="'+origin+'/other">'),
+                        html(video,'<meta property="og:type" content="article">'),
+                        html({'@graph':[video,dict(detached,name='Other video')]}),
+                        html({'@graph':[video,{'@type':'Article','headline':'Article'}]})):
+            with self.subTest(invalid=invalid),self.assertRaisesRegex(ValueError,'inconclusive'):
+                inspect(invalid)
+        for restricted in (html(dict(video,isAccessibleForFree=False)),
+                           html({'@graph':[video,{'@type':'WebPage','url':url,'isAccessibleForFree':False}]}),
+                           html(video,'<meta name="robots" content="noindex">')):
+            self.assertIsNone(inspect(restricted))
+
+    def test_permanent_move_is_only_a_public_crawl_nomination(self):
+        from backend.mobster.video_sitemap_crawler import PublisherHTTPError
+        from backend.mobster.video_watch import PermanentWatchMove
+        destination='https://new.example.org/programmes/one'
+        def check(status,location,public=True,robots=b'User-agent: *'):
+            calls=[]
+            def get(u,*args,**kwargs):
+                calls.append(u)
+                if u.endswith('/robots.txt'):
+                    return robots
+                raise PublisherHTTPError(status,location)
+            try:
+                result,_=observe(URL,ORIGIN,fetcher=get,sleep=lambda _:None,public_metadata=public)
+            except PermanentWatchMove as error:
+                result=tuple(error.links)
+            self.assertEqual(calls,[ORIGIN+'/robots.txt',URL])
+            return result
+        self.assertEqual(check(308,destination),(destination,))
+        self.assertEqual(check(301,'/programmes/one'),(ORIGIN+'/programmes/one',))
+        for status,location,public in ((302,destination,True),(308,destination,False),
+                (308,'https://127.0.0.1/programmes/one',True),
+                (308,destination+'?token=secret',True),(308,URL,True)):
+            self.assertIsNone(check(status,location,public))
+        self.assertIsNone(check(308,'/programmes/one',robots=b'User-agent: *\nDisallow: /programmes/'))
+
     def test_independent_publisher_graph_and_registered_api_metadata(self):
         from backend.mobster.video_provider_admission import video_endpoint
         url = 'https://other.example.org/films/ocean-currents'
@@ -962,6 +1026,33 @@ class DurableTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM mobster_video_watch_job WHERE outcome='review'").fetchone(),(2,))
         with patch.object(self.service,'start'):
             self.assertEqual({r['url'] for r in self.search()['results']},set(urls))
+
+    def test_permanent_public_move_keeps_demand_in_original_frontier(self):
+        from backend.mobster.video_sitemap_crawler import PublisherHTTPError
+        child='https://fresh-publisher.example.org/programmes/one'
+        with self.connect() as db:
+            key,_,_=self.service.consider(db,'ocean currents',[])[1]
+            enqueue(db,[URL],2,key)
+        calls=[]
+        def inspect(url,origin,*,public_metadata=False):
+            def get(u,*a,**kw):
+                calls.append(u)
+                if u.endswith('/robots.txt'):
+                    return b'User-agent: *'
+                if url == URL:
+                    raise PublisherHTTPError(308,child)
+                return page().replace(URL,child).replace(ORIGIN,'https://fresh-publisher.example.org').encode()
+            return observe(url,origin,fetcher=get,sleep=lambda _:None,public_metadata=public_metadata)
+        self.assertTrue(run_one(self.connect,inspect,public_metadata=True))
+        with self.connect() as db:
+            self.assertEqual(db.execute('SELECT watch_url FROM mobster_video_validation').fetchall(),[(child,)])
+            self.assertEqual(db.execute('SELECT count(*) FROM mobster_public_video_search_document').fetchone(),(0,))
+            self.assertEqual(db.execute('SELECT outcome FROM mobster_video_watch_job WHERE watch_url=%s',(URL,)).fetchone(),('withdrawn',))
+        self.assertEqual(calls,[ORIGIN+'/robots.txt',URL])
+        self.assertTrue(run_one(self.connect,inspect,public_metadata=True))
+        self.assertEqual(calls[-2:],['https://fresh-publisher.example.org/robots.txt',child])
+        with self.connect() as db:
+            self.assertEqual(db.execute('SELECT watch_url FROM mobster_public_video_search_document').fetchall(),[(child,)])
 
     def test_parallel_maintenance_claims_distinct_origins(self):
         from backend.mobster.video_crawl_runner import nominate_open_web

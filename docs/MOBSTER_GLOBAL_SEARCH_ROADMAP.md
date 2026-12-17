@@ -2296,3 +2296,36 @@ transport/metadata eligibility (distinguish explicit opt-outs from benign
 headers, preserve denials; no bypass); continue actual gateway checks on
 independent natural workloads. Google lane still not live verified. Do not
 present successful scheduling or native fixtures as broad search coverage.
+
+
+### Stage 1 — actual publisher transport and primary schema repair
+
+Audit of active PR #161 at 1d7bd52 and canonical baseline 82857c2 found
+three independent live-path gaps: any percent escape in an applicable
+robots rule globally denied unrelated unencoded URLs; the transport
+rejected even explicitly unrestricted X-Robots-Tag values; valid primary
+schema videos had to duplicate Open Graph, canonical, explicit free-access
+and duration fields. The latter requirement was stricter than the existing
+public OG/oEmbed lanes. Correct the transport to normalize valid unreserved
+ASCII escapes in robots patterns per RFC 9309/3986, keep encoded reserved
+bytes literal, reject malformed escapes and retain the existing conservative
+no-encoded-request policy. Recognize only unrestricted robots response
+headers; explicit restrictions, unknown directives, cache privacy and all
+DNS/TLS/robots checks remain binding. Log only the exclusion category and
+host. No bypass of access controls or paid access.
+
+Public video metadata can now establish primary identity through exact
+publisher VideoObject.mainEntityOfPage or page mainEntity evidence, or
+explicit primary-video Open Graph with a matching canonical/og:url.
+Conflicting identity, article/multiple-video evidence and explicit access
+or retention restrictions remain rejected. Missing duration is unknown;
+unknown accessibility is metadata-only, not an access/reuse grant. Strict
+admission behavior is preserved. Permanent 301/308 watch moves can nominate
+one new destination through the original durable demand frontier; do not
+follow redirects at the network layer or serve the old URL. Independently
+check destination robots, HTTPS/URL policy, origin leases and video evidence.
+Temporary, private, denied, unsafe and tokenized redirect targets stay
+excluded. No static publisher additions, manual indexing, new crawler or
+serving-ranker changes. Reference: https://www.rfc-editor.org/rfc/rfc9309
+and https://developers.google.com/search/docs/crawling-indexing/robots-meta-tag.
+Native and real gateway results pending; Stage 1 active.

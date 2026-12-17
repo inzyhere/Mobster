@@ -85,8 +85,12 @@ class WatchPage(HTMLParser):
         self.anchor = None
         self.jsonld = False
         self.denied = False
+        self.hard_denied = False
         self.opted_out = False
+        self.access_restricted = False
         self.primary = False
+        self.og_types = set()
+        self.webpages = []
         self.graph = {}
 
     def handle_starttag(self, name, attrs):
@@ -104,12 +108,18 @@ class WatchPage(HTMLParser):
             if key in ('robots', 'mobsterbot', 'mobstervideobot') and re.search(
                     r'\b(noindex|none|nofollow|noarchive|nosnippet|noimageindex)\b', value):
                 self.denied = True
+                self.hard_denied = True
                 self.opted_out = True
             if key == 'og:type':
+                self.og_types.add(value)
                 if value in ('video', 'video.movie', 'video.episode', 'video.tv_show', 'video.other'):
                     self.primary = True
                 else:
                     self.denied = True
+                    # A generic site type is not affirmative article evidence;
+                    # only an explicit schema mainEntity may disambiguate it.
+                    if value not in ('','website'):
+                        self.hard_denied = True
         if name == 'a':
             self.anchor = None
             link = urljoin(self.url, a.get('href') or '')
@@ -143,6 +153,7 @@ class WatchPage(HTMLParser):
             # A broken, unrelated script must not discard valid page metadata.
             # Still refuse alternative admission when JSON-LD is malformed.
             self.denied = True
+            self.hard_denied = True
             return
         while todo:
             node = todo.pop()
@@ -152,24 +163,82 @@ class WatchPage(HTMLParser):
                 kinds = schema_types(node.get('@type'))
                 if 'VideoObject' in kinds:
                     self.videos.append(node)
+                if kinds.intersection({'WebPage','ItemPage'}):
+                    self.webpages.append(node)
+                    if node.get('isAccessibleForFree') in (False,'false') or any(k in node for k in
+                        ('requiresSubscription','regionsAllowed','ineligibleRegion','expires')):
+                        self.access_restricted = True
                 if any(word in kind for kind in kinds for word in ('Article', 'Blog', 'Posting', 'Review')):
                     self.denied = True
+                    self.hard_denied = True
                 todo.extend(node.values())
 
-    def observation(self):
-        if self.denied or not self.primary or self.canonical != [self.url] or len(self.videos) != 1:
+    def page_identity(self):
+        """Require exact publisher identity and reject conflicting declarations."""
+        declared = self.graph.get('og:url')
+        if ((declared and declared != {self.url})
+                or (self.canonical and set(self.canonical) != {self.url})):
+            return False, False
+        return True, bool(self.canonical or declared)
+
+    def primary_schema(self, video):
+        """Recognize explicit schema main-entity binding, not arbitrary embeds."""
+        def matches_page(reference):
+            def page_id(value):
+                return isinstance(value,str) and (value == self.url or value.startswith(self.url+'#'))
+            if isinstance(reference,str):
+                return page_id(reference)
+            if isinstance(reference,dict):
+                declared = reference.get('url')
+                identifier = reference.get('@id')
+                if 'url' in reference and declared != self.url:
+                    return False
+                if '@id' in reference and not (page_id(identifier) or
+                        declared == self.url and isinstance(identifier,str) and identifier.startswith('#')):
+                    return False
+                return declared == self.url or page_id(identifier)
+            return False
+        if matches_page(video.get('mainEntityOfPage')):
+            return True
+        for page in self.webpages:
+            if not matches_page(page):
+                continue
+            entity = page.get('mainEntity')
+            if entity is video:
+                return True
+            ref = entity.get('@id') if isinstance(entity,dict) else entity
+            vid = video.get('@id')
+            # A graph-local identity may be referenced from a separate node.
+            # No URL or identifier from the graph is ever fetched.
+            if (isinstance(ref,str) and isinstance(vid,str) and ref == vid and
+                    (vid == self.url or vid.startswith(self.url+'#') or vid.startswith('#'))):
+                return True
+        return False
+
+    def observation(self, *, public_metadata=False):
+        if len(self.videos) != 1 or self.opted_out or self.access_restricted:
             return None
         video = self.videos[0]
+        if public_metadata:
+            consistent, anchored = self.page_identity()
+            explicit_primary = self.primary_schema(video)
+            if (self.hard_denied or len(self.og_types)>1 or not consistent
+                    or not (explicit_primary or self.primary and anchored)):
+                return None
+        elif self.denied or not self.primary or self.canonical != [self.url]:
+            return None
         title = video.get('name')
         thumb = video_thumbnail(video.get('thumbnailUrl'), title, self.url)
         seconds = duration_seconds(video.get('duration'))
         player = public_url(video.get('embedUrl')) or public_url(video.get('contentUrl'))
         if (video.get('url', self.url) != self.url or not player or player == self.url
-                or video.get('isAccessibleForFree') is not True
+                or (video.get('isAccessibleForFree') is not True
+                    and not (public_metadata and 'isAccessibleForFree' not in video))
                 or any(k in video for k in ('expires', 'regionsAllowed', 'ineligibleRegion',
                                             'requiresSubscription', 'hasPart', 'potentialAction'))
                 or not thumb
-                or not isinstance(title, str) or len(title) > 300 or not seconds
+                or not isinstance(title, str) or len(title) > 300
+                or (not seconds and not public_metadata)
                 or not specific_video_metadata(title, self.url, thumb)):
             return None
         rating = video.get('contentRating')
@@ -188,6 +257,11 @@ class WatchPage(HTMLParser):
         open_license = license_url if isinstance(license_url, str) and re.fullmatch(
             r'https://creativecommons\.org/(?:licenses/(?:by|by-sa)/(?:3\.0|4\.0)|publicdomain/(?:zero|mark)/1\.0)/?',
             license_url) else None
+        if public_metadata:
+            # It is public metadata, not a reuse license or editorial approval.
+            return Observation(title.strip(), thumb, seconds or None, None,
+                tuple(self.links), published, external_links=tuple(self.external_links.items()),
+                metadata_endpoint=self.url)
         return Observation(title.strip(), thumb, seconds, rating, tuple(self.links), published, open_license, tuple(self.external_links.items()))
 
 
@@ -198,7 +272,9 @@ class WatchPage(HTMLParser):
         permission. An article, conflicting URL, multi-video or explicitly
         restricted page is not admitted by this fallback.
         """
-        if self.denied or not self.primary or self.videos or self.canonical != [self.url]:
+        consistent, anchored = self.page_identity()
+        if (self.denied or self.access_restricted or not self.primary or self.videos
+                or not consistent or not anchored):
             return None
         def single(*keys):
             values = set().union(*(self.graph.get(k, ()) for k in keys))
@@ -224,6 +300,14 @@ class InconclusiveWatch(ValueError):
         self.links = dict((*page.links.items(), *page.external_links.items()))
 
 
+class PermanentWatchMove(InconclusiveWatch):
+    """Only a nomination; never fetch or serve the redirect target here."""
+    def __init__(self, destination, delay):
+        ValueError.__init__(self,'publisher watch URL moved')
+        self.delay = delay
+        self.links = {destination: ''}
+
+
 def observe(url, origin, fetcher=fetch, sleep=time.sleep, *, public_metadata=False):
     # Queued jobs may originate from independent primary-video metadata.
     # The caller already selected the candidate; live evidence is still required.
@@ -239,6 +323,18 @@ def observe(url, origin, fetcher=fetch, sleep=time.sleep, *, public_metadata=Fal
         raw = fetcher(url, origin, 768 * 1024, accept='text/html', watch=True)
     except PublisherHTTPError as error:
         logging.info("Watch host=%s HTTP=%s", urlsplit(origin).hostname, error.status)
+        if error.status in (301,308) and error.location and public_metadata:
+            try:
+                destination = urljoin(url,error.location)
+            except ValueError:
+                return None, delay
+            # Permanent publisher redirects are new crawl nominations only.
+            # Do not follow temporary/session redirects or admit the old URL.
+            # The destination is independently leased and robots checked.
+            from .video_crawl_runner import open_web_target
+            if (destination != url and open_web_target(destination,metadata_evidence=True)
+                    and (not same_origin(destination,origin) or allowed(destination))):
+                raise PermanentWatchMove(destination,delay) from None
         if error.status in (401, 403, 404, 410, 451) or error.has_redirect:
             return None, delay
         raise
@@ -250,19 +346,19 @@ def observe(url, origin, fetcher=fetch, sleep=time.sleep, *, public_metadata=Fal
     page = WatchPage(url)
     page.feed(raw.decode('utf-8'))
     page.close()
-    if page.opted_out:
+    if page.opted_out or page.access_restricted:
         return None, delay
-    if any(v.get('isAccessibleForFree') is False or
+    if any(v.get('isAccessibleForFree') in (False,'false') or
            any(k in v for k in ('expires', 'regionsAllowed', 'ineligibleRegion',
                                 'requiresSubscription')) for v in page.videos):
         return None, delay
     observation = page.observation()
     if observation is None and public_metadata:
-        observation = page.graph_observation()
+        observation = page.observation(public_metadata=True) or page.graph_observation()
         # Only a genuinely inconclusive, non-conflicting public HTML page
         # can fall back to the registered same-origin publisher endpoint.
         # Explicit denial/withdrawal above can never reach this branch.
-        if (observation is None and not page.denied and not page.videos
+        if (observation is None and not page.hard_denied and not page.videos and len(page.og_types)<=1
                 and page.canonical in ([], [url]) and delay <= 10
                 and page.graph.get('og:url', {url}) == {url}
                 and len(set().union(*(page.graph.get(k, ()) for k in

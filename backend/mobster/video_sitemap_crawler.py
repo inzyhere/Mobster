@@ -9,6 +9,7 @@ import gzip
 import http.client
 import ipaddress
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -55,6 +56,8 @@ class PublisherHTTPError(ValueError):
         self.status=status
         self.retry_after=retry_after
         self.has_redirect=bool(location) and 300<=status<400
+        # Kept only for safe permanent-redirect nomination; never logged.
+        self.location=location if self.has_redirect and isinstance(location,str) and len(location)<=2048 else None
 
 
 def diagnostic(url,stage,error=None,**fields):
@@ -99,6 +102,24 @@ class PinnedHTTPS(http.client.HTTPSConnection):
         raise error or OSError("publisher has no usable public address")
 
 
+def retention_header_permits(value):
+    """Recognize only explicitly nonrestrictive X-Robots-Tag directives.
+
+    Never override denial (including other-agent denial), unknown directives,
+    snippet/preview limits, expiry, or cache privacy restrictions. This keeps
+    prior fail-closed behavior except well-defined unrestricted directives.
+    """
+    if value is None or not value.strip():
+        return True
+    if len(value)>4096:
+        return False
+    unrestricted = {'all','index','follow','max-snippet:-1',
+                    'max-video-preview:-1','max-image-preview:large'}
+    directives = [re.sub(r'\s*:\s*', ':', part.strip().lower())
+                  for part in value.split(',')]
+    return bool(directives) and all(part in unrestricted for part in directives)
+
+
 def fetch(url, origin, max_bytes, *, watch=False, metadata=False, accept="application/xml,text/xml,text/plain,application/gzip"):
     if not same_origin(url,origin):
         raise ValueError("outside approved publisher")
@@ -113,11 +134,18 @@ def fetch(url, origin, max_bytes, *, watch=False, metadata=False, accept="applic
         response=connection.getresponse()
         if response.status!=200:
             raise PublisherHTTPError(response.status,response.getheader("Location"),response.getheader("Retry-After"))
-        if (watch or metadata) and (response.headers.get_content_type() != ("application/json" if metadata else "text/html")
-                      or response.getheader("X-Robots-Tag")
-                      or "no-store" in response.getheader("Cache-Control","").lower()
-                      or "private" in response.getheader("Cache-Control","").lower()):
-            return b""
+        if watch or metadata:
+            cache = response.getheader("Cache-Control","").lower()
+            exclusion = None
+            if not retention_header_permits(response.getheader("X-Robots-Tag")):
+                exclusion = "robots_header"
+            elif "no-store" in cache or "private" in cache:
+                exclusion = "cache_privacy"
+            elif response.headers.get_content_type() != ("application/json" if metadata else "text/html"):
+                exclusion = "media_type"
+            if exclusion:
+                logging.info("Publisher host=%s transport_exclusion=%s",p.hostname,exclusion)
+                return b""
         if response.getheader("Content-Encoding","identity").lower()!="identity":
             raise ValueError("unsupported HTTP encoding")
         chunks=bytearray()
@@ -133,6 +161,22 @@ def fetch(url, origin, max_bytes, *, watch=False, metadata=False, accept="applic
         return bytes(chunks)
     finally:
         connection.close()
+
+
+def normalize_robot_pattern(pattern):
+    """Decode percent-encoded unreserved ASCII per RFC 9309/3986.
+
+    Keep encoded reserved bytes literal (and normalize hexadecimal case);
+    malformed escapes remain fail-closed. Actual encoded request targets
+    are still refused by this crawler's URL policy.
+    """
+    if re.search(r'%(?![0-9A-Fa-f]{2})', pattern):
+        raise ValueError("malformed robots escape")
+    def replace(match):
+        value=int(match.group()[1:],16)
+        char=chr(value)
+        return char if re.fullmatch(r'[A-Za-z0-9._~-]', char) else match.group().upper()
+    return re.sub(r'%[0-9A-Fa-f]{2}',replace,pattern)
 
 
 def robots_policy(raw):
@@ -176,7 +220,10 @@ def robots_policy(raw):
                 if kind=="disallow":
                     if len(pattern)>2048: raise ValueError("unsupported robots rule")
                     anchored=pattern.endswith("$")
-                    expr=re.escape(pattern[:-1] if anchored else pattern).replace(r"\*",".*")
+                    # Split wildcard syntax before normalization so escaped
+                    # metacharacters remain literal.
+                    path=pattern[:-1] if anchored else pattern
+                    expr=".*".join(re.escape(normalize_robot_pattern(part)) for part in path.split("*"))
                     denies.append(re.compile("^"+expr+("$" if anchored else "")))
                     if len(denies)>5000: raise ValueError("too many robots rules")
     def allowed(url):
