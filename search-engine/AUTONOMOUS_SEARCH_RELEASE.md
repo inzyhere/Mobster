@@ -1195,3 +1195,16 @@ WAT sampling, production writes, APK or merge. Full native runtime not
 executed here: container DNS for github.com and data.commoncrawl.org
 returned gaierror -3, postgres/initdb/psycopg unavailable. Existing
 Termux runtime required. No repeated manual searches.
+
+## Rehearsal schema checkpoint (2026-12-18 IST)
+
+Migration 093–095 exact SQL applied and ledger checksums verified on
+Neon mobster-native-migration-rehearsal only. Independent post-commit
+check: 95 entries, no null checksums, 884 raw records, 624 searchable
+public records across 20 domains, 2 watch jobs preserved. Current SQL
+executed against retained rehearsal metadata: 3/3 exact-title positive
+controls, 0/3 natural topic queries, no matching pending-hint candidate.
+The existing hourly scheduling budget reserved once, refused a repeat
+and left no residual row after rehearsal savepoint rollback. No live
+provider discovery, native backend integration, or production release
+pass. See binding roadmap for scope, budget and remaining blockers.
