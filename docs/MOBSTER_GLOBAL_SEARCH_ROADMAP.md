@@ -2545,3 +2545,32 @@ the actual Stage 1 bottleneck is publisher diversity and relevant
 verified video yield from independent discovery inputs, not manual
 indexing, test setup or the retrieval fixture suite. Google live access
 remains unverified. Stage 1 active; coverage and release false.
+
+### Stage 1 — adaptive publisher breadth in existing general web lookup
+
+Audit: PR #161 head 62cf2a6, canonical base, global roadmap, root rules,
+replacement/release docs, public discovery adapters, shared PostgreSQL
+provider reservation and durable demand/frontier, existing verification
+and isolated CI #1 logs. Two of three actual queries had only one
+publisher in accepted Firecrawl hints (9 and 6, all YouTube); the third
+had five hosts and one serving result. Rather than a hardcoded list or
+a new engine, general web lookup now measures distinct accepted public
+hint URLs. When at least four distinct hints exist and >=80% originate
+from one normalized hostname, the next already-permitted anonymous
+lookup uses the observed hostname as a one-shot excludeDomains filter;
+a query explicitly naming that publisher stays unfiltered. Every
+filtered request is followed by ordinary unrestricted discovery,
+including if it is empty or errors. No extra calls, retry, scraping,
+account credential, manual seed, static exclusion, topic restriction,
+or serving-rank change. The existing per-provider shared reservation,
+privacy checks, origin leases and live source-page validation still
+apply. The single transient hostname is process-local, never attached
+to an account or persisted as a new exclusion list; dispatcher restart
+may lose this optimization, not a durable crawl job. The unfiltered
+lookup remains the fallback and indexed videos remain eligible.
+Official API domain filters:
+https://github.com/firecrawl/firecrawl-docs/blob/main/api-reference/endpoint/search.mdx
+Add fixture regressions for the one-shot transition, distinct hints,
+explicit publisher query, failure and unchanged call count. Re-run the
+same actual cold-index workload with the isolated free standard runner;
+release remains false until observed results establish broader coverage.

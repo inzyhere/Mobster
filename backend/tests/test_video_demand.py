@@ -445,6 +445,58 @@ class WatchTests(unittest.TestCase):
         with patch.dict(os.environ,{},clear=True):
             self.assertNotIn('firecrawl',[p.name for p in providers()])
 
+    def test_adaptive_general_web_diversity_uses_one_ordinary_filter_then_resets(self):
+        def response(hosts):
+            return {'success':True,'data':{'web':[
+                {'url':'https://'+host+'/watch/item-'+str(i),'title':'Video lesson '+str(i)}
+                for i,host in enumerate(hosts)]}}
+        dominant = response(['www.unseen.example.org']*5)
+        mixed = response(['newpublisher.example.net']*4)
+        with patch.dict(os.environ, {'MOBSTER_FREE_URL_DISCOVERY':'firecrawl'}, clear=True), \
+             patch('backend.mobster.video_discovery_providers._request',
+                   side_effect=[dominant,mixed,dominant,dominant,mixed]) as request:
+            provider = next(p for p in providers() if p.name=='firecrawl')
+            self.assertEqual(provider.interval,60)
+            for q in ('ocean currents','guitar lesson','art history','unseen tutorials','marine films'):
+                self.assertEqual(len(list(provider.lookup(q))), 5 if q in
+                                 ('ocean currents','art history','unseen tutorials') else 4)
+            self.assertEqual(request.call_count, 5)
+            bodies=[json.loads(c.args[2]) for c in request.call_args_list]
+            self.assertNotIn('excludeDomains',bodies[0])
+            self.assertEqual(bodies[1]['excludeDomains'],['unseen.example.org'])
+            self.assertNotIn('excludeDomains',bodies[2]) # one-shot, even if filtered reply dominated
+            self.assertNotIn('excludeDomains',bodies[3]) # publisher explicitly named
+            self.assertEqual(bodies[4]['excludeDomains'],['unseen.example.org'])
+            self.assertEqual([b['query'] for b in bodies],
+                             [q+' video' for q in ('ocean currents','guitar lesson','art history',
+                                                    'unseen tutorials','marine films')])
+            self.assertTrue(all(c.args[1]=={'Content-Type':'application/json'} for c in request.call_args_list))
+            self.assertTrue(all('includeDomains' not in b and 'scrapeOptions' not in b for b in bodies))
+
+    def test_adaptive_diversity_requires_distinct_dominant_hints_and_does_not_retry(self):
+        from backend.mobster.video_discovery_providers import AdaptiveFirecrawl
+        shared_url='https://publisher.example.org/watch/video'
+        duplicate={'success':True,'data':{'web':[{'url':shared_url,'title':'Lesson'}]*5}}
+        mixed={'success':True,'data':{'web':[
+            {'url':'https://publisher'+str(i)+'.example.org/watch/video','title':'Lesson'}
+            for i in range(5)]}}
+        dominant={'success':True,'data':{'web':[
+            {'url':'https://publisher.example.org/watch/video-'+str(i),'title':'Lesson'}
+            for i in range(5)]}}
+        lookup=AdaptiveFirecrawl()
+        with patch('backend.mobster.video_discovery_providers._request',
+                   side_effect=[duplicate,mixed,dominant,TimeoutError(),mixed]) as request:
+            for q in ('ocean','guitar','forest'):
+                lookup(q)
+            with self.assertRaises(TimeoutError):
+                lookup('marine biology')
+            self.assertEqual(request.call_count,4)
+            lookup('art history')
+            bodies=[json.loads(c.args[2]) for c in request.call_args_list]
+            self.assertTrue(all('excludeDomains' not in b for b in bodies[:3]))
+            self.assertEqual(bodies[3]['excludeDomains'],['publisher.example.org'])
+            self.assertNotIn('excludeDomains',bodies[4])
+
     def test_tavily_deployed_key_requires_grant_and_keeps_basic_search(self):
         from backend.mobster.video_discovery_providers import tavily
         from backend.mobster import video_discovery_providers as adapters

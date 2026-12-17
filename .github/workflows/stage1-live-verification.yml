@@ -53,7 +53,7 @@ jobs:
           command -v postgres
           python -c 'from backend.tests.native_postgres import native_available; assert native_available()'
           python -m unittest -v backend.tests.test_video_demand backend.tests.test_video_provider_admission backend.tests.test_video_open_web backend.tests.test_video_sitemap_crawler backend.tests.test_video_maintenance_trigger
-      - name: Actual search requests starting from an empty index
+      - name: Actual search requests starting from an empty index (adaptive publisher routing)
         shell: bash
         run: |
           set -euo pipefail

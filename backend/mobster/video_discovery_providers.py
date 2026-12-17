@@ -1,11 +1,14 @@
 """Public search discovery. Results are hints, never playback grants."""
+from collections import Counter
 from dataclasses import dataclass
 from typing import Callable, Iterable
 import json
+import logging
 import os
 import re
+import threading
 import unicodedata
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, build_opener
 
 from .video_provider_discovery import NoRedirect
@@ -154,20 +157,94 @@ def brave(word):
     return _hints(data['results'], 'url')
 
 
-def firecrawl(word):
+def firecrawl(word, *, exclude_domains=()):
     """Anonymous official web search API: URL hints only, never scrape.
 
     Deliberately send no authentication or billing account credentials.
     Daily per-IP free caps and Retry-After are honored; no quota workaround.
     """
-    body = json.dumps({'query':word+' video','limit':12,
-                       'sources':[{'type':'web'}],'safe':True,
-                       'timeout':5000}).encode()
+    params = {'query':word+' video','limit':12,
+              'sources':[{'type':'web'}],'safe':True,'timeout':5000}
+    if exclude_domains:
+        # Official search filter; no additional calls, no permanent block.
+        params['excludeDomains'] = list(exclude_domains)
+    body = json.dumps(params).encode()
     data = _request('https://api.firecrawl.dev/v2/search',
                     {'Content-Type':'application/json'}, body, timeout=7)
     if data.get('success') is not True or not isinstance(data.get('data'), dict):
         raise ValueError('invalid web discovery response')
     return _hints(data['data'].get('web', []), 'url', public_web_pages=True)
+
+
+def dominant_hint_host(rows):
+    """One strongly dominant publisher, from distinct accepted public hints.
+
+    This is discovery routing only: no account history, search text, or
+    publisher-specific static policy. A tiny response is not evidence.
+    """
+    seen = set()
+    counts = Counter()
+    for hit in rows:
+        url = hit['url']
+        if url in seen:
+            continue
+        seen.add(url)
+        host = urlsplit(url).hostname
+        if host:
+            counts[host.removeprefix('www.')] += 1
+    total = sum(counts.values())
+    if total < 4:
+        return None
+    host, count = counts.most_common(1)[0]
+    return host if count * 5 >= total * 4 else None
+
+
+def publisher_named(word, host):
+    # Keep a search explicitly naming a publisher unrestricted. Labels may
+    # include a hyphen; compare both parts and a joined spelling.
+    query_words = set(tokens(word))
+    query_joined = ''.join(tokens(word))
+    for label in host.split('.')[:-1]:
+        if len(label) < 3 or label == 'www':
+            continue
+        parts = tokens(label)
+        joined = ''.join(parts)
+        if query_words.intersection(p for p in parts if len(p) >= 3):
+            return True
+        if len(joined) >= 4 and joined in query_joined:
+            return True
+    return False
+
+
+class AdaptiveFirecrawl:
+    """Alternate an unconstrained lookup with a one-shot diversity attempt.
+
+    The provider's existing shared reservation still gates every call.
+    Store only one observed public hostname in this dispatcher instance;
+    no query/account identity, URL list or separate database/queue.
+    A restart simply restores the normal unfiltered lookup.
+    """
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.pending_host = None
+
+    def __call__(self, word):
+        with self.lock:
+            host = self.pending_host
+            self.pending_host = None
+        excluded = (host,) if host and not publisher_named(word, host) else ()
+        if excluded:
+            logging.info('Web discovery diversity provider=firecrawl temporary_exclusion=%s', host)
+        rows = list(firecrawl(word, exclude_domains=excluded))
+        # Always return to a general lookup after a diversity attempt, even if
+        # the remote provider ignores the filter or returns zero candidates.
+        if not excluded:
+            observed = dominant_hint_host(rows)
+            if observed:
+                logging.info('Web discovery diversity provider=firecrawl observed_dominant=%s', observed)
+                with self.lock:
+                    self.pending_host = observed
+        return rows
 
 
 def tavily_key():
@@ -237,6 +314,6 @@ def providers():
         if name in grants and all(os.getenv(k) for k in required):
             yield Provider(name, method, 3600, web_hints=True)
     if 'firecrawl' in grants:
-        yield Provider('firecrawl', firecrawl, 60, web_hints=True)
+        yield Provider('firecrawl', AdaptiveFirecrawl(), 60, web_hints=True)
     if 'tavily' in grants and tavily_key():
         yield Provider('tavily', tavily, 3600, web_hints=True)
