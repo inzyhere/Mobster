@@ -82,7 +82,7 @@ native evidence below for scope and limitations.
 
 | Stage | Current disposition |
 | --- | --- |
-| 1 | ACTIVE: isolated public CI #3 verified 104 native tests and 3/3 live FreeSerp lookups, 30 distinct hint domains, 28 automatically nominated origins, 31 jobs; 0/3 serving and no public records; Google live access unverified |
+| 1 | ACTIVE: isolated public CI #4 passed 105 native tests and 3/3 FreeSerp lookups, 24 automatically nominated origins, 25 jobs and 1 independently verified public video via observed publisher link; 0/3 serving, 0 served domains; Google live access unverified |
 | 2 | PARTIAL: native frontier demonstrated; scaling/recovery integration outstanding |
 | 3 | PARTIAL: native snapshot projection demonstrated; continuous coverage not proved |
 | 4 | PARTIAL: existing recrawl scheduling; longitudinal verification outstanding |
@@ -2690,3 +2690,33 @@ exercise an actual durable demand, nofollow exclusion, canonical link,
 same-origin endpoint, new public child and no parent/search-hint admission.
 Re-run the same existing isolated live workload to see if source-derived
 link expansion actually returns more relevant videos.
+
+
+Actual isolated CI #4 (856f0e4):
+https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50183565495
+105/105 native tests passed in 4.381 s, including the new linked
+metadata-only demand regression. Three real independent index requests
+succeeded (949/925/237 ms; 12/10/12 accepted hints, same 30 distinct hint
+domains as #3). Real RGS watch-link observation proceeded through the
+existing official publisher JSON route: log reports indexed=1 linked=True,
+then verified_endpoint_children=1. Empty index grew to one verified public
+record on one domain, versus zero on #3. No document admission, manual
+seed or publisher-specific URL edit. This validates the repaired path
+in live traffic, but not broad result retrieval: no tested query returned
+a ranked video. The admitted child's title/relevance was not emitted
+by the verifier, so do not infer why it did not match the query or claim
+ranking is defective without further evidence. Last measured response
+had 24 nominated origins, 25 durable watch jobs, 25 topical hints
+(7 withdrawn, 16 retry, 2 pending), 1 raw/public record, 1 indexed domain,
+0 served domains; WAT completion not reported in this run.
+Query elapsed 25.146/25.085/26.413 s; all first responses empty. Live
+gate correctly exit 1 (0/3 nonempty). Link-endpoint verification uses
+the same existing synchronous JSON lane and active-demand fence; it
+does not separately persist a durable child job. Next priority is actual
+video-specific candidate yield and measured relevance from combined
+authorized discovery inputs, including public declared video links,
+without treating article pages or unverified hints as results. A
+combined workload including previously proven catalogue inputs must
+measure independent-web contribution separately; do not replace the
+independent-coverage gate with catalogue-only success. No production,
+merge, paid activation or APK. Stage 1 still active; 0 of 8 fully passed.
