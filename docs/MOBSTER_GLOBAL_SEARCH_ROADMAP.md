@@ -82,7 +82,7 @@ native evidence below for scope and limitations.
 
 | Stage | Current disposition |
 | --- | --- |
-| 1 | ACTIVE: cold-start gateway 5/5 with catalogues; web-only #14 returned results for 1/3 queries, one serving publisher; independent publisher breadth and Google lane unverified |
+| 1 | ACTIVE: cold-start gateway 5/5 with catalogues; web-only #14 1/3 nonempty, one serving publisher; #15 repaired discarded hints (9 raw → 3 shortlisted → 2 durable demand jobs), 0/1 verified results; independent publisher breadth and Google lane unverified |
 | 2 | PARTIAL: native frontier demonstrated; scaling/recovery integration outstanding |
 | 3 | PARTIAL: native snapshot projection demonstrated; continuous coverage not proved |
 | 4 | PARTIAL: existing recrawl scheduling; longitudinal verification outstanding |
@@ -2276,3 +2276,23 @@ extra candidates maximum. No weaker hint enters the index directly; the
 original publisher must establish real video metadata, and normal serving
 relevance remains unchanged. Strict screening and catalogue behavior are
 unchanged. Targeted native and live regression to follow.
+
+Hosted #15 at 7fa2f6b: 72/72 native tests passed in 1.836 s, including
+new regression proving weaker titles can nominate unseen origins while
+only independently observed titles become searchable. Live repeat of
+"independent animated short films" from an empty disposable index:
+9 hints across Vimeo, Cartoon Brew and YouTube, 0 strong title matches,
+3 shortlisted by new code, 2 demand jobs enqueued. Vimeo robots denied,
+Cartoon Brew transport exclusion, YouTube publisher JSON lacked eligible
+metadata; no verified serving result after 26.816 s. WAT 14 weak hints,
+4 additional origins and 10 jobs; final measured 6 origins, 12 durable
+jobs, 12 topical hints, 8 withdrawals and 4 pending, 0 search documents
+and 0 public serving domains. Job succeeded in measuring; coverage and
+release gates false. No seeded content, new authority, or production
+mutation. https://buildkite.com/inzy/mobster-stage-1-verification/builds/15
+
+Next Stage 1 blocker: improve authorized public discovery source yield and
+transport/metadata eligibility (distinguish explicit opt-outs from benign
+headers, preserve denials; no bypass); continue actual gateway checks on
+independent natural workloads. Google lane still not live verified. Do not
+present successful scheduling or native fixtures as broad search coverage.
