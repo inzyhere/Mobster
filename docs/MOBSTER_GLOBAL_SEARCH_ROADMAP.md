@@ -2394,4 +2394,13 @@ when authorized; no live Google credentials or paid access. Optional
 Mwmbl/Marginalia API terms were reviewed; no new noncommercial-licensed
 search-result dependency added. Sources: https://developer.mwmbl.org/terms/
 and https://about.marginalia-search.com/article/api/.
-Native and live verification pending; Stage 1 active.
+Local regression on the actual PR source exposed a root path issue: allow
+both empty root and `/` in discovery-only URL validation. Corrected and
+added coverage for both forms. 22/22 runnable WatchTests passed (fixture
+transport, including landing discovery and opt-outs); one pre-existing
+privacy-keyword test could not execute because wordfreq is unavailable in
+this executor. PostgreSQL and live publisher validation remain unverified
+for this commit. Hosted Buildkite usage was approximately 2,730 Linux
+AMD64 vCPU-minutes; account trial/billing allowance could not be verified,
+so no additional potentially paid build was started. Prior live #18
+measurements remain the latest evidence. Stage 1 active.

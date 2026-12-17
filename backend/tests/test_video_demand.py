@@ -116,6 +116,7 @@ class WatchTests(unittest.TestCase):
         child='https://new.example.org/programmes/one'
         self.assertFalse(target(parent,metadata_evidence=True))
         self.assertTrue(landing_target(parent))
+        self.assertTrue(landing_target(ORIGIN))
         self.assertTrue(landing_target(ORIGIN+'/'))
         self.assertFalse(open_web_target('https://www.youtube.com/',discovery_landing=True))
         for invalid in (parent+'?token=x',parent+'#fragment',ORIGIN+'/articles/../secret',

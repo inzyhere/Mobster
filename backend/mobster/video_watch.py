@@ -36,7 +36,7 @@ def plain_page(url, *, root=False):
     p=urlsplit(url)
     return (not p.fragment and not p.query and (root or p.path not in ('', '/'))
             and p.netloc == p.hostname and len(p.hostname) <= 253 and len(url.encode()) <= 2048
-            and (p.path == '' and root or re.fullmatch(r'/[\w./~-]+', p.path) is not None)
+            and (p.path in ('', '/') and root or re.fullmatch(r'/[\w./~-]+', p.path) is not None)
             and not set(p.path.split('/')) & {'.', '..'}
             and not p.path.lower().endswith(('.mp4', '.webm', '.m3u8', '.mpd', '.pdf', '.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg', '.zip', '.exe', '.apk', '.mp3', '.mov', '.mkv', '.ogg', '.wav', '.aac', '.m4a', '.flac', '.avi', '.xml', '.json')))
 
