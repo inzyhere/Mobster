@@ -82,7 +82,7 @@ native evidence below for scope and limitations.
 
 | Stage | Current disposition |
 | --- | --- |
-| 1 | ACTIVE: independent web-only #18 verified 1 primary record but 0/1 serving query; #17 0/2 serving queries; independent publisher breadth and Google live access unverified |
+| 1 | ACTIVE: isolated public CI #1 verified 101 native tests, WAT 8/8 downloads, 1/3 actual web-only serving queries, 2 public records but only 1 serving domain; broad publisher coverage and Google live access unverified |
 | 2 | PARTIAL: native frontier demonstrated; scaling/recovery integration outstanding |
 | 3 | PARTIAL: native snapshot projection demonstrated; continuous coverage not proved |
 | 4 | PARTIAL: existing recrawl scheduling; longitudinal verification outstanding |
@@ -2506,3 +2506,42 @@ general-web hint input and publisher validation paths, not preloaded or
 manual data. Empty-result exit status remains a failed verification, not
 a green release. Actual CI acceptance and results must be recorded after
 the run; no native/live pass claimed here.
+
+Actual isolated CI #1 (source a25908a):
+https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50176182365
+Standard Linux runner setup and 101/101 native regression tests passed
+(3.712 s; no skips reported), including original durable demand, provider
+admission, open-web, sitemap transport and maintenance-trigger suites.
+The real gateway verifier then correctly exited 1 because the live result
+gate was false. No preloaded rows, manual seeds, production or Hostinger
+writes. In the same initially empty disposable index:
+
+| Actual submitted query | Verified serving results | Elapsed | Public records | Public domains |
+| --- | ---: | ---: | ---: | ---: |
+| independent animated short films | 0 | 25.158 s | 1 | 1 |
+| how do glaciers shape valleys | 0 | 2.302 s | 1 | 1 |
+| jazz guitar fingerstyle lesson | 1 | 5.038 s | 2 | 1 |
+
+Each began with zero initial matches and zero first-response results.
+Three actual anonymous general-web lookups returned 9, 6 and 10 adapter
+hints. The first two produced only YouTube hints after adapter filtering;
+the third produced hints from five hosts and two discovery-only landings,
+then automatically queued four watch jobs and verified one relevant
+YouTube result. The result title matches the submitted jazz guitar intent;
+no independently judged relevance beyond that title evidence. At last
+query response: two raw/public records, one public domain, eight
+automatically nominated origins, ten durable jobs (3 withdrawn, 3 pending,
+4 retry), ten topical hints. Counts are the final measured response,
+not the post-cleanup corpus. One actual indexed primary video was unrelated
+to its submitted query and correctly not served. WAT sampled eight
+archives successfully, found ten shape-only candidates, automatically
+nominated four origins and queued six jobs; no new serving domain from
+those candidates measured. This verifies that the earlier multi-WAT
+sampling works live, not that coverage is broad. Further publisher checks
+showed explicit transport/robots exclusions, missing primary metadata
+and no usable links on one discovery-only publisher landing. No denial
+bypassed. The current runner removes the local native runtime bottleneck;
+the actual Stage 1 bottleneck is publisher diversity and relevant
+verified video yield from independent discovery inputs, not manual
+indexing, test setup or the retrieval fixture suite. Google live access
+remains unverified. Stage 1 active; coverage and release false.
