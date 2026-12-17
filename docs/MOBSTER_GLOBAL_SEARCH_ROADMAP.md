@@ -2404,3 +2404,45 @@ for this commit. Hosted Buildkite usage was approximately 2,730 Linux
 AMD64 vCPU-minutes; account trial/billing allowance could not be verified,
 so no additional potentially paid build was started. Prior live #18
 measurements remain the latest evidence. Stage 1 active.
+
+### Hostinger scheduling integration (2026-12-18 IST)
+
+Owner authorized using the existing Hostinger hosting account without new
+spend. Original Hostinger connector confirmed active Starter V3 shared
+hosting, zero VPS instances, zero existing account cron jobs, and SSH off.
+Do not enable SSH, touch the existing websites, buy hosting, or attempt to
+run unsupported persistent Python/Rust workers on shared hosting.
+
+Audit of current PR #161 at 92efe22, canonical 82857c2, current release
+and replacement docs, WSGI gateway, Discovery.maintain/scan, durable
+watch queue, provider-budget coordination, Rust routes and existing
+video_worker: maintenance starts lazily after a real search. Hostinger's
+cron can serve as an external clock, but not as the actual crawler or
+a guaranteed always-on runtime. Implement opt-in, bodyless authenticated
+POST /internal/video-maintenance using a separate 256-bit secret and the
+existing atomic PostgreSQL budget (one accepted wake per hour globally).
+The trigger wakes the same existing maintenance worker, which owns
+WAT discovery, watch jobs, expiry, renewals and sitemap rounds. No
+manual query, provider list, second queue, crawler, database, ranker
+or keepalive ping. Acceptance (202) only means scheduled; it cannot
+certify completed work or broader search coverage. Repeated/invalid
+requests are rejected without starting work. The route defaults off
+without a valid token and enabled search gateway. Deploy only after
+the existing release gates; no production or Hostinger writes yet.
+An initial schedule of one real maintenance wake every two hours is
+proposed, not installed. Use a private secret configuration outside web
+roots and cron commands; never transmit secrets in URL parameters or
+commit them. Do not assume Render free hosting or shared hosting
+delivers persistent/background-crawler capacity. Verify observed
+frontier progress before activation; no artificial traffic to prevent
+idle shutdown.
+
+Actual local verification: 29 runnable focused tests passed (23 WatchTests
+including mocked wake reservation, six trigger HTTP tests); one added
+native PostgreSQL cross-instance cooldown test skipped because the native
+runtime/driver is unavailable. One pre-existing wordfreq-dependent privacy
+test excluded due to unavailable dependency. Python syntax compilation
+passed. The exact existing atomic reservation SQL passed read-only EXPLAIN
+against the Neon rehearsal branch at schema 092; no records written. Live
+Hostinger cron, actual backend wake and fresh publisher coverage remain
+unverified. This is auxiliary infrastructure work, not Stage 1 completion.

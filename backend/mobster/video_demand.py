@@ -14,7 +14,7 @@ import time
 import unicodedata
 import uuid
 
-from .video_discovery_providers import crawlable_hint, lookup_phrase, providers, public_words
+from .video_discovery_providers import Provider, crawlable_hint, lookup_phrase, providers, public_words
 from .video_frontier import enqueue, enqueue_indexed, promote_discovery_hints, run_one
 from .video_search import episode, identity, rank, row, tokens, _EPISODE
 from .video_watch import landing_target, target
@@ -128,6 +128,21 @@ class Discovery:
             if not self.worker or not self.worker.is_alive():
                 self.worker = threading.Thread(target=self.maintain, daemon=True, name='watch')
                 self.worker.start()
+
+    def schedule_maintenance(self):
+        """Wake the original durable worker from an authenticated external clock.
+
+        The reservation is shared across instances. It is not a new crawl
+        queue, and acceptance does not establish that indexing succeeded.
+        """
+        if self.stopping.is_set():
+            raise RuntimeError("video maintenance is stopping")
+        with self.connect() as db:
+            if not reserve(db, Provider("scheduled-video-maintenance", lambda _: (), 3600)):
+                return False
+        self.start()
+        self.wake.set()
+        return True
 
     def close(self):
         """Stop the dispatcher and maintenance worker before disposable DB cleanup."""

@@ -20,6 +20,7 @@ from mobster.media_delivery import NeonMediaDeliveryAdapter
 from mobster.security_headers import wrap_start_response
 from mobster.rate_limit import DatabaseRateLimitMiddleware
 from mobster.search_gateway import SearchGateway
+from mobster.video_maintenance_trigger import PATH as MAINTENANCE_PATH, VideoMaintenanceTrigger
 from mobster.feed_repository import PostgresFeedRepository
 
 
@@ -135,12 +136,15 @@ configure_terabox(api)
 class PrefixAndHealthMiddleware:
     """Expose the versioned API and dependency readiness endpoints."""
 
-    def __init__(self, application):
+    def __init__(self, application, maintenance=None):
         self.application = application
+        self.maintenance = maintenance
 
     def __call__(self, environ, start_response):
         start_response = wrap_start_response(start_response)
         path = environ.get("PATH_INFO", "")
+        if path == MAINTENANCE_PATH and self.maintenance is not None:
+            return self.maintenance(environ, start_response)
         if path == "/.well-known/assetlinks.json":
             try:
                 payload = assetlinks_payload(os.environ) if passkey_auth is not None else None
@@ -248,4 +252,8 @@ search_api = SearchGateway(api, discovery=discovery, semantic=configured_semanti
                            public_index=True, live_wait=True,
                            vector_enabled=os.environ.get("MOBSTER_VIDEO_VECTOR_SEARCH_ENABLED","false").strip().lower()=="true",
                            rust_enabled=os.environ.get("MOBSTER_RUST_VIDEO_SEARCH_ENABLED","false").strip().lower()=="true")
-app = PrefixAndHealthMiddleware(DatabaseRateLimitMiddleware(search_api, connect_database, CURSOR_SECRET))
+maintenance = VideoMaintenanceTrigger(discovery.schedule_maintenance,
+                                      os.getenv("MOBSTER_VIDEO_MAINTENANCE_TOKEN_HEX"),
+                                      enabled=search_api.enabled)
+app = PrefixAndHealthMiddleware(DatabaseRateLimitMiddleware(search_api, connect_database, CURSOR_SECRET),
+                                maintenance=maintenance)

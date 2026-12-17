@@ -55,6 +55,27 @@ def parse(html):
 
 
 class WatchTests(unittest.TestCase):
+    def test_scheduled_wake_only_after_reservation(self):
+        from contextlib import nullcontext
+        db = object()
+        service = Discovery(lambda: nullcontext(db), b'x'*32, [])
+        self.addCleanup(service.close)
+        with patch('backend.mobster.video_demand.reserve', side_effect=[False, True]) as reserve, \
+             patch.object(service, 'start') as start:
+            self.assertFalse(service.schedule_maintenance())
+            self.assertFalse(service.wake.is_set())
+            start.assert_not_called()
+            self.assertTrue(service.schedule_maintenance())
+            self.assertTrue(service.wake.is_set())
+            start.assert_called_once_with()
+            for call in reserve.call_args_list:
+                self.assertIs(call.args[0], db)
+                self.assertEqual(call.args[1].name, 'scheduled-video-maintenance')
+                self.assertEqual(call.args[1].interval, 3600)
+        service.stopping.set()
+        with self.assertRaises(RuntimeError):
+            service.schedule_maintenance()
+
     def test_evidence_and_conservative_uncertainty(self):
         self.assertEqual(parse(page()).links, (ORIGIN+'/watch/next',))
         for change in ({'isFamilyFriendly': False}, {'contentRating': 'PG'}, {'contentRating': None}):
@@ -515,6 +536,24 @@ class DurableTests(unittest.TestCase):
                    lambda code, headers: status.append(code))
         self.assertEqual(status, ['200 OK'])
         return json.loads(body[0])
+
+    def test_external_schedule_shares_global_hourly_budget(self):
+        other = Discovery(self.connect, b'x'*32, [])
+        self.addCleanup(other.close)
+        with patch.object(self.service, 'start') as first, patch.object(other, 'start') as second:
+            self.assertTrue(self.service.schedule_maintenance())
+            self.assertTrue(self.service.wake.is_set())
+            self.assertFalse(other.schedule_maintenance())
+            self.assertFalse(other.wake.is_set())
+            first.assert_called_once_with()
+            second.assert_not_called()
+            with self.connect() as db:
+                self.assertTrue(db.execute("""SELECT next_at > now() FROM mobster_video_provider_budget
+                    WHERE provider='scheduled-video-maintenance'""").fetchone()[0])
+                db.execute("""UPDATE mobster_video_provider_budget SET next_at=now()-interval '1 second'
+                    WHERE provider='scheduled-video-maintenance'""")
+            self.assertTrue(other.schedule_maintenance())
+            second.assert_called_once_with()
 
     def test_concurrent_demand_and_safety_lifecycle(self):
         def consider(q):
