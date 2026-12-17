@@ -98,6 +98,73 @@ def reserve(db, provider):
         return bool(cur.fetchone())
 
 
+def verify_public_endpoints(connect, urls, key, generation, *, query=None, renew=None):
+    """Common metadata-only publisher path for direct and observed link hints.
+
+    Never HTML-fetch an origin forbidden by the existing crawler policy.
+    The official same-origin endpoint, robots, shared publisher reservation,
+    active demand generation and current source grant are mandatory.
+    Link-derived hints carry no raw submitted query.
+    """
+    from .video_provider_admission import (video_endpoint, verify_video_response,
+        persist_public_watch, publisher_video_registry)
+    from .video_crawl_runner import open_web_target
+    from urllib.parse import urlsplit
+    urls = [url for url in dict.fromkeys(urls) if target(url) and not open_web_target(url)]
+    if not urls:
+        return 0
+    registry = publisher_video_registry()
+    indexed, attempted = 0, set()
+    for url in urls:
+        if len(attempted) >= 3:
+            break
+        endpoint = video_endpoint(url, registry)
+        if not endpoint:
+            continue
+        host = urlsplit(url).hostname
+        if host in attempted:
+            continue
+        origin = 'https://'+host
+        with connect() as db:
+            if not db.execute("""SELECT 1 FROM mobster_video_demand WHERE fingerprint=%s
+                AND generation=%s AND expires_at>now()""",(key,generation)).fetchone():
+                break
+            grant = db.execute("SELECT enabled,watch_allowed FROM mobster_video_crawl_source WHERE origin=%s",
+                               (origin,)).fetchone()
+            if grant is not None and not all(grant):
+                continue
+            if not reserve(db,Provider('oembed:'+sha256(host.encode()).hexdigest(),lambda _:(),90)):
+                continue
+        attempted.add(host)
+        if renew is not None and not renew(key,generation):
+            break
+        try:
+            record = verify_video_response(url,endpoint)
+            if not record:
+                logging.info('Publisher JSON host=%s no independently verified metadata',host)
+                continue
+            matches_query = None
+            if query is not None:
+                candidate = row(record[4],url,provider='verified')
+                if len(record)>10 and record[10]:
+                    candidate['_publisher_description'] = record[10]
+                matches_query = bool(rank(query,[candidate]))
+            with connect() as db:
+                if db.execute("""SELECT 1 FROM mobster_video_demand WHERE fingerprint=%s
+                    AND generation=%s AND expires_at>now() FOR UPDATE""",(key,generation)).fetchone():
+                    grant = db.execute("""SELECT enabled,watch_allowed FROM mobster_video_crawl_source
+                        WHERE origin=%s FOR UPDATE""",(origin,)).fetchone()
+                    if grant is not None and not all(grant):
+                        continue
+                    admitted = int(persist_public_watch(db,record))
+                    indexed += admitted
+                    logging.info('Publisher JSON host=%s indexed=%d matches_query=%s linked=%s',
+                                 host,admitted,matches_query,query is None)
+        except Exception as error:
+            logging.info('Publisher JSON host=%s failed=%s',host,type(error).__name__)
+    return indexed
+
+
 class Discovery:
     def __init__(self, connect, secret, sources=None, *, public_index=False):
         self.connect = connect
@@ -279,61 +346,8 @@ class Discovery:
         return count
 
     def verify_endpoints(self, matches, key, generation, query):
-        from .video_provider_admission import (video_endpoint, verify_video_response,
-            persist_public_watch, publisher_video_registry)
-        from .video_discovery_providers import Provider
-        from .video_crawl_runner import open_web_target
-        urls = [r['url'] for r in matches if target(r['url']) and not open_web_target(r['url'])]
-        if not urls:
-            return 0
-        registry = publisher_video_registry()
-        indexed, attempted = 0, set()
-        for url in urls:
-            if len(attempted) >= 3:
-                break
-            endpoint = video_endpoint(url, registry)
-            if not endpoint:
-                continue
-            from urllib.parse import urlsplit
-            host = urlsplit(url).hostname
-            if host in attempted:
-                continue
-            with self.connect() as db:
-                grant = db.execute("SELECT enabled,watch_allowed FROM mobster_video_crawl_source WHERE origin=%s",
-                                   ('https://'+host,)).fetchone()
-                if grant is not None and not all(grant):
-                    continue
-                if not reserve(db,Provider('oembed:'+sha256(host.encode()).hexdigest(),lambda _:(),90)):
-                    continue
-            attempted.add(host)
-            if not self.renew(key,generation):
-                break
-            try:
-                record = verify_video_response(url,endpoint)
-                if not record:
-                    logging.info('Publisher JSON host=%s no independently verified metadata',host)
-                    continue
-                # Exactly like the durable watch frontier: a real primary
-                # video may enter the corpus even if its title is not the
-                # submitted query. The shared serving ranker has the final say.
-                candidate = row(record[4],url,provider='verified')
-                if len(record)>10 and record[10]:
-                    candidate['_publisher_description'] = record[10]
-                matches_query = bool(rank(query,[candidate]))
-                with self.connect() as db:
-                    if db.execute("""SELECT 1 FROM mobster_video_demand WHERE fingerprint=%s
-                        AND generation=%s AND expires_at>now() FOR UPDATE""",(key,generation)).fetchone():
-                        grant = db.execute("""SELECT enabled,watch_allowed FROM mobster_video_crawl_source
-                            WHERE origin=%s FOR UPDATE""",('https://'+host,)).fetchone()
-                        if grant is not None and not all(grant):
-                            continue
-                        admitted = int(persist_public_watch(db,record))
-                        indexed += admitted
-                        logging.info('Publisher JSON host=%s indexed=%d matches_query=%s',
-                                     host,admitted,matches_query)
-            except Exception as error:
-                logging.info('Publisher JSON host=%s failed=%s',host,type(error).__name__)
-        return indexed
+        return verify_public_endpoints(self.connect, [r['url'] for r in matches],
+                                       key, generation, query=query, renew=self.renew)
 
     def discover(self, key, generation, query):
         state = 'unavailable'

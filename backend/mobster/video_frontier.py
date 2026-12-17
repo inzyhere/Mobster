@@ -238,7 +238,7 @@ def finish(db, job, observation, delay, failed=False, *, page_delay=None):
         return True
 
 
-def expand_demand_links(connect, job, error):
+def expand_demand_links(connect, job, error, *, public_metadata=False):
     """One bounded hop from a search landing page. Never project the parent."""
     from .video_crawl_runner import nominate_open_web, open_web_target
     from .video_open_web import hint_title
@@ -259,19 +259,29 @@ def expand_demand_links(connect, job, error):
         declarations = getattr(error,'metadata_links',set())
         hints = {url:hint_title(url, anchor=title) for url,title in error.links.items()
                  if open_web_target(url,metadata_evidence=url in declarations)}
+        # Existing HTML exclusions may still have a registered metadata-only
+        # publisher endpoint. Do not route those children to the HTML crawler.
+        endpoint_hints = {url:hint_title(url,anchor=title) for url,title in error.links.items()
+                          if public_metadata and target(url) and not open_web_target(url)}
         for key,generation,terms in requests:
             topic = set((terms or '').split())
             options = sorted(hints, key=lambda u:-len(topic.intersection(tokens(hints[u]))))[:6]
-            if not options:
-                continue
-            with connect() as db:
-                if not db.execute("""SELECT 1 FROM mobster_video_demand
-                    WHERE fingerprint=%s AND generation=%s AND expires_at>now()
-                    FOR UPDATE""",(key,generation)).fetchone():
-                    continue
-                nominate_open_web(db, options, metadata_evidence=True)
-                count = enqueue(db, options, 1, key, metadata_evidence=True,hint_titles=hints)
-                logging.info('Landing page host=%s queued_children=%d',urlsplit(job[0]).hostname,count)
+            if options:
+                with connect() as db:
+                    if not db.execute("""SELECT 1 FROM mobster_video_demand
+                        WHERE fingerprint=%s AND generation=%s AND expires_at>now()
+                        FOR UPDATE""",(key,generation)).fetchone():
+                        continue
+                    nominate_open_web(db, options, metadata_evidence=True)
+                    count = enqueue(db, options, 1, key, metadata_evidence=True,hint_titles=hints)
+                    logging.info('Landing page host=%s queued_children=%d',urlsplit(job[0]).hostname,count)
+            if endpoint_hints:
+                from .video_demand import verify_public_endpoints
+                endpoint_options=sorted(endpoint_hints,
+                    key=lambda u:-len(topic.intersection(tokens(endpoint_hints[u]))))[:3]
+                count=verify_public_endpoints(connect,endpoint_options,key,generation)
+                logging.info('Landing page host=%s verified_endpoint_children=%d',
+                             urlsplit(job[0]).hostname,count)
     except Exception as exc:
         logging.warning('Landing page expansion deferred=%s',type(exc).__name__)
     return accepted
@@ -288,7 +298,7 @@ def run_one(connect, observer=observe, *, public_metadata=False):
         with connect() as db:
             accepted = finish(db, job, result, delay)
     except InconclusiveWatch as error:
-        return expand_demand_links(connect, job, error)
+        return expand_demand_links(connect, job, error, public_metadata=public_metadata)
     except Exception as error:
         logging.info('Watch host=%s failure=%s status=%s', urlsplit(job[1]).hostname,
                      type(error).__name__, getattr(error, 'status', None))

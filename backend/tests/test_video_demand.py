@@ -1165,6 +1165,43 @@ class DurableTests(unittest.TestCase):
         with patch.object(self.service,'start'):
             self.assertEqual({r['url'] for r in self.search()['results']},{first,second})
 
+    def test_discovered_document_routes_metadata_only_child_without_html_scraping(self):
+        from backend.mobster.video_discovery_providers import _hints
+        parent='https://education.example.org/articles/ocean-currents'
+        origin='https://www.youtube.com'
+        child=origin+'/watch?v=abcdefghijk'
+        endpoint=origin+'/oembed'
+        nofollow=origin+'/watch?v=12345678901'
+        self.service.public_index=True
+        self.service.sources=(Provider('general-web',lambda _:list(_hints(
+            [{'title':'Ocean currents resource','url':parent}],'url',public_web_pages=True)),
+            10,web_hints=True),)
+        with self.connect() as db:
+            ticket=self.service.consider(db,'ocean currents',[])[1]
+        self.assertEqual(self.service.discover(*ticket),'partial')
+        html=f'<a href="{child}&amp;utm_source=example">Ocean currents video</a>'
+        html+=f'<a rel="nofollow" href="{nofollow}">Ocean currents</a>'
+        calls=[]
+        def inspect(url,source,*,public_metadata=False):
+            def get(u,*args,**kwargs):
+                calls.append(u)
+                return b'User-agent: *' if u.endswith('/robots.txt') else html.encode()
+            return observe(url,source,fetcher=get,sleep=lambda _:None,public_metadata=public_metadata)
+        record=(identity(child),child,endpoint,'www.youtube.com','Ocean currents',
+                origin+'/cover.jpg',180,None,None,None,None)
+        registry=[{'endpoints':[{'schemes':[origin+'/watch*'],'url':endpoint}]}]
+        with patch('backend.mobster.video_provider_admission.publisher_video_registry',return_value=registry), \
+             patch('backend.mobster.video_provider_admission.verify_video_response',return_value=record) as verify:
+            self.assertTrue(run_one(self.connect,inspect,public_metadata=True))
+            verify.assert_called_once_with(child,endpoint)
+        self.assertEqual(calls,['https://education.example.org/robots.txt',parent])
+        with self.connect() as db:
+            self.assertEqual(db.execute('SELECT watch_url FROM mobster_public_video_search_document').fetchall(),[(child,)])
+            self.assertEqual(db.execute('SELECT watch_url FROM mobster_video_watch_job').fetchall(),[(parent,)])
+            self.assertIsNone(db.execute('SELECT 1 FROM mobster_video_search_document WHERE watch_url=%s',(parent,)).fetchone())
+        with patch.object(self.service,'start'):
+            self.assertEqual([r['url'] for r in self.search('ocean currents')['results']],[child])
+
     def test_weak_web_titles_discover_publishers_without_becoming_results(self):
         from backend.mobster.video_discovery_providers import _hints
         from backend.mobster.video_demand import discovery_candidates

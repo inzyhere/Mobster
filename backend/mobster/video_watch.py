@@ -141,6 +141,9 @@ class WatchPage(HTMLParser):
         if name == 'a':
             self.anchor = None
             link = urljoin(self.url, a.get('href') or '')
+            # Use the same narrow canonical public video identity as the
+            # discovery adapters, stripping only recognized tracking fields.
+            link = canonical_youtube_watch(link) or link
             if 'nofollow' not in rel and link != self.url and target(link):
                 if same_origin(link, self.url):
                     if len(self.links) < 8:

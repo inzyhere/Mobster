@@ -82,7 +82,7 @@ native evidence below for scope and limitations.
 
 | Stage | Current disposition |
 | --- | --- |
-| 1 | ACTIVE: isolated public CI #2 verified 103 native tests, adaptive diversity activated but upstream timed out; WAT 8/8 downloads, 1/3 actual web-only serving queries, 2 public records and 1 serving domain; broad publisher coverage and Google live access unverified |
+| 1 | ACTIVE: isolated public CI #3 verified 104 native tests and 3/3 live FreeSerp lookups, 30 distinct hint domains, 28 automatically nominated origins, 31 jobs; 0/3 serving and no public records; Google live access unverified |
 | 2 | PARTIAL: native frontier demonstrated; scaling/recovery integration outstanding |
 | 3 | PARTIAL: native snapshot projection demonstrated; continuous coverage not proved |
 | 4 | PARTIAL: existing recrawl scheduling; longitudinal verification outstanding |
@@ -2646,3 +2646,47 @@ with the same three submitted queries. No extra routine build trigger,
 paid service, manual publisher, seeded video, production writes or
 deployment. The CI workload remains gate-failing if actual coverage is
 missing; no pass claimed until logs are observed.
+
+Actual isolated CI #3 (eaf58b9):
+https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50182437309
+104/104 native tests passed (4.914 s). All three actual new independent
+index calls succeeded in 1.723, 1.095 and 0.565 s respectively; 12, 10
+and 12 accepted discovery hints from 11, 10 and 9 distinct hosts (30
+unique hint domains overall). All three searches began with zero local
+matches. At first query response 12 nominated origins/14 jobs; second
+20/22; third 28/31, including automatic WAT nominations. Final 31 topical
+hints, 20 retry, 10 withdrawn, 1 pending. WAT 8/8 sampled; 10 shape hints.
+No raw/public video records, no serving domain, 0/3 nonempty results.
+Query elapsed 25.982, 25.264, 26.778 s. The official API is now live
+verified as a broad independent discovery input; these are discovery
+coverage measurements, not relevant-video serving improvement. Actual
+sources included festival, educational, music and other publishers;
+several had no primary video evidence, 403/robots/transport denials,
+or real links but no independently verified child. No bypass. CI exit 1
+correctly keeps Stage 1 incomplete.
+
+### Stage 1 — metadata-only child links from live publisher documents
+
+Audit of CI #3 (eaf58b9), existing watch/link expansion, registered
+oEmbed verification, shared budget, demand lease and source grant:
+independent search found educational publisher www.rgs.org with an
+observed watch link, but expand_demand_links only accepted HTML crawler
+targets, so integration-policy HTML-excluded destinations were never
+passed to the already implemented authorized JSON metadata lane.
+Independent public evidence of the relevant link pattern:
+https://www.rgs.org/schools/resources-for-schools/glaciation-and-geological-timescales/how-glaciers-shape-the-land-and-what-they-leave-behind
+contains public YouTube video watch links while remaining an educational
+document, not itself a video. Do not index that document or manually add
+its URL. Canonicalize only already supported public single-video URL
+formats on publisher anchor discovery. Extract the existing direct
+publisher-JSON verifier into a shared helper and route eligible one-hop
+linked watch URLs to the official registered same-origin JSON endpoint,
+not HTML scraping. Existing cross-instance per-host reservation, active
+demand generation, current explicit publisher grant, robots, independent
+public evidence and serving relevance still apply. No raw query is
+reconstructed or attached to the linked request. Ordinary independent
+HTML child validation and strict-mode behavior stay unchanged. Fixtures
+exercise an actual durable demand, nofollow exclusion, canonical link,
+same-origin endpoint, new public child and no parent/search-hint admission.
+Re-run the same existing isolated live workload to see if source-derived
+link expansion actually returns more relevant videos.
