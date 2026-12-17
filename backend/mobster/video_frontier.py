@@ -166,7 +166,7 @@ def project(db, cur, url, origin, observation, trusted):
         from .video_provider_admission import persist_public_watch
         persist_public_watch(db, (key, url, o.metadata_endpoint,
             urlsplit(url).hostname, o.title, o.thumbnail, o.duration,
-            o.published, *(episode(o.title) or (None,None))))
+            o.published, *(episode(o.title) or (None,None)), o.description))
         return 'review'
     cur.execute("""SELECT d.watch_url, d.title, d.thumbnail_url, d.duration_seconds,
             r.rating_origin, r.classification, r.expires_at>now()
@@ -178,7 +178,8 @@ def project(db, cur, url, origin, observation, trusted):
     if previous and previous[:4] == (url, o.title, o.thumbnail, o.duration) and previous[4] is None and previous[6]:
         return 'review'
     import_snapshot(db, [(key, url, url, urlsplit(url).hostname, o.title,
-                          o.thumbnail, o.duration, o.published, *(episode(o.title) or (None, None)), stamp)])
+                          o.thumbnail, o.duration, o.published, *(episode(o.title) or (None, None)),
+                          o.description, stamp)])
     if trusted and o.rating:
         cur.execute("""INSERT INTO mobster_video_search_safety_review AS r
             (canonical_key,reviewed_observed_at,reviewed_watch_url,reviewed_title,

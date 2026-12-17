@@ -1027,6 +1027,66 @@ class DurableTests(unittest.TestCase):
         with patch.object(self.service,'start'):
             self.assertEqual({r['url'] for r in self.search()['results']},set(urls))
 
+    def test_verified_publisher_description_reaches_existing_context_search(self):
+        from backend.mobster.video_discovery_providers import _hints
+        from backend.mobster.video_index import search_index
+        origin='https://documentary-publisher.example.org'
+        url=origin+'/programme/one'
+        query='marine biology lectures'
+        supplied='Marine biology lectures unrelated hintword'
+        self.service.public_index=True
+        self.service.sources=(Provider('general-web',lambda _:list(_hints(
+            [{'title':supplied,'url':url}],'url',public_web_pages=True)),10,web_hints=True),)
+        with self.connect() as db:
+            ticket=self.service.consider(db,query,[])[1]
+        self.assertEqual(self.service.discover(*ticket),'partial')
+        description='Marine biology lectures about ocean ecosystems.'
+        def inspect(u,o,*,public_metadata=False):
+            self.assertEqual((u,o),(url,origin))
+            obj={'@type':'VideoObject','mainEntityOfPage':url,'name':'Life beneath the waves',
+                 'thumbnailUrl':origin+'/cover.jpg','embedUrl':origin+'/player/one',
+                 'description':description}
+            html=('<script type="application/ld+json">'+json.dumps(obj)+'</script>').encode()
+            return observe(u,o,fetcher=lambda target,*a,**kw:
+                b'User-agent: *' if target.endswith('/robots.txt') else html,
+                sleep=lambda _:None,public_metadata=public_metadata)
+        self.assertTrue(run_one(self.connect,inspect,public_metadata=True))
+        with self.connect() as db:
+            self.assertEqual(db.execute('SELECT video_description FROM mobster_video_search_document WHERE watch_url=%s',(url,)).fetchone(),(description,))
+            rows,_=search_index(db,query,0,10,public_index=True)
+            self.assertEqual([x['title'] for x in rank(query,rows)],['Life beneath the waves'])
+            rows,_=search_index(db,'unrelated hintword',0,10,public_index=True)
+            self.assertEqual(rank('unrelated hintword',rows),[])
+        with patch.object(self.service,'start'):
+            result=self.search(query)
+            self.assertEqual([x['url'] for x in result['results']],[url])
+            self.assertNotIn('_publisher_description',result['results'][0])
+
+    def test_direct_public_api_retains_verified_video_not_weak_search_title(self):
+        from backend.mobster.video_index import search_index
+        url='https://www.youtube.com/watch?v=abcdefghijk'
+        origin='https://www.youtube.com'
+        endpoint=origin+'/oembed'
+        description='Marine biology lectures about ocean ecosystems.'
+        query='independent animated short films'
+        record=(identity(url),url,endpoint,'www.youtube.com','Life beneath the waves',
+                origin+'/cover.jpg',180,None,None,None,description)
+        self.service.public_index=True
+        with self.connect() as db:
+            key,generation,_=self.service.consider(db,query,[])[1]
+        with patch('backend.mobster.video_provider_admission.publisher_video_registry',
+                   return_value=[{'endpoints':[{'schemes':[origin+'/watch*'],'url':endpoint}]}]), \
+             patch('backend.mobster.video_provider_admission.verify_video_response',return_value=record):
+            self.assertEqual(self.service.verify_endpoints(
+                [row('Independent animated short films',url,provider='untrusted')],key,generation,query),1)
+        with self.connect() as db:
+            self.assertEqual(db.execute('SELECT video_description FROM mobster_video_search_document WHERE watch_url=%s',(url,)).fetchone(),(description,))
+            wrong,_=search_index(db,query,0,10,public_index=True)
+            self.assertEqual(rank(query,wrong),[])
+            correct='marine biology lectures'
+            rows,_=search_index(db,correct,0,10,public_index=True)
+            self.assertEqual([r['url'] for r in rank(correct,rows)],[url])
+
     def test_permanent_public_move_keeps_demand_in_original_frontier(self):
         from backend.mobster.video_sitemap_crawler import PublisherHTTPError
         child='https://fresh-publisher.example.org/programmes/one'

@@ -72,6 +72,7 @@ class Observation:
     # Public cross-origin watch links are discovery hints only.
     external_links: tuple = ()
     metadata_endpoint: str | None = None
+    description: str | None = None
 
 
 class WatchPage(HTMLParser):
@@ -103,7 +104,8 @@ class WatchPage(HTMLParser):
             key = (a.get('name') or a.get('property') or '').lower()
             value = (a.get('content') or '').lower()
             if key in ('og:title', 'og:image', 'og:image:secure_url', 'og:video',
-                       'og:video:url', 'og:video:secure_url', 'og:url', 'video:duration'):
+                       'og:video:url', 'og:video:secure_url', 'og:url', 'video:duration',
+                       'og:description'):
                 self.graph.setdefault(key, set()).add(a.get('content') or '')
             if key in ('robots', 'mobsterbot', 'mobstervideobot') and re.search(
                     r'\b(noindex|none|nofollow|noarchive|nosnippet|noimageindex)\b', value):
@@ -257,12 +259,15 @@ class WatchPage(HTMLParser):
         open_license = license_url if isinstance(license_url, str) and re.fullmatch(
             r'https://creativecommons\.org/(?:licenses/(?:by|by-sa)/(?:3\.0|4\.0)|publicdomain/(?:zero|mark)/1\.0)/?',
             license_url) else None
+        from .crawled_video_snapshot import normalized_description
+        description = normalized_description(video.get('description'))
         if public_metadata:
             # It is public metadata, not a reuse license or editorial approval.
             return Observation(title.strip(), thumb, seconds or None, None,
                 tuple(self.links), published, external_links=tuple(self.external_links.items()),
-                metadata_endpoint=self.url)
-        return Observation(title.strip(), thumb, seconds, rating, tuple(self.links), published, open_license, tuple(self.external_links.items()))
+                metadata_endpoint=self.url,description=description)
+        return Observation(title.strip(), thumb, seconds, rating, tuple(self.links), published,
+                           open_license, tuple(self.external_links.items()), description=description)
 
 
     def graph_observation(self):
@@ -288,8 +293,10 @@ class WatchPage(HTMLParser):
         if not player or player == self.url or not thumb or not isinstance(title, str) or len(title)>300:
             return None
         seconds = duration_seconds(single('video:duration')) or None
+        from .crawled_video_snapshot import normalized_description
         return Observation(title.strip(), thumb, seconds, None, tuple(self.links), None,
-                           external_links=tuple(self.external_links.items()), metadata_endpoint=self.url)
+                           external_links=tuple(self.external_links.items()), metadata_endpoint=self.url,
+                           description=normalized_description(single('og:description')))
 
 
 class InconclusiveWatch(ValueError):
@@ -372,7 +379,8 @@ def observe(url, origin, fetcher=fetch, sleep=time.sleep, *, public_metadata=Fal
                                                    sleeper=sleep, policy=policy)
                     if record:
                         observation = Observation(record[4], record[5], record[6],
-                                                  None, (), None, metadata_endpoint=endpoint)
+                                                  None, (), None, metadata_endpoint=endpoint,
+                                                  description=record[10] if len(record)>10 else None)
                         logging.info('Watch host=%s result=publisher_json', urlsplit(origin).hostname)
             except Exception as error:
                 logging.info('Watch host=%s publisher_json=%s',

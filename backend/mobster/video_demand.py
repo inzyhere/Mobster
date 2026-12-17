@@ -277,13 +277,27 @@ class Discovery:
                 break
             try:
                 record = verify_video_response(url,endpoint)
-                if not record or not rank(query,[row(record[4],url,provider='verified')]):
-                    logging.info('Publisher JSON host=%s no eligible metadata',host)
+                if not record:
+                    logging.info('Publisher JSON host=%s no independently verified metadata',host)
                     continue
+                # Exactly like the durable watch frontier: a real primary
+                # video may enter the corpus even if its title is not the
+                # submitted query. The shared serving ranker has the final say.
+                candidate = row(record[4],url,provider='verified')
+                if len(record)>10 and record[10]:
+                    candidate['_publisher_description'] = record[10]
+                matches_query = bool(rank(query,[candidate]))
                 with self.connect() as db:
                     if db.execute("""SELECT 1 FROM mobster_video_demand WHERE fingerprint=%s
                         AND generation=%s AND expires_at>now() FOR UPDATE""",(key,generation)).fetchone():
-                        indexed += int(persist_public_watch(db,record))
+                        grant = db.execute("""SELECT enabled,watch_allowed FROM mobster_video_crawl_source
+                            WHERE origin=%s FOR UPDATE""",('https://'+host,)).fetchone()
+                        if grant is not None and not all(grant):
+                            continue
+                        admitted = int(persist_public_watch(db,record))
+                        indexed += admitted
+                        logging.info('Publisher JSON host=%s indexed=%d matches_query=%s',
+                                     host,admitted,matches_query)
             except Exception as error:
                 logging.info('Publisher JSON host=%s failed=%s',host,type(error).__name__)
         return indexed

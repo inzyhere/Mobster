@@ -2328,4 +2328,35 @@ Temporary, private, denied, unsafe and tokenized redirect targets stay
 excluded. No static publisher additions, manual indexing, new crawler or
 serving-ranker changes. Reference: https://www.rfc-editor.org/rfc/rfc9309
 and https://developers.google.com/search/docs/crawling-indexing/robots-meta-tag.
-Native and real gateway results pending; Stage 1 active.
+Build #16 at e4b4e78 failed one new robots regression (obsolete global
+percent-rule rejection remained); corrected at 3bb0069. Build #17 passed
+89/89 focused native tests, including sitemap transport, exact primary
+schema and permanent-move durable frontier regressions. Two live web-only
+queries from empty disposable PostgreSQL returned zero serving videos:
+independent animated short films 26.844s; marine biology lectures 26.215s.
+First query: 9 hints, 3 shortlisted, 2 demand jobs, 6 origins/12 total jobs.
+Vimeo now passed robots policy but returned cache privacy headers, as did
+Cartoon Brew and Rediff. Second query: 8 hints, 7 strong, 3 ordinary jobs,
+Alison and Coursera cache privacy, PBS LearningMedia inconclusive; final
+9 origins, 15 jobs (10 withdrawn/5 retry), 0 raw and public documents.
+No denials bypassed. The job measured successfully; release and coverage
+gates false. https://buildkite.com/inzy/mobster-stage-1-verification/builds/17
+Stage 1 active.
+
+
+### Stage 1 — connect live verified video descriptions to contextual index
+
+Existing snapshot ingestion preserves publisher-authored video descriptions
+for contextual retrieval, but the live watch/public API paths discarded
+these fields and public upserts cleared the existing column. Retain only
+bounded descriptions from independently verified primary schema/OG/API
+metadata through the existing video_description column and contextual
+ranker. No provider search snippets or query words copied as publisher
+metadata. The oEmbed-only lane previously discarded a valid independently
+verified video when its title did not satisfy the submitted query; retain
+that actual metadata just as the durable watch queue does. The shared
+serving ranker still decides relevance; unrelated records do not become
+search results. Check explicit source decisions again under transaction
+before persisting. No new index, migration, ranker, publisher list, or
+serving relevance relaxation. Tests cover query title/description context
+and prevent hint leakage. Live repeat of previously empty workload planned.

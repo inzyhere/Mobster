@@ -237,8 +237,13 @@ def persist_public_watch(db, record):
     """Index an independently observed public video without inventing a review.
 
     Never replace an existing reviewed item, including a blocked decision.
-    Never add or modify publisher crawler grants.
+    Never add or modify publisher crawler grants. An eleventh field may be
+    the independently observed, bounded publisher video description.
     """
+    from .crawled_video_snapshot import normalized_description
+    if len(record) not in (10,11):
+        raise ValueError('invalid public video record')
+    values = (*record[:10], normalized_description(record[10]) if len(record)==11 else None)
     with db.transaction(), db.cursor() as cur:
         cur.execute("""SELECT 1 FROM mobster_video_crawl_source
             WHERE origin=%s AND NOT enabled""", ('https://' + record[3],))
@@ -247,18 +252,19 @@ def persist_public_watch(db, record):
         cur.execute("""INSERT INTO mobster_video_search_document AS d
             (canonical_key,watch_url,publisher_sitemap,domain,title,thumbnail_url,
              duration_seconds,published_at,season_number,episode_number,
-             observed_at,admission_kind)
-            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,clock_timestamp(),'primary_watch')
+             video_description,observed_at,admission_kind)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,clock_timestamp(),'primary_watch')
             ON CONFLICT(canonical_key) DO UPDATE SET
                 watch_url=excluded.watch_url,publisher_sitemap=excluded.publisher_sitemap,
                 title=excluded.title,thumbnail_url=excluded.thumbnail_url,
                 duration_seconds=excluded.duration_seconds,published_at=excluded.published_at,
                 season_number=excluded.season_number,episode_number=excluded.episode_number,
-                observed_at=excluded.observed_at,admission_kind=excluded.admission_kind,video_description=NULL
+                observed_at=excluded.observed_at,admission_kind=excluded.admission_kind,
+                video_description=excluded.video_description
             WHERE d.domain=excluded.domain AND d.observed_at<=excluded.observed_at
               AND NOT EXISTS (SELECT 1 FROM mobster_video_search_safety_review r
                               WHERE r.canonical_key=d.canonical_key)
-            RETURNING canonical_key""", record)
+            RETURNING canonical_key""", values)
         return cur.fetchone() is not None
 
 
@@ -441,5 +447,7 @@ def verify_video_response(url, endpoint, *, fetcher=fetch, sleeper=time.sleep, p
             or len(title)>300 or obj.get('isAccessibleForFree') is False
             or any(k in obj for k in ('requiresSubscription','regionsAllowed','ineligibleRegion','expires'))):
         return None
+    from .crawled_video_snapshot import normalized_description
     return (identity(url),url,endpoint,urlsplit(url).hostname,title.strip(),thumb,
-            duration_seconds(obj.get('duration')) or None,None,*(episode(title) or (None,None)))
+            duration_seconds(obj.get('duration')) or None,None,*(episode(title) or (None,None)),
+            normalized_description(obj.get('description')))
