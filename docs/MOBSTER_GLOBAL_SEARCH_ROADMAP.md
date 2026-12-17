@@ -82,7 +82,7 @@ native evidence below for scope and limitations.
 
 | Stage | Current disposition |
 | --- | --- |
-| 1 | ACTIVE: real cold-start gateway 5/5 with catalogues; independent web demand discovered 7 domains and processed 15/19 jobs but 0/1 verified results; Google lane unverified |
+| 1 | ACTIVE: cold-start gateway 5/5 with catalogues; web-only #13 returned one real publisher result for 1/1 query; independent publisher breadth and Google lane unverified |
 | 2 | PARTIAL: native frontier demonstrated; scaling/recovery integration outstanding |
 | 3 | PARTIAL: native snapshot projection demonstrated; continuous coverage not proved |
 | 4 | PARTIAL: existing recrawl scheduling; longitudinal verification outstanding |
@@ -2229,3 +2229,29 @@ Use only authorized access and free quota; do not scrape Google results
 without permission or invent a working credential. Prior snapshot #6
 remains available for background acquisition; production unchanged.
 Build evidence: https://buildkite.com/inzy/mobster-stage-1-verification/builds/8
+
+
+### Stage 1 — public publisher metadata formats (2026-12-17 IST)
+
+Hosted #13 at e0a38a6 passed 69 focused native tests; an empty disposable
+index returned one actual ranked YouTube source-page result for the query
+"python tutorials in hindi" (first response 2.991 s, 1 visible record and
+1 domain). General web hints via anonymous Firecrawl, not Sepia or Archive;
+9 hints, 7 relevant, 1 ordinary crawlable; WAT found 16 shape-only hints,
+6 newly nominated origins and 12 jobs, no second observed serving domain.
+No release pass. Build: https://buildkite.com/inzy/mobster-stage-1-verification/builds/13
+
+The previous registered oEmbed validation was only on the non-HTML provider
+lane. Existing durable watch workers now also recognize unambiguous canonical
+primary-video Open Graph metadata, or independently verify a registered
+same-origin oEmbed API after inconclusive public HTML. Both are public
+metadata-only, preserve existing human/blocked decisions via the shared
+admission path, store provenance and leave unknown duration unset. No
+network fetch of player or thumbnail, HTML execution, manual source list,
+new queue or index. Explicit opt-outs/access restrictions and robots remain
+binding; strict screening does not use these alternatives. Cached published
+registry is optional and failures do not prevent HTML validation. Tests
+cover previously unseen publishers, opaque URLs, conflicting/nonvideo
+signals and the existing PostgreSQL demand/frontier/projection. Broader
+live workload scheduled on the existing isolated Buildkite pipeline;
+actual outcome to be recorded separately. Stage 1 remains active.

@@ -64,13 +64,14 @@ def video_thumbnail(value, title, url):
 class Observation:
     title: str
     thumbnail: str
-    duration: int
+    duration: int | None
     rating: str | None
     links: tuple
     published: datetime | None
     open_license: str | None = None
     # Public cross-origin watch links are discovery hints only.
     external_links: tuple = ()
+    metadata_endpoint: str | None = None
 
 
 class WatchPage(HTMLParser):
@@ -86,6 +87,7 @@ class WatchPage(HTMLParser):
         self.denied = False
         self.opted_out = False
         self.primary = False
+        self.graph = {}
 
     def handle_starttag(self, name, attrs):
         a = dict(attrs)
@@ -96,6 +98,9 @@ class WatchPage(HTMLParser):
         if name == 'meta':
             key = (a.get('name') or a.get('property') or '').lower()
             value = (a.get('content') or '').lower()
+            if key in ('og:title', 'og:image', 'og:image:secure_url', 'og:video',
+                       'og:video:url', 'og:video:secure_url', 'og:url', 'video:duration'):
+                self.graph.setdefault(key, set()).add(a.get('content') or '')
             if key in ('robots', 'mobsterbot', 'mobstervideobot') and re.search(
                     r'\b(noindex|none|nofollow|noarchive|nosnippet|noimageindex)\b', value):
                 self.denied = True
@@ -132,7 +137,13 @@ class WatchPage(HTMLParser):
                 bucket[self.anchor] = (
                     bucket[self.anchor] + ' ' + data.strip())[:300]
             return
-        todo = [json.loads(data)]
+        try:
+            todo = [json.loads(data)]
+        except ValueError:
+            # A broken, unrelated script must not discard valid page metadata.
+            # Still refuse alternative admission when JSON-LD is malformed.
+            self.denied = True
+            return
         while todo:
             node = todo.pop()
             if isinstance(node, list):
@@ -180,6 +191,31 @@ class WatchPage(HTMLParser):
         return Observation(title.strip(), thumb, seconds, rating, tuple(self.links), published, open_license, tuple(self.external_links.items()))
 
 
+    def graph_observation(self):
+        """Publisher-declared single video, without guessing missing duration.
+
+        Used only in the metadata-only public lane. No player fetch or reuse
+        permission. An article, conflicting URL, multi-video or explicitly
+        restricted page is not admitted by this fallback.
+        """
+        if self.denied or not self.primary or self.videos or self.canonical != [self.url]:
+            return None
+        def single(*keys):
+            values = set().union(*(self.graph.get(k, ()) for k in keys))
+            return next(iter(values)) if len(values) == 1 else None
+        declared = self.graph.get('og:url')
+        if declared and declared != {self.url}:
+            return None
+        title = single('og:title')
+        thumb = video_thumbnail(single('og:image', 'og:image:secure_url'), title, self.url)
+        player = public_url(single('og:video', 'og:video:url', 'og:video:secure_url'))
+        if not player or player == self.url or not thumb or not isinstance(title, str) or len(title)>300:
+            return None
+        seconds = duration_seconds(single('video:duration')) or None
+        return Observation(title.strip(), thumb, seconds, None, tuple(self.links), None,
+                           external_links=tuple(self.external_links.items()), metadata_endpoint=self.url)
+
+
 class InconclusiveWatch(ValueError):
     """Keep public link candidates separate from verified video evidence."""
     def __init__(self, page, delay):
@@ -188,12 +224,13 @@ class InconclusiveWatch(ValueError):
         self.links = dict((*page.links.items(), *page.external_links.items()))
 
 
-def observe(url, origin, fetcher=fetch, sleep=time.sleep):
+def observe(url, origin, fetcher=fetch, sleep=time.sleep, *, public_metadata=False):
     # Queued jobs may originate from independent primary-video metadata.
     # The caller already selected the candidate; live evidence is still required.
     if not target(url, metadata_evidence=True) or not same_origin(url, origin):
         raise ValueError('outside publisher')
-    allowed, _, delay = robots_policy(fetcher(origin + '/robots.txt', origin, MAX_ROBOTS))
+    policy = robots_policy(fetcher(origin + '/robots.txt', origin, MAX_ROBOTS))
+    allowed, _, delay = policy
     if not allowed(url):
         logging.info('Watch host=%s result=robots_denied', urlsplit(origin).hostname)
         return None, delay
@@ -220,6 +257,30 @@ def observe(url, origin, fetcher=fetch, sleep=time.sleep):
                                 'requiresSubscription')) for v in page.videos):
         return None, delay
     observation = page.observation()
+    if observation is None and public_metadata:
+        observation = page.graph_observation()
+        # Only a genuinely inconclusive, non-conflicting public HTML page
+        # can fall back to the registered same-origin publisher endpoint.
+        # Explicit denial/withdrawal above can never reach this branch.
+        if (observation is None and not page.denied and not page.videos
+                and page.canonical in ([], [url]) and delay <= 10
+                and page.graph.get('og:url', {url}) == {url}
+                and len(set().union(*(page.graph.get(k, ()) for k in
+                    ('og:video','og:video:url','og:video:secure_url')))) <= 1):
+            from .video_provider_admission import (publisher_video_registry,
+                video_endpoint, verify_video_response)
+            try:
+                endpoint = video_endpoint(url, publisher_video_registry())
+                if endpoint:
+                    record = verify_video_response(url, endpoint, fetcher=fetcher,
+                                                   sleeper=sleep, policy=policy)
+                    if record:
+                        observation = Observation(record[4], record[5], record[6],
+                                                  None, (), None, metadata_endpoint=endpoint)
+                        logging.info('Watch host=%s result=publisher_json', urlsplit(origin).hostname)
+            except Exception as error:
+                logging.info('Watch host=%s publisher_json=%s',
+                             urlsplit(origin).hostname, type(error).__name__)
     if observation is None:
         # A different schema, generic OG type or missing metadata does not
         # establish withdrawal. Retry without refreshing the old timestamp.

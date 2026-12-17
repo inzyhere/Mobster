@@ -134,6 +134,7 @@ def main():
                          "public_visible_before":before_total,"automatic_origins":origins,
                          "durable_watch_jobs":jobs,"topic_hints":hints,"public_domains":domains,"watch_outcomes":outcomes,"results":[
                              {"title":item["title"],"url":item["url"]} for item in result['results']],
+                         "result_domains": sorted({item["domain"] for item in result["results"]}),
                          "elapsed_ms":round((time.monotonic()-start)*1000)}
                 checks.append(check)
                 print(json.dumps(check,ensure_ascii=False),flush=True)
@@ -147,6 +148,7 @@ def main():
     passed = bool(checks) and all(c["results"] for c in checks)
     print(json.dumps({"queries_with_results": sum(bool(c["results"]) for c in checks),
                       "queries": len(checks), "provider_calls": len(events),
+                      "served_domains": sorted({d for c in checks for d in c["result_domains"]}),
                       "gateway_requests":True, "initial_index_records":0,
                       "web_only":args.web_only, "configured_discovery_inputs":[p.name for p in sources],
                       "all_queries_returned_results":passed, "release_passed":False,

@@ -210,6 +210,65 @@ class WatchTests(unittest.TestCase):
         data['type']='rich'
         self.assertIsNone(verify())
 
+    def test_independent_publisher_graph_and_registered_api_metadata(self):
+        from backend.mobster.video_provider_admission import video_endpoint
+        url = 'https://other.example.org/films/ocean-currents'
+        origin = 'https://other.example.org'
+        endpoint = origin+'/api/oembed.json'
+        registry = [None, {'endpoints': [None, {'schemes': 7}]},
+                    {'endpoints':[{'schemes':[origin+'/films/*'],'url':endpoint}]}]
+        data = dict(type='video',version='1.0',title='Ocean currents',
+                    width=800,height=600,thumbnail_url=origin+'/photo.jpg',
+                    html='<iframe></iframe>')
+        graph = (f'<link rel="canonical" href="{url}">'
+                 '<meta property="og:type" content="video.other">'
+                 '<meta property="og:title" content="Ocean currents">'
+                 f'<meta property="og:image" content="{origin}/photo.jpg">'
+                 f'<meta property="og:video" content="{origin}/player/1">')
+        self.assertEqual(video_endpoint(url,registry), endpoint)
+        self.assertIsNone(video_endpoint(origin+'/unmatched/1',registry))
+        self.assertIsNone(video_endpoint(url+'?token=foo',registry))
+        def check(html, robots=b'User-agent: *', public=True):
+            calls = []
+            def fetcher(u,*args,**kwargs):
+                calls.append(u)
+                if u.endswith('/robots.txt'):
+                    return robots
+                if u == url:
+                    return html.encode()
+                self.assertTrue(u.startswith(endpoint+'?'))
+                return json.dumps(data).encode()
+            with patch('backend.mobster.video_provider_admission.publisher_video_registry',
+                       return_value=registry):
+                result, _ = observe(url,origin,fetcher=fetcher,sleep=lambda _:None,
+                                    public_metadata=public)
+            return result,calls
+        result,calls = check(graph)
+        self.assertEqual((result.title,result.duration,result.rating,result.metadata_endpoint),
+                         ('Ocean currents',None,None,url))
+        self.assertEqual(calls,[origin+'/robots.txt',url])
+        result,calls = check(f'<link rel="canonical" href="{url}">')
+        self.assertEqual((result.title,result.metadata_endpoint),('Ocean currents',endpoint))
+        self.assertEqual(len(calls),3)
+        with self.assertRaisesRegex(ValueError,'inconclusive'):
+            check(graph,public=False)
+        for html in (graph.replace('video.other','article'),
+                     graph+'<meta property="og:video" content="https://other.example.org/player/2">',
+                     graph.replace(url,origin+'/films/different')):
+            # Conflicting canonical or media evidence cannot become a graph result.
+            parser = WatchPage(url)
+            parser.feed(html)
+            self.assertIsNone(parser.graph_observation())
+        self.assertEqual(check(graph+'<meta name="robots" content="noindex">')[0],None)
+        self.assertEqual(check(graph,robots=b'User-agent: *\nDisallow: /films/')[1],
+                         [origin+'/robots.txt'])
+        with self.assertRaisesRegex(ValueError,'inconclusive'):
+            check(f'<link rel="canonical" href="{url}">',
+                  robots=b'User-agent: *\nDisallow: /api/')
+        data['type']='rich'
+        with self.assertRaisesRegex(ValueError,'inconclusive'):
+            check(f'<link rel="canonical" href="{url}">')
+
     def test_identifier_and_history_exclusion(self):
         for private in ('alice@example.org', 'phone 1234', 'my medical record',
                         'https://example.com', 'PASSWORD ocean', 'میرا پاسورڈ', 'ocean_567'):
@@ -822,6 +881,52 @@ class DurableTests(unittest.TestCase):
         with self.connect() as db:
             self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_watch_job').fetchone(),(2,))
             self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_search_document').fetchone(),(0,))
+
+    def test_publisher_metadata_fallback_uses_existing_durable_queue(self):
+        from backend.mobster.video_discovery_providers import _hints
+        hosts = ['https://unlisted-one.example.org','https://unlisted-two.example.org']
+        urls = [host+'/programs/ocean' for host in hosts]
+        items = [{'title':'Ocean currents','url':url} for url in urls]
+        self.service.public_index = True
+        self.service.sources = (Provider('independent-web',lambda _:list(
+            _hints(items,'url',public_web_pages=True)),10,web_hints=True),)
+        with self.connect() as db:
+            ticket = self.service.consider(db,'ocean currents',[])[1]
+        self.assertEqual(self.service.discover(*ticket),'partial')
+        def inspect(url,origin,*,public_metadata=False):
+            endpoint = origin+'/oembed'
+            if origin == hosts[0]:
+                html = (f'<link rel="canonical" href="{url}">'
+                        '<meta property="og:type" content="video.other">'
+                        '<meta property="og:title" content="Ocean currents">'
+                        f'<meta property="og:image" content="{origin}/photo.jpg">'
+                        f'<meta property="og:video" content="{origin}/player/one">')
+            else:
+                html = f'<link rel="canonical" href="{url}">'
+            def fetcher(u,*args,**kwargs):
+                if u.endswith('/robots.txt'):
+                    return b'User-agent: *'
+                if u == url:
+                    return html.encode()
+                self.assertTrue(u.startswith(endpoint+'?'))
+                return json.dumps(dict(type='video',version='1.0',title='Ocean currents',
+                    width=800,height=600,thumbnail_url=origin+'/photo.jpg',
+                    html='<iframe></iframe>')).encode()
+            with patch('backend.mobster.video_provider_admission.publisher_video_registry',
+                       return_value=[{'endpoints':[{'schemes':[origin+'/programs/*'],'url':endpoint}]}]):
+                return observe(url,origin,fetcher=fetcher,sleep=lambda _:None,
+                               public_metadata=public_metadata)
+        for _ in urls:
+            self.assertTrue(run_one(self.connect,inspect,public_metadata=True))
+        with self.connect() as db:
+            self.assertEqual(db.execute("""SELECT watch_url,publisher_sitemap,duration_seconds
+                FROM mobster_video_search_document WHERE watch_url IN
+                (SELECT watch_url FROM mobster_public_video_search_document) ORDER BY watch_url""").fetchall(),
+                [(urls[0],urls[0],None),(urls[1],hosts[1]+'/oembed',None)])
+            self.assertEqual(db.execute("SELECT count(*) FROM mobster_general_video_search_document").fetchone(),(0,))
+            self.assertEqual(db.execute("SELECT count(*) FROM mobster_video_watch_job WHERE outcome='review'").fetchone(),(2,))
+        with patch.object(self.service,'start'):
+            self.assertEqual({r['url'] for r in self.search()['results']},set(urls))
 
     def test_parallel_maintenance_claims_distinct_origins(self):
         from backend.mobster.video_crawl_runner import nominate_open_web

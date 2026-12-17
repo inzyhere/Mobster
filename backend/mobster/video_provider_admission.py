@@ -7,6 +7,7 @@ URL, credentials, HTML execution, or per-publisher editorial trust.
 import json
 import re
 import time
+import threading
 import uuid
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
@@ -349,36 +350,75 @@ def refresh_peer_once(connect, *, verifier=verify_peer):
         return persist_peer(db, record)
 
 
+_registry_lock = threading.Lock()
+_registry_cache = (0, ())
+
+
+def publisher_video_registry():
+    """Reuse the published registry, not a static list of publishers.
+
+    Cache failures briefly; independent HTML discovery must keep working.
+    No URL from the registry is fetched before origin and scheme validation.
+    """
+    from .video_discovery_providers import _request
+    global _registry_cache
+    with _registry_lock:
+        if time.monotonic() < _registry_cache[0]:
+            return _registry_cache[1]
+        try:
+            registry = _request('https://oembed.com/providers.json', {})
+            if not isinstance(registry, list) or len(registry) > 2000:
+                raise ValueError('invalid publisher registry')
+            _registry_cache = (time.monotonic() + 86400, registry)
+        except Exception:
+            # Do not keep stale schemes after the refresh window.
+            _registry_cache = (time.monotonic() + 60, ())
+        return _registry_cache[1]
+
+
+def safe_video_endpoint(url, endpoint):
+    if not isinstance(endpoint, str) or not public_url(endpoint):
+        return False
+    origin = 'https://' + urlsplit(url).hostname
+    return (endpoint.startswith(origin+'/') and
+            re.fullmatch(r'/[a-zA-Z0-9_./-]+', endpoint[len(origin):]) is not None
+            and '..' not in endpoint and 'oembed' in endpoint.lower())
+
+
 def video_endpoint(url, registry):
     """Match an official oEmbed scheme without delegating to another host."""
     from fnmatch import fnmatchcase
     from .video_watch import target
-    if not target(url):
+    if not target(url, metadata_evidence=True):
         return None
-    origin = 'https://' + urlsplit(url).hostname
     for entry in registry:
-        for service in entry.get('endpoints', []):
-            endpoint = service.get('url','').replace('{format}','json')
-            if (not endpoint.startswith(origin+'/') or
-                    not re.fullmatch(r'/[a-zA-Z0-9_./-]+', endpoint[len(origin):]) or
-                    '..' in endpoint or 'oembed' not in endpoint.lower()):
+        services = entry.get('endpoints') if isinstance(entry, dict) else None
+        if not isinstance(services, list):
+            continue
+        for service in services:
+            raw = service.get('url') if isinstance(service, dict) else None
+            if not isinstance(raw, str):
                 continue
-            if any(fnmatchcase(url, pattern) for pattern in service.get('schemes',[]) if isinstance(pattern,str)):
+            endpoint = raw.replace('{format}','json')
+            schemes = service.get('schemes')
+            if not safe_video_endpoint(url, endpoint) or not isinstance(schemes, list):
+                continue
+            if any(fnmatchcase(url, pattern) for pattern in schemes if isinstance(pattern,str)):
                 return endpoint
     return None
 
 
-def verify_video_response(url, endpoint, *, fetcher=fetch, sleeper=time.sleep):
+def verify_video_response(url, endpoint, *, fetcher=fetch, sleeper=time.sleep, policy=None):
     """Fetch only the publisher JSON endpoint. Never render the HTML field."""
     from urllib.parse import urlencode
     from .video_watch import target
-    if not target(url):
+    if not target(url, metadata_evidence=True) or not safe_video_endpoint(url, endpoint):
         return None
     origin = 'https://' + urlsplit(url).hostname
-    if not endpoint.startswith(origin+'/') or not url.isascii() or '&' in url:
+    if not url.isascii() or '&' in url:
         return None
     api = endpoint + '?' + urlencode({'url':url,'format':'json'},safe=':/?=')
-    allowed, _, delay = robots_policy(fetcher(origin+'/robots.txt',origin,MAX_ROBOTS))
+    allowed, _, delay = policy if policy is not None else robots_policy(fetcher(origin+'/robots.txt',origin,MAX_ROBOTS))
     if not allowed(api) or not allowed(url):
         return None
     sleeper(delay)
@@ -386,14 +426,20 @@ def verify_video_response(url, endpoint, *, fetcher=fetch, sleeper=time.sleep):
     if not raw:
         return None
     obj = json.loads(raw)
+    if not isinstance(obj, dict):
+        return None
+    try:
+        if 'cache_age' in obj and int(obj['cache_age']) < 2592000:
+            return None
+    except (TypeError, ValueError, OverflowError):
+        return None
     title, thumb = obj.get('title'), public_url(obj.get('thumbnail_url'))
     if (obj.get('type') != 'video' or str(obj.get('version')) != '1.0'
             or not isinstance(obj.get('html'),str) or not obj['html'].strip()
             or any(type(obj.get(k)) is not int or obj[k]<=0 for k in ('width','height'))
             or not thumb or urlsplit(thumb).query or not specific_video_metadata(title,url,thumb)
             or len(title)>300 or obj.get('isAccessibleForFree') is False
-            or any(k in obj for k in ('requiresSubscription','regionsAllowed','ineligibleRegion','expires'))
-            or ('cache_age' in obj and int(obj['cache_age']) < 2592000)):
+            or any(k in obj for k in ('requiresSubscription','regionsAllowed','ineligibleRegion','expires'))):
         return None
     return (identity(url),url,endpoint,urlsplit(url).hostname,title.strip(),thumb,
             duration_seconds(obj.get('duration')) or None,None,*(episode(title) or (None,None)))

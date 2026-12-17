@@ -210,19 +210,25 @@ class Discovery:
         return count
 
     def verify_endpoints(self, matches, key, generation, query):
-        from .video_provider_admission import video_endpoint, verify_video_response, persist_public_watch
-        from .video_discovery_providers import _request, Provider
+        from .video_provider_admission import (video_endpoint, verify_video_response,
+            persist_public_watch, publisher_video_registry)
+        from .video_discovery_providers import Provider
         from .video_crawl_runner import open_web_target
         urls = [r['url'] for r in matches if target(r['url']) and not open_web_target(r['url'])]
         if not urls:
             return 0
-        registry = _request('https://oembed.com/providers.json', {})
+        registry = publisher_video_registry()
+        indexed, attempted = 0, set()
         for url in urls:
+            if len(attempted) >= 3:
+                break
             endpoint = video_endpoint(url, registry)
             if not endpoint:
                 continue
             from urllib.parse import urlsplit
             host = urlsplit(url).hostname
+            if host in attempted:
+                continue
             with self.connect() as db:
                 grant = db.execute("SELECT enabled,watch_allowed FROM mobster_video_crawl_source WHERE origin=%s",
                                    ('https://'+host,)).fetchone()
@@ -230,17 +236,21 @@ class Discovery:
                     continue
                 if not reserve(db,Provider('oembed:'+sha256(host.encode()).hexdigest(),lambda _:(),90)):
                     continue
+            attempted.add(host)
             if not self.renew(key,generation):
-                return 0
-            record = verify_video_response(url,endpoint)
-            if not record or not rank(query,[row(record[4],url,provider='verified')]):
-                logging.info('Publisher JSON host=%s no eligible metadata',host)
-                return 0
-            with self.connect() as db:
-                if db.execute("""SELECT 1 FROM mobster_video_demand WHERE fingerprint=%s
-                    AND generation=%s AND expires_at>now() FOR UPDATE""",(key,generation)).fetchone():
-                    return int(persist_public_watch(db,record))
-        return 0
+                break
+            try:
+                record = verify_video_response(url,endpoint)
+                if not record or not rank(query,[row(record[4],url,provider='verified')]):
+                    logging.info('Publisher JSON host=%s no eligible metadata',host)
+                    continue
+                with self.connect() as db:
+                    if db.execute("""SELECT 1 FROM mobster_video_demand WHERE fingerprint=%s
+                        AND generation=%s AND expires_at>now() FOR UPDATE""",(key,generation)).fetchone():
+                        indexed += int(persist_public_watch(db,record))
+            except Exception as error:
+                logging.info('Publisher JSON host=%s failed=%s',host,type(error).__name__)
+        return indexed
 
     def discover(self, key, generation, query):
         state = 'unavailable'
@@ -438,7 +448,11 @@ class Discovery:
                     self.scan()
                 # Every task claims a job through the same transactional
                 # queue. Source lease/cooldown enforces host fairness.
-                tasks = [self.watch_pool.submit(run_one, self.connect) for _ in range(3)]
+                public_metadata = (self.public_index and
+                    os.getenv('MOBSTER_WEB_STRICT_ADMISSION', 'false').lower() != 'true')
+                tasks = [self.watch_pool.submit(run_one, self.connect, public_metadata=True)
+                         if public_metadata else self.watch_pool.submit(run_one, self.connect)
+                         for _ in range(3)]
                 processed = [task.result() for task in as_completed(tasks)]
                 if any(processed):
                     pause = 5

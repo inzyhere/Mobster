@@ -159,6 +159,15 @@ def project(db, cur, url, origin, observation, trusted):
         return 'withdrawn'
     stamp = datetime.now(timezone.utc)
     o = observation
+    if o.metadata_endpoint:
+        # Same durable origin/job lease; publisher JSON is public metadata,
+        # never a general-audience or editorial review. Save its provenance
+        # and retain existing decisions exactly as the direct API path does.
+        from .video_provider_admission import persist_public_watch
+        persist_public_watch(db, (key, url, o.metadata_endpoint,
+            urlsplit(url).hostname, o.title, o.thumbnail, o.duration,
+            o.published, *(episode(o.title) or (None,None))))
+        return 'review'
     cur.execute("""SELECT d.watch_url, d.title, d.thumbnail_url, d.duration_seconds,
             r.rating_origin, r.classification, r.expires_at>now()
         FROM mobster_video_search_document d
@@ -260,13 +269,14 @@ def expand_demand_links(connect, job, error):
     return accepted
 
 
-def run_one(connect, observer=observe):
+def run_one(connect, observer=observe, *, public_metadata=False):
     with connect() as db:
         job = claim(db)
     if not job:
         return False
     try:
-        result, delay = observer(*job[:2])
+        result, delay = (observer(*job[:2], public_metadata=True)
+                         if public_metadata else observer(*job[:2]))
         with connect() as db:
             accepted = finish(db, job, result, delay)
     except InconclusiveWatch as error:
