@@ -230,7 +230,6 @@ def robots_policy(raw):
         p=urlsplit(url)
         # Deny encoded paths conservatively rather than misinterpret robots rules.
         if "%" in p.path or "%" in p.query or any(part in {".",".."} for part in p.path.split("/")): return False
-        if any("%" in rule.pattern for rule in denies): return False
         return not any(rule.search((p.path or "/")+("?" + p.query if p.query else "")) for rule in denies)
     return allowed,maps,delay
 
