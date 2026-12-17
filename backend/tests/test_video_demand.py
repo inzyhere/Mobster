@@ -497,6 +497,51 @@ class WatchTests(unittest.TestCase):
             self.assertEqual(bodies[3]['excludeDomains'],['publisher.example.org'])
             self.assertNotIn('excludeDomains',bodies[4])
 
+    def test_keyless_independent_index_grant_and_untrusted_hint_boundary(self):
+        from urllib.parse import urlsplit, parse_qs
+        from backend.mobster.video_discovery_providers import freeserp
+        response={'ok':True,'index':'web','results':[
+            {'url':'https://publisher.example.org/watch/film','title':'Ocean film',
+             'snippet':'untrusted text','thumbnail_url':'https://publisher.example.org/preview.jpg'},
+            {'url':'https://another.example.org/programs/film','title':'Ocean film'},
+            {'url':'https://third.example.org/articles/film','title':'Ocean documentary article'},
+            {'url':'https://127.0.0.1/watch/private','title':'Private'},
+            {'url':'https://publisher.example.org/watch/film?token=private','title':'Tokenized'},
+        ]}
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertNotIn('freeserp',[p.name for p in providers()])
+        with patch.dict(os.environ, {'MOBSTER_FREE_URL_DISCOVERY':'freeserp'}, clear=True), \
+             patch('backend.mobster.video_discovery_providers._request',return_value=response) as request:
+            provider=next(p for p in providers() if p.name=='freeserp')
+            self.assertEqual(provider.interval,5)
+            self.assertTrue(provider.web_hints)
+            hits=list(provider.lookup('ocean currents'))
+            self.assertEqual([h['url'] for h in hits],
+                ['https://publisher.example.org/watch/film',
+                 'https://another.example.org/programs/film',
+                 'https://third.example.org/articles/film'])
+            self.assertTrue(hits[1]['_web_page_hint'])
+            self.assertTrue(hits[2]['_landing_page_hint'])
+            self.assertEqual(hits[2]['content_type'],'discovery_only')
+            self.assertIsNone(hits[0]['thumbnail_url'])
+            self.assertNotIn('description',hits[0])
+            self.assertEqual(request.call_count,1)
+            url,headers=request.call_args.args
+            self.assertEqual(urlsplit(url).hostname,'freeserp.ai')
+            self.assertEqual(urlsplit(url).path,'/api.php')
+            self.assertEqual(parse_qs(urlsplit(url).query),
+                             {'index':['web'],'q':['ocean currents video'],'size':['12']})
+            self.assertEqual(headers['X-Agent'],'MobsterVideoBot/1.0')
+            self.assertNotIn('Authorization',headers)
+        for invalid in ({'ok':False,'index':'web','results':[]},
+                        {'ok':True,'index':'sites','results':[]},
+                        {'ok':True,'index':'web','engine_fallback':True,'results':[]},
+                        {'ok':True,'index':'web'},
+                        {'ok':True,'index':'web','results':[{}]*21}):
+            with patch('backend.mobster.video_discovery_providers._request',return_value=invalid):
+                with self.assertRaises(ValueError):
+                    list(freeserp('ocean'))
+
     def test_tavily_deployed_key_requires_grant_and_keeps_basic_search(self):
         from backend.mobster.video_discovery_providers import tavily
         from backend.mobster import video_discovery_providers as adapters

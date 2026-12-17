@@ -2610,3 +2610,39 @@ a milestone pass. Next: improve resilience and independent publisher
 yield within the existing authorized discovery/frontier; Google live
 access remains unverified. No new manual data, production changes,
 merge, APK or paid capacity. Stage 1 active; zero fully completed stages.
+
+### Stage 1 — second authorized independent full-web hint input
+
+Audit of PR #161 at af9f500, canonical 82857c2, AGENTS, binding
+roadmap, replacement/release docs, existing discovery adapter and
+provider-budget implementation, admission, watch jobs and original
+publisher crawler, and actual CI #2 logs: the anonymous Firecrawl
+lookup returned exclusively YouTube for the first query; its actual
+diversity request timed out. Improving ranking cannot create missing
+publisher metadata. Add the openly documented, keyless FreeSerp Global
+full-web API as an optional query discovery hint input, behind the
+existing MOBSTER_FREE_URL_DISCOVERY grant. This is not a new serving
+engine nor a curated publisher list. Official docs explicitly invite
+programmatic access, no account/key/billing, reasonable traffic and
+identification: https://freeserp.ai/docs.php and https://freeserp.ai/ .
+Identify MobsterVideoBot, reserve at most one request per five seconds
+globally through the existing PostgreSQL provider budget, retain
+existing private-query checks, fixed endpoint, no redirects, bounded
+JSON and timeout. Reject silent fallback to the homepage profiles
+index, oversize/malformed replies, unsafe URLs; only use public result
+URL/title as a nomination. Original publisher evidence, access/robots
+rules, durable queue, dedup, index and unchanged relevance required
+before serving. No raw result text retained. Purili was investigated
+but excluded because its https://puri.li/terms restrict use to personal
+non-commercial purposes; not suitable for this product. FreeSerp
+coverage/billing representations are from the operator's public docs,
+not an SLA or independently measured corpus. Google authorization
+remains unresolved.
+
+Extend the existing isolated native verifier to select independently
+authorized keyless sources, with the existing Firecrawl default unchanged.
+Explicitly test FreeSerp alone from an empty disposable PostgreSQL index
+with the same three submitted queries. No extra routine build trigger,
+paid service, manual publisher, seeded video, production writes or
+deployment. The CI workload remains gate-failing if actual coverage is
+missing; no pass claimed until logs are observed.

@@ -247,6 +247,27 @@ class AdaptiveFirecrawl:
         return rows
 
 
+def freeserp(word):
+    """Independent keyless full-web index. Only URLs/titles as crawl hints.
+
+    The documented endpoint invites programmatic use without accounts or
+    billing. Identify the application and use the shared provider budget.
+    Never request the site's cached full text, profile summaries, or scores.
+    """
+    params = urlencode({'index': 'web', 'q': word+' video', 'size': 12})
+    data = _request('https://freeserp.ai/api.php?'+params,
+                    {'User-Agent':'MobsterVideoBot/1.0',
+                     'X-Agent':'MobsterVideoBot/1.0'}, timeout=6)
+    if (not isinstance(data, dict) or data.get('ok') is not True or
+            data.get('index') != 'web' or data.get('engine_fallback')):
+        raise ValueError('independent web index unavailable')
+    # The service may silently fall back to a homepage-profile index.
+    # Never interpret its profiles or page snippets as actual video evidence.
+    if 'results' not in data:
+        raise ValueError('invalid independent web response')
+    return _hints(data['results'], 'url', public_web_pages=True)
+
+
 def tavily_key():
     # Reuse the deployed server-side variable. Reject ambiguous dual
     # configuration rather than silently selecting a different billing account.
@@ -315,5 +336,9 @@ def providers():
             yield Provider(name, method, 3600, web_hints=True)
     if 'firecrawl' in grants:
         yield Provider('firecrawl', AdaptiveFirecrawl(), 60, web_hints=True)
+    if 'freeserp' in grants:
+        # Public docs request reasonable traffic (a few calls/second).
+        # One global reservation per five seconds is deliberately conservative.
+        yield Provider('freeserp', freeserp, 5, web_hints=True)
     if 'tavily' in grants and tavily_key():
         yield Provider('tavily', tavily, 3600, web_hints=True)

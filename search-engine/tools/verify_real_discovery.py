@@ -35,15 +35,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--web-only', action='store_true',
                         help='Test anonymous general open-web search without video catalogues')
+    parser.add_argument('--web-input',action='append',choices=('firecrawl','freeserp'),
+                        help='Authorized anonymous discovery input; repeat for more than one')
     parser.add_argument('--query', action='append', help='Independent submitted query; repeat for workload')
     args = parser.parse_args()
+    if args.web_input and not args.web_only:
+        parser.error('--web-input requires --web-only')
     queries = tuple(args.query or QUERIES)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     if not native_available():
         raise RuntimeError("native PostgreSQL is unavailable")
     os.environ.pop("DATABASE_URL", None)
     os.environ.pop("MOBSTER_DATABASE_URL", None)
-    os.environ["MOBSTER_FREE_URL_DISCOVERY"] = "firecrawl" if args.web_only else ""
+    os.environ["MOBSTER_FREE_URL_DISCOVERY"] = ",".join(dict.fromkeys(
+        args.web_input or ["firecrawl"])) if args.web_only else ""
     os.environ["MOBSTER_WEB_STRICT_ADMISSION"] = "false"
     events = []
     lock = threading.Lock()
