@@ -2485,3 +2485,24 @@ allowance still unverified. No additional potentially paid hosted
 job triggered. Native PostgreSQL driver/cluster unavailable in local
 executor. Hostinger cron not installed; deployed service must pass
 release gates before activation. Stage 1 remains active.
+
+### Stage 1 — isolated no-storage native verification runner (2026-12-18 IST)
+
+The repository is public. The four pre-existing Actions workflows are
+manually disabled and remain untouched. The existing Buildkite pipeline's
+automatic triggers are off; its actual remaining free allowance is still
+unverified. GitHub's official billing documentation confirms that standard
+GitHub-hosted runners are free for public repositories:
+https://docs.github.com/en/actions/concepts/billing-and-usage .
+Add an isolated, branch/path-scoped standard Linux verification recipe to
+the current PR only. The job checks public-repository status, uses no
+secrets, cache/artifact uploads, APK, production endpoints or deployment,
+and has a hard timeout; there is no recurring schedule. It runs the
+existing focused native suites (including the maintenance trigger), then
+the existing actual SearchGateway verifier against a fresh disposable
+PostgreSQL index, with the prior failed natural query plus two independently
+chosen topic queries. It uses only the existing authorized anonymous
+general-web hint input and publisher validation paths, not preloaded or
+manual data. Empty-result exit status remains a failed verification, not
+a green release. Actual CI acceptance and results must be recorded after
+the run; no native/live pass claimed here.
