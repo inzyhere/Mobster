@@ -17,7 +17,7 @@ import uuid
 from .video_discovery_providers import crawlable_hint, lookup_phrase, providers, public_words
 from .video_frontier import enqueue, enqueue_indexed, promote_discovery_hints, run_one
 from .video_search import episode, identity, rank, row, tokens, _EPISODE
-from .video_watch import target
+from .video_watch import landing_target, target
 
 
 def insufficient(query, results):
@@ -45,7 +45,8 @@ def discovery_candidates(query, rows, *, expand=False):
     shortlist ordered by topic overlap. Actual publisher evidence and the
     unchanged serving ranker remain mandatory for returned videos.
     """
-    ranked = rank(query, rows)
+    video_hints = [hit for hit in rows if not hit.get('_landing_page_hint')]
+    ranked = rank(query, video_hints)
     if not expand:
         return ranked
     from urllib.parse import urlsplit
@@ -53,7 +54,7 @@ def discovery_candidates(query, rows, *, expand=False):
     represented = {urlsplit(hit['url']).hostname.removeprefix('www.') for hit in ranked}
     topic = set(tokens(query))
     buckets = {}
-    for hit in rows:
+    for hit in video_hints:
         url = hit['url']
         if (not target(url, metadata_evidence=crawlable_hint(hit))
                 or identity(url) in known):
@@ -70,7 +71,22 @@ def discovery_candidates(query, rows, *, expand=False):
     # from consuming the fallback budget even when every title is weak.
     ordered = sorted(buckets.items(), key=lambda item:
         (item[0] in represented, -item[1][0]))
-    return ranked + [hit for _, (_, hit) in ordered[:6]]
+    result = ranked + [hit for _, (_, hit) in ordered[:6]]
+    # Documents are an additional, bounded discovery-only shortlist. They
+    # never displace direct video evidence or enter strict screening.
+    from .video_crawl_runner import open_web_target
+    represented.update(urlsplit(hit['url']).hostname.removeprefix('www.') for hit in result)
+    landings = {}
+    for hit in rows:
+        url = hit['url']
+        if not hit.get('_landing_page_hint') or not landing_target(url) or not open_web_target(url,discovery_landing=True):
+            continue
+        host=urlsplit(url).hostname.removeprefix('www.')
+        score=len(topic.intersection(tokens(hit['title'])))
+        if host not in landings or score>landings[host][0]:
+            landings[host]=(score,hit)
+    selected=sorted(landings.items(),key=lambda item:(item[0] in represented,-item[1][0]))
+    return result + [hit for _,(_,hit) in selected[:4]]
 
 
 def reserve(db, provider):
@@ -238,7 +254,9 @@ class Discovery:
             if cur.fetchone():
                 try:
                     with db.transaction():
-                        count += promote_discovery_hints(db, terms, key)
+                        count += promote_discovery_hints(db, terms, key,
+                            discovery_landing=self.public_index and os.getenv(
+                                'MOBSTER_WEB_STRICT_ADMISSION','false').lower() != 'true')
                 except Exception as error:
                     logging.warning('Independent frontier promotion deferred=%s', type(error).__name__)
         if count:
@@ -457,10 +475,13 @@ class Discovery:
                         from .video_crawl_runner import nominate_open_web, open_web_target
                         # Filter each candidate before using the existing metadata-
                         # evidence route; unstructured hints retain URL checks.
+                        allow_landing = self.public_index and not strict_web
                         urls = [r['url'] for r in matches if open_web_target(
-                            r['url'], metadata_evidence=crawlable_hint(r))]
-                        nominate_open_web(db, urls, metadata_evidence=True)
-                        queued = enqueue(db, urls, 2, key, metadata_evidence=True,
+                            r['url'],metadata_evidence=crawlable_hint(r),
+                            discovery_landing=allow_landing and r.get('_landing_page_hint') is True)]
+                        nominate_open_web(db,urls,metadata_evidence=True,discovery_landing=allow_landing)
+                        queued = enqueue(db,urls,2,key,metadata_evidence=True,
+                                         discovery_landing=allow_landing,
                                          hint_titles={r['url']:r['title'] for r in matches if r['url'] in urls})
                     else:
                         queued = enqueue(db, urls, 2, key)

@@ -54,8 +54,9 @@ def main():
             event = {"provider": provider.name, "query": query}
             try:
                 rows = list(provider.lookup(query))
-                ranked = rank(query,rows)
+                ranked = rank(query,[r for r in rows if not r.get("_landing_page_hint")])
                 event.update(hints=len(rows), relevant_hints=len(ranked),
+                             discovery_only_landings=sum(bool(r.get("_landing_page_hint")) for r in rows),
                              hint_domains=sorted({r['domain'] for r in rows}),
                              relevant_domains=sorted({r['domain'] for r in ranked}),
                              crawlable_hints=sum(open_web_target(r['url'], metadata_evidence=crawlable_hint(r)) for r in ranked))

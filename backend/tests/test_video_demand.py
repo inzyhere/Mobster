@@ -107,6 +107,37 @@ class WatchTests(unittest.TestCase):
                     'https://127.0.0.1/watch/1', ORIGIN+'/articles/watch/2', ORIGIN):
             self.assertFalse(target(url))
 
+    def test_landing_page_hint_policy_and_opt_out(self):
+        from backend.mobster.video_watch import landing_target,DiscoveryLanding
+        from backend.mobster.video_crawl_runner import open_web_target
+        from backend.mobster.video_discovery_providers import _hints
+        from backend.mobster.video_demand import discovery_candidates
+        parent=ORIGIN+'/articles/ocean'
+        child='https://new.example.org/programmes/one'
+        self.assertFalse(target(parent,metadata_evidence=True))
+        self.assertTrue(landing_target(parent))
+        self.assertTrue(landing_target(ORIGIN+'/'))
+        self.assertFalse(open_web_target('https://www.youtube.com/',discovery_landing=True))
+        for invalid in (parent+'?token=x',parent+'#fragment',ORIGIN+'/articles/../secret',
+                        ORIGIN+'/articles/movie.mp4','https://127.0.0.1/articles/ocean'):
+            self.assertFalse(landing_target(invalid))
+        hits=list(_hints([{'url':parent,'title':'Ocean currents'}],'url',public_web_pages=True))
+        self.assertEqual(discovery_candidates('ocean currents',hits,expand=False),[])
+        self.assertEqual(discovery_candidates('ocean currents',hits,expand=True),hits)
+        source=page().replace(URL,parent)
+        obj={'@type':'VideoObject','name':'Ocean currents','url':child,
+             'embedUrl':'https://player.example.org/embed/123'}
+        source += '<script type="application/ld+json">'+json.dumps(obj)+'</script>'
+        def inspect(html):
+            return observe(parent,ORIGIN,fetcher=lambda u,*args,**kwargs:
+                b'User-agent: *' if u.endswith('/robots.txt') else html.encode(),
+                sleep=lambda _:None,public_metadata=True)
+        with self.assertRaises(DiscoveryLanding) as caught:
+            inspect(source)
+        self.assertIn(child,caught.exception.metadata_links)
+        self.assertNotIn('https://player.example.org/embed/123',caught.exception.links)
+        self.assertIsNone(inspect(source+'<meta name="robots" content="noindex">')[0])
+
     def test_web_provider_single_video_hints(self):
         from backend.mobster.video_discovery_providers import _hints
         canonical = 'https://www.youtube.com/watch?v=abcdefghijk'
@@ -132,7 +163,10 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertTrue(rows[0]['_metadata_evidence'])
         self.assertEqual(rows[0]['url'], url)
-        for invalid in (ORIGIN+'/articles/ocean', url+'?session=x', 'https://127.0.0.1/programs/ocean'):
+        doc = list(_hints([dict(item,link=ORIGIN+'/articles/ocean')],'link',structured_video=True))
+        self.assertEqual(len(doc),1)
+        self.assertTrue(doc[0]['_landing_page_hint'])
+        for invalid in (url+'?session=x', 'https://127.0.0.1/programs/ocean'):
             self.assertEqual(list(_hints([dict(item,link=invalid)], 'link', structured_video=True)), [])
 
     def test_public_listing_does_not_require_reuse_license(self):
@@ -372,7 +406,10 @@ class WatchTests(unittest.TestCase):
             rows = list(provider.lookup('ocean currents'))
             self.assertEqual([r['url'] for r in rows],
                              ['https://unseen.example.org/watch/lesson','https://second.example.org/videos/lecture',
-                              'https://third.example.org/programs/lecture'])
+                              'https://third.example.org/programs/lecture',
+                              'https://unseen.example.org/articles/ocean'])
+            self.assertTrue(rows[3]['_landing_page_hint'])
+            self.assertEqual(rows[3]['content_type'],'discovery_only')
             self.assertTrue(rows[2]['_web_page_hint'])
             self.assertNotIn('_metadata_evidence', rows[2])
             endpoint, headers, body = request.call_args.args
@@ -945,6 +982,51 @@ class DurableTests(unittest.TestCase):
         with self.connect() as db:
             self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_watch_job').fetchone(),(2,))
             self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_search_document').fetchone(),(0,))
+
+    def test_document_discovery_expands_to_verified_children_not_document(self):
+        from backend.mobster.video_discovery_providers import _hints
+        parent='https://news.example.org/articles/ocean-currents'
+        first='https://independent-one.example.org/programmes/ocean'
+        second='https://independent-two.example.org/watch/ocean'
+        hidden='https://hidden.example.org/watch/one'
+        self.service.public_index=True
+        self.service.sources=(Provider('general-web',lambda _:list(_hints(
+            [{'title':'Ocean currents article','url':parent}],'url',public_web_pages=True)),
+            10,web_hints=True),)
+        with self.connect() as db:
+            ticket=self.service.consider(db,'ocean currents',[])[1]
+        self.assertEqual(self.service.discover(*ticket),'partial')
+        with self.connect() as db:
+            self.assertEqual(db.execute('SELECT watch_url FROM mobster_video_watch_job').fetchall(),[(parent,)])
+            self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_search_document').fetchone(),(0,))
+        calls=[]
+        def inspect(url,origin,*,public_metadata=False):
+            if url==parent:
+                metadata={'@type':'Article','headline':'Ocean currents','video':{
+                    '@type':'VideoObject','name':'Ocean currents','url':first,
+                    'embedUrl':'https://player.example.org/embed/one'}}
+                html='<script type="application/ld+json">'+json.dumps(metadata)+'</script>'
+                html+=f'<a href="{second}">Ocean currents</a><a rel="nofollow" href="{hidden}">Hidden</a>'
+            else:
+                html=page().replace(URL,url).replace(ORIGIN,origin)
+            def get(u,*args,**kwargs):
+                calls.append(u)
+                return b'User-agent: *' if u.endswith('/robots.txt') else html.encode()
+            return observe(url,origin,fetcher=get,sleep=lambda _:None,public_metadata=public_metadata)
+        self.assertTrue(run_one(self.connect,inspect,public_metadata=True))
+        self.assertEqual(calls,['https://news.example.org/robots.txt',parent])
+        with self.connect() as db:
+            self.assertEqual({u for u, in db.execute('SELECT watch_url FROM mobster_video_validation')},{first,second})
+            self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_search_document').fetchone(),(0,))
+            self.assertEqual(db.execute('SELECT outcome FROM mobster_video_watch_job WHERE watch_url=%s',(parent,)).fetchone(),('withdrawn',))
+        for _ in (first,second):
+            self.assertTrue(run_one(self.connect,inspect,public_metadata=True))
+        with self.connect() as db:
+            self.assertEqual({u for u, in db.execute('SELECT watch_url FROM mobster_public_video_search_document')},{first,second})
+            self.assertIsNone(db.execute('SELECT 1 FROM mobster_video_search_document WHERE watch_url=%s',(parent,)).fetchone())
+            self.assertIsNone(db.execute('SELECT 1 FROM mobster_video_watch_job WHERE watch_url=%s',(hidden,)).fetchone())
+        with patch.object(self.service,'start'):
+            self.assertEqual({r['url'] for r in self.search()['results']},{first,second})
 
     def test_weak_web_titles_discover_publishers_without_becoming_results(self):
         from backend.mobster.video_discovery_providers import _hints

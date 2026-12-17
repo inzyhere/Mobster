@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from .video_search import public_url
 from .video_index import import_documents
 from .video_sitemap_crawler import harvest
-from .video_watch import target
+from .video_watch import landing_target, target
 
 MAX_SOURCES=5
 MAX_MAPS=3
@@ -41,15 +41,16 @@ def register(connection,origin, *, watch=False, ratings=False):
     return origin
 
 
-def open_web_target(url, *, metadata_evidence=False):
-    if not target(url, metadata_evidence=metadata_evidence):
+def open_web_target(url, *, metadata_evidence=False, discovery_landing=False):
+    if not (target(url, metadata_evidence=metadata_evidence)
+            or discovery_landing and landing_target(url)):
         return False
     host = urlsplit(url).hostname
     # The existing integration policy prohibits YouTube HTML scraping.
     return not (host == 'youtu.be' or host == 'youtube.com' or host.endswith('.youtube.com'))
 
 
-def nominate_open_web(connection, urls, *, metadata_evidence=False):
+def nominate_open_web(connection, urls, *, metadata_evidence=False, discovery_landing=False):
     """Schedule previously unseen public origins without granting editorial trust.
 
     Only trusted open-web discovery inputs may call this, never user-provided
@@ -59,7 +60,7 @@ def nominate_open_web(connection, urls, *, metadata_evidence=False):
     """
     origins = {}
     for url in urls:
-        if not open_web_target(url, metadata_evidence=metadata_evidence):
+        if not open_web_target(url, metadata_evidence=metadata_evidence,discovery_landing=discovery_landing):
             continue
         origins.setdefault('https://' + urlsplit(url).hostname, None)
         if len(origins) >= 128:

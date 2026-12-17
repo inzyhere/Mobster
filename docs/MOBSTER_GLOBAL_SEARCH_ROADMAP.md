@@ -82,7 +82,7 @@ native evidence below for scope and limitations.
 
 | Stage | Current disposition |
 | --- | --- |
-| 1 | ACTIVE: cold-start gateway 5/5 with catalogues; web-only #14 1/3 nonempty, one serving publisher; #15 repaired discarded hints (9 raw → 3 shortlisted → 2 durable demand jobs), 0/1 verified results; independent publisher breadth and Google lane unverified |
+| 1 | ACTIVE: independent web-only #18 verified 1 primary record but 0/1 serving query; #17 0/2 serving queries; independent publisher breadth and Google live access unverified |
 | 2 | PARTIAL: native frontier demonstrated; scaling/recovery integration outstanding |
 | 3 | PARTIAL: native snapshot projection demonstrated; continuous coverage not proved |
 | 4 | PARTIAL: existing recrawl scheduling; longitudinal verification outstanding |
@@ -2360,3 +2360,38 @@ search results. Check explicit source decisions again under transaction
 before persisting. No new index, migration, ranker, publisher list, or
 serving relevance relaxation. Tests cover query title/description context
 and prevent hint leakage. Live repeat of previously empty workload planned.
+
+
+### Stage 1 — discovery-only public document paths (2026-12-17 IST)
+
+Build #18 at 1691626: 91/91 native regressions passed. Live repeat
+"independent animated short films" 26.780s: 9 independent URL hints, 3
+shortlisted, 2 demand jobs; 6 nominated origins, 12 durable jobs (6 withdrawn,
+6 pending). The original publisher JSON independently verified and indexed
+1 real primary video but normal serving relevance rejected it for the
+submitted query. 1 public metadata record/1 domain, 0 relevant results.
+No release or coverage pass. Build #18 passed measurement, not search
+coverage: https://buildkite.com/inzy/mobster-stage-1-verification/builds/18.
+
+Audit of AGENTS/roadmap, replacement and release docs, PR #161 at 1691626,
+source adapters, demand selection, original watch/frontier/registry policy,
+projection/ranker and #18 logs: general web returned document and directory
+URLs were discarded by the video-only row/URL policy before any discovery
+could occur. A document may point to independently hosted actual videos.
+Keep this as a separate *hint type*, not a serving content type. Nominate
+up to four extra distinct public landing origins per search response after
+video candidates, only in the public metadata lane, into the existing
+origin and watch job queue. URL structure is the same HTTPS, no-query,
+no-credential, no-file, non-private policy. Explicit source, robots, header
+and privacy denials remain binding. The existing one-hop demand expansion
+uses bounded hyperlink/explicit VideoObject.url/mainEntityOfPage candidates
+and independently validates each child; never fetch an embed, stream or
+thumbnail as a child, never admit the document itself or copy provider
+snippets to the index. No new queues, migrations, fixed publisher list,
+manual video seeds or relaxed serving relevance. Strict screening skips
+document nominations. Google structured URL adapter can nominate these
+when authorized; no live Google credentials or paid access. Optional
+Mwmbl/Marginalia API terms were reviewed; no new noncommercial-licensed
+search-result dependency added. Sources: https://developer.mwmbl.org/terms/
+and https://about.marginalia-search.com/article/api/.
+Native and live verification pending; Stage 1 active.

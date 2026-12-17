@@ -10,7 +10,7 @@ from urllib.request import Request, build_opener
 
 from .video_provider_discovery import NoRedirect
 from .video_search import peertube_page, archive_page, tokens, _EPISODE, row
-from .video_watch import target
+from .video_watch import landing_target, target
 from .video_discovery_urls import canonical_youtube_watch
 
 # Only submitted bounded search phrases may reach discovery providers.
@@ -118,6 +118,15 @@ def _hints(items, field, *, structured_video=False, public_web_pages=False):
                 for k in ('thumbnailurl', 'embedurl', 'contenturl', 'duration'))
             for obj in objects[:20])
         if not target(url, metadata_evidence=evidence or public_web_pages):
+            # General web results may include an article/directory containing
+            # useful outbound video-page evidence. Keep a distinct hint type;
+            # never pass it through the serving-video row constructor.
+            if (public_web_pages or evidence) and landing_target(url):
+                from urllib.parse import urlsplit
+                title=item.get('title')
+                if isinstance(title,str) and title.strip():
+                    yield {'url':url,'domain':urlsplit(url).hostname,'title':title.strip()[:300],
+                           'content_type':'discovery_only','_landing_page_hint':True}
             continue
         hit = row(item.get('title'), url, provider='candidate')
         if hit:
@@ -213,7 +222,7 @@ def tavily(word):
     data = _request('https://api.tavily.com/search',
                     {'Authorization': 'Bearer '+key,
                      'Content-Type': 'application/json'}, body)
-    return _hints(data['results'], 'url')
+    return _hints(data['results'], 'url', public_web_pages=True)
 
 
 def providers():

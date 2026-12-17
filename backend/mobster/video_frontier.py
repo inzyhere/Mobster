@@ -7,15 +7,18 @@ from urllib.parse import urlsplit
 from .crawled_video_snapshot import import_snapshot
 from .video_search import episode, identity, tokens
 from .video_sitemap_crawler import PublisherHTTPError
-from .video_watch import InconclusiveWatch, PermanentWatchMove, observe, target
+from .video_watch import DiscoveryLanding, InconclusiveWatch, PermanentWatchMove, landing_target, observe, target
 
 
-def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False, hint_titles=None):
+def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False, hint_titles=None,
+            discovery_landing=False):
     pending = 0
     with db.cursor() as cur:
         # Retain relevance order when choosing the bounded candidate set.
         # Acquire origin locks in deterministic order to avoid cross-query deadlocks.
-        candidates = list(dict.fromkeys(url for url in urls if target(url, metadata_evidence=metadata_evidence)))[:128]
+        candidates = list(dict.fromkeys(url for url in urls
+            if target(url,metadata_evidence=metadata_evidence)
+            or discovery_landing and landing_target(url)))[:128]
         origins = sorted({"https://" + urlsplit(url).hostname for url in candidates})
         if not origins:
             return 0
@@ -50,7 +53,7 @@ def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False, hi
     return pending
 
 
-def promote_discovery_hints(db, terms, fingerprint):
+def promote_discovery_hints(db, terms, fingerprint, *, discovery_landing=False):
     """Promote independently discovered pending URLs by submitted topic.
 
     A GIN shortlist is bounded and interleaved by origin; the existing
@@ -79,7 +82,8 @@ def promote_discovery_hints(db, terms, fingerprint):
         SELECT watch_url FROM fair ORDER BY pos,due,watch_url LIMIT 24""",
                     (' '.join(terms[:24]),))
         urls = [url for url, in cur.fetchall()]
-    return enqueue(db, urls, 2, fingerprint, metadata_evidence=True)
+    return enqueue(db, urls, 2, fingerprint, metadata_evidence=True,
+                   discovery_landing=discovery_landing)
 
 
 def enqueue_indexed(db):
@@ -246,14 +250,15 @@ def expand_demand_links(connect, job, error):
             JOIN mobster_video_watch_job j USING(watch_url)
             WHERE j.watch_url=%s AND j.priority=2 AND v.deadline>now()
               AND d.expires_at>now() ORDER BY v.fingerprint LIMIT 4""",(job[0],)).fetchall()
-        moved = isinstance(error,PermanentWatchMove)
-        accepted = finish(db, job, None, 120 if not moved else error.delay,
-                          failed=not moved, page_delay=error.delay)
+        exhausted = isinstance(error,(PermanentWatchMove,DiscoveryLanding))
+        accepted = finish(db, job, None, error.delay if exhausted else 120,
+                          failed=not exhausted, page_delay=error.delay)
     if not accepted or not requests:
         return accepted
     try:
+        declarations = getattr(error,'metadata_links',set())
         hints = {url:hint_title(url, anchor=title) for url,title in error.links.items()
-                 if open_web_target(url,metadata_evidence=moved)}
+                 if open_web_target(url,metadata_evidence=url in declarations)}
         for key,generation,terms in requests:
             topic = set((terms or '').split())
             options = sorted(hints, key=lambda u:-len(topic.intersection(tokens(hints[u]))))[:6]
@@ -264,8 +269,8 @@ def expand_demand_links(connect, job, error):
                     WHERE fingerprint=%s AND generation=%s AND expires_at>now()
                     FOR UPDATE""",(key,generation)).fetchone():
                     continue
-                nominate_open_web(db, options, metadata_evidence=moved)
-                count = enqueue(db, options, 1, key, metadata_evidence=moved, hint_titles=hints)
+                nominate_open_web(db, options, metadata_evidence=True)
+                count = enqueue(db, options, 1, key, metadata_evidence=True,hint_titles=hints)
                 logging.info('Landing page host=%s queued_children=%d',urlsplit(job[0]).hostname,count)
     except Exception as exc:
         logging.warning('Landing page expansion deferred=%s',type(exc).__name__)

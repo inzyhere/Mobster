@@ -26,11 +26,26 @@ def target(url, *, metadata_evidence=False):
         # query strings accept only the normalized public video identity.
         canonical = canonical_youtube_watch(url)
         return bool(canonical and (not p.query or canonical == url))
-    return (not p.fragment and not p.query and p.path not in ('', '/') and p.netloc == p.hostname
-            and len(p.hostname) <= 253 and len(url.encode()) <= 2048
-            and re.fullmatch(r'/[\w./~-]+', p.path) is not None
+    return plain_page(url)
+
+
+def plain_page(url, *, root=False):
+    """Shared safe HTTPS path boundary for document and watch crawl hints."""
+    if not public_url(url):
+        return False
+    p=urlsplit(url)
+    return (not p.fragment and not p.query and (root or p.path not in ('', '/'))
+            and p.netloc == p.hostname and len(p.hostname) <= 253 and len(url.encode()) <= 2048
+            and (p.path == '' and root or re.fullmatch(r'/[\w./~-]+', p.path) is not None)
             and not set(p.path.split('/')) & {'.', '..'}
             and not p.path.lower().endswith(('.mp4', '.webm', '.m3u8', '.mpd', '.pdf', '.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg', '.zip', '.exe', '.apk', '.mp3', '.mov', '.mkv', '.ogg', '.wav', '.aac', '.m4a', '.flac', '.avi', '.xml', '.json')))
+
+
+def landing_target(url):
+    """A nominated document/directory is discovery-only, never a watch record."""
+    if not plain_page(url,root=True) or target(url,metadata_evidence=True):
+        return False
+    return bool(document_page(url) or video_navigation_url(url) or urlsplit(url).path in ('','/'))
 
 
 def schema_types(value):
@@ -83,6 +98,7 @@ class WatchPage(HTMLParser):
         self.canonical = []
         self.links = {}
         self.external_links = {}
+        self.declared_links = {}
         self.anchor = None
         self.jsonld = False
         self.denied = False
@@ -165,6 +181,24 @@ class WatchPage(HTMLParser):
                 kinds = schema_types(node.get('@type'))
                 if 'VideoObject' in kinds:
                     self.videos.append(node)
+                    # Only explicitly declared page URLs, never player,
+                    # stream, iframe, image or executable URLs. These are
+                    # nominations and must be verified by the child job.
+                    page_ref = node.get('mainEntityOfPage')
+                    if isinstance(page_ref,dict):
+                        page_ref = page_ref.get('url') or page_ref.get('@id')
+                    for ref in (node.get('url'), page_ref):
+                        if len(self.declared_links)>=8:
+                            break
+                        if not isinstance(ref,str) or len(ref)>2048:
+                            continue
+                        try:
+                            link=urljoin(self.url,ref)
+                            if link != self.url and target(link,metadata_evidence=True):
+                                name=node.get('name')
+                                self.declared_links.setdefault(link,name[:300] if isinstance(name,str) else '')
+                        except ValueError:
+                            continue
                 if kinds.intersection({'WebPage','ItemPage'}):
                     self.webpages.append(node)
                     if node.get('isAccessibleForFree') in (False,'false') or any(k in node for k in
@@ -301,10 +335,19 @@ class WatchPage(HTMLParser):
 
 class InconclusiveWatch(ValueError):
     """Keep public link candidates separate from verified video evidence."""
-    def __init__(self, page, delay):
+    def __init__(self, page, delay, *, include_declared=False):
         self.delay = delay
         super().__init__('watch evidence inconclusive')
+        self.metadata_links = set(page.declared_links) if include_declared else set()
         self.links = dict((*page.links.items(), *page.external_links.items()))
+        if include_declared:
+            self.links.update(page.declared_links)
+
+
+class DiscoveryLanding(InconclusiveWatch):
+    """A non-video landing page is exhausted after extracting one-hop hints."""
+    def __init__(self,page,delay):
+        super().__init__(page,delay,include_declared=True)
 
 
 class PermanentWatchMove(InconclusiveWatch):
@@ -313,13 +356,19 @@ class PermanentWatchMove(InconclusiveWatch):
         ValueError.__init__(self,'publisher watch URL moved')
         self.delay = delay
         self.links = {destination: ''}
+        self.metadata_links = {destination}
 
 
 def observe(url, origin, fetcher=fetch, sleep=time.sleep, *, public_metadata=False):
     # Queued jobs may originate from independent primary-video metadata.
     # The caller already selected the candidate; live evidence is still required.
-    if not target(url, metadata_evidence=True) or not same_origin(url, origin):
+    is_landing = public_metadata and landing_target(url)
+    if (not target(url,metadata_evidence=True) and not is_landing) or not same_origin(url,origin):
         raise ValueError('outside publisher')
+    if is_landing:
+        from .video_crawl_runner import open_web_target
+        if not open_web_target(url,discovery_landing=True):
+            raise ValueError('outside publisher policy')
     policy = robots_policy(fetcher(origin + '/robots.txt', origin, MAX_ROBOTS))
     allowed, _, delay = policy
     if not allowed(url):
@@ -359,6 +408,13 @@ def observe(url, origin, fetcher=fetch, sleep=time.sleep, *, public_metadata=Fal
            any(k in v for k in ('expires', 'regionsAllowed', 'ineligibleRegion',
                                 'requiresSubscription')) for v in page.videos):
         return None, delay
+    if is_landing:
+        # Even valid embedded/single-video metadata on a document is never
+        # served here. Only independently rechecked child watch pages qualify.
+        logging.info('Discovery landing host=%s links=%d declared=%d',
+                     urlsplit(origin).hostname,len(page.links)+len(page.external_links),
+                     len(page.declared_links))
+        raise DiscoveryLanding(page,delay)
     observation = page.observation()
     if observation is None and public_metadata:
         observation = page.observation(public_metadata=True) or page.graph_observation()
@@ -391,5 +447,5 @@ def observe(url, origin, fetcher=fetch, sleep=time.sleep, *, public_metadata=Fal
         logging.info('Watch host=%s primary=%s videos=%d canonical=%s links=%d',
                      urlsplit(origin).hostname, page.primary, len(page.videos),
                      page.canonical == [url], len(page.links)+len(page.external_links))
-        raise InconclusiveWatch(page, delay)
+        raise InconclusiveWatch(page, delay, include_declared=public_metadata)
     return observation, delay
