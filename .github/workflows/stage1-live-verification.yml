@@ -99,6 +99,9 @@ jobs:
             --probe-query "کرکٹ کی جھلکیاں" \
             --probe-query "fingerstye jazz guitar lesson" \
             --probe-query "python ट्यूटोरियल हिंदी" \
+            --probe-query "php tutorial in hindi" \
+            --probe-query "rust tutorial in hindi" \
+            --probe-query "क्रिकेट की हाइलाइट्स" \
             --probe-query "Suits S01E06" \
             --probe-query "antique porcelain kiln restoration"
 

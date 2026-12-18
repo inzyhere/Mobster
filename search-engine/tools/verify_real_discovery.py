@@ -272,6 +272,10 @@ def main():
                 # before comparing retrieval modes on the same committed data.
                 service.close()
                 service = None
+                with connect() as db:
+                    committed = db.execute("""SELECT domain,title FROM mobster_public_video_search_document
+                         ORDER BY domain,title LIMIT 40""").fetchall()
+                print(json.dumps({'committed_public_titles':committed},ensure_ascii=False),flush=True)
                 if semantic:
                     with connect() as db:
                         current,visible=db.execute("""SELECT count(v.canonical_key),count(*)

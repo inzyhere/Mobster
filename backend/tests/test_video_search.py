@@ -5,6 +5,26 @@ from backend.mobster.video_search import row,rank,indexed_rows,episode,duration_
 from backend.mobster.search_gateway import SearchGateway
 
 class VideoSearchTests(unittest.TestCase):
+    def test_compact_hashtags_require_complete_concepts_and_boundaries(self):
+        from backend.mobster.video_query_expansion import hashtag_groups
+        def video(key,title):
+            return row(title,"https://example.org/watch/"+key,provider="Index")
+        tag=video("tag","Rust for beginners #RustTutorial #RustinHindi")
+        distractors=[video("unrelated","PHP Tutorial in Hindi"),
+                     video("substring","Rust #RustTutorialsExtra #RustinHindi"),
+                     video("prefix","Rust x#RustTutorial #RustinHindi"),
+                     video("nohash","Rust RustTutorial RustInHindi")]
+        for query in ("rust tutorial in hindi","rust ट्यूटोरियल हिंदी"):
+            with self.subTest(query=query):
+                self.assertEqual(rank(query,[tag])[0]["relevance_tier"],35)
+                keys={identity(item["url"]) for item in [tag,*distractors]}
+                self.assertEqual([r["url"] for r in rank(query,[tag,*distractors],semantic_keys=keys)],
+                                 [tag["url"]])
+        self.assertFalse(hashtag_groups(["rust","2026"]))
+        self.assertFalse(hashtag_groups(["rust"]*6+["tutorial"]))
+        self.assertFalse(rank("rust tutorial 2026",[tag]))
+        self.assertEqual(rank("php tutorial in hindi",distractors)[0]["url"],distractors[0]["url"])
+
     def test_watch_shape_rejects_profile_and_collection_hints(self):
         for url in (
             "https://africa.espn.com/college-sports/basketball/recruiting/player/_/id/266015/aj-williams",

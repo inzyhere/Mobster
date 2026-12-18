@@ -16,7 +16,7 @@ from urllib.parse import urlencode, urlsplit, urlunsplit, parse_qsl, unquote
 from urllib.request import Request
 
 from .video_provider_discovery import normalize_video
-from .video_query_expansion import expanded_match, spelling_match, topic_concept
+from .video_query_expansion import expanded_match, spelling_match, topic_concept, hashtag_groups, concept_groups
 
 PEERTUBE = "https://sepiasearch.org/api/v1/search/videos"
 ARCHIVE = "https://archive.org/advancedsearch.php"
@@ -352,6 +352,11 @@ def relevance(query,candidate):
     if coverage < 1 and requested_season is None:
         if expanded_match(q,t):
             return 40
+        if '#' in title and (groups:=hashtag_groups(q)):
+            tags=set(re.findall(r'(?<!\w)#([a-z]{6,50})(?!\w)',unicodedata.normalize('NFKC',title).casefold()))
+            if tags and all(set(t).intersection(aliases) or tags.intersection(compounds)
+                            for aliases,compounds in zip(concept_groups(q),groups)):
+                return 35
         if spelling_match(q,t):
             return 30
     if not common or coverage<0.6:
@@ -488,6 +493,8 @@ def rank(query,rows,*,semantic_keys=(),suggestions=False):
     # Require evidence for known explicit topics before accepting a
     # semantic-only candidate. Keep open vocabulary for unknown subjects.
     anchors={c for w in tokens(query) if (c:=topic_concept(w))} if semantic_keys else set()
+    subjects={w for w in tokens(topic_query(query)) if w.isascii() and w.isalpha()
+              and len(w)>=3 and not topic_concept(w)} if anchors else set()
     for item in rows:
         if not suggestions and intent_conflict(query, item["title"]):
             continue
@@ -499,11 +506,16 @@ def rank(query,rows,*,semantic_keys=(),suggestions=False):
         key=identity(item["url"])
         # Only the trusted optional pretrained lane may admit a cross-language
         # match. Keep it below lexical/explicit alias matches and never for IDs.
+        if key in semantic_keys and anchors and (score is None or score<20):
+            evidence=tokens(item['title']+' '+(item.get('_publisher_description') or ''))
+            if not anchors.issubset({topic_concept(w) for w in evidence}):
+                continue
+            # A matching language or format cannot stand in for the
+            # subject of a same-script search. Preserve cross-script names.
+            if (subjects and subjects.isdisjoint(evidence)
+                    and any(w.isascii() and w.isalpha() for w in tokens(item['title']))):
+                continue
         if score is None and key in semantic_keys and not episode(query) and not any(ch.isdigit() for ch in query):
-            if anchors:
-                evidence=item['title']+' '+(item.get('_publisher_description') or '')
-                if not anchors.issubset({topic_concept(w) for w in tokens(evidence)}):
-                    continue
             score=25
         if score is None: continue
         previous=best.get(key)

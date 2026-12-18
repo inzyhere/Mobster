@@ -78,6 +78,30 @@ def topic_concept(word):
     return group[0] if group else None
 
 
+def hashtag_groups(words):
+    """Exact two-concept tags in submitted order, bounded for GIN retrieval.
+
+    Both halves must be full query concepts. Do not perform substring
+    matching, tokenize numbers or translate an unknown name.
+    """
+    if not 2 <= len(words) <= 6:
+        return ()
+    concepts=[topic_concept(w) or w for w in words]
+    if any(not c.isascii() or not c.isalpha() or not 3<=len(c)<=24 for c in concepts):
+        return ()
+    tags=[[] for _ in concepts]
+    for i,left in enumerate(concepts):
+        for j in range(i+1,len(concepts)):
+            right=concepts[j]
+            if left==right:
+                continue
+            for joiner in ('','in'):
+                compound=left+joiner+right
+                tags[i].append(compound)
+                tags[j].append(compound)
+    return tuple(tuple(g) for g in tags) if all(tags) else ()
+
+
 def spelling_groups(words):
     """Bounded one-edit recall, not a rewrite of the submitted query.
 
