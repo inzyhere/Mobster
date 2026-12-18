@@ -127,12 +127,17 @@ jobs:
         run: |
           set -euo pipefail
           export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          if [[ ! -f "$ANDROID_HOME/platforms/android-37/android.jar" ]]; then
-            manager="$(find -L "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print -quit)"
+          ls "$ANDROID_HOME/platforms"
+          if [[ ! -f "$ANDROID_HOME/platforms/android-37/android.jar" &&
+                ! -f "$ANDROID_HOME/platforms/android-37.0/android.jar" ]]; then
+            manager="$(find -L "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print | sort -V | tail -1)"
             test -x "$manager"
-            "$manager" --sdk_root="$ANDROID_HOME" "platforms;android-37"
+            "$manager" --sdk_root="$ANDROID_HOME" --list > "$RUNNER_TEMP/sdk-list"
+            awk '$1 ~ /^platforms;android-37/ { print $1 }' "$RUNNER_TEMP/sdk-list"
+            platform="$(awk '$1 ~ /^platforms;android-37([.]0)?$/ { print $1; exit }' "$RUNNER_TEMP/sdk-list")"
+            if [[ -n "$platform" ]]; then "$manager" --sdk_root="$ANDROID_HOME" "$platform"; fi
           fi
-          test -f "$ANDROID_HOME/platforms/android-37/android.jar"
+          # Let the pinned Android plugin resolve its own platform revision.
           gradle --version
           gradle --no-daemon --max-workers=2 --console=plain :app:compileDebugKotlin -x :app:processDebugGoogleServices
 
