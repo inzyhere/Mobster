@@ -105,6 +105,30 @@ jobs:
             --probe-query "Suits S01E06" \
             --probe-query "antique porcelain kiln restoration"
 
+  android-compile:
+    if: github.repository == 'inzyhere/UniversalVideoExtractor' && github.event.repository.private == false && contains(github.event.head_commit.message, '[compile android]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.9.3'
+          cache-disabled: true
+          dependency-graph: disabled
+      - name: Compile the Android client without packaging or Firebase credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager "platforms;android-37"
+          gradle --no-daemon --max-workers=2 --console=plain :app:compileDebugKotlin -x :app:processDebugGoogleServices
+
   regressions:
     if: github.repository == 'inzyhere/UniversalVideoExtractor' && github.event.repository.private == false
     runs-on: ubuntu-24.04
@@ -159,19 +183,24 @@ jobs:
             python -m pip install --disable-pip-version-check 'duckdb>=1.3,<2'
             python -m unittest discover -s search-engine/tools -v
           fi
-      - name: Exercise the Android video ranker on the JVM without packaging an app
+      - name: Exercise the Android video ranker and submission rules on the JVM
         if: matrix.suite == 'backend'
         shell: bash
         run: |
           set -euo pipefail
-          pkg=com/inzyhere/universalvideoextractor
+          source="$(find app/src/main/java -name IndexedVideoRanking.kt -print -quit)"
+          package="$(awk '/^package / {print $2; exit}' "$source")"
+          pkg="${package//.//}"
+          test -n "$pkg"
           deps=/usr/share/java/junit4.jar:/usr/share/java/hamcrest-core.jar
           test -f /usr/share/java/junit4.jar
           kotlinc "app/src/main/java/$pkg/IndexedVideoRanking.kt" \
+            "app/src/main/java/$pkg/IndexedVideoResults.kt" \
+            "app/src/test/java/$pkg/IndexedVideoResultsTest.kt" \
             "app/src/test/java/$pkg/IndexedVideoRankingTest.kt" \
             -cp "$deps" -include-runtime -d "$RUNNER_TEMP/ranking.jar"
           java -cp "$RUNNER_TEMP/ranking.jar:$deps" org.junit.runner.JUnitCore \
-            com.inzyhere.universalvideoextractor.IndexedVideoRankingTest
+            "$package.IndexedVideoRankingTest" "$package.IndexedVideoResultsTest"
       - name: Run Rust frontier and search tests
         if: matrix.suite == 'rust'
         working-directory: search-engine/node
