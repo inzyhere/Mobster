@@ -417,8 +417,17 @@ def video_endpoint(url, registry):
     return None
 
 
-def verify_video_response(url, endpoint, *, fetcher=fetch, sleeper=time.sleep, policy=None):
-    """Fetch only the publisher JSON endpoint. Never render the HTML field."""
+class MetadataWithdrawn(ValueError):
+    """Publisher explicitly denies retention or public access."""
+
+
+def verify_video_response(url, endpoint, *, fetcher=fetch, sleeper=time.sleep,
+                          policy=None, withdrawal_errors=False):
+    """Fetch only the publisher JSON endpoint. Never render the HTML field.
+
+    Durable refresh callers distinguish withdrawal from uncertain metadata.
+    Historical callers retain their None result contract.
+    """
     from urllib.parse import urlencode
     from .video_watch import target
     if not target(url, metadata_evidence=True) or not safe_video_endpoint(url, endpoint):
@@ -429,10 +438,14 @@ def verify_video_response(url, endpoint, *, fetcher=fetch, sleeper=time.sleep, p
     api = endpoint + '?' + urlencode({'url':url,'format':'json'},safe=':/?=')
     allowed, _, delay = policy if policy is not None else robots_policy(fetcher(origin+'/robots.txt',origin,MAX_ROBOTS))
     if not allowed(api) or not allowed(url):
+        if withdrawal_errors:
+            raise MetadataWithdrawn('robots denied metadata or watch URL')
         return None
     sleeper(delay)
     raw = fetcher(api,origin,65536,accept='application/json', metadata=True)
     if not raw:
+        if withdrawal_errors:
+            raise MetadataWithdrawn('publisher transport excluded metadata')
         return None
     obj = json.loads(raw)
     if not isinstance(obj, dict):
@@ -442,13 +455,17 @@ def verify_video_response(url, endpoint, *, fetcher=fetch, sleeper=time.sleep, p
             return None
     except (TypeError, ValueError, OverflowError):
         return None
+    if obj.get('isAccessibleForFree') is False or any(
+            k in obj for k in ('requiresSubscription','regionsAllowed','ineligibleRegion','expires')):
+        if withdrawal_errors:
+            raise MetadataWithdrawn('publisher restricted metadata')
+        return None
     title, thumb = obj.get('title'), public_url(obj.get('thumbnail_url'))
     if (obj.get('type') != 'video' or str(obj.get('version')) != '1.0'
             or not isinstance(obj.get('html'),str) or not obj['html'].strip()
             or any(type(obj.get(k)) is not int or obj[k]<=0 for k in ('width','height'))
             or not thumb or urlsplit(thumb).query or not specific_video_metadata(title,url,thumb)
-            or len(title)>300 or obj.get('isAccessibleForFree') is False
-            or any(k in obj for k in ('requiresSubscription','regionsAllowed','ineligibleRegion','expires'))):
+            or len(title)>300):
         return None
     from .crawled_video_snapshot import normalized_description
     return (identity(url),url,endpoint,urlsplit(url).hostname,title.strip(),thumb,

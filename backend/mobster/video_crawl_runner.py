@@ -12,6 +12,7 @@ from .video_search import public_url
 from .video_index import import_documents
 from .video_sitemap_crawler import harvest
 from .video_watch import landing_target, target
+from .video_discovery_urls import metadata_only_origin, html_origin_predicate
 
 MAX_SOURCES=5
 MAX_MAPS=3
@@ -45,9 +46,8 @@ def open_web_target(url, *, metadata_evidence=False, discovery_landing=False):
     if not (target(url, metadata_evidence=metadata_evidence)
             or discovery_landing and landing_target(url)):
         return False
-    host = urlsplit(url).hostname
-    # The existing integration policy prohibits YouTube HTML scraping.
-    return not (host == 'youtu.be' or host == 'youtube.com' or host.endswith('.youtube.com'))
+    # Both schedulers and the HTML observer enforce this same policy.
+    return not metadata_only_origin(url)
 
 
 def nominate_open_web(connection, urls, *, metadata_evidence=False, discovery_landing=False):
@@ -114,9 +114,10 @@ def nominate_indexed_origins(connection):
 def claim(connection):
     token=str(uuid.uuid4())
     with connection.cursor() as cur:
-        cur.execute("""WITH due AS (
+        cur.execute(f"""WITH due AS (
             SELECT origin FROM mobster_video_crawl_source
             WHERE enabled AND next_due_at<=now() AND watch_after<=now()
+              AND {html_origin_predicate()}
               AND (lease_until IS NULL OR lease_until<=now())
             ORDER BY next_due_at,origin LIMIT 1 FOR UPDATE SKIP LOCKED
         )

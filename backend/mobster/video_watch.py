@@ -10,7 +10,7 @@ from urllib.parse import urljoin, urlsplit
 
 from .video_search import (public_url, watch_page, video_navigation_url, document_page,
                            duration_seconds, specific_video_metadata)
-from .video_discovery_urls import canonical_youtube_watch, canonical_public_embed_watch
+from .video_discovery_urls import canonical_youtube_watch, canonical_public_embed_watch, metadata_only_origin
 from .video_sitemap_crawler import (MAX_ROBOTS, PublisherHTTPError, fetch,
                                     robots_policy, same_origin)
 
@@ -385,6 +385,8 @@ def observe(url, origin, fetcher=fetch, sleep=time.sleep, *, public_metadata=Fal
     # Queued jobs may originate from independent primary-video metadata.
     # The caller already selected the candidate; live evidence is still required.
     is_landing = public_metadata and landing_target(url)
+    if metadata_only_origin(url):
+        raise ValueError('publisher requires metadata-only observation')
     if (not target(url,metadata_evidence=True) and not is_landing) or not same_origin(url,origin):
         raise ValueError('outside publisher')
     if is_landing:

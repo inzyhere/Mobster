@@ -1295,11 +1295,16 @@ class DurableTests(unittest.TestCase):
         with patch('backend.mobster.video_provider_admission.publisher_video_registry',return_value=registry), \
              patch('backend.mobster.video_provider_admission.verify_video_response',return_value=record) as verify:
             self.assertTrue(run_one(self.connect,inspect,public_metadata=True))
-            verify.assert_called_once_with(child,endpoint)
+            verify.assert_not_called()
+            with self.connect() as db:
+                self.assertIsNotNone(db.execute('SELECT 1 FROM mobster_video_watch_job WHERE watch_url=%s',(child,)).fetchone())
+                self.assertEqual(db.execute('SELECT count(*) FROM mobster_public_video_search_document').fetchone(),(0,))
+            self.assertTrue(run_one(self.connect,inspect,public_metadata=True))
+            verify.assert_called_once_with(child,endpoint,withdrawal_errors=True)
         self.assertEqual(calls,['https://education.example.org/robots.txt',parent])
         with self.connect() as db:
             self.assertEqual(db.execute('SELECT watch_url FROM mobster_public_video_search_document').fetchall(),[(child,)])
-            self.assertEqual(db.execute('SELECT watch_url FROM mobster_video_watch_job').fetchall(),[(parent,)])
+            self.assertEqual({u for u, in db.execute('SELECT watch_url FROM mobster_video_watch_job')},{parent,child})
             self.assertIsNone(db.execute('SELECT 1 FROM mobster_video_search_document WHERE watch_url=%s',(parent,)).fetchone())
         with patch.object(self.service,'start'):
             self.assertEqual([r['url'] for r in self.search('ocean currents')['results']],[child])
@@ -1332,11 +1337,16 @@ class DurableTests(unittest.TestCase):
         with patch('backend.mobster.video_provider_admission.publisher_video_registry',return_value=registry), \
              patch('backend.mobster.video_provider_admission.verify_video_response',return_value=record) as verify:
             self.assertTrue(run_one(self.connect,inspect,public_metadata=True))
-            verify.assert_called_once_with(child,endpoint)
+            verify.assert_not_called()
+            with self.connect() as db:
+                self.assertIsNotNone(db.execute('SELECT 1 FROM mobster_video_watch_job WHERE watch_url=%s',(child,)).fetchone())
+                self.assertEqual(db.execute('SELECT count(*) FROM mobster_public_video_search_document').fetchone(),(0,))
+            self.assertTrue(run_one(self.connect,inspect,public_metadata=True))
+            verify.assert_called_once_with(child,endpoint,withdrawal_errors=True)
         self.assertEqual(calls,['https://education.example.org/robots.txt',parent])
         with self.connect() as db:
             self.assertEqual(db.execute('SELECT watch_url FROM mobster_public_video_search_document').fetchall(),[(child,)])
-            self.assertEqual(db.execute('SELECT watch_url FROM mobster_video_watch_job').fetchall(),[(parent,)])
+            self.assertEqual({u for u, in db.execute('SELECT watch_url FROM mobster_video_watch_job')},{parent,child})
             self.assertIsNone(db.execute('SELECT 1 FROM mobster_video_search_document WHERE watch_url=%s',(parent,)).fetchone())
         with patch.object(self.service,'start'):
             self.assertEqual([r['url'] for r in self.search('ocean currents')['results']],[child])
@@ -1467,13 +1477,17 @@ class DurableTests(unittest.TestCase):
         record=(identity(url),url,endpoint,'www.youtube.com','Life beneath the waves',
                 origin+'/cover.jpg',180,None,None,None,description)
         self.service.public_index=True
+        self.service.sources=(Provider('general-web',lambda _:[
+            row('Independent animated short films',url,provider='untrusted')],10,web_hints=True),)
         with self.connect() as db:
-            key,generation,_=self.service.consider(db,query,[])[1]
+            key,generation,phrase=self.service.consider(db,query,[])[1]
         with patch('backend.mobster.video_provider_admission.publisher_video_registry',
                    return_value=[{'endpoints':[{'schemes':[origin+'/watch*'],'url':endpoint}]}]), \
-             patch('backend.mobster.video_provider_admission.verify_video_response',return_value=record):
-            self.assertEqual(self.service.verify_endpoints(
-                [row('Independent animated short films',url,provider='untrusted')],key,generation,query),1)
+             patch('backend.mobster.video_provider_admission.verify_video_response',return_value=record) as verify:
+            self.assertEqual(self.service.discover(key,generation,phrase),'partial')
+            verify.assert_not_called()
+            self.assertTrue(run_one(self.connect,public_metadata=True))
+            verify.assert_called_once_with(url,endpoint,withdrawal_errors=True)
         with self.connect() as db:
             self.assertEqual(db.execute('SELECT video_description FROM mobster_video_search_document WHERE watch_url=%s',(url,)).fetchone(),(description,))
             wrong,_=search_index(db,query,0,10,public_index=True)
@@ -1481,6 +1495,88 @@ class DurableTests(unittest.TestCase):
             correct='marine biology lectures'
             rows,_=search_index(db,correct,0,10,public_index=True)
             self.assertEqual([r['url'] for r in rank(correct,rows)],[url])
+
+    def test_metadata_jobs_survive_shared_budget_and_demand_expiry_without_html(self):
+        from hashlib import sha256
+        from backend.mobster.video_frontier import enqueue_metadata_only
+        from backend.mobster.video_crawl_runner import claim as claim_sitemap
+        from backend.mobster.video_provider_admission import MetadataWithdrawn
+        origin='https://www.youtube.com'
+        urls=[origin+'/watch?v=abcdefghijk',origin+'/watch?v=12345678901']
+        endpoint=origin+'/oembed'
+        registry=[{'endpoints':[{'schemes':[origin+'/watch*'],'url':endpoint}]}]
+        budget='oembed:'+sha256(b'www.youtube.com').hexdigest()
+        def record(url, api, **kwargs):
+            self.assertEqual((api,kwargs),(endpoint,{'withdrawal_errors':True}))
+            return (identity(url),url,endpoint,'www.youtube.com','Ocean currents',
+                    origin+'/cover.jpg',180,None,None,None,None)
+        self.service.public_index=True
+        self.service.sources=(Provider('general-web',lambda _:[
+            row('Ocean currents',u,provider='untrusted') for u in urls],10,web_hints=True),)
+        with self.connect() as db:
+            key,generation,phrase=self.service.consider(db,'ocean currents',[])[1]
+            db.execute("UPDATE mobster_video_crawl_source SET enabled=false WHERE origin=%s",(ORIGIN,))
+            db.execute("""INSERT INTO mobster_video_provider_budget(provider,next_at)
+                VALUES (%s,now()+interval '90 seconds')""",(budget,))
+        self.assertEqual(self.service.discover(key,generation,phrase),'partial')
+        with patch('backend.mobster.video_provider_admission.publisher_video_registry',return_value=registry), \
+             patch('backend.mobster.video_provider_admission.verify_video_response',side_effect=record) as verify, \
+             patch('backend.mobster.video_watch.fetch',side_effect=AssertionError('HTML request')) as html:
+            with self.connect() as db:
+                self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_watch_job').fetchone(),(2,))
+                self.assertIsNone(claim(db))  # strict worker cannot acquire metadata-only origin
+                self.assertIsNone(claim_sitemap(db))  # never crawl its sitemap
+            self.assertTrue(run_one(self.connect,public_metadata=True))
+            verify.assert_not_called()
+            with self.connect() as db:
+                self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_validation').fetchone(),(2,))
+                self.assertEqual(db.execute("""SELECT count(*) FROM mobster_video_watch_job
+                    WHERE due>now() AND failures=0 AND lease_id IS NULL""").fetchone(),(1,))
+                self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_search_document').fetchone(),(0,))
+                # Coalesce a later live demand onto the deferred job without
+                # advancing its due timestamp or sharing user query text.
+                second_key,_,_=self.service.consider(db,'ocean currents lecture',[])[1]
+                self.assertEqual(enqueue_metadata_only(db,urls,2,second_key),2)
+                self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_validation').fetchone(),(4,))
+                self.assertEqual(db.execute("""SELECT count(*) FROM mobster_video_watch_job
+                    WHERE due>now() AND failures=0""").fetchone(),(1,))
+                db.execute('DELETE FROM mobster_video_demand')
+                # Simulate clock passage in the disposable database ONLY.
+                # The new process has no query ticket or in-memory provider list.
+                db.execute("UPDATE mobster_video_provider_budget SET next_at=now()-interval '1 second' WHERE provider=%s",(budget,))
+                db.execute("UPDATE mobster_video_watch_job SET due=now()")
+                db.execute("UPDATE mobster_video_crawl_source SET watch_after=now() WHERE origin=%s",(origin,))
+            restarted=Discovery(self.connect,b'y'*32,[],public_index=True)
+            self.addCleanup(restarted.close)
+            self.assertTrue(run_one(restarted.connect,public_metadata=True))
+            self.assertEqual(verify.call_count,1)
+            self.assertFalse(run_one(restarted.connect,public_metadata=True))
+            with self.connect() as db:
+                self.assertEqual(db.execute('SELECT count(*) FROM mobster_public_video_search_document').fetchone(),(1,))
+                self.assertEqual(db.execute("""SELECT count(*) FROM mobster_video_watch_job
+                    WHERE outcome IS NULL""").fetchone(),(1,))
+                db.execute("UPDATE mobster_video_provider_budget SET next_at=now()-interval '1 second' WHERE provider=%s",(budget,))
+                db.execute("UPDATE mobster_video_crawl_source SET watch_after=now() WHERE origin=%s",(origin,))
+            self.assertTrue(run_one(restarted.connect,public_metadata=True))
+            self.assertEqual(verify.call_count,2)
+            with self.connect() as db:
+                self.assertEqual(db.execute('SELECT count(*) FROM mobster_public_video_search_document').fetchone(),(2,))
+                self.assertEqual(db.execute("SELECT count(*) FROM mobster_video_watch_job WHERE outcome='review'").fetchone(),(2,))
+                self.assertTrue(db.execute("SELECT next_at>now()+interval '80 seconds' FROM mobster_video_provider_budget WHERE provider=%s",(budget,)).fetchone()[0])
+                # Revisit can withdraw an explicitly denied existing video.
+                db.execute("UPDATE mobster_video_provider_budget SET next_at=now()-interval '1 second' WHERE provider=%s",(budget,))
+                db.execute("UPDATE mobster_video_crawl_source SET watch_after=now() WHERE origin=%s",(origin,))
+                db.execute("UPDATE mobster_video_watch_job SET due=now() WHERE watch_url=%s",(urls[0],))
+            verify.side_effect=MetadataWithdrawn('publisher denied retention')
+            self.assertTrue(run_one(restarted.connect,public_metadata=True))
+            with self.connect() as db:
+                self.assertEqual(db.execute('SELECT watch_url FROM mobster_public_video_search_document').fetchall(),[(urls[1],)])
+                db.execute("UPDATE mobster_video_crawl_source SET enabled=false,watch_allowed=false WHERE origin=%s",(origin,))
+                self.assertEqual(enqueue_metadata_only(db,urls,2),0)
+            self.assertFalse(run_one(restarted.connect,public_metadata=True))
+            html.assert_not_called()
+        with self.assertRaises(ValueError):
+            observe(urls[0],origin,fetcher=lambda *_a,**_k:self.fail('metadata-only HTML fetch'))
 
     def test_permanent_public_move_keeps_demand_in_original_frontier(self):
         from backend.mobster.video_sitemap_crawler import PublisherHTTPError

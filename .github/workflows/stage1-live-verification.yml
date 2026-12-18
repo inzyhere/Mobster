@@ -57,12 +57,12 @@ jobs:
           command -v postgres
           python -c 'from backend.tests.native_postgres import native_available; assert native_available()'
           python -m unittest -v backend.tests.test_video_demand backend.tests.test_video_provider_admission backend.tests.test_video_open_web backend.tests.test_video_sitemap_crawler backend.tests.test_video_maintenance_trigger
-      - name: Actual search requests starting from an empty index (shared question intent and verified publisher context)
+      - name: Actual search requests starting from an empty index (durable metadata cooldown)
         shell: bash
         run: |
           set -euo pipefail
           unset DATABASE_URL MOBSTER_DATABASE_URL
-          python -u search-engine/tools/verify_real_discovery.py --${{ matrix.mode }} --web-input freeserp \
+          python -u search-engine/tools/verify_real_discovery.py --${{ matrix.mode }} --web-input freeserp --drain-metadata-seconds 105 \
             --query "independent animated short films" \
             --query "how do glaciers shape valleys" \
             --query "jazz guitar fingerstyle lesson"

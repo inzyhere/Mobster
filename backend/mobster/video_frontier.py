@@ -1,5 +1,6 @@
 """Transactional watch-page queue shared by API processes and sitemap imports."""
 from datetime import datetime, timezone
+from hashlib import sha256
 import uuid
 import logging
 from urllib.parse import urlsplit
@@ -7,11 +8,12 @@ from urllib.parse import urlsplit
 from .crawled_video_snapshot import import_snapshot
 from .video_search import episode, identity, tokens
 from .video_sitemap_crawler import PublisherHTTPError
-from .video_watch import DiscoveryLanding, InconclusiveWatch, PermanentWatchMove, landing_target, observe, target
+from .video_watch import DiscoveryLanding, InconclusiveWatch, PermanentWatchMove, Observation, landing_target, observe, target
+from .video_discovery_urls import metadata_only_origin, html_origin_predicate
 
 
 def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False, hint_titles=None,
-            discovery_landing=False):
+            discovery_landing=False, retain_deferred=False):
     pending = 0
     with db.cursor() as cur:
         # Retain relevance order when choosing the bounded candidate set.
@@ -43,14 +45,41 @@ def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False, hi
                 ON CONFLICT(watch_url) DO UPDATE SET priority=greatest(
                     mobster_video_watch_job.priority,excluded.priority),
                     hint_terms=coalesce(excluded.hint_terms,mobster_video_watch_job.hint_terms)
-                WHERE mobster_video_watch_job.due<=now()
-                RETURNING watch_url""", (url, origin, priority, terms or None, origin, url))
+                WHERE mobster_video_watch_job.due<=now() OR
+                    (%s AND (mobster_video_watch_job.outcome IS NULL
+                             OR mobster_video_watch_job.outcome='retry'))
+                RETURNING watch_url""", (url, origin, priority, terms or None, origin, url,
+                                          retain_deferred))
             if cur.fetchone():
                 pending += 1
                 if fingerprint:
                     cur.execute("""INSERT INTO mobster_video_validation(fingerprint,watch_url)
                         VALUES (%s,%s) ON CONFLICT DO NOTHING""", (fingerprint, url))
     return pending
+
+
+def enqueue_metadata_only(db, urls, priority, fingerprint=None, *, hint_titles=None):
+    """Persist trusted public watch hints, not an HTML or editorial grant.
+
+    The existing integration-policy origin gate excludes these rows from
+    sitemap and strict HTML work. The leased worker must independently
+    resolve a current official same-origin JSON endpoint before any publisher
+    request. Existing explicitly disabled origins are never re-enabled.
+    Nothing here stores the user's query or a player/endpoint URL.
+    """
+    candidates=list(dict.fromkeys(u for u in urls
+                    if target(u) and metadata_only_origin(u)))[:24]
+    origins=sorted({'https://'+urlsplit(u).hostname for u in candidates})
+    if not origins:
+        return 0
+    with db.cursor() as cur:
+        cur.execute("""INSERT INTO mobster_video_crawl_source
+            (origin,enabled,watch_allowed,editorial_ratings,discovery_source)
+            SELECT origin,true,true,false,'open-web'
+            FROM unnest(%s::text[]) AS t(origin) ORDER BY origin
+            ON CONFLICT(origin) DO NOTHING""",(origins,))
+    return enqueue(db,candidates,priority,fingerprint,hint_titles=hint_titles,
+                   retain_deferred=True)
 
 
 def promote_discovery_hints(db, terms, fingerprint, *, discovery_landing=False):
@@ -132,12 +161,14 @@ def enqueue_indexed(db):
     return enqueue(db, urls, 1, metadata_evidence=True)
 
 
-def claim(db):
+def claim(db, *, public_metadata=False):
     token = uuid.uuid4()
     with db.cursor() as cur:
-        cur.execute("""SELECT j.watch_url,j.origin,j.failures FROM mobster_video_watch_job j
+        html_gate = '' if public_metadata else ' AND '+html_origin_predicate('s.origin')
+        cur.execute(f"""SELECT j.watch_url,j.origin,j.failures FROM mobster_video_watch_job j
             JOIN mobster_video_crawl_source s USING(origin)
             WHERE s.enabled AND s.watch_allowed AND s.watch_after<=now()
+              {html_gate}
               AND (s.lease_until IS NULL OR s.lease_until<=now())
               AND j.due<=now() AND (j.lease_until IS NULL OR j.lease_until<=now())
             ORDER BY j.due - j.priority*interval '30 minutes',j.watch_url
@@ -239,60 +270,129 @@ def finish(db, job, observation, delay, failed=False, *, page_delay=None):
 
 
 def expand_demand_links(connect, job, error, *, public_metadata=False):
-    """One bounded hop from a search landing page. Never project the parent."""
+    """Atomically retain bounded first-hop children before retiring the parent."""
     from .video_crawl_runner import nominate_open_web, open_web_target
     from .video_open_web import hint_title
-    with connect() as db:
-        # Capture only active demand for a first-hop job. Finish fences the
-        # lease and removes the parent's validation rows in this transaction.
-        requests = db.execute("""SELECT v.fingerprint, d.generation, j.hint_terms
-            FROM mobster_video_validation v JOIN mobster_video_demand d USING(fingerprint)
-            JOIN mobster_video_watch_job j USING(watch_url)
-            WHERE j.watch_url=%s AND j.priority=2 AND v.deadline>now()
-              AND d.expires_at>now() ORDER BY v.fingerprint LIMIT 4""",(job[0],)).fetchall()
-        exhausted = isinstance(error,(PermanentWatchMove,DiscoveryLanding))
-        accepted = finish(db, job, None, error.delay if exhausted else 120,
-                          failed=not exhausted, page_delay=error.delay)
-    if not accepted or not requests:
-        return accepted
+    declarations = getattr(error,'metadata_links',set())
+    hints = {url:hint_title(url, anchor=title) for url,title in error.links.items()
+             if open_web_target(url,metadata_evidence=url in declarations)}
+    endpoint_hints = {url:hint_title(url,anchor=title) for url,title in error.links.items()
+                      if public_metadata and target(url) and metadata_only_origin(url)}
     try:
-        declarations = getattr(error,'metadata_links',set())
-        hints = {url:hint_title(url, anchor=title) for url,title in error.links.items()
-                 if open_web_target(url,metadata_evidence=url in declarations)}
-        # Existing HTML exclusions may still have a registered metadata-only
-        # publisher endpoint. Do not route those children to the HTML crawler.
-        endpoint_hints = {url:hint_title(url,anchor=title) for url,title in error.links.items()
-                          if public_metadata and target(url) and not open_web_target(url)}
-        for key,generation,terms in requests:
-            topic = set((terms or '').split())
-            options = sorted(hints, key=lambda u:-len(topic.intersection(tokens(hints[u]))))[:6]
-            if options:
-                with connect() as db:
-                    if not db.execute("""SELECT 1 FROM mobster_video_demand
-                        WHERE fingerprint=%s AND generation=%s AND expires_at>now()
-                        FOR UPDATE""",(key,generation)).fetchone():
-                        continue
-                    nominate_open_web(db, options, metadata_evidence=True)
-                    count = enqueue(db, options, 1, key, metadata_evidence=True,hint_titles=hints)
-                    logging.info('Landing page host=%s queued_children=%d',urlsplit(job[0]).hostname,count)
-            if endpoint_hints:
-                from .video_demand import verify_public_endpoints
+        with connect() as db:
+            requests = db.execute("""SELECT v.fingerprint, d.generation, j.hint_terms
+                FROM mobster_video_validation v JOIN mobster_video_demand d USING(fingerprint)
+                JOIN mobster_video_watch_job j USING(watch_url)
+                WHERE j.watch_url=%s AND j.priority=2 AND v.deadline>now()
+                  AND d.expires_at>now() ORDER BY v.fingerprint LIMIT 4""",(job[0],)).fetchall()
+            batches=[]
+            related={job[1]}
+            # Lock demand rows before origin rows, matching the dispatcher.
+            for key,generation,terms in requests:
+                if not db.execute("""SELECT 1 FROM mobster_video_demand
+                    WHERE fingerprint=%s AND generation=%s AND expires_at>now()
+                    FOR UPDATE""",(key,generation)).fetchone():
+                    continue
+                topic=set((terms or '').split())
+                options=sorted(hints,key=lambda u:-len(topic.intersection(tokens(hints[u]))))[:6]
                 endpoint_options=sorted(endpoint_hints,
                     key=lambda u:-len(topic.intersection(tokens(endpoint_hints[u]))))[:3]
-                count=verify_public_endpoints(connect,endpoint_options,key,generation)
-                logging.info('Landing page host=%s verified_endpoint_children=%d',
-                             urlsplit(job[0]).hostname,count)
+                batches.append((key,options,endpoint_options))
+                related.update('https://'+urlsplit(u).hostname
+                               for u in options+endpoint_options)
+            # Existing origin locks use one deterministic order. If a concurrent
+            # nomination causes a transaction conflict, rollback also retains
+            # the parent's leased work for retry; no link is silently lost.
+            db.execute("""SELECT origin FROM mobster_video_crawl_source
+                WHERE origin=ANY(%s) ORDER BY origin FOR UPDATE""",(sorted(related),)).fetchall()
+            exhausted=isinstance(error,(PermanentWatchMove,DiscoveryLanding))
+            if not finish(db,job,None,error.delay if exhausted else 120,
+                          failed=not exhausted,page_delay=error.delay):
+                return False
+            for key,options,endpoint_options in batches:
+                if options:
+                    nominate_open_web(db,options,metadata_evidence=True)
+                    count=enqueue(db,options,1,key,metadata_evidence=True,hint_titles=hints)
+                    logging.info('Landing page host=%s queued_children=%d',urlsplit(job[0]).hostname,count)
+                if endpoint_options:
+                    count=enqueue_metadata_only(db,endpoint_options,1,key,hint_titles=endpoint_hints)
+                    logging.info('Landing page host=%s queued_metadata_children=%d',
+                                 urlsplit(job[0]).hostname,count)
+            return True
     except Exception as exc:
-        logging.warning('Landing page expansion deferred=%s',type(exc).__name__)
+        logging.warning('Landing page expansion rolled back=%s',type(exc).__name__)
+        return False
+
+
+def run_metadata_job(connect, job):
+    """One leased durable job; same 90-second cross-instance publisher budget."""
+    from .video_demand import Provider, reserve
+    from .video_provider_admission import (publisher_video_registry, video_endpoint,
+                                           verify_video_response, MetadataWithdrawn)
+    url,origin,_,token=job
+    host=urlsplit(url).hostname
+    endpoint=video_endpoint(url,publisher_video_registry())
+    if not endpoint:
+        # Registry unavailable or no current official endpoint. Never fall
+        # back to HTML; retain the job for later registry refresh.
+        with connect() as db:
+            return finish(db,job,None,120,failed=True)
+    budget='oembed:'+sha256(host.encode()).hexdigest()
+    with connect() as db:
+        # Recheck the active lease and explicit grant before any publisher
+        # request. No query-generation dependency once the durable job exists.
+        if not db.execute("""SELECT 1 FROM mobster_video_watch_job j
+            JOIN mobster_video_crawl_source s USING(origin)
+            WHERE j.watch_url=%s AND j.origin=%s AND j.lease_id=%s
+              AND j.lease_until>clock_timestamp() AND s.enabled AND s.watch_allowed
+            FOR UPDATE OF s,j""",(url,origin,token)).fetchone():
+            return False
+        if not reserve(db,Provider(budget,lambda _:(),90)):
+            ready=db.execute("SELECT next_at FROM mobster_video_provider_budget WHERE provider=%s",
+                             (budget,)).fetchone()[0]
+            # Release the lease without incrementing failures, deleting query
+            # association, resetting priority or shortening the budget.
+            db.execute("""UPDATE mobster_video_watch_job
+                SET lease_id=NULL,lease_until=NULL,due=greatest(due,%s,now()+interval '1 second')
+                WHERE watch_url=%s""",(ready,url))
+            db.execute("""UPDATE mobster_video_crawl_source
+                SET watch_after=greatest(%s,now()+interval '1 second') WHERE origin=%s""",(ready,origin))
+            logging.info('Metadata job host=%s deferred_on_publisher_budget',host)
+            return True
+    try:
+        record=verify_video_response(url,endpoint,withdrawal_errors=True)
+    except MetadataWithdrawn:
+        with connect() as db:
+            return finish(db,job,None,90)
+    except PublisherHTTPError as exc:
+        if exc.status in (401,403,404,410,451):
+            with connect() as db:
+                return finish(db,job,None,90)
+        raise
+    if not record:
+        with connect() as db:
+            return finish(db,job,None,120,failed=True)
+    observation=Observation(record[4],record[5],record[6],None,(),record[7],
+                            metadata_endpoint=endpoint,
+                            description=record[10] if len(record)>10 else None)
+    with connect() as db:
+        accepted=finish(db,job,observation,90)
+    logging.info('Metadata job host=%s verified=%s',host,accepted)
     return accepted
 
 
 def run_one(connect, observer=observe, *, public_metadata=False):
     with connect() as db:
-        job = claim(db)
+        job = claim(db,public_metadata=public_metadata)
     if not job:
         return False
     try:
+        if metadata_only_origin(job[0]):
+            # claim() filters these jobs in strict mode. Even if a caller
+            # changes, no metadata-only origin can go through the HTML observer.
+            if not public_metadata:
+                return False
+            return run_metadata_job(connect,job)
         result, delay = (observer(*job[:2], public_metadata=True)
                          if public_metadata else observer(*job[:2]))
         with connect() as db:
@@ -318,9 +418,12 @@ def run_one(connect, observer=observe, *, public_metadata=False):
             from .video_open_web import hint_title
             hints = {url: hint_title(url, anchor=title) for url,title in result.external_links
                      if open_web_target(url)}
+            metadata_hints = {url:hint_title(url,anchor=title) for url,title in result.external_links
+                              if public_metadata and target(url) and metadata_only_origin(url)}
             with connect() as db:
                 nominate_open_web(db, hints)
                 enqueue(db, hints, 0, hint_titles=hints)
+                enqueue_metadata_only(db,metadata_hints,0,hint_titles=metadata_hints)
         except Exception as error:
             logging.warning('Cross-origin watch discovery deferred=%s', type(error).__name__)
     return accepted

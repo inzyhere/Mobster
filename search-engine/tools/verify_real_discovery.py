@@ -24,6 +24,7 @@ from backend.mobster.search_gateway import SearchGateway
 from backend.mobster.video_discovery_providers import Provider, providers, crawlable_hint
 from backend.mobster.video_crawl_runner import open_web_target
 from backend.mobster.video_index import search_index
+from backend.mobster.video_discovery_urls import metadata_only_origin
 from backend.mobster.video_search import rank
 import psycopg
 
@@ -41,6 +42,9 @@ def main():
     parser.add_argument('--web-input',action='append',choices=('firecrawl','freeserp'),
                         help='Authorized anonymous discovery input; repeat for more than one')
     parser.add_argument('--query', action='append', help='Independent submitted query; repeat for workload')
+    parser.add_argument('--drain-metadata-seconds', type=int, default=0,
+                        choices=range(121), metavar='0..120',
+                        help='Observe durable metadata retry after the cold-query window')
     args = parser.parse_args()
     if args.web_input and not (args.web_only or args.combined):
         parser.error('--web-input requires --web-only or --combined')
@@ -96,7 +100,21 @@ def main():
         if endpoint == url:
             return 'publisher_watch'
         return 'publisher_metadata_or_sitemap'
+    def metadata_jobs(db):
+        origins = [o for o, in db.execute('SELECT origin FROM mobster_video_crawl_source')
+                   if metadata_only_origin(o)]
+        if not origins:
+            return []
+        return [{'url':u,'outcome':status,'failures':failures,'wait_seconds':wait}
+                for u,status,failures,wait in db.execute("""SELECT j.watch_url,
+                coalesce(j.outcome,'pending'),j.failures,
+                greatest(0,extract(epoch FROM greatest(j.due,s.watch_after)-now()))::int
+                FROM mobster_video_watch_job j JOIN mobster_video_crawl_source s USING(origin)
+                WHERE j.origin=ANY(%s) AND s.enabled AND s.watch_allowed
+                ORDER BY j.due,j.watch_url LIMIT 128""",(origins,))]
+
     checks = []
+    late_checks = []
     with tempfile.TemporaryDirectory(prefix="mobster-real-") as directory:
         pg = NativePostgres(directory)
         service = None
@@ -117,9 +135,9 @@ def main():
                                     index_connection_factory=connect, cursor_secret=secret,
                                     discovery=service, live_wait=True)
 
-            def request(query):
+            def request(query,api=gateway):
                 status = []
-                body = gateway(dict(PATH_INFO='/search', REQUEST_METHOD='GET',
+                body = api(dict(PATH_INFO='/search', REQUEST_METHOD='GET',
                                     QUERY_STRING=urlencode({'q':query,'limit':10})),
                                lambda code, headers: status.append(code))
                 if status != ['200 OK']:
@@ -161,6 +179,7 @@ def main():
                                 FROM mobster_video_search_document WHERE watch_url IN
                                 (SELECT watch_url FROM mobster_public_video_search_document)
                                 ORDER BY watch_url""") if u not in before_urls]
+                    metadata = metadata_jobs(db)
                     result_urls = {item['url'] for item in result['results']}
                     new_served_evidence = [r for r in evidence if r['url'] in result_urls]
                 check = {"query":query,"initial_results":len(rank(query,before)),
@@ -169,6 +188,7 @@ def main():
                          "polls":polls,"indexed_total":indexed,"public_visible_total":visible,
                          "public_visible_before":before_total,"automatic_origins":origins,
                          "durable_watch_jobs":jobs,"topic_hints":hints,"public_domains":domains,"watch_outcomes":outcomes,
+                         "metadata_jobs":metadata[:30],"metadata_job_count":len(metadata),
                          "new_public_evidence":evidence[:30],"new_public_evidence_count":len(evidence),
                          "new_served_evidence":new_served_evidence,"results":[
                              {"title":item["title"],"url":item["url"]} for item in result['results']],
@@ -179,6 +199,35 @@ def main():
                 # Respect the shared free-provider minimum interval.
                 if index+1 < len(queries) and sources:
                     time.sleep(max(p.interval for p in sources)+0.1)
+            # Observe the real scheduled worker without advancing its clock,
+            # renewing demand or forcing a wake. Keep immediate coverage separate.
+            if args.drain_metadata_seconds:
+                with connect() as db:
+                    pending = metadata_jobs(db)
+                eligible = {j['url']:(j['outcome'],j['failures']) for j in pending
+                            if j['outcome'] in ('pending','retry') and
+                            j['wait_seconds'] <= args.drain_metadata_seconds}
+                deadline = time.monotonic()+args.drain_metadata_seconds
+                print(json.dumps({'metadata_drain_initial':pending,'eligible':len(eligible)}),flush=True)
+                while eligible and time.monotonic() < deadline:
+                    time.sleep(min(2, max(0, deadline-time.monotonic())))
+                    with connect() as db:
+                        remaining = metadata_jobs(db)
+                    if any(j['url'] in eligible and (j['outcome'],j['failures']) != eligible[j['url']]
+                           for j in remaining):
+                        break
+                with connect() as db:
+                    after = metadata_jobs(db)
+                print(json.dumps({'metadata_drain_final':after}),flush=True)
+                read_only = SearchGateway(None,enabled=True,public_index=True,rust_enabled=False,
+                                          index_connection_factory=connect,cursor_secret=secret,
+                                          discovery=None,live_wait=False)
+                for query in queries:
+                    result = request(query,read_only)
+                    late = {'query':query,'results':[{'title':i['title'],'url':i['url']} for i in result['results']],
+                            'result_domains':sorted({i['domain'] for i in result['results']})}
+                    late_checks.append(late)
+                    print(json.dumps({'late_gateway_query':late},ensure_ascii=False),flush=True)
         finally:
             if service is not None:
                 service.close()
@@ -188,6 +237,8 @@ def main():
                       "queries": len(checks), "provider_calls": len(events),
                       "served_domains": sorted({d for c in checks for d in c["result_domains"]}),
                       "gateway_requests":True, "initial_index_records":0,
+                      "late_queries_with_results":sum(bool(c["results"]) for c in late_checks),
+                      "late_queries":len(late_checks),
                       "web_only":args.web_only, "combined":args.combined,
                       "configured_discovery_inputs":[p.name for p in sources],
                       "all_queries_returned_results":passed, "release_passed":False,

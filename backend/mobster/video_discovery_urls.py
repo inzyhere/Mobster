@@ -81,3 +81,23 @@ def canonical_public_embed_watch(value):
         if match:
             return 'https://vimeo.com/'+match.group(1)
     return None
+
+
+def metadata_only_origin(value):
+    """Existing integration policy: YouTube public metadata, never HTML crawl."""
+    try:
+        host=urlsplit(value).hostname or ''
+    except ValueError:
+        return False
+    return host in ('youtube.com','youtu.be') or host.endswith('.youtube.com')
+
+
+def html_origin_predicate(column='origin'):
+    """Equivalent SQL gate for the two existing persistent schedulers.
+
+    Column is a fixed internal identifier, never supplied by a request.
+    """
+    if column not in ('origin','s.origin'):
+        raise ValueError('invalid origin column')
+    return (f"{column} NOT IN ('https://youtube.com','https://youtu.be')"
+            f" AND NOT ends_with({column},'.youtube.com')")

@@ -15,7 +15,7 @@ import unicodedata
 import uuid
 
 from .video_discovery_providers import Provider, crawlable_hint, lookup_phrase, providers, public_words
-from .video_frontier import enqueue, enqueue_indexed, promote_discovery_hints, run_one
+from .video_frontier import enqueue, enqueue_indexed, enqueue_metadata_only, promote_discovery_hints, run_one
 from .video_search import episode, identity, rank, row, tokens, _EPISODE, topic_query
 from .video_watch import landing_target, target
 
@@ -96,73 +96,6 @@ def reserve(db, provider):
             ON CONFLICT(provider) DO UPDATE SET next_at=excluded.next_at
             WHERE b.next_at<=now() RETURNING provider""", (provider.name, provider.interval))
         return bool(cur.fetchone())
-
-
-def verify_public_endpoints(connect, urls, key, generation, *, query=None, renew=None):
-    """Common metadata-only publisher path for direct and observed link hints.
-
-    Never HTML-fetch an origin forbidden by the existing crawler policy.
-    The official same-origin endpoint, robots, shared publisher reservation,
-    active demand generation and current source grant are mandatory.
-    Link-derived hints carry no raw submitted query.
-    """
-    from .video_provider_admission import (video_endpoint, verify_video_response,
-        persist_public_watch, publisher_video_registry)
-    from .video_crawl_runner import open_web_target
-    from urllib.parse import urlsplit
-    urls = [url for url in dict.fromkeys(urls) if target(url) and not open_web_target(url)]
-    if not urls:
-        return 0
-    registry = publisher_video_registry()
-    indexed, attempted = 0, set()
-    for url in urls:
-        if len(attempted) >= 3:
-            break
-        endpoint = video_endpoint(url, registry)
-        if not endpoint:
-            continue
-        host = urlsplit(url).hostname
-        if host in attempted:
-            continue
-        origin = 'https://'+host
-        with connect() as db:
-            if not db.execute("""SELECT 1 FROM mobster_video_demand WHERE fingerprint=%s
-                AND generation=%s AND expires_at>now()""",(key,generation)).fetchone():
-                break
-            grant = db.execute("SELECT enabled,watch_allowed FROM mobster_video_crawl_source WHERE origin=%s",
-                               (origin,)).fetchone()
-            if grant is not None and not all(grant):
-                continue
-            if not reserve(db,Provider('oembed:'+sha256(host.encode()).hexdigest(),lambda _:(),90)):
-                continue
-        attempted.add(host)
-        if renew is not None and not renew(key,generation):
-            break
-        try:
-            record = verify_video_response(url,endpoint)
-            if not record:
-                logging.info('Publisher JSON host=%s no independently verified metadata',host)
-                continue
-            matches_query = None
-            if query is not None:
-                candidate = row(record[4],url,provider='verified')
-                if len(record)>10 and record[10]:
-                    candidate['_publisher_description'] = record[10]
-                matches_query = bool(rank(query,[candidate]))
-            with connect() as db:
-                if db.execute("""SELECT 1 FROM mobster_video_demand WHERE fingerprint=%s
-                    AND generation=%s AND expires_at>now() FOR UPDATE""",(key,generation)).fetchone():
-                    grant = db.execute("""SELECT enabled,watch_allowed FROM mobster_video_crawl_source
-                        WHERE origin=%s FOR UPDATE""",(origin,)).fetchone()
-                    if grant is not None and not all(grant):
-                        continue
-                    admitted = int(persist_public_watch(db,record))
-                    indexed += admitted
-                    logging.info('Publisher JSON host=%s indexed=%d matches_query=%s linked=%s',
-                                 host,admitted,matches_query,query is None)
-        except Exception as error:
-            logging.info('Publisher JSON host=%s failed=%s',host,type(error).__name__)
-    return indexed
 
 
 class Discovery:
@@ -345,10 +278,6 @@ class Discovery:
             self.wake.set()
         return count
 
-    def verify_endpoints(self, matches, key, generation, query):
-        return verify_public_endpoints(self.connect, [r['url'] for r in matches],
-                                       key, generation, query=query, renew=self.renew)
-
     def discover(self, key, generation, query):
         state = 'unavailable'
         queued_total = 0
@@ -517,16 +446,13 @@ class Discovery:
                         queued = enqueue(db,urls,2,key,metadata_evidence=True,
                                          discovery_landing=allow_landing,
                                          hint_titles={r['url']:r['title'] for r in matches if r['url'] in urls})
+                        if allow_landing:
+                            queued += enqueue_metadata_only(db,[r['url'] for r in matches],2,key,
+                                hint_titles={r['url']:r['title'] for r in matches})
                     else:
                         queued = enqueue(db, urls, 2, key)
                 if queued:
                     self.wake.set()
-                if provider.web_hints and self.public_index and not strict_web:
-                    try:
-                        web_indexed += self.verify_endpoints(matches,key,generation,query)
-                    except Exception as exc:
-                        logging.warning('Publisher JSON failed=%s status=%s',type(exc).__name__,
-                                        getattr(exc,'status',getattr(exc,'code',None)))
                 queued_total += queued + admitted
                 newly_indexed = web_indexed - indexed_before
                 withheld |= bool(matches) and queued + admitted + newly_indexed < len(matches)
