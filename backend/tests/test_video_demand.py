@@ -1582,6 +1582,24 @@ class DurableTests(unittest.TestCase):
             rows,_=search_index(db,correct,0,10,public_index=True)
             self.assertEqual([r['url'] for r in rank(correct,rows)],[url])
 
+    def test_primary_nomination_for_next_topic_precedes_prior_topic_backlog(self):
+        from backend.mobster.video_frontier import enqueue_metadata_only
+        host='https://www.youtube.com'
+        one,two,three,four=[host+'/watch?v='+c*11 for c in 'abcf']
+        with self.connect() as db:
+            old=self.service.consider(db,'ocean currents',[])[1][0]
+            new=self.service.consider(db,'planet formation',[])[1][0]
+            enqueue_metadata_only(db,[one,two],2,old)
+            enqueue_metadata_only(db,[three],2,old)
+            enqueue_metadata_only(db,[four],2,new)
+            self.assertEqual(dict(db.execute('SELECT watch_url,priority FROM mobster_video_watch_job')),
+                             {one:2, two:1, three:1, four:2})
+            db.execute('DELETE FROM mobster_video_demand')
+            db.execute("UPDATE mobster_video_watch_job SET due=now()+interval '1 day' WHERE watch_url=%s",(one,))
+            self.assertEqual(claim(db,public_metadata=True)[0],four)
+            self.assertIsNone(claim(db,public_metadata=True))
+            self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_watch_job').fetchone(),(4,))
+
     def test_active_demand_precedes_old_metadata_and_respects_the_origin_wait(self):
         from backend.mobster.video_frontier import enqueue_metadata_only
         host='https://www.youtube.com'

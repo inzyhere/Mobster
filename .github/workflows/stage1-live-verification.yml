@@ -52,7 +52,7 @@ jobs:
           test -n "$pg_bin"
           dirname "$pg_bin" >> "$GITHUB_PATH"
           python -m pip install --disable-pip-version-check -r backend/requirements.txt
-      - name: Native discovery and maintenance regressions
+      - name: Test native demand fairness, index retrieval and maintenance
         shell: bash
         run: |
           set -euo pipefail
@@ -146,6 +146,11 @@ jobs:
                   env = dict(os.environ,MOBSTER_AUTH_TEST_DATABASE_URL=pg.get_uri(),
                              MOBSTER_TEST_DB_POOL_DSN=pg.get_uri())
                   subprocess.run([sys.executable,'-m','unittest','discover','-s','backend/tests','-v'],
+                                 env=env,check=True)
+                  # Exercise repeated handoff on the same session after
+                  # asynchronous reset, without opening a third connection.
+                  test='backend.tests.test_db_pool.DatabasePoolTests.test_real_pool_reuse_and_session_reset'
+                  subprocess.run([sys.executable,'-m','unittest','-v',*([test]*5)],
                                  env=env,check=True)
               finally:
                   pg.cleanup()

@@ -41,6 +41,17 @@ def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False, hi
                 AND observed_at>now()-interval '1 day' AND observed_at<=clock_timestamp()""",
             ([identity(u) for u in selected],selected))
         observed=dict(cur.fetchall())
+        primary_origins=set()
+        if fingerprint and priority == 2:
+            # Multiple discovery inputs can nominate the same publisher.
+            # Keep at most one leading nomination per demand and origin
+            # ahead of the remaining batch, even after the short poll
+            # window ends. Do not extend a demand or advance a cooldown.
+            cur.execute("""SELECT DISTINCT j.origin FROM mobster_video_validation v
+                JOIN mobster_video_watch_job j USING(watch_url)
+                WHERE v.fingerprint=%s AND j.priority=2 AND j.origin=ANY(%s)""",
+                (fingerprint,origins))
+            primary_origins.update(r[0] for r in cur.fetchall())
         for url in selected:
             origin = "https://" + urlsplit(url).hostname
             if origin not in permitted:
@@ -62,6 +73,7 @@ def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False, hi
             # statement's arrival time to keep the ranker's nomination order
             # within a batch instead of sorting tied videos by opaque URL.
             # Never move an existing due time, including a publisher backoff.
+            weight = 1 if priority == 2 and origin in primary_origins else priority
             cur.execute("""INSERT INTO mobster_video_watch_job(watch_url,origin,priority,hint_terms,due)
                 SELECT %s,%s,%s,%s,statement_timestamp() WHERE
                     (SELECT count(*) FROM mobster_video_watch_job WHERE origin=%s)<2000
@@ -72,11 +84,13 @@ def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False, hi
                 WHERE mobster_video_watch_job.due<=statement_timestamp() OR
                     (%s AND (mobster_video_watch_job.outcome IS NULL
                              OR mobster_video_watch_job.outcome='retry'))
-                RETURNING watch_url""", (url, origin, priority, terms or None, origin, url,
+                RETURNING watch_url""", (url, origin, weight, terms or None, origin, url,
                                           retain_deferred))
             if cur.fetchone():
                 pending += 1
                 if fingerprint:
+                    if weight == 2:
+                        primary_origins.add(origin)
                     cur.execute("""INSERT INTO mobster_video_validation(fingerprint,watch_url)
                         VALUES (%s,%s) ON CONFLICT DO NOTHING""", (fingerprint, url))
     return pending
