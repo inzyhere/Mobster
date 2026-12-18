@@ -3,6 +3,7 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Callable, Iterable
 import json
+import hmac
 import logging
 import os
 import re
@@ -217,21 +218,21 @@ def publisher_named(word, host):
 
 
 class AdaptiveFirecrawl:
-    """Alternate an unconstrained lookup with a one-shot diversity attempt.
+    """Allow a diversity retry only for the same submitted phrase.
 
-    The provider's existing shared reservation still gates every call.
-    Store only one observed public hostname in this dispatcher instance;
-    no query/account identity, URL list or separate database/queue.
-    A restart simply restores the normal unfiltered lookup.
+    Reuse the provider budget. Retain one ephemeral keyed digest, never a
+    raw query or user identity. Unrelated demand starts unrestricted.
     """
     def __init__(self):
         self.lock = threading.Lock()
-        self.pending_host = None
+        self.salt = os.urandom(32)
+        self.pending = None
 
     def __call__(self, word):
+        key = hmac.digest(self.salt,word.encode('utf-8'),'sha256')
         with self.lock:
-            host = self.pending_host
-            self.pending_host = None
+            prior, self.pending = self.pending, None
+        host = prior[1] if prior and hmac.compare_digest(prior[0],key) else None
         excluded = (host,) if host and not publisher_named(word, host) else ()
         if excluded:
             logging.info('Web discovery diversity provider=firecrawl temporary_exclusion=%s', host)
@@ -243,7 +244,7 @@ class AdaptiveFirecrawl:
             if observed:
                 logging.info('Web discovery diversity provider=firecrawl observed_dominant=%s', observed)
                 with self.lock:
-                    self.pending_host = observed
+                    self.pending = (key,observed)
         return rows
 
 

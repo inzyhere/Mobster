@@ -9,6 +9,7 @@ import argparse
 import json
 from datetime import datetime,timezone
 import os
+import re
 import unicodedata
 from pathlib import Path
 import xml.etree.ElementTree as ET
@@ -96,9 +97,16 @@ def parse_publisher_catalogue(raw):
         if not isinstance(record,dict) or set(record)!={"url","title","thumbnail","duration","publishedAt"}:
             raise ValueError("invalid reviewed video record")
         url=public_url(record["url"])
-        if not watch_page(url) or urlsplit(url).hostname!=host:
-            raise ValueError("record is not a same-publisher watch page")
         thumbnail=public_url(record["thumbnail"])
+        # Reviewed video catalogues may identify individual entries by a
+        # details path plus a video-specific preview. Never treat /details/
+        # as watch evidence on the open web or grant public admission here.
+        details = bool(url and thumbnail and url == record["url"]
+                       and not urlsplit(url).query
+                       and re.fullmatch(r"/details/[A-Za-z0-9_-]{1,180}",urlsplit(url).path)
+                       and urlsplit(thumbnail).path.startswith("/video/"))
+        if not url or urlsplit(url).hostname!=host or not (watch_page(url) or details):
+            raise ValueError("record is not a same-publisher watch page")
         candidate=row(record["title"],url,thumbnail=thumbnail,duration=record["duration"],
             published=record["publishedAt"],provider="Mobster Index")
         if not candidate or not thumbnail:

@@ -64,6 +64,23 @@ class VideoIndexTests(unittest.TestCase):
         self.assertEqual(docs[0][2],"https://example.org/videos")
         self.assertEqual(docs[0][6],620)
 
+    def test_catalogue_item_metadata_does_not_relax_web_page_admission(self):
+        from backend.mobster.video_search import watch_page
+        source="https://example.org"
+        item=source+"/details/abc_1"
+        self.assertFalse(watch_page(item))
+        def read(url,thumb):
+            return parse_publisher_catalogue(json.dumps({"publisherSource":source,"records":[
+                {"url":url,"title":"Wind turbines","thumbnail":thumb,
+                 "duration":72,"publishedAt":None}]}).encode())
+        image=source+"/video/abc_1/preview.jpg"
+        self.assertEqual(read(item,image)[0][1],item)
+        for url,thumb in [(item,source+"/page.jpg"),(item+"?session=x",image),
+                          (item+"#fragment",image),(source+"/details/",image),
+                          ("https://other.org/details/abc_1",image)]:
+            with self.subTest(url=url),self.assertRaises(ValueError):
+                read(url,thumb)
+
     def test_catalogue_rejects_cross_host_and_encoded_article(self):
         for url in ("https://other.org/video/one","https://example.org/%62log/video/one",
                     "https://example.org/articles/video/one"):

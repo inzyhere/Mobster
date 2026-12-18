@@ -548,21 +548,31 @@ class WatchTests(unittest.TestCase):
                    side_effect=[dominant,mixed,dominant,dominant,mixed]) as request:
             provider = next(p for p in providers() if p.name=='firecrawl')
             self.assertEqual(provider.interval,60)
-            for q in ('ocean currents','guitar lesson','art history','unseen tutorials','marine films'):
-                self.assertEqual(len(list(provider.lookup(q))), 5 if q in
-                                 ('ocean currents','art history','unseen tutorials') else 4)
-            self.assertEqual(request.call_count, 5)
+            queries=('ocean currents','ocean currents','art history','unseen tutorials','unseen tutorials')
+            for q,size in zip(queries,(5,4,5,5,4)):
+                self.assertEqual(len(list(provider.lookup(q))),size)
+            self.assertEqual(request.call_count,5)
             bodies=[json.loads(c.args[2]) for c in request.call_args_list]
             self.assertNotIn('excludeDomains',bodies[0])
             self.assertEqual(bodies[1]['excludeDomains'],['unseen.example.org'])
-            self.assertNotIn('excludeDomains',bodies[2]) # one-shot, even if filtered reply dominated
-            self.assertNotIn('excludeDomains',bodies[3]) # publisher explicitly named
-            self.assertEqual(bodies[4]['excludeDomains'],['unseen.example.org'])
-            self.assertEqual([b['query'] for b in bodies],
-                             [q+' video' for q in ('ocean currents','guitar lesson','art history',
-                                                    'unseen tutorials','marine films')])
+            self.assertNotIn('excludeDomains',bodies[2])
+            self.assertNotIn('excludeDomains',bodies[3])
+            self.assertNotIn('excludeDomains',bodies[4]) # explicit publisher name
+            self.assertEqual([b['query'] for b in bodies],[q+' video' for q in queries])
             self.assertTrue(all(c.args[1]=={'Content-Type':'application/json'} for c in request.call_args_list))
             self.assertTrue(all('includeDomains' not in b and 'scrapeOptions' not in b for b in bodies))
+
+    def test_dominant_publisher_never_filters_an_unrelated_search(self):
+        from backend.mobster.video_discovery_providers import AdaptiveFirecrawl
+        lookup=AdaptiveFirecrawl()
+        hits=[{'url':ORIGIN+'/watch/'+str(i)} for i in range(6)]
+        with patch('backend.mobster.video_discovery_providers.firecrawl',return_value=hits) as source:
+            lookup('ceramic pottery')
+            self.assertNotIn('ceramic pottery',str(lookup.pending))
+            lookup('weather forecasting')
+            self.assertEqual(source.call_args.kwargs['exclude_domains'],())
+            lookup('weather forecasting')
+            self.assertEqual(source.call_args.kwargs['exclude_domains'],('media.example.org',))
 
     def test_adaptive_diversity_requires_distinct_dominant_hints_and_does_not_retry(self):
         from backend.mobster.video_discovery_providers import AdaptiveFirecrawl
@@ -580,7 +590,7 @@ class WatchTests(unittest.TestCase):
             for q in ('ocean','guitar','forest'):
                 lookup(q)
             with self.assertRaises(TimeoutError):
-                lookup('marine biology')
+                lookup('forest')
             self.assertEqual(request.call_count,4)
             lookup('art history')
             bodies=[json.loads(c.args[2]) for c in request.call_args_list]
@@ -1512,6 +1522,20 @@ class DurableTests(unittest.TestCase):
             correct='marine biology lectures'
             rows,_=search_index(db,correct,0,10,public_index=True)
             self.assertEqual([r['url'] for r in rank(correct,rows)],[url])
+
+    def test_active_demand_precedes_old_metadata_and_respects_the_origin_wait(self):
+        from backend.mobster.video_frontier import enqueue_metadata_only
+        host='https://www.youtube.com'
+        old, fresh=[host+'/watch?v='+c*11 for c in 'az']
+        with self.connect() as db:
+            enqueue_metadata_only(db,[old],2)
+            db.execute("UPDATE mobster_video_watch_job SET due=now()-interval '3 minutes'")
+            key,_,_=self.service.consider(db,'weather forecasting',[])[1]
+            enqueue_metadata_only(db,[fresh],1,key)
+            db.execute("UPDATE mobster_video_crawl_source SET watch_after=now()+interval '45 seconds'")
+            self.assertIsNone(claim(db,public_metadata=True))
+            db.execute("UPDATE mobster_video_crawl_source SET watch_after=now()")
+            self.assertEqual(claim(db,public_metadata=True)[0],fresh)
 
     def test_topic_rank_precedes_opaque_url_order_in_a_single_nomination_batch(self):
         from backend.mobster.video_frontier import enqueue_metadata_only

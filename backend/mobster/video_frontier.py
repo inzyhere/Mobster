@@ -175,7 +175,13 @@ def claim(db, *, public_metadata=False):
               {html_gate}
               AND (s.lease_until IS NULL OR s.lease_until<=now())
               AND j.due<=statement_timestamp() AND (j.lease_until IS NULL OR j.lease_until<=now())
-            ORDER BY j.due - j.priority*interval '30 minutes',j.watch_url
+            ORDER BY j.due - j.priority*interval '30 minutes'
+              - CASE WHEN j.priority>0 AND EXISTS (
+                    SELECT 1 FROM mobster_video_validation v
+                    JOIN mobster_video_demand d USING(fingerprint)
+                    WHERE v.watch_url=j.watch_url AND v.deadline>now() AND d.expires_at>now()
+                ) THEN interval '1 hour' ELSE interval '0 seconds' END,
+              j.watch_url
             LIMIT 1 FOR UPDATE OF s,j SKIP LOCKED""")
         job = cur.fetchone()
         if job is None:
