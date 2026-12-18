@@ -154,6 +154,8 @@ def main():
                     before_total = db.execute("SELECT count(*) FROM mobster_public_video_search_document").fetchone()[0]
                     before_urls = {u for u, in db.execute("SELECT watch_url FROM mobster_public_video_search_document")}
                 first = request(query)
+                first_elapsed = time.monotonic()-start
+                first_hit = first_elapsed if first['results'] else None
                 result = first
                 polls = 0
                 # Combined results may appear from one fast input before the
@@ -166,6 +168,8 @@ def main():
                     time.sleep(2)
                     result = request(query)
                     polls += 1
+                    if first_hit is None and result['results']:
+                        first_hit = time.monotonic()-start
                 with connect() as db:
                     indexed = db.execute("SELECT count(*) FROM mobster_video_search_document").fetchone()[0]
                     visible = db.execute("SELECT count(*) FROM mobster_public_video_search_document").fetchone()[0]
@@ -184,6 +188,8 @@ def main():
                     new_served_evidence = [r for r in evidence if r['url'] in result_urls]
                 check = {"query":query,"initial_results":len(rank(query,before)),
                          "first_response_results":len(first['results']),
+                         "first_response_ms":round(first_elapsed*1000),
+                         "first_hit_ms":round(first_hit*1000) if first_hit is not None else None,
                          "first_discovery":first.get('discovery'),"discovery":result.get('discovery'),
                          "polls":polls,"indexed_total":indexed,"public_visible_total":visible,
                          "public_visible_before":before_total,"automatic_origins":origins,
@@ -191,7 +197,7 @@ def main():
                          "metadata_jobs":metadata[:30],"metadata_job_count":len(metadata),
                          "new_public_evidence":evidence[:30],"new_public_evidence_count":len(evidence),
                          "new_served_evidence":new_served_evidence,"results":[
-                             {"title":item["title"],"url":item["url"]} for item in result['results']],
+                             {"title":item["title"],"url":item["url"],"tier":item.get("relevance_tier")} for item in result['results']],
                          "result_domains": sorted({item["domain"] for item in result["results"]}),
                          "elapsed_ms":round((time.monotonic()-start)*1000)}
                 checks.append(check)
@@ -218,7 +224,11 @@ def main():
                         break
                 with connect() as db:
                     after = metadata_jobs(db)
-                print(json.dumps({'metadata_drain_final':after}),flush=True)
+                with connect() as db:
+                    confirmed = db.execute("""SELECT domain,title FROM mobster_public_video_search_document
+                        ORDER BY domain,title LIMIT 40""").fetchall()
+                print(json.dumps({'metadata_drain_final':after,'verified_public_titles':confirmed},
+                                 ensure_ascii=False),flush=True)
                 read_only = SearchGateway(None,enabled=True,public_index=True,rust_enabled=False,
                                           index_connection_factory=connect,cursor_secret=secret,
                                           discovery=None,live_wait=False)

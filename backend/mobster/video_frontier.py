@@ -38,14 +38,18 @@ def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False, hi
             # watch observer must independently establish primary video evidence.
             title = (hint_titles or {}).get(url)
             terms = ' '.join(tokens(title[:300])[:48])[:300] if isinstance(title, str) else None
-            cur.execute("""INSERT INTO mobster_video_watch_job(watch_url,origin,priority,hint_terms)
-                SELECT %s,%s,%s,%s WHERE
+            # now() is identical for the entire transaction. Use each
+            # statement's arrival time to keep the ranker's nomination order
+            # within a batch instead of sorting tied videos by opaque URL.
+            # Never move an existing due time, including a publisher backoff.
+            cur.execute("""INSERT INTO mobster_video_watch_job(watch_url,origin,priority,hint_terms,due)
+                SELECT %s,%s,%s,%s,statement_timestamp() WHERE
                     (SELECT count(*) FROM mobster_video_watch_job WHERE origin=%s)<2000
                     OR EXISTS(SELECT 1 FROM mobster_video_watch_job WHERE watch_url=%s)
                 ON CONFLICT(watch_url) DO UPDATE SET priority=greatest(
                     mobster_video_watch_job.priority,excluded.priority),
                     hint_terms=coalesce(excluded.hint_terms,mobster_video_watch_job.hint_terms)
-                WHERE mobster_video_watch_job.due<=now() OR
+                WHERE mobster_video_watch_job.due<=statement_timestamp() OR
                     (%s AND (mobster_video_watch_job.outcome IS NULL
                              OR mobster_video_watch_job.outcome='retry'))
                 RETURNING watch_url""", (url, origin, priority, terms or None, origin, url,
@@ -96,7 +100,7 @@ def promote_discovery_hints(db, terms, fingerprint, *, discovery_landing=False):
             SELECT j.watch_url,j.origin,j.priority,j.due
             FROM mobster_video_watch_job j
             JOIN mobster_video_crawl_source s USING(origin)
-            WHERE s.enabled AND s.watch_allowed AND j.due<=now()
+            WHERE s.enabled AND s.watch_allowed AND j.due<=statement_timestamp()
               AND j.hint_terms IS NOT NULL
               AND to_tsvector('simple',j.hint_terms) @@ plainto_tsquery('simple',%s)
               AND NOT EXISTS (
@@ -170,7 +174,7 @@ def claim(db, *, public_metadata=False):
             WHERE s.enabled AND s.watch_allowed AND s.watch_after<=now()
               {html_gate}
               AND (s.lease_until IS NULL OR s.lease_until<=now())
-              AND j.due<=now() AND (j.lease_until IS NULL OR j.lease_until<=now())
+              AND j.due<=statement_timestamp() AND (j.lease_until IS NULL OR j.lease_until<=now())
             ORDER BY j.due - j.priority*interval '30 minutes',j.watch_url
             LIMIT 1 FOR UPDATE OF s,j SKIP LOCKED""")
         job = cur.fetchone()

@@ -3,7 +3,7 @@
 Query text lives only for the bounded lookup; after a crash, a new request
 can reclaim an expired lookup. Once discovered, watch jobs survive restarts.
 """
-from concurrent.futures import ThreadPoolExecutor, as_completed, wait
+from concurrent.futures import ThreadPoolExecutor, FIRST_COMPLETED, wait
 from datetime import datetime, timezone, timedelta
 from hashlib import sha256
 import hmac
@@ -87,6 +87,31 @@ def discovery_candidates(query, rows, *, expand=False):
             landings[host]=(score,hit)
     selected=sorted(landings.items(),key=lambda item:(item[0] in represented,-item[1][0]))
     return result + [hit for _,(_,hit) in selected[:4]]
+
+
+def ready_lookups(tasks, timeout=8):
+    """Stream web nominations as they arrive, before slow catalogue validation.
+
+    A single deadline covers every lookup. A socket that outlives it keeps
+    its worker slot until completion and cannot publish a late response.
+    """
+    deadline = time.monotonic() + timeout
+    pending = set(tasks)
+    catalogue = []
+    while pending:
+        done, pending = wait(pending, timeout=max(0, deadline-time.monotonic()),
+                             return_when=FIRST_COMPLETED)
+        if not done:
+            break
+        for task in sorted(done, key=lambda f: tasks[f].name):
+            if tasks[task].web_hints:
+                yield task
+            else:
+                catalogue.append(task)
+    for task in pending:
+        task.cancel()
+        logging.warning('Video discovery provider=%s lookup deadline', tasks[task].name)
+    yield from catalogue
 
 
 def reserve(db, provider):
@@ -299,13 +324,7 @@ class Discovery:
             withheld = False
             web_attempts = 0
             web_indexed = 0
-            # Bound catalogue lookup separately from downstream validation.
-            # Slow validation must not discard already-completed provider replies.
-            completed, pending = wait(tasks, timeout=8)
-            for task in pending:
-                task.cancel()
-                logging.warning('Video discovery provider=%s lookup deadline', tasks[task].name)
-            for task in as_completed(completed):
+            for task in ready_lookups(tasks):
                 provider = tasks[task]
                 try:
                     hints = task.result()
@@ -475,6 +494,7 @@ class Discovery:
     def maintain(self):
         next_scan = 0
         pause = 5
+        active = set()
         while not self.stopping.is_set():
             try:
                 self.wake.clear()
@@ -483,20 +503,38 @@ class Discovery:
                 if time.monotonic() >= next_scan:
                     next_scan = time.monotonic() + 60
                     self.scan()
-                # Every task claims a job through the same transactional
-                # queue. Source lease/cooldown enforces host fairness.
                 public_metadata = (self.public_index and
                     os.getenv('MOBSTER_WEB_STRICT_ADMISSION', 'false').lower() != 'true')
-                tasks = [self.watch_pool.submit(run_one, self.connect, public_metadata=True)
-                         if public_metadata else self.watch_pool.submit(run_one, self.connect)
-                         for _ in range(3)]
-                processed = [task.result() for task in as_completed(tasks)]
-                if any(processed):
+                # Each slot independently returns to the same leased queue.
+                # An idle slot waits for real work instead of spinning while
+                # a different publisher is still responding.
+                for _ in range(3-len(active)):
+                    if public_metadata:
+                        task = self.watch_pool.submit(run_one, self.connect, public_metadata=True)
+                    else:
+                        task = self.watch_pool.submit(run_one, self.connect)
+                    active.add(task)
+                    task.add_done_callback(self._watch_finished)
+                done, active = wait(active, return_when=FIRST_COMPLETED)
+                processed = False
+                for task in done:
+                    try:
+                        processed |= bool(task.result())
+                    except Exception as exc:
+                        logging.warning('Watch job deferred=%s', type(exc).__name__)
+                if processed:
                     pause = 5
                     continue
             except Exception:
                 logging.warning('Video maintenance deferred')
-            pause = 5 if self.wake.wait(pause) else min(360, pause * 2)
+            # An idle worker must still honour the next scheduled scan.
+            delay = min(pause, max(0, next_scan-time.monotonic()))
+            pause = 5 if self.wake.wait(delay) else min(60, pause * 2)
+
+    def _watch_finished(self, task):
+        # A miss must not wake another empty claim in a busy loop.
+        if not task.cancelled() and task.exception() is None and task.result():
+            self.wake.set()
 
     def scan(self):
         from .video_crawl_runner import run_round, nominate_indexed_origins

@@ -55,6 +55,23 @@ def parse(html):
 
 
 class WatchTests(unittest.TestCase):
+    def test_ready_web_lookup_is_available_before_the_slowest_provider(self):
+        from concurrent.futures import Future
+        from backend.mobster.video_demand import ready_lookups
+        fast, slow, catalogue = Future(), Future(), Future()
+        catalogue.set_result([])
+        fast.set_result([])
+        stream = ready_lookups({slow:Provider('slow',None,5,web_hints=True),
+                                catalogue:Provider('catalogue',None,5),
+                                fast:Provider('fast',None,5,web_hints=True)},timeout=1)
+        self.assertIs(next(stream),fast)
+        self.assertFalse(slow.done())
+        slow.set_result([])
+        self.assertEqual(list(stream),[slow,catalogue])
+        blocked = Future()
+        self.assertEqual(list(ready_lookups({blocked:Provider('blocked',None,5)},0)),[])
+        self.assertTrue(blocked.cancelled())
+
     def test_scheduled_wake_only_after_reservation(self):
         from contextlib import nullcontext
         db = object()
@@ -1495,6 +1512,21 @@ class DurableTests(unittest.TestCase):
             correct='marine biology lectures'
             rows,_=search_index(db,correct,0,10,public_index=True)
             self.assertEqual([r['url'] for r in rank(correct,rows)],[url])
+
+    def test_topic_rank_precedes_opaque_url_order_in_a_single_nomination_batch(self):
+        from backend.mobster.video_frontier import enqueue_metadata_only
+        from backend.mobster.video_demand import discovery_candidates
+        first='https://www.youtube.com/watch?v=zzzzzzzzzzz'
+        second='https://www.youtube.com/watch?v=aaaaaaaaaaa'
+        hits=[row('Marine life documentary',second,provider='web'),
+              row('Ocean currents',first,provider='web')]
+        ordered=discovery_candidates('ocean currents',hits,expand=True)
+        self.assertEqual([h['url'] for h in ordered],[first,second])
+        with self.connect() as db:
+            self.assertEqual(enqueue_metadata_only(db,[h['url'] for h in ordered],2),2)
+            job=claim(db,public_metadata=True)
+            self.assertEqual(job[0],first)
+            self.assertIsNone(claim(db,public_metadata=True))
 
     def test_metadata_jobs_survive_shared_budget_and_demand_expiry_without_html(self):
         from hashlib import sha256

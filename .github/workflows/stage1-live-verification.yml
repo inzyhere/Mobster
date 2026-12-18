@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [combined]
+        mode: [web-only]
     env:
       PYTHONUNBUFFERED: '1'
       PYTHONPATH: ${{ github.workspace }}:${{ github.workspace }}/backend:${{ github.workspace }}/search-engine/tools
@@ -57,12 +57,52 @@ jobs:
           command -v postgres
           python -c 'from backend.tests.native_postgres import native_available; assert native_available()'
           python -m unittest -v backend.tests.test_video_demand backend.tests.test_video_provider_admission backend.tests.test_video_open_web backend.tests.test_video_sitemap_crawler backend.tests.test_video_maintenance_trigger
-      - name: Actual search requests starting from an empty index (portable metadata cooldown predicate)
+      - name: Actual search requests starting from an empty index (ranked nominations, both independent web inputs)
         shell: bash
         run: |
           set -euo pipefail
           unset DATABASE_URL MOBSTER_DATABASE_URL
-          python -u search-engine/tools/verify_real_discovery.py --${{ matrix.mode }} --web-input freeserp --drain-metadata-seconds 105 \
+          python -u search-engine/tools/verify_real_discovery.py --${{ matrix.mode }} --web-input freeserp --web-input firecrawl --drain-metadata-seconds 105 \
             --query "independent animated short films" \
             --query "how do glaciers shape valleys" \
             --query "jazz guitar fingerstyle lesson"
+
+  regressions:
+    if: github.repository == 'inzyhere/UniversalVideoExtractor' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [backend, crawler, rust]
+    env:
+      PYTHONPATH: ${{ github.workspace }}:${{ github.workspace }}/backend:${{ github.workspace }}/search-engine/tools
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        if: matrix.suite != 'rust'
+        with:
+          python-version: '3.12'
+      - name: Run full native backend or crawler suite in disposable environment
+        if: matrix.suite != 'rust'
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset DATABASE_URL MOBSTER_DATABASE_URL MOBSTER_MIGRATION_DATABASE_URL
+          sudo apt-get update -o Acquire::Retries=2
+          sudo apt-get install -y --no-install-recommends postgresql postgresql-contrib
+          pg_bin="$(find /usr/lib/postgresql -path '*/bin/initdb' -type f | sort -V | tail -n 1)"
+          test -n "$pg_bin"
+          export PATH="$(dirname "$pg_bin"):$PATH"
+          python -m pip install --disable-pip-version-check -r backend/requirements.txt
+          if [ "${{ matrix.suite }}" = backend ]; then
+            python -m unittest discover -s backend/tests -v
+          else
+            python -m unittest discover -s search-engine/tools -v
+          fi
+      - name: Run Rust frontier and search tests
+        if: matrix.suite == 'rust'
+        working-directory: search-engine/node
+        run: cargo test --all-targets --jobs 3
