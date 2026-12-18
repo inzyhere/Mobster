@@ -142,8 +142,9 @@ jobs:
           fi
           # Let the pinned Android plugin resolve its own platform revision.
           gradle --version
-          python -c 'import sys; assert sys.version_info[:2] == (3,11)'
-          gradle --no-daemon --max-workers=2 --console=plain -PMOBSTER_BUILD_PYTHON="$(command -v python)" \
+          build_python="$pythonLocation/bin/python3.11"
+          "$build_python" --version
+          gradle --no-daemon --max-workers=2 --console=plain -PMOBSTER_BUILD_PYTHON="$build_python" \
             :app:compileDebugKotlin -x :app:processDebugGoogleServices
 
   regressions:
