@@ -82,7 +82,7 @@ native evidence below for scope and limitations.
 
 | Stage | Current disposition |
 | --- | --- |
-| 1 | ACTIVE: durable metadata candidate recovery implemented, isolated CI #9 native step passed; live #9 pending. Last complete live #7: 9/9 calls, 29 origins/37 jobs/2 records on 2 domains, 0/3 serving. Independent-only #5 also 0/3; Google live access unverified |
+| 1 | ACTIVE: isolated CI #9 passed 111 native tests, 9/9 live lookups, 31 origins/59 jobs incl. 12 durable metadata jobs; actual deferred verification succeeded. 0/3 immediate and 0/3 late serving; independent-only #5 also 0/3, Google live access unverified |
 | 2 | PARTIAL: native frontier demonstrated; scaling/recovery integration outstanding |
 | 3 | PARTIAL: native snapshot projection demonstrated; continuous coverage not proved |
 | 4 | PARTIAL: existing recrawl scheduling; longitudinal verification outstanding |
@@ -2906,11 +2906,33 @@ Implementation 9ed5f3a, portable SQL correction 098c5f9. CI #8
 (50218759220) failed native tests because the runtime did not support
 ends_with(text,unknown); replaced with a portable suffix predicate and
 reran the same suite. CI #9 (50218931738) native regression step passed
-(111 tests expected from the unchanged test inventory). Includes mocked
+(111/111 tests in 4.888 seconds). Includes mocked
 publisher responses in a real disposable database: shared cooldown,
 late demand coalescing, demand expiry/restart, verification, strict/sitemap
 exclusion, withdrawal, disabled source and atomic link expansion.
-Live search step pending. Added a bounded post-query observation window
+Added a bounded post-query observation window
 with read-only gateway checks, no seed records, clock changes or forced
 worker wakes; retain the immediate cold-query gate independently. No
 Google live access, production change, merge, APK or paid service.
+
+Actual CI #9 (098c5f9):
+https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50218931738
+111/111 native tests passed in 4.888 s. All nine external lookups succeeded.
+At the final cold-query snapshot: 31 automatically identified origins,
+59 persistent watch jobs (24 pending, 21 retry, 12 withdrawn, 2 review),
+43 topic hints, 3 stored documents and 2 public-view records across 2
+domains; 12 metadata-only jobs (1 verified, 11 pending with zero failures
+and a 12-second shared host wait). Earlier snapshots had 4 then 6 such
+jobs retained, not discarded. The actual scheduled worker subsequently
+verified a second metadata-only video without a new query, forced wake,
+manual clock advance or lowered publisher cooldown. At the separate
+post-query snapshot, 2 metadata jobs were verified and 10 pending, all
+zero failures, respecting the next 89-second shared host wait. The late
+total public corpus was not separately measured. This establishes the
+specific durable deferral and retry path with real publisher responses.
+All three actual query responses remained empty (25.363/26.865/25.167 s),
+and all three read-only late gateway queries also remained empty. Run
+exit 1; release gate false. Further work must focus on actual relevant
+independent video acquisition and current-demand prioritization, not
+incrementing the queue size or compromising publisher rules. No Stage 1
+completion, production or paid changes, Google live access, merge or APK.
