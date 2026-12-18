@@ -16,7 +16,7 @@ import uuid
 
 from .video_discovery_providers import Provider, crawlable_hint, lookup_phrase, providers, public_words
 from .video_frontier import enqueue, enqueue_indexed, promote_discovery_hints, run_one
-from .video_search import episode, identity, rank, row, tokens, _EPISODE
+from .video_search import episode, identity, rank, row, tokens, _EPISODE, topic_query
 from .video_watch import landing_target, target
 
 
@@ -52,7 +52,7 @@ def discovery_candidates(query, rows, *, expand=False):
     from urllib.parse import urlsplit
     known = {identity(hit['url']) for hit in ranked}
     represented = {urlsplit(hit['url']).hostname.removeprefix('www.') for hit in ranked}
-    topic = set(tokens(query))
+    topic = set(tokens(topic_query(query)))
     buckets = {}
     for hit in video_hints:
         url = hit['url']
@@ -299,7 +299,7 @@ class Discovery:
         # Rust snapshots and approved sitemaps can already contain an exact
         # match that is missing a current decision. Revisit it ahead of
         # unrelated background work, even when all network providers fail.
-        terms = tokens(_EPISODE.sub(' ', query)) or tokens(query)
+        terms = tokens(_EPISODE.sub(' ', topic_query(query))) or tokens(query)
         if not terms:
             return 0
         from .video_index import retrieval_source
@@ -432,7 +432,12 @@ class Discovery:
                                 state = 'partial' if queued_total or web_indexed or admitted else 'unavailable'
                                 return state
                             verified = verify_archive(hit)
-                            if verified is None or not rank(query, [row(verified[4], verified[1], provider='verified')]):
+                            if verified is None:
+                                continue
+                            candidate = row(verified[4], verified[1], provider='verified')
+                            if len(verified)>10 and verified[10]:
+                                candidate['_publisher_description'] = verified[10]
+                            if not rank(query, [candidate]):
                                 continue
                             with self.connect() as db, db.cursor() as cur:
                                 cur.execute("""SELECT 1 FROM mobster_video_demand

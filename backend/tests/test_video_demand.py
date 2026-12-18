@@ -181,6 +181,12 @@ class WatchTests(unittest.TestCase):
             archive_page(None,'show name season 1 episode 6',0,20,discovery_recall=True)
             numbered=parse_qs(urlsplit(fetch.call_args.args[1]).query)
             self.assertNotIn(' OR ',numbered['q'][0])
+            archive_page(None,'how do glaciers shape valleys',0,20,discovery_recall=True)
+            question=parse_qs(urlsplit(fetch.call_args.args[1]).query)
+            self.assertNotIn('title:"how"',question['q'][0])
+            self.assertNotIn('title:"do"',question['q'][0])
+            self.assertIn('title:"glaciers"',question['q'][0])
+            self.assertIn('title:"valleys"',question['q'][0])
         candidate=row('Animated short films','https://archive.org/details/test',provider='candidate')
         self.assertTrue(rank(phrase,[candidate]))
         self.assertFalse(rank('independent animated short films',[row(
@@ -962,6 +968,34 @@ class DurableTests(unittest.TestCase):
                 fresh: (True, True, False, 'open-web')})
             self.assertEqual(enqueue(db, [fresh+'/watch/1', disabled+'/watch/1'], 0), 1)
             self.assertEqual(coverage(db)['general'], 0)
+
+    def test_natural_question_topic_matches_retrieval_and_ranking(self):
+        from backend.mobster.video_search import topic_query
+        from backend.mobster.video_index import search_index
+        from backend.mobster.video_provider_admission import persist_public_watch
+        query='how do glaciers shape valleys'
+        self.service.public_index=True
+        self.assertEqual(topic_query(query),'glaciers shape valleys')
+        self.assertEqual(topic_query('How do you do'),'How do you do')
+        self.assertEqual(topic_query('how do glaciers shape valleys 2025'),'how do glaciers shape valleys 2025')
+        origin='https://public.example.org'
+        names=('How do resident opinions shape community programs',
+               'Glaciers shape valleys','How do glaciers shape valleys','Glacier processes')
+        with self.connect() as db:
+            for i,title in enumerate(names):
+                url=origin+'/watch/'+str(i)
+                description='How glaciers shape valleys over time' if i==3 else None
+                record=(identity(url),url,url,'public.example.org',title,
+                        origin+'/cover.jpg',180,None,None,None,description)
+                persist_public_watch(db,record)
+            rows,_=search_index(db,query,0,10,public_index=True)
+            ranked=rank(query,rows)
+            self.assertEqual(ranked[0]['title'],names[2])
+            self.assertEqual({r['title'] for r in ranked},set(names[1:]))
+        self.assertFalse(rank(query,[row(names[0],origin+'/watch/0',provider='candidate')]))
+        with patch.object(self.service,'start'):
+            result=self.search(query)
+            self.assertEqual({r['title'] for r in result['results']},set(names[1:]))
 
     def test_public_metadata_search_without_positive_review(self):
         from backend.mobster.video_index import search_index

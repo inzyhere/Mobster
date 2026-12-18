@@ -181,8 +181,11 @@ def verify_archive(hit, *, fetcher=fetch, sleeper=time.sleep):
                     duration=max(lengths), provider='Internet Archive')
     if not candidate or not specific_video_metadata(candidate['title'], url, thumbnail):
         return None
+    from .crawled_video_snapshot import normalized_description
+    description=normalized_description(meta.get('description'))
     return (identity(url), url, endpoint, 'archive.org', candidate['title'],
-            thumbnail, max(lengths), None, *(episode(candidate['title']) or (None, None)))
+            thumbnail, max(lengths), None, *(episode(candidate['title']) or (None, None)),
+            description)
 
 
 def verify_public_watch(hit, *, observer=None):

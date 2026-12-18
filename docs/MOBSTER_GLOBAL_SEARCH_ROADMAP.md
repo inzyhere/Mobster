@@ -82,7 +82,7 @@ native evidence below for scope and limitations.
 
 | Stage | Current disposition |
 | --- | --- |
-| 1 | ACTIVE: isolated CI #5 passed 107 native tests in both web-only and combined modes; web-only 29 origins/37 jobs/1 indexed record, combined 13 origins/20 jobs/1 indexed record, both 0/3 serving; live Google access unverified |
+| 1 | ACTIVE: isolated CI #6 passed 108 native tests, combined 30 origins/57 jobs/4 verified public records on 2 domains, 0/3 serving; independent-only #5 also 0/3, Google live access unverified |
 | 2 | PARTIAL: native frontier demonstrated; scaling/recovery integration outstanding |
 | 3 | PARTIAL: native snapshot projection demonstrated; continuous coverage not proved |
 | 4 | PARTIAL: existing recrawl scheduling; longitudinal verification outstanding |
@@ -2807,3 +2807,45 @@ broad query uses the endpoint's default search order. Re-run the same
 combined test from an empty index, with the independent-only CI #5
 result separately retained and unpassed. Combined results cannot
 establish independent-open-web coverage. No production or paid changes.
+
+
+Actual isolated CI #6 (f912492):
+https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50216145010
+108/108 native tests passed (5.366 s). All nine live input requests
+succeeded; Archive returned 9, 7, 1 ranked hints (17 total versus zero
+in #5). First query still had no independently admitted Archive result.
+Second admitted two actual videos unrelated to glaciers ("How do
+resident opinions shape community programs?" and "Carrie Mae Weems:
+How do you shape an idea?"). Third admitted a jazz guitar lesson
+whose title lacks the requested fingerstyle qualifier. None was returned
+by serving retrieval. A real linked trailer was also indexed but unserved.
+Final 30 origins, 57 durable jobs (12 withdrawn, 27 pending, 18 retry),
+4 verified public records on 2 domains, 0/3 nonempty, 0 served domains;
+elapsed 25.331/25.175/25.180 seconds. These were separately independently
+verified public videos, but acquisition relevance failed: interrogative
+framing words were counted as substantive matches. Do not claim result
+coverage improved.
+
+### Shared-contract defect — question framing and verified context
+
+Audit of native #6 logs, existing query rank, SQL index candidate
+retrieval, demand scheduling and Archive item verifier confirms a
+cross-stage shared defect: question framing ("how do") contributed two
+of the three matching words to irrelevant catalogue recall. Fix before
+more acquisition by a conservative shared topic projection for
+recognized leading English question frames only with at least three
+remaining content terms and no digits. Retain original query and
+exact original title priority; no changes to numbered, short and
+non-question queries, privacy gate, or interactive provider lookup.
+Use the same projection in demand recall/hint promotion, canonical
+SQL submitted search and the canonical ranker/context matching.
+Preserve all actual topic terms for serving candidate retrieval.
+Archive context must come from the independently fetched publisher
+movie metadata, bounded using the existing description contract,
+not external search snippet. Use that verified context in the existing
+ranker before persistence. Native tests demonstrate rejecting the
+actual false-positive pattern, retrieval/ranking agreement including
+exact-question title ordering and context, preserving numbers and
+short titles, and bounded independently verified description.
+This is a confirmed shared-contract defect, not permission to begin
+unrelated Stage 5 work or lower the Stage 1 release gate.

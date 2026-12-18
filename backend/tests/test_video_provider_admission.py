@@ -80,6 +80,12 @@ class ArchiveAdmissionTests(unittest.TestCase):
         self.assertEqual(calls, ['https://archive.org/robots.txt',
                                  'https://archive.org/metadata/ocean-test'])
 
+    def test_verified_archive_description_is_bounded_publisher_metadata(self):
+        record,_=self.verify(changes={'description':'Glaciers shape valleys'})
+        self.assertEqual(record[10],'Glaciers shape valleys')
+        record,_=self.verify(changes={'description':'x'*1025})
+        self.assertIsNone(record[10])
+
     def test_public_metadata_does_not_require_media_reuse_license(self):
         for license_url in (None, 'https://creativecommons.org/licenses/by-nc/4.0/'):
             with self.subTest(license_url=license_url):

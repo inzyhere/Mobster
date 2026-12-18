@@ -13,7 +13,7 @@ import unicodedata
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from urllib.parse import urlsplit
-from .video_search import public_url,document_page,row,identity,episode,tokens,_EPISODE,watch_page,specific_video_metadata,cjk_query_parts,suggestion_terms,season_intent,entity_terms,contextual_query
+from .video_search import public_url,document_page,row,identity,episode,tokens,_EPISODE,watch_page,specific_video_metadata,cjk_query_parts,suggestion_terms,season_intent,entity_terms,contextual_query,topic_query
 from .video_query_expansion import concept_groups, spelling_tsquery
 
 MAX_XML=10*1024*1024
@@ -144,7 +144,7 @@ def search_index(connection,query,page,count,*,safe_only=False,public_index=Fals
     if type(page) is not int or not 0<=page<=100 or type(count) is not int or not 1<=count<=20:
         raise ValueError("invalid index page")
     requested_season=season_intent(query)
-    terms=entity_terms(query) if requested_season is not None else tokens(query)
+    terms=entity_terms(query) if requested_season is not None else tokens(query if suggestions else topic_query(query))
     if not terms: return [],False
     term=" ".join(terms[:24])
     season,number=episode(query) or (None,None)

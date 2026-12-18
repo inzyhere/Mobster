@@ -207,7 +207,8 @@ def archive_page(opener,query,page,count,*,discovery_recall=False):
     # of a natural-language request. One bounded documented Boolean query,
     # not additional requests. Original full-query rank and publisher
     # verification are unchanged; numbered/structured intents stay exact.
-    unique=list(dict.fromkeys(terms))
+    projected=topic_query(literal) if discovery_recall else literal
+    unique=list(dict.fromkeys(tokens(projected) if projected!=literal else terms))
     broad=discovery_recall and len(unique)>=3 and not any(ch.isdigit() for ch in literal)
     if broad:
         recall_terms=unique[:6]
@@ -253,6 +254,23 @@ def tokens(value):
         word="".join(current)
         if word not in _STOP: out.append(word)
     return out
+
+
+def topic_query(query):
+    """Conservative topic projection of an ordinary natural-language question.
+
+    Drop only a recognized leading question frame, never a topic/entity
+    word. Preserve numbered intents, short titles, other scripts and the
+    original query for exact-title scoring and privacy accounting.
+    """
+    if any(ch.isdigit() for ch in query):
+        return query
+    normalized=unicodedata.normalize("NFKC",query).strip()
+    match=re.match(r"^(?:how (?:do|does|did|can|could|to)|why (?:do|does|did|can)|what (?:is|are))\s+(.+)$",
+                   normalized,re.I)
+    if match and len(tokens(match.group(1)))>=3:
+        return match.group(1)
+    return query
 
 
 def episode(value):
@@ -312,7 +330,7 @@ def relevance(query,candidate):
             normalized_query=unicodedata.normalize("NFKC",query).casefold().strip()
             normalized_title=unicodedata.normalize("NFKC",title).casefold().strip()
             return 90 if normalized_query==normalized_title else 75
-    q=entity_terms(query) if requested_season is not None else tokens(query)
+    q=entity_terms(query) if requested_season is not None else tokens(topic_query(query))
     t=entity_terms(title) if requested_season is not None else tokens(title)
     if not q: q=tokens(query)
     if not q: return None
@@ -344,6 +362,9 @@ def relevance(query,candidate):
     # the query. Keep equal scores stable for upstream quality signals.
     if not requested and t==q:
         score+=10
+    if not requested and requested_season is None and topic_query(query)!=query and t==tokens(query):
+        # An exact original question-title remains stronger than a topic match.
+        score=max(score,100)
     if requested_season is not None and not requested:
         score+=30
     if requested:
@@ -438,7 +459,7 @@ def contextual_relevance(query,item):
     description=item.get("_publisher_description")
     if not isinstance(description,str) or not description or not contextual_query(query):
         return None
-    words=set(tokens(query))
+    words=set(tokens(topic_query(query)))
     title_words=set(tokens(item["title"]))
     description_words=set(tokens(description))
     combined=title_words|description_words
@@ -446,7 +467,7 @@ def contextual_relevance(query,item):
         return 28
     # Known aliases can be mixed independently across languages and fields;
     # all original concepts still have to match. Never translate unknown names.
-    query_words=tokens(query)
+    query_words=tokens(topic_query(query))
     if expanded_match(query_words,combined) and not expanded_match(query_words,title_words):
         return 27
     return None
