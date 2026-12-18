@@ -117,6 +117,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.9.3'
@@ -139,7 +142,9 @@ jobs:
           fi
           # Let the pinned Android plugin resolve its own platform revision.
           gradle --version
-          gradle --no-daemon --max-workers=2 --console=plain :app:compileDebugKotlin -x :app:processDebugGoogleServices
+          python -c 'import sys; assert sys.version_info[:2] == (3,11)'
+          gradle --no-daemon --max-workers=2 --console=plain -PMOBSTER_BUILD_PYTHON="$(command -v python)" \
+            :app:compileDebugKotlin -x :app:processDebugGoogleServices
 
   regressions:
     if: github.repository == 'inzyhere/UniversalVideoExtractor' && github.event.repository.private == false
