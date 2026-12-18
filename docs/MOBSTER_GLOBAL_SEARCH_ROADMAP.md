@@ -82,7 +82,7 @@ native evidence below for scope and limitations.
 
 | Stage | Current disposition |
 | --- | --- |
-| 1 | ACTIVE: isolated CI #6 passed 108 native tests, combined 30 origins/57 jobs/4 verified public records on 2 domains, 0/3 serving; independent-only #5 also 0/3, Google live access unverified |
+| 1 | ACTIVE: isolated CI #7 passed 110 native tests, 9/9 live input calls, 29 origins/37 jobs/2 verified public records on 2 domains; question false-positive admissions removed, 0/3 serving; independent-only #5 also 0/3, Google live access unverified |
 | 2 | PARTIAL: native frontier demonstrated; scaling/recovery integration outstanding |
 | 3 | PARTIAL: native snapshot projection demonstrated; continuous coverage not proved |
 | 4 | PARTIAL: existing recrawl scheduling; longitudinal verification outstanding |
@@ -2849,3 +2849,34 @@ exact-question title ordering and context, preserving numbers and
 short titles, and bounded independently verified description.
 This is a confirmed shared-contract defect, not permission to begin
 unrelated Stage 5 work or lower the Stage 1 release gate.
+
+
+Actual isolated CI #7 (9cd565f):
+https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50216893712
+110/110 native regressions passed (5.775 s). All nine actual lookup
+requests succeeded. Archive returned 9/0/1 ranked hints, eliminating
+the previous glacier-query seven framing-word matches and both unrelated
+public video admissions. FreeSerp returned 12/10/12 hints; the corrected
+glacier topic rank recognized 2 relevant hints rather than 1 previously.
+Sepia returned 4/7/5 hints, none ranked relevant. First query independently
+indexed the linked "Dear Basketball Trailer - Oscar Shorts 2018" and
+third indexed "MDBG Delta Blues Guitar Lesson: Jazz, Django Reinhardt:
+TEARS"; neither matched the strict serving retrieval. Second query
+indexed no record and did not admit either previously observed unrelated
+video. Final 29 automatically nominated origins, 37 durable watch jobs
+(4 pending, 11 withdrawn, 22 retry), 37 topical hints, 2 independently
+verified public records across 2 domains, zero served domains. Actual
+query elapsed 25.329/26.997/25.146 s, all initially empty and all final
+results empty; exit 1. Question defect is native- and live-verified for
+the observed false-positive admission, but serving coverage is not
+improved. Records and counts are isolated-run measurements, not
+production corpus growth. No Google credential or live Google access,
+manual index, new paid service, merge, APK or production change.
+Stop treating hint-count gains as stage completion. Remaining high-
+priority concrete blocker: metadata-only child candidates are dropped
+when the existing shared publisher reservation is held (e.g. the earlier
+verified YouTube document link consumed the budget before RGS was
+observed). Preserve these as independently revalidated durable jobs
+in the existing frontier instead of bypassing quota or creating a
+parallel crawler. Independent video-specific search inputs and actual
+broad-query relevance remain unpassed; 0/8 stages fully verified.
