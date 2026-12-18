@@ -23,7 +23,7 @@ NS={"s":"http://www.sitemaps.org/schemas/sitemap/0.9",
     "v":"http://www.google.com/schemas/sitemap-video/1.1"}
 
 
-def parse_sitemap(raw,sitemap_url):
+def parse_sitemap(raw,sitemap_url,*,on_video_hint=None):
     sitemap=public_url(sitemap_url)
     if not sitemap or not isinstance(raw,bytes) or len(raw)>MAX_XML:
         raise ValueError("invalid publisher sitemap")
@@ -38,8 +38,12 @@ def parse_sitemap(raw,sitemap_url):
     host=urlsplit(sitemap).hostname
     documents={}
     for node in root.findall("s:url",NS):
-        watch=public_url(node.findtext("s:loc",default="",namespaces=NS))
-        if not watch_page(watch) or urlsplit(watch).hostname!=host:
+        raw_watch=node.findtext("s:loc",default="",namespaces=NS)
+        watch=public_url(raw_watch)
+        if not watch or urlsplit(watch).hostname!=host:
+            continue
+        conventional=watch_page(watch)
+        if not conventional and on_video_hint is None:
             continue
         videos=node.findall("v:video",NS)
         # Primary-purpose conservative admission: a single video per URL.
@@ -60,6 +64,12 @@ def parse_sitemap(raw,sitemap_url):
         candidate=row(field("title"),watch,thumbnail=thumb,duration=field("duration"),
             published=field("publication_date"),provider="Mobster Index")
         if not candidate: continue
+        if not conventional:
+            # A publisher can use any path for a video. A nonstandard URL
+            # must pass live validation before a document can be created.
+            if raw_watch==watch and specific_video_metadata(candidate["title"],watch,thumb):
+                on_video_hint(watch,candidate["title"])
+            continue
         date=None
         if candidate["published_at"]:
             try:

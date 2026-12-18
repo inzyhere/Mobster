@@ -726,14 +726,24 @@ class DurableTests(unittest.TestCase):
         self.addCleanup(self.service.network.shutdown)
         self.addCleanup(self.service.watch_pool.shutdown)
 
-    def search(self, query='ocean currents', **params):
+    def search(self, query='ocean currents', *, live_wait=False, **params):
         api = SearchGateway(None, enabled=True, safe_only=True, public_index=self.service.public_index, index_connection_factory=self.connect,
-                            cursor_secret=b'x'*32, discovery=self.service)
+                            cursor_secret=b'x'*32, discovery=self.service,live_wait=live_wait)
         status = []
         body = api(dict(PATH_INFO='/search', REQUEST_METHOD='GET', QUERY_STRING=urlencode(dict(q=query, **params))),
                    lambda code, headers: status.append(code))
         self.assertEqual(status, ['200 OK'])
         return json.loads(body[0])
+
+    def test_fast_provider_completion_keeps_android_polling_for_pending_publisher(self):
+        with patch.object(self.service,'start'):
+            first=self.search(live_wait=True)
+            self.assertEqual((first['discovery'],first['results']),('discovering',[]))
+            self.assertTrue(run_one(self.connect,lambda *_:(parse(page()),2)))
+            polled=self.search(live_wait=True)
+            self.assertEqual(polled['discovery'],'partial')
+            self.assertEqual([r['url'] for r in polled['results']],[URL])
+            self.assertEqual(len(self.calls),1)
 
     def test_external_schedule_shares_global_hourly_budget(self):
         other = Discovery(self.connect, b'x'*32, [])
@@ -1697,6 +1707,43 @@ class DurableTests(unittest.TestCase):
         self.assertEqual(calls[-2:],['https://fresh-publisher.example.org/robots.txt',child])
         with self.connect() as db:
             self.assertEqual(db.execute('SELECT watch_url FROM mobster_public_video_search_document').fetchall(),[(child,)])
+
+    def test_sitemap_opaque_hint_survives_checkpoint_and_waits_for_page_evidence(self):
+        from backend.mobster import video_crawl_runner as crawler
+        from backend.mobster.video_sitemap_crawler import harvest
+        from backend.tests.test_video_sitemap_crawler import VIDEO
+        url=ORIGIN+'/programme/173'
+        xml=VIDEO.replace(b'https://example.org',ORIGIN.encode()).replace(b'/watch/one',b'/programme/173')
+        def read(u,*args):
+            if u.endswith('robots.txt'):
+                return b'User-agent: *\nDisallow: /private/\n'
+            return xml
+        def harvest_local(*args,**kw):
+            return harvest(*args,fetcher=read,sleeper=lambda _:None,**kw)
+        report=crawler.run_round(self.connect,max_sources=1,harvester=harvest_local)
+        self.assertEqual(report[0]['declared_hints_observed'],1)
+        with self.connect() as db:
+            self.assertEqual(db.execute("SELECT watch_url,hint_terms FROM mobster_video_watch_job").fetchall(),
+                             [(url,'moon')])
+            self.assertEqual(db.execute("SELECT count(*) FROM mobster_video_search_document").fetchone()[0],0)
+            db.execute("UPDATE mobster_video_crawl_source SET next_due_at=now(),watch_after=now()")
+            key,_,_=self.service.consider(db,'moon',[])[1]
+            enqueue(db,[url],2,key,metadata_evidence=True)
+            self.assertIsNone(crawler.claim(db))
+            self.assertEqual(claim(db)[0],url)
+
+    def test_public_wat_hints_respect_metadata_only_and_no_html(self):
+        from backend.mobster.video_open_web import discover_once
+        from backend.mobster.video_crawl_runner import claim as claim_map
+        url='https://www.youtube.com/watch?v=abcdefghijk'
+        with patch('backend.mobster.video_open_web.snapshot_candidates',return_value=(url,)):
+            self.assertEqual(discover_once(self.connect,public_metadata=True),1)
+        with self.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_search_document').fetchone()[0],0)
+            self.assertIsNone(claim(db))
+            self.assertEqual(claim_map(db)[0],ORIGIN)
+            self.assertIsNone(claim_map(db))
+            self.assertEqual(claim(db,public_metadata=True)[0],url)
 
     def test_parallel_maintenance_claims_distinct_origins(self):
         from backend.mobster.video_crawl_runner import nominate_open_web

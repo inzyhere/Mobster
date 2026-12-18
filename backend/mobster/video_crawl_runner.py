@@ -115,10 +115,16 @@ def claim(connection):
     token=str(uuid.uuid4())
     with connection.cursor() as cur:
         cur.execute(f"""WITH due AS (
-            SELECT origin FROM mobster_video_crawl_source
+            SELECT origin FROM mobster_video_crawl_source s
             WHERE enabled AND next_due_at<=now() AND watch_after<=now()
               AND {html_origin_predicate()}
               AND (lease_until IS NULL OR lease_until<=now())
+              AND NOT EXISTS (
+                  SELECT 1 FROM mobster_video_watch_job j
+                  JOIN mobster_video_validation v USING(watch_url)
+                  JOIN mobster_video_demand d USING(fingerprint)
+                  WHERE j.origin=s.origin AND j.due<=statement_timestamp()
+                    AND v.deadline>now() AND d.expires_at>now())
             ORDER BY next_due_at,origin LIMIT 1 FOR UPDATE SKIP LOCKED
         )
         UPDATE mobster_video_crawl_source s
@@ -131,7 +137,7 @@ def claim(connection):
     return origin,token,pending,seen,failures
 
 
-def finish(connection,job,documents,pending,seen,error,*,weak_candidates=()):
+def finish(connection,job,documents,pending,seen,error,*,weak_candidates=(),video_candidates=None):
     origin,token,_,_,failures=job
     with connection.cursor() as cur:
         cur.execute("""SELECT origin FROM mobster_video_crawl_source
@@ -145,11 +151,15 @@ def finish(connection,job,documents,pending,seen,error,*,weak_candidates=()):
         # Ordinary sitemap URLs are only crawl hypotheses. Persist a bounded
         # shortlist in the existing watch frontier in the same fenced
         # transaction; never import them as video metadata.
-        if weak_candidates:
+        if weak_candidates or video_candidates:
             from .video_frontier import enqueue
             from .video_sitemap_crawler import same_origin
+            declared=[u for u in (video_candidates or {})
+                      if open_web_target(u,metadata_evidence=True) and same_origin(u,origin)][:24]
+            if declared:
+                enqueue(connection,declared,0,metadata_evidence=True,hint_titles=video_candidates)
             hints=list(dict.fromkeys(u for u in weak_candidates
-                if open_web_target(u) and same_origin(u,origin)))[:24]
+                if open_web_target(u) and same_origin(u,origin)))[:24-len(declared)]
             if hints:
                 enqueue(connection,hints,0)
         if error:
@@ -179,20 +189,24 @@ def run_round(connection_factory,*,max_sources=MAX_SOURCES,harvester=harvest):
         origin,_,pending,seen,_=job
         errors=[]
         weak=[]
+        declared={}
         try:
             docs,following,done,requests=harvester(origin,pending or None,seen if pending else None,
-                max_maps=MAX_MAPS,on_error=errors.append,on_weak_candidates=weak.extend)
+                max_maps=MAX_MAPS,on_error=errors.append,on_weak_candidates=weak.extend,
+                on_video_candidates=declared.update)
             error=errors[0] if errors else None
         except Exception:
             # No URL, raw payload or credentials in operational output.
             docs,following,done,requests=[],pending,seen,0
             weak=[]
+            declared={}
             error="publisher_unavailable"
         with connection_factory() as db:
-            accepted=finish(db,job,docs,following,done,error,weak_candidates=weak)
+            accepted=finish(db,job,docs,following,done,error,weak_candidates=weak,video_candidates=declared)
         output.append({"origin":origin,"indexed":len(docs) if accepted else 0,
             "requests":requests,"pending":len(following),"checkpointed":accepted,
             "weak_hints_observed":len(weak),
+            "declared_hints_observed":len(declared),
             "status":error or "ok" if accepted else "lease_lost"})
     return output
 

@@ -246,7 +246,7 @@ def decode_xml(raw):
     return raw,ET.fromstring(decoded)
 
 
-def harvest(origin, pending=None, seen=None, *, fetcher=fetch, sleeper=time.sleep, max_maps=MAX_MAPS, on_error=None, on_diagnostic=None, on_weak_candidates=None):
+def harvest(origin, pending=None, seen=None, *, fetcher=fetch, sleeper=time.sleep, max_maps=MAX_MAPS, on_error=None, on_diagnostic=None, on_weak_candidates=None, on_video_candidates=None):
     if not 1<=max_maps<=MAX_MAPS: raise ValueError("invalid crawl budget")
     p=urlsplit(origin)
     if not public_url(origin) or p.path not in ("","/") or p.query:
@@ -274,6 +274,7 @@ def harvest(origin, pending=None, seen=None, *, fetcher=fetch, sleeper=time.slee
     if len(queue)>MAX_QUEUE: raise ValueError("too many sitemap URLs")
     documents={}
     weak_hints={}
+    video_hints={}
     declared_video_urls=set()
     retry=[]
     requests=0
@@ -298,7 +299,13 @@ def harvest(origin, pending=None, seen=None, *, fetcher=fetch, sleeper=time.slee
                         if len(queue)>=MAX_QUEUE: raise ValueError("sitemap frontier exceeds budget")
                         queue.append(child)
             elif root.tag=="{"+NS["s"]+"}urlset":
-                batch=parse_sitemap(raw,url)
+                nominations={}
+                def note_video(link,title):
+                    from .video_watch import target
+                    if (len(nominations)<MAX_WEAK_HINTS and same_origin(link,origin)
+                            and target(link,metadata_evidence=True) and allowed(link)):
+                        nominations[link]=title
+                batch=parse_sitemap(raw,url,on_video_hint=note_video if on_video_candidates else None)
                 batch=[d for d in batch if allowed(d[1])]
                 if on_diagnostic is not None:
                     on_diagnostic(diagnostic(url,"urlset",eligible=len(batch),xml_bytes=len(raw)))
@@ -306,7 +313,7 @@ def harvest(origin, pending=None, seen=None, *, fetcher=fetch, sleeper=time.slee
                     queue.appendleft(url)
                     break
                 documents.update((d[0],d) for d in batch)
-                if on_weak_candidates is not None:
+                if on_weak_candidates is not None or on_video_candidates is not None:
                     for node in root.findall("s:url",NS):
                         hint=public_url(node.findtext("s:loc",default="",namespaces=NS))
                         if not hint or not same_origin(hint,origin):
@@ -315,6 +322,10 @@ def harvest(origin, pending=None, seen=None, *, fetcher=fetch, sleeper=time.slee
                         # metadata lane even when the same URL also appears
                         # as a plain entry in another map in this harvest.
                         if node.findall("v:video",NS):
+                            if hint in declared_video_urls:
+                                video_hints.pop(hint,None)
+                            elif hint in nominations and len(video_hints)<MAX_WEAK_HINTS:
+                                video_hints[hint]=nominations[hint]
                             declared_video_urls.add(hint)
                             weak_hints.pop(hint,None)
                             continue
@@ -346,6 +357,8 @@ def harvest(origin, pending=None, seen=None, *, fetcher=fetch, sleeper=time.slee
     if on_weak_candidates is not None:
         strong={d[1] for d in documents.values()}
         on_weak_candidates([u for u in weak_hints if u not in strong])
+    if on_video_candidates is not None:
+        on_video_candidates(video_hints)
     return list(documents.values()),following,sorted(done),requests
 
 

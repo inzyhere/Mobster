@@ -282,10 +282,10 @@ def snapshot_candidates(*, reader=read_prefix, now=None, samples=1, titles=None)
     return tuple(url for url, _ in selected)
 
 
-def discover_once(connect, *, reader=read_prefix):
+def discover_once(connect, *, reader=read_prefix, public_metadata=False):
     """Discover new origins and schedule public hints in the existing frontier."""
     from .video_demand import reserve
-    from .video_frontier import enqueue
+    from .video_frontier import enqueue, enqueue_metadata_only
     from .video_crawl_runner import nominate_open_web, open_web_target
     with connect() as db:
         if not reserve(db, Provider('open-web-wat', lambda _: (), 21600)):
@@ -298,6 +298,11 @@ def discover_once(connect, *, reader=read_prefix):
         discovered = nominate_open_web(db, urls, metadata_evidence=True)
         queued = enqueue(db, tuple(url for url in urls if open_web_target(url, metadata_evidence=True)),
                          0, metadata_evidence=True, hint_titles=titles)
+        if public_metadata:
+            # A WAT-discovered watch page subject to metadata-only policy is
+            # ineligible for the HTML frontier. Reuse the same leased JSON
+            # observer, per-host budget, explicit disables and withdrawal path.
+            queued += enqueue_metadata_only(db,urls,0,hint_titles=titles)
     logging.info('Open web snapshot candidates=%d new_origins=%d queued=%d',
                  len(urls), discovered, queued)
     return queued

@@ -9,6 +9,23 @@ INDEX=b'<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><sitem
 VIDEO=b'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:v="http://www.google.com/schemas/sitemap-video/1.1"><url><loc>https://example.org/watch/one</loc><v:video><v:title>Moon</v:title><v:thumbnail_loc>https://example.org/img.jpg</v:thumbnail_loc><v:player_loc>https://example.org/player/one</v:player_loc></v:video></url><url><loc>https://example.org/private/two</loc><v:video><v:title>Private</v:title><v:thumbnail_loc>https://example.org/img.jpg</v:thumbnail_loc><v:player_loc>https://example.org/player/two</v:player_loc></v:video></url></urlset>'
 
 class CrawlTests(unittest.TestCase):
+    def test_opaque_declared_video_only_nominates_safe_unambiguous_page(self):
+        opaque=VIDEO.replace(b'/watch/one',b'/programme/173')
+        restricted=opaque.replace(b'<v:title>Moon',b'<v:restriction>US</v:restriction><v:title>Moon')
+        for source,valid in ((opaque,True),(restricted,False),
+                (opaque.replace(b'/programme/173',b'/programme/173?token=abc'),False),
+                (opaque.replace(b'/programme/173',b'/category/173'),False),
+                (opaque.replace(b'/programme/173',b'/programme/blocked'),False),
+                (opaque.replace(b'/programme/173',b'/programme/173.mp4'),False),
+                (opaque.replace(b'</urlset>',restricted[restricted.index(b'<url>'):]),False)):
+            with self.subTest(source=source):
+                strong,weak={},[]
+                docs,*_=harvest(ORIGIN,fetcher=lambda u,*_:ROBOTS if u.endswith('robots.txt') else source,
+                                sleeper=lambda _:None,on_video_candidates=strong.update,
+                                on_weak_candidates=weak.extend)
+                self.assertEqual((docs,weak),([],[]))
+                self.assertEqual(strong,{ORIGIN+'/programme/173':'Moon'} if valid else {})
+
     def test_bounded_resume_and_no_cross_host(self):
         calls=[]
         def get(url,origin,limit):

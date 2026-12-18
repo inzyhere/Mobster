@@ -202,13 +202,20 @@ class Discovery:
             if cur.fetchone():
                 cur.execute("DELETE FROM mobster_video_validation WHERE fingerprint=%s", (key,))
                 return 'discovering', (key, generation, normalized)
+        return self.status(db,key), None
+
+    @staticmethod
+    def status(db,key):
+        """Read committed publisher work without reserving another lookup."""
+        with db.cursor() as cur:
             cur.execute("""SELECT CASE WHEN EXISTS (
                 SELECT 1 FROM mobster_video_validation WHERE fingerprint=%s AND deadline>now())
                 THEN 'discovering' WHEN EXISTS (
                 SELECT 1 FROM mobster_video_validation WHERE fingerprint=%s)
-                THEN 'partial' ELSE state END FROM mobster_video_demand WHERE fingerprint=%s""",
-                        (key, key, key))
-            return cur.fetchone()[0], None
+                THEN 'partial' ELSE state END FROM mobster_video_demand
+                WHERE fingerprint=%s AND expires_at>now()""", (key,key,key))
+            current=cur.fetchone()
+            return current[0] if current else 'partial'
 
     def dispatch(self, ticket):
         if ticket is None:
@@ -581,7 +588,8 @@ class Discovery:
                         self.open_web.result()
                     except Exception as error:
                         logging.warning('Open web discovery failed=%s', type(error).__name__)
-                self.open_web = self.sitemaps.submit(discover_once, self.connect)
+                public = self.public_index and os.getenv('MOBSTER_WEB_STRICT_ADMISSION','false').lower()!='true'
+                self.open_web = self.sitemaps.submit(discover_once, self.connect, public_metadata=public)
         if self.renewal is None or self.renewal.done():
             if self.renewal is not None:
                 try:

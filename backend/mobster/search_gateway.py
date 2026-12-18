@@ -245,6 +245,16 @@ class SearchGateway:
                             with self.index_connection_factory() as db:
                                 with db.cursor() as cur:
                                     cur.execute("SET LOCAL statement_timeout='1000ms'")
+                                # The lookup may finish before its publisher
+                                # checks. The Android client polls only while
+                                # discovering. Read status before the index to
+                                # avoid missing a concurrent final commit.
+                                if ticket and discovery_state == 'partial':
+                                    try:
+                                        with db.transaction():
+                                            discovery_state = self.discovery.status(db,ticket[0])
+                                    except Exception as error:
+                                        logging.warning('Discovery progress unavailable=%s',type(error).__name__)
                                 result = search_index(db,query,position,count,**self.index_policy)
                     except Exception as error:
                         logging.warning('Video discovery dispatch failed=%s', type(error).__name__)

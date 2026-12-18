@@ -13,12 +13,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: mobster-stage1-isolated-verification
+  group: ${{ contains(github.event.head_commit.message, '[native only]') && 'mobster-search-offline' || 'mobster-stage1-isolated-verification' }}
   cancel-in-progress: true
 
 jobs:
   verify:
-    if: github.repository == 'inzyhere/UniversalVideoExtractor' && github.event.repository.private == false
+    if: github.repository == 'inzyhere/UniversalVideoExtractor' && github.event.repository.private == false && !contains(github.event.head_commit.message, '[native only]')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -106,7 +106,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [backend, crawler]
+        suite: [backend, crawler, rust]
     env:
       PYTHONPATH: ${{ github.workspace }}:${{ github.workspace }}/backend:${{ github.workspace }}/search-engine/tools
     steps:
@@ -130,7 +130,7 @@ jobs:
           export PATH="$(dirname "$pg_bin"):$PATH"
           python -m pip install --disable-pip-version-check -r backend/requirements.txt
           if [ "${{ matrix.suite }}" = backend ]; then
-            sudo apt-get install -y --no-install-recommends ffmpeg
+            sudo apt-get install -y --no-install-recommends ffmpeg junit4
             python - <<'PYTHON'
           import os, subprocess, sys, tempfile
           from backend.tests.native_postgres import NativePostgres
@@ -148,6 +148,19 @@ jobs:
             python -m pip install --disable-pip-version-check 'duckdb>=1.3,<2'
             python -m unittest discover -s search-engine/tools -v
           fi
+      - name: Exercise the Android video ranker on the JVM without packaging an app
+        if: matrix.suite == 'backend'
+        shell: bash
+        run: |
+          set -euo pipefail
+          pkg=com/inzyhere/universalvideoextractor
+          deps=/usr/share/java/junit4.jar:/usr/share/java/hamcrest-core.jar
+          test -f /usr/share/java/junit4.jar
+          kotlinc "app/src/main/java/$pkg/IndexedVideoRanking.kt" \
+            "app/src/test/java/$pkg/IndexedVideoRankingTest.kt" \
+            -cp "$deps" -include-runtime -d "$RUNNER_TEMP/ranking.jar"
+          java -cp "$RUNNER_TEMP/ranking.jar:$deps" org.junit.runner.JUnitCore \
+            com.inzyhere.universalvideoextractor.IndexedVideoRankingTest
       - name: Run Rust frontier and search tests
         if: matrix.suite == 'rust'
         working-directory: search-engine/node
