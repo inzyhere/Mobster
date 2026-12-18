@@ -126,7 +126,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sdkmanager "platforms;android-37"
+          export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [[ ! -f "$ANDROID_HOME/platforms/android-37/android.jar" ]]; then
+            manager="$(find -L "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print -quit)"
+            test -x "$manager"
+            "$manager" --sdk_root="$ANDROID_HOME" "platforms;android-37"
+          fi
+          test -f "$ANDROID_HOME/platforms/android-37/android.jar"
+          gradle --version
           gradle --no-daemon --max-workers=2 --console=plain :app:compileDebugKotlin -x :app:processDebugGoogleServices
 
   regressions:
