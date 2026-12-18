@@ -11,6 +11,7 @@ import re
 import threading
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor, wait
+from itertools import combinations
 from urllib.parse import urlencode, urlsplit, urlunsplit, parse_qsl, unquote
 from urllib.request import Request
 
@@ -190,7 +191,7 @@ def peertube_page(opener,query,page,count,*,evidence=False):
     return out,(page+1)*count<data["total"] and bool(data["data"])
 
 
-def archive_page(opener,query,page,count):
+def archive_page(opener,query,page,count,*,discovery_recall=False):
     # Escape Lucene syntax; do not accept a caller-supplied provider expression.
     literal=re.sub(r"[^\w\s]"," ",query,flags=re.UNICODE).strip()
     if not literal: return [],False
@@ -202,9 +203,24 @@ def archive_page(opener,query,page,count):
     terms=terms[:24]
     if not terms: return [],False
     title_query=" AND ".join('title:"'+term+'"' for term in terms)
+    # Demand discovery may recall a movie even when its title omits part
+    # of a natural-language request. One bounded documented Boolean query,
+    # not additional requests. Original full-query rank and publisher
+    # verification are unchanged; numbered/structured intents stay exact.
+    unique=list(dict.fromkeys(terms))
+    broad=discovery_recall and len(unique)>=3 and not any(ch.isdigit() for ch in literal)
+    if broad:
+        recall_terms=unique[:6]
+        minimum=max(2,(len(recall_terms)*3+4)//5)
+        title_query=" OR ".join("("+ " AND ".join('title:"'+t+'"' for t in subset)+")"
+                                 for subset in combinations(recall_terms,minimum))
     params=[("q",'mediatype:movies AND ('+title_query+') AND NOT access-restricted-item:true'),
         ("fl[]","identifier"),("fl[]","title"),("fl[]","creator"),("fl[]","date"),
-        ("fl[]","mediatype"),("fl[]","runtime"),("sort[]","downloads desc"),("sort[]","identifier asc"),("rows",count),("page",page+1),("output","json")]
+        ("fl[]","mediatype"),("fl[]","runtime"),("rows",count),("page",page+1),("output","json")]
+    # Preserve old interactive archive sorting; recall uses its default
+    # search order instead of popularity-dominated broad matches.
+    if not broad:
+        params.extend([("sort[]","downloads desc"),("sort[]","identifier asc")])
     data=read_json(opener,ARCHIVE+"?"+urlencode(params))
     result=data["response"]; docs=result["docs"]; total=result["numFound"]
     if not isinstance(docs,list) or len(docs)>count or type(total) is not int: raise ValueError("invalid Archive page")

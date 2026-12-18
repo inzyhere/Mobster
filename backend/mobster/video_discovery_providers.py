@@ -326,7 +326,7 @@ def tavily(word):
 def providers():
     # Key presence alone is never authorization to use credits or retain URLs.
     yield Provider('sepia', lambda w: peertube_page(_client(), w, 0, 20, evidence=True)[0], 5)
-    yield Provider('archive', lambda w: archive_page(_client(), w, 0, 20)[0], 5)
+    yield Provider('archive', lambda w: archive_page(_client(), w, 0, 20, discovery_recall=True)[0], 5)
     grants = set(os.getenv('MOBSTER_FREE_URL_DISCOVERY', '').split(','))
     for name, method, required in (
         ('google', google, ('MOBSTER_GOOGLE_CX', 'MOBSTER_GOOGLE_SEARCH_KEY')),

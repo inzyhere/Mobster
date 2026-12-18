@@ -160,6 +160,32 @@ class WatchTests(unittest.TestCase):
         self.assertNotIn('https://player.example.org/embed/123',caught.exception.links)
         self.assertIsNone(inspect(source+'<meta name="robots" content="noindex">')[0])
 
+    def test_archive_demand_recall_preserves_original_safe_query_contract(self):
+        from urllib.parse import parse_qs, urlsplit
+        from backend.mobster.video_search import archive_page
+        phrase='independent animated short films'
+        with patch('backend.mobster.video_search.read_json',
+                   return_value={'response':{'docs':[],'numFound':0}}) as fetch:
+            archive_page(None,phrase,0,20,discovery_recall=True)
+            broad=parse_qs(urlsplit(fetch.call_args.args[1]).query)
+            self.assertEqual(fetch.call_count,1)
+            self.assertIn('mediatype:movies',broad['q'][0])
+            self.assertIn('NOT access-restricted-item:true',broad['q'][0])
+            self.assertIn('(title:"animated" AND title:"short" AND title:"films")',broad['q'][0])
+            self.assertEqual(broad['q'][0].count(' OR '),3)
+            self.assertNotIn('sort[]',broad)
+            archive_page(None,phrase,0,20)
+            strict=parse_qs(urlsplit(fetch.call_args.args[1]).query)
+            self.assertNotIn(' OR ',strict['q'][0])
+            self.assertIn('sort[]',strict)
+            archive_page(None,'show name season 1 episode 6',0,20,discovery_recall=True)
+            numbered=parse_qs(urlsplit(fetch.call_args.args[1]).query)
+            self.assertNotIn(' OR ',numbered['q'][0])
+        candidate=row('Animated short films','https://archive.org/details/test',provider='candidate')
+        self.assertTrue(rank(phrase,[candidate]))
+        self.assertFalse(rank('independent animated short films',[row(
+            'Football match','https://archive.org/details/other',provider='candidate')]))
+
     def test_public_embed_identity_hints_are_not_player_fetches(self):
         from backend.mobster.video_discovery_urls import canonical_public_embed_watch
         from backend.mobster.video_watch import DiscoveryLanding

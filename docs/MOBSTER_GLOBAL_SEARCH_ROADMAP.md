@@ -82,7 +82,7 @@ native evidence below for scope and limitations.
 
 | Stage | Current disposition |
 | --- | --- |
-| 1 | ACTIVE: isolated public CI #4 passed 105 native tests and 3/3 FreeSerp lookups, 24 automatically nominated origins, 25 jobs and 1 independently verified public video via observed publisher link; 0/3 serving, 0 served domains; Google live access unverified |
+| 1 | ACTIVE: isolated CI #5 passed 107 native tests in both web-only and combined modes; web-only 29 origins/37 jobs/1 indexed record, combined 13 origins/20 jobs/1 indexed record, both 0/3 serving; live Google access unverified |
 | 2 | PARTIAL: native frontier demonstrated; scaling/recovery integration outstanding |
 | 3 | PARTIAL: native snapshot projection demonstrated; continuous coverage not proved |
 | 4 | PARTIAL: existing recrawl scheduling; longitudinal verification outstanding |
@@ -2760,3 +2760,50 @@ reported separately and cannot be replaced by catalogue-only success.
 No new source registry, manual seeds, production changes, merge, paid
 service or APK. Actual live gate and stage completion remain unverified
 until logs are examined.
+
+
+Actual isolated CI #5 (4d966c9):
+https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50215252372
+Both native suites passed 107/107 (web-only 4.028 s, combined 4.898 s).
+Web-only made 3/3 successful FreeSerp requests and at last response
+reported 29 automatically nominated origins, 37 durable jobs (8 withdrawn,
+22 retry, 7 pending), 1 verified record on 1 domain. Real Glasgow film
+festival source led to an independently verified YouTube video titled
+"GFF24 Industry: Animatic Live Pitch"; this public record did not match
+the submitted query and was not served. Combined made 8 actual requests
+(Archive and Sepia three each; FreeSerp one success, one ValueError and
+one suppressed by existing backoff). It discovered 13 origins, 20 jobs
+and 1 public record from an actual design publisher's linked video,
+"Dear Basketball Trailer - Oscar Shorts 2018", not served for the
+query. Thus the new link path works but both live workflows failed
+0/3 nonempty, 0 served domains. No claim of relevance improvement.
+The logs expose two separate acquisition defects: Archive returned zero
+candidates on all three title-AND catalogue searches; Sepia returned
+4/7/5 candidates but none passed the original query's rank. The original
+90-second per-host metadata reservation may also postpone a later linked
+verification without leaving a durable child job; no quota relaxation
+or bypass is justified. Need preserve deferred child work within the
+existing frontier, and keep independent-only coverage gate separate.
+
+### Stage 1 — bounded catalogue recall without weakening serving relevance
+
+Audit of current PR #161 4d966c9, canonical 82857c2, AGENTS, search roadmap,
+replacement/release docs, native tests, CI #5, existing Archive query
+builder, discovery adapter, ranking, and original publisher metadata
+admission: exact title conjunction for every term resulted in 0/3
+candidate sets on the actual long queries. Reuse the same Archive
+advanced-search API once per demand lookup and its documented fielded
+Boolean query grammar
+(https://archivesupport.zendesk.com/hc/en-us/articles/360043648052-Search-Building-powerful-complex-queries).
+Only the optional supplemental demand adapter uses a bounded title
+combination recall expression (at least 60% of up to six literal terms,
+minimum two) for unnumbered requests of three or more distinct words.
+No extra request, cost, change to external provider UI/ranking, new
+catalogue engine, manual URL, or relaxation of original full-query rank,
+independent publisher verification, metadata type/access checks or
+exact numbered/season behavior. Existing interactive Archive lookup
+keeps strict title-conjunctive retrieval and sort; the discovery-only
+broad query uses the endpoint's default search order. Re-run the same
+combined test from an empty index, with the independent-only CI #5
+result separately retained and unpassed. Combined results cannot
+establish independent-open-web coverage. No production or paid changes.
