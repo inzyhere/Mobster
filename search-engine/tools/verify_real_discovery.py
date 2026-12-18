@@ -109,10 +109,11 @@ def main():
                    if metadata_only_origin(o)]
         if not origins:
             return []
-        return [{'url':u,'outcome':status,'failures':failures,'wait_seconds':wait}
-                for u,status,failures,wait in db.execute("""SELECT j.watch_url,
+        return [{'url':u,'outcome':status,'failures':failures,'wait_seconds':wait,'in_flight':active}
+                for u,status,failures,wait,active in db.execute("""SELECT j.watch_url,
                 coalesce(j.outcome,'pending'),j.failures,
-                greatest(0,extract(epoch FROM greatest(j.due,s.watch_after)-now()))::int
+                greatest(0,extract(epoch FROM greatest(j.due,s.watch_after)-now()))::int,
+                j.lease_id IS NOT NULL AND j.lease_until>now()
                 FROM mobster_video_watch_job j JOIN mobster_video_crawl_source s USING(origin)
                 WHERE j.origin=ANY(%s) AND s.enabled AND s.watch_allowed
                 ORDER BY j.due,j.watch_url LIMIT 128""",(origins,))]
@@ -241,7 +242,7 @@ def main():
                     pending = metadata_jobs(db)
                 eligible = {j['url']:(j['outcome'],j['failures']) for j in pending
                             if j['outcome'] in ('pending','retry') and
-                            j['wait_seconds'] <= args.drain_metadata_seconds}
+                            (j['in_flight'] or j['wait_seconds'] <= args.drain_metadata_seconds)}
                 deadline = time.monotonic()+args.drain_metadata_seconds
                 print(json.dumps({'metadata_drain_initial':pending,'eligible':len(eligible)}),flush=True)
                 while eligible and time.monotonic() < deadline:

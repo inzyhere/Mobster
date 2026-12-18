@@ -62,7 +62,7 @@ jobs:
           command -v pg_ctl
           command -v postgres
           python -c 'from backend.tests.native_postgres import native_available; assert native_available()'
-          python -m unittest -v backend.tests.test_video_demand backend.tests.test_video_provider_admission backend.tests.test_video_open_web backend.tests.test_video_sitemap_crawler backend.tests.test_video_maintenance_trigger
+          python -m unittest -v backend.tests.test_video_demand backend.tests.test_video_provider_admission backend.tests.test_video_open_web backend.tests.test_video_sitemap_crawler backend.tests.test_video_maintenance_trigger backend.tests.test_video_index
       - name: Prepare checksum-pinned multilingual model on the disposable CPU runner
         shell: bash
         run: |

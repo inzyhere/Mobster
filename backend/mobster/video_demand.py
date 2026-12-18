@@ -90,28 +90,22 @@ def discovery_candidates(query, rows, *, expand=False):
 
 
 def ready_lookups(tasks, timeout=8):
-    """Stream web nominations as they arrive, before slow catalogue validation.
+    """Stream completed lookups immediately, giving ties to web nominations.
 
     A single deadline covers every lookup. A socket that outlives it keeps
     its worker slot until completion and cannot publish a late response.
     """
     deadline = time.monotonic() + timeout
     pending = set(tasks)
-    catalogue = []
     while pending:
         done, pending = wait(pending, timeout=max(0, deadline-time.monotonic()),
                              return_when=FIRST_COMPLETED)
         if not done:
             break
-        for task in sorted(done, key=lambda f: tasks[f].name):
-            if tasks[task].web_hints:
-                yield task
-            else:
-                catalogue.append(task)
+        yield from sorted(done, key=lambda f: (not tasks[f].web_hints, tasks[f].name))
     for task in pending:
         task.cancel()
         logging.warning('Video discovery provider=%s lookup deadline', tasks[task].name)
-    yield from catalogue
 
 
 def reserve(db, provider):
@@ -194,6 +188,17 @@ class Discovery:
         with db.cursor() as cur:
             cur.execute("SET LOCAL lock_timeout='50ms'")
             cur.execute("SET LOCAL statement_timeout='150ms'")
+            # ON CONFLICT ... DO UPDATE locks even a live row that the
+            # WHERE clause excludes. Coalesce an in-flight transaction
+            # without waiting on its row. The HMAC remains the unique key.
+            cur.execute("SELECT pg_try_advisory_xact_lock(%s::bigint)",
+                        (int.from_bytes(key[:8], 'big', signed=True),))
+            if not cur.fetchone()[0]:
+                return 'discovering', None
+            cur.execute("""SELECT 1 FROM mobster_video_demand
+                WHERE fingerprint=%s AND expires_at>now()""", (key,))
+            if cur.fetchone():
+                return self.status(db,key), None
             cur.execute("""INSERT INTO mobster_video_demand AS d
                 VALUES (%s,%s,'discovering',now()+interval '90 seconds')
                 ON CONFLICT(fingerprint) DO UPDATE SET generation=excluded.generation,
@@ -313,6 +318,61 @@ class Discovery:
             self.wake.set()
         return count
 
+    def _verify_catalogue(self, key, generation, query, provider, hints):
+        """Verify sequentially per input, never hold a connection during I/O."""
+        from .video_provider_admission import (verify_peer, persist_peer,
+                                               verify_archive, persist_public_watch)
+        peer = provider.name == 'sepia'
+        verify, persist = (verify_peer, persist_peer) if peer else (verify_archive, persist_public_watch)
+        matches = discovery_candidates(query, hints)
+        accepted = 0
+        for hit in matches[:2]:
+            if peer and not hit.get('provider_video_uuid'):
+                continue
+            try:
+                if not self.renew(key, generation):
+                    break
+                verified = verify(hit)
+                if verified is None:
+                    continue
+                candidate = row(verified[4], verified[1], provider='verified')
+                if not candidate:
+                    continue
+                if not peer and len(verified)>10 and verified[10]:
+                    candidate['_publisher_description'] = verified[10]
+                if not rank(query, [candidate]):
+                    continue
+                with self.connect() as db, db.cursor() as cur:
+                    cur.execute("""SELECT 1 FROM mobster_video_demand
+                        WHERE fingerprint=%s AND generation=%s AND state='discovering'
+                          AND expires_at>clock_timestamp() FOR UPDATE""", (key, generation))
+                    if not cur.fetchone():
+                        break
+                    written = int(persist(db, verified))
+                accepted += written
+                if written and self.semantic:
+                    self.refresh_needed.set()
+                    self.wake.set()
+            except Exception as error:
+                logging.warning('Catalogue validation provider=%s failed=%s',
+                                provider.name, type(error).__name__)
+        return matches, accepted
+
+    def _lookups(self, tasks, key, generation, query):
+        # A slow web lookup must not postpone API verification, and slow
+        # publisher checks must not block web nominations. Reuse the same
+        # five network threads. No additional calls or per-origin fan-out.
+        checks = []
+        for task in ready_lookups(tasks):
+            provider = tasks[task]
+            if (not provider.web_hints and provider.name in ('sepia','archive')
+                    and not task.cancelled() and task.exception() is None):
+                checks.append((task, self.network.submit(self._verify_catalogue,
+                    key, generation, query, provider, task.result())))
+            else:
+                yield task, None
+        yield from checks
+
     def discover(self, key, generation, query):
         state = 'unavailable'
         queued_total = 0
@@ -334,13 +394,17 @@ class Discovery:
             withheld = False
             web_attempts = 0
             web_indexed = 0
-            for task in ready_lookups(tasks):
+            for task, check in self._lookups(tasks, key, generation, query):
                 provider = tasks[task]
                 try:
                     hints = task.result()
                     strict = os.getenv('MOBSTER_WEB_STRICT_ADMISSION', 'false').lower() == 'true'
-                    matches = discovery_candidates(query, hints,
-                        expand=provider.web_hints and self.public_index and not strict)
+                    verified_count = 0
+                    if check is not None:
+                        matches, verified_count = check.result()
+                    else:
+                        matches = discovery_candidates(query, hints,
+                            expand=provider.web_hints and self.public_index and not strict)
                     if provider.web_hints:
                         logging.info('Web discovery provider=%s raw=%d shortlisted=%d',
                                      provider.name, len(hints), len(matches))
@@ -357,55 +421,10 @@ class Discovery:
                             next_at=greatest(next_at,now()+greatest(%s,60*(2^failures))*interval '1 second')
                             WHERE provider=%s""", (seconds, provider.name))
                     continue
-                # Independently validate public PeerTube API records, without
-                # requiring per-origin editorial grants. Other providers remain hints.
-                admitted = 0
                 indexed_before = web_indexed
-                if provider.name == 'sepia':
-                    from .video_provider_admission import verify_peer, persist_peer
-                    for hit in matches[:2]:
-                        if not hit.get('provider_video_uuid'):
-                            continue
-                        try:
-                            if not self.renew(key, generation):
-                                state = 'partial' if queued_total or web_indexed or admitted else 'unavailable'
-                                return state
-                            verified = verify_peer(hit)
-                            if verified is None or not rank(query, [row(verified[4], verified[1], provider='verified')]):
-                                continue
-                            with self.connect() as db, db.cursor() as cur:
-                                cur.execute("""SELECT 1 FROM mobster_video_demand
-                                    WHERE fingerprint=%s AND generation=%s AND expires_at>now() FOR UPDATE""",
-                                    (key, generation))
-                                if not cur.fetchone():
-                                    break
-                                admitted += int(persist_peer(db, verified))
-                        except Exception as error:
-                            logging.warning('PeerTube validation failed=%s', type(error).__name__)
+                admitted = verified_count if provider.name == 'sepia' else 0
                 if provider.name == 'archive':
-                    from .video_provider_admission import verify_archive, persist_public_watch
-                    for hit in matches[:2]:
-                        try:
-                            if not self.renew(key, generation):
-                                state = 'partial' if queued_total or web_indexed or admitted else 'unavailable'
-                                return state
-                            verified = verify_archive(hit)
-                            if verified is None:
-                                continue
-                            candidate = row(verified[4], verified[1], provider='verified')
-                            if len(verified)>10 and verified[10]:
-                                candidate['_publisher_description'] = verified[10]
-                            if not rank(query, [candidate]):
-                                continue
-                            with self.connect() as db, db.cursor() as cur:
-                                cur.execute("""SELECT 1 FROM mobster_video_demand
-                                    WHERE fingerprint=%s AND generation=%s AND expires_at>now() FOR UPDATE""",
-                                    (key, generation))
-                                if not cur.fetchone():
-                                    break
-                                web_indexed += int(persist_public_watch(db, verified))
-                        except Exception as error:
-                            logging.warning('Archive metadata validation failed=%s', type(error).__name__)
+                    web_indexed += verified_count
                 # Public metadata uses the single durable watch path below.
                 # Do not fetch the same publisher twice or delay the entire
                 # candidate batch behind two synchronous direct observations.
@@ -480,7 +499,7 @@ class Discovery:
                                 hint_titles={r['url']:r['title'] for r in matches})
                     else:
                         queued = enqueue(db, urls, 2, key)
-                if self.semantic and (admitted or web_indexed > indexed_before):
+                if self.semantic and check is None and (admitted or web_indexed > indexed_before):
                     self.refresh_needed.set()
                     self.wake.set()
                 if queued:

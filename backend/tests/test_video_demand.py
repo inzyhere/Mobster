@@ -65,9 +65,10 @@ class WatchTests(unittest.TestCase):
                                 catalogue:Provider('catalogue',None,5),
                                 fast:Provider('fast',None,5,web_hints=True)},timeout=1)
         self.assertIs(next(stream),fast)
+        self.assertIs(next(stream),catalogue)
         self.assertFalse(slow.done())
         slow.set_result([])
-        self.assertEqual(list(stream),[slow,catalogue])
+        self.assertEqual(list(stream),[slow])
         blocked = Future()
         self.assertEqual(list(ready_lookups({blocked:Provider('blocked',None,5)},0)),[])
         self.assertTrue(blocked.cancelled())
@@ -763,6 +764,17 @@ class DurableTests(unittest.TestCase):
             self.assertTrue(other.schedule_maintenance())
             second.assert_called_once_with()
 
+    def test_uncommitted_lookup_coalesces_and_rollback_releases_reservation(self):
+        with self.connect() as first:
+            ticket=self.service.consider(first,'ocean currents',[])[1]
+            self.assertIsNotNone(ticket)
+            with self.connect() as second:
+                self.assertEqual(self.service.consider(second,'  OCEAN  currents ',[]),('discovering',None))
+                self.assertIsNotNone(self.service.consider(second,'forest wildlife',[])[1])
+            first.rollback()
+        with self.connect() as retry:
+            self.assertIsNotNone(self.service.consider(retry,'ocean currents',[])[1])
+
     def test_concurrent_demand_and_safety_lifecycle(self):
         def consider(q):
             with self.connect() as db:
@@ -911,6 +923,26 @@ class DurableTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM mobster_general_video_search_document WHERE watch_url=%s",(url,)).fetchone(),(0,))
             self.assertEqual(db.execute("SELECT enabled,watch_allowed,editorial_ratings FROM mobster_video_crawl_source WHERE origin=%s",('https://new.example.org',)).fetchone(),(True,True,False))
             self.assertEqual(db.execute("SELECT watch_url FROM mobster_video_watch_job WHERE watch_url=%s",(url,)).fetchone(),(url,))
+
+    def test_publisher_check_starts_while_web_lookup_is_pending(self):
+        checking = threading.Event()
+        def api_check(hit):
+            checking.set()
+            return None
+        observed = []
+        def web_lookup(_):
+            observed.append(checking.wait(2))
+            return []
+        hit = row('Ocean currents','https://archive.org/details/ocean-currents',provider='archive')
+        self.service.sources = (Provider('archive',lambda _:[hit],10),
+                                Provider('web',web_lookup,10,web_hints=True))
+        with self.connect() as db:
+            ticket = self.service.consider(db,'ocean currents',[])[1]
+        with patch('backend.mobster.video_provider_admission.verify_archive',side_effect=api_check):
+            self.service.discover(*ticket)
+        self.assertEqual(observed,[True])
+        with self.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_search_document').fetchone(), (0,))
 
     def test_public_metadata_indexing_counts_as_discovery_progress(self):
         url = 'https://archive.org/details/ocean-currents'
