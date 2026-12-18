@@ -100,4 +100,4 @@ def html_origin_predicate(column='origin'):
     if column not in ('origin','s.origin'):
         raise ValueError('invalid origin column')
     return (f"{column} NOT IN ('https://youtube.com','https://youtu.be')"
-            f" AND NOT ends_with({column},'.youtube.com')")
+            f" AND right({column},12)<>'.youtube.com'")
