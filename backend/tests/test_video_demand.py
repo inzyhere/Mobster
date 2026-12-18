@@ -160,6 +160,48 @@ class WatchTests(unittest.TestCase):
         self.assertNotIn('https://player.example.org/embed/123',caught.exception.links)
         self.assertIsNone(inspect(source+'<meta name="robots" content="noindex">')[0])
 
+    def test_public_embed_identity_hints_are_not_player_fetches(self):
+        from backend.mobster.video_discovery_urls import canonical_public_embed_watch
+        from backend.mobster.video_watch import DiscoveryLanding
+        parent=ORIGIN+'/articles/ocean'
+        youtube='https://www.youtube.com/watch?v=abcdefghijk'
+        vimeo='https://vimeo.com/123456'
+        for raw, expected in (
+            ('https://www.youtube-nocookie.com/embed/abcdefghijk?rel=0&start=10',youtube),
+            ('https://player.vimeo.com/video/123456?title=0&byline=0',vimeo)):
+            self.assertEqual(canonical_public_embed_watch(raw),expected)
+        for raw in (
+            'https://player.vimeo.com/video/123456?h=private',
+            'https://www.youtube.com/embed/abcdefghijk?token=private',
+            'https://www.youtube.com/embed/abcdefghijk?list=playlist',
+            'https://www.youtube.com/embed/abcdefghijk?rel=0&rel=1',
+            'https://www.youtube.com.evil.example/embed/abcdefghijk',
+            'https://unrelated.example.org/embed/123',
+            'https://127.0.0.1/embed/abcdefghijk',
+            'http://www.youtube.com/embed/abcdefghijk'):
+            self.assertIsNone(canonical_public_embed_watch(raw))
+        html='<iframe src="https://www.youtube-nocookie.com/embed/abcdefghijk?rel=0" title="Ocean currents"></iframe>'
+        html+='<iframe rel="nofollow" src="https://www.youtube.com/embed/12345678901"></iframe>'
+        html+='<iframe src="https://player.vimeo.com/video/222222?h=private"></iframe>'
+        html+='<script type="application/ld+json">'+json.dumps({
+            '@type':'VideoObject','name':'Ocean currents lecture',
+            'embedUrl':'https://player.vimeo.com/video/123456?title=0'})+'</script>'
+        calls=[]
+        def inspect(source):
+            def fetcher(u,*args,**kwargs):
+                calls.append(u)
+                return b'User-agent: *' if u.endswith('/robots.txt') else source.encode()
+            return observe(parent,ORIGIN,fetcher=fetcher,sleep=lambda _:None,public_metadata=True)
+        with self.assertRaises(DiscoveryLanding) as caught:
+            inspect(html)
+        self.assertEqual(set(caught.exception.links),{youtube,vimeo})
+        self.assertEqual(caught.exception.metadata_links,{youtube,vimeo})
+        self.assertEqual(calls,[ORIGIN+'/robots.txt',parent])
+        self.assertIsNone(inspect(html+'<meta name="robots" content="noindex">')[0])
+        private=html+'<script type="application/ld+json">'+json.dumps({
+            '@type':'VideoObject','isAccessibleForFree':False})+'</script>'
+        self.assertIsNone(inspect(private)[0])
+
     def test_web_provider_single_video_hints(self):
         from backend.mobster.video_discovery_providers import _hints
         canonical = 'https://www.youtube.com/watch?v=abcdefghijk'
@@ -1181,6 +1223,43 @@ class DurableTests(unittest.TestCase):
         self.assertEqual(self.service.discover(*ticket),'partial')
         html=f'<a href="{child}&amp;utm_source=example">Ocean currents video</a>'
         html+=f'<a rel="nofollow" href="{nofollow}">Ocean currents</a>'
+        calls=[]
+        def inspect(url,source,*,public_metadata=False):
+            def get(u,*args,**kwargs):
+                calls.append(u)
+                return b'User-agent: *' if u.endswith('/robots.txt') else html.encode()
+            return observe(url,source,fetcher=get,sleep=lambda _:None,public_metadata=public_metadata)
+        record=(identity(child),child,endpoint,'www.youtube.com','Ocean currents',
+                origin+'/cover.jpg',180,None,None,None,None)
+        registry=[{'endpoints':[{'schemes':[origin+'/watch*'],'url':endpoint}]}]
+        with patch('backend.mobster.video_provider_admission.publisher_video_registry',return_value=registry), \
+             patch('backend.mobster.video_provider_admission.verify_video_response',return_value=record) as verify:
+            self.assertTrue(run_one(self.connect,inspect,public_metadata=True))
+            verify.assert_called_once_with(child,endpoint)
+        self.assertEqual(calls,['https://education.example.org/robots.txt',parent])
+        with self.connect() as db:
+            self.assertEqual(db.execute('SELECT watch_url FROM mobster_public_video_search_document').fetchall(),[(child,)])
+            self.assertEqual(db.execute('SELECT watch_url FROM mobster_video_watch_job').fetchall(),[(parent,)])
+            self.assertIsNone(db.execute('SELECT 1 FROM mobster_video_search_document WHERE watch_url=%s',(parent,)).fetchone())
+        with patch.object(self.service,'start'):
+            self.assertEqual([r['url'] for r in self.search('ocean currents')['results']],[child])
+
+    def test_discovered_embed_routes_metadata_only_watch_without_player_fetch(self):
+        from backend.mobster.video_discovery_providers import _hints
+        parent='https://education.example.org/articles/ocean-currents'
+        origin='https://www.youtube.com'
+        child=origin+'/watch?v=abcdefghijk'
+        endpoint=origin+'/oembed'
+        self.service.public_index=True
+        self.service.sources=(Provider('general-web',lambda _:list(_hints(
+            [{'title':'Ocean currents resource','url':parent}],'url',public_web_pages=True)),
+            10,web_hints=True),)
+        with self.connect() as db:
+            ticket=self.service.consider(db,'ocean currents',[])[1]
+        self.assertEqual(self.service.discover(*ticket),'partial')
+        html='<iframe src="https://www.youtube-nocookie.com/embed/abcdefghijk?rel=0" title="Ocean currents"></iframe>'
+        html+='<iframe rel="nofollow" src="https://www.youtube.com/embed/12345678901"></iframe>'
+        html+='<iframe src="https://www.youtube.com/embed/12345678901?token=private"></iframe>'
         calls=[]
         def inspect(url,source,*,public_metadata=False):
             def get(u,*args,**kwargs):

@@ -10,7 +10,7 @@ from urllib.parse import urljoin, urlsplit
 
 from .video_search import (public_url, watch_page, video_navigation_url, document_page,
                            duration_seconds, specific_video_metadata)
-from .video_discovery_urls import canonical_youtube_watch
+from .video_discovery_urls import canonical_youtube_watch, canonical_public_embed_watch
 from .video_sitemap_crawler import (MAX_ROBOTS, PublisherHTTPError, fetch,
                                     robots_policy, same_origin)
 
@@ -110,6 +110,18 @@ class WatchPage(HTMLParser):
         self.webpages = []
         self.graph = {}
 
+    def note_public_embed(self, raw, title=''):
+        # Explicit player declarations are nomination evidence only. Never
+        # put the original iframe/player URL on the network frontier.
+        if not isinstance(raw, str) or len(raw) > 2048 or len(self.declared_links) >= 8:
+            return
+        try:
+            watch = canonical_public_embed_watch(urljoin(self.url, raw))
+        except ValueError:
+            return
+        if watch and watch != self.url and target(watch):
+            self.declared_links.setdefault(watch, title[:300] if isinstance(title, str) else '')
+
     def handle_starttag(self, name, attrs):
         a = dict(attrs)
         rel = (a.get('rel') or '').lower().split()
@@ -152,6 +164,11 @@ class WatchPage(HTMLParser):
                 elif len(self.external_links) < 8 or link in self.external_links:
                     self.external_links.setdefault(link, (a.get('title') or '')[:300])
                     self.anchor = link
+        if name == 'iframe' and 'nofollow' not in rel:
+            embedded = a.get('src')
+            if not embedded or embedded == 'about:blank':
+                embedded = a.get('data-src')
+            self.note_public_embed(embedded, a.get('title') or '')
         if name == 'script':
             self.jsonld = (a.get('type') or '').lower() == 'application/ld+json'
 
@@ -184,6 +201,7 @@ class WatchPage(HTMLParser):
                 kinds = schema_types(node.get('@type'))
                 if 'VideoObject' in kinds:
                     self.videos.append(node)
+                    self.note_public_embed(node.get('embedUrl'), node.get('name'))
                     # Only explicitly declared page URLs, never player,
                     # stream, iframe, image or executable URLs. These are
                     # nominations and must be verified by the child job.
@@ -197,6 +215,7 @@ class WatchPage(HTMLParser):
                             continue
                         try:
                             link=urljoin(self.url,ref)
+                            link=canonical_youtube_watch(link) or link
                             if link != self.url and target(link,metadata_evidence=True):
                                 name=node.get('name')
                                 self.declared_links.setdefault(link,name[:300] if isinstance(name,str) else '')

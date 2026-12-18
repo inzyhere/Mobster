@@ -13,7 +13,7 @@ import sys
 import tempfile
 import threading
 import time
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -33,14 +33,17 @@ QUERIES = ("ocean currents", "python tutorials", "classical music", "cricket",
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--web-only', action='store_true',
-                        help='Test anonymous general open-web search without video catalogues')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--web-only', action='store_true',
+                      help='Test anonymous general open-web search without video catalogues')
+    mode.add_argument('--combined', action='store_true',
+                      help='Test authorized web inputs and existing video catalogues together')
     parser.add_argument('--web-input',action='append',choices=('firecrawl','freeserp'),
                         help='Authorized anonymous discovery input; repeat for more than one')
     parser.add_argument('--query', action='append', help='Independent submitted query; repeat for workload')
     args = parser.parse_args()
-    if args.web_input and not args.web_only:
-        parser.error('--web-input requires --web-only')
+    if args.web_input and not (args.web_only or args.combined):
+        parser.error('--web-input requires --web-only or --combined')
     queries = tuple(args.query or QUERIES)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     if not native_available():
@@ -48,7 +51,7 @@ def main():
     os.environ.pop("DATABASE_URL", None)
     os.environ.pop("MOBSTER_DATABASE_URL", None)
     os.environ["MOBSTER_FREE_URL_DISCOVERY"] = ",".join(dict.fromkeys(
-        args.web_input or ["firecrawl"])) if args.web_only else ""
+        args.web_input or ["firecrawl"])) if args.web_only or args.combined else ""
     os.environ["MOBSTER_WEB_STRICT_ADMISSION"] = "false"
     events = []
     lock = threading.Lock()
@@ -78,7 +81,21 @@ def main():
                 print(json.dumps(event), flush=True)
         return Provider(provider.name, lookup, provider.interval, web_hints=provider.web_hints)
 
-    sources = [instrument(p) for p in providers() if (p.web_hints if args.web_only else p.name in ("sepia", "archive"))]
+    sources = [instrument(p) for p in providers()
+               if (p.web_hints and (args.web_only or args.combined)
+                   or not p.web_hints and not args.web_only and p.name in ("sepia", "archive"))]
+
+    def evidence_kind(url, endpoint):
+        # Diagnostic categories from the actual persisted publisher evidence.
+        # In combined mode these cannot establish which input found the URL.
+        p = urlsplit(endpoint or '')
+        if p.hostname == 'archive.org' and p.path.startswith('/metadata/'):
+            return 'archive_api'
+        if p.path.startswith('/api/v1/videos/'):
+            return 'video_instance_api'
+        if endpoint == url:
+            return 'publisher_watch'
+        return 'publisher_metadata_or_sitemap'
     checks = []
     with tempfile.TemporaryDirectory(prefix="mobster-real-") as directory:
         pg = NativePostgres(directory)
@@ -117,11 +134,16 @@ def main():
                 with connect() as db:
                     before, _ = search_index(db, query, 0, 10, public_index=True)
                     before_total = db.execute("SELECT count(*) FROM mobster_public_video_search_document").fetchone()[0]
+                    before_urls = {u for u, in db.execute("SELECT watch_url FROM mobster_public_video_search_document")}
                 first = request(query)
                 result = first
                 polls = 0
-                while not result['results'] and time.monotonic()-start < 25:
-                    if result.get('discovery') == 'limited':
+                # Combined results may appear from one fast input before the
+                # independent publisher work finishes. Observe that work too
+                # within the same existing cold-query deadline.
+                while time.monotonic()-start < 25 and (
+                        not result['results'] or args.combined and time.monotonic()-start < 20):
+                    if result.get('discovery') == 'limited' and not args.combined:
                         break
                     time.sleep(2)
                     result = request(query)
@@ -134,12 +156,21 @@ def main():
                     hints = db.execute("SELECT count(*) FROM mobster_video_watch_job WHERE hint_terms IS NOT NULL").fetchone()[0]
                     domains = db.execute("SELECT count(DISTINCT domain) FROM mobster_public_video_search_document").fetchone()[0]
                     outcomes = dict(db.execute("SELECT coalesce(outcome,'pending'),count(*) FROM mobster_video_watch_job GROUP BY 1").fetchall())
+                    evidence = [{"url":u,"title":t,"domain":d,"evidence":evidence_kind(u,e)}
+                                for u,t,d,e in db.execute("""SELECT watch_url,title,domain,publisher_sitemap
+                                FROM mobster_video_search_document WHERE watch_url IN
+                                (SELECT watch_url FROM mobster_public_video_search_document)
+                                ORDER BY watch_url""") if u not in before_urls]
+                    result_urls = {item['url'] for item in result['results']}
+                    new_served_evidence = [r for r in evidence if r['url'] in result_urls]
                 check = {"query":query,"initial_results":len(rank(query,before)),
                          "first_response_results":len(first['results']),
                          "first_discovery":first.get('discovery'),"discovery":result.get('discovery'),
                          "polls":polls,"indexed_total":indexed,"public_visible_total":visible,
                          "public_visible_before":before_total,"automatic_origins":origins,
-                         "durable_watch_jobs":jobs,"topic_hints":hints,"public_domains":domains,"watch_outcomes":outcomes,"results":[
+                         "durable_watch_jobs":jobs,"topic_hints":hints,"public_domains":domains,"watch_outcomes":outcomes,
+                         "new_public_evidence":evidence[:30],"new_public_evidence_count":len(evidence),
+                         "new_served_evidence":new_served_evidence,"results":[
                              {"title":item["title"],"url":item["url"]} for item in result['results']],
                          "result_domains": sorted({item["domain"] for item in result["results"]}),
                          "elapsed_ms":round((time.monotonic()-start)*1000)}
@@ -157,7 +188,8 @@ def main():
                       "queries": len(checks), "provider_calls": len(events),
                       "served_domains": sorted({d for c in checks for d in c["result_domains"]}),
                       "gateway_requests":True, "initial_index_records":0,
-                      "web_only":args.web_only, "configured_discovery_inputs":[p.name for p in sources],
+                      "web_only":args.web_only, "combined":args.combined,
+                      "configured_discovery_inputs":[p.name for p in sources],
                       "all_queries_returned_results":passed, "release_passed":False,
                       "passed":passed}), flush=True)
     return 0 if passed else 1

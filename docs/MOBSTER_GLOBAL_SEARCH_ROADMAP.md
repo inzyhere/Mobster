@@ -2720,3 +2720,43 @@ combined workload including previously proven catalogue inputs must
 measure independent-web contribution separately; do not replace the
 independent-coverage gate with catalogue-only success. No production,
 merge, paid activation or APK. Stage 1 still active; 0 of 8 fully passed.
+
+
+### Stage 1 — declared embedded video identity and combined cold-start verification
+
+Audit of AGENTS, binding roadmap, replacement and release docs, canonical
+82857c2, PR #161 at f95e8b7, latest CI #4 and the existing watch parser,
+canonical URL helper, one-hop expansion, public publisher JSON verification,
+persistent frontier and shared ranking: the last live workload observed
+VideoObject declarations on several non-primary publisher documents without
+outbound watch links. Existing expansion considered declared watch URLs but
+discarded an explicit player declaration even when it encoded an exact known
+public watch identity. Add narrow optional identity normalization for
+single-video embedded URLs (YouTube and Vimeo formats). For public metadata
+landing/uncertainty only, collect bounded explicitly declared iframe or
+VideoObject embed identities as discovery hints and route the resulting
+watch URL through the same original-publisher validation. Do not fetch
+player URLs or arbitrary iframe origins, retain access tokens, accept
+private hashes or playlists, relax parent opt-out/access checks, index a
+document or infer playback rights. The generic arbitrary-publisher declared
+watch-link and existing crawl mechanisms remain authoritative; neither
+identity adapter defines the full engine's publisher coverage. Generic
+declared watch URLs reuse the existing canonical watch normalization.
+Regression fixtures cover valid mapping, negative cases, nofollow,
+noindex, restricted parent, actual demand and independently verified child
+indexing with no player HTML request.
+
+Extend existing disposable live verifier to test the same three submitted
+queries in separate empty databases with web-only FreeSerp and combined
+FreeSerp + Sepia + Archive. The two isolated jobs run concurrently with
+existing bounded provider budgets (at most two overlapping FreeSerp
+requests, no provider quota bypass). Combined mode observes independent
+publisher work even when a quicker input returns an initial result.
+Log bounded newly verified public record titles, watch URLs and actual
+persisted evidence categories so that nonempty serving and indexed-but-
+unserved records are distinguishable. Categories are not causal source
+attribution in combined mode; the isolated independent-only result is
+reported separately and cannot be replaced by catalogue-only success.
+No new source registry, manual seeds, production changes, merge, paid
+service or APK. Actual live gate and stage completion remain unverified
+until logs are examined.
