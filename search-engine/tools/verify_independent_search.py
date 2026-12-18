@@ -153,6 +153,15 @@ def result_coverage(results, primary_keys):
             "included_snapshot_only_matches": len(results)-primary}
 
 
+def install_disposable_semantic_schema(db):
+    """Run the optional schema inside a verifier-owned transaction."""
+    schema = (ROOT / "backend/optional_schema/video_semantic_search_v1.sql").read_text()
+    statements = "\n".join(line for line in schema.splitlines()
+                           if line.strip().upper() not in ("BEGIN;", "COMMIT;"))
+    with db.transaction():
+        db.execute(statements)
+
+
 def prepare_semantic(db, *, max_batches, max_seconds):
     """Optional, local-only backfill on the verifier's disposable database."""
     from mobster.video_semantic_search import configured, refresh_batch
@@ -163,13 +172,7 @@ def prepare_semantic(db, *, max_batches, max_seconds):
             report(stage="semantic_setup", status="not_configured")
             return None
         encoder, threshold = config
-        schema = (ROOT / "backend/optional_schema/video_semantic_search_v1.sql").read_text()
-        # The existing optional schema contains explicit transaction wrappers.
-        # Keep them outside the SQL sent within our managed transaction.
-        statements = "\n".join(line for line in schema.splitlines()
-                               if line.strip().upper() not in ("BEGIN;", "COMMIT;"))
-        with db.transaction():
-            db.execute(statements)
+        install_disposable_semantic_schema(db)
         after = None
         written = 0
         for _ in range(max_batches):

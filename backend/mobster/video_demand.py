@@ -15,7 +15,7 @@ import unicodedata
 import uuid
 
 from .video_discovery_providers import Provider, crawlable_hint, lookup_phrase, providers, public_words
-from .video_frontier import enqueue, enqueue_indexed, enqueue_metadata_only, promote_discovery_hints, run_one
+from .video_frontier import enqueue, enqueue_indexed, enqueue_metadata_only, promote_discovery_hints, run_one, validation_delay
 from .video_search import episode, identity, rank, row, tokens, _EPISODE, topic_query
 from .video_watch import landing_target, target
 
@@ -124,10 +124,13 @@ def reserve(db, provider):
 
 
 class Discovery:
-    def __init__(self, connect, secret, sources=None, *, public_index=False):
+    def __init__(self, connect, secret, sources=None, *, public_index=False, semantic=None):
         self.connect = connect
         self.secret = secret
         self.public_index = public_index
+        self.semantic = semantic if public_index else None
+        self.refresh_needed = threading.Event()
+        self.refresh_job = None
         self.sources = tuple(providers() if sources is None else sources)
         self.capacity = threading.BoundedSemaphore(2)
         self.workers = ThreadPoolExecutor(2, thread_name_prefix='demand')
@@ -470,6 +473,9 @@ class Discovery:
                                 hint_titles={r['url']:r['title'] for r in matches})
                     else:
                         queued = enqueue(db, urls, 2, key)
+                if self.semantic and (admitted or web_indexed > indexed_before):
+                    self.refresh_needed.set()
+                    self.wake.set()
                 if queued:
                     self.wake.set()
                 queued_total += queued + admitted
@@ -491,18 +497,39 @@ class Discovery:
             self.done(key, generation, state)
         return state
 
+    def _refresh(self):
+        # Do not block the request, the dispatcher or the sitemap worker on
+        # model loading. Process only committed rows from the public view.
+        from .video_semantic_search import refresh_public
+        try:
+            result = refresh_public(self.connect, self.semantic[0])
+            if result and result['next_after_key'] and result['written']:
+                self.refresh_needed.set()
+        except Exception as error:
+            # A busy encoder, absent optional schema or model failure will
+            # retry on a later observation or scan. Lexical serving continues.
+            logging.warning('Semantic refresh deferred=%s',type(error).__name__)
+
     def maintain(self):
         next_scan = 0
         pause = 5
         active = set()
         while not self.stopping.is_set():
+            delay = pause
             try:
                 self.wake.clear()
                 if self.stopping.is_set():
                     break
                 if time.monotonic() >= next_scan:
                     next_scan = time.monotonic() + 60
+                    if self.semantic:
+                        self.refresh_needed.set()
                     self.scan()
+                if (self.semantic and self.refresh_needed.is_set()
+                        and (self.refresh_job is None or self.refresh_job.done())):
+                    self.refresh_needed.clear()
+                    self.refresh_job = self.watch_pool.submit(self._refresh)
+                    self.refresh_job.add_done_callback(lambda _: self.wake.set())
                 public_metadata = (self.public_index and
                     os.getenv('MOBSTER_WEB_STRICT_ADMISSION', 'false').lower() != 'true')
                 # Each slot independently returns to the same leased queue.
@@ -525,15 +552,20 @@ class Discovery:
                 if processed:
                     pause = 5
                     continue
+                if not self.wake.is_set() and not self.stopping.is_set():
+                    with self.connect() as db:
+                        delay = validation_delay(db, pause, public_metadata=public_metadata)
             except Exception:
                 logging.warning('Video maintenance deferred')
             # An idle worker must still honour the next scheduled scan.
-            delay = min(pause, max(0, next_scan-time.monotonic()))
+            delay = min(delay, max(0, next_scan-time.monotonic()))
             pause = 5 if self.wake.wait(delay) else min(60, pause * 2)
 
     def _watch_finished(self, task):
         # A miss must not wake another empty claim in a busy loop.
         if not task.cancelled() and task.exception() is None and task.result():
+            if self.semantic:
+                self.refresh_needed.set()
             self.wake.set()
 
     def scan(self):

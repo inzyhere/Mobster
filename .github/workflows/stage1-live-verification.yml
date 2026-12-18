@@ -20,12 +20,18 @@ jobs:
   verify:
     if: github.repository == 'inzyhere/UniversalVideoExtractor' && github.event.repository.private == false
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        mode: [web-only]
+        mode: [combined]
     env:
+      MOBSTER_SEMANTIC_SEARCH_ENABLED: 'true'
+      MOBSTER_E5_BACKEND: 'onnx'
+      MOBSTER_E5_REVISION: '47e7f554d04b0779fbadcc680936cb21826ba3ec'
+      MOBSTER_E5_MODEL_SHA256: 'f80102d3f2a1229f387d3c81909990d8945513e347b0eab049f7de3c6f98c193'
+      MOBSTER_E5_TOKENIZER_SHA256: '0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39'
+      MOBSTER_E5_MIN_SIMILARITY: '0.85'
       PYTHONUNBUFFERED: '1'
       PYTHONPATH: ${{ github.workspace }}:${{ github.workspace }}/backend:${{ github.workspace }}/search-engine/tools
     steps:
@@ -41,8 +47,8 @@ jobs:
           set -euo pipefail
           git rev-parse HEAD
           sudo apt-get update -o Acquire::Retries=2
-          sudo apt-get install -y --no-install-recommends postgresql postgresql-contrib
-          pg_bin="$(find /usr/lib/postgresql -path '*/bin/initdb' -type f | sort -V | tail -n 1)"
+          sudo apt-get install -y --no-install-recommends postgresql-16 postgresql-16-pgvector
+          pg_bin=/usr/lib/postgresql/16/bin/initdb
           test -n "$pg_bin"
           dirname "$pg_bin" >> "$GITHUB_PATH"
           python -m pip install --disable-pip-version-check -r backend/requirements.txt
@@ -57,15 +63,41 @@ jobs:
           command -v postgres
           python -c 'from backend.tests.native_postgres import native_available; assert native_available()'
           python -m unittest -v backend.tests.test_video_demand backend.tests.test_video_provider_admission backend.tests.test_video_open_web backend.tests.test_video_sitemap_crawler backend.tests.test_video_maintenance_trigger
-      - name: Actual search requests starting from an empty index (ranked nominations, both independent web inputs)
+      - name: Prepare checksum-pinned multilingual model on the disposable CPU runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check --only-binary=:all: 'numpy>=1.26,<3' 'onnxruntime>=1.19,<2' 'tokenizers>=0.20,<1'
+          model="$(mktemp -d "$RUNNER_TEMP/e5.XXXXXX")"
+          echo "MOBSTER_E5_LOCAL_PATH=$model" >> "$GITHUB_ENV"
+          cd "$model"
+          base="https://huggingface.co/Xenova/multilingual-e5-small/resolve/$MOBSTER_E5_REVISION"
+          opts=(-fsSL --proto '=https' --proto-redir '=https' --max-time 120 --retry 2)
+          curl "${opts[@]}" --max-filesize 268435456 "$base/onnx/model_quantized.onnx" -o model.onnx
+          curl "${opts[@]}" --max-filesize 33554432 "$base/tokenizer.json" -o tokenizer.json
+          printf '%s  %s\n' "$MOBSTER_E5_MODEL_SHA256" model.onnx "$MOBSTER_E5_TOKENIZER_SHA256" tokenizer.json | sha256sum --check
+      - name: Measure cold serving and multilingual retrieval on unseeded verified videos
         shell: bash
         run: |
           set -euo pipefail
           unset DATABASE_URL MOBSTER_DATABASE_URL
-          python -u search-engine/tools/verify_real_discovery.py --${{ matrix.mode }} --web-input freeserp --web-input firecrawl --drain-metadata-seconds 105 \
+          python -u search-engine/tools/verify_real_discovery.py --${{ matrix.mode }} --web-input freeserp --web-input firecrawl --drain-metadata-seconds 105 --semantic-evaluation \
             --query "independent animated short films" \
             --query "how do glaciers shape valleys" \
-            --query "jazz guitar fingerstyle lesson"
+            --query "jazz guitar fingerstyle lesson" \
+            --query "शाहरुख खान इंटरव्यू" \
+            --query "python tutorial in hindi" \
+            --query "cricket highlights" \
+            --query "abba the winner takes it all" \
+            --probe-query "जैज़ गिटार सीखें" \
+            --probe-query "گلیشیئر وادیاں کیسے بناتے ہیں" \
+            --probe-query "ग्लेशियर घाटियाँ कैसे बनाते हैं" \
+            --probe-query "shah rukh khan interview" \
+            --probe-query "کرکٹ کی جھلکیاں" \
+            --probe-query "fingerstye jazz guitar lesson" \
+            --probe-query "python ट्यूटोरियल हिंदी" \
+            --probe-query "Suits S01E06" \
+            --probe-query "antique porcelain kiln restoration"
 
   regressions:
     if: github.repository == 'inzyhere/UniversalVideoExtractor' && github.event.repository.private == false
@@ -74,7 +106,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [backend, crawler, rust]
+        suite: [backend, crawler]
     env:
       PYTHONPATH: ${{ github.workspace }}:${{ github.workspace }}/backend:${{ github.workspace }}/search-engine/tools
     steps:

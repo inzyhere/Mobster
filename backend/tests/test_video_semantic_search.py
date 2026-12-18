@@ -4,6 +4,37 @@ from backend.mobster.video_semantic_search import literal, recall
 from backend.mobster.video_search import row, rank, identity
 
 class SemanticTests(unittest.TestCase):
+    def test_automatic_embedding_obeys_visibility_and_shared_reservation(self):
+        from backend.mobster.video_semantic_search import refresh_public
+        connect,encoder=MagicMock(),MagicMock()
+        db=connect.return_value.__enter__.return_value
+        reservation=db.execute.return_value.fetchone
+        reservation.return_value=(False,)
+        self.assertIsNone(refresh_public(connect,encoder))
+        encoder.encode.assert_not_called()
+        reservation.return_value=(True,)
+        cur=db.cursor.return_value.__enter__.return_value
+        cur.fetchall.return_value=[('id','Glacier erosion',None)]
+        cur.rowcount=1
+        encoder.encode.return_value=['[1]']
+        self.assertEqual(refresh_public(connect,encoder)['written'],1)
+        for call in cur.execute.call_args_list:
+            self.assertIn('FROM mobster_public_video_search_document',call.args[0])
+
+    def test_refresh_failure_does_not_discard_next_request_or_leak_queries(self):
+        from backend.mobster.video_demand import Discovery
+        from unittest.mock import patch
+        service=Discovery(MagicMock(),b'x'*32,[],public_index=True,semantic=(MagicMock(),0.85))
+        self.addCleanup(service.close)
+        with patch('backend.mobster.video_semantic_search.refresh_public',
+                   side_effect=[RuntimeError('private text'),{'written':8,'next_after_key':'abc'}]):
+            with self.assertLogs(level='WARNING') as logs:
+                service._refresh()
+            self.assertNotIn('private text',str(logs.output))
+            self.assertFalse(service.refresh_needed.is_set())
+            service._refresh()
+            self.assertTrue(service.refresh_needed.is_set())
+
     def test_vector_validation(self):
         self.assertTrue(literal([1]+[0]*383).startswith("[1,"))
         with self.assertRaises(ValueError): literal([0]*384)

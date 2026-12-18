@@ -165,6 +165,25 @@ def enqueue_indexed(db):
     return enqueue(db, urls, 1, metadata_evidence=True)
 
 
+def validation_delay(db, maximum, *, public_metadata=False):
+    """Wake at the first eligible demand job, never move a lease or cooldown."""
+    gate = '' if public_metadata else ' AND '+html_origin_predicate('s.origin')
+    with db.cursor() as cur:
+        cur.execute("SET LOCAL statement_timeout='250ms'")
+        cur.execute(f"""SELECT extract(epoch FROM min(greatest(
+                    j.due,j.lease_until,s.watch_after,s.lease_until))-now())
+            FROM mobster_video_validation v
+            JOIN mobster_video_demand d USING(fingerprint)
+            JOIN mobster_video_watch_job j USING(watch_url)
+            JOIN mobster_video_crawl_source s USING(origin)
+            WHERE v.deadline>now() AND d.expires_at>now()
+              AND s.enabled AND s.watch_allowed {gate}""")
+        seconds = cur.fetchone()[0]
+    # A lock held by another transaction can briefly leave ready work
+    # unclaimable. Keep idle retries bounded even when that happens.
+    return maximum if seconds is None else min(maximum, max(1, float(seconds)))
+
+
 def claim(db, *, public_metadata=False):
     token = uuid.uuid4()
     with db.cursor() as cur:
@@ -245,6 +264,27 @@ def project(db, cur, url, origin, observation, trusted):
     return 'review'
 
 
+def revisit_interval(cur, url, observation):
+    """Compare verified metadata before projection. Leave host limits intact."""
+    if not observation:
+        return 7 * 86400
+    cur.execute("""SELECT title,thumbnail_url,duration_seconds,video_description,admission_kind
+        FROM mobster_video_search_document WHERE canonical_key=%s AND watch_url=%s
+        FOR UPDATE""", (identity(url), url))
+    prior = cur.fetchone()
+    if prior and prior != (observation.title, observation.thumbnail, observation.duration,
+                            observation.description, 'primary_watch'):
+        return 6 * 3600
+    # Count independent active lookups, never users, repeat polls or expired work.
+    cur.execute("""SELECT 1 FROM mobster_video_validation v
+        JOIN mobster_video_demand d USING(fingerprint)
+        WHERE v.watch_url=%s AND v.deadline>now() AND d.expires_at>now()
+        LIMIT 1 OFFSET 1""",(url,))
+    if cur.fetchone():
+        return 12 * 3600
+    return 86400
+
+
 def finish(db, job, observation, delay, failed=False, *, page_delay=None):
     url, origin, failures, token = job
     with db.cursor() as cur:
@@ -261,10 +301,10 @@ def finish(db, job, observation, delay, failed=False, *, page_delay=None):
             delay = max(delay, min(86400, 60 * 2**failures))
             outcome, interval = 'retry', delay
         else:
+            interval = revisit_interval(cur, url, observation)
             outcome = project(db, cur, url, origin, observation, grant[0])
             if observation:
                 enqueue(db, observation.links, 0)
-            interval = 86400 if observation else 604800
             failures = 0
         cur.execute("""UPDATE mobster_video_watch_job SET lease_id=NULL,lease_until=NULL,
             due=now()+%s*interval '1 second',priority=0,failures=%s,outcome=%s

@@ -42,6 +42,10 @@ def main():
     parser.add_argument('--web-input',action='append',choices=('firecrawl','freeserp'),
                         help='Authorized anonymous discovery input; repeat for more than one')
     parser.add_argument('--query', action='append', help='Independent submitted query; repeat for workload')
+    parser.add_argument('--semantic-evaluation',action='store_true',
+                        help='Test automatic embeddings with a provisioned local model on the disposable DB')
+    parser.add_argument('--probe-query',action='append',default=[],
+                        help='Additional read-only warm query, never sent to discovery')
     parser.add_argument('--drain-metadata-seconds', type=int, default=0,
                         choices=range(121), metavar='0..120',
                         help='Observe durable metadata retry after the cold-query window')
@@ -116,7 +120,7 @@ def main():
     checks = []
     late_checks = []
     with tempfile.TemporaryDirectory(prefix="mobster-real-") as directory:
-        pg = NativePostgres(directory)
+        pg = NativePostgres(directory, locale_name='C.UTF-8')
         service = None
         try:
             def connect():
@@ -124,16 +128,35 @@ def main():
 
             with connect() as db:
                 apply_migrations(db)
+                if apply_migrations(db):
+                    raise RuntimeError('migration replay was not idempotent')
                 if not migration_status(db)["ready"]:
                     raise RuntimeError("disposable schema not ready")
+                from backend.mobster.migrations import _migration_files, _migration_sql_and_checksums
+                ledger = {v: sorted(_migration_sql_and_checksums(path)[2])
+                          for v,path in _migration_files(Path(__file__).resolve().parents[2]/'backend/migrations')}
+                print(json.dumps({'accepted_migration_checksums':ledger}),flush=True)
                 initial = db.execute("SELECT count(*) FROM mobster_video_search_document").fetchone()[0]
                 if initial != 0:
                     raise RuntimeError("expected empty index")
+            semantic = None
+            if args.semantic_evaluation:
+                from verify_independent_search import install_disposable_semantic_schema
+                from backend.mobster.video_semantic_search import configured
+                semantic = configured()
+                if not semantic:
+                    raise RuntimeError('missing local semantic configuration')
+                with connect() as db:
+                    install_disposable_semantic_schema(db)
+                started = time.monotonic()
+                semantic[0].encode(['model warmup'],query=True)
+                print(json.dumps({'local_model_load_ms':round((time.monotonic()-started)*1000),
+                                  'experimental_threshold':semantic[1]}),flush=True)
             secret = os.urandom(32)
-            service = Discovery(connect, secret, sources, public_index=True)
+            service = Discovery(connect, secret, sources, public_index=True,semantic=semantic)
             gateway = SearchGateway(None, enabled=True, public_index=True, rust_enabled=False,
                                     index_connection_factory=connect, cursor_secret=secret,
-                                    discovery=service, live_wait=True)
+                                    discovery=service, live_wait=True,semantic=semantic)
 
             def request(query,api=gateway):
                 status = []
@@ -148,11 +171,11 @@ def main():
                 return value
 
             for index, query in enumerate(queries):
-                start = time.monotonic()
                 with connect() as db:
                     before, _ = search_index(db, query, 0, 10, public_index=True)
                     before_total = db.execute("SELECT count(*) FROM mobster_public_video_search_document").fetchone()[0]
                     before_urls = {u for u, in db.execute("SELECT watch_url FROM mobster_public_video_search_document")}
+                start = time.monotonic()
                 first = request(query)
                 first_elapsed = time.monotonic()-start
                 first_hit = first_elapsed if first['results'] else None
@@ -238,6 +261,35 @@ def main():
                             'result_domains':sorted({i['domain'] for i in result['results']})}
                     late_checks.append(late)
                     print(json.dumps({'late_gateway_query':late},ensure_ascii=False),flush=True)
+            if args.probe_query or semantic:
+                # No provider calls or backfill in this phase. Close workers
+                # before comparing retrieval modes on the same committed data.
+                service.close()
+                service = None
+                if semantic:
+                    with connect() as db:
+                        current,visible=db.execute("""SELECT count(v.canonical_key),count(*)
+                            FROM mobster_public_video_search_document d
+                            LEFT JOIN mobster_video_semantic_v1 v
+                              ON d.canonical_key=v.canonical_key AND v.source_title=d.title
+                              AND v.source_description IS NOT DISTINCT FROM d.video_description
+                              AND v.model_id=%s""",(semantic[0].model_id,)).fetchone()
+                    print(json.dumps({'auto_embeddings':current,'public_videos':visible}),flush=True)
+                    if visible and not current:
+                        raise RuntimeError('worker did not automatically index any embeddings')
+                for mode,config in [('lexical',None),('combined',semantic)]:
+                    if mode=='combined' and config is None:
+                        continue
+                    reader=SearchGateway(None,enabled=True,public_index=True,rust_enabled=False,
+                        index_connection_factory=connect,cursor_secret=secret,semantic=config)
+                    for query in (*queries,*args.probe_query):
+                        started=time.monotonic()
+                        response=request(query,reader)
+                        print(json.dumps({'warm_mode':mode,'probe':query,
+                           'latency_ms':round((time.monotonic()-started)*1000),
+                           'partial':response.get('partial'),
+                           'hits':[(r['title'],r['domain'],r['relevance_tier']) for r in response['results']]},
+                           ensure_ascii=False),flush=True)
         finally:
             if service is not None:
                 service.close()

@@ -1537,6 +1537,43 @@ class DurableTests(unittest.TestCase):
             db.execute("UPDATE mobster_video_crawl_source SET watch_after=now()")
             self.assertEqual(claim(db,public_metadata=True)[0],fresh)
 
+    def test_worker_wakes_at_latest_lease_or_cooldown_only_for_live_demand(self):
+        from backend.mobster.video_frontier import validation_delay
+        with self.connect() as db:
+            key,_,_=self.service.consider(db,'ocean currents',[])[1]
+            enqueue(db,[URL],2,key)
+            db.execute("UPDATE mobster_video_watch_job SET due=now()+interval '2 seconds'")
+            db.execute("UPDATE mobster_video_crawl_source SET watch_after=now()+interval '4 seconds'")
+            self.assertEqual(validation_delay(db,60),4)
+            self.assertEqual(validation_delay(db,3),3)
+            self.assertIsNone(claim(db))
+            db.execute("UPDATE mobster_video_demand SET expires_at=now()-interval '1 second'")
+            self.assertEqual(validation_delay(db,60),60)
+
+    def test_revisit_adapts_to_changes_and_distinct_demand_without_bypassing_host(self):
+        with self.connect() as db:
+            def revisit(record, hours):
+                db.execute("UPDATE mobster_video_crawl_source SET watch_after=now()")
+                db.execute("UPDATE mobster_video_watch_job SET due=now() WHERE watch_url=%s",(URL,))
+                self.assertTrue(finish(db,claim(db),record,90))
+                self.assertEqual(db.execute("""SELECT due=now()+%s*interval '1 hour',
+                    watch_after=now()+interval '90 seconds' FROM mobster_video_watch_job
+                    JOIN mobster_video_crawl_source USING(origin) WHERE watch_url=%s""",
+                    (hours,URL)).fetchone(),(True,True))
+            record=parse(page())
+            enqueue(db,[URL],2)
+            revisit(record,24)
+            db.execute("UPDATE mobster_video_watch_job SET due=now() WHERE watch_url=%s",(URL,))
+            for query in ('ocean currents','currents of the ocean'):
+                key,_,_=self.service.consider(db,query,[])[1]
+                enqueue(db,[URL],2,key)
+            revisit(record,12)
+            changed=parse(page(name='Changing ocean currents'))
+            revisit(changed,6)
+            revisit(changed,24)
+            revisit(None,168)
+            self.assertEqual(db.execute("SELECT count(*) FROM mobster_public_video_search_document").fetchone()[0],0)
+
     def test_topic_rank_precedes_opaque_url_order_in_a_single_nomination_batch(self):
         from backend.mobster.video_frontier import enqueue_metadata_only
         from backend.mobster.video_demand import discovery_candidates

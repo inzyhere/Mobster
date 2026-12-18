@@ -94,11 +94,13 @@ def passage(title,description):
     return (title+"\n"+description)[:512]
 
 
-def refresh_batch(connection,encoder,*,limit=16,after_key=None):
+def refresh_batch(connection,encoder,*,limit=16,after_key=None,public_index=False):
     if type(limit) is not int or not 1<=limit<=MAX_BATCH:
         raise ValueError("invalid batch size")
+    from .video_index import retrieval_source
+    source = retrieval_source(public_index=public_index)
     with connection.cursor() as cur:
-        cur.execute("""SELECT d.canonical_key,d.title,d.video_description FROM mobster_video_search_document d
+        cur.execute(f"""SELECT d.canonical_key,d.title,d.video_description FROM {source} d
             LEFT JOIN mobster_video_semantic_v1 v ON v.canonical_key=d.canonical_key
             WHERE d.admission_kind='primary_watch' AND d.observed_at>=now()-interval '30 days'
               AND (%s::text IS NULL OR d.canonical_key>%s)
@@ -110,8 +112,8 @@ def refresh_batch(connection,encoder,*,limit=16,after_key=None):
         if len(vectors)!=len(records): raise ValueError("embedding batch mismatch")
         written=0
         for (key,title,description),vector in zip(records,vectors):
-            cur.execute("""INSERT INTO mobster_video_semantic_v1(canonical_key,source_title,source_description,model_id,embedding)
-                SELECT canonical_key,title,video_description,%s,%s::vector FROM mobster_video_search_document
+            cur.execute(f"""INSERT INTO mobster_video_semantic_v1(canonical_key,source_title,source_description,model_id,embedding)
+                SELECT canonical_key,title,video_description,%s,%s::vector FROM {source}
                 WHERE canonical_key=%s AND title=%s AND video_description IS NOT DISTINCT FROM %s
                   AND admission_kind='primary_watch'
                   AND observed_at>=now()-interval '30 days'
@@ -121,6 +123,17 @@ def refresh_batch(connection,encoder,*,limit=16,after_key=None):
             written+=max(0,cur.rowcount)
     return {"scanned":len(records),"written":written,
             "next_after_key":records[-1][0] if len(records)==limit else None}
+
+
+def refresh_public(connect, encoder):
+    """One small batch across all dispatchers, after observation commits."""
+    with connect() as db:
+        db.execute("SET LOCAL statement_timeout='2s'")
+        db.execute("SET LOCAL lock_timeout='100ms'")
+        if not db.execute("""SELECT pg_try_advisory_xact_lock(
+                hashtext('mobster:public-video-embeddings:v1')::bigint)""").fetchone()[0]:
+            return None
+        return refresh_batch(db, encoder, limit=8, public_index=True)
 
 
 def recall(connection,encoder,threshold,query,page,count,*,safe_only=False,public_index=False):
