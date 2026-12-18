@@ -82,7 +82,7 @@ native evidence below for scope and limitations.
 
 | Stage | Current disposition |
 | --- | --- |
-| 1 | ACTIVE: isolated CI #7 passed 110 native tests, 9/9 live input calls, 29 origins/37 jobs/2 verified public records on 2 domains; question false-positive admissions removed, 0/3 serving; independent-only #5 also 0/3, Google live access unverified |
+| 1 | ACTIVE: durable metadata candidate recovery implemented, isolated CI #9 native step passed; live #9 pending. Last complete live #7: 9/9 calls, 29 origins/37 jobs/2 records on 2 domains, 0/3 serving. Independent-only #5 also 0/3; Google live access unverified |
 | 2 | PARTIAL: native frontier demonstrated; scaling/recovery integration outstanding |
 | 3 | PARTIAL: native snapshot projection demonstrated; continuous coverage not proved |
 | 4 | PARTIAL: existing recrawl scheduling; longitudinal verification outstanding |
@@ -2880,3 +2880,37 @@ observed). Preserve these as independently revalidated durable jobs
 in the existing frontier instead of bypassing quota or creating a
 parallel crawler. Independent video-specific search inputs and actual
 broad-query relevance remain unpassed; 0/8 stages fully verified.
+
+### Stage 1 — preserve deferred publisher metadata jobs
+
+Audited canonical 82857c2 and PR #161 cf549c37, root AGENTS, roadmap,
+replacement/release contracts, shared PostgreSQL frontier, demand dispatch,
+maintenance worker, existing metadata registry and source policy, sitemap
+leases, ranking/serving projection and prior actual CI #7. The synchronous
+metadata-only endpoint verification path discarded direct or discovered
+child URLs whenever the shared publisher reservation was unavailable.
+It also did not leave a durable refresh job. Move these candidate URLs
+into the existing watch-source, watch-job and validation tables. A worker
+must still independently resolve a current official same-origin JSON
+endpoint and enforce existing publisher/robots/privacy/access policy.
+Metadata-only origins are excluded from sitemap and strict HTML scheduling;
+the general open-web HTML crawler is unchanged. No new provider list,
+credential, migration, parallel crawler, manual index or relaxed rate
+limit. Preserve eligible pending/retry jobs (and demand associations) while
+the existing 90-second publisher budget is held; dedupe, enforce disabled
+sources, guard leases, atomically persist bounded child expansion, retry
+with existing backoff, and revalidate or withdraw via the existing public
+projection. No raw search terms are added to publisher metadata requests.
+
+Implementation 9ed5f3a, portable SQL correction 098c5f9. CI #8
+(50218759220) failed native tests because the runtime did not support
+ends_with(text,unknown); replaced with a portable suffix predicate and
+reran the same suite. CI #9 (50218931738) native regression step passed
+(111 tests expected from the unchanged test inventory). Includes mocked
+publisher responses in a real disposable database: shared cooldown,
+late demand coalescing, demand expiry/restart, verification, strict/sitemap
+exclusion, withdrawal, disabled source and atomic link expansion.
+Live search step pending. Added a bounded post-query observation window
+with read-only gateway checks, no seed records, clock changes or forced
+worker wakes; retain the immediate cold-query gate independently. No
+Google live access, production change, merge, APK or paid service.
