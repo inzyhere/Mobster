@@ -147,7 +147,7 @@ def recall(connection,encoder,threshold,query,page,count,*,safe_only=False,publi
     source=retrieval_source(safe_only=safe_only,public_index=public_index)
     with connection.cursor() as cur:
         cur.execute(f"""SELECT d.title,d.watch_url,d.thumbnail_url,d.duration_seconds,d.published_at,
-                1-(v.embedding <=> %s::vector) AS similarity
+                1-(v.embedding <=> %s::vector) AS similarity,d.video_description
             FROM mobster_video_semantic_v1 v JOIN {source} d
               ON d.canonical_key=v.canonical_key
             WHERE v.model_id=%s AND v.source_title=d.title
@@ -159,11 +159,13 @@ def recall(connection,encoder,threshold,query,page,count,*,safe_only=False,publi
             LIMIT %s OFFSET %s""",(vector,encoder.model_id,vector,1-threshold,vector,count+1,page*count))
         records=cur.fetchall()
     output=[]
-    for title,url,thumb,duration,date,score in records[:count]:
+    for title,url,thumb,duration,date,score,description in records[:count]:
         if not math.isfinite(float(score)) or float(score)<threshold: continue
         candidate=row(title,url,thumbnail=thumb,duration=duration,
                       published=date.isoformat() if date else None,provider="Mobster Index")
         if candidate and candidate["thumbnail_url"] and specific_video_metadata(title,url,thumb):
+            if description:
+                candidate["_publisher_description"]=description
             output.append(candidate)
     return output,len(records)>count
 

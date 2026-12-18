@@ -81,14 +81,17 @@ jobs:
         run: |
           set -euo pipefail
           unset DATABASE_URL MOBSTER_DATABASE_URL
+          cases=(--query "independent animated short films" --query "how do glaciers shape valleys"
+                 --query "jazz guitar fingerstyle lesson" --query "शाहरुख खान इंटरव्यू"
+                 --query "python tutorial in hindi" --query "cricket highlights"
+                 --query "abba the winner takes it all")
+          if [[ "${{ contains(github.event.head_commit.message, '[targeted]') }}" == true ]]; then
+            # Hold the full workload fixed. Report this narrower diagnosis separately.
+            cases=(--query "python tutorial in hindi" --query "cricket highlights"
+                   --query "how do glaciers shape valleys")
+          fi
           python -u search-engine/tools/verify_real_discovery.py --${{ matrix.mode }} --web-input freeserp --web-input firecrawl --drain-metadata-seconds 105 --semantic-evaluation \
-            --query "independent animated short films" \
-            --query "how do glaciers shape valleys" \
-            --query "jazz guitar fingerstyle lesson" \
-            --query "शाहरुख खान इंटरव्यू" \
-            --query "python tutorial in hindi" \
-            --query "cricket highlights" \
-            --query "abba the winner takes it all" \
+            "${cases[@]}" \
             --probe-query "जैज़ गिटार सीखें" \
             --probe-query "گلیشیئر وادیاں کیسے بناتے ہیں" \
             --probe-query "ग्लेशियर घाटियाँ कैसे बनाते हैं" \

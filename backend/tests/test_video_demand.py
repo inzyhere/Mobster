@@ -1075,6 +1075,23 @@ class DurableTests(unittest.TestCase):
             db.execute("UPDATE mobster_video_crawl_source SET editorial_ratings=false")
             self.assertEqual(admission_readiness(db)['editorial_grant_missing'], 1)
 
+    def test_verified_api_backfill_waits_for_revisit_and_never_defers_existing_work(self):
+        from backend.mobster.video_frontier import enqueue_indexed
+        from backend.mobster.video_provider_admission import persist_public_watch
+        with self.connect() as db:
+            record=(identity(URL),URL,ORIGIN+'/api/1',ORIGIN[8:],'Ocean currents',
+                    ORIGIN+'/cover.jpg',180,None,None,None)
+            self.assertTrue(persist_public_watch(db,record))
+            self.assertEqual(enqueue_indexed(db),0)
+            self.assertIsNone(claim(db,public_metadata=True))
+            self.assertEqual(db.execute("""SELECT due=observed_at+interval '1 day',outcome
+                FROM mobster_video_watch_job JOIN mobster_video_search_document USING(watch_url)""").fetchone(),
+                (True,'review'))
+            db.execute('UPDATE mobster_video_watch_job SET due=now()')
+            self.assertTrue(persist_public_watch(db,record))
+            self.assertEqual(enqueue(db,[URL],2),1)
+            self.assertEqual(claim(db,public_metadata=True)[0],URL)
+
     def test_snapshot_backfill_fair_and_requires_origin_grants(self):
         from backend.mobster.video_frontier import enqueue_indexed
         from backend.mobster.crawled_video_snapshot import import_snapshot

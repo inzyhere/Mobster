@@ -53,12 +53,27 @@ class SemanticTests(unittest.TestCase):
         encoder.model_id="model"; encoder.encode.return_value=["[1]"]
         cur=db.cursor.return_value.__enter__.return_value
         cur.fetchall.return_value=[
-            ("バターチキンカレー","https://example.org/watch/1","https://example.org/cover.jpg",None,None,0.91),
-            ("Other","https://example.org/watch/2","https://example.org/cover.jpg",None,None,0.5)]
+            ("バターチキンカレー","https://example.org/watch/1","https://example.org/cover.jpg",None,None,0.91,None),
+            ("Other","https://example.org/watch/2","https://example.org/cover.jpg",None,None,0.5,None)]
         results,_=recall(db,encoder,0.85,"butter chicken",0,2)
         self.assertEqual(len(results),1)
         self.assertIn("admission_kind='primary_watch'",cur.execute.call_args.args[0])
         self.assertEqual(recall(db,encoder,0.85,"Suits S01E06",0,2),([],False))
+
+    def test_cross_script_concepts_beat_unrelated_model_hits(self):
+        from backend.mobster.video_search import topic_query
+        wrong=row('How Glaciers Move','https://example.org/watch/wrong',provider='Index')
+        right=row('Ashes Cricket Highlights','https://example.org/watch/right',provider='Index')
+        keys={identity(wrong['url'])}
+        for query in ('کرکٹ کی جھلکیاں','क्रिकेट की हाइलाइट्स'):
+            self.assertEqual([r['url'] for r in rank(query,[wrong,right],semantic_keys=keys)],[right['url']])
+            self.assertEqual(rank(query,[wrong],semantic_keys=keys),[])
+        for query in ('दिल की बात','गीत का नाम','کسی کی بات','cricket season 2'):
+            self.assertEqual(topic_query(query),query)
+        related=dict(right,title='Ashes at Lords',_publisher_description='Cricket highlights')
+        result=rank('کرکٹ کی جھلکیاں',[related],semantic_keys={identity(right['url'])})
+        self.assertEqual(result[0]['url'],right['url'])
+        self.assertNotIn('_publisher_description',result[0])
 
 
     def test_passage_preserves_title_and_bounds_multilingual_description(self):

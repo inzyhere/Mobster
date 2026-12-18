@@ -16,7 +16,7 @@ from urllib.parse import urlencode, urlsplit, urlunsplit, parse_qsl, unquote
 from urllib.request import Request
 
 from .video_provider_discovery import normalize_video
-from .video_query_expansion import expanded_match, spelling_match
+from .video_query_expansion import expanded_match, spelling_match, topic_concept
 
 PEERTUBE = "https://sepiasearch.org/api/v1/search/videos"
 ARCHIVE = "https://archive.org/advancedsearch.php"
@@ -266,6 +266,15 @@ def topic_query(query):
     if any(ch.isdigit() for ch in query):
         return query
     normalized=unicodedata.normalize("NFKC",query).strip()
+    # A possessive joins two known concepts in Hindi/Urdu. Do not
+    # delete particles globally from names, titles or outbound queries.
+    words=normalized.casefold().split()
+    if 3<=len(words)<=24:
+        parts=[w for i,w in enumerate(words) if not (
+            w in {'का','की','के','کا','کی','کے'} and 0<i<len(words)-1
+            and topic_concept(words[i-1]) and topic_concept(words[i+1]))]
+        if parts!=words:
+            return ' '.join(parts)
     match=re.match(r"^(?:how (?:do|does|did|can|could|to)|why (?:do|does|did|can)|what (?:is|are))\s+(.+)$",
                    normalized,re.I)
     if match and len(tokens(match.group(1)))>=3:
@@ -475,6 +484,10 @@ def contextual_relevance(query,item):
 
 def rank(query,rows,*,semantic_keys=(),suggestions=False):
     best={}
+    # Similarity alone can confuse short queries in different scripts.
+    # Require evidence for known explicit topics before accepting a
+    # semantic-only candidate. Keep open vocabulary for unknown subjects.
+    anchors={c for w in tokens(query) if (c:=topic_concept(w))} if semantic_keys else set()
     for item in rows:
         if not suggestions and intent_conflict(query, item["title"]):
             continue
@@ -487,6 +500,10 @@ def rank(query,rows,*,semantic_keys=(),suggestions=False):
         # Only the trusted optional pretrained lane may admit a cross-language
         # match. Keep it below lexical/explicit alias matches and never for IDs.
         if score is None and key in semantic_keys and not episode(query) and not any(ch.isdigit() for ch in query):
+            if anchors:
+                evidence=item['title']+' '+(item.get('_publisher_description') or '')
+                if not anchors.issubset({topic_concept(w) for w in tokens(evidence)}):
+                    continue
             score=25
         if score is None: continue
         previous=best.get(key)

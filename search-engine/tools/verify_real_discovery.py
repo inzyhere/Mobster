@@ -136,6 +136,8 @@ def main():
                 ledger = {v: sorted(_migration_sql_and_checksums(path)[2])
                           for v,path in _migration_files(Path(__file__).resolve().parents[2]/'backend/migrations')}
                 print(json.dumps({'accepted_migration_checksums':ledger}),flush=True)
+                print(json.dumps({'migration_filenames':[path.name for _,path in
+                    _migration_files(Path(__file__).resolve().parents[2]/'backend/migrations')]}),flush=True)
                 initial = db.execute("SELECT count(*) FROM mobster_video_search_document").fetchone()[0]
                 if initial != 0:
                     raise RuntimeError("expected empty index")
@@ -179,6 +181,7 @@ def main():
                 first = request(query)
                 first_elapsed = time.monotonic()-start
                 first_hit = first_elapsed if first['results'] else None
+                first_hit_ids = {r['video_id'] for r in first['results']}
                 result = first
                 polls = 0
                 # Combined results may appear from one fast input before the
@@ -193,6 +196,7 @@ def main():
                     polls += 1
                     if first_hit is None and result['results']:
                         first_hit = time.monotonic()-start
+                        first_hit_ids = {r['video_id'] for r in result['results']}
                 with connect() as db:
                     indexed = db.execute("SELECT count(*) FROM mobster_video_search_document").fetchone()[0]
                     visible = db.execute("SELECT count(*) FROM mobster_public_video_search_document").fetchone()[0]
@@ -213,6 +217,8 @@ def main():
                          "first_response_results":len(first['results']),
                          "first_response_ms":round(first_elapsed*1000),
                          "first_hit_ms":round(first_hit*1000) if first_hit is not None else None,
+                         "first_hits_still_visible":len(first_hit_ids.intersection(
+                             r['video_id'] for r in result['results'])),
                          "first_discovery":first.get('discovery'),"discovery":result.get('discovery'),
                          "polls":polls,"indexed_total":indexed,"public_visible_total":visible,
                          "public_visible_before":before_total,"automatic_origins":origins,
@@ -282,14 +288,21 @@ def main():
                         continue
                     reader=SearchGateway(None,enabled=True,public_index=True,rust_enabled=False,
                         index_connection_factory=connect,cursor_secret=secret,semantic=config)
+                    retained=0
                     for query in (*queries,*args.probe_query):
                         started=time.monotonic()
                         response=request(query,reader)
+                        if query in queries:
+                            original=next(check for check in checks if check['query']==query)
+                            cold_urls={entry['url'] for entry in original['results']}
+                            retained+=int(any(r['url'] in cold_urls for r in response['results']))
                         print(json.dumps({'warm_mode':mode,'probe':query,
                            'latency_ms':round((time.monotonic()-started)*1000),
                            'partial':response.get('partial'),
                            'hits':[(r['title'],r['domain'],r['relevance_tier']) for r in response['results']]},
                            ensure_ascii=False),flush=True)
+                    print(json.dumps({'mode':mode,'cold_queries_retaining_a_hit':retained,
+                                      'cold_queries':len(queries)}),flush=True)
         finally:
             if service is not None:
                 service.close()

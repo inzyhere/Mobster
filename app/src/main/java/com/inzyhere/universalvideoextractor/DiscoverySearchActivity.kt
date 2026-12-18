@@ -1184,6 +1184,16 @@ private fun DiscoverySearchScreen(
         }
         }
 
+        if (initialTab != "Music" && webSearchConfigured() && searchChromeVisible &&
+            (!hasSearched || selectedTab == "Web")) {
+            Text(
+                "Web videos may share your search terms with external search providers.",
+                modifier = Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
         if (suggestions.isNotEmpty() && !hasSearched) {
             Surface(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md),

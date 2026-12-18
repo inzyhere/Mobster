@@ -39,7 +39,10 @@ def verify_peer(hit, *, fetcher=fetch, sleeper=time.sleep):
         if not allowed(url) or not allowed(endpoint):
             return None
         sleeper(delay)
-        data = json.loads(fetcher(endpoint, origin, 512 * 1024, accept='application/json'))
+        raw = fetcher(endpoint, origin, 512 * 1024, accept='application/json', metadata=True)
+        if not raw:
+            return None
+        data = json.loads(raw)
         if not isinstance(data, dict) or data.get('uuid') != uid or data.get('isLocal') is not True:
             return None
         video = normalize_video(data, 'home')
@@ -146,7 +149,10 @@ def verify_archive(hit, *, fetcher=fetch, sleeper=time.sleep):
     if not allowed(url) or not allowed(endpoint):
         return None
     sleeper(delay)
-    data = json.loads(fetcher(endpoint, origin, 1024 * 1024, accept='application/json'))
+    raw = fetcher(endpoint, origin, 1024 * 1024, accept='application/json', metadata=True)
+    if not raw:
+        return None
+    data = json.loads(raw)
     if not isinstance(data, dict) or not isinstance(data.get('metadata'), dict):
         return None
     meta = data['metadata']

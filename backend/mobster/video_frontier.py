@@ -30,6 +30,17 @@ def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False, hi
         permitted = {origin for origin, in cur.fetchall()}
         selected = [url for url in candidates
                     if "https://" + urlsplit(url).hostname in permitted][:24]
+        # A fresh public API observation can also arrive as a link, a
+        # catalogue hint or a backfill in this very scan. Give it the same
+        # revisit as a completed watch job. Never postpone an existing job,
+        # extend the source observation or change an explicit withdrawal.
+        cur.execute("""SELECT watch_url,observed_at+interval '1 day'
+            FROM mobster_public_video_search_document
+            WHERE canonical_key=ANY(%s) AND watch_url=ANY(%s)
+                AND publisher_sitemap<>watch_url
+                AND observed_at>now()-interval '1 day' AND observed_at<=clock_timestamp()""",
+            ([identity(u) for u in selected],selected))
+        observed=dict(cur.fetchall())
         for url in selected:
             origin = "https://" + urlsplit(url).hostname
             if origin not in permitted:
@@ -38,6 +49,15 @@ def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False, hi
             # watch observer must independently establish primary video evidence.
             title = (hint_titles or {}).get(url)
             terms = ' '.join(tokens(title[:300])[:48])[:300] if isinstance(title, str) else None
+            if url in observed:
+                cur.execute("""INSERT INTO mobster_video_watch_job
+                        (watch_url,origin,priority,hint_terms,due,outcome)
+                    SELECT %s,%s,0,%s,%s,'review' WHERE
+                        (SELECT count(*) FROM mobster_video_watch_job WHERE origin=%s)<2000
+                    ON CONFLICT(watch_url) DO NOTHING""",(url,origin,terms or None,observed[url],origin))
+                if cur.rowcount:
+                    # No demand lease for a document already available to search.
+                    continue
             # now() is identical for the entire transaction. Use each
             # statement's arrival time to keep the ranker's nomination order
             # within a batch instead of sorting tied videos by opaque URL.
