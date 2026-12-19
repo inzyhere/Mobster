@@ -69,9 +69,15 @@ As of 2026-12-20 the independent acquisition and relevance gate remains
 open. Combined run 17 from an empty database returned five nonempty
 result sets across four domains after polling. Only three top titles
 clearly established the requested intent. No first response contained
-a video. Production API readiness recovered at schema 089.
+a video. Production API readiness recovered at schema 089. The deployed
+serving view remains empty. A read-only evaluation of the proposed
+visibility and retrieval SQL on the existing corpus returned 0/41
+coverage probes and 3/3 positive controls.
 See the dated verification notes below for partial matches and withdrawals.
-The historical retained corpus and the isolated live workloads are separate.
+The latest quick topic-change diagnostic passed in run 28. Its second
+query returned a first verified hit in 7.046 seconds. The 1,442 regression
+tests passed. This diagnostic does not replace run 27's failed independent
+web gate. The historical retained corpus and isolated workloads are separate.
 
 Native metadata verification at 12b520c passed 144 Python and 234 Rust tests. Historical
 retained-corpus acquisition at 242309e passed 110 Python tests, acknowledged
@@ -88,13 +94,13 @@ native evidence below for scope and limitations.
 
 | Stage | Current disposition |
 | --- | --- |
-| 1 | Active. Independent web only returned 1/3 within the polling window in runs 10, 11 and 24. Run 24 returned 3/3 later on one publisher. Broader combined acquisition is measured separately. Google access remains unverified. |
+| 1 | Active. Web-only run 27 returned 0/3 immediately, 1/3 within the polling window and two more after delayed reads. All three came from one publisher. Broader combined acquisition is measured separately. Google access remains unverified. |
 | 2 | Three concurrent watch slots, shared leases, demand priority and restart tests passed. Sustained multi-instance throughput remains unmeasured. |
 | 3 | Automatic verification, indexing and 17/17 local embeddings observed in run 17. Continuous production coverage remains open. |
 | 4 | Change-sensitive revisits, withdrawal, retry and cooldown tests passed. Longitudinal freshness remains open. |
 | 5 | Hindi, Urdu, mixed-script and typo probes run against live-acquired records. Cross-script false positives need evaluation beyond this sample. |
-| 6 | Shared ranking, Android JVM tests and Kotlin compilation passed. Real account relevance and on-device behavior remain unmeasured. |
-| 7 | Open. Native regression suites pass. Cold relevance, first-response latency, long-tail coverage and end-to-end Android remain open. |
+| 6 | Authenticated reranking returned two nonempty pages on the disposable corpus. Android JVM tests and Kotlin compilation passed. Real user relevance and device behavior remain unmeasured. |
+| 7 | Open. Native regression suites pass. The web-only gate failed. Cold relevance, first-response latency, long-tail coverage and end-to-end Android remain open. |
 | 8 | Pending. Rehearsal 095, production repaired through 089. API readiness passed. Search requires a fresh 089 recovery point, coordinated approval and passed release checks. |
 
 Hosted Buildkite cold-start build #5 at 05da8a7 compiled the native
@@ -3057,3 +3063,116 @@ still had five and eleven seconds of publisher cooldown left at the
 end of polling. The gateway did not serve any pending hint. The live
 gate exited 1. These delayed matches do not establish first-response
 quality, independent publisher breadth or production coverage.
+
+### December 20 — production diagnosis and delayed search results
+
+Audited the deployed 78aeb62 WSGI gateway, Render key names, production
+ledger, source and watch-job counts, Android HTTPS origin, 090–095 SQL
+and the application code on PR #161. The deployed general-audience view
+had zero visible documents, no enabled watch publishers and no queued
+watch jobs. The production database did contain recent primary documents.
+To distinguish visibility from retrieval, executed only SELECTs against
+the snapshot. Inlined the visibility predicate from 091 and the nullable
+description from 093 into the current search_index query. The three
+existing title controls returned candidates. None of the 26 original,
+eight mixed or seven current queries returned any candidates. This was
+a read-only projection with no new migration, search request, index
+import, permission change or crawl. Broader visibility alone would not
+answer the tested queries.
+
+The Android polling window used to end while relevant jobs still waited
+for an origin. Commit 54f54ee added page-zero refresh using the existing
+gateway with a read-only index transaction, normal auth and rate limits.
+A coarse wait allows a single extra foreground read after the normal
+window for empty results. No new submission or activity on suggestions,
+pagination, changed accounts, changed tabs or abandoned screens.
+The verifier scores duplicate identities, non-video rows, invalid links
+and episode mismatches with the existing evaluator. No automatic positive
+relevance labels are assigned. A late result never converts an empty
+cold case to a pass.
+
+[Run 25](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50549687783)
+passed 1,437 regressions and 145 overlapping focused checks. Web-only
+had 0/3 first hits, 1/3 inside the window and 0/2 on the new delayed
+reads. Both delays were ten seconds. Log timestamps showed a worker
+oversleeping the end of a reservation and a shorter HTML delay masking
+the metadata delay. The Android job could not resolve a Compose plugin.
+[Run 26](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50550007726)
+compiled the updated client in 3m13s without changing the dependency
+version. Its new test callback failed to accept WSGI exc_info. Fixed
+the test callback and reran the real application entry point.
+
+[Run 27](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50550302255)
+at 448508c kept the worker's wake time for a leading public metadata
+job even after demand expired. The worker still respects the full lease,
+publisher wait and disable flags. Existing per-host cooldowns and the
+three-query workload were unchanged. One pending registered metadata
+job takes precedence over a short HTML cooldown for the final read.
+
+| Independent query | First response | First nonempty observation | Title assessment |
+| --- | ---: | ---: | --- |
+| independent animated short films | empty, 732 ms | 4.790 s | Animated short, independence unclear |
+| how do glaciers shape valleys | empty, 1.078 s | 35.275 s, delayed read | Glacier carving of U-shaped valleys |
+| jazz guitar fingerstyle lesson | empty, 722 ms | 41.939 s, delayed read | Fingerstyle jazz guitar lesson |
+
+Six web lookups. Both delayed reads returned a verified video. Only 1/3
+inside the original polling window. Four public documents from one host,
+four current embeddings. Lexical 2/3 and optional combined 3/3 after the
+worker closed. The misspelled fingerstyle probe hit in both modes. No
+structural faults. Web-only exit 1, release false. The title assessment
+does not prove playback or broad relevance.
+
+The same run passed 1,024 backend, 153 crawler, 252 Rust and nine JVM
+tests. Another 146 focused tests and five pool resets overlap those
+suites. The disposable versioned WSGI application handled 14 requests
+on the empty database and 18 separately on the post-discovery database.
+Both used two fresh test passkey accounts, the normal authentication and
+rate-limit middleware, history isolation and revocation after logout.
+On the latter run two of three lexical queries had a nonempty personalized
+page. No new discovery worker or implicit history write occurred during
+refresh. These were in-process API checks without production credentials,
+a real mobile authenticator, live HTTPS or APK packaging.
+
+### December 20 — quick topic changes under the shared lookup budget
+
+Audited PR #161 448508c, the canonical search request flow, the provider
+reservation table, cancellation, public-phrase checks, the new refresh
+protocol, the live probe and runs 25–27. A second distinct submitted
+phrase previously got no lookup when every input was still in its short
+global cooldown. The client could keep reading an empty index. Commit
+9eceb2d allows one background wait of up to five seconds plus scheduling
+margin when no input can start and a normal reservation is nearly due.
+It releases the database connection first. Cancellation, replacement,
+expiry or a lost reservation prevents dispatch. No retries of failed
+lookups or bypass of provider backoff. The application still owns all
+budgets. The HTTPS probe now uses read-only polling where supported,
+reports first and delayed observations separately, and retains its
+original attempt and time limits.
+
+[Run 28](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50550849486)
+passed 1,026 backend, 155 crawler, 252 Rust and nine JVM tests. Five
+additional pool resets and the 14-request empty-database WSGI check
+passed separately. Checked all applied migrations against the runner's
+accepted checksum set, including the previously accepted legacy digest.
+All 89 in production and all 95 in rehearsal matched in order. No
+production mutation was needed for this check.
+
+The separate combined diagnostic submitted "python tutorials" once
+and switched immediately to "ocean currents" at 3.030 seconds. Four
+first-request lookups started at 36–40 ms. Three second-request lookups
+started at 5.044–5.045 s under the shared reservations. No additional
+Firecrawl request was made during its cooldown. Both initial pages
+were empty. The active second query got a first verified result 7.046 s
+after submission. The original window ended with two Archive videos,
+"Ocean Currents" and "Ocean Currents Benjamin Franklin & The Gulf Stream".
+Both were returned on the later 6 ms lexical and 9 ms combined reads.
+Five public videos from two domains were committed across the two
+submissions. Five current local embeddings were observed. The WSGI
+guest and personalized reads were nonempty for the second query and
+the account checks passed. The abandoned first search was not scored
+as a success. 148 focused tests overlap the full backend suite.
+
+Run 28 passed the narrow topic-change diagnostic. Its output explicitly
+retains release_passed=false. The failing cold and independent diversity
+gate from run 27 remains open. There is no new production search rollout,
+Google access, paid infrastructure or APK.

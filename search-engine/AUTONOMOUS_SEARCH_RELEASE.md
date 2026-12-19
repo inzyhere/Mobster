@@ -35,6 +35,10 @@ start it. It has read-only repository access, no deployment step, no
 production database or service credentials, no APK and no uploaded corpus.
 Use `[native only]` to omit the network workload. A `[targeted]` run
 diagnoses three cases separately from the unchanged seven-query workload.
+A `[web only]` run isolates the three independent cases. A `[topic change]`
+run abandons a first query after its first response and scores only the
+immediate follow-up. Run 28 passed that diagnostic. The independent cold
+gate failed in run 27. Neither is a production readiness result.
 Historical restrictions on packaging, storage and paid services still apply.
 
 - The owner authorized the 061–089 production repair only. On December 18
@@ -57,7 +61,7 @@ Historical restrictions on packaging, storage and paid services still apply.
   and rollback procedure in `backend/README.md`. Both services can deploy
   automatically from the canonical branch. The earlier checkpoint at 060
   is only for the December 18 repair.
-- The isolated Android Kotlin compile passed in run 23 with JDK 21,
+- The isolated Android Kotlin compile passed in runs 23 and 26 with JDK 21,
   Python 3.11 and Android platform 37.0. The runner skipped Google
   Services and supplied an ephemeral blank string for a compile-time
   resource. It produced no APK and exercised no sign-in or device UI.
@@ -70,6 +74,19 @@ Historical restrictions on packaging, storage and paid services still apply.
   their existing routing. A video metadata record confers no download
   permission. Never forward history, identity or suggestion prefixes to
   discovery inputs.
+- After a normal first-page submission, new clients use `kind=refresh`
+  on supporting gateways. The presence of `recheck_after_seconds` signals
+  support even if null. Refresh cannot submit a new search, reserve a
+  provider, start a crawl, record a gap or add history. Authentication
+  and HTTP quotas still apply. The usual polling window can be followed
+  by one delayed read for a pending publisher if the page is empty and
+  still in focus. No refresh applies to a cursor or a suggestion.
+- Auditing service-level environment key names showed a gateway key.
+  Direct service keys did not include `MOBSTER_FREE_URL_DISCOVERY`.
+  This does not establish linked group settings or actual values.
+  Check the effective configuration and disclosure before authorizing
+  any external input. With the current code, absence of the grant omits
+  general web search adapters. No official Google access was verified.
 - The optional ONNX worker requires an explicitly provisioned, pinned model,
   local runtime and optional pgvector schema. The test threshold is experimental.
   Calibrate on judged multilingual examples including irrelevant results and
