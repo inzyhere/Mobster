@@ -27,12 +27,59 @@ discovery then rereads committed eligible records; cache hits do not wait.
 Longer discovery remains asynchronous within the backend. Progressive Android
 refresh behavior and real response latency still require end-to-end testing.
 
-Release: run full backend and disposable PostgreSQL tests, verify migration
-090 against rehearsal and production ledger, review external query privacy
-and provider safety policy, verify real public search results using
-verify_live_video_search.py, then merge/deploy. Nonempty structural results
-alone do not prove relevance, availability or rights. Do not deploy merely
-because HTTP status is 200. No APK build, GitHub Actions or paid service.
+## Current release check, 2026-12-20
+
+The verification workflow in this repair uses disposable runners on the
+public repository. Only a change to its recipe on the repair branch can
+start it. It has read-only repository access, no deployment step, no
+production database or service credentials, no APK and no uploaded corpus.
+Use `[native only]` to omit the network workload. A `[targeted]` run
+diagnoses three cases separately from the unchanged seven-query workload.
+Historical restrictions on packaging, storage and paid services still apply.
+
+- The owner authorized the 061–089 production repair only. On December 18
+  we verified a compute-free checkpoint at the exact pre-change position.
+  All 60 previous checksums passed the deployed runner's acceptance rules.
+  Applied 29 migrations from 78aeb62 in a single guarded transaction
+  under the migration lock. Verified the new ledger and an empty replay
+  plan. Account, content, comment, report, notification and video counts
+  matched before and after. No invalid indexes, unvalidated constraints,
+  disabled user triggers or queued pushes were observed.
+- The deployed API at 78aeb62 expects 089. After the repair, its HTTPS
+  `/ready` returned ready with database, schema, passkey configuration
+  and object storage all true. Render monitors `/health` separately.
+  On December 20 both services still reported 78aeb62 live. Ledger reads
+  showed 89 applied production versions and 95 in rehearsal, none missing
+  checksums. No search rollout or authenticated user smoke is implied.
+- The old API expects exactly 089. Applying search 090–095 in isolation
+  would fail readiness. Before release, obtain coordinated production
+  approval and a fresh recovery point at 089. Follow the rollout, smoke
+  and rollback procedure in `backend/README.md`. Both services can deploy
+  automatically from the canonical branch. The earlier checkpoint at 060
+  is only for the December 18 repair.
+- The isolated Android Kotlin compile passed in run 23 with JDK 21,
+  Python 3.11 and Android platform 37.0. The runner skipped Google
+  Services and supplied an ephemeral blank string for a compile-time
+  resource. It produced no APK and exercised no sign-in or device UI.
+- On clients configured with the search HTTPS origin, All and Videos use
+  the same progressive index request as Web videos on submission. They
+  retain the existing local search and stop the redundant legacy global
+  request. Test the disclosure, fallback, direct links, explicit blocks,
+  account switching, signed continuation, delayed withdrawal and local
+  source failures on a device. Music, Live, Playlists and Shorts keep
+  their existing routing. A video metadata record confers no download
+  permission. Never forward history, identity or suggestion prefixes to
+  discovery inputs.
+- The optional ONNX worker requires an explicitly provisioned, pinned model,
+  local runtime and optional pgvector schema. The test threshold is experimental.
+  Calibrate on judged multilingual examples including irrelevant results and
+  measure resource costs before enabling it in production. Leave it disabled
+  on unprovisioned servers. Model files live only on the test runner.
+- After applicable checks pass, test the actual HTTPS route using
+  `verify_live_video_search.py`. Check first response, time to a verified
+  relevant hit, stable later retrieval, publisher diversity, negative controls,
+  explicit withdrawal and client pagination. A nonempty response alone cannot
+  establish relevance, availability, playback permission or release readiness.
 
 ## Owner-mandated implementation order
 
@@ -44,7 +91,9 @@ because HTTP status is 200. No APK build, GitHub Actions or paid service.
 6. Verify schema against rehearsal and production, merge the tested PR into the canonical branch, then deploy and verify production.
 
 No manual indexing or hardcoded query-specific seeds; no duplicate search engine.
-No paid services, GitHub Actions or APK build during this repair.
+The original repair excluded GitHub Actions. The later isolated
+verification workflow on this branch is documented above. It has no
+deployment, paid runner, corpus upload or APK packaging step.
 Google Custom Search JSON API is scheduled to discontinue January 1, 2027
 (https://developers.google.com/custom-search/v1/overview). Do not make it a
 required service or claim access to Google's complete index.

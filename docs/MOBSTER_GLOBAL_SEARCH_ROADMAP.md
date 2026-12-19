@@ -65,9 +65,15 @@ freshness without measured evidence.
 
 ## Current audited checkpoint — milestone execution
 
-Stage 1 remains the active milestone. Subsequent-stage code exists but no
-stage is declared complete by implementation alone. Native metadata
-verification at 12b520c passed 144 Python and 234 Rust tests. Latest
+As of 2026-12-20 the independent acquisition and relevance gate remains
+open. Combined run 17 from an empty database returned five nonempty
+result sets across four domains after polling. Only three top titles
+clearly established the requested intent. No first response contained
+a video. Production API readiness recovered at schema 089.
+See the dated verification notes below for partial matches and withdrawals.
+The historical retained corpus and the isolated live workloads are separate.
+
+Native metadata verification at 12b520c passed 144 Python and 234 Rust tests. Historical
 retained-corpus acquisition at 242309e passed 110 Python tests, acknowledged
 404 + 329 seeds across two cycles, and produced 256 eligible primary
 identities (+42 compared with the previous 214), two new indexed domains.
@@ -82,14 +88,14 @@ native evidence below for scope and limitations.
 
 | Stage | Current disposition |
 | --- | --- |
-| 1 | ACTIVE: isolated CI #9 passed 111 native tests, 9/9 live lookups, 31 origins/59 jobs incl. 12 durable metadata jobs; actual deferred verification succeeded. 0/3 immediate and 0/3 late serving; independent-only #5 also 0/3, Google live access unverified |
-| 2 | PARTIAL: native frontier demonstrated; scaling/recovery integration outstanding |
-| 3 | PARTIAL: native snapshot projection demonstrated; continuous coverage not proved |
-| 4 | PARTIAL: existing recrawl scheduling; longitudinal verification outstanding |
-| 5 | PARTIAL: lexical/contextual fixtures passed; real multilingual effectiveness unproved |
-| 6 | PARTIAL: shared ranker exists; real relevance/personalization verification outstanding |
-| 7 | NOT PASSED: structural batch false; relevance and full cross-component checks outstanding |
-| 8 | PENDING: rehearsal schema 095 verified (2026-12-18); production last checked 060. Native integration and live search gates remain unpassed; no merge/deploy |
+| 1 | Active. Independent web only returned 1/3 within the polling window in runs 10, 11 and 24. Run 24 returned 3/3 later on one publisher. Broader combined acquisition is measured separately. Google access remains unverified. |
+| 2 | Three concurrent watch slots, shared leases, demand priority and restart tests passed. Sustained multi-instance throughput remains unmeasured. |
+| 3 | Automatic verification, indexing and 17/17 local embeddings observed in run 17. Continuous production coverage remains open. |
+| 4 | Change-sensitive revisits, withdrawal, retry and cooldown tests passed. Longitudinal freshness remains open. |
+| 5 | Hindi, Urdu, mixed-script and typo probes run against live-acquired records. Cross-script false positives need evaluation beyond this sample. |
+| 6 | Shared ranking, Android JVM tests and Kotlin compilation passed. Real account relevance and on-device behavior remain unmeasured. |
+| 7 | Open. Native regression suites pass. Cold relevance, first-response latency, long-tail coverage and end-to-end Android remain open. |
+| 8 | Pending. Rehearsal 095, production repaired through 089. API readiness passed. Search requires a fresh 089 recovery point, coordinated approval and passed release checks. |
 
 Hosted Buildkite cold-start build #5 at 05da8a7 compiled the native
 Rust node and acquired 13 parser-eligible identities. Build #6 at
@@ -2936,3 +2942,118 @@ exit 1; release gate false. Further work must focus on actual relevant
 independent video acquisition and current-demand prioritization, not
 incrementing the queue size or compromising publisher rules. No Stage 1
 completion, production or paid changes, Google live access, merge or APK.
+
+### December 18–20, 2026 — demand discovery, ranking and API recovery
+
+Audited the owner rules, replacement and release contracts, canonical
+82857c2 and 78aeb62, PR #161, mobile request and retry paths, gateway,
+ranker, provider reservations, validation leases, public projection,
+semantic worker, migration code and recent CI logs. The revision on the
+live services is separate from this development branch. The measurements
+below use the existing search route against an initially empty disposable
+PostgreSQL database. No queries are built into product behavior. Only the
+verification recipe submits evaluation queries.
+
+- [Run 10](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50220738564)
+  streamed lookups in completion order, ran three concurrent watch slots
+  and retained the per-origin lease. 113 focused checks passed. One of
+  three web-only queries returned a video. Three full backend tests failed.
+- [Run 11](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50254948201)
+  corrected the catalogue tests and prioritized active demand. A single
+  temporary diversity filter can apply to a repeated phrase that was
+  dominated by one host. Unrelated queries start unrestricted. 115 focused
+  tests and 1,006 backend, 153 crawler and 252 Rust tests passed. Web-only
+  still returned one of three, jazz at 19.121 seconds.
+- [Run 12](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50255859196)
+  added earliest-due wakes, adaptive revisits and automatic optional local
+  embeddings on verified public rows. Observed 11 of 11 vectors, 0/7 first
+  responses, 5/7 after polling and 3/7 later lexical hits. A wrong Urdu
+  cricket match demonstrated why nonempty does not measure relevance.
+- [Run 13](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50256871214)
+  kept Android polling during active validation and routed eligible
+  sitemap and archive hints to existing workers. 1,424 regressions passed.
+  [Run 14](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50258068728)
+  covered cross-script concept matching and avoided redundant catalogue
+  revisits. 1,426 regressions passed. A three-case diagnostic exposed PHP
+  on a Python query. The follow-up required subject evidence, recognized
+  exact paired hashtags via indexed title terms and left episode checks
+  strict. [Run 15](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50259287152)
+  stopped on a concurrent lock failure before real queries.
+- [Run 16](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50259728409)
+  coalesced lookups by keyed demand digest without waiting on an active
+  row. Verification and provider requests shared five network threads.
+  141 focused tests passed. The live run had 0/7 first hits and 5/7 after
+  polling. An intermittent database pool session test failed separately.
+- [Run 17](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50303896677)
+  reserved a pool slot to test reuse of the same session deterministically.
+  Five repeats passed separately from 1,020 backend, 153 crawler, 252 Rust
+  and five Android JVM tests. One leading nomination per demand and
+  publisher now has priority within the existing metadata cooldown.
+
+Run 17 used the seven original combined cases in the verification recipe.
+The 28 lookup attempts included two general web inputs and two catalogue
+inputs. No initial response returned a video (1.413–3.026 seconds).
+Five queries returned videos after polling (first hit 5.025–9.051 seconds).
+Title review found clear top matches for the Hindi interview, cricket and
+ABBA queries. Animation did not establish independence and the initial
+jazz lesson did not establish fingerstyle. Both Python in Hindi and the
+glacier question were empty. The scheduled worker grew the committed
+public set from 14 at the cold checkpoint to 17 across four domains, with
+17 current embeddings. After workers closed, lexical retrieval returned
+4/7 and combined retrieval 6/7, including a fingerstyle lesson and a Hindi
+Python tutorial. A video about glacier movement did not establish valley
+formation. Across all 19 probes including negative controls, lexical
+returned 8 and combined 13. These are hit counts, not relevance grades.
+
+Separately, a read-only rehearsal snapshot held 624 public records across
+20 domains. Of these 461 had positive durations and none had descriptions.
+Bound queries from the actual public search SQL hit 3/3 title controls but
+0/26 original, 0/8 mixed-language and 0/7 current probes. This fixed
+snapshot did not run demand discovery. Do not combine it with historical
+Termux exports or treat disposable CI growth as production coverage.
+
+The configured Android All and Videos tabs now submit through the same
+progressive gateway as Web videos, with direct links handled first. This
+preserves local search, avoids a second global request and does not send
+typing prefixes or account history to discovery. Account changes cancel
+stale results. Existing blocks and source-page-only restrictions remain.
+[Run 18](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50304392897)
+passed 1,433 regressions including eight JVM tests. Runs 18–22 exposed
+Android SDK, build Python and missing compile-time resource issues.
+[Run 23](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50548422503)
+passed all 1,433 and compiled Android with Gradle 9.9.3, JDK 21, Python
+3.11 and platform 37.0. The runner used an ephemeral blank client ID
+resource with Google Services skipped. No APK, device or sign-in test.
+
+On December 18 the owner approved recovery through 089 only. Verified
+a compute-free recovery checkpoint at the pre-change position, ran all
+29 missing deployed migrations under lock and verified checksums and
+an empty repeat plan. The live API then reported ready with all four
+dependencies true. On December 20 both services reported 78aeb62 live.
+Production was at 089 and rehearsal at 095. No search migration,
+canonical merge or search deployment was performed. The release guide
+records the remaining recovery, authorization and smoke requirements.
+
+### December 20 — independent web acquisition, run 24
+
+[Run 24](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50548730398)
+at c1ec75d used a transient snippet-overlap count to order weak hints.
+It never stores snippets or uses them as publisher evidence. Only
+deferred metadata jobs split publisher priority. Ordinary HTML jobs
+retain one-hop expansion. Verified 1,021 backend, 153 crawler, 252 Rust
+and eight Android JVM tests. The 143 focused checks and five repeated
+pool resets are separate overlapping checks.
+
+On the same three web-only queries as runs 10 and 11, there were six
+lookups including one FreeSerp ValueError. No first response returned
+a hit (3.026–3.033 s). One query returned a video inside the polling
+window at 5.049 s. Delayed lexical reads returned 2/3. After worker
+shutdown the optional combined reader returned 3/3 on three public
+videos with three embeddings, all from one publisher. Both the jazz
+fingerstyle lesson and the glacier valley formation video matched their
+topics. The animated short did not establish independence. The typo
+probe also retrieved the jazz lesson. The two subsequent cold queries
+still had five and eleven seconds of publisher cooldown left at the
+end of polling. The gateway did not serve any pending hint. The live
+gate exited 1. These delayed matches do not establish first-response
+quality, independent publisher breadth or production coverage.
