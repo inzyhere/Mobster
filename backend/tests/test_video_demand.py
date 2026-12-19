@@ -1073,6 +1073,47 @@ class DurableTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT state FROM mobster_video_demand').fetchone(), ('limited',))
             self.assertEqual(coverage(db)['general'], 0)
 
+    def test_second_submitted_query_uses_next_shared_slot_without_a_new_search(self):
+        self.service.sources = (Provider('web', lambda q: self.calls.append(q) or [], 5, web_hints=True),)
+        with self.connect() as db:
+            ticket = self.service.consider(db, 'ocean currents', [])[1]
+            db.execute("""INSERT INTO mobster_video_provider_budget(provider,next_at)
+                          VALUES ('web', now()+interval '350 milliseconds')""")
+        self.assertEqual(self.service.discover(*ticket), 'limited')
+        self.assertEqual(self.calls, ['ocean currents'])
+        with self.connect() as db:
+            self.assertTrue(db.execute("""SELECT next_at>now() FROM mobster_video_provider_budget
+                                            WHERE provider='web'""").fetchone()[0])
+            self.assertIsNone(self.service.consider(db, 'Ocean Currents', [])[1])
+
+    def test_no_short_retry_after_failure_cancellation_or_replaced_demand(self):
+        self.service.sources = (Provider('web', lambda _: [], 5, web_hints=True),)
+        with self.connect() as db:
+            ticket = self.service.consider(db, 'ocean currents', [])[1]
+            db.execute("""INSERT INTO mobster_video_provider_budget(provider,next_at,failures)
+                          VALUES ('web',now()+interval '4 seconds',1)""")
+        with patch.object(self.service.stopping,'wait') as wait:
+            self.assertEqual(self.service.reserve_inputs(*ticket[:2]),[])
+            wait.assert_not_called()
+            with self.connect() as db:
+                db.execute("UPDATE mobster_video_provider_budget SET failures=0,next_at=now()+interval '1 hour'")
+            self.assertEqual(self.service.reserve_inputs(*ticket[:2]),[])
+            wait.assert_not_called()
+            with self.connect() as db:
+                db.execute("UPDATE mobster_video_provider_budget SET next_at=now()+interval '4 seconds'")
+            wait.return_value=True
+            self.assertEqual(self.service.reserve_inputs(*ticket[:2]),[])
+            wait.assert_called_once()
+            def replaced(_):
+                with self.connect() as db:
+                    db.execute("DELETE FROM mobster_video_demand")
+                    db.execute("UPDATE mobster_video_provider_budget SET next_at=now()-interval '1 second'")
+                return False
+            wait.side_effect=replaced
+            self.assertEqual(self.service.reserve_inputs(*ticket[:2]),[])
+            with self.connect() as db:
+                self.assertTrue(db.execute("SELECT next_at<now() FROM mobster_video_provider_budget").fetchone()[0])
+
     def test_existing_index_discovers_new_origins_automatically(self):
         from backend.mobster.video_crawl_runner import nominate_indexed_origins
         from backend.mobster.crawled_video_snapshot import import_snapshot

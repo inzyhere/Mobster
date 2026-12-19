@@ -34,6 +34,29 @@ class ProgressiveProbeTests(unittest.TestCase):
         self.assertFalse(result['passed'])
         self.assertEqual(len(calls), 1)
 
+    def test_read_only_poll_and_single_delayed_check_keep_first_response_separate(self):
+        result, calls = self.probe([
+            {'results': [], 'discovery': 'discovering', 'recheck_after_seconds': None},
+            {'results': [], 'discovery': 'partial', 'recheck_after_seconds': 15},
+            {'results': [VIDEO], 'discovery': 'partial', 'recheck_after_seconds': None}])
+        self.assertIn('kind=video', calls[0])
+        self.assertEqual(len(calls), 3)
+        self.assertTrue(all('kind=refresh' in url for url in calls[1:]))
+        self.assertEqual(result['first_response_results'], 0)
+        self.assertEqual(result['elapsed_ms'], 18000)
+        self.assertTrue(result['deferred_read'])
+        self.assertTrue(result['passed'])
+
+    def test_refresh_cannot_extend_probe_budget_or_restart_submission(self):
+        result, calls = self.probe([
+            {'results': [], 'discovery': 'discovering', 'recheck_after_seconds': None},
+            {'results': [], 'discovery': 'partial', 'recheck_after_seconds': 95},
+            {'results': [], 'discovery': 'partial'},
+            {'results': [], 'discovery': 'limited'}], wait=10)
+        self.assertFalse(result['deferred_read'])
+        self.assertTrue(all('kind=refresh' in url for url in calls[1:]))
+        self.assertLessEqual(result['elapsed_ms'], 10000)
+
     def test_polling_budget(self):
         result, calls = self.probe([{'results': [], 'discovery': 'discovering'}]*4, wait=5)
         self.assertFalse(result['passed'])

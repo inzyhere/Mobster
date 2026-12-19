@@ -85,7 +85,11 @@ jobs:
                  --query "jazz guitar fingerstyle lesson" --query "शाहरुख खान इंटरव्यू"
                  --query "python tutorial in hindi" --query "cricket highlights"
                  --query "abba the winner takes it all")
-          if [[ "${{ matrix.mode }}" == web-only ]]; then
+          if [[ "${{ contains(github.event.head_commit.message, '[topic change]') }}" == true ]]; then
+            # Separate diagnostic. The application, not the client, owns
+            # cross-request provider pacing for two consecutive submissions.
+            cases=(--previous-query "python tutorials" --query "ocean currents")
+          elif [[ "${{ matrix.mode }}" == web-only ]]; then
             # Same independent workload as runs 10 and 11, without catalogues.
             cases=("${cases[@]:0:6}")
           elif [[ "${{ contains(github.event.head_commit.message, '[targeted]') }}" == true ]]; then

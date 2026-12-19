@@ -423,6 +423,29 @@ class Discovery:
                 yield task, None
         yield from checks
 
+    def reserve_inputs(self, key, generation):
+        """Allow a second submission to survive a short shared lookup cooldown."""
+        with self.connect() as db:
+            allowed = [p for p in self.sources if reserve(db, p)]
+            if allowed or not self.sources:
+                return allowed
+            # A user can submit a new phrase immediately after a prior
+            # search. Wait only for ordinary pacing, never a failed lookup.
+            # Do not hold a connection, a lease or a network slot while idle.
+            delay = db.execute("""SELECT extract(epoch FROM min(next_at)-clock_timestamp())
+                FROM mobster_video_provider_budget WHERE provider=ANY(%s)
+                  AND failures=0""", ([p.name for p in self.sources],)).fetchone()[0]
+        if delay is None or delay > 5 or self.stopping.wait(max(0, float(delay)) + 0.01):
+            return []
+        # Recheck ownership and every shared reservation after sleeping.
+        # Another instance may already have claimed the next slot.
+        with self.connect() as db:
+            if not db.execute("""SELECT 1 FROM mobster_video_demand
+                    WHERE fingerprint=%s AND generation=%s AND state='discovering'
+                      AND expires_at>clock_timestamp() FOR UPDATE""", (key, generation)).fetchone():
+                return []
+            return [p for p in self.sources if reserve(db, p)]
+
     def discover(self, key, generation, query):
         state = 'unavailable'
         queued_total = 0
@@ -437,8 +460,7 @@ class Discovery:
             if not word:
                 state = 'partial' if queued_total else 'limited'
                 return state
-            with self.connect() as db:
-                allowed = [p for p in self.sources if reserve(db, p)]
+            allowed = self.reserve_inputs(key, generation)
             tasks = {task: p for p in allowed if (task := self.submit(p, word)) is not None}
             successes = 0
             withheld = False

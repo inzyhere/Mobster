@@ -43,6 +43,7 @@ def main():
     parser.add_argument('--web-input',action='append',choices=('firecrawl','freeserp'),
                         help='Authorized anonymous discovery input; repeat for more than one')
     parser.add_argument('--query', action='append', help='Independent submitted query; repeat for workload')
+    parser.add_argument('--previous-query', help='Submit once immediately before a single new query to test a quick topic change')
     parser.add_argument('--semantic-evaluation',action='store_true',
                         help='Test automatic embeddings with a provisioned local model on the disposable DB')
     parser.add_argument('--app-smoke',action='store_true',
@@ -56,6 +57,8 @@ def main():
     if args.web_input and not (args.web_only or args.combined):
         parser.error('--web-input requires --web-only or --combined')
     queries = tuple(args.query or QUERIES)
+    if args.previous_query and (len(queries) != 1 or args.previous_query.casefold() == queries[0].casefold()):
+        parser.error('--previous-query requires one different --query')
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     if not native_available():
         raise RuntimeError("native PostgreSQL is unavailable")
@@ -67,10 +70,14 @@ def main():
     events = []
     lock = threading.Lock()
 
+    workload_start = None
+
     def instrument(provider):
         def lookup(query):
             start = time.monotonic()
             event = {"provider": provider.name, "query": query}
+            if workload_start is not None:
+                event["started_ms"] = round((start-workload_start)*1000)
             try:
                 rows = list(provider.lookup(query))
                 ranked = rank(query,[r for r in rows if not r.get("_landing_page_hint")])
@@ -187,12 +194,20 @@ def main():
                         faults.append((query,name,metrics[name]))
                 return value
 
+            workload_start=time.monotonic()
+            if args.previous_query:
+                previous=request(args.previous_query)
+                print(json.dumps({'abandoned_query':args.previous_query,
+                    'first_response_results':len(previous['results']),
+                    'elapsed_ms':round((time.monotonic()-workload_start)*1000)}),flush=True)
             for index, query in enumerate(queries):
                 with connect() as db:
                     before, _ = search_index(db, query, 0, 10, public_index=True)
                     before_total = db.execute("SELECT count(*) FROM mobster_public_video_search_document").fetchone()[0]
                     before_urls = {u for u, in db.execute("SELECT watch_url FROM mobster_public_video_search_document")}
                 start = time.monotonic()
+                if args.previous_query:
+                    print(json.dumps({'new_submission_ms':round((start-workload_start)*1000)}),flush=True)
                 first = request(query)
                 first_elapsed = time.monotonic()-start
                 first_hit = first_elapsed if first['results'] else None
@@ -344,12 +359,15 @@ def main():
                 service.close()
             pg.cleanup()
     all_returned = bool(checks) and all(c["results"] for c in checks)
-    passed = all_returned and not faults
+    active_lookups=sum(event['query']==queries[0].casefold() for event in events)
+    passed = all_returned and not faults and (not args.previous_query or active_lookups > 0)
     print(json.dumps({"queries_with_results": sum(bool(c["results"]) for c in checks),
                       "first_responses_with_results":sum(bool(c["first_response_results"]) for c in checks),
                       "deferred_reads":len(refresh_checks),
                       "deferred_reads_with_results":sum(bool(c['titles']) for c in refresh_checks),
                       "structural_faults":faults,"relevance_judged":False,
+                      "quick_topic_change":bool(args.previous_query),
+                      "followup_lookup_attempts":active_lookups if args.previous_query else None,
                       "queries": len(checks), "provider_calls": len(events),
                       "served_domains": sorted({d for c in checks for d in c["result_domains"]}),
                       "gateway_requests":True, "initial_index_records":0,

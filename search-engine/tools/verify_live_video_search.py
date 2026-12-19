@@ -12,9 +12,9 @@ QUERIES = ("shah rukh khan", "python tutorials", "cricket", "ocean currents", "c
 MAX_BYTES = 2 * 1024 * 1024
 
 
-def probe(base, query, opener=urlopen, *, timeout=20):
+def probe(base, query, opener=urlopen, *, timeout=20, refresh=False):
     url = base.rstrip("/") + "/v1/search?" + urlencode(
-        {"q": query, "kind": "video", "page": 0, "limit": 10})
+        {"q": query, "kind": "refresh" if refresh else "video", "page": 0, "limit": 10})
     request = Request(url, headers={"Accept": "application/json"})
     with opener(request, timeout=timeout) as response:
         raw = response.read(MAX_BYTES + 1)
@@ -43,6 +43,8 @@ def probe(base, query, opener=urlopen, *, timeout=20):
         raise ValueError('missing or duplicate video identity')
     return {"query": query, "results": len(rows), "discovery": data.get("discovery"),
             "partial": data.get("partial"), "passed": bool(rows),
+            "supports_refresh": "recheck_after_seconds" in data,
+            "recheck_after_seconds": data.get("recheck_after_seconds"),
             "titles": [row['title'] for row in rows]}
 
 
@@ -50,14 +52,30 @@ def progressive_probe(base, query, *, wait_seconds=30, opener=urlopen,
                       clock=time.monotonic, sleeper=time.sleep):
     started = clock()
     attempts = 0
+    refresh = False
+    deferred = False
     while True:
         remaining = max(0, wait_seconds - (clock() - started))
-        result = probe(base, query, opener, timeout=max(1, min(20, remaining)))
+        result = probe(base, query, opener, timeout=max(1, min(20, remaining)), refresh=refresh)
         attempts += 1
+        if attempts == 1:
+            first_count = result['results']
+            first_ms = round((clock()-started)*1000)
         remaining = wait_seconds - (clock() - started)
-        if (result['passed'] or result['discovery'] not in ('discovering', 'partial')
+        if (deferred or result['passed'] or result['discovery'] not in ('discovering', 'partial')
                 or remaining <= 2 or attempts >= 10):
-            return dict(result, attempts=attempts, elapsed_ms=round((clock()-started)*1000))
+            return dict(result, attempts=attempts, elapsed_ms=round((clock()-started)*1000),
+                        first_response_results=first_count, first_response_ms=first_ms,
+                        deferred_read=deferred)
+        # Once advertised, never fall back to a new submission during a
+        # rolling update. An older server still supports its original polls.
+        refresh = refresh or result['supports_refresh']
+        delay = result['recheck_after_seconds']
+        if (refresh and type(delay) is int and 10 <= delay <= 95 and delay <= remaining-1
+                and (result['discovery'] == 'partial' or clock()-started >= 20)):
+            deferred = True
+            sleeper(delay)
+            continue
         sleeper(min(3, remaining - 1))
 
 
