@@ -45,6 +45,8 @@ def main():
     parser.add_argument('--query', action='append', help='Independent submitted query; repeat for workload')
     parser.add_argument('--semantic-evaluation',action='store_true',
                         help='Test automatic embeddings with a provisioned local model on the disposable DB')
+    parser.add_argument('--app-smoke',action='store_true',
+                        help='Verify account-scoped /v1/search on the same post-discovery disposable DB')
     parser.add_argument('--probe-query',action='append',default=[],
                         help='Additional read-only warm query, never sent to discovery')
     parser.add_argument('--drain-metadata-seconds', type=int, default=0,
@@ -294,7 +296,7 @@ def main():
                             'result_domains':sorted({i['domain'] for i in result['results']})}
                     late_checks.append(late)
                     print(json.dumps({'late_gateway_query':late},ensure_ascii=False),flush=True)
-            if args.probe_query or semantic:
+            if args.probe_query or semantic or args.app_smoke:
                 # No provider calls or backfill in this phase. Close workers
                 # before comparing retrieval modes on the same committed data.
                 service.close()
@@ -334,6 +336,9 @@ def main():
                            ensure_ascii=False),flush=True)
                     print(json.dumps({'mode':mode,'cold_queries_retaining_a_hit':retained,
                                       'cold_queries':len(queries)}),flush=True)
+                if args.app_smoke:
+                    from backend.tests.search_app_smoke import check_app
+                    print(json.dumps(check_app(pg, queries)), flush=True)
         finally:
             if service is not None:
                 service.close()

@@ -93,7 +93,7 @@ jobs:
             cases=(--query "python tutorial in hindi" --query "cricket highlights"
                    --query "how do glaciers shape valleys")
           fi
-          python -u search-engine/tools/verify_real_discovery.py --${{ matrix.mode }} --web-input freeserp --web-input firecrawl --drain-metadata-seconds 105 --semantic-evaluation \
+          python -u search-engine/tools/verify_real_discovery.py --${{ matrix.mode }} --web-input freeserp --web-input firecrawl --drain-metadata-seconds 105 --semantic-evaluation --app-smoke \
             "${cases[@]}" \
             --probe-query "जैज़ गिटार सीखें" \
             --probe-query "گلیشیئر وادیاں کیسے بناتے ہیں" \

@@ -811,6 +811,26 @@ class DurableTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parse_search(raw)
 
+    def test_metadata_wakeup_outlasts_demand_without_extending_or_releasing_it(self):
+        from backend.mobster.video_frontier import enqueue_metadata_only, validation_delay
+        self.service.public_index=True
+        url='https://www.youtube.com/watch?v='+'a'*11
+        with self.connect() as db:
+            key,_,_=self.service.consider(db,'ocean currents',[])[1]
+            enqueue(db,[URL],2,key)
+            enqueue_metadata_only(db,[url],2,key)
+            db.execute("""UPDATE mobster_video_crawl_source SET watch_after=now()+
+                CASE WHEN origin=%s THEN interval '2 seconds' ELSE interval '29 seconds' END""",(ORIGIN,))
+            self.assertEqual(self.service.progress(db,'ocean currents')[1],35)
+            self.assertEqual(validation_delay(db,60,public_metadata=True),2)
+            db.execute('DELETE FROM mobster_video_demand')
+            self.assertIsNone(self.service.progress(db,'ocean currents')[1])
+            self.assertEqual(validation_delay(db,60,public_metadata=True),29)
+            self.assertEqual(validation_delay(db,60),60)
+            self.assertIsNone(claim(db,public_metadata=True))
+            db.execute('UPDATE mobster_video_crawl_source SET watch_allowed=false')
+            self.assertEqual(validation_delay(db,60,public_metadata=True),60)
+
     def test_external_schedule_shares_global_hourly_budget(self):
         other = Discovery(self.connect, b'x'*32, [])
         self.addCleanup(other.close)

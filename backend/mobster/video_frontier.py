@@ -202,16 +202,28 @@ def enqueue_indexed(db):
 def validation_delay(db, maximum, *, public_metadata=False):
     """Wake at the first eligible demand job, never move a lease or cooldown."""
     gate = '' if public_metadata else ' AND '+html_origin_predicate('s.origin')
+    # The job survives the short demand TTL. If the dispatcher goes idle
+    # after that TTL, still wake for a leading metadata job when its real
+    # host reservation ends. No release of a lease or extension of demand.
+    deferred = f"""UNION ALL
+            SELECT greatest(j.due,j.lease_until,s.watch_after,s.lease_until)
+            FROM mobster_video_crawl_source s
+            JOIN mobster_video_watch_job j USING(origin)
+            WHERE NOT ({html_origin_predicate('s.origin')})
+              AND s.enabled AND s.watch_allowed AND s.watch_after>now()
+              AND s.watch_after<=now()+interval '60 seconds'
+              AND j.priority=2 AND j.outcome IS NULL""" if public_metadata else ''
     with db.cursor() as cur:
         cur.execute("SET LOCAL statement_timeout='250ms'")
-        cur.execute(f"""SELECT extract(epoch FROM min(greatest(
-                    j.due,j.lease_until,s.watch_after,s.lease_until))-now())
+        cur.execute(f"""SELECT extract(epoch FROM min(eligible)-now()) FROM (
+            SELECT greatest(j.due,j.lease_until,s.watch_after,s.lease_until) AS eligible
             FROM mobster_video_validation v
             JOIN mobster_video_demand d USING(fingerprint)
             JOIN mobster_video_watch_job j USING(watch_url)
             JOIN mobster_video_crawl_source s USING(origin)
             WHERE v.deadline>now() AND d.expires_at>now()
-              AND s.enabled AND s.watch_allowed {gate}""")
+              AND s.enabled AND s.watch_allowed {gate}
+            {deferred}) AS pending""")
         seconds = cur.fetchone()[0]
     # A lock held by another transaction can briefly leave ready work
     # unclaimable. Keep idle retries bounded even when that happens.

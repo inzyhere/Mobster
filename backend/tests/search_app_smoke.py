@@ -60,7 +60,11 @@ def exercise(runtime, queries):
         if token:
             env['HTTP_AUTHORIZATION'] = 'Bearer ' + token
         status = []
-        value = b''.join(runtime['app'](env, lambda code, headers: status.append(code)))
+        def start_response(code, headers, exc_info=None):
+            if exc_info is not None:
+                raise exc_info[1].with_traceback(exc_info[2])
+            status.append(code)
+        value = b''.join(runtime['app'](env, start_response))
         if len(status) != 1 or not status[0].startswith(str(expected) + ' '):
             raise RuntimeError(f'{path} expected {expected}, got {status}')
         return json.loads(value)

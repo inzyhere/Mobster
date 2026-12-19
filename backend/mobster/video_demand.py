@@ -203,9 +203,12 @@ class Discovery:
         # Only a leading nomination waiting for its publisher can justify
         # a later read. Never expose a URL, host, digest or exact time.
         # Ignore leased work, failed jobs and background queue entries.
+        # Do not let a short HTML host delay mask an outstanding official
+        # metadata reservation when the client has only one read left.
+        from .video_discovery_urls import html_origin_predicate
         with db.cursor() as cur:
-            cur.execute("""SELECT ceil(extract(epoch FROM min(greatest(
-                    j.due,s.watch_after,s.lease_until))-now())/5)::int
+            cur.execute(f"""SELECT ceil(extract(epoch FROM (greatest(
+                    j.due,s.watch_after,s.lease_until)-now()))/5)::int
                 FROM mobster_video_validation v
                 JOIN mobster_video_demand d USING(fingerprint)
                 JOIN mobster_video_watch_job j USING(watch_url)
@@ -214,9 +217,13 @@ class Discovery:
                   AND s.enabled AND s.watch_allowed AND j.priority=2
                   AND j.outcome IS NULL AND j.lease_id IS NULL
                   AND s.watch_after>now() AND s.watch_after<=now()+interval '90 seconds'
+                  AND greatest(j.due,s.lease_until)<=now()+interval '90 seconds'
                   AND NOT EXISTS (SELECT 1 FROM mobster_video_watch_job active
-                      WHERE active.origin=j.origin AND active.lease_until>now())""", (key,))
-            buckets = cur.fetchone()[0]
+                      WHERE active.origin=j.origin AND active.lease_until>now())
+                ORDER BY ({html_origin_predicate('s.origin')}),
+                         greatest(j.due,s.watch_after,s.lease_until) LIMIT 1""", (key,))
+            row = cur.fetchone()
+            buckets = row[0] if row else None
         # One extra bucket for verification after the publisher becomes due.
         return state, (buckets+1)*5 if buckets and 1 <= buckets <= 18 else None
 
