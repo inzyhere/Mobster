@@ -76,7 +76,7 @@ jobs:
           curl "${opts[@]}" --max-filesize 268435456 "$base/onnx/model_quantized.onnx" -o model.onnx
           curl "${opts[@]}" --max-filesize 33554432 "$base/tokenizer.json" -o tokenizer.json
           printf '%s  %s\n' "$MOBSTER_E5_MODEL_SHA256" model.onnx "$MOBSTER_E5_TOKENIZER_SHA256" tokenizer.json | sha256sum --check
-      - name: Measure cold serving and multilingual retrieval on unseeded verified videos
+      - name: Measure cold serving, read-only refresh and retrieval on unseeded verified videos
         shell: bash
         run: |
           set -euo pipefail

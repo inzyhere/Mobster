@@ -768,6 +768,49 @@ class DurableTests(unittest.TestCase):
             self.assertEqual([r['url'] for r in polled['results']],[URL])
             self.assertEqual(len(self.calls),1)
 
+    def test_refresh_is_read_only_before_during_and_after_publisher_cooldown(self):
+        self.service.public_index=True
+        with patch.object(self.service,'start') as start, patch.object(self.service,'dispatch') as dispatch, \
+                patch('backend.mobster.video_discovery_topics.record_gap') as record:
+            self.assertIsNone(self.search(kind='refresh')['recheck_after_seconds'])
+            self.assertEqual(self.search('my password',kind='refresh')['discovery'],'limited')
+            with self.connect() as db:
+                self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_demand').fetchone(),(0,))
+                key,_,_=self.service.consider(db,'ocean currents',[])[1]
+                enqueue(db,[URL],2,key)
+                db.execute("UPDATE mobster_video_crawl_source SET watch_after=now()+interval '18 seconds'")
+                deadline=db.execute("SELECT expires_at FROM mobster_video_demand").fetchone()
+            response=self.search('Ocean  Currents',kind='refresh')
+            self.assertEqual(response['results'],[])
+            self.assertEqual(response['recheck_after_seconds'],25)
+            self.assertNotIn(ORIGIN,json.dumps(response))
+            self.assertIsNone(self.search('wind energy',kind='refresh')['recheck_after_seconds'])
+            with self.connect() as db:
+                self.assertEqual(db.execute('SELECT expires_at FROM mobster_video_demand').fetchone(),deadline)
+                self.assertIsNone(claim(db,public_metadata=True))
+                db.execute("UPDATE mobster_video_crawl_source SET enabled=false")
+            self.assertIsNone(self.search(kind='refresh')['recheck_after_seconds'])
+            with self.connect() as db:
+                db.execute("UPDATE mobster_video_crawl_source SET enabled=true,watch_after=now()")
+                db.execute("DELETE FROM mobster_video_demand")
+                finish(db,claim(db,public_metadata=True),parse(page()),2)
+            result=self.search(kind='refresh')
+            self.assertEqual([r['url'] for r in result['results']],[URL])
+            self.assertIsNone(result['recheck_after_seconds'])
+            with self.connect() as db:
+                self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_demand').fetchone(),(0,))
+                self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_provider_budget').fetchone(),(0,))
+            start.assert_not_called()
+            dispatch.assert_not_called()
+            record.assert_not_called()
+
+    def test_refresh_cannot_be_a_continuation(self):
+        from backend.mobster.search_gateway import parse_search
+        for raw in ('q=x&kind=refresh&page=1','q=x&kind=refresh&cursor=invalid',
+                    'q=x&kind=refresh&kind=video'):
+            with self.assertRaises(ValueError):
+                parse_search(raw)
+
     def test_external_schedule_shares_global_hourly_budget(self):
         other = Discovery(self.connect, b'x'*32, [])
         self.addCleanup(other.close)

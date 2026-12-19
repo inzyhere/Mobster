@@ -26,6 +26,7 @@ from backend.mobster.video_crawl_runner import open_web_target
 from backend.mobster.video_index import search_index
 from backend.mobster.video_discovery_urls import metadata_only_origin
 from backend.mobster.video_search import rank
+from backend.mobster.video_search_evaluation import score
 import psycopg
 
 QUERIES = ("ocean currents", "python tutorials", "classical music", "cricket",
@@ -120,6 +121,8 @@ def main():
 
     checks = []
     late_checks = []
+    refresh_checks = []
+    faults = []
     with tempfile.TemporaryDirectory(prefix="mobster-real-") as directory:
         pg = NativePostgres(directory, locale_name='C.UTF-8')
         service = None
@@ -161,16 +164,25 @@ def main():
                                     index_connection_factory=connect, cursor_secret=secret,
                                     discovery=service, live_wait=True,semantic=semantic)
 
-            def request(query,api=gateway):
+            def request(query,api=gateway,*,refresh=False):
                 status = []
+                params = {'q':query,'limit':10}
+                if refresh:
+                    params['kind']='refresh'
                 body = api(dict(PATH_INFO='/search', REQUEST_METHOD='GET',
-                                    QUERY_STRING=urlencode({'q':query,'limit':10})),
+                                    QUERY_STRING=urlencode(params)),
                                lambda code, headers: status.append(code))
                 if status != ['200 OK']:
                     raise RuntimeError('search gateway failed: '+str(status))
                 value = json.loads(b''.join(body))
                 if not isinstance(value.get('results'), list):
                     raise RuntimeError('invalid search response')
+                # Reuse the evaluator on actual API rows. Missing judgments
+                # remain unknown. Never infer relevance from a nonempty list.
+                metrics=score(query,value['results'],{})
+                for name in ('invalid_count','duplicate_count','document_count','wrong_episode_count'):
+                    if metrics[name]:
+                        faults.append((query,name,metrics[name]))
                 return value
 
             for index, query in enumerate(queries):
@@ -193,7 +205,7 @@ def main():
                     if result.get('discovery') == 'limited' and not args.combined:
                         break
                     time.sleep(2)
-                    result = request(query)
+                    result = request(query,refresh=True)
                     polls += 1
                     if first_hit is None and result['results']:
                         first_hit = time.monotonic()-start
@@ -232,9 +244,23 @@ def main():
                          "elapsed_ms":round((time.monotonic()-start)*1000)}
                 checks.append(check)
                 print(json.dumps(check,ensure_ascii=False),flush=True)
-                # Respect the shared free-provider minimum interval.
-                if index+1 < len(queries) and sources:
-                    time.sleep(max(p.interval for p in sources)+0.1)
+                # Keep the original cold score and observe the separate
+                # one-shot follow-up the Android client can make. Count
+                # this wait toward the existing inter-query minimum.
+                gap=max(p.interval for p in sources)+0.1 if index+1 < len(queries) and sources else 0
+                next_submit=time.monotonic()+gap
+                delay=result.get('recheck_after_seconds')
+                if (not result['results'] and not result.get('has_more')
+                        and result.get('discovery') in ('discovering','partial')
+                        and type(delay) is int and 10 <= delay <= 95):
+                    time.sleep(delay)
+                    refreshed=request(query,refresh=True)
+                    observed={'query':query,'wait_seconds':delay,
+                              'elapsed_ms':round((time.monotonic()-start)*1000),
+                              'titles':[r['title'] for r in refreshed['results']]}
+                    refresh_checks.append(observed)
+                    print(json.dumps({'deferred_read':observed},ensure_ascii=False),flush=True)
+                time.sleep(max(0,next_submit-time.monotonic()))
             # Observe the real scheduled worker without advancing its clock,
             # renewing demand or forcing a wake. Keep immediate coverage separate.
             if args.drain_metadata_seconds:
@@ -312,8 +338,13 @@ def main():
             if service is not None:
                 service.close()
             pg.cleanup()
-    passed = bool(checks) and all(c["results"] for c in checks)
+    all_returned = bool(checks) and all(c["results"] for c in checks)
+    passed = all_returned and not faults
     print(json.dumps({"queries_with_results": sum(bool(c["results"]) for c in checks),
+                      "first_responses_with_results":sum(bool(c["first_response_results"]) for c in checks),
+                      "deferred_reads":len(refresh_checks),
+                      "deferred_reads_with_results":sum(bool(c['titles']) for c in refresh_checks),
+                      "structural_faults":faults,"relevance_judged":False,
                       "queries": len(checks), "provider_calls": len(events),
                       "served_domains": sorted({d for c in checks for d in c["result_domains"]}),
                       "gateway_requests":True, "initial_index_records":0,
@@ -321,7 +352,7 @@ def main():
                       "late_queries":len(late_checks),
                       "web_only":args.web_only, "combined":args.combined,
                       "configured_discovery_inputs":[p.name for p in sources],
-                      "all_queries_returned_results":passed, "release_passed":False,
+                      "all_queries_returned_results":all_returned, "release_passed":False,
                       "passed":passed}), flush=True)
     return 0 if passed else 1
 

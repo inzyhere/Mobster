@@ -96,6 +96,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -145,7 +146,11 @@ private data class MobsterIndexedVideo(
     val id: String, val title: String, val url: String, val domain: String, val thumbnail: String,
     val creator: String, val duration: Int, val relevance: Int
 )
-private data class MobsterVideoPage(val results: List<MobsterIndexedVideo>, val hasMore: Boolean, val partial: Boolean, val nextCursor: String?, val personalized: Boolean = false, val discovery: String = "idle")
+private data class MobsterVideoPage(
+    val results: List<MobsterIndexedVideo>, val hasMore: Boolean, val partial: Boolean,
+    val nextCursor: String?, val personalized: Boolean = false, val discovery: String = "idle",
+    val supportsRefresh: Boolean = false, val recheckSeconds: Int = 0
+)
 
 /** Device-local account-scoped engagement. Explicit query relevance always wins. */
 private fun personalizeIndexedVideos(rows: List<MobsterIndexedVideo>, query: String, profile: JSONObject): List<MobsterIndexedVideo> {
@@ -179,7 +184,7 @@ private fun personalizeIndexedVideos(rows: List<MobsterIndexedVideo>, query: Str
         { it.relevance }, { it.title }, { it.creator }, { it.url })
 }
 
-private suspend fun searchMobsterVideoIndex(query: String, page: Int, suggestionsOnly: Boolean = false, cursor: String? = null, owner: String? = null): MobsterVideoPage =
+private suspend fun searchMobsterVideoIndex(query: String, page: Int, suggestionsOnly: Boolean = false, cursor: String? = null, owner: String? = null, refresh: Boolean = false): MobsterVideoPage =
     withContext(Dispatchers.IO) {
         val baseUrl = BuildConfig.MOBSTER_SEARCH_API_BASE_URL.trim().trimEnd('/')
         require(baseUrl.startsWith("https://"))
@@ -188,7 +193,13 @@ private suspend fun searchMobsterVideoIndex(query: String, page: Int, suggestion
             "&cursor=" + Uri.encode(it)
         }.orEmpty()
         require(page == 0 || cursor != null)
-        val path = "/search?q=${Uri.encode(query)}&page=$page&limit=20&kind=${if (suggestionsOnly) "suggest" else "video"}$continuation"
+        require(!refresh || !suggestionsOnly && page == 0 && cursor == null)
+        val kind = when {
+            suggestionsOnly -> "suggest"
+            refresh -> "refresh"
+            else -> "video"
+        }
+        val path = "/search?q=${Uri.encode(query)}&page=$page&limit=20&kind=$kind$continuation"
         require(owner == null || !suggestionsOnly)
         val payload = if (owner != null) MobsterSearchAccountApi.search(owner,path + "&personalized=1") else {
         val connection = (URL("$baseUrl/v1$path").openConnection() as HttpURLConnection).apply {
@@ -246,7 +257,9 @@ private suspend fun searchMobsterVideoIndex(query: String, page: Int, suggestion
                 !payload.isNull("next_cursor") && it.length in 1..2048 && it.matches(Regex("[A-Za-z0-9_-]+"))
             }
             require(more == (next != null))
-            MobsterVideoPage(parsed,more,payload.optBoolean("partial"),next,payload.optBoolean("personalized"),payload.optString("discovery","idle"))
+            MobsterVideoPage(parsed,more,payload.optBoolean("partial"),next,payload.optBoolean("personalized"),
+                payload.optString("discovery","idle"), payload.has("recheck_after_seconds"),
+                payload.optInt("recheck_after_seconds",0))
     }
 
 private fun webSearchConfigured(): Boolean = BuildConfig.MOBSTER_SEARCH_API_BASE_URL.startsWith("https://")
@@ -321,6 +334,7 @@ private fun DiscoverySearchScreen(
     onReturnResults: (String, String) -> Unit
 ) {
     val context = LocalContext.current
+    val searchView = LocalView.current
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val searchFocus = remember { FocusRequester() }
@@ -680,10 +694,14 @@ private fun DiscoverySearchScreen(
                 val intervals = if (metered) longArrayOf(1500, 3500, 6000, 9500)
                     else longArrayOf(700, 1200, 2200, 3600, 5200, 7600)
                 var poll = 0
+                var refresh = false
+                var deferredRead = false
                 while (true) {
                     if (requestId != searchGeneration || query.trim() != clean || selectedTab != tab) return@launch
                     if (MobsterSession.accountId.value != owner) return@launch
-                    val response = searchMobsterVideoIndex(clean, requestedPage, cursor = requestedCursor, owner = requestOwner)
+                    if (deferredRead && (!searchView.isShown || !searchView.hasWindowFocus())) return@launch
+                    val response = searchMobsterVideoIndex(clean, requestedPage, cursor = requestedCursor,
+                        owner = requestOwner, refresh = refresh)
                     if (MobsterSession.accountId.value != owner) return@launch
                     if (requestId != searchGeneration || query.trim() != clean || selectedTab != tab) return@launch
                     val ordered = if (response.personalized) {
@@ -702,9 +720,29 @@ private fun DiscoverySearchScreen(
                         }
                     }
                     val pending = !append && response.discovery == "discovering"
-                    if (pending && poll < intervals.size) {
+                    if (pending && !deferredRead && poll < intervals.size) {
+                        // Old gateways use the existing video request. A new
+                        // gateway can poll without issuing fresh discovery.
+                        refresh = response.supportsRefresh
                         if (exclusive) status = "Searching videos…"
                         delay(intervals[poll++])
+                        continue
+                    }
+                    val waitMillis = IndexedVideoResults.deferredReadMillis(
+                        response.recheckSeconds, deferredRead, !append, response.results.isNotEmpty(),
+                        response.hasMore, response.discovery)
+                    if (waitMillis != null) {
+                        // Keep local results and manual retry usable. Changing
+                        // query, account or tab cancels this same directory job.
+                        directoryBusy = false
+                        directoryError = "Still checking video sources."
+                        if (exclusive) {
+                            loading = false
+                            status = directoryError
+                        }
+                        deferredRead = true
+                        refresh = true
+                        delay(waitMillis)
                         continue
                     }
                     directoryEmptyPages = MobsterFeedLookahead.nextEmptySearchPages(

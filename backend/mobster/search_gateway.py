@@ -36,7 +36,8 @@ def parse_search(raw):
     page = int(params.get("page", ["0"])[0])
     limit = int(params.get("limit", ["10"])[0])
     kind = params.get("kind", [""])[0]
-    if not 0 <= page <= 100 or not 1 <= limit <= 20 or kind not in ("","web","video","suggest"):
+    if (not 0 <= page <= 100 or not 1 <= limit <= 20
+            or kind not in ("","web","video","suggest","refresh") or (kind=="refresh" and page)):
         raise ValueError("invalid search bounds")
     result = {"q":q,"page":page,"limit":limit}
     if kind:
@@ -203,18 +204,32 @@ class SearchGateway:
                 payload=validate_response(raw,local_params)
                 return indexed_rows(payload),payload["has_more"]
             discovery_state = "idle"
+            recheck_after = None
+            refresh = params.get("kind") == "refresh"
+            submitted = not refresh and params.get("kind") != "suggest"
             def durable(count,position):
-                nonlocal discovery_state
+                nonlocal discovery_state, recheck_after
                 ticket = None
                 from .video_index import search_index
                 with self.index_connection_factory() as db:
                     with db.cursor() as cur:
+                        if refresh:
+                            cur.execute("SET TRANSACTION READ ONLY")
                         cur.execute("SET LOCAL statement_timeout='1500ms'")
+                    if refresh and self.discovery and not position:
+                        # Read progress before results so a commit which clears
+                        # the last pending job is visible in the index read.
+                        try:
+                            with db.transaction():
+                                discovery_state, recheck_after = self.discovery.progress(db,query)
+                        except Exception as error:
+                            logging.warning('Discovery refresh unavailable=%s',type(error).__name__)
+                            discovery_state = 'unavailable'
                     result=search_index(db,query,position,count,**self.index_policy,
                                         **({'suggestions':True} if params.get('kind')=='suggest' else {}))
                     # Default coverage signal is a shared public topic count,
                     # never an account history event or arbitrary query text.
-                    if self.discovery and not page and not position and params.get("kind") != "suggest":
+                    if self.discovery and not page and not position and submitted:
                         # Optional coordination must never roll back index retrieval.
                         try:
                             with db.transaction():
@@ -224,10 +239,10 @@ class SearchGateway:
                             discovery_state = "unavailable"
                             ticket = None
                     if (self.safe_only and page==0 and position==0 and count>=3
-                            and params.get("kind")!="suggest" and (not self.discovery or ticket)):
+                            and submitted and (not self.discovery or ticket)):
                         from .video_discovery_topics import record_gap
                         record_gap(db,query,len(result[0]))
-                if self.discovery and not page and not position and params.get("kind") != "suggest":
+                if self.discovery and not page and not position and submitted:
                     try:
                         self.discovery.start()
                         future = self.discovery.dispatch(ticket)
@@ -377,6 +392,7 @@ class SearchGateway:
                 "skipped_empty_windows":skipped_empty_windows,
                 "has_more":more,"next_cursor":next_cursor,
                 "discovery":discovery_state,
+                "recheck_after_seconds":recheck_after if not ranked and not more else None,
                 "results":ranked,"partial":partial or discovery_state in ("discovering","partial","unavailable")
                     or any(v[1] for v in following.values()),
                 "source_label":"Mobster Video Search"})

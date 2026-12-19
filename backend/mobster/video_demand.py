@@ -187,13 +187,46 @@ class Discovery:
         self.network.shutdown(wait=True, cancel_futures=True)
         self.sitemaps.shutdown(wait=True, cancel_futures=True)
 
+    def _fingerprint(self, normalized):
+        return hmac.digest(self.secret, b'video-demand-v1\0'+normalized.encode(), sha256)
+
+    def progress(self, db, query):
+        """Read progress without creating or extending demand or reserving a lookup."""
+        normalized = ' '.join(unicodedata.normalize('NFKC', query).casefold().split())
+        if not public_words(normalized):
+            return 'limited', None
+        key = self._fingerprint(normalized)
+        state = self.status(db, key)
+        if (not self.public_index or state not in ('discovering', 'partial')
+                or os.getenv('MOBSTER_WEB_STRICT_ADMISSION', 'false').lower() == 'true'):
+            return state, None
+        # Only a leading nomination waiting for its publisher can justify
+        # a later read. Never expose a URL, host, digest or exact time.
+        # Ignore leased work, failed jobs and background queue entries.
+        with db.cursor() as cur:
+            cur.execute("""SELECT ceil(extract(epoch FROM min(greatest(
+                    j.due,s.watch_after,s.lease_until))-now())/5)::int
+                FROM mobster_video_validation v
+                JOIN mobster_video_demand d USING(fingerprint)
+                JOIN mobster_video_watch_job j USING(watch_url)
+                JOIN mobster_video_crawl_source s USING(origin)
+                WHERE v.fingerprint=%s AND d.expires_at>now()
+                  AND s.enabled AND s.watch_allowed AND j.priority=2
+                  AND j.outcome IS NULL AND j.lease_id IS NULL
+                  AND s.watch_after>now() AND s.watch_after<=now()+interval '90 seconds'
+                  AND NOT EXISTS (SELECT 1 FROM mobster_video_watch_job active
+                      WHERE active.origin=j.origin AND active.lease_until>now())""", (key,))
+            buckets = cur.fetchone()[0]
+        # One extra bucket for verification after the publisher becomes due.
+        return state, (buckets+1)*5 if buckets and 1 <= buckets <= 18 else None
+
     def consider(self, db, query, results):
         if not insufficient(query, results):
             return 'complete', None
         normalized = ' '.join(unicodedata.normalize('NFKC', query).casefold().split())
         if not public_words(normalized):
             return 'limited', None
-        key = hmac.digest(self.secret, b'video-demand-v1\0'+normalized.encode(), sha256)
+        key = self._fingerprint(normalized)
         generation = uuid.uuid4()
         with db.cursor() as cur:
             cur.execute("SET LOCAL lock_timeout='50ms'")

@@ -18,6 +18,22 @@ class IndexedVideoResultsTest {
     }
 
     private data class Item(val url: String, val sourceOnly: Boolean)
+
+    @Test fun deferredReadIsBoundedAndCannotRepeatOrReplaceResults() {
+        fun next(seconds: Int, read: Boolean = false, first: Boolean = true,
+                 hits: Boolean = false, more: Boolean = false, state: String = "discovering") =
+            IndexedVideoResults.deferredReadMillis(seconds, read, first, hits, more, state)
+        assertEquals(10000L, next(10))
+        assertEquals(95000L, next(95, state = "partial"))
+        for (seconds in listOf(-1, 0, 9, 96, Int.MAX_VALUE)) assertEquals(null, next(seconds))
+        assertEquals(null, next(30, read = true))
+        assertEquals(null, next(30, first = false))
+        assertEquals(null, next(30, hits = true))
+        assertEquals(null, next(30, more = true))
+        for (state in listOf("limited", "unavailable", "idle", "complete"))
+            assertEquals(null, next(30, state = state))
+    }
+
     private fun merge(a: List<Item>, b: List<Item>, blocked: Set<String> = emptySet()) =
         IndexedVideoResults.merge(a, b, blocked, Item::url) { it.substringAfterLast('/') }
 
