@@ -31,6 +31,12 @@ These are placement decisions, not a fixed bottom-navigation layout or a mandate
 - Notifications are default-on for meaningful events and respect operating-system permissions; no in-app category preferences UI.
 - Keep dark/light/system themes, accessibility, reduced motion, predictable navigation and persistent playback working. Do not hide essential safety and privacy controls.
 
+## Native Android visual cohesion
+
+A Mobster Android screen should feel like one coherent surface. Group related elements through proximity, alignment, spacing and hierarchy before adding containers. Give each screen a clear primary task. Avoid standalone banners, unnecessary backgrounds, or nested cards that make the user feel like they are scrolling through a web page. Cards remain appropriate when they make an individual content item easier to distinguish or use.
+
+Review Home and Player as a flow: search, interest chips and feed should read as parts of the same screen. Open a video, swipe it into the persistent mini-player, then return to the same feed position without a jarring change in layout or loss of playback context. Judge both the screenshot and the interaction on Android. Follow the [Mobster brand kit](../MOBSTER_BRAND.md#visual-cohesion-native-android-screens); this is a review requirement, not a claim that the current app passes it.
+
 ## Acceptance checklist
 
 - Can users find and consume content without understanding its provider, format or internal backend lane?

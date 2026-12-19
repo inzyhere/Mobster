@@ -29,5 +29,16 @@ Retain native system SansSerif. Existing display 34–38 sp bold; headings 20–
 - Create and use Figma designs and illustrations aligned with the design system.
 - Audit existing code before UI changes and avoid overlapping or inconsistent styles.
 
+## Visual cohesion: native Android screens
+
+Design each Android screen as one intentional composition, not as separate website sections assembled in a phone-sized column. Share the brand system across platforms without reproducing the web layout on Android.
+
+- Align the main content, header and contextual controls on a shared grid. Use the approved theme surfaces, spacing and type hierarchy to connect them.
+- Use cards, dividers and elevation only when they clarify a content boundary, interaction or hierarchy. Avoid putting every group in its own rounded panel.
+- Integrate system insets, app bars and navigation into the screen composition. Keep scroll, touch feedback, Back and transitions predictable. Respect accessibility and reduced motion.
+- Review the whole screen at phone size before reviewing individual components. Check it in Light and Dark and while scrolling or switching states. Ask: does this read as one screen, or as blocks pasted together?
+
+See [the hassle-free product rule](docs/MOBSTER_HASSLE_FREE_PRODUCT_RULE.md#native-android-visual-cohesion) for the Home and Player review example.
+
 ## Implementation status
 This is the approved design target. Existing app theme and temporary website have not yet been migrated to these values. No Figma artifact is claimed to exist as part of this documentation update.
