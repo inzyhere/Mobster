@@ -144,6 +144,14 @@ jobs:
           gradle --version
           build_python="$pythonLocation/bin/python3.11"
           "$build_python" --version
+          # The skipped Google Services task normally defines this resource.
+          # Compile only. No ID or credentials are supplied, and a blank ID
+          # fails the legacy sign-in guard. Never package this resource.
+          resource=app/src/debug/res/values/compile_only_search.xml
+          test ! -e "$resource"
+          mkdir -p "$(dirname "$resource")"
+          trap 'rm -f "$resource"' EXIT
+          printf '%s\n' '<resources><string name="default_web_client_id" translatable="false"></string></resources>' > "$resource"
           gradle --no-daemon --max-workers=2 --console=plain -PMOBSTER_BUILD_PYTHON="$build_python" \
             :app:compileDebugKotlin -x :app:processDebugGoogleServices
 
