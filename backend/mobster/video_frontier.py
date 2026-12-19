@@ -42,7 +42,7 @@ def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False, hi
             ([identity(u) for u in selected],selected))
         observed=dict(cur.fetchall())
         primary_origins=set()
-        if fingerprint and priority == 2:
+        if retain_deferred and fingerprint and priority == 2:
             # Multiple discovery inputs can nominate the same publisher.
             # Keep at most one leading nomination per demand and origin
             # ahead of the remaining batch, even after the short poll
@@ -89,7 +89,7 @@ def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False, hi
             if cur.fetchone():
                 pending += 1
                 if fingerprint:
-                    if weight == 2:
+                    if retain_deferred and weight == 2:
                         primary_origins.add(origin)
                     cur.execute("""INSERT INTO mobster_video_validation(fingerprint,watch_url)
                         VALUES (%s,%s) ON CONFLICT DO NOTHING""", (fingerprint, url))

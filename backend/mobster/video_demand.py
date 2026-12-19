@@ -45,6 +45,12 @@ def discovery_candidates(query, rows, *, expand=False):
     shortlist ordered by topic overlap. Actual publisher evidence and the
     unchanged serving ranker remain mandatory for returned videos.
     """
+    # Transient coverage can break ties for crawl nominations only.
+    rows = list(rows)
+    support = {r['url']:r['_hint_coverage'] for r in rows
+               if type(r.get('_hint_coverage')) is int}
+    if support:
+        rows = [{k:v for k,v in r.items() if k != '_hint_coverage'} for r in rows]
     video_hints = [hit for hit in rows if not hit.get('_landing_page_hint')]
     ranked = rank(query, video_hints)
     if not expand:
@@ -53,6 +59,10 @@ def discovery_candidates(query, rows, *, expand=False):
     known = {identity(hit['url']) for hit in ranked}
     represented = {urlsplit(hit['url']).hostname.removeprefix('www.') for hit in ranked}
     topic = set(tokens(topic_query(query)))
+    def hint_score(hit):
+        title_count = len(topic.intersection(tokens(hit['title'])))
+        coverage = min(len(topic), support.get(hit['url'],0)) if title_count else 0
+        return max(coverage,title_count) * (len(topic)+1) + title_count
     buckets = {}
     for hit in video_hints:
         url = hit['url']
@@ -62,7 +72,7 @@ def discovery_candidates(query, rows, *, expand=False):
         host = urlsplit(url).hostname.removeprefix('www.')
         # The original hit has already passed the discovery URL policy.
         # Generic web landing pages may reveal actual videos via crawl links.
-        score = len(topic.intersection(tokens(hit['title'])))
+        score = hint_score(hit)
         previous = buckets.get(host)
         if previous is None or score > previous[0]:
             buckets[host] = (score, hit)
@@ -82,7 +92,7 @@ def discovery_candidates(query, rows, *, expand=False):
         if not hit.get('_landing_page_hint') or not landing_target(url) or not open_web_target(url,discovery_landing=True):
             continue
         host=urlsplit(url).hostname.removeprefix('www.')
-        score=len(topic.intersection(tokens(hit['title'])))
+        score=hint_score(hit)
         if host not in landings or score>landings[host][0]:
             landings[host]=(score,hit)
     selected=sorted(landings.items(),key=lambda item:(item[0] in represented,-item[1][0]))

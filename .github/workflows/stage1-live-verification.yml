@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [combined]
+        mode: ${{ contains(github.event.head_commit.message, '[web only]') && fromJSON('["web-only"]') || fromJSON('["combined"]') }}
     env:
       MOBSTER_SEMANTIC_SEARCH_ENABLED: 'true'
       MOBSTER_E5_BACKEND: 'onnx'
@@ -85,7 +85,10 @@ jobs:
                  --query "jazz guitar fingerstyle lesson" --query "शाहरुख खान इंटरव्यू"
                  --query "python tutorial in hindi" --query "cricket highlights"
                  --query "abba the winner takes it all")
-          if [[ "${{ contains(github.event.head_commit.message, '[targeted]') }}" == true ]]; then
+          if [[ "${{ matrix.mode }}" == web-only ]]; then
+            # Same independent workload as runs 10 and 11, without catalogues.
+            cases=("${cases[@]:0:6}")
+          elif [[ "${{ contains(github.event.head_commit.message, '[targeted]') }}" == true ]]; then
             # Hold the full workload fixed. Report this narrower diagnosis separately.
             cases=(--query "python tutorial in hindi" --query "cricket highlights"
                    --query "how do glaciers shape valleys")

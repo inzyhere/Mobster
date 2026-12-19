@@ -13,7 +13,7 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, build_opener
 
 from .video_provider_discovery import NoRedirect
-from .video_search import peertube_page, archive_page, tokens, _EPISODE, row
+from .video_search import peertube_page, archive_page, tokens, _EPISODE, row, topic_query
 from .video_watch import landing_target, target
 from .video_discovery_urls import canonical_youtube_watch
 
@@ -102,9 +102,28 @@ def crawlable_hint(hit):
     return hit.get('_metadata_evidence') is True or hit.get('_web_page_hint') is True
 
 
-def _hints(items, field, *, structured_video=False, public_web_pages=False):
+def _hints(items, field, *, structured_video=False, public_web_pages=False, submitted=None):
     if not isinstance(items, list) or len(items)>20:
         raise ValueError('invalid discovery response')
+    terms = set(tokens(topic_query(submitted))) if submitted else set()
+
+    def prioritize(hit, item):
+        # Reduce the already returned public snippet to a temporary count.
+        # Never retain the snippet, put it in hint_terms or pass it off as
+        # publisher metadata. No extra requests or outbound query expansion.
+        if not terms:
+            return hit
+        words = set(tokens(hit['title']))
+        if not terms.intersection(words):
+            return hit
+        for field_name in ('description','snippet'):
+            value = item.get(field_name)
+            if isinstance(value, str) and value:
+                covered = terms.intersection(words.union(tokens(value[:512])))
+                if covered - words:
+                    hit['_hint_coverage'] = len(covered)
+                break
+        return hit
     for item in items:
         if not isinstance(item, dict):
             continue
@@ -129,8 +148,8 @@ def _hints(items, field, *, structured_video=False, public_web_pages=False):
                 from urllib.parse import urlsplit
                 title=item.get('title')
                 if isinstance(title,str) and title.strip():
-                    yield {'url':url,'domain':urlsplit(url).hostname,'title':title.strip()[:300],
-                           'content_type':'discovery_only','_landing_page_hint':True}
+                    yield prioritize({'url':url,'domain':urlsplit(url).hostname,'title':title.strip()[:300],
+                           'content_type':'discovery_only','_landing_page_hint':True}, item)
             continue
         hit = row(item.get('title'), url, provider='candidate')
         if hit:
@@ -138,7 +157,7 @@ def _hints(items, field, *, structured_video=False, public_web_pages=False):
                 hit['_metadata_evidence'] = True
             elif public_web_pages and not target(url):
                 hit['_web_page_hint'] = True
-            yield hit
+            yield prioritize(hit, item)
 
 
 def google(word):
@@ -148,14 +167,14 @@ def google(word):
                         'cx': os.environ['MOBSTER_GOOGLE_CX'], 'num': 10})
     data = _request('https://customsearch.googleapis.com/customsearch/v1?'+params,
                     {'X-Goog-Api-Key': os.environ['MOBSTER_GOOGLE_SEARCH_KEY']})
-    return _hints(data.get('items', []), 'link', structured_video=True)
+    return _hints(data.get('items', []), 'link', structured_video=True, submitted=word)
 
 
 def brave(word):
     params = urlencode({'q': word, 'safesearch': 'strict', 'count': 12})
     data = _request('https://api.search.brave.com/res/v1/videos/search?'+params,
                     {'X-Subscription-Token': os.environ['MOBSTER_BRAVE_SEARCH_KEY']})
-    return _hints(data['results'], 'url')
+    return _hints(data['results'], 'url', submitted=word)
 
 
 def firecrawl(word, *, exclude_domains=()):
@@ -174,7 +193,7 @@ def firecrawl(word, *, exclude_domains=()):
                     {'Content-Type':'application/json'}, body, timeout=7)
     if data.get('success') is not True or not isinstance(data.get('data'), dict):
         raise ValueError('invalid web discovery response')
-    return _hints(data['data'].get('web', []), 'url', public_web_pages=True)
+    return _hints(data['data'].get('web', []), 'url', public_web_pages=True, submitted=word)
 
 
 def dominant_hint_host(rows):
@@ -266,7 +285,7 @@ def freeserp(word):
     # Never interpret its profiles or page snippets as actual video evidence.
     if 'results' not in data:
         raise ValueError('invalid independent web response')
-    return _hints(data['results'], 'url', public_web_pages=True)
+    return _hints(data['results'], 'url', public_web_pages=True, submitted=word)
 
 
 def tavily_key():
@@ -321,7 +340,7 @@ def tavily(word):
     data = _request('https://api.tavily.com/search',
                     {'Authorization': 'Bearer '+key,
                      'Content-Type': 'application/json'}, body)
-    return _hints(data['results'], 'url', public_web_pages=True)
+    return _hints(data['results'], 'url', public_web_pages=True, submitted=word)
 
 
 def providers():

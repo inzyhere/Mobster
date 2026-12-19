@@ -55,6 +55,28 @@ def parse(html):
 
 
 class WatchTests(unittest.TestCase):
+    def test_public_snippet_breaks_a_nomination_tie_without_becoming_evidence(self):
+        from backend.mobster.video_discovery_providers import _hints
+        from backend.mobster.video_demand import discovery_candidates
+        query='how do oceans regulate climate'
+        data=[{'url':ORIGIN+'/watch/a','title':'Oceans today','snippet':'popular video'},
+              {'url':ORIGIN+'/watch/b','title':'Oceans explained','description':'Regulate climate by moving heat'},
+              {'url':ORIGIN+'/watch/c','title':'Different topic','snippet':query}]
+        hints=list(_hints(data,'url',public_web_pages=True,submitted=query))
+        self.assertNotIn('moving heat',json.dumps(hints))
+        self.assertNotIn('_hint_coverage',hints[-1])
+        self.assertFalse(rank(query,hints))
+        self.assertFalse(discovery_candidates(query,hints,expand=False))
+        picked=discovery_candidates(query,hints,expand=True)
+        self.assertEqual([r['url'] for r in picked],[data[1]['url']])
+        self.assertNotIn('_hint_coverage',picked[0])
+        self.assertNotIn('_publisher_description',picked[0])
+        self.assertFalse(rank(query,picked))
+        # Provider snippets cannot outrank a complete title.
+        data.append({'url':ORIGIN+'/watch/d','title':'Oceans regulate climate'})
+        rows=list(_hints(data,'url',public_web_pages=True,submitted=query))
+        self.assertEqual(discovery_candidates(query,rows,expand=True)[0]['url'],data[-1]['url'])
+
     def test_ready_web_lookup_is_available_before_the_slowest_provider(self):
         from concurrent.futures import Future
         from backend.mobster.video_demand import ready_lookups
