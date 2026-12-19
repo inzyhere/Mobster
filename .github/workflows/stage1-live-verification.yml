@@ -155,8 +155,16 @@ jobs:
           mkdir -p "$(dirname "$resource")"
           trap 'rm -f "$resource"' EXIT
           printf '%s\n' '<resources><string name="default_web_client_id" translatable="false"></string></resources>' > "$resource"
-          gradle --no-daemon --max-workers=2 --console=plain -PMOBSTER_BUILD_PYTHON="$build_python" \
-            :app:compileDebugKotlin -x :app:processDebugGoogleServices
+          compile_client() {
+            gradle --no-daemon --max-workers=2 --console=plain -PMOBSTER_BUILD_PYTHON="$build_python" \
+              :app:compileDebugKotlin -x :app:processDebugGoogleServices
+          }
+          # Retry a repository resolution outage once, never a Kotlin error.
+          if ! compile_client 2>&1 | tee "$RUNNER_TEMP/mobster-compile.log"; then
+            grep -Eq 'could not resolve plugin artifact|Could not (GET|HEAD)' "$RUNNER_TEMP/mobster-compile.log" || exit 1
+            sleep 15
+            compile_client
+          fi
 
   regressions:
     if: github.repository == 'inzyhere/UniversalVideoExtractor' && github.event.repository.private == false
@@ -208,6 +216,7 @@ jobs:
               finally:
                   pg.cleanup()
           PYTHON
+            python -m backend.tests.search_app_smoke
           else
             python -m pip install --disable-pip-version-check 'duckdb>=1.3,<2'
             python -m unittest discover -s search-engine/tools -v
