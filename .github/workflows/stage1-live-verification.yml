@@ -62,7 +62,7 @@ jobs:
           command -v pg_ctl
           command -v postgres
           python -c 'from backend.tests.native_postgres import native_available; assert native_available()'
-          python -m unittest -v backend.tests.test_video_demand backend.tests.test_video_provider_admission backend.tests.test_video_open_web backend.tests.test_video_sitemap_crawler backend.tests.test_video_maintenance_trigger backend.tests.test_video_index backend.tests.test_search_gateway backend.tests.test_video_search_personalization backend.tests.test_video_search backend.tests.test_video_query_expansion backend.tests.test_video_semantic_search backend.tests.test_video_search_cursor
+          python -m unittest -v backend.tests.test_video_demand backend.tests.test_video_provider_admission backend.tests.test_video_open_web backend.tests.test_video_snapshot_hints backend.tests.test_video_sitemap_crawler backend.tests.test_video_maintenance_trigger backend.tests.test_video_index backend.tests.test_search_gateway backend.tests.test_video_search_personalization backend.tests.test_video_search backend.tests.test_video_query_expansion backend.tests.test_video_semantic_search backend.tests.test_video_search_cursor
       - name: Prepare checksum-pinned multilingual model on the disposable CPU runner
         shell: bash
         run: |
@@ -89,6 +89,10 @@ jobs:
             # Separate diagnostic. The application, not the client, owns
             # cross-request provider pacing for two consecutive submissions.
             cases=(--previous-query "python tutorials" --query "ocean currents")
+          elif [[ "${{ contains(github.event.head_commit.message, '[mixed cold]') }}" == true ]]; then
+            # A single new database and one submission distinguish this
+            # diagnostic from field queries sharing a publisher budget.
+            cases=(--query "python में list reverse कैसे करें")
           elif [[ "${{ contains(github.event.head_commit.message, '[field]') }}" == true ]]; then
             # Report separately. Keep one prior control alongside three
             # fresh submissions. No watch URLs or publisher seeds.
@@ -120,6 +124,8 @@ jobs:
             --probe-query "کرکٹ کی جھلکیاں" \
             --probe-query "fingerstye jazz guitar lesson" \
             --probe-query "python ट्यूटोरियल हिंदी" \
+            --probe-query "python میں list reverse کیسے کریں" \
+            --probe-query "php में list reverse कैसे करें" \
             --probe-query "php tutorial in hindi" \
             --probe-query "rust tutorial in hindi" \
             --probe-query "क्रिकेट की हाइलाइट्स" \
