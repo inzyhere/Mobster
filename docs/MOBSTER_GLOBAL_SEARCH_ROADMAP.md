@@ -71,9 +71,10 @@ The canonical branch includes the Rust extractor and regression fixtures
 (#165, #168), tracking cleanup and publisher sampling (#166, #169), the
 roadmap (#171), the HTTPS verifier (#173) and offline archive rotation
 (#174) with page and embed recovery (#175). The demand queue now
-gives available publishers a turn (#176). The online index upgrade,
-Android polling and schema changes remain in the draft. Both hosted
-services still reported 78aeb62 after #176. See the
+gives available publishers a turn (#176). Archive titles survive
+duplicate URL observations (#177). The online index upgrade, Android
+polling and schema changes remain in the draft. Both hosted services
+still reported 78aeb62 after #177. See the
 [latest observations](#latest-observations) for live search results.
 
 | Stage | Measured evidence and remaining work |
@@ -3753,3 +3754,25 @@ an opted-in public web lookup load the fixed oEmbed registry in a
 spare slot. The registry request carries no query. Host checks and
 the publisher wait remain unchanged. Run 37 tests ba8cf3f, before
 the duplicate-label fix. Independent coverage remains at stage 1.
+
+### December 21, 2026, independent queue overlap
+
+After merging #177, compared the two nomination queries, job upserts
+and the fingerprint plus watch URL constraint in migration 058. When
+the same 24 retained titles also had pending hints, the worker reported
+48 promotions, linked only 24 distinct jobs and missed the next
+publisher. Excluding that demand's existing links before partitioning
+the pending hints recovered all 25 jobs. A second, differently worded
+demand independently linked the same 25 without duplicating any work.
+Each nomination query retains its own 24-job cap.
+
+In an isolated PostgreSQL check, 63 of 64 origins were waiting. At
+10,000, 50,000, 100,000 and 128,000 matching records, two trials each
+for retained titles and pending hints consistently selected 24 different
+origins including the available one. At 128,000 records the complete
+local promotion call took 420–489 ms for titles and 405–472 ms for
+hints. No statement reached the 750 ms timeout. These controlled
+trials exclude publisher access and do not establish live capacity.
+
+All 1,071 local backend tests passed after this change. Run 37 predates
+the archive-label and demand overlap fixes.
