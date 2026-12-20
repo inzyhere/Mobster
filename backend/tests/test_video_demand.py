@@ -141,6 +141,19 @@ class WatchTests(unittest.TestCase):
         self.assertIsNone(parse(page(thumbnailUrl=['https://127.0.0.1/photo.jpg'])))
         self.assertIsNone(parse(page(embedUrl='https://127.0.0.1/embed/1')))
 
+    def test_same_origin_labels_survive_both_structured_and_graph_observations(self):
+        html='<a href="/watch/part">Ocean waves<script>hidden</script></a>'
+        for public in (False,True):
+            parser=WatchPage(URL)
+            parser.feed(page()+html)
+            observation=parser.observation(public_metadata=public)
+            self.assertEqual(dict(observation.link_titles)[ORIGIN+'/watch/part'].strip(),'Ocean waves')
+        parser=WatchPage(URL)
+        parser.feed(f'<link rel="canonical" href="{URL}"><meta property="og:type" content="video.other">'
+                    f'<meta property="og:title" content="Ocean currents"><meta property="og:image" content="{ORIGIN}/cover.jpg">'
+                    f'<meta property="og:video" content="{ORIGIN}/player/one">'+html)
+        self.assertEqual(dict(parser.graph_observation().link_titles)[ORIGIN+'/watch/part'].strip(),'Ocean waves')
+
     def test_cross_origin_links_are_hints_and_honor_no_follow(self):
         html = page() + '<a href="https://new.example.org/watch/lecture">Ocean lesson</a>' \
                       + '<a rel="nofollow" href="https://new.example.org/watch/hidden">Hidden</a>'
@@ -2333,6 +2346,40 @@ class DurableTests(unittest.TestCase):
             self.service.close()
         self.assertEqual(set(seen),set(origins))
         self.assertEqual(len(seen),3)
+
+    def test_same_origin_links_are_topic_searchable_only_after_verification(self):
+        from backend.mobster.video_watch import Observation
+        related = ORIGIN+'/watch/related'
+        extra = ('<a href="/watch/other">Unrelated film</a>'
+                 '<a href="/watch/related?utm_source=page">Jazz guitar lesson</a>'
+                 '<a rel="nofollow" href="/watch/hidden">Jazz guitar lesson</a>')
+        self.service.public_index=True
+        with self.connect() as db:
+            enqueue(db,[URL],2)
+            self.assertTrue(finish(db,claim(db),parse(page()+extra),0))
+        with self.connect() as db:
+            ticket=self.service.consider(db,'जैज़ गिटार सीखें',[])[1]
+            self.assertIsNone(db.execute("SELECT 1 FROM mobster_video_watch_job WHERE watch_url=%s",
+                                         (ORIGIN+'/watch/hidden',)).fetchone())
+        self.assertEqual(self.service.prioritize(*ticket),1)
+        with patch.object(self.service,'dispatch') as dispatch:
+            self.assertEqual(self.search('जैज़ गिटार सीखें',kind='refresh')['results'],[])
+            with self.connect() as db:
+                job=claim(db)
+                self.assertEqual(job[0],related)
+                self.assertTrue(finish(db,job,Observation('Jazz guitar lesson',ORIGIN+'/cover.jpg',
+                                                           180,None,(),None),0))
+            results=self.search('जैज़ गिटार सीखें',kind='refresh')['results']
+            self.assertEqual([hit['url'] for hit in results],[related])
+            self.assertNotIn('hint_terms',results[0])
+            dispatch.assert_not_called()
+
+    def test_background_anchor_does_not_rename_an_active_demand_hint(self):
+        with self.connect() as db:
+            enqueue(db,[URL],2,hint_titles={URL:'Ocean currents'})
+            enqueue(db,[URL],0,hint_titles={URL:'Next item'})
+            self.assertEqual(db.execute('SELECT priority,hint_terms FROM mobster_video_watch_job').fetchone(),
+                             (2,'ocean currents'))
 
     def test_cross_origin_discovery_after_verified_watch(self):
         new = 'https://new.example.org/watch/lecture'

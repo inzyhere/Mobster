@@ -80,7 +80,11 @@ def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False, hi
                     OR EXISTS(SELECT 1 FROM mobster_video_watch_job WHERE watch_url=%s)
                 ON CONFLICT(watch_url) DO UPDATE SET priority=greatest(
                     mobster_video_watch_job.priority,excluded.priority),
-                    hint_terms=coalesce(excluded.hint_terms,mobster_video_watch_job.hint_terms)
+                    hint_terms=CASE
+                        WHEN excluded.priority=0 OR excluded.priority<mobster_video_watch_job.priority
+                            THEN coalesce(mobster_video_watch_job.hint_terms,excluded.hint_terms)
+                        ELSE coalesce(excluded.hint_terms,mobster_video_watch_job.hint_terms)
+                    END
                 WHERE mobster_video_watch_job.due<=statement_timestamp() OR
                     (%s AND (mobster_video_watch_job.outcome IS NULL
                              OR mobster_video_watch_job.outcome='retry'))
@@ -353,7 +357,9 @@ def finish(db, job, observation, delay, failed=False, *, page_delay=None):
             interval = revisit_interval(cur, url, observation)
             outcome = project(db, cur, url, origin, observation, grant[0])
             if observation:
-                enqueue(db, observation.links, 0)
+                # Keep the existing eight-link bound and exact allowed URLs.
+                # Empty labels must not replace a stronger nomination.
+                enqueue(db, observation.links, 0, hint_titles=dict(observation.link_titles))
             failures = 0
         cur.execute("""UPDATE mobster_video_watch_job SET lease_id=NULL,lease_until=NULL,
             due=now()+%s*interval '1 second',priority=0,failures=%s,outcome=%s

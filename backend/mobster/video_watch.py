@@ -88,6 +88,8 @@ class Observation:
     external_links: tuple = ()
     metadata_endpoint: str | None = None
     description: str | None = None
+    # Anchor text may route future validation, never publisher evidence.
+    link_titles: tuple = ()
 
 
 def native_video_source(src, media_type, page):
@@ -204,6 +206,8 @@ class WatchPage(HTMLParser):
                     # only an explicit schema mainEntity may disambiguate it.
                     if value not in ('','website'):
                         self.hard_denied = True
+        if name in ('script', 'style'):
+            self.anchor = None
         if name == 'a':
             self.anchor = None
             link = urljoin(self.url, a.get('href') or '')
@@ -387,9 +391,10 @@ class WatchPage(HTMLParser):
             # It is public metadata, not a reuse license or editorial approval.
             return Observation(title.strip(), thumb, seconds or None, None,
                 tuple(self.links), published, external_links=tuple(self.external_links.items()),
-                metadata_endpoint=self.url,description=description)
+                metadata_endpoint=self.url,description=description,link_titles=tuple(self.links.items()))
         return Observation(title.strip(), thumb, seconds, rating, tuple(self.links), published,
-                           open_license, tuple(self.external_links.items()), description=description)
+                           open_license, tuple(self.external_links.items()), description=description,
+                           link_titles=tuple(self.links.items()))
 
 
     def graph_observation(self):
@@ -434,7 +439,8 @@ class WatchPage(HTMLParser):
         from .crawled_video_snapshot import normalized_description
         return Observation(title.strip(), thumb, seconds, None, tuple(self.links), None,
                            external_links=tuple(self.external_links.items()), metadata_endpoint=self.url,
-                           description=normalized_description(single('og:description')))
+                           description=normalized_description(single('og:description')),
+                           link_titles=tuple(self.links.items()))
 
 
 class InconclusiveWatch(ValueError):
