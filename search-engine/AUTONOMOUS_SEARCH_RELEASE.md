@@ -59,8 +59,8 @@ open. See the
 times, title uncertainty and remaining device checks.
 
 The owner authorized isolated testing and incremental merges.
-PRs 165, 166, 168, 169, 171, 173 and 174 landed with deployment and automatic
-builds skipped. The release checks below apply to the remaining
+PRs 165, 166, 168, 169, 171, 173, 174 and 175 landed with deployment
+and automatic builds skipped. The release checks below apply to the remaining
 application repair. Run `python -m backend.tests.search_frontier_smoke`
 on the repair branch for the offline multi-process recrawl check.
 Only disposable PostgreSQL is used. The observations are controlled.

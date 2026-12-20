@@ -137,15 +137,24 @@ class Discovery:
             return
         with self.connect() as db, db.cursor() as cur:
             cur.execute("SET LOCAL statement_timeout='750ms'")
+            # Take a turn per publisher before limiting the shortlist.
+            # Prefer claimable jobs within a turn. Keep publisher waits
+            # intact and leave jobs on retry backoff out of the budget.
             cur.execute("""SELECT d.title,d.watch_url FROM mobster_video_search_document d
                 JOIN mobster_video_crawl_source s ON s.origin='https://'||d.domain
+                LEFT JOIN mobster_video_watch_job j ON j.watch_url=d.watch_url
                 WHERE s.enabled AND s.watch_allowed
+                  AND (j.watch_url IS NULL OR j.due<=statement_timestamp())
                   AND d.title_tokens @@ plainto_tsquery('simple',%s)
                   AND NOT EXISTS (SELECT 1 FROM mobster_general_video_search_document g
                                   WHERE g.canonical_key=d.canonical_key
                                     AND g.admission_kind='primary_watch'
                                     AND g.observed_at>=now()-interval '30 days')
-                ORDER BY d.observed_at DESC,d.canonical_key LIMIT 24""", (' '.join(terms[:24]),))
+                ORDER BY row_number() OVER (PARTITION BY d.domain ORDER BY
+                    coalesce(j.lease_until>statement_timestamp(),false),
+                    d.observed_at DESC,d.canonical_key),
+                    greatest(s.watch_after,s.lease_until,j.lease_until)>statement_timestamp(),
+                    d.observed_at DESC,d.canonical_key LIMIT 24""", (' '.join(terms[:24]),))
             matches = [row(title, url, provider='index') for title, url in cur.fetchall()]
             urls = [r['url'] for r in rank(query, filter(None, matches))]
             if not urls:
