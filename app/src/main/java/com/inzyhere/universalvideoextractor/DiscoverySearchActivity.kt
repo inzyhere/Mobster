@@ -704,6 +704,7 @@ private fun DiscoverySearchScreen(
                         owner = requestOwner, refresh = refresh)
                     if (MobsterSession.accountId.value != owner) return@launch
                     if (requestId != searchGeneration || query.trim() != clean || selectedTab != tab) return@launch
+                    if (deferredRead && (!searchView.isShown || !searchView.hasWindowFocus())) return@launch
                     val ordered = if (response.personalized) {
                         // Keep server ordering; retain local explicit URL blocks.
                         response.results.filterNot { it.url in directoryBlocks }
@@ -721,9 +722,9 @@ private fun DiscoverySearchScreen(
                     }
                     val pending = !append && response.discovery == "discovering"
                     if (pending && !deferredRead && poll < intervals.size) {
-                        // Old gateways use the existing video request. A new
-                        // gateway can poll without issuing fresh discovery.
-                        refresh = response.supportsRefresh
+                        // Once a gateway advertises read-only polling, an
+                        // omitted field cannot turn a poll into a new search.
+                        refresh = refresh || response.supportsRefresh
                         if (exclusive) status = "Searching videos…"
                         delay(intervals[poll++])
                         continue

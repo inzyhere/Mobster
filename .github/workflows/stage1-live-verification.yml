@@ -89,6 +89,11 @@ jobs:
             # Separate diagnostic. The application, not the client, owns
             # cross-request provider pacing for two consecutive submissions.
             cases=(--previous-query "python tutorials" --query "ocean currents")
+          elif [[ "${{ contains(github.event.head_commit.message, '[field]') }}" == true ]]; then
+            # Report separately. Keep one prior control alongside three
+            # fresh submissions. No watch URLs or publisher seeds.
+            cases=(--query "cricket highlights" --query "how to fix a blurry phone camera"
+                   --query "python में list reverse कैसे करें" --query "Suits S01E06")
           elif [[ "${{ contains(github.event.head_commit.message, '[targeted]') }}" == true ]]; then
             # Keep the narrower diagnosis independent of the catalogue setting.
             cases=(--query "python tutorial in hindi" --query "cricket highlights"
