@@ -1957,6 +1957,30 @@ class DurableTests(unittest.TestCase):
                 FROM mobster_public_video_search_document""").fetchone(),(len(urls),len(origins)))
             self.assertEqual(db.execute("SELECT count(*) FROM mobster_general_video_search_document").fetchone(),(0,))
 
+    def test_archived_topic_survives_duplicate_link_into_the_real_pending_queue(self):
+        import gzip
+        from backend.mobster.video_open_web import discover_once
+        from backend.tests.test_video_snapshot_hints import record
+        source = 'https://news.example.org/'
+        page = 'https://publisher.example.org/watch/one'
+        doc = json.loads(record(page))
+        html = doc['Envelope']['Payload-Metadata']['HTTP-Response-Metadata']['HTML-Metadata']
+        html['Head'] = {'Title':'Coastal erosion'}
+        samples = {'page':json.dumps(doc).encode()+b'\n',
+                   'link':record(source,[{'path':'A@/href','url':page,'text':'Click here'}])}
+        def reader(url, limit):
+            return gzip.compress(samples[url.rsplit('/',1)[1]])
+        with patch('backend.mobster.video_snapshot_hints.choose_wat_paths', return_value=('page','link')):
+            self.assertEqual(discover_once(self.connect,reader=reader,public_metadata=True), 1)
+        with self.connect() as db:
+            ticket = self.service.consider(db, 'coastal erosion', [])[1]
+        self.assertEqual(self.service.prioritize(*ticket), 1)
+        with self.connect() as db:
+            self.assertEqual(db.execute("""SELECT j.watch_url,j.hint_terms,j.priority
+                FROM mobster_video_watch_job j JOIN mobster_video_validation v USING(watch_url)
+                WHERE v.fingerprint=%s""",(ticket[0],)).fetchall(), [(page,'coastal erosion',2)])
+            self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_search_document').fetchone(), (0,))
+
     def test_demand_promotes_ready_hint_before_a_full_batch_of_busy_publishers(self):
         origins = ['https://busy%d.example.org' % i for i in range(25)]
         with self.connect() as db:

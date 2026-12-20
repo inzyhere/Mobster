@@ -156,26 +156,36 @@ def select_hints(hosts, limit):
     return selected
 
 
-def hint_title(url, head=None, anchor=None):
-    """Return bounded public discovery text, not verified video metadata."""
+def _label(url, head=None, anchor=None):
+    """Prefer publisher metadata, then page titles, anchors and finally URL slugs."""
     from .video_search import tokens
     if isinstance(head, dict):
         for meta in (head.get('Metas') or [])[:256] if isinstance(head.get('Metas'), list) else ():
             if isinstance(meta, dict) and str(meta.get('property') or meta.get('name')).lower() == 'og:title':
                 value = meta.get('content')
                 if isinstance(value, str) and tokens(value[:300]):
-                    return value[:300]
+                    return 3, value[:300]
         value = head.get('Title')
         if isinstance(value, str) and tokens(value[:300]):
-            return value[:300]
+            return 2, value[:300]
     if isinstance(anchor, str) and tokens(anchor[:300]):
-        return anchor[:300]
+        return 1, anchor[:300]
     # No host, query-string or user identifiers: only the observed public
     # path's slug may provide a weak routing hint.
-    return re.sub(r'[/_.~-]+', ' ', urlsplit(url).path)[:300]
+    return 0, re.sub(r'[/_.~-]+', ' ', urlsplit(url).path)[:300]
 
 
-def extract_hints(raw, *, limit=32, titles=None):
+def hint_title(url, head=None, anchor=None):
+    """Return bounded public discovery text, not verified video metadata."""
+    return _label(url, head, anchor)[1]
+
+
+def _keep_label(labels, url, candidate):
+    if url not in labels or candidate[0] > labels[url][0]:
+        labels[url] = candidate
+
+
+def _collect_hints(raw, limit, labels):
     """Preserve archived video evidence separately from weak URL-shape hints."""
     if type(limit) is not int or not 1 <= limit <= 128:
         raise ValueError('invalid candidate budget')
@@ -225,8 +235,8 @@ def extract_hints(raw, *, limit=32, titles=None):
                 strong = metadata_video_hint(canonical, html)
                 if not opted_out and (strong or (not kinds and target(canonical))):
                     remember_hint(hosts, canonical, strong)
-                    if titles is not None and canonical in hosts.get(urlsplit(canonical).hostname, {}):
-                        titles[canonical] = hint_title(canonical, head)
+                    if labels is not None and canonical in hosts.get(urlsplit(canonical).hostname, {}):
+                        _keep_label(labels, canonical, _label(canonical, head))
                 if directives & {'nofollow','none'}:
                     continue
                 links = html.get('Links', [])
@@ -252,12 +262,20 @@ def extract_hints(raw, *, limit=32, titles=None):
                             url = discovery_hint_url(value)
                         if url != canonical and target(url, metadata_evidence=embedded):
                             remember_hint(hosts, url, False)
-                            if titles is not None and url in hosts.get(urlsplit(url).hostname, {}):
+                            if labels is not None and url in hosts.get(urlsplit(url).hostname, {}):
                                 anchor = None if opted_out or embedded else link.get('text')
-                                titles.setdefault(url, hint_title(url, anchor=anchor))
+                                _keep_label(labels, url, _label(url, anchor=anchor))
             except (ValueError, TypeError, KeyError, AttributeError):
                 continue
     return select_hints(hosts, limit)
+
+
+def extract_hints(raw, *, limit=32, titles=None):
+    labels = {} if titles is not None else None
+    selected = _collect_hints(raw, limit, labels)
+    if titles is not None:
+        titles.update((url, labels[url][1]) for url, _ in selected if url in labels)
+    return selected
 
 
 def extract_urls(raw, *, limit=32):
@@ -268,12 +286,13 @@ def snapshot_candidates(*, reader=read_prefix, now=None, samples=1, titles=None)
     """Acquire bounded seed hints across distinct WAT files, without DB writes."""
     paths = choose_wat_paths(reader=reader, now=now, samples=samples)
     hosts = {}
+    labels = {} if titles is not None else None
     failures = 0
     for path in paths:
         try:
-            sample_titles = {} if titles is not None else None
-            hints = extract_hints(reader(DATA + path, MAX_SAMPLE),
-                                  limit=128 if samples > 1 else 32, titles=sample_titles)
+            sample_labels = {} if titles is not None else None
+            hints = _collect_hints(reader(DATA + path, MAX_SAMPLE),
+                                   128 if samples > 1 else 32, sample_labels)
         except HTTPError as exc:
             # Every sample shares the archive host. A throttle or explicit
             # Retry-After is a source-level pause, not a reason to try another file.
@@ -294,11 +313,13 @@ def snapshot_candidates(*, reader=read_prefix, now=None, samples=1, titles=None)
             continue
         for url, strong in hints:
             remember_hint(hosts, url, strong)
-            if titles is not None and url in hosts.get(urlsplit(url).hostname, {}):
-                titles[url] = sample_titles.get(url) or hint_title(url)
+            if sample_labels and url in sample_labels and url in hosts.get(urlsplit(url).hostname, {}):
+                _keep_label(labels, url, sample_labels[url])
     if paths and failures == len(paths):
         raise OSError('all WAT samples unavailable')
     selected = select_hints(hosts, 32 if samples == 1 else 128)
+    if titles is not None:
+        titles.update((url, labels[url][1]) for url, _ in selected if url in labels)
     logging.info('WAT samples=%d failed=%d evidence_hints=%d shape_hints=%d',
                  len(paths), failures, sum(strong for _, strong in selected),
                  sum(not strong for _, strong in selected))

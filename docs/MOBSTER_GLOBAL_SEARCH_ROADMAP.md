@@ -70,9 +70,11 @@ freshness without measured evidence.
 The canonical branch includes the Rust extractor and regression fixtures
 (#165, #168), tracking cleanup and publisher sampling (#166, #169), the
 roadmap (#171), the HTTPS verifier (#173) and offline archive rotation
-(#174) with page and embed recovery (#175). The verified online index,
+(#174) with page and embed recovery (#175). The demand queue now
+gives available publishers a turn (#176). The online index upgrade,
 Android polling and schema changes remain in the draft. Both hosted
-services still reported 78aeb62 after #175. The latest web-only runs are in the [latest observations](#latest-observations).
+services still reported 78aeb62 after #176. See the
+[latest observations](#latest-observations) for live search results.
 
 | Stage | Measured evidence and remaining work |
 | --- | --- |
@@ -3725,3 +3727,29 @@ checks. The draft passed 1,062 backend and 170 crawler checks and a
 controlled 3,072 initial observations plus 3,072 revisits on 96 origins.
 This only helps if another relevant candidate exists. The empty-index
 publisher latency and real-world coverage requirements remain open.
+
+### December 21, 2026, archive titles and first-response timing
+
+Comparing the archive reader on 75a3bb6 to the pending queue in #161
+showed that a duplicate URL could replace a publisher title with its
+path or an unrelated link label. A bare embed could also prevent later
+anchor text from reaching the queue. Both source orders failed before
+the fix. Prefer Open Graph titles, page titles, permitted link text and
+finally path words. Keep labels only for the selected URLs. Preserve the
+four-per-host limit, opt-outs and separate publisher verification.
+
+On the canonical branch plus this fix, 907 backend and 150 crawler
+tests passed. The draft passed 1,070 backend and 170 crawler checks.
+Its disposable PostgreSQL test promoted one matching page after
+two overlapping archive samples. Zero unverified documents were served.
+
+In the draft, 5127b38 allows an empty first page to read a publisher
+commit while another provider is pending. The original three-second
+budget and maximum three follow-up reads remain. A controlled test
+took 3.033 seconds before and 73–88 ms over ten repeats after the
+change. Ten unrelated wakeups also preserved the intended result.
+These timings exclude real network costs. Commit ba8cf3f also lets
+an opted-in public web lookup load the fixed oEmbed registry in a
+spare slot. The registry request carries no query. Host checks and
+the publisher wait remain unchanged. Run 37 tests ba8cf3f, before
+the duplicate-label fix. Independent coverage remains at stage 1.
