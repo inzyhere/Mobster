@@ -41,6 +41,10 @@ Review Home and Player as a flow: search, interest chips and feed should read as
 
 Before approving a mockup or implementation, name the screen's primary job in one sentence. Each visible element must help with that job or with essential navigation; remove the rest, including redundant ways to reach the same action. Secondary actions should not compete with content. For example, keep Edit profile quiet and compact on Me, and don't duplicate Create with another large upload button. Vary icon weight with hierarchy and state instead of making all icons extra bold. Keep legibility and accessible touch targets. See [the brand kit](../MOBSTER_BRAND.md#intentional-design-purpose-before-emphasis) for the visual rules.
 
+## Stay in the app during a task
+
+For upload, editing, search and similar flows, keep the content or identity that gives the action meaning. Edit essential details inline; put optional choices in contextual rows, compact sheets or focused subviews. Keep one primary action reachable without hiding the active field. On Android, test the flow with the keyboard open, with large text, and after opening an optional setting and returning with Back. The selected object, draft values and source context should still be there. Scroll only what needs more room. See the [brand kit](../MOBSTER_BRAND.md#native-task-continuity-stay-inside-mobster).
+
 ## Acceptance checklist
 
 - Can users find and consume content without understanding its provider, format or internal backend lane?

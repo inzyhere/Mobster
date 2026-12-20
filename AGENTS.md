@@ -49,6 +49,8 @@ See `docs/MOBSTER_HASSLE_FREE_PRODUCT_RULE.md` for the binding product direction
 
 - Apply [intentional design](MOBSTER_BRAND.md#intentional-design-purpose-before-emphasis) to every UI change and mockup: keep only what serves the screen's purpose or essential navigation; don't make every icon extra bold or give secondary actions oversized filled backgrounds.
 
+- Preserve [native task continuity](MOBSTER_BRAND.md#native-task-continuity-stay-inside-mobster): show the object being acted on, use inline editing and contextual choices, and keep one primary action reachable. Preserve drafts and context through keyboard, subviews, and Back; only scroll overflowing content.
+
 ## GitHub and development
 
 - Work directly in the Mobster repository. Inspect the existing implementation before writing replacements.

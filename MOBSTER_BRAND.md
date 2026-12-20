@@ -47,5 +47,14 @@ Design each Android screen as one intentional composition, not as separate websi
 
 See [the hassle-free product rule](docs/MOBSTER_HASSLE_FREE_PRODUCT_RULE.md#native-android-visual-cohesion) for the Home and Player review example.
 
+## Native task continuity: stay inside Mobster
+
+An action should feel like a continuation of what the user was already doing, not a visit to a separate web page or a generic form. Use the same app surfaces, navigation conventions, typography and spacing throughout the task.
+
+- Lead with the current object and identity when they orient the user: in upload details, show the chosen media and creator before editable details. Keep the essential input inline and clearly labeled. Use compact rows for optional settings and open a sheet or subview only when it helps complete that setting.
+- Keep one primary action easy to find. Anchor it when the task calls for a persistent action; account for system and keyboard insets so it never covers a focused field or blocks progress.
+- Preserve draft input, media selection and parent context when opening and closing a subview, showing the keyboard or returning with Back. Confirm only when the user would otherwise lose meaningful work.
+- Scroll only the content that needs it, including when large text or the keyboard reduces space. Avoid repeated headings, stacks of boxed inputs, fixed-height panels and unrelated settings. Use the reference pattern without copying features that Mobster does not need.
+
 ## Implementation status
 This is the approved design target. Existing app theme and temporary website have not yet been migrated to these values. No Figma artifact is claimed to exist as part of this documentation update.
