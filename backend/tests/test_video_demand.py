@@ -1138,6 +1138,26 @@ class DurableTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT enabled,watch_allowed,editorial_ratings FROM mobster_video_crawl_source WHERE origin=%s",('https://new.example.org',)).fetchone(),(True,True,False))
             self.assertEqual(db.execute("SELECT watch_url FROM mobster_video_watch_job WHERE watch_url=%s",(url,)).fetchone(),(url,))
 
+    def test_disabled_catalogue_origins_are_skipped_before_publisher_verification(self):
+        uid = '550e8400-e29b-41d4-a716-446655440000'
+        peer = row('Ocean currents', ORIGIN+'/videos/watch/'+uid, provider='sepia')
+        peer['provider_video_uuid'] = uid
+        archive = row('Ocean currents','https://archive.org/details/ocean-currents',provider='archive')
+        self.service.sources = (Provider('archive',lambda _:[archive],10),
+                                Provider('sepia',lambda _:[peer],10))
+        with self.connect() as db:
+            register(db,'https://archive.org',watch=True)
+            db.execute("UPDATE mobster_video_crawl_source SET enabled=false")
+            ticket = self.service.consider(db,'ocean currents',[])[1]
+        with patch('backend.mobster.video_provider_admission.verify_archive',return_value=None) as check_archive, \
+             patch('backend.mobster.video_provider_admission.verify_peer',return_value=None) as check_peer:
+            self.service.discover(*ticket)
+            self.assertEqual((check_archive.call_count,check_peer.call_count),(0,0))
+        with self.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM mobster_video_watch_job").fetchone(),(0,))
+            self.assertEqual(db.execute("SELECT count(*) FROM mobster_video_search_document").fetchone(),(0,))
+            self.assertEqual(db.execute("SELECT count(*) FROM mobster_video_crawl_source WHERE enabled").fetchone(),(0,))
+
     def test_publisher_check_starts_while_web_lookup_is_pending(self):
         checking = threading.Event()
         def api_check(hit):
@@ -1506,6 +1526,63 @@ class DurableTests(unittest.TestCase):
             finish(db, claim(db), parse(page(contentRating=None)), 2)
             self.assertEqual(coverage(db)['unknown'], 1)
             self.assertEqual(coverage(db)['general'], 0)
+
+    def test_two_dispatchers_drain_shared_backlog_without_duplicate_or_overlapping_fetches(self):
+        # Exercise the real maintenance loops and independent connections.
+        # Only network observations and unrelated scheduled scans are local.
+        from backend.mobster.video_watch import Observation
+        origins = [f'https://node{i}.example.org' for i in range(12)]
+        urls = [f'{origin}/watch/{n}' for origin in origins for n in range(6)]
+        with self.connect() as db:
+            for origin in origins:
+                register(db, origin, watch=True)
+            for offset in range(0, len(urls), 24):
+                self.assertEqual(enqueue(db,urls[offset:offset+24],1),24)
+        gate = threading.Barrier(6, timeout=10)
+        lock = threading.Lock()
+        active, overlap, seen = set(), [], []
+        def observe_local(url, origin):
+            with lock:
+                if origin in active:
+                    overlap.append(origin)
+                active.add(origin)
+                seen.append(url)
+                first_wave = len(seen) <= gate.parties
+            try:
+                if first_wave:
+                    gate.wait()
+                return Observation('Ocean currents '+url.rsplit('/',1)[1],
+                                   origin+'/thumb.jpg',180,None,(),None),0
+            finally:
+                with lock:
+                    active.discard(origin)
+        def process(connect):
+            return run_one(connect, observe_local)
+        peer = Discovery(self.connect, b'x'*32, [])
+        with patch.object(self.service,'scan'), patch.object(peer,'scan'), \
+             patch('backend.mobster.video_demand.run_one',new=process):
+            try:
+                self.service.start()
+                peer.start()
+                limit = time.monotonic()+20
+                while time.monotonic() < limit:
+                    with self.connect() as db:
+                        completed = db.execute("""SELECT count(*) FROM mobster_video_watch_job
+                            WHERE outcome='review' AND lease_id IS NULL""").fetchone()[0]
+                    if completed == len(urls):
+                        break
+                    time.sleep(.05)
+            finally:
+                self.service.close()
+                peer.close()
+        self.assertFalse(gate.broken)
+        self.assertEqual(overlap,[])
+        self.assertCountEqual(seen,urls)
+        self.assertEqual(completed,len(urls))
+        with self.connect() as db:
+            self.assertEqual(db.execute("""SELECT count(*),count(DISTINCT domain)
+                FROM mobster_public_video_search_document""").fetchone(),(len(urls),len(origins)))
+            self.assertEqual(db.execute("SELECT count(*) FROM mobster_general_video_search_document").fetchone(),(0,))
 
     def test_demand_interleaves_origins_before_capping_a_large_matching_backlog(self):
         second = 'https://new.example.org'

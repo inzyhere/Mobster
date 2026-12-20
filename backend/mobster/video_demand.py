@@ -377,6 +377,17 @@ class Discovery:
             self.wake.set()
         return count
 
+    def _publisher_enabled(self, url, *, html=False):
+        """Honor publisher opt-outs before I/O as well as at persistence."""
+        from urllib.parse import urlsplit
+        origin = 'https://' + urlsplit(url).hostname
+        with self.connect() as db:
+            grant = db.execute("""SELECT enabled,watch_allowed FROM mobster_video_crawl_source
+                WHERE origin=%s""", (origin,)).fetchone()
+        # API-only validation follows the same enabled flag as peer refresh.
+        # It never grants watch-page crawling permission.
+        return grant is None or (grant[0] and (not html or grant[1]))
+
     def _verify_catalogue(self, key, generation, query, provider, hints):
         """Verify sequentially per input, never hold a connection during I/O."""
         from .video_provider_admission import (verify_peer, persist_peer,
@@ -389,6 +400,8 @@ class Discovery:
             if peer and not hit.get('provider_video_uuid'):
                 continue
             try:
+                if not self._publisher_enabled(hit['url']):
+                    continue
                 if not self.renew(key, generation):
                     break
                 verified = verify(hit)
@@ -520,14 +533,7 @@ class Discovery:
                             break
                         if not open_web_target(hit['url'], metadata_evidence=crawlable_hint(hit)):
                             continue
-                        # Respect explicit registry decisions before the immediate
-                        # publisher fetch, not only when attempting persistence.
-                        from urllib.parse import urlsplit
-                        origin = 'https://' + urlsplit(hit['url']).hostname
-                        with self.connect() as db, db.cursor() as cur:
-                            cur.execute("SELECT enabled,watch_allowed FROM mobster_video_crawl_source WHERE origin=%s", (origin,))
-                            grant = cur.fetchone()
-                        if grant is not None and not all(grant):
+                        if not self._publisher_enabled(hit['url'], html=True):
                             continue
                         web_attempts += 1
                         try:

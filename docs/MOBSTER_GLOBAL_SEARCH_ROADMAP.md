@@ -3266,3 +3266,23 @@ future job and an unrelated title, and serves zero unverified hints.
 The 750 ms statement timeout and 24-job budget remain. Passed 190
 focused tests. This covers queue fairness when matches exist. The cold
 acquisition and sustained multi-worker gates require separate evidence.
+
+### December 20 — publisher opt-outs and competing queue consumers
+
+Audited canonical 0b11dea and repair 1f56d70 against the release and
+architecture notes. The immediate catalogue path checked revocation at
+write time, while the existing renewal path also checked before I/O.
+A disabled Archive origin and a disabled PeerTube instance each still
+reached a verifier in the new failure test. Both now stop before the
+publisher request. The database connection closes before network work.
+Keep the separate watch grant for HTML and the existing persistence checks.
+
+Two dispatcher instances with three slots each shared one disposable
+PostgreSQL database. The first six jobs synchronized in the observer.
+Across ten runs of 72 jobs and 12 origins, each URL was observed once
+per run, with no concurrent observation on the same origin. All 72
+committed per run and none acquired a general-audience review. Ten runs
+took 5.316 seconds here including setup. These are local zero-delay
+observations with background scans stubbed. They measure contention,
+not external fetch latency or production capacity. All 192 focused
+tests passed. No provider calls, schema edits or rollout in this change.
