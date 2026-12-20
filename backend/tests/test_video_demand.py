@@ -1436,6 +1436,43 @@ class DurableTests(unittest.TestCase):
             self.assertEqual(enqueue(db, [fresh+'/watch/1', disabled+'/watch/1'], 0), 1)
             self.assertEqual(coverage(db)['general'], 0)
 
+    def test_geography_questions_require_both_subjects_and_the_relation(self):
+        from backend.mobster.video_search import topic_query
+        from backend.mobster.video_index import search_index
+        from backend.mobster.video_provider_admission import persist_public_watch
+        from backend.mobster.video_discovery_providers import lookup_phrase
+        cases = [
+            ('Why do Glaciers Carve Out U-Shaped Valleys and Hanging Valleys Form Waterfalls?',
+             ['ग्लेशियर घाटियाँ कैसे बनाते हैं','گلیشیئر وادیاں کیسے بناتے ہیں',
+              'how do glaciers shape valleys']),
+            ('How rivers carve canyons',
+             ['नदियाँ कैन्यन कैसे बनाती हैं','دریا کینین کیسے بناتے ہیں',
+              'how do rivers shape canyons'])]
+        # A valley is a broader term. Never substitute it for a canyon.
+        titles=[case[0] for case in cases]+['Glaciers and valleys','River valleys form',
+                                             'Glaciers and U-shaped valleys',
+                                             'Glaciers carve canyons','A new shape for an artist']
+        with self.connect() as db:
+            for i,title in enumerate(titles):
+                u=ORIGIN+'/watch/'+str(i)
+                persist_public_watch(db,(identity(u),u,u,'media.example.org',title,
+                                        ORIGIN+'/cover.jpg',120,None,None,None,None))
+            for title,queries in cases:
+                for query in queries:
+                    with self.subTest(query=query):
+                        rows,_=search_index(db,query,0,10,public_index=True)
+                        self.assertEqual([r['title'] for r in rank(query,rows)],[title])
+                        self.assertEqual(lookup_phrase(query),query)
+                        others=[{'title':t,'url':ORIGIN+'/watch/'+str(i)}
+                                for i,t in enumerate(titles) if t!=title]
+                        keys={identity(x['url']) for x in others}
+                        self.assertFalse(rank(query, others, semantic_keys=keys))
+                        if not query.isascii():
+                            self.assertEqual(topic_query(query+'؟'),topic_query(query))
+        for q in ('आकार कैसे बनाते हैं','वे गीत कैसे बनाते हैं','नदियाँ 2026 कैसे बनाती हैं',
+                  'وہ فلم کیسے بناتے ہیں'):
+            self.assertEqual(topic_query(q),q)
+
     def test_natural_question_topic_matches_retrieval_and_ranking(self):
         from backend.mobster.video_search import topic_query
         from backend.mobster.video_index import search_index

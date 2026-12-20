@@ -17,7 +17,8 @@ from urllib.request import Request
 
 from .video_provider_discovery import normalize_video
 from .video_query_expansion import (expanded_match, spelling_match, topic_concept,
-                                    hashtag_groups, concept_groups, interview_subject_matches)
+                                    hashtag_groups, concept_groups, interview_subject_matches,
+                                    landform_context, landform_relation)
 
 PEERTUBE = "https://sepiasearch.org/api/v1/search/videos"
 ARCHIVE = "https://archive.org/advancedsearch.php"
@@ -270,6 +271,12 @@ def topic_query(query):
     # A possessive joins two known concepts in Hindi/Urdu. Do not
     # delete particles globally from names, titles or outbound queries.
     words=normalized.casefold().split()
+    if 5<=len(words)<=24 and landform_context(words[:-3]):
+        frame,verb,aux=words[-3:]
+        aux=aux.rstrip("?؟।")
+        if ((frame=='कैसे' and verb in ('बनाते','बनाती') and aux=='हैं')
+                or (frame=='کیسے' and verb in ('بناتے','بناتی') and aux=='ہیں')):
+            return ' '.join([*words[:-3],verb])
     if 3<=len(words)<=24:
         parts=[w for i,w in enumerate(words) if not (
             w in {'का','की','के','کا','کی','کے'} and 0<i<len(words)-1
@@ -493,7 +500,8 @@ def rank(query,rows,*,semantic_keys=(),suggestions=False):
     # Similarity alone can confuse short queries in different scripts.
     # Require evidence for known explicit topics before accepting a
     # semantic-only candidate. Keep open vocabulary for unknown subjects.
-    terms=tokens(topic_query(query)) if semantic_keys else []
+    terms=tokens(topic_query(query))
+    relation=not suggestions and landform_relation(terms)
     anchors={c for w in terms if (c:=topic_concept(w))}
     unknown=[w for w in terms if not topic_concept(w) and
              w not in {'how','what','why','for','with','from','about','latest','exclusive'}]
@@ -506,6 +514,12 @@ def rank(query,rows,*,semantic_keys=(),suggestions=False):
             contextual=contextual_relevance(query,item)
             if contextual is not None and (score is None or contextual>score):
                 score=contextual
+        if relation:
+            # Partial overlap, spelling and similarity can drop the process
+            # being asked about. Require it in the publisher evidence.
+            evidence=tokens(item['title']+' '+(item.get('_publisher_description') or ''))
+            if not expanded_match(terms,evidence):
+                continue
         key=identity(item["url"])
         # Only the trusted optional pretrained lane may admit a cross-language
         # match. Keep it below lexical/explicit alias matches and never for IDs.

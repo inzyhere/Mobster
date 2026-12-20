@@ -32,6 +32,11 @@ _GROUPS = (
     ("hindi", "हिंदी", "ہندی", "हिन्दी"),
     ("urdu", "उर्दू", "اردو"),
     ("dance", "नृत्य", "رقص", "nritya", "raqs"),
+    ("glacier", "ग्लेशियर", "گلیشیئر", "glaciers", "हिमनद", "ग्लेशियर्स", "گلیشیر"),
+    ("river", "नदी", "دریا", "rivers", "नदियाँ", "नदियां"),
+    ("valley", "घाटी", "وادی", "valleys", "घाटियाँ", "घाटियां", "وادیاں"),
+    ("canyon", "कैन्यन", "کینین", "canyons", "कैनियन"),
+    ("mountain", "पहाड़", "پہاڑ", "mountains", "पर्वत"),
     ("history", "इतिहास", "تاریخ", "itihaas", "itihas"),
 )
 _ALIASES = {word: group for group in _GROUPS for word in group}
@@ -62,12 +67,33 @@ def variants(words):
     return output
 
 
+# "Form" or "shape" in isolation is ambiguous. Restrict this verb
+# group to physical geography and require every other query term.
+_LANDFORM_VERBS = ('shape', 'shapes', 'carve', 'carves', 'carved',
+                   'form', 'forms', 'formed', 'बनाते', 'बनाती', 'بناتے', 'بناتی')
+
+
+def landform_context(words):
+    concepts = {topic_concept(w) for w in words}
+    return (bool(concepts & {'river', 'glacier'})
+            and bool(concepts & {'valley', 'canyon', 'mountain'}))
+
+
+def landform_relation(words):
+    return (bool(set(words).intersection(_LANDFORM_VERBS))
+            and landform_context(words))
+
+
 def concept_groups(words):
     """One bounded synonym group per token, preserving names and numbers."""
     if not words or len(words)>24:
         return ()
-    return tuple(tuple(dict.fromkeys((word, *_ALIASES.get(word, ()))))
-                 for word in words)
+    verbs = _LANDFORM_VERBS if landform_relation(words) else ()
+    groups = []
+    for word in words:
+        aliases = verbs if word in verbs else _ALIASES.get(word, ())
+        groups.append(tuple(dict.fromkeys((word, *aliases))))
+    return tuple(groups)
 
 
 def expanded_match(words, title_words):
