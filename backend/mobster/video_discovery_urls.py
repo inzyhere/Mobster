@@ -5,6 +5,8 @@ No network access; these are discovery hints, not validation or playback grants.
 import re
 from urllib.parse import parse_qsl, urlsplit
 
+from .video_search import public_url, document_page, watch_page, video_navigation_url
+
 _YOUTUBE = {'youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be'}
 _VIDEO_ID = re.compile(r'[A-Za-z0-9_-]{11}')
 
@@ -132,3 +134,29 @@ def html_origin_predicate(column='origin'):
         raise ValueError('invalid origin column')
     return (f"{column} NOT IN ('https://youtube.com','https://youtu.be')"
             f" AND right({column},12)<>'.youtube.com'")
+
+
+def watch_target(url, *, metadata_evidence=False):
+    """Never put arbitrary query strings, session paths or player URLs in the queue."""
+    if (not public_url(url) or document_page(url) or video_navigation_url(url)
+            or (not metadata_evidence and not watch_page(url))):
+        return False
+    p = urlsplit(url)
+    if p.hostname in {'youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be'}:
+        # Keep existing query-free single-video targets valid. For watch
+        # query strings accept only the normalized public video identity.
+        canonical = canonical_youtube_watch(url)
+        return bool(canonical and (not p.query or canonical == url))
+    return plain_page(url)
+
+
+def plain_page(url, *, root=False):
+    """Shared safe HTTPS path boundary for document and watch crawl hints."""
+    if not public_url(url):
+        return False
+    p=urlsplit(url)
+    return (not p.fragment and not p.query and (root or p.path not in ('', '/'))
+            and p.netloc == p.hostname and len(p.hostname) <= 253 and len(url.encode()) <= 2048
+            and (p.path in ('', '/') and root or re.fullmatch(r'/[\w./~-]+', p.path) is not None)
+            and not set(p.path.split('/')) & {'.', '..'}
+            and not p.path.lower().endswith(('.mp4', '.webm', '.m3u8', '.mpd', '.pdf', '.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg', '.zip', '.exe', '.apk', '.mp3', '.mov', '.mkv', '.ogg', '.wav', '.aac', '.m4a', '.flac', '.avi', '.xml', '.json')))
