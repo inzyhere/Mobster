@@ -1118,7 +1118,7 @@ suite. Container git access failed DNS for github.com, cargo and
 postgres unavailable. Full regression/live verification deferred
 to a consolidated milestone, not another owner command now.
 Stage 1 incomplete; no new dataset download, production change,
-merge, APK or paid service. 
+merge, APK or paid service.
 
 
 ### Existing explicit-seed quota ownership — 2026-12-16
