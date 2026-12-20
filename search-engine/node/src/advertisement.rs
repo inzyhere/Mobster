@@ -227,7 +227,11 @@ mod tests {
         assert!(ad.verify(1_500).is_err());
 
         let mut ad = valid_ad(&identity);
-        ad.signature.replace_range(0..2, "00");
+        // Keep the fixture well formed and always different, even for a 00 prefix.
+        let original = ad.signature.clone();
+        let replacement = if original.starts_with("00") { "01" } else { "00" };
+        ad.signature.replace_range(..2, replacement);
+        assert_ne!(ad.signature, original);
         assert!(ad.verify(1_500).is_err());
     }
 

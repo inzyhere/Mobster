@@ -141,3 +141,12 @@ Upstream data and implementation references:
 ## Read next
 
 - [Architecture and feasibility gates](ARCHITECTURE.md)
+
+## Repeatable node regressions
+
+Run `cargo test --all-targets --jobs 3` in `search-engine/node`.
+On 2026-12-20 the isolated run 32 exposed a flaky rejection test. The
+fixture could leave an existing prefix unchanged. The advertisement
+test had the same issue. The tests now assert a changed fixture before
+checking the expected rejection. Production verification is unchanged.
+Locally all 254 tests passed and both cases passed 100 repetitions each.
