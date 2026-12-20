@@ -16,7 +16,8 @@ from urllib.parse import urlencode, urlsplit, urlunsplit, parse_qsl, unquote
 from urllib.request import Request
 
 from .video_provider_discovery import normalize_video
-from .video_query_expansion import expanded_match, spelling_match, topic_concept, hashtag_groups, concept_groups
+from .video_query_expansion import (expanded_match, spelling_match, topic_concept,
+                                    hashtag_groups, concept_groups, interview_subject_matches)
 
 PEERTUBE = "https://sepiasearch.org/api/v1/search/videos"
 ARCHIVE = "https://archive.org/advancedsearch.php"
@@ -492,9 +493,11 @@ def rank(query,rows,*,semantic_keys=(),suggestions=False):
     # Similarity alone can confuse short queries in different scripts.
     # Require evidence for known explicit topics before accepting a
     # semantic-only candidate. Keep open vocabulary for unknown subjects.
-    anchors={c for w in tokens(query) if (c:=topic_concept(w))} if semantic_keys else set()
-    subjects={w for w in tokens(topic_query(query)) if w.isascii() and w.isalpha()
-              and len(w)>=3 and not topic_concept(w)} if anchors else set()
+    terms=tokens(topic_query(query)) if semantic_keys else []
+    anchors={c for w in terms if (c:=topic_concept(w))}
+    unknown=[w for w in terms if not topic_concept(w) and
+             w not in {'how','what','why','for','with','from','about','latest','exclusive'}]
+    subjects={w for w in unknown if w.isascii() and w.isalpha() and len(w)>=3}
     for item in rows:
         if not suggestions and intent_conflict(query, item["title"]):
             continue
@@ -506,14 +509,20 @@ def rank(query,rows,*,semantic_keys=(),suggestions=False):
         key=identity(item["url"])
         # Only the trusted optional pretrained lane may admit a cross-language
         # match. Keep it below lexical/explicit alias matches and never for IDs.
-        if key in semantic_keys and anchors and (score is None or score<20):
+        if key in semantic_keys and (score is None or score<20):
             evidence=tokens(item['title']+' '+(item.get('_publisher_description') or ''))
             if not anchors.issubset({topic_concept(w) for w in evidence}):
                 continue
-            # A matching language or format cannot stand in for the
-            # subject of a same-script search. Preserve cross-script names.
-            if (subjects and subjects.isdisjoint(evidence)
-                    and any(w.isascii() and w.isalpha() for w in tokens(item['title']))):
+            # An interview format or shared surname cannot identify
+            # the requested guest. Require title evidence for weak hits.
+            title=tokens(item['title'])
+            if 'interview' in anchors:
+                if not interview_subject_matches(unknown,title):
+                    continue
+            # Leave short unanchored paraphrases to the local model.
+            # Longer Latin queries need at least one shared subject.
+            elif (subjects and (anchors or len(subjects)>=3) and subjects.isdisjoint(evidence)
+                    and any(w.isascii() and w.isalpha() for w in title)):
                 continue
         if score is None and key in semantic_keys and not episode(query) and not any(ch.isdigit() for ch in query):
             score=25

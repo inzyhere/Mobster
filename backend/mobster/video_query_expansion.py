@@ -84,6 +84,51 @@ def topic_concept(word):
     return group[0] if group else None
 
 
+# Comparison only. These coarse consonant classes can veto a weak
+# cross-script hit. Never index them, expand a query or award a match
+# based on a shared class sequence. Unsupported scripts stay literal.
+_NAME_PARTS = {ch:key for key,chars in (
+    ('','aeiouअआइईउऊएऐओऔاآؤوئیےع'), ('k','kकکك'), ('kh','खخ'),
+    ('g','gगگ'), ('gh','घغ'), ('ch','चچ'), ('chh','छ'), ('j','jजج'),
+    ('jh','झ'), ('t','tतٹटتط'), ('th','थठ'), ('d','dदडدڈض'),
+    ('dh','धढ'), ('n','nनणنں'), ('p','pपپ'), ('f','fफف'), ('b','bबب'),
+    ('bh','भ'), ('m','mमم'), ('y','yय'), ('r','rरرڑ'), ('l','lलل'),
+    ('v','vव'), ('s','sसسصث'), ('sh','शषش'), ('h','hहہھح'),
+    ('z','zزذظ'), ('q','qق'), ('w','w'), ('x','x'), ('c','c'),
+) for ch in chars}
+
+
+def _name_key(word):
+    letters = [ch for ch in unicodedata.normalize('NFD',word)
+               if not unicodedata.category(ch).startswith('M')]
+    if any(ch not in _NAME_PARTS for ch in letters):
+        return None
+    return ''.join(_NAME_PARTS[ch] for ch in letters)
+
+
+def interview_subject_matches(subject, title):
+    """Check whole name spans, including joined or split spellings."""
+    if not 1 <= len(subject) <= 6:
+        return True
+    if set(subject) <= set(title):
+        return True
+    literal = ''.join(subject)
+    key = _name_key(literal)
+    def scripts(text):
+        return {unicodedata.name(ch, '').split(' ')[0] for ch in text if ch.isalpha()}
+    requested = scripts(literal)
+    for i in range(len(title)):
+        span = ''
+        for part in title[i:i+6]:
+            span += part
+            if span == literal:
+                return True
+            if (key and len(key)>=4 and _name_key(span)==key
+                    and scripts(span)!=requested):
+                return True
+    return False
+
+
 def hashtag_groups(words):
     """Exact two-concept tags in submitted order, bounded for GIN retrieval.
 

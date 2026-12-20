@@ -3411,3 +3411,37 @@ standalone change. Both targeted tests passed 100 repetitions each.
 [PR 168](https://github.com/inzyhere/UniversalVideoExtractor/pull/168)
 merged only tests and notes at 2c44c34. The merged tree matched the
 tested canonical checkout. No runtime changes or release.
+
+### December 20 — distinguish missing coverage from misleading model matches
+
+Audited the alias, ranking, SQL visibility, gateway and optional E5
+paths at fa97543 against canonical 2c44c34, the release constraints and
+runs 31–32. Rehearsal had all 95 accepted migration versions and 624
+public records from 20 domains without descriptions. A disposable
+PostgreSQL 16 copy of that public projection used the ordinary snapshot
+importer, 624 local embeddings from the same pinned ONNX model and
+the unchanged 0.85 threshold. No production reads for this experiment,
+account data, manual service indexing or published dataset.
+
+The 34 evaluator phrases plus the seven web probes returned 0/41
+lexically and 4/41 combined. All four top results were unsupported.
+An unrelated interview scored 0.891 against a requested person while
+one genuine matching title scored 0.890 in a separate title comparison.
+Two mixed questions yielded the same refund demonstration. The last
+over query yielded a hockey clip. Raising the threshold loses good hits.
+
+Require shared subject evidence on long Latin or mixed-script queries
+against Latin titles. Check whole interview name spans on weak semantic
+matches, including split/joined words. A bounded consonant comparison
+can reject incompatible cross-script matches. It cannot retrieve or
+promote a record, alter an outbound query or resolve names uniquely.
+Rare spellings can still be missed. Eleven test examples failed before
+the change. The first full run caught a short-paraphrase regression.
+Keeping unanchored short queries open restored it. All 1,044 backend
+tests passed with disposable PostgreSQL. Replaying the 15 combined
+result titles across run 31's 19 queries and probes retained all 15.
+An offline replay of the 624 rows now returns 0/41 in both modes and
+retains 20/20 lexical title controls, one per domain. Combined median
+10.42 ms, p95 19.79 ms on this small local sample. This removes four
+bad answers without extending coverage. Relevance and cold discovery
+remain open.

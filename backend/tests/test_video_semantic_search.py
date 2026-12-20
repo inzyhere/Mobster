@@ -109,6 +109,48 @@ class SemanticTests(unittest.TestCase):
         self.assertNotIn('_publisher_description',result[0])
 
 
+    def test_model_cannot_replace_unrecognized_subjects_with_unrelated_latin_titles(self):
+        cases = [
+            ('kal ke match ka last over', 'Matiss Kivlenieks Saves vs TOL', 'Last over of the match'),
+            ('camera focus ठीक करने का easy तरीका', 'How to Process Refunds on KwickPOS', 'Manual camera focus'),
+            ('pyhton की list reverse कैसे करें', 'How to Process Refunds on KwickPOS', 'Python list slicing'),
+            ('how do glaciers shape valleys', 'How to replace a kitchen tap', 'Glaciers carve deep valleys'),
+            ('caterpillar metamorphosis process', 'Catering for weddings', 'From caterpillar to butterfly'),
+        ]
+        for query,wrong,right in cases:
+            with self.subTest(query=query):
+                rows = [row(t,'https://example.org/watch/'+str(i),provider='Index')
+                        for i,t in enumerate((wrong,right))]
+                result = rank(query,rows,semantic_keys={identity(r['url']) for r in rows})
+                self.assertEqual([r['title'] for r in result],[right])
+                # A trusted, current description can supply the missing subject.
+                context = dict(rows[0],_publisher_description=right)
+                accepted = rank(query,[context],semantic_keys={identity(context['url'])})
+                self.assertEqual(len(accepted),1)
+                self.assertNotIn('_publisher_description',accepted[0])
+
+    def test_named_interview_needs_the_requested_person_across_scripts(self):
+        titles = ['Interview with Kim Cameron', 'Salman Khan Interview',
+                  'Interview with Shah Rukh Kapoor', 'The 2 AM Interview With Shah Rukh Khan',
+                  "Shahrukh Khan's Exclusive Interview", 'शाहरुख खान इंटरव्यू',
+                  'شاہ رخ خان انٹرویو']
+        rows = [row(t,'https://example.org/watch/'+str(i),provider='Index')
+                for i,t in enumerate(titles)]
+        keys = {identity(r['url']) for r in rows}
+        for query in ('शाहरुख खान इंटरव्यू','شاہ رخ خان انٹرویو','Shah Rukh Khan interview',
+                      'interview with Shahrukh Khan','शाहरुख Khan interview'):
+            with self.subTest(query=query):
+                self.assertCountEqual([r['title'] for r in rank(query,rows,semantic_keys=keys)],titles[3:])
+        self.assertEqual(len(rank('interview',rows,semantic_keys=keys)),len(rows))
+        self.assertEqual(rank('शाहरुख खान इंटरव्यू',rows[3:5]),[])
+
+    def test_interview_comparison_is_bounded_and_not_specific_to_one_name(self):
+        rows = [row(t,'https://example.org/watch/'+str(i),provider='Index')
+                for i,t in enumerate(('Interview with Kareena Kapoor','Ranbir Kapoor interview','रणबीर कुपुर इंटरव्यू',
+                                     'Interview with Ranbir Kapoorwala','Interview with Ranbir Kumar'))]
+        result = rank('रणबीर कपूर इंटरव्यू',rows,semantic_keys={identity(r['url']) for r in rows})
+        self.assertEqual([r['title'] for r in result],['Ranbir Kapoor interview'])
+
     def test_passage_preserves_title_and_bounds_multilingual_description(self):
         from backend.mobster.video_semantic_search import passage
         self.assertEqual(passage("Ocean currents",None),"Ocean currents")
