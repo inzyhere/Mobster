@@ -3176,3 +3176,25 @@ Run 28 passed the narrow topic-change diagnostic. Its output explicitly
 retains release_passed=false. The failing cold and independent diversity
 gate from run 27 remains open. There is no new production search rollout,
 Google access, paid infrastructure or APK.
+
+### December 20 — use the remaining first-response window for publisher verification
+
+Audited the owner rules, release and replacement notes, canonical 11ffd12,
+PR #161 at 933375c, runs 27 and 28, the Android submission and refresh
+paths, WSGI, discovery workers, watch leases, public projection and ranker.
+In run 27 the first lookup finished at about 0.7 s. Its publisher committed
+at about 2.7 s. The first page had already returned empty. The gateway
+now spends only the unused portion of the same three-second wait on an
+outstanding watch job. An in-process completion can wake it early. Each
+reread uses PostgreSQL in a read-only transaction, with at most three
+rereads and no connection held while waiting. No new external requests,
+scheduling changes, serving evidence or longer publisher budget.
+
+Local checks on disposable PostgreSQL 16.2 with pg_trgm, using authenticated
+loopback because filesystem sockets were unavailable, passed 155 focused
+tests. The synchronized commit regression passed six more times. The
+initial local unseeded check failed 0/3 with publisher DNS failures and
+a denied web input. The 18-request account and history checks passed
+against that empty database. Rust passed 18 directory and 234 node tests.
+The owner authorized the existing free isolated workflow for live tests.
+This local evidence leaves independent acquisition and release open.

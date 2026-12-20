@@ -143,6 +143,9 @@ class Discovery:
         self.wake = threading.Event()
         self.stopping = threading.Event()
         self.lock = threading.Lock()
+        # A wakeup contains no query, publisher or result data. Workers on
+        # other instances are covered by a final read at the same deadline.
+        self._watch_change = threading.Event()
         self.worker = None
         self.sitemaps = ThreadPoolExecutor(1, thread_name_prefix="sitemap")
         # Existing PostgreSQL origin leases prevent overlapping validation on
@@ -179,6 +182,8 @@ class Discovery:
     def close(self):
         """Stop the dispatcher and maintenance worker before disposable DB cleanup."""
         self.stopping.set()
+        with self.lock:
+            self._watch_change.set()
         self.wake.set()
         self.workers.shutdown(wait=True, cancel_futures=True)
         if self.worker and self.worker.is_alive():
@@ -659,9 +664,19 @@ class Discovery:
             delay = min(delay, max(0, next_scan-time.monotonic()))
             pause = 5 if self.wake.wait(delay) else min(60, pause * 2)
 
+    def watch_checkpoint(self):
+        """Capture before reading PostgreSQL so a concurrent commit is not lost."""
+        with self.lock:
+            if self.stopping.is_set() or not self.worker or not self.worker.is_alive():
+                return None
+            return self._watch_change
+
     def _watch_finished(self, task):
         # A miss must not wake another empty claim in a busy loop.
         if not task.cancelled() and task.exception() is None and task.result():
+            with self.lock:
+                self._watch_change.set()
+                self._watch_change = threading.Event()
             if self.semantic:
                 self.refresh_needed.set()
             self.wake.set()

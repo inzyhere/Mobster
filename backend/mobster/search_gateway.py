@@ -15,6 +15,7 @@ from .video_search import indexed_rows, rank, gather, identity
 from .video_search_cursor import VideoSearchCursor, InvalidVideoCursor, MAX_CURSOR, MAX_PAGE
 
 MAX_RESPONSE = 2 * 1024 * 1024
+LIVE_WAIT_SECONDS = 3.0
 NODE_SEARCH = "http://127.0.0.1:8787/v1/search"
 
 
@@ -250,27 +251,38 @@ class SearchGateway:
                         # verified hits within a bounded latency budget. Never
                         # delay a cache hit, and never serve unverified hints.
                         if self.live_wait and not result[0] and future is not None:
+                            until = time.monotonic() + LIVE_WAIT_SECONDS
                             try:
-                                outcome = future.result(timeout=3.0)
+                                outcome = future.result(timeout=LIVE_WAIT_SECONDS)
                             except FutureTimeout:
-                                discovery_state = 'discovering'
-                            else:
-                                if outcome in ('complete','partial','limited','unavailable'):
-                                    discovery_state = outcome
-                            with self.index_connection_factory() as db:
-                                with db.cursor() as cur:
-                                    cur.execute("SET LOCAL statement_timeout='1000ms'")
-                                # The lookup may finish before its publisher
-                                # checks. The Android client polls only while
-                                # discovering. Read status before the index to
-                                # avoid missing a concurrent final commit.
-                                if ticket and discovery_state == 'partial':
-                                    try:
-                                        with db.transaction():
-                                            discovery_state = self.discovery.status(db,ticket[0])
-                                    except Exception as error:
-                                        logging.warning('Discovery progress unavailable=%s',type(error).__name__)
-                                result = search_index(db,query,position,count,**self.index_policy)
+                                outcome = 'discovering'
+                            if outcome in ('complete','partial','limited','unavailable','discovering'):
+                                discovery_state = outcome
+                            # Provider completion can precede a publisher commit.
+                            # Only an empty first page with outstanding validation
+                            # may spend the remaining time. Cap index reads even
+                            # when unrelated hosts are continuously completing.
+                            for attempt in range(3):
+                                checkpoint = (self.discovery.watch_checkpoint()
+                                              if ticket and outcome == 'partial' else None)
+                                with self.index_connection_factory() as db:
+                                    with db.cursor() as cur:
+                                        cur.execute("SET TRANSACTION READ ONLY")
+                                        cur.execute("SET LOCAL statement_timeout='1000ms'")
+                                    if ticket and outcome == 'partial':
+                                        try:
+                                            with db.transaction():
+                                                discovery_state = self.discovery.status(db,ticket[0])
+                                        except Exception as error:
+                                            logging.warning('Discovery progress unavailable=%s',type(error).__name__)
+                                            discovery_state = 'partial'
+                                    result = search_index(db,query,position,count,**self.index_policy)
+                                remaining = until - time.monotonic()
+                                if (result[0] or result[1] or discovery_state != 'discovering'
+                                        or not checkpoint or remaining <= 0 or attempt == 2):
+                                    break
+                                # Never keep a connection checked out during I/O.
+                                checkpoint.wait(remaining)
                     except Exception as error:
                         logging.warning('Video discovery dispatch failed=%s', type(error).__name__)
                         discovery_state = "unavailable"

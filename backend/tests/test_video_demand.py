@@ -768,6 +768,49 @@ class DurableTests(unittest.TestCase):
             self.assertEqual([r['url'] for r in polled['results']],[URL])
             self.assertEqual(len(self.calls),1)
 
+    def test_first_response_includes_publisher_commit_after_lookup_finishes(self):
+        # Synchronize the publisher at the precise gap between provider
+        # completion and deadline. The worker and gateway use separate connections.
+        self.service.public_index = True
+        ready = threading.Event()
+        def observe_after_lookup(url, origin, **kwargs):
+            if not ready.wait(4):
+                raise AssertionError("gateway never waited for the publisher")
+            return parse(page().split('<a ', 1)[0]), 2
+        def wait_for_commit(timeout):
+            ready.set()
+            return real_wait(timeout)
+        real_wait = self.service._watch_change.wait
+        with patch.object(self.service, 'scan'), \
+                patch.object(self.service._watch_change, 'wait', side_effect=wait_for_commit) as paused, \
+                patch('backend.mobster.video_demand.run_one',
+                      side_effect=lambda conn, **kw: run_one(conn, observe_after_lookup, **kw)):
+            try:
+                first = self.search(live_wait=True)
+                self.assertEqual([item['url'] for item in first['results']], [URL])
+                self.assertEqual(first['discovery'], 'partial')
+                self.assertEqual(self.calls, ['ocean currents'])
+                self.assertTrue(0 < paused.call_args.args[0] <= 3)
+                with patch.object(self.service,'watch_checkpoint',side_effect=AssertionError):
+                    self.assertEqual(self.search(live_wait=True)['results'], first['results'])
+            finally:
+                ready.set()
+                self.service.close()
+
+    def test_empty_live_wait_respects_budget_and_never_serves_hints(self):
+        checkpoint = threading.Event()
+        with patch.object(self.service,'start'), \
+                patch.object(self.service,'watch_checkpoint',return_value=checkpoint), \
+                patch('backend.mobster.search_gateway.LIVE_WAIT_SECONDS',0.15):
+            start = time.monotonic()
+            first = self.search(live_wait=True)
+            self.assertLess(time.monotonic() - start, 2)
+            self.assertEqual((first['discovery'], first['results']), ('discovering', []))
+            self.assertEqual(len(self.calls), 1)
+            with self.connect() as db:
+                self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_validation').fetchone(), (1,))
+                self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_search_document').fetchone(), (0,))
+
     def test_refresh_is_read_only_before_during_and_after_publisher_cooldown(self):
         self.service.public_index=True
         with patch.object(self.service,'start') as start, patch.object(self.service,'dispatch') as dispatch, \
