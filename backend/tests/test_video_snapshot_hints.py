@@ -26,6 +26,50 @@ class SnapshotHintTests(unittest.TestCase):
         self.assertEqual(hints,[(watch,False),(other,False)])
         self.assertEqual(titles,{watch:'Ocean currents',other:'Mountain rescue'})
 
+    def test_tracking_only_page_keeps_structured_hint_without_query_or_fragment(self):
+        from backend.mobster.video_snapshot_hints import extract_hints
+        page='https://publisher.example.org/programmes/coast'
+        def sample(suffix,extra=()):
+            doc=json.loads(record(page+suffix))
+            html=doc['Envelope']['Payload-Metadata']['HTTP-Response-Metadata']['HTML-Metadata']
+            html['Head']={'Metas':[
+                {'property':'og:type','content':'video.other'},
+                {'property':'og:video','content':'https://player.example.org/video/one'},
+                {'property':'og:image','content':'https://images.example.org/one.jpg'},*extra]}
+            return extract_hints(gzip.compress(json.dumps(doc).encode()+b'\n'))
+        self.assertEqual(sample('?utm_source=weekly&gclid=one'),[(page,True)])
+        for suffix in ('?token=private','?utm_source=first&utm_source=second',
+                       '?utm_source=first#section','?utm_source=weekly&id=42'):
+            self.assertEqual(sample(suffix),[])
+        self.assertEqual(sample('?utm_source=feed',[{'name':'robots','content':'noindex'}]),[])
+
+    def test_archived_embeds_become_weak_watch_hints_only(self):
+        from backend.mobster.video_snapshot_hints import extract_hints, html_candidate
+        yt='https://www.youtube-nocookie.com/embed/abcdefghijk?start=12'
+        vimeo='https://player.vimeo.com/video/123456'
+        links=[{'path':'IFRAME@/src','url':u} for u in [
+            yt,yt,vimeo,vimeo+'?h=private',vimeo+'7?h=private',yt+'&token=private',
+            'https://other.example.org/watch/not-a-player',
+            'https://www.youtube.com/embed/videoseries?list=playlist']]
+        links.append({'path':'IFRAME@/src','url':vimeo+'8','rel':'nofollow'})
+        doc=json.loads(record('https://other.example.org/news/one',links))
+        def read():
+            return extract_hints(gzip.compress(json.dumps(doc).encode()+b'\n'))
+        youtube='https://www.youtube.com/watch?v=abcdefghijk'
+        expected=[(youtube,False),('https://vimeo.com/123456',False)]
+        self.assertEqual(read(),expected)
+        self.assertFalse(html_candidate(youtube))
+        self.assertTrue(html_candidate(expected[1][0]))
+        html=doc['Envelope']['Payload-Metadata']['HTTP-Response-Metadata']['HTML-Metadata']
+        html['Head']={'Metas':[{'name':'robots','content':'nofollow'}]}
+        self.assertEqual(read(),[])
+
+    def test_one_invalid_link_does_not_hide_a_later_watch_link(self):
+        links=[{'path':'A@/href','url':'https://[broken'},
+               {'path':'A@/href','url':'https://new.example.org/watch/next'}]
+        raw=gzip.compress(record('https://publisher.example.org/',links))
+        self.assertEqual(extract_urls(raw),('https://new.example.org/watch/next',))
+
     def test_latest_manifest_and_fixed_archive_host(self):
         path = 'crawl-data/CC-MAIN-2026-47/segments/1234.0/wat/CC-MAIN-test.wat.gz'
         calls = []

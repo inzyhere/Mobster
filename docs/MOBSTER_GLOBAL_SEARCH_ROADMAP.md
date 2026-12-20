@@ -63,28 +63,26 @@ is not freely available; independent broad coverage grows with the
 available crawl budget. No claim of Google-scale completeness or real-time
 freshness without measured evidence.
 
-## Current checkpoint, December 20, 2026
+## Current checkpoint, December 21, 2026
 
 **Resume at stage 1.** The main repair remains in
 [PR 161](https://github.com/inzyhere/UniversalVideoExtractor/pull/161).
-The canonical branch already includes offline extraction, sampling,
-regression fixtures and the bounded local publisher cycle through
-[165](https://github.com/inzyhere/UniversalVideoExtractor/pull/165),
-[166](https://github.com/inzyhere/UniversalVideoExtractor/pull/166),
-[168](https://github.com/inzyhere/UniversalVideoExtractor/pull/168)
-and [169](https://github.com/inzyhere/UniversalVideoExtractor/pull/169).
-These merges have no migration or release step. Both hosted services
-still reported 78aeb62 after the code merges.
+The canonical branch includes the Rust extractor and regression fixtures
+(#165, #168), tracking cleanup and publisher sampling (#166, #169), the
+roadmap (#171), the HTTPS verifier (#173) and offline archive rotation
+(#174). The verified online index, Android polling and schema changes
+remain in the draft. Both hosted services still reported 78aeb62 after
+#174. The latest web-only runs are in the [latest observations](#latest-observations).
 
 | Stage | Measured evidence and remaining work |
 | --- | --- |
-| 1. Discovery | Active. [Run 33](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50604921359) returned 0/7 immediately, 3/7 during polling and the other four after 35–100 seconds. The previous seven-query run reached 4/7 by polling. Resolve missing independent matches and publisher delays. |
+| 1. Discovery | Active. [Run 33](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50604921359) returned 0/7 immediately, 3/7 during polling and the other four after 35–100 seconds. The previous seven-query run reached 4/7 by polling. Run 35 returned 1/4 by polling on a separate set. The single Python diagnostic in run 36 took 5.054 seconds. Resolve publisher delays and missing independent matches. |
 | 2. Crawling | Four local repeats across four processes and twelve threads processed 24,576 controlled observations. No missed or duplicate observations or host overlap. Measure sustained throughput with independent live publishers. |
 | 3. Indexing | Runs 31 and 33 each automatically indexed 19 public videos with 19 current embeddings. Verify coverage growth and source availability over time. |
 | 4. Freshness | Local change, backoff, withdrawal, stale worker and restart checks passed. Longitudinal freshness remains unmeasured. |
-| 5. Query understanding | Hindi guitar and name controls passed. The Urdu name control passed. Translated glacier questions missed in run 33. Check more languages and spelling variants on unseen data. |
+| 5. Query understanding | Hindi guitar and name controls passed. The Urdu name control passed. The warm reader found both translated glacier questions in run 34. Run 36 found the Python lesson for Hindi, Urdu and a spelling variant. Check more languages and spelling variants on unseen data. |
 | 6. Ranking | The local 624-record replay removed four unsupported answers while preserving 20/20 exact titles. All 41 broader queries still missed. Real intent and personalization quality remain open. |
-| 7. Real-world verification | Guest and account WSGI checks, native regression tests and earlier Android compilation passed. Cold acquisition, judged relevance, long-tail coverage and end-to-end device behavior remain open. |
+| 7. Real-world verification | Guest and account WSGI checks, native regression tests and the run 35 Kotlin compile passed. Cold acquisition, judged relevance, long-tail coverage and end-to-end device behavior remain open. |
 | 8. Production | Rehearsal 095, deployed API 089. A fresh recovery point, coordinated approval, readiness checks and a live verification are outstanding. |
 
 Use the web-only workload separately from catalogue-assisted runs.
@@ -3586,3 +3584,121 @@ and 3,072 revisits. The live run predated this correction.
 Next measure how many independent, on-topic alternatives are ready
 while the leading host is cooling down. Keep the original clock,
 separate hints from verified results, and include unseen topics.
+
+## Latest observations
+
+### December 20, 2026, targeted publisher checks
+
+[Run 34](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50634405795)
+used d74d5cf with three submissions on an empty disposable database.
+No first response had a result. The Hindi Python tutorial arrived after
+5.067 seconds and a cricket news bulletin after 17.124 seconds. The
+glacier video appeared at 50.224 seconds on one delayed read. Zero
+structural faults, 16 public videos and 16 embeddings. Both warm readers
+returned three nonempty queries. The Hindi and Urdu glacier questions
+found the English video. The river and canyon control stayed empty.
+The WSGI test passed 18 requests across guest and two account sessions,
+including isolation and logout. This is a separate workload from run 33.
+
+The bulletin and a cricket highlights title tied in English, Hindi
+and Urdu. In a local replay of both titles, ca6a165 moved the bulletin
+below the highlights title in all three languages. An explicit news
+request retains its relevance. The second video appeared only after the
+original poll window. Footage and match identity were not verified.
+
+The publisher logs recorded 24 self-referential player observations at
+one cricket host. The count includes retries. A self-link alone cannot
+prove there is a video. Changes aadbb5d and 0e0bad6 require separate
+video evidence. The latter can corroborate a matching canonical page
+and title using an independent Open Graph player or active video source.
+Access restrictions, opt-outs and ambiguous players still take precedence.
+
+### December 20, 2026, independent archive rotation
+
+Compared the lifecycle, publication checks, source schedule, Rust
+acknowledgements, link filters and queue behavior with 48b6a49 and PR 161.
+The HTML lifecycle could keep unclaimable metadata-only hints until the
+24-hour expiry. [PR 174](https://github.com/inzyhere/UniversalVideoExtractor/pull/174)
+separates the snapshot reader from database dispatch. Preflight, newly
+acquired hints and old checkpoints use one HTML eligibility check.
+The online worker retains the official metadata route. A controlled
+restart confirmed a new sample at the six-hour boundary and no early
+request. The source interval and backoff still apply. The canonical
+candidate passed 899 backend and 150 crawler tests, and the updated
+repair passed 1,055 backend and 170 crawler tests. Four processes
+again completed 3,072 initial observations and 3,072 revisits locally.
+These counts measure controlled inputs. Live publisher throughput
+and sustained withdrawal behavior remain open.
+
+### December 20, 2026, mixed requests and exact episodes
+
+[Run 35](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50635505307)
+used b729155 with the same web-only gateway, empty database, 90-second
+publisher reservation and read-only refresh. The four-case diagnostic
+included a cricket control and three first-time submissions in this
+workflow. The camera request remained local. The other three requests
+made six web lookups. There were no seeds or catalogue results.
+
+| Request | First response | Up to 25 seconds | Later evidence |
+| --- | --- | --- | --- |
+| Cricket highlights | Empty | Highlights title at 11.059 s | Ranked above the bulletin in English, Hindi and Urdu. Match footage remains unverified. |
+| How to fix a blurry phone camera | Empty | Empty | The privacy check kept the word “phone” out of external lookups. There was no local answer. |
+| Python में list reverse कैसे करें | Empty | Empty | A tutorial at 68.148 s answered the programming task. Spoken language was not established. |
+| Suits S01E06 | Empty | Empty | Still empty after 78.094 s. A short scene was insufficient evidence for the episode. |
+
+The live job failed. No structural faults were detected. The worker
+produced 15 public records and 15 current embeddings from two hosts.
+Frozen lexical retrieval found 1/4. Combined retrieval found 2/4.
+Twenty WSGI requests passed account isolation and logout checks.
+The run did not establish an additional corroborated player at the
+publisher seen in run 34. Do not assume a self-link is a video.
+
+The 1,055 backend, 168 crawler, 254 Rust and nine JVM tests passed.
+The 242 focused tests overlap the backend suite. Android Kotlin
+compilation passed with the existing compile-only resource. No APK
+or on-device test. The client now retains read-only mode once
+advertised and checks focus again before applying a delayed response.
+The measurement tool excludes responses completed after 25 seconds.
+
+After that run, compared the submitted wording, archived hints,
+PostgreSQL predicate, title ranking and semantic fallback. The lexical
+lane had required Hindi and Urdu instruction words in an English
+title. The local projection now preserves tool, object and task
+terms in bounded mixed-script questions. A single spelling error
+can match. A semantically related method still needs evidence of
+the requested tool. Local comparison against the 15 logged titles
+matched the Python lesson in Hindi and Urdu question frames and
+with a transposition. The durable index tests also cover a different
+tool and mismatched operations. This does not change the live score.
+The private-marker policy and episode checks remain in force.
+
+### December 21, 2026, mixed-script verification
+
+[Run 36](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50636959020)
+tested 4984977. Python was the only submission on an empty database.
+At 3.034 seconds the first response was empty. The next read found a
+Hindi list reversal lesson at 5.054 seconds from one publisher.
+English mixed with Hindi or Urdu, and a transposition of Python, found
+the lesson in both lexical and combined replay. A PHP request stayed
+empty. Both indexed videos had current embeddings. Fourteen application
+requests exercised two accounts, isolated history and logout. The 1,059
+backend, 170 crawler, 254 Rust and nine JVM tests passed. The 246 focused
+checks overlap the backend suite. This isolated diagnostic passed.
+Its result cannot establish the effect of cooldown alone. Different
+titles appeared in run 35 and no broad release check passed here.
+
+The archive reader now normalizes tracking-only page URLs before
+evaluating publisher metadata. A malformed URL no longer discards
+later links. An explicit single-video iframe may contribute a weak
+public watch identity, never a player fetch or a verified row.
+Tests on 700fdb1 with these changes passed 902 backend and 150 crawler
+checks. All eight live WAT samples finished, with 16 URL-shaped
+hints across three newly nominated origins and no strong metadata
+hints. No gain in live archive yield was demonstrated.
+
+Resume at stage 1. Find independent corroborated alternatives before a
+busy publisher becomes available. Measure automatic acquisition of
+previously unseen topics, coverage of local-only requests and actual
+time to a relevant result. Keep news and clips separate from the
+requested format. Stages 7 and 8 still need judged relevance, device
+tests and a coordinated production release.
