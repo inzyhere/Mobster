@@ -3390,3 +3390,24 @@ or search-term rewrite. A regression exercising leads at 19 and 20
 failed on the original adapter and now passes. All 228 focused tests
 passed on disposable PostgreSQL including the cursor suite added to the
 isolated job. Only the next live measurement can establish the yield.
+
+### December 20 — independent control and node test reliability
+
+[Run 32](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50603548271)
+at 5a94403 passed all 228 focused checks and both Python regression
+jobs. With no catalogues, animation surfaced after 7.071 s. Glaciers
+and guitar only appeared on delayed reads at 35.179 s and 45.205 s.
+The first responses were empty. All four admitted records came from
+one publisher. The second input failed twice and stayed on backoff.
+Two of three lexical reads and three of three combined reads succeeded
+on the frozen index. The application smoke passed 18 requests with two
+accounts. No evidence of better cold serving from the wider shortlist.
+
+A separate Rust regression failed because overwriting the test prefix
+with a fixed value could leave the example unchanged. Audited both
+affected tests against 7e42aa8, their production callers and the
+isolated recipe. Local retest passed 254/254 on the repair and on the
+standalone change. Both targeted tests passed 100 repetitions each.
+[PR 168](https://github.com/inzyhere/UniversalVideoExtractor/pull/168)
+merged only tests and notes at 2c44c34. The merged tree matched the
+tested canonical checkout. No runtime changes or release.
