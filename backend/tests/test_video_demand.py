@@ -654,17 +654,53 @@ class WatchTests(unittest.TestCase):
             self.assertEqual(urlsplit(url).hostname,'freeserp.ai')
             self.assertEqual(urlsplit(url).path,'/api.php')
             self.assertEqual(parse_qs(urlsplit(url).query),
-                             {'index':['web'],'q':['ocean currents video'],'size':['12']})
+                             {'index':['web'],'q':['ocean currents video'],'size':['40']})
             self.assertEqual(headers['X-Agent'],'MobsterVideoBot/1.0')
             self.assertNotIn('Authorization',headers)
         for invalid in ({'ok':False,'index':'web','results':[]},
                         {'ok':True,'index':'sites','results':[]},
                         {'ok':True,'index':'web','engine_fallback':True,'results':[]},
                         {'ok':True,'index':'web'},
-                        {'ok':True,'index':'web','results':[{}]*21}):
+                        {'ok':True,'index':'web','results':[{}]*41}):
             with patch('backend.mobster.video_discovery_providers._request',return_value=invalid):
                 with self.assertRaises(ValueError):
                     list(freeserp('ocean'))
+
+    def test_deep_web_shortlist_reserves_direct_publishers_without_more_calls(self):
+        from backend.mobster.video_discovery_providers import freeserp
+        from backend.mobster.video_demand import discovery_candidates
+        items = [{'url':f'https://news{i}.example.org/articles/one','title':'Ocean currents'}
+                 for i in range(31)]
+        direct = [{'url':f'https://p{i}.example.org/watch/one','title':'Ocean currents'}
+                  for i in range(4)]
+        items += [{'url':ORIGIN+'/watch/unrelated','title':'Moon landing','snippet':'ocean currents'},
+                  {'url':ORIGIN+'/watch/token?key=private','title':'Ocean currents'},
+                  direct[0], dict(direct[0],url='https://www.p0.example.org/watch/one/'),
+                  dict(direct[0],url='https://p0.example.org/watch/two'), *direct[1:]]
+        with patch('backend.mobster.video_discovery_providers._request',
+                   return_value={'index':'web','ok':True,'results':items}) as get:
+            hits = list(freeserp('ocean currents'))
+        get.assert_called_once()
+        self.assertEqual(len(hits), 12)
+        self.assertEqual([h['url'] for h in hits[:3]], [r['url'] for r in direct[:3]])
+        self.assertEqual([h['url'] for h in hits[3:]], [r['url'] for r in items[:9]])
+        self.assertEqual(len(discovery_candidates('ocean currents',hits,expand=True)), 7)
+        self.assertNotIn('snippet', json.dumps(hits))
+        self.assertNotIn('private', json.dumps(hits))
+
+    def test_weak_direct_hint_wins_only_a_topic_tie(self):
+        from backend.mobster.video_discovery_providers import _hints
+        from backend.mobster.video_demand import discovery_candidates
+        query = 'forest streams and river habitats'
+        items = [{'url':ORIGIN+'/program/all','title':'Forest streams'},
+                 {'url':ORIGIN+'/watch/one','title':'Forest streams'},
+                 {'url':ORIGIN+'/watch/two','title':'Other animals'}]
+        def picked():
+            hits = _hints(items,'url',public_web_pages=True,submitted=query)
+            return discovery_candidates(query,hits,expand=True)[0]['url']
+        self.assertEqual(picked(), items[1]['url'])
+        items[0]['title'] = 'Forest streams and river habitats'
+        self.assertEqual(picked(), items[0]['url'])
 
     def test_tavily_deployed_key_requires_grant_and_keeps_basic_search(self):
         from backend.mobster.video_discovery_providers import tavily

@@ -3198,3 +3198,21 @@ a denied web input. The 18-request account and history checks passed
 against that empty database. Rust passed 18 directory and 234 node tests.
 The owner authorized the existing free isolated workflow for live tests.
 This local evidence leaves independent acquisition and release open.
+
+### December 20 — select direct watch candidates beyond the initial page
+
+Rechecked PR #161 at bda03b8 against canonical 11ffd12, the public
+URL rules, registry, admission frontier and search contracts. Run 27
+and a local unseeded metadata-only diagnostic showed that directories
+could exhaust the first twelve hints. In the 40-row animation response,
+two direct watch paths first appeared at ranks 17 and 20. Two of four
+diagnostic calls fell back to site profiles, which remain excluded.
+
+The [web API](https://freeserp.ai/docs) allows a larger bounded page.
+Use one request, at most 40 raw rows under the same byte limit, at most
+12 deduplicated hints, and up to three direct publishers with half or
+more of the submitted topic in their titles. Preserve other leads in
+source order. A direct link breaks ties between weak crawl hints only.
+No serving threshold, credential, interval or job budget changes.
+The seven focused modules passed 157 tests on disposable PostgreSQL.
+Live publisher diversity must still be measured independently.

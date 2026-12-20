@@ -62,7 +62,11 @@ def discovery_candidates(query, rows, *, expand=False):
     def hint_score(hit):
         title_count = len(topic.intersection(tokens(hit['title'])))
         coverage = min(len(topic), support.get(hit['url'],0)) if title_count else 0
-        return max(coverage,title_count) * (len(topic)+1) + title_count
+        # A direct watch link with topical evidence has a better chance
+        # than a broad directory at the same coverage. This only orders
+        # weak candidates and cannot outrank a serving-quality title.
+        direct = int(bool(title_count) and target(hit['url']))
+        return (max(coverage,title_count) * (len(topic)+1) + title_count) * 2 + direct
     buckets = {}
     for hit in video_hints:
         url = hit['url']

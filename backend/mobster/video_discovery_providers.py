@@ -13,7 +13,7 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, build_opener
 
 from .video_provider_discovery import NoRedirect
-from .video_search import peertube_page, archive_page, tokens, _EPISODE, row, topic_query
+from .video_search import peertube_page, archive_page, tokens, _EPISODE, row, topic_query, identity
 from .video_watch import landing_target, target
 from .video_discovery_urls import canonical_youtube_watch
 
@@ -267,6 +267,36 @@ class AdaptiveFirecrawl:
         return rows
 
 
+def _web_shortlist(items, word):
+    """Look past high-ranking directories without growing the validation queue."""
+    if not isinstance(items, list) or len(items) > 40:
+        raise ValueError('invalid independent web response')
+    # Reuse the provider-independent parser and its per-batch size bound.
+    rows = [hit for start in range(0, len(items), 20)
+            for hit in _hints(items[start:start+20], 'url', public_web_pages=True, submitted=word)]
+    terms = set(tokens(topic_query(word)))
+    candidates = {}
+    for hit in rows:
+        if not target(hit['url']):
+            continue
+        matched = len(terms.intersection(tokens(hit['title'])))
+        if not matched or matched*2 < len(terms):
+            continue
+        host = hit['domain'].removeprefix('www.')
+        if host not in candidates or matched > candidates[host][0]:
+            candidates[host] = (matched, hit)
+    # At most three distinct direct publishers can displace the tail.
+    # Preserve the original web order for all other leads, including
+    # relevant documents with links. Only the normal ranker scores results.
+    direct = sorted(candidates.values(), key=lambda pair: -pair[0])[:3]
+    selected = {}
+    for hit in [h for _, h in direct] + rows:
+        selected.setdefault(identity(hit['url']), hit)
+        if len(selected) == 12:
+            break
+    return list(selected.values())
+
+
 def freeserp(word):
     """Independent keyless full-web index. Only URLs/titles as crawl hints.
 
@@ -274,7 +304,7 @@ def freeserp(word):
     billing. Identify the application and use the shared provider budget.
     Never request the site's cached full text, profile summaries, or scores.
     """
-    params = urlencode({'index': 'web', 'q': word+' video', 'size': 12})
+    params = urlencode({'index': 'web', 'q': word+' video', 'size': 40})
     data = _request('https://freeserp.ai/api.php?'+params,
                     {'User-Agent':'MobsterVideoBot/1.0',
                      'X-Agent':'MobsterVideoBot/1.0'}, timeout=6)
@@ -285,7 +315,7 @@ def freeserp(word):
     # Never interpret its profiles or page snippets as actual video evidence.
     if 'results' not in data:
         raise ValueError('invalid independent web response')
-    return _hints(data['results'], 'url', public_web_pages=True, submitted=word)
+    return _web_shortlist(data['results'], word)
 
 
 def tavily_key():
