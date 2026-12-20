@@ -27,7 +27,7 @@ discovery then rereads committed eligible records; cache hits do not wait.
 Longer discovery remains asynchronous within the backend. Progressive Android
 refresh behavior and real response latency still require end-to-end testing.
 
-## Current release check, 2026-12-20
+## Current release check, 2026-12-21
 
 The verification workflow in this repair uses disposable runners on the
 public repository. Only a change to its recipe on the repair branch can
@@ -37,23 +37,46 @@ Use `[native only]` to omit the network workload. A `[targeted]` run
 diagnoses three cases separately from the unchanged seven-query workload.
 A `[web only]` run isolates the three independent cases. Add
 `[breadth]` to keep all seven submissions without the catalogues.
+A `[field]` run keeps the cricket control and adds three previously
+unsubmitted cases in this workflow. Report this run separately from
+the seven-query workload. A `[mixed cold]` diagnostic submits one
+mixed-script question first. [Run 36](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50636959020)
+found a relevant Python title during polling at 5.054 seconds. It
+passed 1,492 regressions with no Android packaging or deployment.
 A `[topic change]` run abandons the first query after its first
 response and scores the immediate follow-up. Run 28 passed that
 diagnostic. The three independent cases in run 32 still returned
 0/3 on first response and 1/3 during polling.
 [Run 33](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50604921359)
 reached 0/7 immediately and 3/7 during polling. Four delayed reads
-returned videos. The cold gate remains open. See the
+returned videos. Run 34 found two of three requests during polling.
+[Run 35](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50635505307)
+compiled Kotlin and passed 1,486 regression tests. The four-case
+independent check returned 0/4 on first response, 1/4 during polling
+and one additional result after 68 seconds. The cold gate remains
+open. See the
 [roadmap](../docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md) for the measured
 times, title uncertainty and remaining device checks.
 
 The owner authorized isolated testing and incremental merges.
-PRs 165, 166, 168 and 169 landed with deployment and automatic
+PRs 165, 166, 168, 169, 171, 173 and 174 landed with deployment and automatic
 builds skipped. The release checks below apply to the remaining
 application repair. Run `python -m backend.tests.search_frontier_smoke`
 on the repair branch for the offline multi-process recrawl check.
 Only disposable PostgreSQL is used. The observations are controlled.
 Keep results separate from publisher performance.
+
+For the canonical offline acquisition path, run
+`PYTHONPATH=backend python search-engine/tools/verify_video_discovery.py --wat-only`
+to count HTML candidates from a bounded archive sample. The standalone
+probe makes archive requests and no publisher or database requests.
+`video_lifecycle.py` now supports a local cold start with no host list.
+The shared snapshot reader is in `backend/mobster/video_snapshot_hints.py`.
+Local candidate counts do not demonstrate a response to a submitted
+query. The HTTPS verifier in #173 reports first, polled and delayed
+responses separately. It checks duplicate serving identities and does
+not judge relevance. See [the latest observations](../docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md#latest-observations)
+before considering a rollout.
 
 - The owner authorized the 061–089 production repair only. On December 18
   we verified a compute-free checkpoint at the exact pre-change position.
