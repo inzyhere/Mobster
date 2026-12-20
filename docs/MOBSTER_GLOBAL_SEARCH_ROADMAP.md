@@ -71,16 +71,17 @@ The canonical branch includes the Rust extractor and regression fixtures
 (#165, #168), tracking cleanup and publisher sampling (#166, #169), the
 roadmap (#171), the HTTPS verifier (#173) and offline archive rotation
 (#174) with page and embed recovery (#175). The demand queue now
-gives available publishers a turn (#176). The online index upgrade,
-Android polling and schema changes remain in the draft. Both hosted
-services still reported 78aeb62 after #176. See the
+gives available publishers a turn (#176). Archive titles survive
+duplicate URL observations (#177). The online index upgrade, Android
+polling and schema changes remain in the draft. Both hosted services
+still reported 78aeb62 after #177. See the
 [latest observations](#latest-observations) for live search results.
 
 | Stage | Measured evidence and remaining work |
 | --- | --- |
-| 1. Discovery | Active. [Run 33](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50604921359) returned 0/7 immediately, 3/7 during polling and the other four after 35–100 seconds. The previous seven-query run reached 4/7 by polling. Run 35 returned 1/4 by polling on a separate set. The single Python diagnostic in run 36 took 5.054 seconds. Resolve publisher delays and missing independent matches. |
+| 1. Discovery | Active. [Run 37](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50691167528) started empty. No first response had a hit. Four of seven queries returned something by 25 seconds, including a bulletin for match highlights. Three more waited 33–78 seconds. [See titles and timings](#seven-independent-searches-on-december-21-2026). |
 | 2. Crawling | Four local repeats across four processes and twelve threads processed 24,576 controlled observations. No missed or duplicate observations or host overlap. Measure sustained throughput with independent live publishers. |
-| 3. Indexing | Runs 31 and 33 each automatically indexed 19 public videos with 19 current embeddings. Verify coverage growth and source availability over time. |
+| 3. Indexing | Run 37 automatically indexed 20 public videos across four domains and created 20 embeddings. Verify coverage growth and source availability over time. |
 | 4. Freshness | Local change, backoff, withdrawal, stale worker and restart checks passed. Longitudinal freshness remains unmeasured. |
 | 5. Query understanding | Hindi guitar and name controls passed. The Urdu name control passed. The warm reader found both translated glacier questions in run 34. Run 36 found the Python lesson for Hindi, Urdu and a spelling variant. Check more languages and spelling variants on unseen data. |
 | 6. Ranking | The local 624-record replay removed four unsupported answers while preserving 20/20 exact titles. All 41 broader queries still missed. Real intent and personalization quality remain open. |
@@ -3753,3 +3754,78 @@ an opted-in public web lookup load the fixed oEmbed registry in a
 spare slot. The registry request carries no query. Host checks and
 the publisher wait remain unchanged. Run 37 tests ba8cf3f, before
 the duplicate-label fix. Independent coverage remains at stage 1.
+
+### December 21, 2026, independent queue overlap
+
+After merging #177, compared the two nomination queries, job upserts
+and the fingerprint plus watch URL constraint in migration 058. When
+the same 24 retained titles also had pending hints, the worker reported
+48 promotions, linked only 24 distinct jobs and missed the next
+publisher. Excluding that demand's existing links before partitioning
+the pending hints recovered all 25 jobs. A second, differently worded
+demand independently linked the same 25 without duplicating any work.
+Each nomination query retains its own 24-job cap.
+
+In an isolated PostgreSQL check, 63 of 64 origins were waiting. At
+10,000, 50,000, 100,000 and 128,000 matching records, two trials each
+for retained titles and pending hints consistently selected 24 different
+origins including the available one. At 128,000 records the complete
+local promotion call took 420–489 ms for titles and 405–472 ms for
+hints. No statement reached the 750 ms timeout. These controlled
+trials exclude publisher access and do not establish live capacity.
+
+All 1,071 local backend tests passed after this change. Run 37 predates
+the archive-label and demand overlap fixes.
+
+### Seven independent searches on December 21, 2026
+
+[Run 37](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50691167528)
+tested ba8cf3f with the same seven independent submissions as run 33.
+There were no watch seeds, catalogue lookups or preloaded records.
+Every first response was empty at 3.015–3.026 seconds. Four submissions
+had a result by 25 seconds, compared to three in run 33. Publisher
+responses varied, so the change in counts cannot be attributed to one
+patch. The acquisition check failed.
+
+| Submitted topic | First visible result | What the title supports |
+| --- | --- | --- |
+| Independent animated shorts | 9.096 s | Animated short. Independent status unclear. |
+| Glaciers and valleys | 33.201 s, deferred | Glaciers carving U-shaped valleys |
+| Jazz guitar fingerstyle | 43.180 s, deferred | Fingerstyle guitar lesson |
+| शाहरुख खान इंटरव्यू | 7.036 s | Interview naming the actor |
+| Python tutorial in Hindi | 78.172 s, deferred | Hindi Python tutorial |
+| Cricket highlights | 17.110 s | News bulletin. A different highlights title appeared later. |
+| ABBA, The Winner Takes It All | 7.042 s | Artist and song identified |
+
+These are title checks only. Cold hits came from three domains.
+After the queue drained, 20 verified public records from four domains
+had 20 embeddings. Warm lexical retrieval returned five of seven.
+Combined retrieval returned seven of seven at 11–13 ms. Its first
+titles were all on one publisher. Two of 14 external lookups timed
+out. All eight archive samples completed, yielding nine URL-shaped
+hints across three newly nominated origins and zero strong hints.
+
+The 1,066 backend, 170 crawler, 254 Rust and nine JVM tests passed.
+The 253 focused checks overlap the backend suite. A separate disposable
+worker test completed two waves of 3,072 observations over 96 origins.
+The live workload issued 26 application requests, with separate account
+histories and rejected revoked sessions. No APK, deployment or device
+test was performed. The separate 624-record replay still recovered
+20/20 exact-title controls and 0/41 broader queries.
+
+A bulletin alone prevented the Android client's one deferred read.
+After tracing the gateway, pending queue and client, ebc7284 keeps
+such reports supplementary for sports highlights. Explicit news queries
+and titles that identify both formats still work. Replaying the four
+early title sets locally retained three. A late cricket replay placed
+the highlights title first. A PostgreSQL test verified the deferred
+read remains available, with no new discovery request. The updated
+draft passed 1,072 backend and 170 crawler tests. The live score above
+predates this fix, the archive title repair and queue deduplication.
+
+**Resume at stage 1.** Improve independent publisher coverage while the
+leading publisher is unavailable. Measure the time from submission
+to the first suitable title on unseen requests. Preserve the 90-second
+publisher reservation, opt-outs and original polling deadline. The
+production schema remains at 089. Rehearsal 095 and passing unit tests
+do not establish release readiness.
