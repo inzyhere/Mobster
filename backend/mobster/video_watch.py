@@ -344,31 +344,56 @@ class WatchPage(HTMLParser):
         return False
 
     def observation(self, *, public_metadata=False):
-        if len(self.videos) != 1 or self.native_count > 1 or self.opted_out or self.access_restricted:
+        def reject(reason):
+            if public_metadata:
+                # Fixed reasons only. Never log paths, query parameters,
+                # publisher fields, media links or exception messages.
+                logging.info('Watch host=%s structured_exclusion=%s', urlsplit(self.url).hostname, reason)
             return None
+
+        if len(self.videos) != 1 or self.opted_out or self.access_restricted:
+            return None
+        if self.native_count > 1:
+            return reject('multiple_players')
         video = self.videos[0]
         if public_metadata:
             consistent, anchored = self.page_identity()
             explicit_primary = self.primary_schema(video)
             if (self.hard_denied or len(self.og_types)>1 or not consistent
                     or not (explicit_primary or self.primary and anchored)):
-                return None
+                return reject('primary')
         elif self.denied or not self.primary or self.canonical != [self.url]:
             return None
-        title = video.get('name')
-        thumb = video_thumbnail(video.get('thumbnailUrl'), title, self.url)
-        seconds = duration_seconds(video.get('duration'))
-        player = public_url(video.get('embedUrl')) or public_url(video.get('contentUrl'))
-        if (video.get('url', self.url) != self.url or not player or player == self.url
-                or (video.get('isAccessibleForFree') is not True
-                    and not (public_metadata and 'isAccessibleForFree' not in video))
+        if video.get('url', self.url) != self.url:
+            return reject('identity')
+        if (video.get('isAccessibleForFree') is not True
+                and not (public_metadata and 'isAccessibleForFree' not in video)
                 or any(k in video for k in ('expires', 'regionsAllowed', 'ineligibleRegion',
-                                            'requiresSubscription', 'hasPart', 'potentialAction'))
-                or not thumb
-                or not isinstance(title, str) or len(title) > 300
-                or (not seconds and not public_metadata)
-                or not specific_video_metadata(title, self.url, thumb)):
+                                            'requiresSubscription'))):
+            return reject('access')
+        if 'hasPart' in video:
+            return reject('has_part')
+        if 'potentialAction' in video:
+            return reject('action')
+        title = video.get('name')
+        if not isinstance(title, str) or not title.strip() or len(title) > 300:
+            return reject('title')
+        seconds = duration_seconds(video.get('duration'))
+        if not seconds and not public_metadata:
             return None
+        player = public_url(video.get('embedUrl')) or public_url(video.get('contentUrl'))
+        if not player:
+            return reject('missing_player')
+        if player == self.url:
+            # A link to the page itself cannot establish a video. A separate
+            # video file declaration can support public metadata only. Never
+            # request, expose or persist that file or upgrade rights or rating.
+            source = public_url(video.get('contentUrl'))
+            if not public_metadata or not native_video_source(source, None, self.url):
+                return reject('self_player')
+        thumb = video_thumbnail(video.get('thumbnailUrl'), title, self.url)
+        if not thumb:
+            return reject('thumbnail')
         rating = video.get('contentRating')
         if video.get('isFamilyFriendly') is not True or rating not in ('TV-G', 'TV-Y', 'G'):
             rating = None

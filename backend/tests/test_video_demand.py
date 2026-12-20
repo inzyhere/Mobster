@@ -127,6 +127,46 @@ class WatchTests(unittest.TestCase):
                      page()+'<meta name="robots" content="noindex">'):
             self.assertIsNone(parse(html))
 
+    def test_self_player_needs_separate_public_video_evidence(self):
+        content='https://cdn.example.org/clip.webm?sig=do-not-disclose'
+        def read(**changes):
+            parser=WatchPage(URL)
+            parser.feed(page(embedUrl=URL, **changes))
+            parser.close()
+            return parser.observation(public_metadata=True)
+        self.assertIsNone(parse(page(embedUrl=URL,contentUrl=content)))
+        result=read(contentUrl=content)
+        self.assertEqual(result.metadata_endpoint, URL)
+        self.assertNotIn('do-not-disclose', repr(result))
+        self.assertIsNone(result.rating)
+        for invalid in (URL, None, [], 'https://127.0.0.1/clip.mp4',
+                        ORIGIN+'/cover.jpg', 'http://example.org/clip.mp4', ORIGIN+'/watch/foo'):
+            self.assertIsNone(read(contentUrl=invalid))
+        for blocked in ({'regionsAllowed':['EU']}, {'requiresSubscription':True},
+                        {'isAccessibleForFree':False}, {'potentialAction':{}},
+                        {'url':ORIGIN+'/watch/other'}):
+            self.assertIsNone(read(contentUrl=content, **blocked))
+
+    def test_structured_failure_logs_only_fixed_categories_and_host(self):
+        marker='never-include-in-log'
+        for field,value,reason in (
+                ('url', URL+marker, 'identity'),
+                ('name', '', 'title'),
+                ('embedUrl', URL, 'self_player'),
+                ('embedUrl', {}, 'missing_player'),
+                ('thumbnailUrl', ORIGIN+'/cover.jpg?key='+marker, 'thumbnail'),
+                ('isAccessibleForFree', False, 'access'),
+                ('hasPart', marker, 'has_part'),
+                ('potentialAction', marker, 'action')):
+            parser=WatchPage(URL)
+            parser.feed(page(description=marker, **{field:value}))
+            parser.close()
+            with self.subTest(field=field):
+                with self.assertLogs(level='INFO') as logs:
+                    self.assertIsNone(parser.observation(public_metadata=True))
+                self.assertEqual([r.getMessage() for r in logs.records],
+                                 ['Watch host=media.example.org structured_exclusion='+reason])
+
     def test_structured_video_variants_and_cdn_metadata(self):
         for kind in (['Thing', 'VideoObject'], 'https://schema.org/VideoObject', 'schema:VideoObject'):
             for thumbnail in (['https://cdn.example.org/photo.jpg'],
