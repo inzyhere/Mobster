@@ -45,6 +45,8 @@ See `docs/MOBSTER_HASSLE_FREE_PRODUCT_RULE.md` for the binding product direction
 - Provide loading, empty, error, and success states. Fully support Light, Dark, and System themes.
 - Omit unnecessary decoration and technical explanations.
 
+- Review Android screens as one cohesive composition, not a stack of web-style sections. Follow the [Mobster brand kit](MOBSTER_BRAND.md#visual-cohesion-native-android-screens) and verify the full screen and its transitions on a phone.
+
 ## GitHub and development
 
 - Work directly in the Mobster repository. Inspect the existing implementation before writing replacements.

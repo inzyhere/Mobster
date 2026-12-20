@@ -1,17 +1,44 @@
-# Mobster brand colour system
+# Mobster brand and UI design system
 
-Canonical UI colour rule:
-- Light mode: white backgrounds/surfaces, black text/icons, Mobster red accent.
-- Dark mode: black backgrounds/surfaces, white text/icons, the same red accent.
-- Brand red: #E5092A; white: #FFFFFF; black: #000000.
-- Do not introduce grey, blue, green, or unrelated one-off UI colours.
-- Use shared MobsterPalette tokens in VidzapTheme.kt. Opacity is permitted only for overlays/disabled states where necessary.
-- Video imagery and provider artwork are content, not UI palette colours.
-- Every new screen, component, button, icon, text, and state must follow this palette.
+## Brand identity
+- Mobster; brand red #E5092A, brand white #FFFFFF, brand black #000000.
+- Preserve original vector logo in app/src/main/res/drawable/ic_mobster.xml: white stylized M on #FA233B, 108 × 108 viewport. Logo red differs from UI accent.
+- No invented taglines, brand promises, extra accent colors or custom fonts without owner approval.
 
+## Owner-approved UI palette (December 16–17, 2026)
+Supersedes previous pure-black/pure-white UI surface rules.
 
-## UI audit rules
-- Status badges, live labels, reactions, selected controls, error states and loading indicators use the same Mobster red accent, never a separate pink/yellow/blue/green palette.
-- Video-player overlays may use translucent black behind white controls for legibility over arbitrary video content; these are contrast overlays, not app surfaces.
-- Never hardcode muted grey or alternate charcoal/purple backgrounds. Use theme foreground/background tokens and opacity where hierarchy is needed.
-- System/content artwork and video pixels are not Mobster UI colours.
+| Token | Dark | Light |
+| --- | --- | --- |
+| Complete background | #0C0F14 | #FFFFFF |
+| Button and element backgrounds | #2B3036 | #F1F2F6 |
+| Icons | #F5F5F5 | #1E1E1E |
+
+Brand red remains the only accent, including status badges, live labels, reactions, selected controls, error states and loading indicators. Use centralized MobsterPalette tokens in VidzapTheme.kt and equivalent web tokens. No unrelated accent colors. Opacity and contrast overlays are allowed where needed; video pixels and provider artwork are content, not UI colors.
+
+## Typography and shapes
+Retain native system SansSerif. Existing display 34–38 sp bold; headings 20–30 sp bold/semibold; titles 14–20 sp medium/semibold; body 12–16 sp regular; labels 11 sp medium. Existing corner radii 5, 8, 10, 14, 22 dp.
+
+## Design and maintenance rules
+- Maintain consistency across Android and web, all screens, components and states.
+- Make video thumbnails, video and music preview/playback the focal point and visual emphasis.
+- Use whitespace to neutralize clutter.
+- Maintain visual hierarchy; use bold fonts for titles, post captions, lives and pulses.
+- Use consistent alignment, proximity and a grid system.
+- Use symmetrical balance and proportion according to UI/UX requirements.
+- Create and use Figma designs and illustrations aligned with the design system.
+- Audit existing code before UI changes and avoid overlapping or inconsistent styles.
+
+## Visual cohesion: native Android screens
+
+Design each Android screen as one intentional composition, not as separate website sections assembled in a phone-sized column. Share the brand system across platforms without reproducing the web layout on Android.
+
+- Align the main content, header and contextual controls on a shared grid. Use the approved theme surfaces, spacing and type hierarchy to connect them.
+- Use cards, dividers and elevation only when they clarify a content boundary, interaction or hierarchy. Avoid putting every group in its own rounded panel.
+- Integrate system insets, app bars and navigation into the screen composition. Keep scroll, touch feedback, Back and transitions predictable. Respect accessibility and reduced motion.
+- Review the whole screen at phone size before reviewing individual components. Check it in Light and Dark and while scrolling or switching states. Ask: does this read as one screen, or as blocks pasted together?
+
+See [the hassle-free product rule](docs/MOBSTER_HASSLE_FREE_PRODUCT_RULE.md#native-android-visual-cohesion) for the Home and Player review example.
+
+## Implementation status
+This is the approved design target. Existing app theme and temporary website have not yet been migrated to these values. No Figma artifact is claimed to exist as part of this documentation update.
