@@ -89,22 +89,23 @@ jobs:
             # Separate diagnostic. The application, not the client, owns
             # cross-request provider pacing for two consecutive submissions.
             cases=(--previous-query "python tutorials" --query "ocean currents")
+          elif [[ "${{ contains(github.event.head_commit.message, '[targeted]') }}" == true ]]; then
+            # Keep the narrower diagnosis independent of the catalogue setting.
+            cases=(--query "python tutorial in hindi" --query "cricket highlights"
+                   --query "how do glaciers shape valleys")
           elif [[ "${{ matrix.mode }}" == web-only ]]; then
             # Preserve the original web-only control. A separate breadth
             # run keeps all seven submissions, still without catalogues.
             if [[ "${{ contains(github.event.head_commit.message, '[breadth]') }}" != true ]]; then
               cases=("${cases[@]:0:6}")
             fi
-          elif [[ "${{ contains(github.event.head_commit.message, '[targeted]') }}" == true ]]; then
-            # Hold the full workload fixed. Report this narrower diagnosis separately.
-            cases=(--query "python tutorial in hindi" --query "cricket highlights"
-                   --query "how do glaciers shape valleys")
           fi
           python -u search-engine/tools/verify_real_discovery.py --${{ matrix.mode }} --web-input freeserp --web-input firecrawl --drain-metadata-seconds 105 --semantic-evaluation --app-smoke \
             "${cases[@]}" \
             --probe-query "जैज़ गिटार सीखें" \
             --probe-query "گلیشیئر وادیاں کیسے بناتے ہیں" \
             --probe-query "ग्लेशियर घाटियाँ कैसे बनाते हैं" \
+            --probe-query "नदियाँ कैन्यन कैसे बनाती हैं" \
             --probe-query "shah rukh khan interview" \
             --probe-query "شاہ رخ خان انٹرویو" \
             --probe-query "सलमान खान इंटरव्यू" \
