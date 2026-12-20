@@ -337,10 +337,14 @@ def main():
                     reader=SearchGateway(None,enabled=True,public_index=True,rust_enabled=False,
                         index_connection_factory=connect,cursor_secret=secret,semantic=config)
                     retained=0
+                    warm_nonempty=0
+                    warm_domains=set()
                     for query in (*queries,*args.probe_query):
                         started=time.monotonic()
                         response=request(query,reader)
                         if query in queries:
+                            warm_nonempty += int(bool(response['results']))
+                            warm_domains.update(item['domain'] for item in response['results'])
                             original=next(check for check in checks if check['query']==query)
                             cold_urls={entry['url'] for entry in original['results']}
                             retained+=int(any(r['url'] in cold_urls for r in response['results']))
@@ -349,7 +353,9 @@ def main():
                            'partial':response.get('partial'),
                            'hits':[(r['title'],r['domain'],r['relevance_tier']) for r in response['results']]},
                            ensure_ascii=False),flush=True)
-                    print(json.dumps({'mode':mode,'cold_queries_retaining_a_hit':retained,
+                    print(json.dumps({'mode':mode,'warm_queries_with_results':warm_nonempty,
+                                      'warm_result_domains':sorted(warm_domains),
+                                      'cold_queries_retaining_a_hit':retained,
                                       'cold_queries':len(queries)}),flush=True)
                 if args.app_smoke:
                     from backend.tests.search_app_smoke import check_app

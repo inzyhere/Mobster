@@ -3322,3 +3322,22 @@ They now pass, including Hindi, Urdu, mixed-script, wrong instrument,
 numbered intent, no unverified serving and no refresh dispatch. All 1,036
 backend tests passed using disposable PostgreSQL. No query-specific URL,
 external rewrite, new index or change to the similarity threshold.
+
+### December 20 — native HTML evidence on demand
+
+Compared canonical 0b11dea to repair 86110cf, including the original
+robots and watch-page policy, release gates, Rust admission, PostgreSQL
+projection and the run 30 logs. The demand parser missed native sources
+where the publisher supplied no Open Graph player. A hidden template
+could also nominate children. Both failures reproduced locally.
+
+For the public metadata path only, require one native video with a
+recognized source, a self-canonical page and a single explicit video
+type, title and safe thumbnail. No media fetch, stream URL storage,
+access grant or inference from a generic embed. Ignore inert templates
+and raw text. Preserve contradictory declarations and opt-outs as
+exclusions. The eleven focused modules passed 217 tests on disposable
+PostgreSQL. The separate live yield is still unknown. The verification
+recipe now tests language expansion and semantic admission explicitly
+and reports frozen-index coverage by mode alongside the unchanged cold
+score. No query, time, publisher budget or relevance threshold changes.

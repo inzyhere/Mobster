@@ -90,11 +90,36 @@ class Observation:
     description: str | None = None
 
 
+def native_video_source(src, media_type, page):
+    """Check source shape only. Never retain, follow or expose the media URL."""
+    if not src or len(src) > 2048 or src.strip().startswith(('?', '#')):
+        return False
+    try:
+        url = public_url(urljoin(page,src))
+    except ValueError:
+        return False
+    if not url or url == page:
+        return False
+    mime = (media_type or '').split(';',1)[0].strip().lower()
+    path = urlsplit(url).path.lower()
+    if path.endswith(('.mp3','.m4a','.aac','.wav','.oga','.flac','.opus','.jpg','.jpeg','.png','.gif','.webp','.html')):
+        return False
+    return (mime in {'video/mp4','video/webm','video/ogg','video/quicktime'} if mime
+            else path.endswith(('.mp4','.m4v','.webm','.mov','.ogv')))
+
+
 class WatchPage(HTMLParser):
+    CDATA_CONTENT_ELEMENTS = (*HTMLParser.CDATA_CONTENT_ELEMENTS, 'title', 'textarea', 'noscript')
+
     def __init__(self, url):
         super().__init__()
         self.url = url
         self.videos = []
+        self.template_depth = 0
+        self.media_context = None
+        self.native_count = 0
+        self.native_source = False
+        self.native_poster = None
         self.canonical = []
         self.in_head = False
         self.head_closed = False
@@ -126,7 +151,23 @@ class WatchPage(HTMLParser):
             self.declared_links.setdefault(watch, title[:300] if isinstance(title, str) else '')
 
     def handle_starttag(self, name, attrs):
+        if name == 'template':
+            self.template_depth += 1
+        if self.template_depth:
+            return
         a = dict(attrs)
+        if name in ('video','audio','picture'):
+            self.media_context = name
+        if name == 'video':
+            self.native_count += 1
+            poster = a.get('poster') or ''
+            if poster and len(poster) <= 2048:
+                try:
+                    self.native_poster = urljoin(self.url, poster)
+                except ValueError:
+                    self.native_poster = None
+        if name in ('video','source') and self.media_context == 'video' and self.native_count == 1:
+            self.native_source |= native_video_source(a.get('src'), a.get('type'), self.url)
         rel = (a.get('rel') or '').lower().split()
         if name == 'head' and not self.head_closed:
             self.in_head = True
@@ -186,6 +227,13 @@ class WatchPage(HTMLParser):
             self.jsonld = (a.get('type') or '').lower() == 'application/ld+json'
 
     def handle_endtag(self, name):
+        if name == 'template':
+            self.template_depth = max(0,self.template_depth-1)
+            return
+        if self.template_depth:
+            return
+        if name == self.media_context:
+            self.media_context = None
         if name == 'head':
             self.in_head = False
             self.head_closed = True
@@ -195,6 +243,8 @@ class WatchPage(HTMLParser):
             self.jsonld = False
 
     def handle_data(self, data):
+        if self.template_depth:
+            return
         if not self.jsonld:
             if self.anchor and data.strip():
                 bucket = self.links if self.anchor in self.links else self.external_links
@@ -290,7 +340,7 @@ class WatchPage(HTMLParser):
         return False
 
     def observation(self, *, public_metadata=False):
-        if len(self.videos) != 1 or self.opted_out or self.access_restricted:
+        if len(self.videos) != 1 or self.native_count > 1 or self.opted_out or self.access_restricted:
             return None
         video = self.videos[0]
         if public_metadata:
@@ -361,8 +411,24 @@ class WatchPage(HTMLParser):
             return None
         title = single('og:title')
         thumb = video_thumbnail(single('og:image', 'og:image:secure_url'), title, self.url)
-        player = public_url(single('og:video', 'og:video:url', 'og:video:secure_url'))
-        if not player or player == self.url or not thumb or not isinstance(title, str) or len(title)>300:
+        if not isinstance(title,str) or len(title)>300 or self.native_count > 1:
+            return None
+        player_keys = ('og:video','og:video:url','og:video:secure_url')
+        if any(key in self.graph for key in player_keys):
+            player = public_url(single(*player_keys))
+            if not player or player == self.url:
+                return None
+        else:
+            # A single HTML video can supply source evidence when the page
+            # itself declares a primary video and its exact canonical URL.
+            if (self.native_count != 1 or not self.native_source
+                    or self.canonical != [self.url] or len(self.og_types) != 1):
+                return None
+            if 'og:image' not in self.graph and 'og:image:secure_url' not in self.graph:
+                thumb = video_thumbnail(self.native_poster, title, self.url)
+            if thumb:
+                logging.info('Watch host=%s result=native_video', urlsplit(self.url).hostname)
+        if not thumb:
             return None
         seconds = duration_seconds(single('video:duration')) or None
         from .crawled_video_snapshot import normalized_description
@@ -461,7 +527,8 @@ def observe(url, origin, fetcher=fetch, sleep=time.sleep, *, public_metadata=Fal
         # Only a genuinely inconclusive, non-conflicting public HTML page
         # can fall back to the registered same-origin publisher endpoint.
         # Explicit denial/withdrawal above can never reach this branch.
-        if (observation is None and not page.hard_denied and not page.videos and len(page.og_types)<=1
+        if (observation is None and not page.hard_denied and not page.videos and page.native_count<=1
+                and len(page.og_types)<=1
                 and page.canonical in ([], [url]) and delay <= 10
                 and page.graph.get('og:url', {url}) == {url}
                 and len(set().union(*(page.graph.get(k, ()) for k in

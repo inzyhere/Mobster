@@ -494,6 +494,54 @@ class WatchTests(unittest.TestCase):
             self.assertIsNone(check(status,location,public))
         self.assertIsNone(check(308,'/programmes/one',robots=b'User-agent: *\nDisallow: /programmes/'))
 
+    def test_native_video_requires_one_primary_item_and_never_fetches_media(self):
+        head = (f'<link rel="canonical" href="{URL}"><meta property="og:type" content="video.other">'
+                '<meta property="og:title" content="Ocean currents">')
+        player = '<video poster="/still.jpg"><source src="/clip" type="video/mp4"></video>'
+        def read(html, public=True):
+            calls = []
+            def fetch(url,*args,**kwargs):
+                calls.append(url)
+                return b'User-agent: *' if url.endswith('/robots.txt') else html.encode()
+            with patch('backend.mobster.video_provider_admission.publisher_video_registry',return_value=[]):
+                result = observe(URL,ORIGIN,fetcher=fetch,sleep=lambda _:None,public_metadata=public)[0]
+            self.assertEqual(calls,[ORIGIN+'/robots.txt',URL])
+            return result
+        for media in (player, '<video controls poster="/still.jpg" src="/clip.webm"></video>'):
+            result = read(head+media)
+            self.assertEqual((result.title,result.thumbnail,result.metadata_endpoint),
+                             ('Ocean currents',ORIGIN+'/still.jpg',URL))
+            self.assertIsNone(result.rating)
+            self.assertIsNone(result.open_license)
+            self.assertNotIn('/clip',repr(result))
+        self.assertIsNone(read(head+player+'<meta name="robots" content="noindex">'))
+        with self.assertRaisesRegex(ValueError,'inconclusive'):
+            read(head+player,False)
+        for bad in (player+player, player.replace('video/mp4','audio/mpeg'),
+                    player.replace('video/mp4','image/jpeg'), player.replace('/clip','/clip.mp3'),
+                    player.replace('/clip','http://example.org/clip'),
+                    player.replace('/clip','https://127.0.0.1/media'),
+                    player.replace('/still.jpg','/logo.jpg'),player.replace('/still.jpg','/still.jpg?key=private'),
+                    player.replace('video ', 'audio ').replace('</video>','</audio>'),
+                    '<video poster="/still.jpg"><picture><source src="/clip.mp4"></picture></video>',
+                    '<video poster="/still.jpg"></video><source src="/clip.mp4">',
+                    '<script>'+player+'</script>', '<!--'+player+'-->','<textarea>'+player+'</textarea>',
+                    '<template><template>'+player+'</template></template>'):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError,'inconclusive'):
+                read(head+bad)
+        for invalid in (head.replace(URL,ORIGIN+'/watch/other'), head.replace('video.other','article'),
+                        head+'<meta property="og:video" content="not a URL">',
+                        head.replace('og:type','unused')):
+            with self.assertRaisesRegex(ValueError,'inconclusive'):
+                read(invalid+player)
+
+    def test_templates_cannot_create_metadata_or_queue_children(self):
+        parser = WatchPage(URL)
+        parser.feed('<template>'+page()+'</template>')
+        parser.close()
+        self.assertIsNone(parser.observation(public_metadata=True))
+        self.assertEqual((parser.links,parser.external_links,parser.videos),({},{},[]))
+
     def test_independent_publisher_graph_and_registered_api_metadata(self):
         from backend.mobster.video_provider_admission import video_endpoint
         url = 'https://other.example.org/films/ocean-currents'
