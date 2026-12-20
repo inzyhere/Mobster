@@ -18,7 +18,8 @@ from urllib.error import HTTPError, URLError
 from socket import gaierror
 
 from .video_discovery_providers import _client
-from .video_discovery_urls import discovery_hint_url, metadata_only_origin, watch_target as target
+from .video_discovery_urls import (canonical_public_embed_watch, discovery_hint_url,
+                                   metadata_only_origin, watch_target as target)
 from .video_search import public_url, document_page, video_navigation_url
 
 CATALOGUE = 'https://index.commoncrawl.org/collinfo.json'
@@ -220,8 +221,8 @@ def extract_hints(raw, *, limit=32, titles=None):
                         if key.lower() in ('robots', 'mobsterbot', 'mobstervideobot'):
                             directives.update(re.findall(r'[a-z]+', value.lower()))
                 opted_out = bool(directives & {'noindex','none','noarchive','nosnippet','noimageindex','nofollow'})
-                strong = metadata_video_hint(page, html)
                 canonical = discovery_hint_url(page)
+                strong = metadata_video_hint(canonical, html)
                 if not opted_out and (strong or (not kinds and target(canonical))):
                     remember_hint(hosts, canonical, strong)
                     if titles is not None and canonical in hosts.get(urlsplit(canonical).hostname, {}):
@@ -231,15 +232,29 @@ def extract_hints(raw, *, limit=32, titles=None):
                 links = html.get('Links', [])
                 if isinstance(links, list):
                     for link in links[:100]:
-                        if (isinstance(link, dict) and link.get('path') == 'A@/href'
-                                and isinstance(link.get('url'), str)
-                                and 'nofollow' not in str(link.get('rel', '')).lower()):
+                        if (not isinstance(link, dict) or link.get('path') not in ('A@/href','IFRAME@/src')
+                                or not isinstance(link.get('url'), str) or len(link['url']) > 2048
+                                or 'nofollow' in str(link.get('rel', '')).lower()):
+                            continue
+                        try:
                             value = urljoin(page, link['url'])
+                        except ValueError:
+                            # A malformed link must not discard its siblings.
+                            continue
+                        embedded = link['path'] == 'IFRAME@/src'
+                        if embedded:
+                            if opted_out:
+                                continue
+                            # Only extract an explicit public watch identity.
+                            # Never enqueue the iframe or treat it as proof.
+                            url = canonical_public_embed_watch(value)
+                        else:
                             url = discovery_hint_url(value)
-                            if url != canonical and target(url):
-                                remember_hint(hosts, url, False)
-                                if titles is not None and url in hosts.get(urlsplit(url).hostname, {}):
-                                    titles.setdefault(url, hint_title(url, anchor=None if opted_out else link.get('text')))
+                        if url != canonical and target(url, metadata_evidence=embedded):
+                            remember_hint(hosts, url, False)
+                            if titles is not None and url in hosts.get(urlsplit(url).hostname, {}):
+                                anchor = None if opted_out or embedded else link.get('text')
+                                titles.setdefault(url, hint_title(url, anchor=anchor))
             except (ValueError, TypeError, KeyError, AttributeError):
                 continue
     return select_hints(hosts, limit)
