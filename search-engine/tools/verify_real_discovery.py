@@ -5,6 +5,7 @@ results. Uses the production SearchGateway, Discovery and maintenance worker.
 Requires native PostgreSQL and psycopg. Results remain source-page metadata.
 """
 import argparse
+from dataclasses import dataclass
 import json
 import logging
 import os
@@ -31,6 +32,49 @@ import psycopg
 
 QUERIES = ("ocean currents", "python tutorials", "classical music", "cricket",
            "shah rukh khan")
+
+
+@dataclass
+class ColdMeasurement:
+    response: dict
+    first_response: dict
+    first_seconds: float
+    hit_seconds: float | None
+    first_ids: set
+    polls: int = 0
+    late_count: int | None = None
+
+
+def measure_cold(request, query, start, *, combined, clock=time.monotonic, sleeper=time.sleep):
+    """Only responses completed within 25 seconds count toward the cold check."""
+    first = request(query)
+    elapsed = clock() - start
+    if elapsed > 25:
+        empty = dict(first, results=[], recheck_after_seconds=None)
+        return ColdMeasurement(empty, empty, elapsed, None, set(), late_count=len(first['results']))
+    ids = {r['video_id'] for r in first['results']}
+    sample = ColdMeasurement(first, first, elapsed, elapsed if ids else None, ids)
+    # A combined response can be served by a catalogue while independent
+    # publisher validation continues. Keep watching within the same budget.
+    while not sample.response['results'] or (combined and elapsed < 20):
+        if sample.response.get('discovery') == 'limited' and not combined:
+            break
+        if clock() - start + 2 >= 25:
+            break
+        sleeper(2)
+        if clock() - start >= 25:
+            break
+        response = request(query, refresh=True)
+        sample.polls += 1
+        elapsed = clock() - start
+        if elapsed > 25:
+            sample.late_count = len(response['results'])
+            break
+        sample.response = response
+        if sample.hit_seconds is None and response['results']:
+            sample.hit_seconds = elapsed
+            sample.first_ids = {r['video_id'] for r in response['results']}
+    return sample
 
 
 def main():
@@ -215,25 +259,10 @@ def main():
                 start = time.monotonic()
                 if args.previous_query:
                     print(json.dumps({'new_submission_ms':round((start-workload_start)*1000)}),flush=True)
-                first = request(query)
-                first_elapsed = time.monotonic()-start
-                first_hit = first_elapsed if first['results'] else None
-                first_hit_ids = {r['video_id'] for r in first['results']}
-                result = first
-                polls = 0
-                # Combined results may appear from one fast input before the
-                # independent publisher work finishes. Observe that work too
-                # within the same existing cold-query deadline.
-                while time.monotonic()-start < 25 and (
-                        not result['results'] or args.combined and time.monotonic()-start < 20):
-                    if result.get('discovery') == 'limited' and not args.combined:
-                        break
-                    time.sleep(2)
-                    result = request(query,refresh=True)
-                    polls += 1
-                    if first_hit is None and result['results']:
-                        first_hit = time.monotonic()-start
-                        first_hit_ids = {r['video_id'] for r in result['results']}
+                sample = measure_cold(request, query, start, combined=args.combined)
+                first, result = sample.first_response, sample.response
+                first_elapsed, first_hit = sample.first_seconds, sample.hit_seconds
+                first_hit_ids = sample.first_ids
                 with connect() as db:
                     indexed = db.execute("SELECT count(*) FROM mobster_video_search_document").fetchone()[0]
                     visible = db.execute("SELECT count(*) FROM mobster_public_video_search_document").fetchone()[0]
@@ -257,7 +286,8 @@ def main():
                          "first_hits_still_visible":len(first_hit_ids.intersection(
                              r['video_id'] for r in result['results'])),
                          "first_discovery":first.get('discovery'),"discovery":result.get('discovery'),
-                         "polls":polls,"indexed_total":indexed,"public_visible_total":visible,
+                         "polls":sample.polls,"excluded_late_results":sample.late_count,
+                         "indexed_total":indexed,"public_visible_total":visible,
                          "public_visible_before":before_total,"automatic_origins":origins,
                          "durable_watch_jobs":jobs,"topic_hints":hints,"public_domains":domains,"watch_outcomes":outcomes,
                          "metadata_jobs":metadata[:30],"metadata_job_count":len(metadata),
