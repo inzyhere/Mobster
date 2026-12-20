@@ -40,7 +40,6 @@ internal data class MobsterGif(
     val previewUrl: String,
     val attribution: String,
 ) {
-    val label: String get() = if (provider == "klipy") "KLIPY" else "gifs.so"
     fun reference() = JSONObject().put("provider", provider).put("id", id)
 }
 
@@ -100,10 +99,13 @@ internal fun MobsterGifImage(
 
 @Composable
 internal fun MobsterGifAttribution(gif: MobsterGif) {
-    Text(if (gif.attribution.isBlank()) "GIF via ${gif.label}"
-        else "${gif.attribution} · ${gif.label}",
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val credit = when {
+        gif.provider == "klipy" && gif.attribution.isBlank() -> "GIF via KLIPY"
+        gif.provider == "klipy" -> "${gif.attribution} · KLIPY"
+        else -> gif.attribution
+    }
+    if (credit.isNotBlank()) Text(credit, maxLines = 1,
+        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
@@ -133,64 +135,103 @@ internal fun MobsterCommentGifReference(
         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
+@Composable
+private fun RecentGifTile(
+    owner: String, reference: JSONObject, loader: ImageLoader, postBusy: Boolean,
+    onPost: (MobsterGif) -> Unit,
+) {
+    val provider = reference.optString("provider")
+    val id = reference.optString("id")
+    var gif by remember(owner, provider, id) { mutableStateOf<MobsterGif?>(null) }
+    var loaded by remember(owner, provider, id) { mutableStateOf(false) }
+    LaunchedEffect(owner, provider, id) {
+        try {
+            gif = MobsterSession.authenticated("GET",
+                "$GifPath/item?provider=${Uri.encode(provider)}&id=${Uri.encode(id)}",
+                expectedId = owner).optJSONObject("item")?.gifOrNull()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            gif = null
+        } finally {
+            loaded = true
+        }
+    }
+    gif?.let { GifTile(it, loader, postBusy, onPost) }
+        ?: Text(if (loaded) "GIF unavailable" else "Loading GIF…",
+            style = MaterialTheme.typography.labelSmall, modifier = Modifier.aspectRatio(1.18f).padding(6.dp))
+}
+
+@Composable
+private fun GifTile(gif: MobsterGif, loader: ImageLoader, postBusy: Boolean, onPost: (MobsterGif) -> Unit) {
+    Column {
+        MobsterGifImage(gif, loader, Modifier.aspectRatio(1.18f)
+            .clickable(enabled = !postBusy, onClickLabel = "Post GIF comment") { onPost(gif) }, preview = true)
+        MobsterGifAttribution(gif)
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MobsterCommentGifPicker(
-    owner: String, loader: ImageLoader, onDismiss: () -> Unit, onSelect: (MobsterGif) -> Unit,
-    onUseLocalFile: () -> Unit,
+    owner: String, loader: ImageLoader, postBusy: Boolean, postError: String,
+    onDismiss: () -> Unit, onPost: (MobsterGif) -> Unit, onUseLocalFile: () -> Unit,
 ) {
-    var providers by remember(owner) { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
-    var provider by remember(owner) { mutableStateOf("") }
     var typed by remember(owner) { mutableStateOf("") }
     var submitted by remember(owner) { mutableStateOf("") }
+    var recent by remember(owner) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var results by remember(owner) { mutableStateOf<List<MobsterGif>>(emptyList()) }
+    var resultSource by remember(owner) { mutableStateOf("") }
+    var enabled by remember(owner) { mutableStateOf(true) }
     var busy by remember(owner) { mutableStateOf(true) }
     var failed by remember(owner) { mutableStateOf(false) }
-    var setupRetry by remember(owner) { mutableIntStateOf(0) }
-    var searchRetry by remember(owner) { mutableIntStateOf(0) }
+    var retry by remember(owner) { mutableIntStateOf(0) }
     var page by remember(owner) { mutableIntStateOf(0) }
     var nextPage by remember(owner) { mutableStateOf<Int?>(null) }
     val focus = LocalFocusManager.current
     fun submit() {
+        if (postBusy) return
         focus.clearFocus()
         val q = typed.trim()
         if (q == submitted && page == 0 && !failed) return
+        recent = emptyList()
+        results = emptyList()
         submitted = q
         page = 0
-        searchRetry++
+        retry++
     }
-    LaunchedEffect(owner, setupRetry) {
+    LaunchedEffect(owner, submitted, page, retry) {
         busy = true
         failed = false
-        try {
-            val rows = MobsterSession.authenticated("GET", "$GifPath/providers", expectedId = owner)
-                .getJSONArray("providers")
-            providers = (0 until rows.length()).mapNotNull { index ->
-                val row = rows.optJSONObject(index) ?: return@mapNotNull null
-                val id = row.optString("id")
-                if (id in GifHosts) id to row.optString("label", id) else null
-            }
-            provider = providers.firstOrNull()?.first.orEmpty()
-            if (provider.isBlank()) busy = false
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            failed = true
-            busy = false
-        }
-    }
-    LaunchedEffect(owner, provider, submitted, page, searchRetry) {
-        if (provider.isBlank()) return@LaunchedEffect
-        busy = true
-        failed = false
-        if (page == 0) results = emptyList()
         nextPage = null
+        if (page == 0) {
+            recent = emptyList()
+            results = emptyList()
+            resultSource = ""
+        }
         try {
+            if (submitted.isEmpty() && page == 0) {
+                val history = MobsterSession.authenticated("GET", "$GifPath/recent", expectedId = owner)
+                enabled = history.optBoolean("enabled")
+                if (!enabled) return@LaunchedEffect
+                val rows = history.getJSONArray("items")
+                recent = (0 until minOf(rows.length(), 12)).mapNotNull { rows.optJSONObject(it) }
+                if (recent.isNotEmpty()) return@LaunchedEffect
+            }
             val data = MobsterSession.authenticated("GET",
-                "$GifPath/search?provider=${Uri.encode(provider)}&q=${Uri.encode(submitted)}&page=$page",
-                expectedId = owner)
+                "$GifPath/search?q=${Uri.encode(submitted)}&page=$page", expectedId = owner)
+            enabled = data.optBoolean("enabled")
+            if (!enabled) { results = emptyList(); return@LaunchedEffect }
+            val source = data.optString("source")
+            // Never append a different provider's results after a server-side configuration change.
+            if (page > 0 && source != resultSource) {
+                page = 0
+                return@LaunchedEffect
+            }
+            resultSource = source
             val rows = data.getJSONArray("items")
             val batch = (0 until rows.length()).mapNotNull { rows.optJSONObject(it)?.gifOrNull() }
+                .filter { it.provider == source }
             results = (results + batch).distinctBy { it.id }
             nextPage = if (data.isNull("nextPage")) null else data.getInt("nextPage")
         } catch (cancelled: CancellationException) {
@@ -201,62 +242,57 @@ internal fun MobsterCommentGifPicker(
             busy = false
         }
     }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(onDismissRequest = { if (!postBusy) onDismiss() }) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).imePadding().navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (providers.isNotEmpty()) {
-                OutlinedTextField(value = typed, onValueChange = { if (it.length <= 100) typed = it },
-                    modifier = Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Search GIFs") },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { submit() }),
-                    trailingIcon = { TextButton(onClick = { submit() }) { Text("Search") } })
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    providers.forEach { (key, name) ->
-                        FilterChip(selected = provider == key, label = { Text(name) }, onClick = {
-                            if (provider != key) {
-                                results = emptyList()
-                                page = 0
-                                provider = key
-                            }
-                        })
+            if (enabled) OutlinedTextField(
+                value = typed,
+                onValueChange = {
+                    if (it.length <= 100) {
+                        typed = it
+                        if (it.isBlank() && submitted.isNotEmpty()) {
+                            submitted = ""
+                            page = 0
+                            results = emptyList()
+                        }
                     }
-                }
-            }
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                },
+                enabled = !postBusy, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                placeholder = { Text("Search GIFs") },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { submit() }),
+                trailingIcon = { TextButton(enabled = !postBusy, onClick = { submit() }) { Text("Search") } })
+            if (busy || postBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (postError.isNotBlank()) Text(postError, color = MaterialTheme.colorScheme.error)
             if (failed) Row {
                 Text("GIFs aren't available right now.", Modifier.weight(1f))
-                TextButton(onClick = { if (provider.isBlank()) setupRetry++ else searchRetry++ }) {
-                    Text("Retry")
-                }
-            } else if (!busy && results.isEmpty()) {
-                Text(if (provider.isBlank()) "Online GIFs aren't available yet." else "No GIFs found.",
+                TextButton(enabled = !postBusy, onClick = { retry++ }) { Text("Retry") }
+            } else if (!busy && results.isEmpty() && recent.isEmpty()) {
+                Text(if (!enabled) "Online GIFs aren't available yet." else "No GIFs found.",
                     style = MaterialTheme.typography.bodyMedium)
             }
-            if (results.isNotEmpty()) {
+            if (recent.isNotEmpty() || results.isNotEmpty()) {
+                Text(if (recent.isNotEmpty()) "Recently used · Tap to post" else "Tap a GIF to post",
+                    style = MaterialTheme.typography.labelLarge)
                 LazyVerticalGrid(columns = GridCells.Adaptive(95.dp),
                     modifier = Modifier.fillMaxWidth().heightIn(max = 310.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(results, key = { "${it.provider}:${it.id}" }) { gif ->
-                        Column {
-                            MobsterGifImage(gif, loader, Modifier.aspectRatio(1.18f)
-                                .clickable(onClickLabel = "Attach GIF") { onSelect(gif) }, preview = true)
-                            if (gif.attribution.isNotBlank()) {
-                                Text(gif.attribution, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                            }
+                    if (recent.isNotEmpty()) {
+                        items(recent, key = { "${it.optString("provider")}:${it.optString("id")}" }) { ref ->
+                            RecentGifTile(owner, ref, loader, postBusy, onPost)
+                        }
+                    } else {
+                        items(results, key = { "${it.provider}:${it.id}" }) { gif ->
+                            GifTile(gif, loader, postBusy, onPost)
                         }
                     }
                 }
                 nextPage?.let { n ->
-                    TextButton(enabled = !busy, onClick = { page = n }) { Text("More GIFs") }
+                    TextButton(enabled = !busy && !postBusy, onClick = { page = n }) { Text("More GIFs") }
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                if (provider.isNotBlank()) Text(
-                    if (provider == "klipy") "GIFs by KLIPY" else "GIFs by gifs.so",
-                    style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 12.dp))
-                TextButton(onClick = onUseLocalFile) { Text("Use a GIF file") }
-            }
+            TextButton(enabled = !postBusy, onClick = onUseLocalFile) { Text("Use a GIF file") }
         }
     }
 }

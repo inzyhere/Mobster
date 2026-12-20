@@ -288,7 +288,7 @@ class FeedHttpApi:
         if discussion_resolve and method != "POST":
             return self._response(start_response, "405 Method Not Allowed",
                 self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
-        comment_gif_route = path in {"/community/comment-gifs/providers", "/community/comment-gifs/search",
+        comment_gif_route = path in {"/community/comment-gifs/recent", "/community/comment-gifs/search",
                                     "/community/comment-gifs/item"}
         if comment_gif_route and method != "GET":
             return self._response(start_response, "405 Method Not Allowed",
@@ -383,7 +383,7 @@ class FeedHttpApi:
             if comment_gif_route:
                 if not account_id:
                     raise PermissionError("sign-in is required")
-                from .comment_gifs import GifProviderUnavailable, lookup, provider_options, search
+                from .comment_gifs import GifProviderUnavailable, active_provider, lookup, search_active
                 raw = environ.get("QUERY_STRING", "")
                 if len(raw) > 1200:
                     raise ValueError("invalid GIF query")
@@ -391,11 +391,17 @@ class FeedHttpApi:
                 if any(len(v) != 1 for v in query.values()):
                     raise ValueError("invalid GIF query")
                 try:
-                    if path.endswith("/providers") and not query:
-                        result = provider_options()
-                    elif path.endswith("/search") and "provider" in query and not set(query) - {"provider", "q", "page"}:
-                        result = search(query["provider"][0], query.get("q", [""])[0],
-                                        int(query.get("page", ["0"])[0]))
+                    if path.endswith("/recent") and not query:
+                        provider = active_provider()
+                        if provider is None:
+                            result = {"items": [], "enabled": False}
+                        else:
+                            from .comment_service import recent_comment_gifs
+                            connection = self.connection_factory()
+                            result = {**recent_comment_gifs(connection, account_id, provider), "enabled": True}
+                            connection.commit()
+                    elif path.endswith("/search") and not set(query) - {"q", "page"}:
+                        result = search_active(query.get("q", [""])[0], int(query.get("page", ["0"])[0]))
                     elif path.endswith("/item") and set(query) == {"provider", "id"}:
                         result = {"item": lookup(query["provider"][0], query["id"][0])}
                     else:

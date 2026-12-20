@@ -242,6 +242,21 @@ def list_comments(connection, account_id, post_id, *, limit=20, cursor=None, par
             if len(rows) > limit else None}
 
 
+def recent_comment_gifs(connection, account_id, provider):
+    """Derive recent IDs from this member's own submitted comments; no history table."""
+    owner = _id(account_id)
+    with connection.cursor() as cur:
+        cur.execute("""SELECT external_gif_key FROM (
+            SELECT external_gif_key, created_at, comment_id
+            FROM mobster_post_comment
+            WHERE author_id=%s AND external_gif_provider=%s AND external_gif_key IS NOT NULL
+              AND state IN ('approved','pending')
+            ORDER BY created_at DESC, comment_id DESC LIMIT 80
+        ) AS recent ORDER BY created_at DESC, comment_id DESC""", (owner, provider))
+        keys = list(dict.fromkeys(key for (key,) in cur.fetchall()))[:12]
+    return {"items": [reference(provider, key) for key in keys]}
+
+
 def _lock_submission(cur, identifier):
     cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
                 ("mobster:comment-media:" + identifier,))

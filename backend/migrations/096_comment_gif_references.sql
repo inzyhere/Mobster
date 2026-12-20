@@ -20,3 +20,7 @@ ALTER TABLE mobster_post_comment
         OR attachment_content_id IS NOT NULL OR gallery_attachment_id IS NOT NULL
         OR external_gif_key IS NOT NULL
     );
+
+CREATE INDEX mobster_comment_recent_external_gif
+    ON mobster_post_comment (author_id, external_gif_provider, created_at DESC, comment_id DESC)
+    WHERE external_gif_key IS NOT NULL AND state IN ('approved','pending');

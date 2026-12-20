@@ -1,6 +1,6 @@
 import os
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from mobster import comment_gifs as gifs
 from mobster import comment_service
@@ -20,7 +20,7 @@ GIFS_SO = {"id": "abcdef", "title": "Applause",
 class TestCommentGifs(unittest.TestCase):
     @patch.dict(os.environ, {}, clear=True)
     def test_provider_not_configured_by_default(self):
-        self.assertEqual(gifs.provider_options(), {"providers": []})
+        self.assertEqual(gifs.search_active(), {"items": [], "nextPage": None, "enabled": False})
         with self.assertRaises(gifs.GifProviderUnavailable):
             gifs.search("klipy")
 
@@ -49,6 +49,33 @@ class TestCommentGifs(unittest.TestCase):
                 "data": [KLIPY, {"type": "ad"}]}}):
             with self.assertRaises(gifs.GifProviderUnavailable):
                 gifs.search("klipy")
+
+    @patch.dict(os.environ, {"MOBSTER_KLIPY_GIF_KEY": "test",
+                             "MOBSTER_GIFS_SO_KEY": "test"}, clear=True)
+    def test_one_active_source_does_not_mix_or_fall_over(self):
+        with patch.object(gifs, "search", return_value={"items": [], "nextPage": None}) as search:
+            self.assertEqual(gifs.search_active("hello")["source"], "klipy")
+            search.assert_called_once_with("klipy", "hello", 0)
+            os.environ["MOBSTER_COMMENT_GIF_PROVIDER"] = "gifs_so"
+            self.assertEqual(gifs.search_active("hello")["source"], "gifs_so")
+            search.assert_called_with("gifs_so", "hello", 0)
+            os.environ["MOBSTER_COMMENT_GIF_PROVIDER"] = "invalid"
+            self.assertFalse(gifs.search_active("hello")["enabled"])
+            self.assertEqual(search.call_count, 2)
+
+    def test_recents_are_scoped_deduplicated_and_bounded(self):
+        c = MagicMock()
+        cur = c.cursor.return_value.__enter__.return_value
+        cur.fetchall.return_value = [("one",), ("one",), ("two",)] + [(str(i),) for i in range(20)]
+        owner = "00000000-0000-4000-8000-000000000001"
+        result = comment_service.recent_comment_gifs(c, owner, "klipy")
+        self.assertEqual(len(result["items"]), 12)
+        self.assertEqual(result["items"][:2], [{"provider": "klipy", "id": "one"},
+                                              {"provider": "klipy", "id": "two"}])
+        stmt, args = cur.execute.call_args.args
+        self.assertEqual(args, (owner, "klipy"))
+        self.assertIn("author_id=%s AND external_gif_provider=%s", stmt)
+        self.assertIn("state IN ('approved','pending')", stmt)
 
     def test_only_provider_media_hosts_allowed(self):
         for bad in ("https://evil.example/a.gif", "https://media.gifs.so.evil.example/a.gif",

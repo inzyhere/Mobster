@@ -284,23 +284,38 @@ class FeedHttpApiTests(unittest.TestCase):
         from unittest.mock import patch
         path = "/community/comment-gifs/search"
         headers = {"Authorization": "Bearer valid"}
-        query = "provider=klipy&q=clap&page=0"
+        query = "q=clap&page=0"
         self.assertEqual(self.request(path, query=query)[0]["status"], "401 Unauthorized")
         self.assertEqual(self.request(path, "POST", headers=headers)[0]["status"], "405 Method Not Allowed")
         self.assertEqual(self.request(path, query=query + "&q=x", headers=headers)[0]["status"], "400 Bad Request")
-        with patch("backend.mobster.comment_gifs.search", return_value={"items": [], "nextPage": None}) as search:
+        self.assertEqual(self.request(path, query=query + "&provider=gifs_so", headers=headers)[0]["status"], "400 Bad Request")
+        with patch("backend.mobster.comment_gifs.search_active", return_value={"items": [], "nextPage": None}) as search:
             response, payload = self.request(path, query=query, headers=headers)
             self.assertEqual(response["status"], "200 OK")
             self.assertEqual(response["headers"]["Cache-Control"], "no-store")
             self.assertEqual(payload, {"items": [], "nextPage": None})
-            search.assert_called_once_with("klipy", "clap", 0)
+            search.assert_called_once_with("clap", 0)
         self.assertEqual(self.connections, [])
+
+    def test_comment_gif_recent_rejects_other_owner_and_loads_authenticated_history(self):
+        from unittest.mock import patch
+        path = "/community/comment-gifs/recent"
+        headers = {"Authorization": "Bearer valid"}
+        self.assertEqual(self.request(path)[0]["status"], "401 Unauthorized")
+        self.assertEqual(self.request(path, headers=headers, query="accountId=x")[0]["status"], "400 Bad Request")
+        with patch("backend.mobster.comment_gifs.active_provider", return_value="klipy"), patch(
+                "backend.mobster.comment_service.recent_comment_gifs",
+                return_value={"items": [{"provider": "klipy", "id": "clap"}]}) as recent:
+            response, body = self.request(path, headers=headers)
+            self.assertEqual(response["status"], "200 OK")
+            self.assertEqual(body["items"][0]["id"], "clap")
+            recent.assert_called_once_with(self.connections[0], "11111111-1111-4111-8111-111111111111", "klipy")
 
     def test_comment_gif_provider_failure_isolated(self):
         from unittest.mock import patch
         from backend.mobster.comment_gifs import GifProviderUnavailable
-        with patch("backend.mobster.comment_gifs.search", side_effect=GifProviderUnavailable("upstream")):
-            response, _ = self.request("/community/comment-gifs/search", query="provider=klipy",
+        with patch("backend.mobster.comment_gifs.search_active", side_effect=GifProviderUnavailable("upstream")):
+            response, _ = self.request("/community/comment-gifs/search", query="q=clap",
                                         headers={"Authorization": "Bearer valid"})
         self.assertEqual(response["status"], "503 Service Unavailable")
         self.assertEqual(self.connections, [])

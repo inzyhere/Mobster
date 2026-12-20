@@ -30,10 +30,19 @@ def _key(provider):
     return os.getenv(KEYS[provider], "").strip()
 
 
-def provider_options():
-    return {"providers": [
-        {"id": p, "label": label} for p, label in PROVIDERS.items() if _key(p)
-    ]}
+def active_provider():
+    """One provider per search grid; never merge or fail over within a query."""
+    choice = os.getenv("MOBSTER_COMMENT_GIF_PROVIDER", "").strip()
+    if choice:
+        return choice if choice in PROVIDERS and _key(choice) else None
+    return next((p for p in PROVIDERS if _key(p)), None)
+
+
+def search_active(query="", page=0):
+    provider = active_provider()
+    if provider is None:
+        return {"items": [], "nextPage": None, "enabled": False}
+    return {**search(provider, query, page), "enabled": True, "source": provider}
 
 
 def _read(url, headers=None):

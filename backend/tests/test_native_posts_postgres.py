@@ -128,7 +128,7 @@ class NativePosts(unittest.TestCase):
 
     def test_provider_gif_comment_lifecycle(self):
         from unittest.mock import patch
-        from backend.mobster.comment_service import review_comment, moderation_queue
+        from backend.mobster.comment_service import review_comment, moderation_queue, recent_comment_gifs
         post, comment, moderator = self.asset("video"), uid(), uid()
         self.db.execute("INSERT INTO fluxhub_account(account_id,username) VALUES(%s,%s)",
                         (moderator, "u" + moderator[:8]))
@@ -142,9 +142,13 @@ class NativePosts(unittest.TestCase):
             self.assertEqual(list_comments(self.db, self.viewer, post)["items"][0]["gif"], gif)
             self.assertEqual(list_comments(self.db, self.author, post)["items"], [])
             self.assertEqual(moderation_queue(self.db, moderator)["items"][0]["gif"], gif)
+            self.assertEqual(recent_comment_gifs(self.db, self.viewer, "klipy")["items"], [gif])
+            self.assertEqual(recent_comment_gifs(self.db, self.author, "klipy")["items"], [])
+            self.assertEqual(recent_comment_gifs(self.db, self.viewer, "gifs_so")["items"], [])
             review_comment(self.db, moderator, {"commentId": comment, "decision": "approved"})
             self.assertEqual(list_comments(self.db, self.author, post)["items"][0]["gif"], gif)
         change_comment(self.db, self.viewer, {"action": "remove", "commentId": comment})
+        self.assertEqual(recent_comment_gifs(self.db, self.viewer, "klipy")["items"], [])
         self.assertEqual(self.db.execute("""SELECT state,external_gif_provider,external_gif_key
             FROM mobster_post_comment WHERE comment_id=%s""", (comment,)).fetchone(),
             ("removed", None, None))
