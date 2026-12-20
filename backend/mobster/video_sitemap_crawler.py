@@ -19,12 +19,13 @@ from urllib.parse import urlsplit
 import xml.etree.ElementTree as ET
 
 from .video_index import MAX_XML, MAX_ROWS, NS, parse_sitemap, import_documents
-from .video_search import public_url
+from .video_search import public_url, watch_page, video_navigation_url
 
 AGENT = "MobsterVideoBot"
 MAX_ROBOTS = 512 * 1024
 MAX_QUEUE = 2000
 MAX_MAPS = 12
+MAX_WEAK_HINTS = 64
 MAX_ROWS_PER_RUN = MAX_ROWS
 
 
@@ -199,7 +200,7 @@ def decode_xml(raw):
     return raw,ET.fromstring(decoded)
 
 
-def harvest(origin, pending=None, seen=None, *, fetcher=fetch, sleeper=time.sleep, max_maps=MAX_MAPS, on_error=None, on_diagnostic=None):
+def harvest(origin, pending=None, seen=None, *, fetcher=fetch, sleeper=time.sleep, max_maps=MAX_MAPS, on_error=None, on_diagnostic=None, on_weak_candidates=None):
     if not 1<=max_maps<=MAX_MAPS: raise ValueError("invalid crawl budget")
     p=urlsplit(origin)
     if not public_url(origin) or p.path not in ("","/") or p.query:
@@ -219,9 +220,15 @@ def harvest(origin, pending=None, seen=None, *, fetcher=fetch, sleeper=time.slee
     done=set(seen or [])
     if any(not isinstance(x,str) or not same_origin(x,origin) for x in done):
         raise ValueError("invalid seen origin")
-    queue=deque(dict.fromkeys(maps if pending is None else pending))
+    initial=maps if pending is None else pending
+    if on_weak_candidates is not None and pending is None and not maps:
+        # Conventional sitemap discovery only after successful robots policy.
+        initial=[origin+"/sitemap.xml"]
+    queue=deque(dict.fromkeys(initial))
     if len(queue)>MAX_QUEUE: raise ValueError("too many sitemap URLs")
     documents={}
+    weak_hints={}
+    declared_video_urls=set()
     retry=[]
     requests=0
     while queue and requests<max_maps:
@@ -237,6 +244,9 @@ def harvest(origin, pending=None, seen=None, *, fetcher=fetch, sleeper=time.slee
             stage="sitemap_parse"
             if root.tag=="{"+NS["s"]+"}sitemapindex":
                 children=[n.text.strip() for n in root.findall("s:sitemap/s:loc",NS) if n.text]
+                if on_weak_candidates is not None:
+                    # Prioritize likely video maps without excluding others.
+                    children.sort(key=lambda u: not bool(re.search(r"video|watch",urlsplit(u).path,re.I)) if same_origin(u,origin) else True)
                 for child in children:
                     if same_origin(child,origin) and child not in done and child not in queue and child not in retry and allowed(child):
                         if len(queue)>=MAX_QUEUE: raise ValueError("sitemap frontier exceeds budget")
@@ -250,6 +260,22 @@ def harvest(origin, pending=None, seen=None, *, fetcher=fetch, sleeper=time.slee
                     queue.appendleft(url)
                     break
                 documents.update((d[0],d) for d in batch)
+                if on_weak_candidates is not None:
+                    for node in root.findall("s:url",NS):
+                        hint=public_url(node.findtext("s:loc",default="",namespaces=NS))
+                        if not hint or not same_origin(hint,origin):
+                            continue
+                        # An explicit video declaration belongs to the strict
+                        # metadata lane even when the same URL also appears
+                        # as a plain entry in another map in this harvest.
+                        if node.findall("v:video",NS):
+                            declared_video_urls.add(hint)
+                            weak_hints.pop(hint,None)
+                            continue
+                        if (len(weak_hints)<MAX_WEAK_HINTS and hint not in declared_video_urls
+                                and allowed(hint) and watch_page(hint)
+                                and not video_navigation_url(hint)):
+                            weak_hints.setdefault(hint,None)
             else:
                 raise ValueError("unsupported sitemap root")
         except (OSError,EOFError,ValueError,ET.ParseError,http.client.HTTPException) as exc:
@@ -271,6 +297,9 @@ def harvest(origin, pending=None, seen=None, *, fetcher=fetch, sleeper=time.slee
         if len(done)>MAX_QUEUE: raise ValueError("completed frontier exceeds budget")
     following=list(dict.fromkeys([*queue,*retry]))
     if len(following)>MAX_QUEUE: raise ValueError("retry frontier exceeds budget")
+    if on_weak_candidates is not None:
+        strong={d[1] for d in documents.values()}
+        on_weak_candidates([u for u in weak_hints if u not in strong])
     return list(documents.values()),following,sorted(done),requests
 
 

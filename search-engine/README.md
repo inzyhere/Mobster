@@ -150,3 +150,23 @@ fixture could leave an existing prefix unchanged. The advertisement
 test had the same issue. The tests now assert a changed fixture before
 checking the expected rejection. Production verification is unchanged.
 Locally all 254 tests passed and both cases passed 100 repetitions each.
+
+## Offline publisher discovery
+
+The local discovery cycle uses approved, exact origins. A plain sitemap
+can supply up to 64 weak watch links after a successful robots check.
+An ordinary location is only a lead. Explicit video declarations stay
+on the existing stricter path, including when the same URL also occurs
+in an ordinary map. Without the optional callback, sitemap callers get
+no new fallback requests.
+
+Each publisher group gets eight weak slots per cycle shared across
+sources, with at most four observed links. Tracking aliases are folded
+before counting observations and direct hints. Session fields do not
+belong in review. Explicit native seed jobs retain their current retry
+schedule. Publication still requires independent validation.
+
+On 2026-12-20 the isolated change on 2c44c34 passed 118 crawler and
+888 backend tests on disposable PostgreSQL. The 43 focused tests are
+included in those counts. This tests scheduling, persistence and parsing.
+It establishes no live coverage or serving readiness.

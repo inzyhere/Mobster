@@ -112,3 +112,36 @@ class CrawlTests(unittest.TestCase):
                 connection.connect()
             tcp.assert_called_once()
             raw.close.assert_called_once()
+
+    def test_plain_sitemap_hints_never_become_import_documents(self):
+        hints=[]
+        calls=[]
+        robots=b"User-agent: *\nDisallow: /private/\n"
+        plain=b'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:v="http://www.google.com/schemas/sitemap-video/1.1"><url><loc>https://example.org/watch/ordinary</loc></url><url><loc>https://example.org/private/video/one</loc></url><url><loc>https://other.org/watch/one</loc></url><url><loc>https://example.org/video/category/one</loc></url><url><loc>https://example.org/watch/restricted</loc><v:video><v:requires_subscription>yes</v:requires_subscription></v:video></url></urlset>'
+        def fetch(url,origin,limit):
+            calls.append(url)
+            return robots if url.endswith("robots.txt") else plain
+        docs,pending,seen,n=harvest(ORIGIN,fetcher=fetch,sleeper=lambda _:None,
+                                  on_weak_candidates=hints.extend,max_maps=1)
+        self.assertEqual(docs,[])
+        self.assertEqual(hints,[ORIGIN+"/watch/ordinary"])
+        self.assertEqual(calls,[ORIGIN+"/robots.txt",ORIGIN+"/sitemap.xml"])
+        calls.clear()
+        harvest(ORIGIN,fetcher=fetch,sleeper=lambda _:None,max_maps=1)
+        self.assertEqual(calls,[ORIGIN+"/robots.txt"])
+
+
+    def test_declared_video_is_not_reclassified_as_plain_hint_in_same_harvest(self):
+        target=ORIGIN+"/watch/restricted"
+        robots=("User-agent: *\nSitemap: "+ORIGIN+"/a.xml\nSitemap: "+ORIGIN+"/b.xml\n").encode()
+        def xml(declared):
+            inner="<v:video><v:requires_subscription>yes</v:requires_subscription></v:video>" if declared else ""
+            return ('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:v="http://www.google.com/schemas/sitemap-video/1.1"><url><loc>'+target+'</loc>'+inner+'</url></urlset>').encode()
+        for first_declared in (True,False):
+            hints=[]
+            def fetch(url,origin,limit):
+                return robots if url.endswith("robots.txt") else xml(first_declared if url.endswith("a.xml") else not first_declared)
+            docs,_,_,_=harvest(ORIGIN,fetcher=fetch,sleeper=lambda _:None,
+                               on_weak_candidates=hints.extend,max_maps=2)
+            self.assertEqual(docs,[])
+            self.assertEqual(hints,[])
