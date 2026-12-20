@@ -7,7 +7,7 @@ import re
 import time
 import uuid
 from threading import BoundedSemaphore
-from concurrent.futures import TimeoutError as FutureTimeout
+from concurrent.futures import FIRST_COMPLETED, TimeoutError as FutureTimeout, wait
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Request
@@ -250,25 +250,33 @@ class SearchGateway:
                         change = (self.discovery.embedding_checkpoint()
                                   if ticket and self.live_wait and self.semantic and not result[0]
                                   and "semantic" in names else None)
+                        first_watch = (self.discovery.watch_checkpoint()
+                                       if ticket and self.live_wait and not result[0] else None)
                         future = self.discovery.dispatch(ticket)
                         # Empty first-page requests can collect newly committed
                         # verified hits within a bounded latency budget. Never
                         # delay a cache hit, and never serve unverified hints.
                         if self.live_wait and not result[0] and future is not None:
                             until = time.monotonic() + LIVE_WAIT_SECONDS
-                            try:
-                                outcome = future.result(timeout=LIVE_WAIT_SECONDS)
-                            except FutureTimeout:
-                                outcome = 'discovering'
-                            if outcome in ('complete','partial','limited','unavailable','discovering'):
-                                discovery_state = outcome
-                            if change is not None and outcome == 'partial':
-                                embedding_wait = (change, until)
-                            # Provider completion can precede a publisher commit.
-                            # Only an empty first page with outstanding validation
-                            # may spend the remaining time. Cap index reads even
-                            # when unrelated hosts are continuously completing.
+                            # A fast publisher may commit while a slower lookup
+                            # is still running. Spend at most one of the three
+                            # reads on that signal. No connection during waits.
+                            if first_watch is not None and not future.done():
+                                wait((first_watch, future), timeout=LIVE_WAIT_SECONDS,
+                                     return_when=FIRST_COMPLETED)
+                            outcome = 'discovering'
                             for attempt in range(3):
+                                early = (attempt == 0 and first_watch is not None
+                                         and first_watch.done() and not future.done())
+                                if not early and outcome == 'discovering':
+                                    try:
+                                        outcome = future.result(timeout=max(0, until-time.monotonic()))
+                                    except FutureTimeout:
+                                        outcome = 'discovering'
+                                    if outcome in ('complete','partial','limited','unavailable','discovering'):
+                                        discovery_state = outcome
+                                    if change is not None and outcome == 'partial':
+                                        embedding_wait = (change, until)
                                 checkpoint = (self.discovery.watch_checkpoint()
                                               if ticket and outcome == 'partial' else None)
                                 with self.index_connection_factory() as db:
@@ -284,11 +292,17 @@ class SearchGateway:
                                             discovery_state = 'partial'
                                     result = search_index(db,query,position,count,**self.index_policy)
                                 remaining = until - time.monotonic()
+                                if early and remaining > 0:
+                                    # An unrelated worker may have signalled.
+                                    # Preserve the remaining wait for this query.
+                                    if result[0] and rank(query, result[0]):
+                                        break
+                                    continue
                                 if (result[0] or result[1] or discovery_state != 'discovering'
                                         or not checkpoint or remaining <= 0 or attempt == 2):
                                     break
                                 # Never keep a connection checked out during I/O.
-                                checkpoint.wait(remaining)
+                                wait((checkpoint,), timeout=remaining)
                     except Exception as error:
                         logging.warning('Video discovery dispatch failed=%s', type(error).__name__)
                         discovery_state = "unavailable"

@@ -3,7 +3,7 @@
 Query text lives only for the bounded lookup; after a crash, a new request
 can reclaim an expired lookup. Once discovered, watch jobs survive restarts.
 """
-from concurrent.futures import ThreadPoolExecutor, FIRST_COMPLETED, wait
+from concurrent.futures import Future, ThreadPoolExecutor, FIRST_COMPLETED, wait
 from datetime import datetime, timezone, timedelta
 from hashlib import sha256
 import hmac
@@ -149,7 +149,7 @@ class Discovery:
         self.lock = threading.Lock()
         # A wakeup contains no query, publisher or result data. Workers on
         # other instances are covered by a final read at the same deadline.
-        self._watch_change = threading.Event()
+        self._watch_change = Future()
         self._embedding_change = threading.Event()
         self.worker = None
         self.sitemaps = ThreadPoolExecutor(1, thread_name_prefix="sitemap")
@@ -188,7 +188,8 @@ class Discovery:
         """Stop the dispatcher and maintenance worker before disposable DB cleanup."""
         self.stopping.set()
         with self.lock:
-            self._watch_change.set()
+            if not self._watch_change.done():
+                self._watch_change.set_result(None)
             self._embedding_change.set()
         self.wake.set()
         self.workers.shutdown(wait=True, cancel_futures=True)
@@ -709,8 +710,9 @@ class Discovery:
         # A miss must not wake another empty claim in a busy loop.
         if not task.cancelled() and task.exception() is None and task.result():
             with self.lock:
-                self._watch_change.set()
-                self._watch_change = threading.Event()
+                if not self.stopping.is_set():
+                    self._watch_change.set_result(None)
+                    self._watch_change = Future()
             if self.semantic:
                 self.refresh_needed.set()
             self.wake.set()

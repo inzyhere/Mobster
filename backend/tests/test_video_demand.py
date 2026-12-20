@@ -1,6 +1,6 @@
 """No external calls. Use pgserver or a disposable native PostgreSQL cluster."""
 import json
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 import os
 import tempfile
 import threading
@@ -1000,6 +1000,74 @@ class DurableTests(unittest.TestCase):
             self.assertEqual([r['url'] for r in polled['results']],[URL])
             self.assertEqual(len(self.calls),1)
 
+    def test_first_response_can_finish_before_the_last_provider_lookup(self):
+        # Keep a second independent lookup in flight until the client returns.
+        # The first lookup can already commit verified publisher evidence.
+        slow_started = threading.Event()
+        release = threading.Event()
+        finished = threading.Event()
+        def slow(word):
+            slow_started.set()
+            release.wait(5)
+            finished.set()
+            return []
+        self.service.public_index = True
+        self.service.sources = (self.service.sources[0], Provider('slow', slow, 10))
+        def observe(url, origin, **kwargs):
+            if not slow_started.wait(2):
+                raise AssertionError('second lookup never started')
+            return parse(page().split('<a ', 1)[0]), 2
+        with patch.object(self.service, 'scan'), \
+                patch('backend.mobster.video_demand.run_one',
+                      side_effect=lambda conn, **kw: run_one(conn, observe, **kw)):
+            try:
+                start = time.monotonic()
+                first = self.search(live_wait=True)
+                elapsed = time.monotonic() - start
+                self.assertEqual([item['url'] for item in first['results']], [URL])
+                self.assertEqual(first['discovery'], 'discovering')
+                self.assertFalse(finished.is_set())
+                self.assertLess(elapsed, 2)
+                self.assertEqual(self.calls, ['ocean currents'])
+            finally:
+                release.set()
+                self.service.close()
+        self.assertTrue(finished.is_set())
+
+    def test_unrelated_watch_completion_does_not_end_the_live_wait(self):
+        from backend.mobster.video_index import search_index
+        self.service.public_index = True
+        reread = threading.Event()
+        def delayed(word):
+            # Wake the waiting gateway once without committing a match.
+            unrelated = Future()
+            unrelated.set_result(True)
+            self.service._watch_finished(unrelated)
+            if not reread.wait(2):
+                raise AssertionError('gateway did not reread after the first signal')
+            return [row('Ocean currents', URL, provider='fixture')]
+        self.service.sources = (Provider('delayed', delayed, 10),)
+        def read(*args, **kwargs):
+            results = search_index(*args, **kwargs)
+            if reader.call_count == 2:
+                self.assertFalse(results[0])
+                reread.set()
+            return results
+        def observe(url, origin, **kwargs):
+            return parse(page().split('<a ', 1)[0]), 2
+        with patch.object(self.service, 'scan'), \
+                patch('backend.mobster.video_index.search_index', side_effect=read) as reader, \
+                patch('backend.mobster.video_demand.run_one',
+                      side_effect=lambda conn, **kw: run_one(conn, observe, **kw)):
+            try:
+                first = self.search(live_wait=True)
+                self.assertTrue(reread.is_set())
+                self.assertEqual([item['url'] for item in first['results']], [URL])
+                self.assertLessEqual(reader.call_count, 4)
+            finally:
+                reread.set()
+                self.service.close()
+
     def test_first_response_includes_publisher_commit_after_lookup_finishes(self):
         # Synchronize the publisher at the precise gap between provider
         # completion and deadline. The worker and gateway use separate connections.
@@ -1009,12 +1077,12 @@ class DurableTests(unittest.TestCase):
             if not ready.wait(4):
                 raise AssertionError("gateway never waited for the publisher")
             return parse(page().split('<a ', 1)[0]), 2
-        def wait_for_commit(timeout):
-            ready.set()
-            return real_wait(timeout)
-        real_wait = self.service._watch_change.wait
+        def wait_for_commit(tasks, timeout, **kwargs):
+            if len(tasks) == 1:
+                ready.set()
+            return wait(tasks, timeout=timeout, **kwargs)
         with patch.object(self.service, 'scan'), \
-                patch.object(self.service._watch_change, 'wait', side_effect=wait_for_commit) as paused, \
+                patch('backend.mobster.search_gateway.wait', side_effect=wait_for_commit) as paused, \
                 patch('backend.mobster.video_demand.run_one',
                       side_effect=lambda conn, **kw: run_one(conn, observe_after_lookup, **kw)):
             try:
@@ -1022,7 +1090,7 @@ class DurableTests(unittest.TestCase):
                 self.assertEqual([item['url'] for item in first['results']], [URL])
                 self.assertEqual(first['discovery'], 'partial')
                 self.assertEqual(self.calls, ['ocean currents'])
-                self.assertTrue(0 < paused.call_args.args[0] <= 3)
+                self.assertTrue(0 < paused.call_args.kwargs['timeout'] <= 3)
                 with patch.object(self.service,'watch_checkpoint',side_effect=AssertionError):
                     self.assertEqual(self.search(live_wait=True)['results'], first['results'])
             finally:
@@ -1078,7 +1146,7 @@ class DurableTests(unittest.TestCase):
                 self.service.close()
 
     def test_empty_live_wait_respects_budget_and_never_serves_hints(self):
-        checkpoint = threading.Event()
+        checkpoint = Future()
         with patch.object(self.service,'start'), \
                 patch.object(self.service,'watch_checkpoint',return_value=checkpoint), \
                 patch('backend.mobster.search_gateway.LIVE_WAIT_SECONDS',0.15):
