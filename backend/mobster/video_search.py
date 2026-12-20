@@ -258,6 +258,45 @@ def tokens(value):
     return out
 
 
+def _mixed_how_to(words):
+    """Project a Hindi/Urdu question frame only around literal Latin terms."""
+    if not 6 <= len(words) <= 11:
+        return None
+    frame=(words[-2], words[-1].rstrip('?؟।'))
+    if frame == ('कैसे','करें'):
+        connectors={'में','की','का','के'}
+    elif frame == ('کیسے','کریں'):
+        connectors={'میں','کی','کا','کے'}
+    else:
+        return None
+    # Do not strip particles from arbitrary names or rewrite a numbered
+    # request. A subject and at least two other terms must survive.
+    core=words[:-2]
+    if core[1] not in connectors:
+        return None
+    topic=[core[0], *core[2:]]
+    if all(w.isascii() and w.isalpha() and w not in _STOP for w in topic):
+        return ' '.join(topic)
+    return None
+
+
+def _instruction_evidence(terms, evidence):
+    # A different method can answer the question. Keep the named tool
+    # (including one spelling correction) and at least one other term.
+    # Explicitly different operations on the same object are not synonyms.
+    words=set(evidence)
+    if terms[0] not in words and not spelling_match(terms[:1], words):
+        return False
+    if words.isdisjoint(terms[1:]):
+        return False
+    for group in ({'reverse','sort','shuffle'}, {'insert','delete','replace'},
+                  {'compress','extract'}, {'crop','rotate','resize'}):
+        requested=group.intersection(terms[1:])
+        if requested and words.intersection(group) and requested.isdisjoint(words):
+            return False
+    return True
+
+
 def topic_query(query):
     """Conservative topic projection of an ordinary natural-language question.
 
@@ -271,6 +310,9 @@ def topic_query(query):
     # A possessive joins two known concepts in Hindi/Urdu. Do not
     # delete particles globally from names, titles or outbound queries.
     words=normalized.casefold().split()
+    instruction=_mixed_how_to(words)
+    if instruction:
+        return instruction
     if 5<=len(words)<=24 and landform_context(words[:-3]):
         frame,verb,aux=words[-3:]
         aux=aux.rstrip("?؟।")
@@ -519,7 +561,10 @@ def rank(query,rows,*,semantic_keys=(),suggestions=False):
     # Similarity alone can confuse short queries in different scripts.
     # Require evidence for known explicit topics before accepting a
     # semantic-only candidate. Keep open vocabulary for unknown subjects.
-    terms=tokens(topic_query(query))
+    topic=topic_query(query)
+    terms=tokens(topic)
+    instruction=(not suggestions and not query.isascii() and topic.isascii()
+                 and _mixed_how_to(unicodedata.normalize("NFKC",query).casefold().split()) is not None)
     relation=not suggestions and landform_relation(terms)
     highlights=not suggestions and _sports_highlights(terms)
     anchors={c for w in terms if (c:=topic_concept(w))}
@@ -541,10 +586,14 @@ def rank(query,rows,*,semantic_keys=(),suggestions=False):
             if not expanded_match(terms,evidence):
                 continue
         key=identity(item["url"])
+        if instruction and score is not None and score < 20 and key not in semantic_keys:
+            continue
         # Only the trusted optional pretrained lane may admit a cross-language
         # match. Keep it below lexical/explicit alias matches and never for IDs.
         if key in semantic_keys and (score is None or score<20):
             evidence=tokens(item['title']+' '+(item.get('_publisher_description') or ''))
+            if instruction and not _instruction_evidence(terms,evidence):
+                continue
             if not anchors.issubset({topic_concept(w) for w in evidence}):
                 continue
             # An interview format or shared surname cannot identify

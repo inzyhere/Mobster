@@ -1544,6 +1544,39 @@ class DurableTests(unittest.TestCase):
                   'وہ فلم کیسے بناتے ہیں'):
             self.assertEqual(topic_query(q),q)
 
+    def test_mixed_how_to_requires_the_named_subject_even_with_typo_or_semantic_recall(self):
+        from backend.mobster.video_search import topic_query
+        from backend.mobster.video_index import search_index
+        from backend.mobster.video_provider_admission import persist_public_watch
+        titles=['Python Tips & Tricks: Multiple Ways to Reverse a List or String',
+                'PHP list reverse','Python list sort','Java list reverse',
+                'Blender render settings','Maya render settings']
+        queries=[('python में list reverse कैसे करें',0),('pyhton की list reverse कैसे करें',0),
+                 ('python میں list reverse کیسے کریں',0),('blender में render settings कैसे करें',4),
+                 ('blender کی render settings کیسے کریں',4)]
+        with self.connect() as db:
+            for n,title in enumerate(titles):
+                url=ORIGIN+'/watch/'+str(n)
+                persist_public_watch(db,(identity(url),url,url,'media.example.org',title,
+                                        ORIGIN+'/cover.jpg',120,None,None,None,None))
+            for query,expected in queries:
+                with self.subTest(query=query):
+                    rows,_=search_index(db,query,0,10,public_index=True)
+                    self.assertEqual([r['title'] for r in rank(query,rows)],[titles[expected]])
+                    self.assertEqual(lookup_phrase(query),query)
+                    distractors=[row(t,ORIGIN+'/watch/'+str(i),provider='Index')
+                                 for i,t in enumerate(titles) if i!=expected]
+                    self.assertFalse(rank(query,distractors))
+                    self.assertFalse(rank(query,distractors,
+                        semantic_keys={identity(r['url']) for r in distractors}))
+        for original in ('python में 2026 reverse कैसे करें','वो काम कैसे करें',
+                         'यह कैसे करें','how to reverse','python में list reverse'):
+            self.assertEqual(topic_query(original),original)
+        self.assertIsNone(lookup_phrase('how to fix a blurry phone camera'))
+        self.assertIsNone(lookup_phrase('my phone में camera reset कैसे करें'))
+        clip=row('Suits - Mike and Harvey Scene 1.06 "That was amazing"',URL,provider='Index')
+        self.assertFalse(rank('Suits S01E06',[clip],semantic_keys={identity(URL)}))
+
     def test_natural_question_topic_matches_retrieval_and_ranking(self):
         from backend.mobster.video_search import topic_query
         from backend.mobster.video_index import search_index
