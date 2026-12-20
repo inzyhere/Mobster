@@ -1,6 +1,20 @@
 # Mobster video search — staged replacement
 
-## Root cause
+## Current development status, December 20, 2026
+
+Follow the [ordered roadmap](MOBSTER_GLOBAL_SEARCH_ROADMAP.md) and
+[release checks](../search-engine/AUTONOMOUS_SEARCH_RELEASE.md).
+[PR 161](https://github.com/inzyhere/UniversalVideoExtractor/pull/161)
+contains the pending gateway, client and schema changes. Its optional
+web inputs can receive a bounded submitted phrase after privacy
+filtering. The earlier single-word design below is historical.
+The public metadata view and the separately reviewed general view
+have different admission rules. Neither grants playback or reuse.
+The canonical offline tools can already collect and schedule candidates.
+Production is still at 089. The repair needs 090–095 as a coordinated
+rollout after independent acquisition and relevance checks pass.
+
+## Original root cause
 The production Web route sent generic text queries to Tavily, returned article snippets, and skipped the established engagement profile. The Rust/Tantivy index is already present, but no production evidence demonstrates a populated global video corpus. Its existing video classification can also accept embedded video in articles.
 
 ## Release 1
@@ -244,3 +258,16 @@ Demand coordination retains keyed digests with a short cooldown. Queries remain 
 Keyed adapters also require the corresponding comma-separated names (`google`, `brave`, `tavily`) in `MOBSTER_FREE_URL_DISCOVERY`. Leave empty unless current terms permit commercial discovery and URL retention and a hard zero-spend cap is in force. The hourly throttle does not guarantee free access. Prices, current quotas and provider permissions could not be confirmed from the restricted test network.
 
 Release requires a verified rehearsal upgrade through 058, genuine reviewed publisher coverage, and nonempty live searches demonstrating reuse. Do not promote based on local fixtures. The optional integration suite uses pgserver 0.1.4 with a fresh disposable data directory and never connects to DATABASE_URL.
+
+## Owner correction: separate public search from general certification
+
+The mandatory positive safety-review gate for all public search is superseded
+by the owner's 2026-12-16 direction. Use migration 091's public metadata
+view for the application, including lexical, vector, semantic, autocomplete
+and live refresh. No positive classification or source registration is
+required just to return existing public watch-page metadata. Explicit
+publisher disabling, restricted/blocked decisions, withdrawn/legacy and
+stale records remain excluded. The strict general view and safety review
+workflow remain intact and independent. Source-page-only links are not
+proof of playback, rights or general-audience suitability. Automatic
+policy-aware origin acquisition remains a separate unfinished task.
