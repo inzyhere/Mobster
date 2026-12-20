@@ -786,6 +786,20 @@ class WatchTests(unittest.TestCase):
         self.assertNotIn('snippet', json.dumps(hits))
         self.assertNotIn('private', json.dumps(hits))
 
+    def test_single_anonymous_lookup_exposes_deeper_publishers_in_same_hint_budget(self):
+        from backend.mobster.video_discovery_providers import firecrawl
+        items=[{'url':f'https://busy.example.org/watch/{i}','title':'Ocean currents'} for i in range(17)]
+        items.extend([dict(items[0]),{'url':'https://two.example.org/watch/lesson','title':'Ocean currents'},
+                      {'url':'https://three.example.org/video/film','title':'Ocean currents'}])
+        with patch('backend.mobster.video_discovery_providers._request',
+                   return_value={'success':True,'data':{'web':items}}) as lookup:
+            hits=list(firecrawl('ocean currents'))
+        lookup.assert_called_once()
+        self.assertEqual(len(hits),12)
+        self.assertEqual([r['url'] for r in hits[:3]],[items[i]['url'] for i in (0,18,19)])
+        self.assertEqual(json.loads(lookup.call_args.args[2])['limit'],20)
+        self.assertEqual(len({h['url'] for h in hits}),12)
+
     def test_weak_direct_hint_wins_only_a_topic_tie(self):
         from backend.mobster.video_discovery_providers import _hints
         from backend.mobster.video_demand import discovery_candidates

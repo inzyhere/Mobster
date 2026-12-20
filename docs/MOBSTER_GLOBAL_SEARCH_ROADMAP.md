@@ -3377,3 +3377,16 @@ An initial missing mock import in the notification test was corrected.
 227 focused checks including pagination and all 1,040 backend tests
 then passed on disposable PostgreSQL. The local test used a controlled
 embedding reader. Live model behaviour requires a separate run.
+
+### December 20 — test the same independent three-query control
+
+Compared the web input, URL policy, downstream job limits and cursor
+tests at e0abd32 and canonical 7e42aa8 to the run 31 trace. One input
+returned only one domain for the guitar search while the other failed.
+Reuse the existing direct-publisher selection on a single, at most
+20-row anonymous search page. Keep 12 deduplicated hints and the same
+provider interval, no special-case sites, additional API calls, scraping
+or search-term rewrite. A regression exercising leads at 19 and 20
+failed on the original adapter and now passes. All 228 focused tests
+passed on disposable PostgreSQL including the cursor suite added to the
+isolated job. Only the next live measurement can establish the yield.

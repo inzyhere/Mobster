@@ -183,7 +183,7 @@ def firecrawl(word, *, exclude_domains=()):
     Deliberately send no authentication or billing account credentials.
     Daily per-IP free caps and Retry-After are honored; no quota workaround.
     """
-    params = {'query':word+' video','limit':12,
+    params = {'query':word+' video','limit':20,
               'sources':[{'type':'web'}],'safe':True,'timeout':5000}
     if exclude_domains:
         # Official search filter; no additional calls, no permanent block.
@@ -193,7 +193,9 @@ def firecrawl(word, *, exclude_domains=()):
                     {'Content-Type':'application/json'}, body, timeout=7)
     if data.get('success') is not True or not isinstance(data.get('data'), dict):
         raise ValueError('invalid web discovery response')
-    return _hints(data['data'].get('web', []), 'url', public_web_pages=True, submitted=word)
+    # Use a single result page. Share the direct-publisher reservation
+    # and 12-identity limit with the other anonymous web input.
+    return _web_shortlist(data['data'].get('web', []), word)
 
 
 def dominant_hint_host(rows):
