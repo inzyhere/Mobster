@@ -552,8 +552,8 @@ def _news_highlights(title):
     # "News highlights" is a bulletin. A publisher suffix such as
     # "Match highlights | Sport News" does not identify the format.
     words=tokens(title)
-    return any(left in _NEWS and topic_concept(right)=='highlights'
-               for left,right in zip(words,words[1:]))
+    mentions = [i for i,word in enumerate(words) if topic_concept(word)=='highlights']
+    return bool(mentions) and all(i and words[i-1] in _NEWS for i in mentions)
 
 
 def rank(query,rows,*,semantic_keys=(),suggestions=False):
@@ -618,6 +618,10 @@ def rank(query,rows,*,semantic_keys=(),suggestions=False):
         if previous is None or score>previous["relevance_tier"]:
             best[key]=dict(item,relevance_tier=score,video_id=hashlib.sha256(key.encode()).hexdigest())
             best[key].pop("_publisher_description",None)
+    # Reports may accompany a match. A page of bulletins alone would
+    # suppress the client's one deferred read for the requested footage.
+    if highlights and best and all(_news_highlights(hit['title']) for hit in best.values()):
+        return []
     # Python sort is stable: preserve the upstream index ranking (BM25,
     # authority, freshness) within equal query-intent relevance tiers.
     ranked=sorted(best.values(),key=lambda r:-r["relevance_tier"])

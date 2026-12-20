@@ -1195,6 +1195,31 @@ class DurableTests(unittest.TestCase):
             dispatch.assert_not_called()
             record.assert_not_called()
 
+    def test_sports_news_alone_does_not_cancel_the_pending_highlights_refresh(self):
+        from backend.mobster.video_provider_admission import persist_public_watch
+        self.service.public_index = True
+        report = ORIGIN+'/watch/report'
+        def publish(db, url, title):
+            persist_public_watch(db, (identity(url),url,url,'media.example.org',title,
+                                      ORIGIN+'/cover.jpg',120,None,None,None,None))
+        with self.connect() as db:
+            publish(db,report,'Local Cricket News Highlights')
+            key,_,_ = self.service.consider(db,'cricket highlights',[])[1]
+            enqueue(db,[URL],2,key)
+            db.execute("UPDATE mobster_video_crawl_source SET watch_after=now()+interval '18 seconds'")
+        with patch.object(self.service,'dispatch') as dispatch:
+            pending = self.search('cricket highlights',kind='refresh')
+            self.assertEqual(pending['results'],[])
+            self.assertEqual(pending['recheck_after_seconds'],25)
+            news = self.search('cricket news highlights',kind='refresh')
+            self.assertEqual([item['url'] for item in news['results']],[report])
+            with self.connect() as db:
+                publish(db,URL,'Hundreds Highlights of cricket')
+            ready = self.search('cricket highlights',kind='refresh')
+            self.assertEqual([item['url'] for item in ready['results']],[URL,report])
+            self.assertIsNone(ready['recheck_after_seconds'])
+            dispatch.assert_not_called()
+
     def test_refresh_cannot_be_a_continuation(self):
         from backend.mobster.search_gateway import parse_search
         for raw in ('q=x&kind=refresh&page=1','q=x&kind=refresh&cursor=invalid',

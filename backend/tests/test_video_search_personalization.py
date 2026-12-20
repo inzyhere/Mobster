@@ -1,7 +1,7 @@
 import json
 import unittest
 from unittest.mock import MagicMock,patch
-from backend.mobster.video_search import row,rank
+from backend.mobster.video_search import identity,row,rank
 from backend.mobster.video_search_personalization import rerank
 from backend.mobster.search_gateway import SearchGateway
 from backend.mobster.video_search_cursor import VideoSearchCursor
@@ -42,6 +42,8 @@ class SearchPersonalizationTests(unittest.TestCase):
             with self.subTest(query=query):
                 report=row(news, 'https://first.example.org/watch/1', provider='Index')
                 match=row(play, 'https://second.example.org/watch/2', provider='Index')
+                self.assertFalse(rank(query,[report]))
+                self.assertFalse(rank(query,[report],semantic_keys={identity(report['url'])}))
                 hits=rank(query,[report,match])
                 self.assertEqual([r['title'] for r in hits],[play,news])
                 self.assertGreater(hits[0]['relevance_tier'],hits[1]['relevance_tier'])
@@ -50,6 +52,9 @@ class SearchPersonalizationTests(unittest.TestCase):
                     self.assertEqual(rerank(hits,query,{},{}),hits)
                 # A news search or a non-sport topic must not lose its literal match.
                 self.assertGreaterEqual(rank(news,[report])[0]['relevance_tier'],85)
+        mixed=row('Cricket Match Highlights and News Highlights',
+                  'https://first.example.org/watch/4',provider='Index')
+        self.assertTrue(rank('cricket highlights',[mixed]))
         election=row('Election news highlights','https://first.example.org/watch/3',provider='Index')
         self.assertEqual(rank('election highlights',[election])[0]['relevance_tier'],60)
 
