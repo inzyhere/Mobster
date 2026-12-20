@@ -3480,3 +3480,19 @@ oldest rather than the newest inventory example and was corrected.
 With ten campaign aliases, two distinct episode identifiers and two
 sensitive fields, three public identities survive. A terminal native
 job suppresses the first identity on restart. All 160 tool tests passed.
+
+### December 20 — offline cycle integration
+
+[PR 169](https://github.com/inzyhere/UniversalVideoExtractor/pull/169)
+merged the independent local discovery cycle, URL helpers and optional
+ordinary sitemap callback at 0229d69. Compared against 2c44c34 before
+merging. The tested and merged trees match. The candidate passed 118
+tool tests and 888 backend tests on disposable PostgreSQL. The 43
+focused checks overlap those counts. Existing callers without the
+callback keep their request behavior. No database migration, operator
+grant, hosted worker or deployment.
+
+Reconciled the two sitemap conflicts on the repair branch by keeping
+its additional declared-video callback and tests alongside the same
+ordinary sitemap behavior. The only resulting file changes against
+2b0dd8f are the canonical README entry and this record.
