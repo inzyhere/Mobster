@@ -250,6 +250,59 @@ class DurableTests(unittest.TestCase):
             self.assertEqual(coverage(db)['unknown'], 1)
             self.assertEqual(coverage(db)['general'], 0)
 
+    def test_retained_titles_share_slots_without_advancing_publisher_or_job_waits(self):
+        ready = 'https://ready.example.org'
+        delayed = 'https://later.example.org'
+        page_url = ready+'/watch/current'
+        retry = delayed+'/watch/retry'
+        pages = [(ORIGIN, ORIGIN+'/watch/'+str(n)) for n in range(40)]
+        pages.extend([(ready, page_url), (delayed, retry)])
+        with self.connect() as db:
+            register(db, ready, watch=True)
+            register(db, delayed, watch=True)
+            import_documents(db, [(identity(url), url, origin, origin[8:], 'Ocean currents',
+                                   origin+'/picture.jpg', 180, None, None, None)
+                                  for origin, url in pages])
+            db.execute("""UPDATE mobster_video_search_document SET observed_at=now()-interval '1 hour'
+                          WHERE watch_url=%s""", (page_url,))
+            after = db.execute("""UPDATE mobster_video_crawl_source SET watch_after=now()+interval '90 seconds'
+                                 WHERE origin=%s RETURNING watch_after""", (ORIGIN,)).fetchone()
+            due = db.execute("""INSERT INTO mobster_video_watch_job(watch_url,origin,due,outcome)
+                                VALUES (%s,%s,now()+interval '1 day','retry') RETURNING due""",
+                             (retry, delayed)).fetchone()
+            ticket = self.service.consider(db, 'ocean currents', [])[1]
+        self.service.prioritize(*ticket)
+        with self.connect() as db:
+            picked = db.execute("""SELECT j.origin,count(*) FROM mobster_video_validation v
+                JOIN mobster_video_watch_job j USING(watch_url)
+                WHERE v.fingerprint=%s GROUP BY j.origin""", (ticket[0],)).fetchall()
+            self.assertEqual(dict(picked), {ORIGIN: 23, ready: 1})
+            self.assertEqual(claim(db)[0], page_url)
+            self.assertIsNone(claim(db))
+            self.assertEqual(db.execute("SELECT watch_after FROM mobster_video_crawl_source WHERE origin=%s",
+                                        (ORIGIN,)).fetchone(), after)
+            self.assertEqual(db.execute("SELECT due FROM mobster_video_watch_job WHERE watch_url=%s",
+                                        (retry,)).fetchone(), due)
+            self.assertEqual(coverage(db)['general'], 0)
+
+    def test_available_retained_title_precedes_a_full_batch_of_busy_publishers(self):
+        origins = ['https://host%d.example.org' % i for i in range(25)]
+        with self.connect() as db:
+            for origin in origins:
+                register(db, origin, watch=True)
+            db.execute("""UPDATE mobster_video_crawl_source SET lease_token=gen_random_uuid(),
+                          lease_until=now()+interval '1 minute' WHERE origin=ANY(%s)""", (origins,))
+            import_documents(db, [(identity(o+'/watch/1'), o+'/watch/1', o, o[8:], 'Ocean currents',
+                                   o+'/picture.jpg', 180, None, None, None) for o in origins+[ORIGIN]])
+            db.execute("""UPDATE mobster_video_search_document SET observed_at=now()-interval '1 hour'
+                          WHERE watch_url=%s""", (URL,))
+            ticket = self.service.consider(db, 'ocean currents', [])[1]
+        self.service.prioritize(*ticket)
+        with self.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM mobster_video_validation").fetchone(), (24,))
+            self.assertEqual(claim(db)[0], URL)
+            self.assertIsNone(claim(db))
+
     def test_existing_unreviewed_document_is_prioritized_even_during_outage(self):
         with self.connect() as db:
             register(db, ORIGIN, watch=True, ratings=True)

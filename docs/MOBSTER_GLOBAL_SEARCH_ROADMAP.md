@@ -70,9 +70,9 @@ freshness without measured evidence.
 The canonical branch includes the Rust extractor and regression fixtures
 (#165, #168), tracking cleanup and publisher sampling (#166, #169), the
 roadmap (#171), the HTTPS verifier (#173) and offline archive rotation
-(#174). The verified online index, Android polling and schema changes
-remain in the draft. Both hosted services still reported 78aeb62 after
-#174. The latest web-only runs are in the [latest observations](#latest-observations).
+(#174) with page and embed recovery (#175). The verified online index,
+Android polling and schema changes remain in the draft. Both hosted
+services still reported 78aeb62 after #175. The latest web-only runs are in the [latest observations](#latest-observations).
 
 | Stage | Measured evidence and remaining work |
 | --- | --- |
@@ -3702,3 +3702,26 @@ previously unseen topics, coverage of local-only requests and actual
 time to a relevant result. Keep news and clips separate from the
 requested format. Stages 7 and 8 still need judged relevance, device
 tests and a coordinated production release.
+
+### December 21, 2026, ready publishers in the demand queue
+
+The gateway can request verification of previously seen titles during
+an outage. A comparison of the deployed schema, both demand workers,
+the queue and the results in runs 35 and 36 exposed a scheduling gap.
+The newest 24 titles could all be from one unavailable publisher. A
+future retry could also consume a slot even though enqueue declined it.
+
+In disposable PostgreSQL the old selection missed the only ready URL
+with 40 newer titles from one waiting publisher and a separate future
+retry. A second case with 25 leased publishers left the worker idle.
+Both now pass. Each publisher gets a turn before the cap, with available
+work preferred within each turn. The 750 ms timeout, 24 nominations,
+retry due times and publisher reservations are unchanged. No hint can
+be served without verification. The repair branch also applies the same
+ordering to its independent hint queue, tested with 25 busy publishers.
+
+Local tests on 360f6fd with this fix passed 904 backend and 150 crawler
+checks. The draft passed 1,062 backend and 170 crawler checks and a
+controlled 3,072 initial observations plus 3,072 revisits on 96 origins.
+This only helps if another relevant candidate exists. The empty-index
+publisher latency and real-world coverage requirements remain open.
