@@ -64,6 +64,50 @@ class SnapshotHintTests(unittest.TestCase):
         html['Head']={'Metas':[{'name':'robots','content':'nofollow'}]}
         self.assertEqual(read(),[])
 
+    def test_link_title_upgrades_an_embed_slug_but_never_uses_opted_out_text(self):
+        from backend.mobster.video_snapshot_hints import extract_hints
+        watch = 'https://www.youtube.com/watch?v=abcdefghijk'
+        embed = {'path':'IFRAME@/src', 'url':'https://www.youtube.com/embed/abcdefghijk'}
+        link = {'path':'A@/href', 'url':watch, 'text':'Tides and coastal erosion'}
+        page = 'https://publisher.example.org/articles/one'
+        for links in ([embed, link], [link, embed]):
+            raw = gzip.compress(record(page, links))
+            titles = {}
+            self.assertEqual(extract_hints(raw, titles=titles), [(watch,False)])
+            self.assertEqual(titles, {watch:link['text']})
+        doc = json.loads(record(page, [link]))
+        html = doc['Envelope']['Payload-Metadata']['HTTP-Response-Metadata']['HTML-Metadata']
+        html['Head'] = {'Metas':[{'name':'robots', 'content':'nosnippet'}]}
+        titles = {}
+        extract_hints(gzip.compress(json.dumps(doc).encode()+b'\n'), titles=titles)
+        self.assertNotIn(link['text'], titles.values())
+
+    def test_duplicate_samples_prefer_publisher_title_over_anchor_or_empty_page(self):
+        from unittest.mock import patch
+        watch = 'https://publisher.example.org/watch/one'
+        anchor = record('https://other.example.org/', [{'path':'A@/href','url':watch,'text':'Click here'}])
+        doc = json.loads(record(watch))
+        html = doc['Envelope']['Payload-Metadata']['HTTP-Response-Metadata']['HTML-Metadata']
+        html['Head'] = {'Title':'Ocean currents'}
+        titled = json.dumps(doc).encode()+b'\n'
+        for rows in ((titled,anchor,record(watch)), (record(watch),titled,anchor)):
+            with self.subTest(order=rows.index(titled)), \
+                    patch('backend.mobster.video_snapshot_hints.choose_wat_paths',return_value=('0','1','2')):
+                titles = {}
+                urls = snapshot_candidates(samples=3, titles=titles,
+                    reader=lambda url,limit: gzip.compress(rows[int(url[-1])]))
+                self.assertEqual(urls,(watch,))
+                self.assertEqual(titles,{watch:'Ocean currents'})
+
+    def test_title_map_respects_the_final_candidate_limit(self):
+        from backend.mobster.video_snapshot_hints import extract_hints
+        watch = 'https://publisher.example.org/watch/one'
+        later = 'https://other.example.org/watch/two'
+        titles = {}
+        self.assertEqual(extract_hints(gzip.compress(record(watch)+record(later)),
+                                       limit=1, titles=titles), [(watch,False)])
+        self.assertEqual(set(titles), {watch})
+
     def test_one_invalid_link_does_not_hide_a_later_watch_link(self):
         links=[{'path':'A@/href','url':'https://[broken'},
                {'path':'A@/href','url':'https://new.example.org/watch/next'}]
