@@ -193,6 +193,39 @@ class DiscoveryCycleTests(unittest.TestCase):
             self.assertFalse(is_watch("https://a.org/"+route))
         self.assertTrue(is_watch("https://a.org/videos/trending-topic-interview"))
 
+    def test_offline_hints_share_tracking_identity_before_fairness_and_restart(self):
+        from video_discovery_cycle import fresh_direct_hints
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            urls=["https://a.org/watch/one?utm_source="+str(i) for i in range(10)]
+            urls+=["https://a.org/watch/secret?session=one","https://a.org/watch/other?%74oken=private",
+                   "https://a.org/watch/two?episode=7&gclid=click","https://a.org/watch/two?episode=8"]
+            public=["https://a.org/watch/one","https://a.org/watch/two?episode=7","https://a.org/watch/two?episode=8"]
+            self.assertEqual(fresh_direct_hints(root,urls),public)
+            with closing(sqlite3.connect(root/"frontier.sqlite")) as db, db:
+                db.execute("CREATE TABLE frontier(url,host,depth,state,discovered_at)")
+                db.execute("CREATE TABLE host_link_edges(source_host,destination_host,last_seen_at)")
+                db.executemany("INSERT INTO frontier VALUES(?,?,?,?,?)",
+                               [(u,"a.org",1,"queued",i) for i,u in enumerate(urls)])
+            self.assertEqual(reviewed_frontier_candidates(root,{"a.org"}),public)
+            inventory=publisher_inventory(root,[],urls)
+            self.assertEqual(len(inventory),1)
+            self.assertEqual(inventory[0]["candidate_observations"],3)
+            self.assertEqual(inventory[0]["example_url"],public[-1])  # newest public observation
+            with closing(sqlite3.connect(root/"frontier.sqlite")) as db, db:
+                db.execute("INSERT INTO frontier VALUES(?,?,?,?,?)",(public[0],"a.org",0,"failed",100))
+            self.assertEqual(fresh_direct_hints(root,urls),public[1:])
+            self.assertEqual(reviewed_frontier_candidates(root,{"a.org"}),public[1:])
+
+    def test_session_hints_do_not_reach_offline_queues_or_review(self):
+        from video_discovery_cycle import is_watch
+        urls=["https://a.org/watch/movie?"+key+"=private" for key in
+              ("token","%73ession","signature","access_token","X-Amz-Credential")]
+        self.assertFalse(any(is_watch(u) for u in urls))
+        self.assertEqual(merge_seeds([urls],{"a.org"}),[])
+        with TemporaryDirectory() as tmp:
+            self.assertEqual(publisher_inventory(tmp,[],urls),[])
+
     def test_observed_time_aliases_share_one_crawl_seed(self):
         from video_discovery_cycle import observed_seed_url
         base="https://www.youtube.com/watch?v=abcdefghijk"

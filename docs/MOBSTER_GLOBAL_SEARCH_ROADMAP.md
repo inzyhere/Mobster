@@ -3464,3 +3464,19 @@ All 234 focused and 158 crawler tests passed. YAML parsing and shell
 syntax checks also passed. The isolated diagnostic now distinguishes a
 fixed set of adapter errors and adds five read-only probes after worker
 shutdown. No extra external submission or time extension.
+
+### December 20 — avoid spending discovery slots on repeated tracked links
+
+Audited the offline publisher inventory, cycle, native frontier,
+acknowledgements and Common Crawl selection at 11e3d1d and 2c44c34
+against the acquisition and release rules. Reused the existing sample
+identity function for direct and observed weak hints before counting
+publisher evidence, checking prior native jobs or allocating host
+slots. Do not carry session-bearing weak links into review. Exact
+source-owned acknowledgements and live validation remain mandatory.
+
+Two new failures reproduced. One assertion initially assumed the
+oldest rather than the newest inventory example and was corrected.
+With ten campaign aliases, two distinct episode identifiers and two
+sensitive fields, three public identities survive. A terminal native
+job suppresses the first identity on restart. All 160 tool tests passed.

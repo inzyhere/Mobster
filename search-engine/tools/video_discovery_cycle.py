@@ -19,7 +19,7 @@ from mobster.video_discovery_urls import canonical_youtube_watch
 from federated_video_catalogue import acknowledge_catalogue
 from public_topic_catalogue import acknowledge_topics
 from lightweight_video_discovery import acknowledge as acknowledge_cdx
-from open_web_video_seeds import WATCH as ARCHIVE_WATCH
+from open_web_video_seeds import WATCH as ARCHIVE_WATCH, candidate_identity
 
 WATCH = re.compile(r"/(?:watch|watch-online|video|videos|episode|episodes|shorts|reels|talks|w)/[^/?]+", re.I)
 MAX_INVENTORY = 200
@@ -36,7 +36,8 @@ def group(host):
 
 
 def is_watch(url):
-    if not candidate_host(url) or not public_url(url) or document_page(url) or is_navigation(url):
+    if (not candidate_host(url) or not public_url(url) or document_page(url)
+            or is_navigation(url) or candidate_identity(url) is None):
         return False
     path = unquote(urlsplit(url).path)
     parts = [p.casefold() for p in path.split("/") if p]
@@ -62,8 +63,8 @@ def is_watch(url):
 def publisher_inventory(data, approved, extra, *, now=None, exploration_limit=0):
     """Read observed links and queued watch URLs; never fetch unknown hosts."""
     now = int(time.time()) if now is None else now
-    reviewed = {group(h) for h in approved}
     approved = set(approved)
+    reviewed = {group(h) for h in approved}
     evidence = defaultdict(set)
     counts = Counter()
     examples = {}
@@ -78,12 +79,16 @@ def publisher_inventory(data, approved, extra, *, now=None, exploration_limit=0)
                     evidence[dst].add(group(src))
             for url,host in db.execute("""SELECT url,host FROM frontier WHERE depth>0
                      AND state IN ('queued','done') ORDER BY discovered_at DESC,url LIMIT 100000"""):
-                if host not in approved and candidate_host(url)==host and is_watch(url) and url not in seen:
+                if host in approved or candidate_host(url)!=host:
+                    continue
+                url=observed_seed_url(url)
+                if url and is_watch(url) and url not in seen:
                     seen.add(url)
                     counts[host]+=1
                     examples.setdefault(host,url)
     for url in extra:
-        host=candidate_host(url)
+        url=observed_seed_url(url)
+        host=candidate_host(url) if url else None
         if host and host not in approved and is_watch(url) and url not in seen:
             seen.add(url)
             counts[host]+=1
@@ -112,7 +117,12 @@ def publisher_inventory(data, approved, extra, *, now=None, exploration_limit=0)
 
 
 def observed_seed_url(url):
-    """Collapse known YouTube time offsets in weak observed-link hints only."""
+    """Normalize weak public observations before counting, scheduling or replay."""
+    if not public_url(url):
+        return None
+    url=candidate_identity(url)
+    if not url:
+        return None
     p=urlsplit(url)
     if p.hostname!="www.youtube.com" or p.path!="/watch":
         return url
@@ -147,7 +157,7 @@ def reviewed_frontier_candidates(data, approved):
                     candidate_host(url)==host and public_url(url) and
                     not document_page(url) and is_watch(url)):
                 seed=observed_seed_url(url)
-                if seed in seen:
+                if not seed or seed in seen:
                     continue
                 # Existing depth-zero jobs own retry and recrawl scheduling.
                 if seed!=url and db.execute(
@@ -167,7 +177,8 @@ def fresh_direct_hints(data, urls):
     completed and terminal failed jobs. Re-enqueue cannot reset these jobs.
     Source-acknowledged inputs retain their independent acknowledgement path.
     """
-    urls=list(dict.fromkeys(urls))
+    # Source-owned sitemap and archive acknowledgements remain exact.
+    urls=list(dict.fromkeys(u for raw in urls if (u:=observed_seed_url(raw))))
     path=Path(data)/"frontier.sqlite"
     if not path.exists() or not urls:
         return urls
