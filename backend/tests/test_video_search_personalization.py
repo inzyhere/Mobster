@@ -32,6 +32,27 @@ class SearchPersonalizationTests(unittest.TestCase):
                                  for r in [rows[0],rows[2],rows[1],rows[3]]]):
             self.assertEqual([r["url"] for r in rerank(rows,"camera",{}, {})],expected)
 
+    def test_sports_highlights_prefer_play_over_news_even_after_personalization(self):
+        for query,news,play in (
+                ('cricket highlights', 'Local Cricket News Highlights', 'Hundreds Highlights of cricket'),
+                ('क्रिकेट की हाइलाइट्स', 'Local Cricket News Highlights', 'Hundreds Highlights of cricket'),
+                ('کرکٹ کی جھلکیاں', 'Local Cricket News Highlights', 'Hundreds Highlights of cricket'),
+                ('football highlights', 'Football News Highlights', 'Football match highlights'),
+                ('tennis highlights', 'Tennis news highlights', 'Tennis final highlights | Sport News')):
+            with self.subTest(query=query):
+                report=row(news, 'https://first.example.org/watch/1', provider='Index')
+                match=row(play, 'https://second.example.org/watch/2', provider='Index')
+                hits=rank(query,[report,match])
+                self.assertEqual([r['title'] for r in hits],[play,news])
+                self.assertGreater(hits[0]['relevance_tier'],hits[1]['relevance_tier'])
+                with patch('backend.mobster.video_search_personalization.engine.rank_candidates',
+                           return_value=[{'url':'indexed-video:'+r['video_id']} for r in hits[::-1]]):
+                    self.assertEqual(rerank(hits,query,{},{}),hits)
+                # A news search or a non-sport topic must not lose its literal match.
+                self.assertGreaterEqual(rank(news,[report])[0]['relevance_tier'],85)
+        election=row('Election news highlights','https://first.example.org/watch/3',provider='Index')
+        self.assertEqual(rank('election highlights',[election])[0]['relevance_tier'],60)
+
     def test_cursor_is_bound_to_account_and_mode(self):
         codec=VideoSearchCursor(b"x"*32)
         a=codec.scope("camera",10,["index"],owner=OWNER)

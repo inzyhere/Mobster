@@ -495,6 +495,25 @@ def contextual_relevance(query,item):
     return None
 
 
+_SPORTS = {'cricket','football','soccer','tennis','basketball','hockey','baseball',
+           'badminton','rugby','volleyball','kabaddi','match','sports'}
+_NEWS = {'news','headlines','समाचार','खबरें','न्यूज़','اخبار','خبریں','نیوز'}
+
+
+def _sports_highlights(terms):
+    concepts={topic_concept(w) or w for w in terms}
+    return ('highlights' in concepts and not concepts.isdisjoint(_SPORTS)
+            and concepts.isdisjoint(_NEWS))
+
+
+def _news_highlights(title):
+    # "News highlights" is a bulletin. A publisher suffix such as
+    # "Match highlights | Sport News" does not identify the format.
+    words=tokens(title)
+    return any(left in _NEWS and topic_concept(right)=='highlights'
+               for left,right in zip(words,words[1:]))
+
+
 def rank(query,rows,*,semantic_keys=(),suggestions=False):
     best={}
     # Similarity alone can confuse short queries in different scripts.
@@ -502,6 +521,7 @@ def rank(query,rows,*,semantic_keys=(),suggestions=False):
     # semantic-only candidate. Keep open vocabulary for unknown subjects.
     terms=tokens(topic_query(query))
     relation=not suggestions and landform_relation(terms)
+    highlights=not suggestions and _sports_highlights(terms)
     anchors={c for w in terms if (c:=topic_concept(w))}
     unknown=[w for w in terms if not topic_concept(w) and
              w not in {'how','what','why','for','with','from','about','latest','exclusive'}]
@@ -541,6 +561,10 @@ def rank(query,rows,*,semantic_keys=(),suggestions=False):
         if score is None and key in semantic_keys and not episode(query) and not any(ch.isdigit() for ch in query):
             score=25
         if score is None: continue
+        if highlights and _news_highlights(item["title"]):
+            # Keep related reports behind complete title, concept and
+            # spelling matches. A report alone cannot satisfy strong demand.
+            score=min(score,29)
         previous=best.get(key)
         if previous is None or score>previous["relevance_tier"]:
             best[key]=dict(item,relevance_tier=score,video_id=hashlib.sha256(key.encode()).hexdigest())
