@@ -8,7 +8,7 @@ import re
 import time
 from urllib.parse import urljoin, urlsplit
 
-from .video_search import (public_url, watch_page, video_navigation_url, document_page,
+from .video_search import (public_url, identity, watch_page, video_navigation_url, document_page,
                            duration_seconds, specific_video_metadata)
 from .video_discovery_urls import discovery_hint_url, canonical_youtube_watch, canonical_public_embed_watch, metadata_only_origin
 from .video_sitemap_crawler import (MAX_ROBOTS, PublisherHTTPError, fetch,
@@ -343,6 +343,25 @@ class WatchPage(HTMLParser):
                 return True
         return False
 
+    def graph_source(self):
+        """Require a distinct player or a single active HTML video source."""
+        keys = ('og:video', 'og:video:url', 'og:video:secure_url')
+        players = set().union(*(self.graph.get(key, ()) for key in keys))
+        if players:
+            player = public_url(next(iter(players))) if len(players) == 1 else None
+            if not player:
+                return None
+            path = urlsplit(player).path.lower()
+            if (identity(player.split('?',1)[0]) == identity(self.url.split('?',1)[0])
+                    or path.endswith(('.mp3','.wav','.jpg','.jpeg','.png','.gif','.webp','.pdf'))
+                    or document_page(player) or video_navigation_url(player)):
+                return None
+            return 'player'
+        if (self.native_count == 1 and self.native_source
+                and self.canonical == [self.url] and len(self.og_types) == 1):
+            return 'native'
+        return None
+
     def observation(self, *, public_metadata=False):
         def reject(reason):
             if public_metadata:
@@ -384,16 +403,26 @@ class WatchPage(HTMLParser):
         player = public_url(video.get('embedUrl')) or public_url(video.get('contentUrl'))
         if not player:
             return reject('missing_player')
-        if player == self.url:
+        corroborated = False
+        if identity(player) == identity(self.url):
             # A link to the page itself cannot establish a video. A separate
             # video file declaration can support public metadata only. Never
             # request, expose or persist that file or upgrade rights or rating.
+            if not public_metadata:
+                return None
             source = public_url(video.get('contentUrl'))
-            if not public_metadata or not native_video_source(source, None, self.url):
-                return reject('self_player')
+            if not native_video_source(source, None, self.url):
+                # Reuse the same independent player evidence as the graph
+                # path only if it names this exact video on this exact page.
+                if (self.denied or not self.primary or self.canonical != [self.url]
+                        or self.graph.get('og:title') != {title} or not self.graph_source()):
+                    return reject('self_player')
+                corroborated = True
         thumb = video_thumbnail(video.get('thumbnailUrl'), title, self.url)
         if not thumb:
             return reject('thumbnail')
+        if corroborated:
+            logging.info('Watch host=%s result=corroborated_player', urlsplit(self.url).hostname)
         rating = video.get('contentRating')
         if video.get('isFamilyFriendly') is not True or rating not in ('TV-G', 'TV-Y', 'G'):
             rating = None
@@ -443,17 +472,10 @@ class WatchPage(HTMLParser):
         thumb = video_thumbnail(single('og:image', 'og:image:secure_url'), title, self.url)
         if not isinstance(title,str) or len(title)>300 or self.native_count > 1:
             return None
-        player_keys = ('og:video','og:video:url','og:video:secure_url')
-        if any(key in self.graph for key in player_keys):
-            player = public_url(single(*player_keys))
-            if not player or player == self.url:
-                return None
-        else:
-            # A single HTML video can supply source evidence when the page
-            # itself declares a primary video and its exact canonical URL.
-            if (self.native_count != 1 or not self.native_source
-                    or self.canonical != [self.url] or len(self.og_types) != 1):
-                return None
+        source = self.graph_source()
+        if not source:
+            return None
+        if source == 'native':
             if 'og:image' not in self.graph and 'og:image:secure_url' not in self.graph:
                 thumb = video_thumbnail(self.native_poster, title, self.url)
             if thumb:

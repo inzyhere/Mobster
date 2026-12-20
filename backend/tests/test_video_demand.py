@@ -147,12 +147,43 @@ class WatchTests(unittest.TestCase):
                         {'url':ORIGIN+'/watch/other'}):
             self.assertIsNone(read(contentUrl=content, **blocked))
 
+    def test_self_reference_can_use_matching_publisher_player_but_never_a_link_alone(self):
+        meta='<meta property="og:title" content="Ocean currents">'
+        player='<meta property="og:video" content="https://player.example.org/embed/1?sig=private">'
+        native='<video src="/stream/1.webm"></video>'
+        def read(extra, **changes):
+            html=page(embedUrl=URL, **changes)+extra
+            self.assertIsNone(parse(html))
+            parser=WatchPage(URL)
+            parser.feed(html)
+            parser.close()
+            return parser.observation(public_metadata=True)
+        for proof in (player, native, player.replace('og:video','og:video:secure_url')):
+            result=read(meta+proof)
+            self.assertEqual((result.title,result.metadata_endpoint,result.duration),('Ocean currents',URL,180))
+            self.assertIsNone(result.rating)
+            self.assertNotIn('sig=private',repr(result))
+        for invalid in (player,meta,meta+player.replace('https://player.example.org/embed/1?sig=private',URL),
+                        meta+player.replace('https://player.example.org/embed/1?sig=private',URL+'?utm_source=test'),
+                        meta+player.replace('https://player.example.org/embed/1?sig=private',URL+'/logo.png'),
+                        meta+player.replace('https://player.example.org/embed/1?sig=private','https://127.0.0.1/'),
+                        meta+player+player.replace('/embed/1','/embed/2'),meta+native+native,
+                        meta+native+player.replace('https://','http://'),
+                        meta+player+'<meta name="robots" content="noindex">',
+                        meta.replace('Ocean currents','Other title')+player, meta+'<template>'+native+'</template>'):
+            with self.subTest(invalid=invalid):
+                self.assertIsNone(read(invalid))
+        for restrictions in ({'isAccessibleForFree':False},{'hasPart':[]},{'regionsAllowed':['US']},
+                             {'requiresSubscription':True},{'url':URL+'2'}):
+            self.assertIsNone(read(meta+player,**restrictions))
+
     def test_structured_failure_logs_only_fixed_categories_and_host(self):
         marker='never-include-in-log'
         for field,value,reason in (
                 ('url', URL+marker, 'identity'),
                 ('name', '', 'title'),
                 ('embedUrl', URL, 'self_player'),
+                ('embedUrl', URL+'?utm_campaign='+marker, 'self_player'),
                 ('embedUrl', {}, 'missing_player'),
                 ('thumbnailUrl', ORIGIN+'/cover.jpg?key='+marker, 'thumbnail'),
                 ('isAccessibleForFree', False, 'access'),
