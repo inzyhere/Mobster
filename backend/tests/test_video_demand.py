@@ -1420,6 +1420,47 @@ class DurableTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM mobster_video_search_document").fetchone(),(0,))
             self.assertEqual(db.execute("SELECT count(*) FROM mobster_video_crawl_source WHERE enabled").fetchone(),(0,))
 
+    def test_public_lookup_overlaps_one_query_free_registry_read_and_reuses_it(self):
+        from backend.mobster import video_provider_admission as admission
+        started = threading.Event()
+        seen = []
+        def registry(url, headers):
+            started.set()
+            return [{'endpoints': []}]
+        def web(word):
+            seen.append(started.wait(1))
+            return []
+        self.service.public_index = True
+        self.service.sources = (Provider('web', web, 10, web_hints=True),)
+        with self.connect() as db:
+            ticket = self.service.consider(db, 'ocean currents', [])[1]
+        with patch.dict(os.environ, {'MOBSTER_FREE_URL_DISCOVERY':'web'}, clear=True), \
+             patch.object(admission, '_registry_cache', (0, ())), \
+             patch('backend.mobster.video_discovery_providers._request', side_effect=registry) as get:
+            self.assertEqual(self.service.discover(*ticket), 'limited')
+            self.assertEqual(seen, [True])
+            self.assertEqual(admission.publisher_video_registry(), [{'endpoints': []}])
+            get.assert_called_once_with('https://oembed.com/providers.json', {})
+        with self.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_watch_job').fetchone(), (0,))
+
+    def test_no_registry_prefetch_for_strict_unconfigured_or_saturated_discovery(self):
+        self.service.public_index = True
+        self.service.sources = (Provider('web', lambda _:[], 10, web_hints=True),)
+        with patch('backend.mobster.video_provider_admission.publisher_video_registry') as registry:
+            for word, settings, capacity in (
+                    ('ocean', {}, 5),
+                    ('currents', {'MOBSTER_FREE_URL_DISCOVERY':'web', 'MOBSTER_WEB_STRICT_ADMISSION':'true'}, 5),
+                    ('coral', {'MOBSTER_FREE_URL_DISCOVERY':'web'}, 0)):
+                with self.connect() as db:
+                    db.execute('DELETE FROM mobster_video_provider_budget')
+                    ticket = self.service.consider(db, word, [])[1]
+                with patch.dict(os.environ, settings, clear=True), \
+                     patch.object(self.service, 'slots', threading.BoundedSemaphore(capacity)):
+                    self.service.discover(*ticket)
+            self.service.network.shutdown(wait=True)
+            registry.assert_not_called()
+
     def test_publisher_check_starts_while_web_lookup_is_pending(self):
         checking = threading.Event()
         def api_check(hit):

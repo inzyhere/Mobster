@@ -317,13 +317,13 @@ class Discovery:
                 RETURNING generation""", (key, generation))
             return bool(cur.fetchone())
 
-    def submit(self, provider, word):
+    def _submit_network(self, operation):
         # Wall-clock expiry of a lookup does not necessarily stop a socket
         # read. Keep unfinished requests in the same concurrency budget.
         if not self.slots.acquire(False):
             return None
         try:
-            task = self.network.submit(lambda: list(provider.lookup(word)))
+            task = self.network.submit(operation)
         except Exception:
             self.slots.release()
             raise
@@ -496,7 +496,16 @@ class Discovery:
                 state = 'partial' if queued_total else 'limited'
                 return state
             allowed = self.reserve_inputs(key, generation)
-            tasks = {task: p for p in allowed if (task := self.submit(p, word)) is not None}
+            tasks = {task: p for p in allowed
+                     if (task := self._submit_network(lambda p=p: list(p.lookup(word)))) is not None}
+            # An official endpoint is still mandatory for metadata-only jobs.
+            # Overlap the fixed, query-free registry read with opted-in web
+            # lookups. Use only a spare slot after all lookups are submitted.
+            grants = os.getenv('MOBSTER_FREE_URL_DISCOVERY', '').split(',')
+            if (self.public_index and os.getenv('MOBSTER_WEB_STRICT_ADMISSION','false').lower() != 'true'
+                    and any(p.web_hints and p.name in grants for p in tasks.values())):
+                from .video_provider_admission import publisher_video_registry
+                self._submit_network(publisher_video_registry)
             successes = 0
             withheld = False
             web_attempts = 0

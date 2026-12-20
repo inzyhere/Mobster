@@ -241,6 +241,9 @@ jobs:
                   pg.cleanup()
           PYTHON
             python -m backend.tests.search_app_smoke
+            # Independent of the live probe. Exercise contention, restart
+            # and withdrawal only against another disposable database.
+            python -m backend.tests.search_frontier_smoke
           else
             python -m pip install --disable-pip-version-check 'duckdb>=1.3,<2'
             python -m unittest discover -s search-engine/tools -v
