@@ -3,10 +3,14 @@ Nonempty structural results are necessary, not proof of relevance or playback.
 """
 import argparse
 import json
+from pathlib import Path
 import sys
 import time
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
+from mobster.video_search import document_page, identity, public_url, video_navigation_url
 
 QUERIES = ("shah rukh khan", "python tutorials", "cricket", "ocean currents", "classical music")
 MAX_BYTES = 2 * 1024 * 1024
@@ -31,9 +35,8 @@ def probe(base, query, opener=urlopen, *, timeout=20, refresh=False):
             return False
         if not isinstance(row.get("url"), str) or not isinstance(row.get("title"), str):
             return False
-        url = urlsplit(row["url"])
-        return (url.scheme == "https" and bool(url.hostname)
-                and not url.username and not url.password
+        return (bool(public_url(row["url"]))
+                and not document_page(row["url"]) and not video_navigation_url(row["url"])
                 and bool(row["title"].strip())
                 and row.get("playback_policy") == "source_page_only")
     if not all(valid(row) for row in rows):
@@ -41,7 +44,13 @@ def probe(base, query, opener=urlopen, *, timeout=20, refresh=False):
     identities = [row.get('video_id') for row in rows]
     if any(not isinstance(key, str) or not key for key in identities) or len(set(identities)) != len(identities):
         raise ValueError('missing or duplicate video identity')
-    return {"query": query, "results": len(rows), "discovery": data.get("discovery"),
+    # The HTTP response supplies its own IDs. Independently check the
+    # serving ranker's normalized watch identities before counting hits.
+    if len({identity(row["url"]) for row in rows}) != len(rows):
+        raise ValueError('duplicate watch URL')
+    domains = sorted({urlsplit(row['url']).hostname.removeprefix('www.') for row in rows})
+    return {"query": query, "results": len(rows), "domains": domains,
+            "relevance_judged": False, "discovery": data.get("discovery"),
             "partial": data.get("partial"), "passed": bool(rows),
             "supports_refresh": "recheck_after_seconds" in data,
             "recheck_after_seconds": data.get("recheck_after_seconds"),
@@ -64,7 +73,18 @@ def progressive_probe(base, query, *, wait_seconds=30, opener=urlopen,
         remaining = wait_seconds - (clock() - started)
         if (deferred or result['passed'] or result['discovery'] not in ('discovering', 'partial')
                 or remaining <= 2 or attempts >= 10):
-            return dict(result, attempts=attempts, elapsed_ms=round((clock()-started)*1000),
+            # A socket timeout is not an end-to-end deadline. Count a
+            # response that arrived too late separately, even on attempt 1.
+            if not result['passed']:
+                phase = 'empty'
+            elif remaining < 0:
+                phase = 'late'
+            elif attempts == 1:
+                phase = 'first'
+            else:
+                phase = 'deferred' if deferred else 'poll'
+            return dict(result, phase=phase, passed=result['passed'] and remaining >= 0,
+                        attempts=attempts, elapsed_ms=round((clock()-started)*1000),
                         first_response_results=first_count, first_response_ms=first_ms,
                         deferred_read=deferred)
         # Once advertised, never fall back to a new submission during a
@@ -101,7 +121,12 @@ def main():
         except Exception as error:
             results.append({"query": query, "passed": False, "error": type(error).__name__})
     passed = all(result["passed"] for result in results)
-    print(json.dumps({"passed": passed, "checks": results}, indent=2))
+    # This is an HTTP smoke test. Distinguish slow and deferred checks
+    # from first-response successes in machine-readable output too.
+    phases = {phase: sum(r.get('phase', 'error') == phase for r in results)
+              for phase in ('first', 'poll', 'deferred', 'late', 'empty', 'error')}
+    print(json.dumps({"passed": passed, "phases": phases, "relevance_judged": False,
+                      "checks": results}, indent=2))
     return 0 if passed else 1
 
 

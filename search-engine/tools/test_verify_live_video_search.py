@@ -26,6 +26,7 @@ class ProgressiveProbeTests(unittest.TestCase):
                                     {'results': [VIDEO], 'discovery': 'partial'}])
         self.assertTrue(result['passed'])
         self.assertEqual(result['attempts'], 2)
+        self.assertEqual(result['phase'], 'poll')
         self.assertEqual(result['titles'], ['Ocean currents'])
         self.assertEqual(len(set(calls)), 1)
 
@@ -45,6 +46,7 @@ class ProgressiveProbeTests(unittest.TestCase):
         self.assertEqual(result['first_response_results'], 0)
         self.assertEqual(result['elapsed_ms'], 18000)
         self.assertTrue(result['deferred_read'])
+        self.assertEqual(result['phase'], 'deferred')
         self.assertTrue(result['passed'])
 
     def test_refresh_cannot_extend_probe_budget_or_restart_submission(self):
@@ -62,6 +64,58 @@ class ProgressiveProbeTests(unittest.TestCase):
         self.assertFalse(result['passed'])
         self.assertEqual(len(calls), 2)
         self.assertLessEqual(result['elapsed_ms'], 5000)
+
+    def test_duplicate_url_even_with_different_id_and_tracking(self):
+        duplicate = {**VIDEO, 'url': VIDEO['url']+'?utm_source=feed', 'video_id': 'two'}
+        with self.assertRaisesRegex(ValueError, 'duplicate'):
+            self.probe([{'results': [VIDEO, duplicate]}])
+
+    def test_rejects_non_public_result_and_reports_distinct_publishers(self):
+        for bad in ('https://media.example.org/news/1', 'https://media.example.org/playlist/1',
+                    'https://localhost/1', 'https://127.0.0.1/1',
+                    'https://user@example.org/a', 'https://media.example.org:99999/watch/1'):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.probe([{'results': [{**VIDEO,'url':bad}]}])
+        same = {**VIDEO,'url':'https://www.media.example.org/watch/2','video_id':'two'}
+        other = {**VIDEO,'url':'https://second.example.org/watch/2','video_id':'three'}
+        result, _ = self.probe([{'results': [VIDEO, same, other]}])
+        self.assertEqual(result['domains'], ['media.example.org','second.example.org'])
+        self.assertEqual(result['phase'], 'first')
+        self.assertFalse(result['relevance_judged'])
+
+    def test_gateway_response_contract_without_network(self):
+        from unittest.mock import MagicMock
+        from urllib.parse import urlsplit
+        from mobster.search_gateway import SearchGateway
+        gateway = SearchGateway(None, enabled=True)
+        gateway.opener = MagicMock()
+        response = gateway.opener.open.return_value.__enter__.return_value
+        response.read.return_value = json.dumps({
+            'query': QUERY, 'page': 0, 'has_more': False,
+            'results': [{**VIDEO, 'duration': '90'}]
+        }).encode()
+        def opener(request, timeout):
+            url = urlsplit(request.full_url)
+            self.assertEqual(url.path, '/v1/search')
+            body = gateway({'PATH_INFO': '/search', 'REQUEST_METHOD': 'GET',
+                            'QUERY_STRING': url.query},
+                           lambda status, headers: self.assertEqual(status, '200 OK'))
+            return io.BytesIO(b''.join(body))
+        result = progressive_probe(BASE, QUERY, opener=opener)
+        self.assertEqual(result['titles'], [VIDEO['title']])
+        self.assertEqual(result['phase'], 'first')
+        self.assertEqual(gateway.opener.open.call_count, 1)
+
+    def test_late_network_completion_never_counts_within_budget(self):
+        elapsed = [0]
+        def opener(request, timeout):
+            elapsed[0] += timeout + 1
+            return io.BytesIO(json.dumps({'query':QUERY,'results':[VIDEO]}).encode())
+        result = progressive_probe(BASE, QUERY, wait_seconds=5, opener=opener,
+                                   clock=lambda:elapsed[0])
+        self.assertEqual(result['results'], 1)
+        self.assertEqual(result['phase'], 'late')
+        self.assertFalse(result['passed'])
 
     def test_duplicate_and_nonvideo_rejected(self):
         for rows in ([VIDEO, VIDEO], [{**VIDEO, 'content_type': 'article'}], [{**VIDEO, 'video_id': None}]):
