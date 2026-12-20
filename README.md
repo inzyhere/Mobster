@@ -33,7 +33,7 @@ Read the [product vision](docs/MOBSTER_PRODUCT_VISION.md) and [universal media p
 | Accounts | Passkey-first native accounts, username identity, profile and private library; guest access and legacy migration paths. |
 | Community | Profiles, follows, people discovery, text/audio posts, blocking and moderation foundations; not all flows are production-verified. |
 | Personalization | Interest-based ranking, explicit feedback, local recommendation controls and optional account synchronization. |
-| Search directory | Shared general-web directory API, provider adapters and experimental Rust search infrastructure; limited upstream quotas. |
+| Video search | Independent open-web video discovery, Rust crawler, persistent frontier and metadata index under development. Provider adapters supply optional leads. |
 
 Live audience expression is designed around **Pulse**: shared, voluntary feelings during a live moment, not a separate reaction counter. Full live and collaboration experiences remain evolving work.
 
@@ -82,10 +82,20 @@ Detection is conditional on permissions and supported inputs. A floating action 
 | Extraction and processing | Python via Chaquopy, yt-dlp, FFmpegKit; optional Firefox WebExtension |
 | Shared backend | Python HTTPS API, WebAuthn/passkeys, opaque sessions, PostgreSQL migrations |
 | Data and storage | PostgreSQL (Neon), S3-compatible object storage, legacy Firebase integrations during migration |
-| Discovery | Provider adapters, ranking, signed continuation cursors where implemented, Rust search/directory components |
+| Discovery | Independent URL discovery, Rust/SQLite crawl frontier, WARC archive, Tantivy indexing, PostgreSQL video serving index, shared ranking and continuation cursors |
 | Hosting | Render backend services; isolated development configuration required |
 
 Architecture is designed for incremental scaling, not claimed to have proven mass-market capacity. Keep provider metadata, playback permissions and download rights separate. Keep credentials and production data on the server.
+
+## Independent video search
+
+Mobster is building a video-only web index. Publisher sitemaps, public links and web index samples supply candidate URLs. A candidate needs current publisher evidence before it can appear in search. The Rust crawler uses a persistent SQLite queue, WARC archives and Tantivy. PostgreSQL serves the verified video index.
+
+**December 20, 2026.** The crawler and sampling changes are merged. The main search repair is still in [draft PR 161](https://github.com/inzyhere/UniversalVideoExtractor/pull/161). The deployed service remains on schema 089. The independent discovery milestone is open.
+
+A disposable replay of 624 public records from 20 publishers recovered 20/20 exact-title controls but answered 0/41 broader queries after filtering unsupported matches. In [live run 33](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50604921359) an empty index produced 0/7 hits on the first response, 3/7 within polling and four delayed hits after 35–100 seconds. The same seven queries returned hits in 8–11 ms once the index had filled. Two top titles left the intended content uncertain.
+
+See the [eight-stage search roadmap](docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md), [search design](docs/MOBSTER_VIDEO_SEARCH_REPLACEMENT.md) and [release checks](search-engine/AUTONOMOUS_SEARCH_RELEASE.md).
 
 ## Roadmap
 
@@ -125,6 +135,8 @@ Android baseline: Android 10 (API 29) or later, target SDK 36, ARM64-v8a. Inspec
 - [Endless feed implementation](docs/MOBSTER_ENDLESS_FEED.md)
 - [Music API](docs/MOBSTER_MUSIC_API.md)
 - [Global web search](docs/MOBSTER_GLOBAL_WEB_SEARCH.md)
+- [Independent video search roadmap](docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md)
+- [Search verification and release notes](search-engine/AUTONOMOUS_SEARCH_RELEASE.md)
 - [Platform extraction](docs/platform-extraction.md)
 
 GitHub Actions APK publishing is restricted to the explicit one-time maintainer release trigger; ordinary pushes and contributions do not build APKs. Local development/testing is permitted under the license. No production deployment is authorized by a contribution.
