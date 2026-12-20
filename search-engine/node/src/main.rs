@@ -811,20 +811,63 @@ fn html_to_text(input: &str) -> String {
     truncate_utf8(&normalized, MAX_BODY_BYTES).to_owned()
 }
 
-fn extract_html_title(input: &str) -> Option<String> {
-    let lower = input.to_ascii_lowercase();
-    let mut search_from = 0usize;
-    while let Some(relative) = lower[search_from..].find("<title") {
-        let start = search_from + relative;
-        let after_name = start + "<title".len();
-        let boundary = lower.as_bytes().get(after_name).copied();
-        if !matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(9) | Some(13) | Some(10)) {
-            search_from = after_name;
+/// One bounded walk for video evidence and metadata. Quoted attributes,
+/// comments, template contents and raw text must not become new elements.
+/// ASCII folding keeps byte offsets valid for the original UTF-8 slices.
+struct MetadataTag<'a> {
+    name: &'a str,
+    tag: &'a str,
+    closing: bool,
+    raw: &'a str,
+}
+
+fn metadata_tags<'a>(input: &'a str, lower: &'a str) -> impl Iterator<Item = MetadataTag<'a>> {
+    let mut position = 0usize;
+    let mut templates = 0usize;
+    std::iter::from_fn(move || loop {
+        let start = position + lower.get(position..)?.find('<')?;
+        if lower[start..].starts_with("<!--") {
+            position = start + 4 + lower[start + 4..].find("-->")? + 3;
             continue;
         }
-        let open_end = find_html_tag_end(input, start)? + 1;
-        let close = lower[open_end..].find("</title")? + open_end;
-        let title = html_to_text(&input[open_end..close]);
+        let closing = lower[start..].starts_with("</");
+        let name_start = start + 1 + usize::from(closing);
+        let initial = *lower.as_bytes().get(name_start)?;
+        if !initial.is_ascii_alphabetic() && !matches!(initial, b'!' | b'?') {
+            position = start + 1;
+            continue;
+        }
+        let end = find_html_tag_end(input, start)?;
+        position = end + 1;
+        let name = lower[name_start..end].split(|c: char| c.is_ascii_whitespace() || c == '/').next()?;
+        if name == "template" {
+            templates = if closing { templates.saturating_sub(1) } else { templates + 1 };
+            continue;
+        }
+        let mut raw = "";
+        if !closing && matches!(name, "script" | "style" | "textarea" | "title" | "noscript" | "iframe" | "xmp" | "noembed" | "noframes") {
+            let close = find_raw_text_close(lower, position, name);
+            raw = &input[position..close.unwrap_or(input.len())];
+            position = match close {
+                Some(index) => find_html_tag_end(input, index)? + 1,
+                None if name == "iframe" => input.len(),
+                None => return None,
+            };
+        }
+        if templates == 0 {
+            return Some(MetadataTag { name, tag: &input[start..=end], closing, raw });
+        }
+    })
+}
+
+fn metadata_elements<'a>(input: &'a str, lower: &'a str, name: &'static str) -> impl Iterator<Item = MetadataTag<'a>> {
+    metadata_tags(input, lower).filter(move |element| !element.closing && element.name == name)
+}
+
+fn extract_html_title(input: &str) -> Option<String> {
+    let lower = input.to_ascii_lowercase();
+    if let Some(element) = metadata_elements(input, &lower, "title").next() {
+        let title = html_to_text(element.raw);
         let title = title.trim();
         if title.is_empty() { return None; }
         return Some(truncate_utf8(title, MAX_TITLE_BYTES).to_owned());
@@ -835,19 +878,9 @@ fn extract_html_title(input: &str) -> Option<String> {
 
 fn extract_html_description(input: &str) -> Option<String> {
     let lower = input.to_ascii_lowercase();
-    let mut search_from = 0usize;
     let mut open_graph = None;
     let mut twitter = None;
-    while let Some(relative) = lower.get(search_from..)?.find("<meta") {
-        let start = search_from + relative;
-        let boundary = lower.as_bytes().get(start + 5).copied();
-        if !matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n')) {
-            search_from = start + 5;
-            continue;
-        }
-        let end = find_html_tag_end(input, start)?;
-        let tag = &input[start..=end];
-        search_from = end + 1;
+    for MetadataTag { tag, .. } in metadata_elements(input, &lower, "meta") {
         let name = html_attribute(tag, "name").unwrap_or("").trim();
         let property = html_attribute(tag, "property").unwrap_or("").trim();
         let key = if name.eq_ignore_ascii_case("description") { 1 }
@@ -871,17 +904,7 @@ fn extract_html_description(input: &str) -> Option<String> {
 
 fn extract_html_social_title(input: &str) -> Option<String> {
     let lower = input.to_ascii_lowercase();
-    let mut search_from = 0usize;
-    while let Some(relative) = lower.get(search_from..)?.find("<meta") {
-        let start = search_from + relative;
-        let boundary = lower.as_bytes().get(start + 5).copied();
-        if !matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n')) {
-            search_from = start + 5;
-            continue;
-        }
-        let end = find_html_tag_end(input, start)?;
-        let tag = &input[start..=end];
-        search_from = end + 1;
+    for MetadataTag { tag, .. } in metadata_elements(input, &lower, "meta") {
         if !html_attribute(tag, "property").is_some_and(|value| value.eq_ignore_ascii_case("og:title")) {
             continue;
         }
@@ -987,31 +1010,14 @@ fn jsonld_has_video_object(value: &serde_json::Value) -> bool {
     }
 }
 
-/// Parse actual JSON-LD script blocks instead of matching arbitrary page text.
-/// This avoids classifying pages whose visible text merely mentions
-/// "VideoObject" and "contentUrl" as video pages.
-fn html_has_jsonld_video_object(input: &str) -> bool {
-    let lower = input.to_ascii_lowercase();
-    let mut search_from = 0usize;
-    while let Some(relative) = lower.get(search_from..).and_then(|tail| tail.find("<script")) {
-        let start = search_from + relative;
-        let Some(open_end) = find_html_tag_end(input, start) else { break };
-        let tag = &input[start..=open_end];
-        search_from = open_end + 1;
-        let script_type = html_attribute(tag, "type").unwrap_or("").trim();
-        if !script_type.eq_ignore_ascii_case("application/ld+json") { continue; }
-        let Some(close_start) = find_raw_text_close(&lower, search_from, "script") else { break };
-        let Some(close_end) = find_html_tag_end(input, close_start) else { break };
-        let json = input[search_from..close_start].trim();
-        search_from = close_end + 1;
-        if json.len() > 256 * 1024 { continue; }
-        if serde_json::from_str::<serde_json::Value>(json)
-            .is_ok_and(|value| jsonld_has_video_object(&value))
-        {
-            return true;
-        }
+fn video_jsonld(element: &MetadataTag<'_>) -> Option<serde_json::Value> {
+    if element.name != "script" || element.closing ||
+        !html_attribute(element.tag, "type")?.trim().eq_ignore_ascii_case("application/ld+json") {
+        return None;
     }
-    false
+    let json = element.raw.trim();
+    if json.len() > 256 * 1024 { return None; }
+    serde_json::from_str(json).ok()
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1098,12 +1104,7 @@ fn safe_metadata_url(value: Option<String>) -> Option<String> {
 fn extract_open_graph_video_metadata(input: &str) -> VideoMetadata {
     let lower = input.to_ascii_lowercase();
     let mut metadata = VideoMetadata::default();
-    let mut position = 0usize;
-    while let Some(relative) = lower.get(position..).and_then(|tail| tail.find("<meta")) {
-        let start = position + relative;
-        let Some(end) = find_html_tag_end(input, start) else { break };
-        let tag = &input[start..=end];
-        position = end + 1;
+    for MetadataTag { tag, .. } in metadata_elements(input, &lower, "meta") {
         let key = html_attribute(tag, "property").or_else(|| html_attribute(tag, "name")).unwrap_or("").trim().to_ascii_lowercase();
         let value = html_attribute(tag, "content").map(html_escape::decode_html_entities).map(|text| text.trim().to_owned()).filter(|text| !text.is_empty());
         match key.as_str() {
@@ -1211,19 +1212,8 @@ fn extract_html_video_metadata_for_page(input: &str, page_url: Option<&str>) -> 
     let lower = input.to_ascii_lowercase();
     let mut videos = Vec::new();
     let mut seen_video_identities: Vec<String> = Vec::new();
-    let mut search_from = 0usize;
-    while let Some(relative) = lower.get(search_from..).and_then(|tail| tail.find("<script")) {
-        let start = search_from + relative;
-        let Some(open_end) = find_html_tag_end(input, start) else { break };
-        let tag = &input[start..=open_end];
-        search_from = open_end + 1;
-        if !html_attribute(tag, "type").unwrap_or("").trim().eq_ignore_ascii_case("application/ld+json") { continue; }
-        let Some(close_start) = find_raw_text_close(&lower, search_from, "script") else { break };
-        let Some(close_end) = find_html_tag_end(input, close_start) else { break };
-        let json = input[search_from..close_start].trim();
-        search_from = close_end + 1;
-        if json.len() > 256 * 1024 { continue; }
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else { continue };
+    for element in metadata_elements(input, &lower, "script") {
+        let Some(value) = video_jsonld(&element) else { continue };
         let mut found = Vec::new();
         collect_jsonld_videos(&value, &mut found);
         for video in found {
@@ -1257,18 +1247,8 @@ fn extract_html_video_metadata_for_page(input: &str, page_url: Option<&str>) -> 
     // poster only; never persist the media src from <video> or <source>.
     let mut poster_videos = Vec::new();
     let mut seen_poster_urls: Vec<String> = Vec::new();
-    let mut poster_search_from = 0usize;
-    while poster_videos.len() < MAX_VIDEO_OBJECTS_PER_PAGE {
-        let Some(relative) = lower.get(poster_search_from..).and_then(|tail| tail.find("<video")) else { break };
-        let start = poster_search_from + relative;
-        let boundary = lower.as_bytes().get(start + "<video".len()).copied();
-        if !matches!(boundary, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\t') | Some(b'\r') | Some(b'\n')) {
-            poster_search_from = start + "<video".len();
-            continue;
-        }
-        let Some(end) = find_html_tag_end(input, start) else { break };
-        let tag = &input[start..=end];
-        poster_search_from = end + 1;
+    for MetadataTag { tag, .. } in metadata_elements(input, &lower, "video") {
+        if poster_videos.len() >= MAX_VIDEO_OBJECTS_PER_PAGE { break; }
         let Some(poster) = html_attribute(tag, "poster")
             .map(html_escape::decode_html_entities)
             .map(|value| value.trim().to_owned())
@@ -1319,12 +1299,8 @@ fn primary_video_page(input: &str, url: &str, entries: &[(String, VideoMetadata)
     if parts.iter().any(|part|blocked.contains(part)) { return false; }
     let mut explicit_video=false;
     let lower=input.to_ascii_lowercase();
-    let mut cursor=0usize;
-    while let Some(relative)=lower.get(cursor..).and_then(|tail|tail.find("<meta")) {
-        let start=cursor+relative;
-        let Some(end)=find_html_tag_end(input,start) else { break };
-        let tag=&input[start..=end]; cursor=end+1;
-        let key=html_attribute(tag,"property").or_else(||html_attribute(tag,"name")).unwrap_or("").to_ascii_lowercase();
+    for MetadataTag { tag, .. } in metadata_elements(input, &lower, "meta") {
+        let key=html_attribute(tag,"property").or_else(||html_attribute(tag,"name")).unwrap_or("").trim().to_ascii_lowercase();
         let value=html_attribute(tag,"content").unwrap_or("").trim().to_ascii_lowercase();
         if key=="og:type" {
             // Contradictory non-video page types cannot establish a primary video.
@@ -1348,40 +1324,16 @@ fn primary_video_page(input: &str, url: &str, entries: &[(String, VideoMetadata)
 
 fn html_has_video_metadata(input: &str) -> bool {
     let lower = input.to_ascii_lowercase();
-    if html_has_jsonld_video_object(input) {
-        return true;
-    }
-
-    // Follow element context in one pass: a source nested in <video>
-    // is video evidence even when its URL has no extension or MIME hint.
-    // Do not interpret source tags inside scripts or comments as elements.
-    let mut position = 0usize;
     let mut media_context = "";
-    while let Some(relative) = lower.get(position..).and_then(|tail| tail.find('<')) {
-        let start = position + relative;
-        if lower[start..].starts_with("<!--") {
-            let Some(close) = lower[start+4..].find("-->") else { break };
-            position = start + 4 + close + 3;
-            continue;
+    for element in metadata_tags(input, &lower) {
+        if video_jsonld(&element).as_ref().is_some_and(jsonld_has_video_object) {
+            return true;
         }
-        let Some(end) = find_html_tag_end(input, start) else { break };
-        let tag = &input[start..=end];
-        position = end + 1;
-        let tag_source = lower[start+1..end].trim_start();
-        let closing = tag_source.starts_with('/');
-        let name = tag_source.trim_start_matches('/').trim_start()
-            .split(|ch: char| ch.is_ascii_whitespace() || ch == '/')
-            .next().unwrap_or("");
+        let MetadataTag { tag, name, closing, .. } = element;
         if closing {
             if matches!(name, "video" | "audio" | "picture") && media_context == name {
                 media_context = "";
             }
-            continue;
-        }
-        if matches!(name, "script" | "style" | "textarea" | "title") {
-            let Some(close) = find_raw_text_close(&lower, position, name) else { break };
-            let Some(close_end) = find_html_tag_end(input, close) else { break };
-            position = close_end + 1;
             continue;
         }
         if matches!(name, "video" | "audio" | "picture") {
@@ -4041,6 +3993,39 @@ mod tests {
         assert_eq!(videos.len(), 2);
         assert_eq!(videos[0].title.as_deref(), Some("First clip"));
         assert_eq!(videos[1].title.as_deref(), Some("Second clip"));
+    }
+
+    #[test]
+    fn inert_markup_cannot_grant_or_veto_primary_video_admission() {
+        let url = "https://example.org/programs/ocean";
+        let evidence = r#"<meta property="og:title" content="Ocean"><meta property="og:image" content="https://example.org/cover.jpg"><video src="https://example.org/clip.mp4"></video>"#;
+        let kind = r#"<meta property="og:type" content="video.episode">"#;
+        let entries = extract_html_video_metadata_for_page(evidence, Some(url))
+            .into_iter().map(|m| (url.to_owned(), m)).collect::<Vec<_>>();
+        for fake in [format!("<!--{kind}-->"), format!("<script>let sample = '{kind}'</script>"),
+            format!("<template><template>{kind}</template></template>"),
+            format!("<div data-example='{kind}'></div>"), kind.replace("<meta ", "<metadata ")] {
+            assert!(!primary_video_page(&format!("{fake}{evidence}"), url, &entries), "{fake}");
+            let negative = fake.replace("video.episode", "article");
+            assert!(primary_video_page(&format!("{negative}{kind}{evidence}"), url, &entries), "{negative}");
+        }
+    }
+
+    #[test]
+    fn inert_metadata_cannot_supply_scripts_names_or_posters() {
+        let ld = r#"<script type="application/ld+json">{"@type":"VideoObject","name":"Fake","contentUrl":"https://example.org/example.mp4"}</script>"#;
+        let og = r#"<meta property="og:title" content="Fake"><video poster="https://example.org/fake.jpg" src="https://example.org/fake.mp4">"#;
+        let real = r#"<meta property="og:title" content="Real"><video poster="/real.jpg" src="https://example.org/real.mp4">"#;
+        for hidden in [format!("<!--{ld}{og}-->"), format!("<textarea>{ld}{og}</textarea>"),
+            format!("<template>{ld}{og}</template>"), format!("<style>{ld}{og}</style>"),
+            format!("<div data-example='{ld}{og}'></div>")] {
+            assert!(!html_has_video_metadata(&hidden));
+            let found = extract_html_video_metadata_for_page(&format!("{hidden}{real}"), Some("https://example.org/watch/1"));
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].title.as_deref(), Some("Real"));
+            assert_eq!(found[0].thumbnail_url.as_deref(), Some("https://example.org/real.jpg"));
+            assert!(html_has_video_metadata(&format!("{hidden}{ld}")));
+        }
     }
 
     #[test]

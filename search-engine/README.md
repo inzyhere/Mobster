@@ -22,6 +22,24 @@ Each node owns its crawler, durable document archive, local full-text index, ran
 
 The source includes a local crawler, WARC archive, Tantivy index and loopback API. It also includes a continuous single-worker crawler command and safe index rebuild from WARC. Peer federation is implemented in source for signed challenge-response, signed search requests/responses, DNS-pinned HTTPS transport, explicitly trusted peers, bounded fan-out and reciprocal-rank fusion. It is not publicly reachable: the node rejects non-loopback binding, no live peer or production seed directory is configured, and shard replication is not implemented. A standalone directory server binary now exists in source but has not been deployed or independently verified. The Android Web tab has a native client scaffold, but no public HTTPS endpoint is configured. Source implementation is not proof of compilation, test execution, production readiness or global coverage.
 
+## Primary video evidence in crawler snapshots
+
+On 2026-12-20 we traced WARC replay, video metadata extraction, the primary
+marker and the snapshot reader against the canonical branch at 11ffd129
+and the search repair at 365f330. Two regression tests reproduced false
+evidence from HTML comments and example markup. A shared element walk now
+keeps comments, template contents, quoted attributes and raw text out of
+video evidence, titles, posters and Open Graph page types. A real JSON-LD
+script is still parsed within the existing size limit. Single-video checks
+also distinguish video sources from audio, picture and profile pages.
+Snapshot rows can carry an optional bounded description. The existing
+reader accepts the additive field.
+
+All 236 search-node and 18 directory tests passed on the isolated canonical
+change and on the repair branch. This checks local admission and export.
+It does not establish live query coverage, publisher rights, safety
+classification or deployment readiness. Search rollout stays separate.
+
 ## Android Web search provider (MVP)
 
 The Android Web tab uses the configured Mobster HTTPS search endpoint for native indexed listings. Mwmbl is disabled by default and excluded from release builds. Explicitly enabling `MOBSTER_ALLOW_EXPERIMENTAL_MWMBL=true` in a debug build permits first-page Mwmbl results, separately attributed and deduplicated by URL. Web suggestions use only the configured Mobster endpoint. When the index is absent, unavailable, or returns no pages, the user can explicitly open a DuckDuckGo results page in Mobster Browser. This is external browser navigation, not an API integration, crawler, or native Mobster listing. No external browser search query is sent without the user's action.
