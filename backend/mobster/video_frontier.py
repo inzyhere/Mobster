@@ -143,7 +143,9 @@ def promote_discovery_hints(db, terms, fingerprint, *, discovery_landing=False):
         # 750 ms transaction-local statement timeout.
         cur.execute(f"""WITH matched AS (
             SELECT j.watch_url,j.due,
-                row_number() OVER (PARTITION BY j.origin ORDER BY j.due,j.watch_url) AS pos
+                greatest(s.watch_after,s.lease_until,j.lease_until)>statement_timestamp() AS delayed,
+                row_number() OVER (PARTITION BY j.origin ORDER BY
+                    coalesce(j.lease_until>statement_timestamp(),false),j.due,j.watch_url) AS pos
             FROM mobster_video_watch_job j
             JOIN mobster_video_crawl_source s USING(origin)
             WHERE s.enabled AND s.watch_allowed AND j.due<=statement_timestamp()
@@ -154,7 +156,7 @@ def promote_discovery_hints(db, terms, fingerprint, *, discovery_landing=False):
                 JOIN mobster_video_search_safety_review r USING(canonical_key)
                 WHERE d.watch_url=j.watch_url AND r.classification IN ('blocked','restricted'))
         )
-        SELECT watch_url FROM matched WHERE pos<=128 ORDER BY pos,due,watch_url LIMIT 128""", params)
+        SELECT watch_url FROM matched WHERE pos<=128 ORDER BY pos,delayed,due,watch_url LIMIT 128""", params)
         urls = [url for url, in cur.fetchall()]
     return enqueue(db, urls, 2, fingerprint, metadata_evidence=True,
                    discovery_landing=discovery_landing)
