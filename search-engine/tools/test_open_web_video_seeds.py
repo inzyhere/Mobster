@@ -1,4 +1,5 @@
 import tempfile
+import shutil
 import re
 from pathlib import Path
 import unittest
@@ -46,6 +47,36 @@ class OpenWebSeedsTests(unittest.TestCase):
             rows = select_candidates(db,[file],10,1)
             self.assertEqual({domain for _,domain in rows},{"one.org","two.org","five.org","eight.org"})
             self.assertEqual(len(rows),4)
+
+    @unittest.skipIf(duckdb is None, "optional DuckDB not installed")
+    def test_rotation_deduplicates_tracking_and_fragments_before_domain_limit(self):
+        with tempfile.TemporaryDirectory() as tmp, duckdb.connect() as db:
+            file = Path(tmp)/"index.parquet"
+            db.execute("""CREATE TABLE captures(url VARCHAR,url_host_registered_domain VARCHAR,
+                fetch_time TIMESTAMP,fetch_status INTEGER,content_mime_type VARCHAR,
+                url_protocol VARCHAR,url_path VARCHAR,url_query VARCHAR)""")
+            base = 'https://one.org/watch?v='
+            for tail in ['a&utm_source=one','a#section','a&fbclid=ads','b&part=2',
+                         'b&part=3&utm_campaign=old','a&access_token=private','a&signature=signed','a&%ff=invalid']:
+                db.execute("INSERT INTO captures VALUES (?, 'one.org', now(),200,'text/html','https','/watch',?)",
+                           [base+tail,'v='+tail.split('#')[0]])
+            db.execute("COPY captures TO '"+str(file)+"' (FORMAT PARQUET)")
+            expected = [(base+'b&part=2','one.org'), (base+'b&part=3','one.org')]
+            excluded = [base+'a&UTM_medium=old#tag']
+            self.assertCountEqual(select_candidates(db,[file],2,2,excluded=excluded),expected)
+            if binary := shutil.which('duckdb'):
+                self.assertCountEqual(select_candidates_cli(binary,[file],2,2,excluded=excluded),expected)
+                self.assertEqual(select_candidates_cli(binary,[file],2,2,
+                    excluded=excluded+[u for u,_ in expected]),[])
+
+    def test_export_rejects_temporary_credential_queries_and_keeps_public_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp)/'seeds.txt'
+            base = 'https://example.org/watch?v=abc'
+            candidates = [base+suffix for suffix in ('&token=temporary','&%73ession=secret',
+                '&X-Amz-Signature=signed','&utm_source=social#section','&fbclid=abc','&part=2')]
+            export_candidates([(url,'example.org') for url in candidates],output)
+            self.assertEqual(output.read_text().splitlines(),[base,base+'&part=2'])
 
     def test_cli_uses_same_query_and_escapes_paths(self):
         def run(args,**kwargs):

@@ -17,6 +17,41 @@ MAX_PARTITIONS=32
 SUPPLEMENT="seeds-supplement-v1.txt"
 
 
+def rotation_state(directory, crawl):
+    """Validate the same completed partitions on resume and cache reads."""
+    if directory.is_symlink():
+        raise ValueError("invalid dataset directory")
+    checkpoint=directory/"rotation.json"
+    if checkpoint.is_symlink():
+        raise ValueError("invalid dataset checkpoint")
+    if not checkpoint.exists():
+        return {"crawl":crawl,"completed":[]}
+    if not checkpoint.is_file():
+        raise ValueError("invalid dataset checkpoint")
+    with checkpoint.open("rb") as stream:
+        raw=stream.read(65537)
+    if len(raw)>65536:
+        raise ValueError("oversized rotation checkpoint")
+    state=json.loads(raw)
+    if not isinstance(state,dict) or state.get("crawl")!=crawl:
+        raise ValueError("invalid rotation collection")
+    completed=state.get("completed")
+    if not isinstance(completed,list) or len(completed)>MAX_PARTITIONS:
+        raise ValueError("invalid rotation checkpoint")
+    for i,item in enumerate(completed):
+        name=f"partition-{i:03d}"
+        if (not isinstance(item,dict) or item.get("directory")!=name
+                or not isinstance(item.get("source"),str) or not item["source"]
+                or type(item.get("candidates")) is not int
+                or not 0<=item["candidates"]<=5000):
+            raise ValueError("invalid completed partition")
+        partition=directory/name
+        seeds=partition/"seeds.txt"
+        if partition.is_symlink() or seeds.is_symlink() or not seeds.is_file():
+            raise ValueError("completed dataset seeds unavailable")
+    return state
+
+
 def cached_seed_files(work):
     """Find completed local rotation inputs, without acquiring any data.
 
@@ -32,34 +67,10 @@ def cached_seed_files(work):
     for directory in sorted(root.iterdir()):
         if not CRAWL.fullmatch(directory.name) or not directory.is_dir():
             continue
-        if directory.is_symlink():
-            raise ValueError("invalid dataset directory")
-        checkpoint=directory/"rotation.json"
-        if not checkpoint.exists():
-            continue
-        if checkpoint.is_symlink():
-            raise ValueError("invalid dataset checkpoint")
-        with checkpoint.open("rb") as stream:
-            raw=stream.read(65537)
-        if len(raw)>65536:
-            raise ValueError("oversized rotation checkpoint")
-        state=json.loads(raw)
-        if not isinstance(state,dict) or state.get("crawl")!=directory.name:
-            raise ValueError("invalid rotation collection")
-        completed=state.get("completed")
-        if not isinstance(completed,list) or len(completed)>MAX_PARTITIONS:
-            raise ValueError("invalid rotation checkpoint")
-        for i,item in enumerate(completed):
-            name=f"partition-{i:03d}"
-            if (not isinstance(item,dict) or item.get("directory")!=name
-                    or type(item.get("candidates")) is not int
-                    or not 0<=item["candidates"]<=5000):
-                raise ValueError("invalid completed partition")
-            partition=directory/name
-            seeds=partition/"seeds.txt"
-            if partition.is_symlink() or seeds.is_symlink() or not seeds.is_file():
-                raise ValueError("completed dataset seeds unavailable")
-            paths.append(seeds.resolve())
+        state=rotation_state(directory,directory.name)
+        for item in state["completed"]:
+            partition=directory/item["directory"]
+            paths.append((partition/"seeds.txt").resolve())
             supplement=partition/SUPPLEMENT
             if supplement.is_symlink():
                 raise ValueError("invalid supplemental seeds")
@@ -108,7 +119,7 @@ def supplement_cached_seeds(work, *, extract=select_candidates_cli):
         source=entry["path"]
         prefix=f"cc-index/table/cc-main/warc/crawl={crawl}/subset=warc/"
         name=Path(source).name
-        state=json.loads((directory.parent/"rotation.json").read_text())
+        state=rotation_state(directory.parent,crawl)
         index=int(directory.name.removeprefix("partition-"))
         if (not source.startswith(prefix) or source!=prefix+name
                 or not name.startswith("part-") or not name.endswith(".parquet")
@@ -159,12 +170,8 @@ def rotate(work,crawl,*,max_mib=768,max_partitions=4,existing=(),download=acquir
     work=Path(work)
     work.mkdir(parents=True,exist_ok=True)
     state_path=work/"rotation.json"
-    state=json.loads(state_path.read_text()) if state_path.exists() else {"crawl":crawl,"completed":[]}
-    if state["crawl"]!=crawl:
-        raise ValueError("use a separate rotation directory for a different crawl")
+    state=rotation_state(work,crawl)
     completed=state["completed"]
-    if not isinstance(completed,list) or len(completed)>MAX_PARTITIONS:
-        raise ValueError("invalid rotation checkpoint")
     # Reuse existing sample plans as exclusions, without reading/downloading
     # their data or changing those directories.
     excluded=set()
@@ -177,6 +184,8 @@ def rotate(work,crawl,*,max_mib=768,max_partitions=4,existing=(),download=acquir
     if len(completed)>=max_partitions:
         return [work/item["directory"]/"seeds.txt" for item in completed]
     directory=work/f"partition-{len(completed):03d}"
+    if directory.is_symlink() or (directory/"seeds.txt").is_symlink():
+        raise ValueError("invalid unfinished partition")
     directory.mkdir(exist_ok=True)
     if shutil.disk_usage(work).free<(max_mib+1024)*MIB:
         raise RuntimeError("dataset rotation paused: disk reserve")

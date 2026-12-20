@@ -63,6 +63,8 @@ class DatasetRotationTests(unittest.TestCase):
                     {"source":"part.parquet","directory":name,"candidates":1}]}))
                 with self.assertRaises(ValueError):
                     cached_seed_files(work)
+                with self.assertRaises(ValueError):
+                    rotate(directory,directory.name,max_partitions=1)
             partition=directory/"partition-000"
             partition.mkdir()
             external=work/"external.txt"
@@ -70,7 +72,19 @@ class DatasetRotationTests(unittest.TestCase):
             (partition/"seeds.txt").symlink_to(external)
             with self.assertRaises(ValueError):
                 cached_seed_files(work)
+            with self.assertRaises(ValueError):
+                rotate(directory,directory.name,max_partitions=1)
 
+    def test_interrupted_rotation_checks_its_next_directory_before_download(self):
+        with TemporaryDirectory() as tmp:
+            directory=Path(tmp)/"collection"
+            directory.mkdir()
+            other=Path(tmp)/"elsewhere"
+            other.mkdir()
+            (directory/"partition-000").symlink_to(other,target_is_directory=True)
+            with self.assertRaises(ValueError):
+                rotate(directory,"CC-MAIN-2026-47",download=lambda *a,**kw:self.fail("unexpected download"))
+            self.assertEqual(list(other.iterdir()),[])
 
     def test_supplement_reuses_completed_parquet_once_and_preserves_baseline(self):
         from video_dataset_rotation import supplement_cached_seeds, SUPPLEMENT

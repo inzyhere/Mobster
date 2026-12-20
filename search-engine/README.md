@@ -40,6 +40,29 @@ change and on the repair branch. This checks local admission and export.
 It does not establish live query coverage, publisher rights, safety
 classification or deployment readiness. Search rollout stays separate.
 
+## Sampling public watch URLs from retained partitions
+
+The offline Common Crawl sampler supports a bounded second pass over a
+completed partition. The original sample remains intact. It excludes
+previously sampled identities before balancing by domain. Fragments
+and known tracking parameters do not consume extra slots. Public video
+and part identifiers remain distinct. Known credential fields exclude
+the URL. A candidate still needs independent live verification.
+
+Resume and cache reads validate the same rotation checkpoint, expected
+partition names and seed files. Temporary download failures retain the
+partial file and expose a retry delay. The caller remains responsible
+for scheduling retries. No service, database or recurring job is enabled
+by these helpers.
+
+On 2026-12-20 we compared canonical 0b11dea with the independent repair
+at f9d95f1. Regression tests reproduced duplicate tracking variants,
+temporary query fields in exports and inconsistent checkpoint checks.
+The canonical subset passed all 100 tool tests with DuckDB Python 1.3.0
+and 1.5.6, including a native CLI 1.5.6 comparison. The repair branch
+passed 158 tool tests. These checks used local Parquet fixtures. They
+measure selection and recovery, not public search coverage.
+
 ## Android Web search provider (MVP)
 
 The Android Web tab uses the configured Mobster HTTPS search endpoint for native indexed listings. Mwmbl is disabled by default and excluded from release builds. Explicitly enabling `MOBSTER_ALLOW_EXPERIMENTAL_MWMBL=true` in a debug build permits first-page Mwmbl results, separately attributed and deduplicated by URL. Web suggestions use only the configured Mobster endpoint. When the index is absent, unavailable, or returns no pages, the user can explicitly open a DuckDuckGo results page in Mobster Browser. This is external browser navigation, not an API integration, crawler, or native Mobster listing. No external browser search query is sent without the user's action.

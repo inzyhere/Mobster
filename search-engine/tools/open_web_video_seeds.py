@@ -26,20 +26,57 @@ DOCUMENT = r'/(wiki|blog|blogs|article|articles|news|forums|forum|community|post
 SENSITIVE = r'(^|[^a-z0-9])(adult|porn|xxx|sex|nude|nsfw|fetish|erotic|escort)([^a-z0-9]|$)'
 
 
+# Keep this list aligned with the Rust frontier's canonicalize_discovery_url.
+# Only known analytics are removed. Do not rewrite a signed URL as public.
+TRACKING = r'^(utm_|(fbclid|gclid|dclid|msclkid|mc_cid|mc_eid|igshid)$)'
+CREDENTIAL = r'^(token|access_token|refresh_token|api_key|apikey|password|auth|authorization|session|sessionid|signature|sig|x-amz-signature|x-amz-credential|x-goog-signature|x-goog-credential)$'
+
+
+def candidate_identity(url):
+    base, _, query = url.partition('#')[0].partition('?')
+    kept = []
+    for field in query.split('&'):
+        try:
+            name = unquote(field.partition('=')[0], errors="strict").casefold()
+        except UnicodeDecodeError:
+            return None
+        if re.match(CREDENTIAL, name):
+            return None
+        if field and not re.match(TRACKING, name):
+            kept.append(field)
+    return base + ('?' + '&'.join(kept) if kept else '')
+
+
 QUERY = """
-        WITH candidates AS (
-            SELECT url, lower(url_host_registered_domain) AS domain,
-                   max(fetch_time) AS captured
+        WITH captures AS (
+            SELECT split_part(url,'#',1) AS raw_url,
+                   lower(url_host_registered_domain) AS domain, fetch_time
             FROM read_parquet(?)
             WHERE fetch_status=200 AND content_mime_type='text/html'
               AND url_protocol='https' AND url_host_registered_domain IS NOT NULL
               AND length(url) BETWEEN 1 AND 2048
-              AND url NOT IN (SELECT unnest(CAST(? AS VARCHAR[])))
               AND NOT regexp_matches(lower(url_path), ?)
               AND NOT regexp_matches(lower(url_host_registered_domain || '/' || url_path), ?)
               AND (regexp_matches(lower(url_path), ?)
                    OR (lower(url_path)='/watch' AND regexp_matches(coalesce(url_query,''),'(^|&)v=[A-Za-z0-9_-]+(&|$)')))
-            GROUP BY url, lower(url_host_registered_domain)
+        ), fields AS (
+            SELECT split_part(raw_url,chr(63),1) AS base_url,
+                   string_split(substr(raw_url,length(base_url)+2),'&') AS parts,
+                   domain,fetch_time
+            FROM captures
+        ), clean AS (
+            SELECT base_url || coalesce(chr(63) || nullif(array_to_string(
+                       list_filter(parts, lambda p: p<>'' AND NOT regexp_matches(
+                           lower(try(url_decode(split_part(p,'=',1)))), ?)), '&'),''),'') AS url,
+                   domain,fetch_time
+            FROM fields
+            WHERE len(list_filter(parts, lambda p: coalesce(regexp_matches(
+                       lower(try(url_decode(split_part(p,'=',1)))), ?), true)))=0
+        ), candidates AS (
+            SELECT url,domain,max(fetch_time) AS captured
+            FROM clean
+            WHERE url NOT IN (SELECT unnest(CAST(? AS VARCHAR[])))
+            GROUP BY url,domain
         ), balanced AS (
             SELECT url, domain, captured,
                    row_number() OVER (PARTITION BY domain ORDER BY captured DESC NULLS LAST,url) AS slot
@@ -63,7 +100,8 @@ def parameters(paths,limit,per_domain,*,excluded=()):
     excluded=list(dict.fromkeys(excluded))
     if len(excluded)>MAX_SEEDS or any(not isinstance(u,str) or len(u)>2048 for u in excluded):
         raise ValueError("invalid previously sampled candidate list")
-    return [list(map(str,paths)),excluded,DOCUMENT,SENSITIVE,WATCH,per_domain,limit]
+    previous = list(dict.fromkeys(u for raw in excluded if (u := candidate_identity(raw))))
+    return [list(map(str,paths)),DOCUMENT,SENSITIVE,WATCH,TRACKING,CREDENTIAL,previous,per_domain,limit]
 
 
 def select_candidates(connection, paths, limit, per_domain, *, excluded=()):
@@ -109,6 +147,9 @@ def export_candidates(rows, output):
     with output.open("x", encoding="utf-8") as stream:
         for url, domain in rows:
             if not isinstance(url, str) or any(c.isspace() or ord(c)<32 or c=="\\" for c in url):
+                continue
+            url = candidate_identity(url)
+            if not url:
                 continue
             try:
                 parsed = urlsplit(url)
