@@ -130,8 +130,14 @@ def promote_discovery_hints(db, terms, fingerprint, *, discovery_landing=False):
     if not terms:
         return 0
     with db.cursor() as cur:
+        # A global due-time LIMIT before partitioning can fill the entire
+        # shortlist with a single busy publisher. Rank GIN matches within
+        # each origin first, then cap the interleaved rows sent to enqueue.
+        # Its URL checks and 24-job limit still apply, as does the caller's
+        # 750 ms transaction-local statement timeout.
         cur.execute("""WITH matched AS (
-            SELECT j.watch_url,j.origin,j.priority,j.due
+            SELECT j.watch_url,j.due,
+                row_number() OVER (PARTITION BY j.origin ORDER BY j.due,j.watch_url) AS pos
             FROM mobster_video_watch_job j
             JOIN mobster_video_crawl_source s USING(origin)
             WHERE s.enabled AND s.watch_allowed AND j.due<=statement_timestamp()
@@ -141,12 +147,8 @@ def promote_discovery_hints(db, terms, fingerprint, *, discovery_landing=False):
                 SELECT 1 FROM mobster_video_search_document d
                 JOIN mobster_video_search_safety_review r USING(canonical_key)
                 WHERE d.watch_url=j.watch_url AND r.classification IN ('blocked','restricted'))
-            ORDER BY j.due,j.watch_url LIMIT 128
-        ), fair AS (
-            SELECT *,row_number() OVER (PARTITION BY origin ORDER BY due,watch_url) AS pos
-            FROM matched
         )
-        SELECT watch_url FROM fair ORDER BY pos,due,watch_url LIMIT 24""",
+        SELECT watch_url FROM matched WHERE pos<=128 ORDER BY pos,due,watch_url LIMIT 128""",
                     (' '.join(terms[:24]),))
         urls = [url for url, in cur.fetchall()]
     return enqueue(db, urls, 2, fingerprint, metadata_evidence=True,

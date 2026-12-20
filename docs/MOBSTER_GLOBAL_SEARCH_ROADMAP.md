@@ -3245,3 +3245,24 @@ log only structural counts and flags alongside the existing host.
 the same seven submissions as combined mode without catalogue inputs.
 The original three-query control, observation windows, source cooldowns
 and failure criteria are retained. No production changes.
+
+### December 20 — crawler merge and fair topic promotion
+
+[PR 165](https://github.com/inzyhere/UniversalVideoExtractor/pull/165)
+merged the standalone crawler and notes as 0b11dea. The canonical tree
+matched the isolated checkout byte for byte. Two regressions reproduced
+inert HTML influencing video evidence. Both now pass with the full
+236 node and 18 directory tests on both branches. Synced the canonical
+tree into #161 at 0251efb. No search service deployment.
+
+Reviewed the demand lookup, GIN hint index in 095, leases, source grants,
+the watch worker and the existing snapshot backfill against that base,
+the architecture and release notes, and the run 29 evidence. A single
+publisher with 2,000 eligible old URLs took 24/24 slots before an equally
+relevant new publisher could participate. The global 128-row cap now
+follows per-origin ordering. The same disposable PostgreSQL test now
+selects 23 plus 1, retains all 2,004 jobs, skips a disabled origin, a
+future job and an unrelated title, and serves zero unverified hints.
+The 750 ms statement timeout and 24-job budget remain. Passed 190
+focused tests. This covers queue fairness when matches exist. The cold
+acquisition and sustained multi-worker gates require separate evidence.

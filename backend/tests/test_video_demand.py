@@ -1507,6 +1507,35 @@ class DurableTests(unittest.TestCase):
             self.assertEqual(coverage(db)['unknown'], 1)
             self.assertEqual(coverage(db)['general'], 0)
 
+    def test_demand_interleaves_origins_before_capping_a_large_matching_backlog(self):
+        second = 'https://new.example.org'
+        disabled = 'https://disabled.example.org'
+        other = second + '/watch/ocean'
+        future = second + '/watch/later'
+        with self.connect() as db:
+            register(db, second, watch=True)
+            register(db, disabled, watch=True)
+            db.execute('UPDATE mobster_video_crawl_source SET enabled=false WHERE origin=%s',(disabled,))
+            db.execute("""INSERT INTO mobster_video_watch_job(watch_url,origin,hint_terms,due)
+                SELECT %s || '/watch/' || n, %s, 'ocean currents', now()-interval '2 hours'
+                FROM generate_series(1,2000) n""",(ORIGIN,ORIGIN))
+            db.execute("""INSERT INTO mobster_video_watch_job(watch_url,origin,hint_terms,due)
+                VALUES (%s,%s,'ocean currents',now()),(%s,%s,'ocean currents',now()+interval '1 day'),
+                       (%s,%s,'ocean currents',now()-interval '1 day'),
+                       (%s,%s,'forest trail',now()-interval '1 day')""",
+                (other,second,future,second,disabled+'/watch/disabled',disabled,second+'/watch/unrelated',second))
+            ticket = self.service.consider(db, 'ocean currents', [])[1]
+        self.assertEqual(self.service.prioritize(*ticket),24)
+        with self.connect() as db:
+            picked = db.execute("""SELECT j.origin,count(*) FROM mobster_video_validation v
+                JOIN mobster_video_watch_job j USING(watch_url)
+                WHERE v.fingerprint=%s GROUP BY j.origin""",(ticket[0],)).fetchall()
+            self.assertEqual(dict(picked),{ORIGIN:23, second:1})
+            self.assertEqual(db.execute("SELECT watch_url FROM mobster_video_watch_job WHERE origin=%s AND priority=2",
+                                        (second,)).fetchall(),[(other,)])
+            self.assertEqual(db.execute("SELECT count(*) FROM mobster_video_search_document").fetchone(),(0,))
+            self.assertEqual(db.execute("SELECT count(*) FROM mobster_video_watch_job").fetchone(),(2004,))
+
     def test_query_promotes_independent_archive_hints_without_catalogues(self):
         import gzip
         from backend.mobster.video_open_web import CATALOGUE, discover_once
