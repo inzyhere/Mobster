@@ -38,6 +38,13 @@ Design each Android screen as one intentional composition, not as separate websi
 - Integrate system insets, app bars and navigation into the screen composition. Keep scroll, touch feedback, Back and transitions predictable. Respect accessibility and reduced motion.
 - Review the whole screen at phone size before reviewing individual components. Check it in Light and Dark and while scrolling or switching states. Ask: does this read as one screen, or as blocks pasted together?
 
+## Intentional design: purpose before emphasis
+
+- Define the one job of the screen before styling it. Keep content and actions that directly serve that job, and remove decorative or duplicated controls that compete with it. Keep essential actions discoverable.
+- Don't make every icon extra bold. Choose icon weight, size and contrast according to role and state. Use lighter outline icons where they remain legible; reserve heavier treatment for a selected state or an action that genuinely needs emphasis. Preserve accessible contrast and touch targets even when the icon itself is visually quiet.
+- Button size, fill and placement should reflect the action's priority. Use a compact text or quiet action for secondary controls. Reserve larger filled buttons for a clear primary action that needs that emphasis.
+- Example: on Me, the profile and posts are the focus. Treat Edit profile as a compact secondary action rather than a large filled panel. Don't show a second oversized Upload video button when Create already provides the same route; retain a contextual upload entry only if it does a distinct job.
+
 See [the hassle-free product rule](docs/MOBSTER_HASSLE_FREE_PRODUCT_RULE.md#native-android-visual-cohesion) for the Home and Player review example.
 
 ## Implementation status
