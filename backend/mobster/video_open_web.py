@@ -18,7 +18,7 @@ from urllib.error import HTTPError, URLError
 from socket import gaierror
 
 from .video_discovery_providers import Provider, _client
-from .video_discovery_urls import canonical_youtube_watch
+from .video_discovery_urls import discovery_hint_url
 from .video_watch import target
 from .video_search import public_url, document_page, video_navigation_url
 
@@ -213,7 +213,7 @@ def extract_hints(raw, *, limit=32, titles=None):
                             directives.update(re.findall(r'[a-z]+', value.lower()))
                 opted_out = bool(directives & {'noindex','none','noarchive','nosnippet','noimageindex','nofollow'})
                 strong = metadata_video_hint(page, html)
-                canonical = canonical_youtube_watch(page) or page
+                canonical = discovery_hint_url(page)
                 if not opted_out and (strong or (not kinds and target(canonical))):
                     remember_hint(hosts, canonical, strong)
                     if titles is not None and canonical in hosts.get(urlsplit(canonical).hostname, {}):
@@ -227,7 +227,7 @@ def extract_hints(raw, *, limit=32, titles=None):
                                 and isinstance(link.get('url'), str)
                                 and 'nofollow' not in str(link.get('rel', '')).lower()):
                             value = urljoin(page, link['url'])
-                            url = canonical_youtube_watch(value) or value
+                            url = discovery_hint_url(value)
                             if url != canonical and target(url):
                                 remember_hint(hosts, url, False)
                                 if titles is not None and url in hosts.get(urlsplit(url).hostname, {}):

@@ -10,7 +10,7 @@ from urllib.parse import urljoin, urlsplit
 
 from .video_search import (public_url, watch_page, video_navigation_url, document_page,
                            duration_seconds, specific_video_metadata)
-from .video_discovery_urls import canonical_youtube_watch, canonical_public_embed_watch, metadata_only_origin
+from .video_discovery_urls import discovery_hint_url, canonical_youtube_watch, canonical_public_embed_watch, metadata_only_origin
 from .video_sitemap_crawler import (MAX_ROBOTS, PublisherHTTPError, fetch,
                                     robots_policy, same_origin)
 
@@ -209,7 +209,7 @@ class WatchPage(HTMLParser):
             link = urljoin(self.url, a.get('href') or '')
             # Use the same narrow canonical public video identity as the
             # discovery adapters, stripping only recognized tracking fields.
-            link = canonical_youtube_watch(link) or link
+            link = discovery_hint_url(link)
             if 'nofollow' not in rel and link != self.url and target(link):
                 if same_origin(link, self.url):
                     if len(self.links) < 8:
@@ -281,7 +281,7 @@ class WatchPage(HTMLParser):
                             continue
                         try:
                             link=urljoin(self.url,ref)
-                            link=canonical_youtube_watch(link) or link
+                            link=discovery_hint_url(link)
                             if link != self.url and target(link,metadata_evidence=True):
                                 name=node.get('name')
                                 self.declared_links.setdefault(link,name[:300] if isinstance(name,str) else '')

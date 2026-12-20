@@ -3445,3 +3445,22 @@ retains 20/20 lexical title controls, one per domain. Combined median
 10.42 ms, p95 19.79 ms on this small local sample. This removes four
 bad answers without extending coverage. Relevance and cold discovery
 remain open.
+
+### December 20 — public hints across different publisher URL schemes
+
+Compared 92f5ae4 and 2c44c34, the failed independent control, provider
+budgets, HTML and WAT parsers, URL checks, release rules and frozen
+evaluation. The shortlist lost an exact topic match at an opaque
+publisher URL behind twelve hints from one host. Public watch links
+with only campaign fields were also lost. Both defects reproduced.
+
+When the window is full, reserve at most one exact-topic opaque page
+from an unseen publisher by removing a repeated host from the tail.
+Remove only entire, unambiguous tracking-only queries from hints.
+Preserve rejection of mixed, private, unidentified and duplicate
+fields. Keep all publisher validation, nofollow and media checks.
+No live publisher metadata is transferred to a different address.
+All 234 focused and 158 crawler tests passed. YAML parsing and shell
+syntax checks also passed. The isolated diagnostic now distinguishes a
+fixed set of adapter errors and adds five read-only probes after worker
+shutdown. No extra external submission or time extension.

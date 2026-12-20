@@ -89,6 +89,13 @@ def main():
                 return rows
             except Exception as exc:
                 event.update(error=type(exc).__name__)
+                # Only known adapter constants. Never print a response
+                # body, remote error message or request URL.
+                if type(exc) is ValueError and str(exc) in {
+                    'profile fallback','independent web index unavailable',
+                    'oversized discovery response','invalid independent web response',
+                    'invalid web discovery response','invalid discovery response'}:
+                    event['adapter_reason']=str(exc)
                 if isinstance(getattr(exc, "code", None), int):
                     event["http_status"] = exc.code
                 raise

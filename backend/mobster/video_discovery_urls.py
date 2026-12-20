@@ -39,6 +39,37 @@ def canonical_youtube_watch(value):
     return None
 
 
+_CAMPAIGN = frozenset({'utm_source','utm_medium','utm_campaign','utm_content',
+                       'utm_term','utm_id','fbclid','gclid'})
+
+
+def discovery_hint_url(value):
+    """Drop only a complete tracking-only query before normal URL admission.
+
+    Keep all other input unchanged for the existing fail-closed checks.
+    Never use this for publisher evidence, redirects or stream links.
+    """
+    canonical = canonical_youtube_watch(value)
+    if canonical:
+        return canonical
+    if (not isinstance(value,str) or '?' not in value or len(value)>2048
+            or '#' in value or ';' in value or chr(92) in value
+            or any(c.isspace() or ord(c)<32 for c in value)):
+        return value
+    try:
+        p = urlsplit(value)
+        if p.scheme!='https' or metadata_only_origin(value):
+            return value
+        pairs = parse_qsl(p.query, keep_blank_values=True,
+                          strict_parsing=True, max_num_fields=len(_CAMPAIGN))
+    except ValueError:
+        return value
+    names = {name for name,_ in pairs}
+    if names and names<=_CAMPAIGN and len(names)==len(pairs):
+        return value.partition('?')[0]
+    return value
+
+
 def canonical_public_embed_watch(value):
     """Resolve an explicit single-video embed to a watch identity.
 

@@ -15,7 +15,7 @@ from urllib.request import Request, build_opener
 from .video_provider_discovery import NoRedirect
 from .video_search import peertube_page, archive_page, tokens, _EPISODE, row, topic_query, identity
 from .video_watch import landing_target, target
-from .video_discovery_urls import canonical_youtube_watch
+from .video_discovery_urls import discovery_hint_url
 
 # Only submitted bounded search phrases may reach discovery providers.
 # Never attach account IDs, location, authorization headers or history.
@@ -128,7 +128,7 @@ def _hints(items, field, *, structured_video=False, public_web_pages=False, subm
         if not isinstance(item, dict):
             continue
         raw = item.get(field)
-        url = canonical_youtube_watch(raw) or raw
+        url = discovery_hint_url(raw)
         # A structured Google result can point to a publisher's real video
         # page without a conventional /watch or /video path. This remains a
         # weak discovery hint; publisher-side primary evidence is required.
@@ -296,6 +296,20 @@ def _web_shortlist(items, word):
         selected.setdefault(identity(hit['url']), hit)
         if len(selected) == 12:
             break
+    # A publisher may use an opaque programme path. In a full result
+    # window, replace only a repeated origin near the tail, never the
+    # sole candidate of any host. The page still needs primary evidence.
+    if len(selected)==12 and terms:
+        hosts = Counter(r['domain'].removeprefix('www.') for r in selected.values())
+        alternate = next((r for r in rows if r.get('_web_page_hint')
+                          and r['domain'].removeprefix('www.') not in hosts
+                          and terms.issubset(tokens(r['title']))),None)
+        if alternate:
+            for key in reversed(selected):
+                if hosts[selected[key]['domain'].removeprefix('www.')]>1:
+                    del selected[key]
+                    selected[identity(alternate['url'])]=alternate
+                    break
     return list(selected.values())
 
 
@@ -310,8 +324,10 @@ def freeserp(word):
     data = _request('https://freeserp.ai/api.php?'+params,
                     {'User-Agent':'MobsterVideoBot/1.0',
                      'X-Agent':'MobsterVideoBot/1.0'}, timeout=6)
+    if isinstance(data, dict) and data.get('engine_fallback'):
+        raise ValueError('profile fallback')
     if (not isinstance(data, dict) or data.get('ok') is not True or
-            data.get('index') != 'web' or data.get('engine_fallback')):
+            data.get('index') != 'web'):
         raise ValueError('independent web index unavailable')
     # The service may silently fall back to a homepage-profile index.
     # Never interpret its profiles or page snippets as actual video evidence.

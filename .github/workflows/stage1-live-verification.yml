@@ -106,6 +106,11 @@ jobs:
             --probe-query "گلیشیئر وادیاں کیسے بناتے ہیں" \
             --probe-query "ग्लेशियर घाटियाँ कैसे बनाते हैं" \
             --probe-query "shah rukh khan interview" \
+            --probe-query "شاہ رخ خان انٹرویو" \
+            --probe-query "सलमान खान इंटरव्यू" \
+            --probe-query "kal ke match ka last over" \
+            --probe-query "pyhton की list reverse कैसे करें" \
+            --probe-query "camera focus ठीक करने का easy तरीका" \
             --probe-query "کرکٹ کی جھلکیاں" \
             --probe-query "fingerstye jazz guitar lesson" \
             --probe-query "python ट्यूटोरियल हिंदी" \
