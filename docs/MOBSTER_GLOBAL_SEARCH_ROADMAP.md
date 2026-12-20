@@ -3496,3 +3496,33 @@ Reconciled the two sitemap conflicts on the repair branch by keeping
 its additional declared-video callback and tests alongside the same
 ordinary sitemap behavior. The only resulting file changes against
 2b0dd8f are the canonical README entry and this record.
+
+### December 20 — shared frontier contention and recrawl verification
+
+Reviewed the leases, job and origin locks, projection, revisit timing,
+rate limits, application and worker tests at 60db6e7 and 0229d69.
+Run `python -m backend.tests.search_frontier_smoke` on the repair
+branch with native PostgreSQL and backend dependencies. It allocates
+a disposable database, takes no service DSN, drops all local test data
+on exit and uses a five millisecond observation stub. No external
+publisher, user account, real cooldown adjustment or service indexing.
+
+The initial experiment hit a valid two-minute host backoff after an
+early error. Put the simulated error last on each origin to exercise
+all outcomes in one pass. The original backoff remains intact.
+Four runs with four processes and three threads per process each
+processed 3,072 URLs on 96 hosts, then restarted the processes for
+a second pass. No duplicates, missed observations, simultaneous
+observations on one origin or accepted stale completions across 24,576
+observations. Local rates were 792–837 observations/s including process
+startup. These rates exclude network latency and real origin delays.
+
+Each revisit pass changed 768 titles (6 h), retained 1,440 unchanged
+records (24 h), withdrew 768 (7 days) and preserved the previous
+evidence for 96 transient failures (retry). 2,304 public records
+remained and no test row gained general certification. Due dates
+were simulated on this test cluster. Long-running independent
+publisher throughput and actual freshness remain unmeasured.
+All 1,047 backend and 160 tool tests passed locally. The separate
+14-request application smoke passed with history isolation and
+revocation, and no personalized hits on its empty corpus.
