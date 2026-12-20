@@ -47,6 +47,8 @@ See `docs/MOBSTER_HASSLE_FREE_PRODUCT_RULE.md` for the binding product direction
 
 - Review Android screens as one cohesive composition, not a stack of web-style sections. Follow the [Mobster brand kit](MOBSTER_BRAND.md#visual-cohesion-native-android-screens) and verify the full screen and its transitions on a phone.
 
+- Apply [intentional design](MOBSTER_BRAND.md#intentional-design-purpose-before-emphasis) to every UI change and mockup: keep only what serves the screen's purpose or essential navigation; don't make every icon extra bold or give secondary actions oversized filled backgrounds.
+
 ## GitHub and development
 
 - Work directly in the Mobster repository. Inspect the existing implementation before writing replacements.
