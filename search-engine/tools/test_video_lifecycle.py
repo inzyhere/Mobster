@@ -9,6 +9,32 @@ from video_lifecycle import lifecycle, checked_database_url, expand_scope, updat
 
 class LifecycleTests(unittest.TestCase):
 
+    def test_metadata_only_urls_never_stall_html_snapshot_rotation(self):
+        import json
+        from video_lifecycle import pending_wat
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            skipped='https://www.youtube.com/watch?v=abcdefghijk'
+            real='https://independent.example.org/programmes/one'
+            calls=[]
+            def collect():
+                calls.append(True)
+                return [skipped,'https://youtu.be/abcdefghijk',real,real]
+            path,urls=pending_wat(root,now=100,acquire=collect)
+            self.assertEqual(urls,[real])
+            state=json.loads(path.read_text())
+            self.assertEqual(state["urls"],[real])
+            # An older checkpoint may have one unclaimable URL left.
+            state["urls"]=[skipped]
+            path.write_text(json.dumps(state))
+            self.assertEqual(pending_wat(root,now=120,acquire=collect)[1],[])
+            self.assertEqual(json.loads(path.read_text())["urls"],[])
+            self.assertEqual(len(calls),1)
+            # Preserve the source's full interval, then sample at six
+            # hours instead of waiting for the 24-hour expiry.
+            self.assertEqual(pending_wat(root,now=21700,acquire=collect)[1],[real])
+            self.assertEqual(len(calls),2)
+
     def test_wat_operator_sampling_and_persisted_server_backoff(self):
         import json
         from urllib.error import HTTPError
@@ -17,7 +43,7 @@ class LifecycleTests(unittest.TestCase):
             root=Path(tmp)
             error=HTTPError("https://data.commoncrawl.org/",429,"busy",
                             {"Retry-After":"7200"},None)
-            with patch("mobster.video_open_web.snapshot_candidates",side_effect=error) as acquire:
+            with patch("mobster.video_snapshot_hints.snapshot_candidates",side_effect=error) as acquire:
                 path,urls=pending_wat(root,now=100)
                 self.assertEqual(urls,[])
                 acquire.assert_called_once_with(samples=8)

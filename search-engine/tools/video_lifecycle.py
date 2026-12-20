@@ -248,8 +248,9 @@ def clear_pending_publication(work):
 def pending_wat(work, *, acquire=None, now=None):
     """Persist a bounded batch until the existing frontier acknowledges it."""
     from mobster.video_search import video_navigation_url
+    from mobster.video_snapshot_hints import html_candidate
     if acquire is None:
-        from mobster.video_open_web import snapshot_candidates
+        from mobster.video_snapshot_hints import snapshot_candidates
         # Use the already supported bounded, diverse archive sample on
         # the operator lifecycle (eight prefixes, at most 16 MiB of WAT data).
         acquire=lambda: snapshot_candidates(samples=8)
@@ -274,6 +275,13 @@ def pending_wat(work, *, acquire=None, now=None):
     expires=state.get("expires_at",state["next_due"]+64800)
     if type(expires) is not int:
         raise ValueError("invalid WAT expiry")
+    # The HTML frontier never claims metadata-only origins. Remove
+    # these from old sampling checkpoints too, without touching a crawl
+    # lease, a verified document, or the next archive request time.
+    eligible=[u for u in state["urls"] if html_candidate(u)]
+    if eligible != state["urls"]:
+        state["urls"]=eligible
+        atomic_write(path,json.dumps(state).encode())
     if state["urls"] and now>=expires:
         print(json.dumps({"wat_status":"expired_pending","retired_hints":len(state["urls"])}),flush=True)
         state["urls"]=[]
@@ -282,9 +290,7 @@ def pending_wat(work, *, acquire=None, now=None):
     if state["urls"] or state["next_due"]>now:
         return path,state["urls"]
     try:
-        urls=list(dict.fromkeys(u for u in acquire()
-                               if public_url(u) and not document_page(u)
-                               and not video_navigation_url(u)))[:128]
+        urls=list(dict.fromkeys(u for u in acquire() if html_candidate(u)))[:128]
     except Exception as exc:
         # A snapshot source outage must not interrupt queued crawl work.
         print(json.dumps({"wat_status":"unavailable","error_type":type(exc).__name__}),flush=True)
@@ -527,12 +533,6 @@ def lifecycle(binary,data,work,host_file,candidate_files,*,cycles=1,interval=900
                 if wat:
                     wat_path,wat_urls=pending_wat(work,acquire=run_wat)
                     options["wat_state"]=wat_path
-                    # Archived candidates enter the existing bounded origin
-                    # rotation, not a manual publisher approval queue.
-                    # Retain the existing YouTube HTML crawl exclusion.
-                    wat_urls=[u for u in wat_urls if candidate_host(u)
-                              and candidate_host(u) not in ('youtube.com','youtu.be')
-                              and not candidate_host(u).endswith('.youtube.com')]
                 if auto_discover:
                     hosts,selected,added=expand_scope(data,work,hosts,extra,[*wat_urls,*catalogue_urls,*topic_urls,*archive_urls,*cdx_urls])
                     if wat:

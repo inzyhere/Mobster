@@ -377,7 +377,7 @@ def finish(db, job, observation, delay, failed=False, *, page_delay=None):
 def expand_demand_links(connect, job, error, *, public_metadata=False):
     """Atomically retain bounded first-hop children before retiring the parent."""
     from .video_crawl_runner import nominate_open_web, open_web_target
-    from .video_open_web import hint_title
+    from .video_snapshot_hints import hint_title
     declarations = getattr(error,'metadata_links',set())
     hints = {url:hint_title(url, anchor=title) for url,title in error.links.items()
              if open_web_target(url,metadata_evidence=url in declarations)}
@@ -520,7 +520,7 @@ def run_one(connect, observer=observe, *, public_metadata=False):
     if accepted and result and getattr(result, 'external_links', ()):
         try:
             from .video_crawl_runner import nominate_open_web, open_web_target
-            from .video_open_web import hint_title
+            from .video_snapshot_hints import hint_title
             hints = {url: hint_title(url, anchor=title) for url,title in result.external_links
                      if open_web_target(url)}
             metadata_hints = {url:hint_title(url,anchor=title) for url,title in result.external_links

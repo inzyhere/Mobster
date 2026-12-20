@@ -8,37 +8,12 @@ import re
 import time
 from urllib.parse import urljoin, urlsplit
 
-from .video_search import (public_url, identity, watch_page, video_navigation_url, document_page,
+from .video_search import (public_url, identity, video_navigation_url, document_page,
                            duration_seconds, specific_video_metadata)
-from .video_discovery_urls import discovery_hint_url, canonical_youtube_watch, canonical_public_embed_watch, metadata_only_origin
+from .video_discovery_urls import (discovery_hint_url, canonical_public_embed_watch, metadata_only_origin,
+                                   watch_target as target, plain_page)
 from .video_sitemap_crawler import (MAX_ROBOTS, PublisherHTTPError, fetch,
                                     robots_policy, same_origin)
-
-
-def target(url, *, metadata_evidence=False):
-    """Never put arbitrary query strings, session paths or player URLs in the queue."""
-    if (not public_url(url) or document_page(url) or video_navigation_url(url)
-            or (not metadata_evidence and not watch_page(url))):
-        return False
-    p = urlsplit(url)
-    if p.hostname in {'youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be'}:
-        # Keep existing query-free single-video targets valid. For watch
-        # query strings accept only the normalized public video identity.
-        canonical = canonical_youtube_watch(url)
-        return bool(canonical and (not p.query or canonical == url))
-    return plain_page(url)
-
-
-def plain_page(url, *, root=False):
-    """Shared safe HTTPS path boundary for document and watch crawl hints."""
-    if not public_url(url):
-        return False
-    p=urlsplit(url)
-    return (not p.fragment and not p.query and (root or p.path not in ('', '/'))
-            and p.netloc == p.hostname and len(p.hostname) <= 253 and len(url.encode()) <= 2048
-            and (p.path in ('', '/') and root or re.fullmatch(r'/[\w./~-]+', p.path) is not None)
-            and not set(p.path.split('/')) & {'.', '..'}
-            and not p.path.lower().endswith(('.mp4', '.webm', '.m3u8', '.mpd', '.pdf', '.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg', '.zip', '.exe', '.apk', '.mp3', '.mov', '.mkv', '.ogg', '.wav', '.aac', '.m4a', '.flac', '.avi', '.xml', '.json')))
 
 
 def landing_target(url):

@@ -1869,8 +1869,9 @@ class DurableTests(unittest.TestCase):
 
     def test_query_promotes_independent_archive_hints_without_catalogues(self):
         import gzip
-        from backend.mobster.video_open_web import CATALOGUE, discover_once
-        from backend.tests.test_video_open_web import record
+        from backend.mobster.video_open_web import discover_once
+        from backend.mobster.video_snapshot_hints import CATALOGUE
+        from backend.tests.test_video_snapshot_hints import record
         new = 'https://unseen.example.org/programs/episode'
         unrelated = 'https://second.example.org/watch/other'
         doc = json.loads(record(new))

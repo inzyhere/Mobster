@@ -88,14 +88,12 @@ def probe(crawl,*,run_catalogue=discover_catalogue,run_cdx=sample,resolve=latest
 
 def probe_wat(*, seed_output=None, acquire=None, samples=1):
     """Test the independent snapshot lane without any publisher fetch or DB."""
+    from mobster.video_snapshot_hints import html_candidate, snapshot_candidates
     if acquire is None:
-        from mobster.video_open_web import snapshot_candidates
         acquire = lambda: snapshot_candidates(samples=samples)
     began = time.monotonic()
     try:
-        seeds = sorted({url for url in acquire() if public_url(url)
-                        and candidate_host(url) and not document_page(url)
-                        and not is_navigation(url)})
+        seeds = sorted({url for url in acquire() if html_candidate(url)})
     except Exception as exc:
         return {"source": "wat", "status": "error", "error_type": type(exc).__name__,
                 "candidate_count": 0, "publisher_count": 0, "seed_file_written": False,
