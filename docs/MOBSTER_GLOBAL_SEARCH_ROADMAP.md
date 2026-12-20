@@ -63,21 +63,44 @@ is not freely available; independent broad coverage grows with the
 available crawl budget. No claim of Google-scale completeness or real-time
 freshness without measured evidence.
 
-## Current audited checkpoint — milestone execution
+## Current checkpoint, December 20, 2026
 
-As of 2026-12-20 the independent acquisition and relevance gate remains
-open. Combined run 17 from an empty database returned five nonempty
-result sets across four domains after polling. Only three top titles
-clearly established the requested intent. No first response contained
-a video. Production API readiness recovered at schema 089. The deployed
-serving view remains empty. A read-only evaluation of the proposed
-visibility and retrieval SQL on the existing corpus returned 0/41
-coverage probes and 3/3 positive controls.
-See the dated verification notes below for partial matches and withdrawals.
-The latest quick topic-change diagnostic passed in run 28. Its second
-query returned a first verified hit in 7.046 seconds. The 1,442 regression
-tests passed. This diagnostic does not replace run 27's failed independent
-web gate. The historical retained corpus and isolated workloads are separate.
+**Resume at stage 1.** The main repair remains in
+[PR 161](https://github.com/inzyhere/UniversalVideoExtractor/pull/161).
+The canonical branch already includes offline extraction, sampling,
+regression fixtures and the bounded local publisher cycle through
+[165](https://github.com/inzyhere/UniversalVideoExtractor/pull/165),
+[166](https://github.com/inzyhere/UniversalVideoExtractor/pull/166),
+[168](https://github.com/inzyhere/UniversalVideoExtractor/pull/168)
+and [169](https://github.com/inzyhere/UniversalVideoExtractor/pull/169).
+These merges have no migration or release step. Both hosted services
+still reported 78aeb62 after the code merges.
+
+| Stage | Measured evidence and remaining work |
+| --- | --- |
+| 1. Discovery | Active. [Run 33](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50604921359) returned 0/7 immediately, 3/7 during polling and the other four after 35–100 seconds. The previous seven-query run reached 4/7 by polling. Resolve missing independent matches and publisher delays. |
+| 2. Crawling | Four local repeats across four processes and twelve threads processed 24,576 controlled observations. No missed or duplicate observations or host overlap. Measure sustained throughput with independent live publishers. |
+| 3. Indexing | Runs 31 and 33 each automatically indexed 19 public videos with 19 current embeddings. Verify coverage growth and source availability over time. |
+| 4. Freshness | Local change, backoff, withdrawal, stale worker and restart checks passed. Longitudinal freshness remains unmeasured. |
+| 5. Query understanding | Hindi guitar and name controls passed. The Urdu name control passed. Translated glacier questions missed in run 33. Check more languages and spelling variants on unseen data. |
+| 6. Ranking | The local 624-record replay removed four unsupported answers while preserving 20/20 exact titles. All 41 broader queries still missed. Real intent and personalization quality remain open. |
+| 7. Real-world verification | Guest and account WSGI checks, native regression tests and earlier Android compilation passed. Cold acquisition, judged relevance, long-tail coverage and end-to-end device behavior remain open. |
+| 8. Production | Rehearsal 095, deployed API 089. A fresh recovery point, coordinated approval, readiness checks and a live verification are outstanding. |
+
+Use the web-only workload separately from catalogue-assisted runs.
+A hit after polling is a delayed hit. Warm replay, exact-title controls
+and a successful topic switch measure different things. Recheck topic
+fit on the actual publisher title and description. Leave production
+unchanged while independent coverage and user-visible latency fail.
+
+## Historical measurements
+
+The historical combined run 17 returned five nonempty queries on four
+domains and only three clear top matches. Run 28's single topic switch
+succeeded after 7.046 seconds. The production projection experiment
+returned 3/3 exact controls and 0/41 broader probes. The rehearsal
+experiment on 624 public records and the live disposable runs use
+different corpora.
 
 Native metadata verification at 12b520c passed 144 Python and 234 Rust tests. Historical
 retained-corpus acquisition at 242309e passed 110 Python tests, acknowledged
@@ -91,17 +114,6 @@ failures; final logged frontier 0 ready, 1198 pending. Mean original
 workload latency 39.49ms, predominantly SQL. Semantic not configured
 in the preceding metadata run. No production modification. See detailed
 native evidence below for scope and limitations.
-
-| Stage | Current disposition |
-| --- | --- |
-| 1 | Active. Web-only run 27 returned 0/3 immediately, 1/3 within the polling window and two more after delayed reads. All three came from one publisher. Broader combined acquisition is measured separately. Google access remains unverified. |
-| 2 | Three concurrent watch slots, shared leases, demand priority and restart tests passed. Sustained multi-instance throughput remains unmeasured. |
-| 3 | Automatic verification, indexing and 17/17 local embeddings observed in run 17. Continuous production coverage remains open. |
-| 4 | Change-sensitive revisits, withdrawal, retry and cooldown tests passed. Longitudinal freshness remains open. |
-| 5 | Hindi, Urdu, mixed-script and typo probes run against live-acquired records. Cross-script false positives need evaluation beyond this sample. |
-| 6 | Authenticated reranking returned two nonempty pages on the disposable corpus. Android JVM tests and Kotlin compilation passed. Real user relevance and device behavior remain unmeasured. |
-| 7 | Open. Native regression suites pass. The web-only gate failed. Cold relevance, first-response latency, long-tail coverage and end-to-end Android remain open. |
-| 8 | Pending. Rehearsal 095, production repaired through 089. API readiness passed. Search requires a fresh 089 recovery point, coordinated approval and passed release checks. |
 
 Hosted Buildkite cold-start build #5 at 05da8a7 compiled the native
 Rust node and acquired 13 parser-eligible identities. Build #6 at
@@ -3526,3 +3538,51 @@ publisher throughput and actual freshness remain unmeasured.
 All 1,047 backend and 160 tool tests passed locally. The separate
 14-request application smoke passed with history isolation and
 revocation, and no personalized hits on its empty corpus.
+
+
+### December 20 — live acquisition and same-publisher child links
+
+[Run 33](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50604921359)
+tested 11e3d1d from an empty database with web inputs only. All 234
+focused tests passed. The other jobs passed 1,047 backend, 158 crawler,
+254 Rust and nine JVM tests. Android compilation was skipped. The
+independent live job failed. The submitted queries and time limits
+were unchanged. Separate background checks used disposable storage.
+
+| Query | First hit | Evidence from the returned title |
+| --- | ---: | --- |
+| Independent animated shorts | 5.050 s | Animated short, independent production unconfirmed |
+| Glaciers shaping valleys | 35.148 s, delayed | Glacier carving and U-shaped valleys |
+| Fingerstyle jazz guitar lesson | 40.165 s, delayed | Guitar lesson with sheet music |
+| Shah Rukh Khan interview in Hindi script | 9.045 s | Named guest and interview |
+| Python tutorial in Hindi | 70.156 s, delayed | Language and subject both present |
+| Cricket highlights | 11.066 s | Local news, match footage unconfirmed |
+| ABBA song | 100.145 s, delayed | Artist and exact song title |
+
+No first response contained a result. The three within polling came
+from three domains. Three of five FreeSerp attempts returned site
+profiles and were correctly rejected. The remaining seven calls used
+the other web input. A metered metadata host still had about 67 seconds
+left on its cooldown after the last poll. Keep the 90-second reservation.
+19 admitted videos had 19 current embeddings. Frozen lexical reads
+returned 5/7 and combined reads 7/7 at 8–11 ms. No structural faults.
+Read-only probes for a different actor and the three earlier unrelated
+topics were empty. Both translated glacier questions missed. The
+application passed 26 requests, two account sessions, history isolation,
+logout rejection and five nonempty personalized lexical searches.
+These are title observations, without playback or blinded judgments.
+
+Compared the queue and three HTML observation paths with canonical
+8369149, the gateway, prior release constraints and this log. A verified
+page kept cross-origin anchor text but lost its own children's labels.
+A background nomination could overwrite the title of an active request.
+Two PostgreSQL cases reproduced these failures. Commit 1a4bc02 retains
+bounded same-origin anchor text only for routing. It preserves stronger
+labels, nofollow and the original URL cap. An unverified child cannot
+appear in results. Three focused tests and all 1,050 backend tests
+passed. The local four-process check again passed 3,072 first visits
+and 3,072 revisits. The live run predated this correction.
+
+Next measure how many independent, on-topic alternatives are ready
+while the leading host is cooling down. Keep the original clock,
+separate hints from verified results, and include unseen topics.

@@ -33,7 +33,7 @@ Read the [product vision](docs/MOBSTER_PRODUCT_VISION.md) and [universal media p
 | Accounts | Passkey-first native accounts, username identity, profile and private library; guest access and legacy migration paths. |
 | Community | Profiles, follows, people discovery, text/audio posts, blocking and moderation foundations; not all flows are production-verified. |
 | Personalization | Interest-based ranking, explicit feedback, local recommendation controls and optional account synchronization. |
-| Video search | Independent open-web video discovery, Rust crawler, persistent frontier and metadata index under development. Provider adapters are optional inputs, not the intended coverage boundary. |
+| Video search | Independent open-web video discovery, Rust crawler, persistent frontier and metadata index under development. Provider adapters supply optional leads. |
 
 Live audience expression is designed around **Pulse**: shared, voluntary feelings during a live moment, not a separate reaction counter. Full live and collaboration experiences remain evolving work.
 
@@ -89,24 +89,13 @@ Architecture is designed for incremental scaling, not claimed to have proven mas
 
 ## Independent video search
 
-Mobster is building its own video-only search engine for public web media, rather than embedding another search engine or restricting discovery to a fixed provider catalogue. Search results are intended to represent actual videos, with verified watch-page metadata and source attribution, not a general list of articles, forums or text documents.
+Mobster is building a video-only web index. Publisher sitemaps, public links and web index samples supply candidate URLs. A candidate needs current publisher evidence before it can appear in search. The Rust crawler uses a persistent SQLite queue, WARC archives and Tantivy. PostgreSQL serves the verified video index.
 
-The development architecture reuses Common Crawl URL-index samples, publisher video sitemaps and discovered links, a robots-aware Rust crawler, persistent SQLite scheduling, WARC/Tantivy and the existing PostgreSQL serving index. Local dataset checkpoints support resumable discovery; provider adapters remain optional. Acquisition is designed around a zero-paid-service budget, not a claim of unlimited free compute or global index completeness.
+**December 20, 2026.** The crawler and sampling changes are merged. The main search repair is still in [draft PR 161](https://github.com/inzyhere/UniversalVideoExtractor/pull/161). The deployed service remains on schema 089. The independent discovery milestone is open.
 
-**Current search milestone (December 16, 2026; isolated rehearsal, not production):**
+A disposable replay of 624 public records from 20 publishers recovered 20/20 exact-title controls but answered 0/41 broader queries after filtering unsupported matches. In [live run 33](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50604921359) an empty index produced 0/7 hits on the first response, 3/7 within polling and four delayed hits after 35–100 seconds. The same seven queries returned hits in 8–11 ms once the index had filled. Two top titles left the intended content uncertain.
 
-| Measurement | Latest live rehearsal |
-| --- | ---: |
-| Distinct public searchable records, combined snapshots | 944 |
-| Indexed publisher domains | 21 |
-| Exact-title controls | 20/20 |
-| Basic queries with results | 1/10 |
-| Synthetic complex/multilingual queries with results | 0/16 |
-| Mean local lexical retrieval and ranking | 8.77 ms |
-
-The complex-query workload is synthetic, not actual user traffic. Nonempty results do not prove judged relevance, and local retrieval latency excludes network, crawling and Android rendering. Search coverage remains insufficient for release. Subsequent development changes improve discovery fairness, seed reuse, restart recovery and transfer failure isolation, but have not been remeasured in a complete native run.
-
-Follow the [binding search roadmap](docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md), [search architecture](docs/MOBSTER_VIDEO_SEARCH_REPLACEMENT.md), [release verification notes](search-engine/AUTONOMOUS_SEARCH_RELEASE.md) and [active draft implementation](https://github.com/inzyhere/UniversalVideoExtractor/pull/161). The draft is not yet merged or deployed.
+See the [eight-stage search roadmap](docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md), [search design](docs/MOBSTER_VIDEO_SEARCH_REPLACEMENT.md) and [release checks](search-engine/AUTONOMOUS_SEARCH_RELEASE.md).
 
 ## Roadmap
 

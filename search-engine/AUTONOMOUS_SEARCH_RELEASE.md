@@ -1,6 +1,6 @@
 # Autonomous video search release gate
 
-The current repair reuses the existing search gateway, PostgreSQL index and
+[PR 161](https://github.com/inzyhere/UniversalVideoExtractor/pull/161) reuses the existing search gateway, PostgreSQL index and
 demand worker. It sends a bounded, submitted search phrase (not account
 identity/history) to discovery providers. Private markers and unrelated numeric
 identifiers remain rejected; the filter is heuristic, not a privacy guarantee.
@@ -35,11 +35,25 @@ start it. It has read-only repository access, no deployment step, no
 production database or service credentials, no APK and no uploaded corpus.
 Use `[native only]` to omit the network workload. A `[targeted]` run
 diagnoses three cases separately from the unchanged seven-query workload.
-A `[web only]` run isolates the three independent cases. A `[topic change]`
-run abandons a first query after its first response and scores only the
-immediate follow-up. Run 28 passed that diagnostic. The independent cold
-gate failed in run 27. Neither is a production readiness result.
-Historical restrictions on packaging, storage and paid services still apply.
+A `[web only]` run isolates the three independent cases. Add
+`[breadth]` to keep all seven submissions without the catalogues.
+A `[topic change]` run abandons the first query after its first
+response and scores the immediate follow-up. Run 28 passed that
+diagnostic. The three independent cases in run 32 still returned
+0/3 on first response and 1/3 during polling.
+[Run 33](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50604921359)
+reached 0/7 immediately and 3/7 during polling. Four delayed reads
+returned videos. The cold gate remains open. See the
+[roadmap](../docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md) for the measured
+times, title uncertainty and remaining device checks.
+
+The owner authorized isolated testing and incremental merges.
+PRs 165, 166, 168 and 169 landed with deployment and automatic
+builds skipped. The release checks below apply to the remaining
+application repair. Run `python -m backend.tests.search_frontier_smoke`
+on the repair branch for the offline multi-process recrawl check.
+Only disposable PostgreSQL is used. The observations are controlled.
+Keep results separate from publisher performance.
 
 - The owner authorized the 061–089 production repair only. On December 18
   we verified a compute-free checkpoint at the exact pre-change position.

@@ -1,6 +1,20 @@
 # Mobster video search — staged replacement
 
-## Root cause
+## Current development status, December 20, 2026
+
+Follow the [ordered roadmap](MOBSTER_GLOBAL_SEARCH_ROADMAP.md) and
+[release checks](../search-engine/AUTONOMOUS_SEARCH_RELEASE.md).
+[PR 161](https://github.com/inzyhere/UniversalVideoExtractor/pull/161)
+contains the pending gateway, client and schema changes. Its optional
+web inputs can receive a bounded submitted phrase after privacy
+filtering. The earlier single-word design below is historical.
+The public metadata view and the separately reviewed general view
+have different admission rules. Neither grants playback or reuse.
+The canonical offline tools can already collect and schedule candidates.
+Production is still at 089. The repair needs 090–095 as a coordinated
+rollout after independent acquisition and relevance checks pass.
+
+## Original root cause
 The production Web route sent generic text queries to Tavily, returned article snippets, and skipped the established engagement profile. The Rust/Tantivy index is already present, but no production evidence demonstrates a populated global video corpus. Its existing video classification can also accept embedded video in articles.
 
 ## Release 1
