@@ -288,6 +288,11 @@ class FeedHttpApi:
         if discussion_resolve and method != "POST":
             return self._response(start_response, "405 Method Not Allowed",
                 self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
+        comment_gif_route = path in {"/community/comment-gifs/providers", "/community/comment-gifs/search",
+                                    "/community/comment-gifs/item"}
+        if comment_gif_route and method != "GET":
+            return self._response(start_response, "405 Method Not Allowed",
+                self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
         gallery_submit = path == "/community/comment-media"
         gallery_match = re.fullmatch(r"/(community|moderation)/comment-media/([0-9a-fA-F-]{36})", path)
         if (gallery_submit or gallery_match) and method != "POST":
@@ -362,7 +367,7 @@ class FeedHttpApi:
             return self._response(start_response, "405 Method Not Allowed", self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
         if (music_playback_match or music_download_match or music_eligibility_match or music_library_match or music_playlist_tracks_match or music_creator_route or music_open_route or video_provider_route) and method != "GET":
             return self._response(start_response, "405 Method Not Allowed", self._problem(request_id, 405, "method_not_allowed", "Method Not Allowed"))
-        if path not in {"/feed", "/feed/events", "/feed/feedback", "/social/posts", "/topics", "/me/events"} and not is_rights_route and not is_review_route and not is_review_queue_route and not is_content_review_route and not is_content_review_queue_route and not asset_rights_submit_route and not asset_rights_review_route and not asset_rights_queue_route and not asset_moderation_route and not asset_moderation_queue_route and not asset_status_route and not asset_download_route and not asset_publish_route and not is_upload_create_route and not is_upload_finalize_route and not is_auth_route and not is_account_security_route and not is_owner_uploads_route and not is_my_profile_route and not is_account_profile_route and not is_username_claim_route and not is_library_route and not is_engagement_sync_route and not is_creator_suppression_route and not is_external_subscription_route and not is_community_route and not is_notification_route and not is_follow_route and not is_post_like_route and not is_comment_route and not discussion_resolve and not gallery_submit and not gallery_match and not is_comment_review_route and not is_community_media_route and not is_relationship_read and not is_block_route and not is_account_search and not is_asset_grant and not is_avatar_route and not is_report_route and not is_report_review_route and not is_withdraw_route and not is_review_access_route and not is_safety_queue_route and not is_preview_route and not music_playback_match and not music_download_match and not music_eligibility_match and not music_policy_match and not music_policy_queue and not music_library_match and not music_playlist_route and not music_playlist_tracks_match and not music_creator_route and not music_open_route and not video_provider_route and not provider_batch_route and not live_control_route and not pulse_match and not external_pulse_match:
+        if path not in {"/feed", "/feed/events", "/feed/feedback", "/social/posts", "/topics", "/me/events"} and not is_rights_route and not is_review_route and not is_review_queue_route and not is_content_review_route and not is_content_review_queue_route and not asset_rights_submit_route and not asset_rights_review_route and not asset_rights_queue_route and not asset_moderation_route and not asset_moderation_queue_route and not asset_status_route and not asset_download_route and not asset_publish_route and not is_upload_create_route and not is_upload_finalize_route and not is_auth_route and not is_account_security_route and not is_owner_uploads_route and not is_my_profile_route and not is_account_profile_route and not is_username_claim_route and not is_library_route and not is_engagement_sync_route and not is_creator_suppression_route and not is_external_subscription_route and not is_community_route and not is_notification_route and not is_follow_route and not is_post_like_route and not is_comment_route and not discussion_resolve and not gallery_submit and not gallery_match and not comment_gif_route and not is_comment_review_route and not is_community_media_route and not is_relationship_read and not is_block_route and not is_account_search and not is_asset_grant and not is_avatar_route and not is_report_route and not is_report_review_route and not is_withdraw_route and not is_review_access_route and not is_safety_queue_route and not is_preview_route and not music_playback_match and not music_download_match and not music_eligibility_match and not music_policy_match and not music_policy_queue and not music_library_match and not music_playlist_route and not music_playlist_tracks_match and not music_creator_route and not music_open_route and not video_provider_route and not provider_batch_route and not live_control_route and not pulse_match and not external_pulse_match:
             return self._response(start_response, "404 Not Found",
                                   self._problem(request_id, 404, "not_found", "Not Found"))
         if (path in {"/feed", "/feed/feedback", "/topics", "/moderation/rights-declarations", "/moderation/social-posts", "/moderation/asset-rights-declarations", "/moderation/catalogue-assets"} and method != "GET") or ((asset_status_route or asset_download_route) and method != "GET") or (
@@ -375,6 +380,30 @@ class FeedHttpApi:
         try:
             migration = path in {"/auth/passkeys/migration/options", "/auth/passkeys/migration/verify"}
             account_id = None if migration or live_ingest_match or live_edge_match else self._account_id(environ)
+            if comment_gif_route:
+                if not account_id:
+                    raise PermissionError("sign-in is required")
+                from .comment_gifs import GifProviderUnavailable, lookup, provider_options, search
+                raw = environ.get("QUERY_STRING", "")
+                if len(raw) > 1200:
+                    raise ValueError("invalid GIF query")
+                query = parse_qs(raw, keep_blank_values=True, max_num_fields=3)
+                if any(len(v) != 1 for v in query.values()):
+                    raise ValueError("invalid GIF query")
+                try:
+                    if path.endswith("/providers") and not query:
+                        result = provider_options()
+                    elif path.endswith("/search") and "provider" in query and not set(query) - {"provider", "q", "page"}:
+                        result = search(query["provider"][0], query.get("q", [""])[0],
+                                        int(query.get("page", ["0"])[0]))
+                    elif path.endswith("/item") and set(query) == {"provider", "id"}:
+                        result = {"item": lookup(query["provider"][0], query["id"][0])}
+                    else:
+                        raise ValueError("invalid GIF query")
+                except GifProviderUnavailable:
+                    return self._response(start_response, "503 Service Unavailable",
+                        self._problem(request_id, 503, "comment_gif_unavailable", "GIFs temporarily unavailable"))
+                return self._response(start_response, "200 OK", result)
             if path == "/me/events":
                 from .realtime_events import enabled, replay
                 if method != "GET":
@@ -943,6 +972,7 @@ class FeedHttpApi:
                 if not account_id:
                     raise PermissionError("sign-in is required")
                 from .comment_service import list_comments, change_comment, moderation_queue, review_comment
+                from .comment_gifs import GifProviderUnavailable
                 if method == "GET":
                     query = parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True)
                     allowed = {"limit"} if is_comment_review_route else {"postId", "limit", "cursor", "parentId"}
@@ -957,8 +987,13 @@ class FeedHttpApi:
                                                limit=limit, cursor=query.get("cursor", [None])[0])
                 else:
                     payload = self._read_json(environ)
-                    result = (review_comment(connection, account_id, payload, storage=self.upload_storage)
-                              if is_comment_review_route else change_comment(connection, account_id, payload))
+                    try:
+                        result = (review_comment(connection, account_id, payload, storage=self.upload_storage)
+                                  if is_comment_review_route else change_comment(connection, account_id, payload))
+                    except GifProviderUnavailable:
+                        connection.rollback()
+                        return self._response(start_response, "503 Service Unavailable",
+                            self._problem(request_id, 503, "comment_gif_unavailable", "GIFs temporarily unavailable"))
                 connection.commit()
                 return self._response(start_response, "200 OK", result)
 

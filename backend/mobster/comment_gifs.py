@@ -1,0 +1,187 @@
+"""Opt-in reaction GIF sources; retain provider references, never media copies."""
+from __future__ import annotations
+
+import json
+import os
+import re
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode, quote, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+PROVIDERS = {"klipy": "KLIPY", "gifs_so": "gifs.so"}
+HOSTS = {
+    "klipy": {"static.klipy.com", "static1.klipy.com", "static2.klipy.com"},
+    "gifs_so": {"media.gifs.so"},
+}
+KEYS = {"klipy": "MOBSTER_KLIPY_GIF_KEY", "gifs_so": "MOBSTER_GIFS_SO_KEY"}
+PAGE = 16
+
+
+class GifProviderUnavailable(RuntimeError):
+    """Safe to show without leaking provider requests, keys, or response bodies."""
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _key(provider):
+    return os.getenv(KEYS[provider], "").strip()
+
+
+def provider_options():
+    return {"providers": [
+        {"id": p, "label": label} for p, label in PROVIDERS.items() if _key(p)
+    ]}
+
+
+def _read(url, headers=None):
+    try:
+        req = Request(url, headers={"Accept": "application/json", **(headers or {})})
+        with build_opener(_NoRedirect).open(req, timeout=3) as response:
+            data = response.read(512 * 1024 + 1)
+        if len(data) > 512 * 1024:
+            raise GifProviderUnavailable("GIF provider response is too large")
+        obj = json.loads(data)
+        if not isinstance(obj, dict):
+            raise GifProviderUnavailable("Invalid GIF provider response")
+        return obj
+    except HTTPError as exc:
+        if exc.code == 404:
+            return {}
+        raise GifProviderUnavailable("GIF provider temporarily unavailable") from None
+    except (URLError, OSError, ValueError):
+        raise GifProviderUnavailable("GIF provider temporarily unavailable") from None
+
+
+def valid_ref(provider, key):
+    if provider not in PROVIDERS or not isinstance(key, str):
+        return False
+    return re.fullmatch(r"[A-Za-z0-9_-]{1,180}", key) is not None
+
+
+def _media(provider, url, extensions):
+    if not isinstance(url, str) or not (0 < len(url) <= 2048):
+        return None
+    if any(ord(ch) < 33 for ch in url):
+        return None
+    try:
+        parts = urlsplit(url)
+        if (parts.scheme != "https" or parts.netloc not in HOSTS[provider]
+                or not parts.path.lower().endswith(extensions) or parts.fragment):
+            return None
+    except ValueError:
+        return None
+    return url
+
+
+def _obj(value):
+    return value if isinstance(value, dict) else {}
+
+
+def _label(value):
+    return " ".join(value.split())[:160] if isinstance(value, str) else ""
+
+
+def _entry(provider, raw):
+    if not isinstance(raw, dict):
+        return None
+    if provider == "klipy":
+        key = raw.get("slug")
+        files = _obj(raw.get("file"))
+        small = _obj(files.get("sm"))
+        extra_small = _obj(files.get("xs"))
+        media = _obj(small.get("gif")).get("url") or _obj(extra_small.get("gif")).get("url")
+        preview = _obj(extra_small.get("jpg")).get("url") or _obj(small.get("jpg")).get("url")
+    else:
+        key = raw.get("id")
+        media, preview = raw.get("gifUrl"), raw.get("thumbnailUrl")
+    if not valid_ref(provider, key):
+        return None
+    media = _media(provider, media, (".gif", ".webp"))
+    preview = _media(provider, preview, (".gif", ".webp", ".jpg", ".jpeg", ".png"))
+    if media is None:
+        return None
+    title = _label(raw.get("title")) or "Reaction GIF"
+    creator = _label(raw.get("username")) or _label(_obj(raw.get("user")).get("username"))
+    source_url = raw.get("sourceUrl") or raw.get("url")
+    source_hosts = {"klipy": {"klipy.com", "www.klipy.com"}, "gifs_so": {"gifs.so", "www.gifs.so"}}
+    # Show provider-supplied source attribution as plain text, not an executable link.
+    source = ""
+    if isinstance(source_url, str):
+        try:
+            parsed = urlsplit(source_url)
+            if parsed.scheme in {"http", "https"} and parsed.hostname:
+                source = _label(parsed.hostname)
+            if source in source_hosts[provider]:
+                source = ""
+        except ValueError:
+            pass
+    return {"provider": provider, "id": key, "title": title,
+            "url": media, "previewUrl": preview or media,
+            "attribution": creator or source}
+
+
+def _request(provider, *, query="", page=0, key=None):
+    api_key = _key(provider)
+    if not api_key:
+        raise GifProviderUnavailable("GIF provider is not configured")
+    if provider == "klipy":
+        op = "items" if key else ("search" if query else "trending")
+        args = {"slugs": key} if key else {"page": page + 1, "per_page": PAGE}
+        if query and not key:
+            args["q"] = query
+        endpoint = "https://api.klipy.com/api/v1/" + quote(api_key, safe="") + "/gifs/" + op
+        body = _read(endpoint + "?" + urlencode(args))
+        if not body or body.get("result") is False:
+            return [], False
+        data = _obj(body.get("data"))
+        if data.get("advertisement") or body.get("advertisement"):
+            raise GifProviderUnavailable("GIF provider is not configured for ad-free use")
+        return data.get("data"), data.get("has_next") is True
+    endpoint = "https://gifs.so/api/rest/gifs"
+    if key:
+        body = _read(endpoint + "/" + quote(key, safe=""), {"x-api-key": api_key})
+        return [body], False
+    body = _read(endpoint + "?" + urlencode({"query": query, "limit": PAGE,
+                                             "offset": page * PAGE}), {"x-api-key": api_key})
+    if body.get("sponsors"):
+        raise GifProviderUnavailable("GIF provider is not configured for ad-free use")
+    return body.get("items"), type(body.get("nextOffset")) is int
+
+
+def search(provider, query="", page=0):
+    if provider not in PROVIDERS or not isinstance(query, str) or len(query) > 100:
+        raise ValueError("invalid GIF search")
+    if type(page) is not int or not 0 <= page <= 30:
+        raise ValueError("invalid GIF page")
+    rows, more = _request(provider, query=query.strip(), page=page)
+    if not isinstance(rows, list):
+        raise GifProviderUnavailable("Invalid GIF provider response")
+    clean = []
+    seen = set()
+    for raw in rows[:PAGE]:
+        if isinstance(raw, dict) and (raw.get("type") in {"ad", "advertisement"} or raw.get("advertisement")):
+            raise GifProviderUnavailable("GIF provider is not configured for ad-free use")
+        result = _entry(provider, raw)
+        if result and result["id"] not in seen:
+            clean.append(result)
+            seen.add(result["id"])
+    return {"items": clean, "nextPage": page + 1 if more and page < 30 else None}
+
+
+def lookup(provider, key):
+    if not isinstance(provider, str) or not valid_ref(provider, key):
+        raise ValueError("invalid GIF reference")
+    rows, _ = _request(provider, key=key)
+    if isinstance(rows, list):
+        for raw in rows[:PAGE]:
+            item = _entry(provider, raw)
+            if item and item["id"] == key:
+                return item
+    return None
+
+
+def reference(provider, key):
+    return {"provider": provider, "id": key} if provider and key else None

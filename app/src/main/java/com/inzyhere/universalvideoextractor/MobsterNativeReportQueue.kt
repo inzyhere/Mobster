@@ -93,6 +93,8 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
     var menu by remember(owner) { mutableStateOf(false) }
     var revision by remember(owner) { mutableIntStateOf(0) }
     var preview by remember(owner) { mutableStateOf<String?>(null) }
+    var gifPreview by remember(owner) { mutableStateOf<JSONObject?>(null) }
+    val gifLoader = rememberCommentGifLoader()
     var commentPreview by remember(owner) { mutableStateOf<Pair<String,String?>?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val account by MobsterSession.accountId.collectAsState()
@@ -227,6 +229,11 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
                                     commentPreview = commentId to id.takeIf { selected.path == "reports" }
                                 }) { Text("Inspect attachment") }
                             }
+                            row.optJSONObject("gif")?.let { gif ->
+                                TextButton(enabled = !busy && resumed, onClick = { gifPreview = gif }) {
+                                    Text("Inspect GIF")
+                                }
+                            }
                             if (!selected.readOnly) {
                                 val options = when {
                                     selected.musicOffline -> listOf("approve" to "Approve downloads", "reject" to "Reject")
@@ -251,6 +258,11 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
     preview?.let { id -> MobsterModeratorPreview(owner,id,onDismiss = { preview = null }) }
     commentPreview?.let { (id, reportId) ->
         MobsterModeratorCommentPreview(owner,id,reportId,onDismiss = { commentPreview = null })
+    }
+    gifPreview?.let { gif ->
+        AlertDialog(onDismissRequest = { gifPreview = null }, title = { Text("Comment GIF") },
+            text = { Column { MobsterCommentGifReference(owner, gif, gifLoader) } },
+            confirmButton = { TextButton(onClick = { gifPreview = null }) { Text("Close") } })
     }
     decision?.let { selected ->
         AlertDialog(onDismissRequest = { decision = null },title = { Text("Confirm review decision") },

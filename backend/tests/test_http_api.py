@@ -280,6 +280,31 @@ class FeedHttpApiTests(unittest.TestCase):
         raw = b"".join(self.app(environ, start_response))
         return captured, json.loads(raw.decode())
 
+    def test_comment_gif_search_routes_authenticate_and_validate_query(self):
+        from unittest.mock import patch
+        path = "/community/comment-gifs/search"
+        headers = {"Authorization": "Bearer valid"}
+        query = "provider=klipy&q=clap&page=0"
+        self.assertEqual(self.request(path, query=query)[0]["status"], "401 Unauthorized")
+        self.assertEqual(self.request(path, "POST", headers=headers)[0]["status"], "405 Method Not Allowed")
+        self.assertEqual(self.request(path, query=query + "&q=x", headers=headers)[0]["status"], "400 Bad Request")
+        with patch("backend.mobster.comment_gifs.search", return_value={"items": [], "nextPage": None}) as search:
+            response, payload = self.request(path, query=query, headers=headers)
+            self.assertEqual(response["status"], "200 OK")
+            self.assertEqual(response["headers"]["Cache-Control"], "no-store")
+            self.assertEqual(payload, {"items": [], "nextPage": None})
+            search.assert_called_once_with("klipy", "clap", 0)
+        self.assertEqual(self.connections, [])
+
+    def test_comment_gif_provider_failure_isolated(self):
+        from unittest.mock import patch
+        from backend.mobster.comment_gifs import GifProviderUnavailable
+        with patch("backend.mobster.comment_gifs.search", side_effect=GifProviderUnavailable("upstream")):
+            response, _ = self.request("/community/comment-gifs/search", query="provider=klipy",
+                                        headers={"Authorization": "Bearer valid"})
+        self.assertEqual(response["status"], "503 Service Unavailable")
+        self.assertEqual(self.connections, [])
+
     def test_public_topics_route_is_mounted(self):
         response, body = self.request("/topics")
         self.assertEqual("200 OK", response["status"])

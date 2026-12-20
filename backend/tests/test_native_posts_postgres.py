@@ -126,6 +126,29 @@ class NativePosts(unittest.TestCase):
         change_comment(self.db,self.viewer,dict(action="create",postId=post,commentId=comment,body="Text"))
         self.assertIsNone(list_comments(self.db,self.viewer,post)["items"][0]["attachment"])
 
+    def test_provider_gif_comment_lifecycle(self):
+        from unittest.mock import patch
+        from backend.mobster.comment_service import review_comment, moderation_queue
+        post, comment, moderator = self.asset("video"), uid(), uid()
+        self.db.execute("INSERT INTO fluxhub_account(account_id,username) VALUES(%s,%s)",
+                        (moderator, "u" + moderator[:8]))
+        self.db.execute("INSERT INTO fluxhub_moderator(account_id,can_review_content) VALUES(%s,true)", (moderator,))
+        gif = {"provider": "klipy", "id": "clap"}
+        payload = dict(action="create", postId=post, commentId=comment, body="", gif=gif)
+        with patch("backend.mobster.comment_service.lookup", return_value={"id": "clap"}) as lookup:
+            self.assertEqual(change_comment(self.db, self.viewer, payload)["state"], "pending")
+            self.assertEqual(change_comment(self.db, self.viewer, payload)["state"], "pending")
+            lookup.assert_called_once()
+            self.assertEqual(list_comments(self.db, self.viewer, post)["items"][0]["gif"], gif)
+            self.assertEqual(list_comments(self.db, self.author, post)["items"], [])
+            self.assertEqual(moderation_queue(self.db, moderator)["items"][0]["gif"], gif)
+            review_comment(self.db, moderator, {"commentId": comment, "decision": "approved"})
+            self.assertEqual(list_comments(self.db, self.author, post)["items"][0]["gif"], gif)
+        change_comment(self.db, self.viewer, {"action": "remove", "commentId": comment})
+        self.assertEqual(self.db.execute("""SELECT state,external_gif_provider,external_gif_key
+            FROM mobster_post_comment WHERE comment_id=%s""", (comment,)).fetchone(),
+            ("removed", None, None))
+
     def test_attachment_only_comment_contract_and_asset_deletion(self):
         from unittest.mock import patch
         from psycopg.errors import CheckViolation

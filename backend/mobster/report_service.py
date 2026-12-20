@@ -94,6 +94,7 @@ def withdraw_post(connection, account_id, payload):
 
 
 def report_queue(connection, account_id, *, limit=25):
+    from .comment_gifs import reference
     reviewer = _id(account_id)
     if type(limit) is not int or not 1 <= limit <= 50:
         raise ValueError("limit must be between 1 and 50")
@@ -103,7 +104,7 @@ def report_queue(connection, account_id, *, limit=25):
             CASE WHEN r.comment_id IS NULL THEN COALESCE(sp.body_text,ci.title) ELSE c.body END,
             CASE WHEN r.comment_id IS NULL THEN COALESCE(sp.publication_state,ci.publication_state) ELSE c.state END,
             COALESCE(sp.post_type,ci.media_type,'external_video'),
-            c.attachment_content_id,c.gallery_attachment_id
+            c.attachment_content_id,c.gallery_attachment_id,c.external_gif_provider,c.external_gif_key
             FROM mobster_content_report r LEFT JOIN content_item ci ON ci.content_id=r.post_id
             LEFT JOIN social_post sp ON sp.post_id = r.post_id
             LEFT JOIN mobster_post_comment c ON c.comment_id = r.comment_id
@@ -115,7 +116,8 @@ def report_queue(connection, account_id, *, limit=25):
         "commentId":str(r[2]) if r[2] else None,"reason":r[3],"createdAt":r[4].isoformat(),
         "body":r[5],"contentState":r[6],"postType":r[7],
         "attachmentId":str(r[8] or r[9]) if r[8] or r[9] else None,
-        "attachmentSource":"comment_gallery" if r[9] else "catalogue"} for r in rows]}
+        "attachmentSource":"comment_gallery" if r[9] else "catalogue",
+        "gif":reference(r[10],r[11])} for r in rows]}
 
 
 def review_report(connection, account_id, payload):
@@ -144,7 +146,8 @@ def review_report(connection, account_id, payload):
             raise ValueError("report already reviewed")
         if decision == "removed":
             if row[2]:
-                cur.execute("""UPDATE mobster_post_comment SET state = 'removed',body = '', attachment_content_id=NULL, gallery_attachment_id=NULL
+                cur.execute("""UPDATE mobster_post_comment SET state = 'removed',body = '', attachment_content_id=NULL, gallery_attachment_id=NULL,
+                    external_gif_provider=NULL, external_gif_key=NULL
                     WHERE comment_id = %s AND post_id = %s""",(row[2],row[1]))
             else:
                 cur.execute("""UPDATE social_post SET publication_state = 'withdrawn',
