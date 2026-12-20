@@ -380,6 +380,56 @@ class WatchTests(unittest.TestCase):
         data['type']='rich'
         self.assertIsNone(verify())
 
+    def test_publisher_declared_oembed_uses_only_canonical_same_origin_video(self):
+        from backend.mobster.video_provider_admission import declared_video_endpoint
+        from backend.mobster.video_watch import InconclusiveWatch
+        endpoint = ORIGIN+'/api/oembed.json'
+        valid = endpoint+'?'+urlencode({'url':URL,'format':'json'})
+        self.assertEqual(declared_video_endpoint(URL,valid),endpoint)
+        for href in (valid.replace(ORIGIN,'https://other.example.org'),valid+'#bad',
+                     valid.replace('format=json','format=xml'),valid+'&token=private',
+                     valid.replace('format=json','url='+URL),valid.replace('oembed','lookup'),
+                     endpoint+'?url='+URL+'2', endpoint+'?url='+URL+'&session=private',
+                     endpoint+'?url='+URL+'%3Ftoken%3Dprivate', endpoint+'?url=%FF'):
+            self.assertIsNone(declared_video_endpoint(URL,href))
+        link = f'<link rel="alternate" type="application/json+oembed" href="{valid}">'
+        canonical = f'<link rel="canonical" href="{URL}">'
+        html = '<head>'+canonical+link+'</head>'
+        calls = []
+        def read(source,kind='video',robots=b'User-agent: *'):
+            calls.clear()
+            def fetcher(u,*a,**kw):
+                calls.append(u)
+                if u.endswith('/robots.txt'):
+                    return robots
+                if u == URL:
+                    return source.encode()
+                self.assertTrue(kw['metadata'])
+                self.assertEqual(u,endpoint+'?url='+URL+'&format=json')
+                return json.dumps(dict(type=kind,version='1.0',title='Ocean currents',
+                    width=800,height=600,thumbnail_url=ORIGIN+'/image.jpg',
+                    html='<iframe></iframe>')).encode()
+            with patch('backend.mobster.video_provider_admission.publisher_video_registry',return_value=[]):
+                return observe(URL,ORIGIN,fetcher=fetcher,sleep=lambda _:None,public_metadata=True)[0]
+        obs = read(html)
+        self.assertEqual((obs.title,obs.metadata_endpoint,obs.rating),('Ocean currents',endpoint,None))
+        self.assertEqual(len(calls),3)
+        self.assertIsNone(read(html+'<meta name="robots" content="noindex">'))
+        self.assertEqual(len(calls),2)
+        for source in (html.replace(canonical,''),html.replace('alternate','alternate nofollow'),
+                       html.replace('</head>',link.replace('api/','api/v2/')+'</head>'),
+                       html.replace(link,'')+'<body>'+link+'</body>',
+                       html.replace(link,'')+'<body><head>'+link+'</head></body>',
+                       html+'<meta property="og:type" content="article">'):
+            with self.assertRaises(InconclusiveWatch):
+                read(source)
+            self.assertEqual(len(calls),2)
+        with self.assertRaises(InconclusiveWatch):
+            read(html,robots=b'User-agent: *\nDisallow: /api/')
+        self.assertEqual(len(calls),2)
+        with self.assertRaises(InconclusiveWatch):
+            read(html,kind='rich')
+
     def test_explicit_schema_main_entity_without_og_or_duration(self):
         origin='https://unlisted-schema.example.org'
         url=origin+'/programme/ocean'

@@ -96,6 +96,9 @@ class WatchPage(HTMLParser):
         self.url = url
         self.videos = []
         self.canonical = []
+        self.in_head = False
+        self.head_closed = False
+        self.oembed_links = set()
         self.links = {}
         self.external_links = {}
         self.declared_links = {}
@@ -125,6 +128,16 @@ class WatchPage(HTMLParser):
     def handle_starttag(self, name, attrs):
         a = dict(attrs)
         rel = (a.get('rel') or '').lower().split()
+        if name == 'head' and not self.head_closed:
+            self.in_head = True
+        if name == 'body':
+            self.in_head = False
+            self.head_closed = True
+        if (name == 'link' and self.in_head and 'alternate' in rel and 'nofollow' not in rel
+                and (a.get('type') or '').lower() == 'application/json+oembed'
+                and len(self.oembed_links) < 2):
+            href = a.get('href') or ''
+            self.oembed_links.add(href if len(href) <= 2048 else '')
         if name == 'link' and 'canonical' in rel:
             href = a.get('href')
             self.canonical.append(urljoin(self.url, href) if href else None)
@@ -173,6 +186,9 @@ class WatchPage(HTMLParser):
             self.jsonld = (a.get('type') or '').lower() == 'application/ld+json'
 
     def handle_endtag(self, name):
+        if name == 'head':
+            self.in_head = False
+            self.head_closed = True
         if name == 'a':
             self.anchor = None
         if name == 'script':
@@ -451,9 +467,17 @@ def observe(url, origin, fetcher=fetch, sleep=time.sleep, *, public_metadata=Fal
                 and len(set().union(*(page.graph.get(k, ()) for k in
                     ('og:video','og:video:url','og:video:secure_url')))) <= 1):
             from .video_provider_admission import (publisher_video_registry,
-                video_endpoint, verify_video_response)
+                declared_video_endpoint, video_endpoint, verify_video_response)
             try:
-                endpoint = video_endpoint(url, publisher_video_registry())
+                # A publisher can advertise a video endpoint without being
+                # listed in the registry. A linked endpoint requires a single
+                # self-canonical page and no competing declaration. Keep at
+                # most one request, using the same lease, policy and verifier.
+                endpoint = None
+                if page.canonical == [url] and len(page.oembed_links) == 1:
+                    endpoint = declared_video_endpoint(url, next(iter(page.oembed_links)))
+                if not endpoint:
+                    endpoint = video_endpoint(url, publisher_video_registry())
                 if endpoint:
                     record = verify_video_response(url, endpoint, fetcher=fetcher,
                                                    sleeper=sleep, policy=policy)
@@ -468,8 +492,11 @@ def observe(url, origin, fetcher=fetch, sleep=time.sleep, *, public_metadata=Fal
     if observation is None:
         # A different schema, generic OG type or missing metadata does not
         # establish withdrawal. Retry without refreshing the old timestamp.
-        logging.info('Watch host=%s primary=%s videos=%d canonical=%s links=%d',
+        logging.info('Watch host=%s primary=%s videos=%d canonical=%s links=%d '
+                     'declared=%d main_entity=%s conflict=%s',
                      urlsplit(origin).hostname, page.primary, len(page.videos),
-                     page.canonical == [url], len(page.links)+len(page.external_links))
+                     page.canonical == [url], len(page.links)+len(page.external_links),
+                     len(page.declared_links), len(page.videos)==1 and page.primary_schema(page.videos[0]),
+                     page.hard_denied or not page.page_identity()[0])
         raise InconclusiveWatch(page, delay, include_declared=public_metadata)
     return observation, delay

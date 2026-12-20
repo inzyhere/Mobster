@@ -3208,7 +3208,7 @@ could exhaust the first twelve hints. In the 40-row animation response,
 two direct watch paths first appeared at ranks 17 and 20. Two of four
 diagnostic calls fell back to site profiles, which remain excluded.
 
-The [web API](https://freeserp.ai/docs) allows a larger bounded page.
+The [web API](https://freeserp.ai/docs.php) allows a larger bounded page.
 Use one request, at most 40 raw rows under the same byte limit, at most
 12 deduplicated hints, and up to three direct publishers with half or
 more of the submitted topic in their titles. Preserve other leads in
@@ -3216,3 +3216,32 @@ source order. A direct link breaks ties between weak crawl hints only.
 No serving threshold, credential, interval or job budget changes.
 The seven focused modules passed 157 tests on disposable PostgreSQL.
 Live publisher diversity must still be measured independently.
+
+### December 20 — verify publisher-declared video endpoints
+
+[Run 29](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50576835968)
+at bda03b8 passed 155 focused checks and the three regression jobs.
+The independent gate failed. The first publisher committed at 2.9 s.
+Its animation appeared on a combined read at 4.925 s and still did
+not establish independence. Neither glacier nor jazz returned in the
+original window. Delayed reads hit at 36.881 and 40.169 s. All three
+public videos used one publisher. Both attempted FreeSerp lookups failed.
+Five web lookups, 0/3 first responses, 1/3 within the window, 3/3
+embeddings, 18 WSGI requests, two nonempty personalized lexical pages.
+A longer wait for hints alone cannot fix this source concentration.
+
+Audited canonical 11ffd12 and PR #161 at 51c7a96, including the release
+conditions, publisher observer, registry, job locks, metadata projection,
+search gateway, tests and Android refresh flow. The public HTML fallback
+previously required a matching registry entry. Recognize a single
+[JSON oEmbed discovery link](https://oembed.com/#section4) in a self-canonical
+page head. Require exact watch identity and same-origin endpoint. Rebuild
+the query, enforce robots and all existing publisher response checks,
+ignore supplied HTML and never issue a second verification request on
+failure. This grants no review or playback rights. Inconclusive pages
+log only structural counts and flags alongside the existing host.
+
+189 focused local tests passed. The separate web-only breadth run uses
+the same seven submissions as combined mode without catalogue inputs.
+The original three-query control, observation windows, source cooldowns
+and failure criteria are retained. No production changes.

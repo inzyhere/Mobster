@@ -10,7 +10,7 @@ import time
 import threading
 import uuid
 from datetime import datetime, timezone
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 from .video_provider_discovery import normalize_video
 from .video_search import duration_seconds, episode, identity, public_url, row, specific_video_metadata
@@ -398,6 +398,29 @@ def safe_video_endpoint(url, endpoint):
     return (endpoint.startswith(origin+'/') and
             re.fullmatch(r'/[a-zA-Z0-9_./-]+', endpoint[len(origin):]) is not None
             and '..' not in endpoint and 'oembed' in endpoint.lower())
+
+
+def declared_video_endpoint(url, href):
+    """Accept a publisher's explicit JSON oEmbed link for this page only.
+
+    The declared query is evidence of identity, never a request template.
+    Rebuild the actual request in verify_video_response after robots checks.
+    """
+    if (not public_url(href) or '#' in href or not href.isascii()
+            or not public_url(url) or urlsplit(url).query):
+        return None
+    try:
+        parts = urlsplit(href)
+        params = parse_qsl(parts.query, strict_parsing=True, keep_blank_values=True,
+                           max_num_fields=2, errors='strict')
+    except ValueError:
+        return None
+    fields = dict(params)
+    if (len(fields) != len(params) or fields.keys() - {'url','format'}
+            or fields.get('url') != url or fields.get('format','json') != 'json'):
+        return None
+    endpoint = parts._replace(query='').geturl()
+    return endpoint if safe_video_endpoint(url, endpoint) else None
 
 
 def video_endpoint(url, registry):
