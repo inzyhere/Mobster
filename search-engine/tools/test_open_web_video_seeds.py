@@ -1,8 +1,10 @@
 import tempfile
+import shutil
+import re
 from pathlib import Path
 import unittest
 from types import SimpleNamespace
-from open_web_video_seeds import export_candidates, select_candidates, select_candidates_cli
+from open_web_video_seeds import export_candidates, select_candidates, select_candidates_cli, WATCH, DOCUMENT
 
 try:
     import duckdb
@@ -34,6 +36,8 @@ class OpenWebSeedsTests(unittest.TestCase):
                                  ("two.org","/watch/3"),("three.org","/blog/video/4"),
                                  ("four.org","/collections/shorts/products/item"),
                                  ("five.org","/podcast/episode/1"),
+                                 ("eight.org","/on-demand/conference"),
+                                 ("nine.org","/podcasts"),
                                  ("six.org","/videos/category/page/2"),
                                  ("seven.org","/w/index.php/Person"),
                                  ("adult.example","/video/1")]:
@@ -41,8 +45,38 @@ class OpenWebSeedsTests(unittest.TestCase):
                            ["https://"+domain+path,domain,path])
             db.execute("COPY captures TO '"+str(file).replace("'","''")+"' (FORMAT PARQUET)")
             rows = select_candidates(db,[file],10,1)
-            self.assertEqual({domain for _,domain in rows},{"one.org","two.org"})
-            self.assertEqual(len(rows),2)
+            self.assertEqual({domain for _,domain in rows},{"one.org","two.org","five.org","eight.org"})
+            self.assertEqual(len(rows),4)
+
+    @unittest.skipIf(duckdb is None, "optional DuckDB not installed")
+    def test_rotation_deduplicates_tracking_and_fragments_before_domain_limit(self):
+        with tempfile.TemporaryDirectory() as tmp, duckdb.connect() as db:
+            file = Path(tmp)/"index.parquet"
+            db.execute("""CREATE TABLE captures(url VARCHAR,url_host_registered_domain VARCHAR,
+                fetch_time TIMESTAMP,fetch_status INTEGER,content_mime_type VARCHAR,
+                url_protocol VARCHAR,url_path VARCHAR,url_query VARCHAR)""")
+            base = 'https://one.org/watch?v='
+            for tail in ['a&utm_source=one','a#section','a&fbclid=ads','b&part=2',
+                         'b&part=3&utm_campaign=old','a&access_token=private','a&signature=signed','a&%ff=invalid']:
+                db.execute("INSERT INTO captures VALUES (?, 'one.org', now(),200,'text/html','https','/watch',?)",
+                           [base+tail,'v='+tail.split('#')[0]])
+            db.execute("COPY captures TO '"+str(file)+"' (FORMAT PARQUET)")
+            expected = [(base+'b&part=2','one.org'), (base+'b&part=3','one.org')]
+            excluded = [base+'a&UTM_medium=old#tag']
+            self.assertCountEqual(select_candidates(db,[file],2,2,excluded=excluded),expected)
+            if binary := shutil.which('duckdb'):
+                self.assertCountEqual(select_candidates_cli(binary,[file],2,2,excluded=excluded),expected)
+                self.assertEqual(select_candidates_cli(binary,[file],2,2,
+                    excluded=excluded+[u for u,_ in expected]),[])
+
+    def test_export_rejects_temporary_credential_queries_and_keeps_public_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp)/'seeds.txt'
+            base = 'https://example.org/watch?v=abc'
+            candidates = [base+suffix for suffix in ('&token=temporary','&%73ession=secret',
+                '&X-Amz-Signature=signed','&utm_source=social#section','&fbclid=abc','&part=2')]
+            export_candidates([(url,'example.org') for url in candidates],output)
+            self.assertEqual(output.read_text().splitlines(),[base,base+'&part=2'])
 
     def test_cli_uses_same_query_and_escapes_paths(self):
         def run(args,**kwargs):
@@ -64,3 +98,40 @@ class OpenWebSeedsTests(unittest.TestCase):
                 ("https://adult.example/video/3","adult.example")],output)
             self.assertEqual(report["candidate_urls"],1)
             self.assertTrue(report["publisher_review_required"])
+
+
+    def test_video_shaped_podcast_and_on_demand_paths(self):
+        for path in ("/podcast/episode/1","/podcasts/video/interview",
+                     "/on-demand/conference"):
+            self.assertIsNotNone(re.search(WATCH,path))
+            self.assertIsNone(re.search(DOCUMENT,path))
+        for path in ("/podcast","/podcasts","/on-demand"):
+            self.assertIsNone(re.search(WATCH,path))
+        for path in ("/blog/podcast/episode/1","/podcasts/category/video/one"):
+            self.assertIsNotNone(re.search(DOCUMENT,path))
+        with tempfile.TemporaryDirectory() as tmp:
+            output=Path(tmp)/"seeds.txt"
+            urls=["https://example.org/podcast/episode/1",
+                  "https://example.org/on-demand/conference"]
+            report=export_candidates([(u,"example.org") for u in urls],output)
+            self.assertEqual(output.read_text(),"".join(u+"\n" for u in urls))
+            self.assertEqual(report["candidate_urls"],2)
+            self.assertFalse(report["indexed"])
+
+
+    @unittest.skipIf(duckdb is None, "optional DuckDB not installed")
+    def test_additional_sample_excludes_prior_urls_before_balancing(self):
+        with tempfile.TemporaryDirectory() as tmp, duckdb.connect() as db:
+            file=Path(tmp)/"index.parquet"
+            db.execute("""CREATE TABLE captures(url VARCHAR,url_host_registered_domain VARCHAR,
+                fetch_time TIMESTAMP,fetch_status INTEGER,content_mime_type VARCHAR,
+                url_protocol VARCHAR,url_path VARCHAR,url_query VARCHAR)""")
+            for i in range(3):
+                path=f"/video/{i}"
+                db.execute("INSERT INTO captures VALUES (?, 'one.org', now(),200,'text/html','https',?,NULL)",
+                           ["https://one.org"+path,path])
+            db.execute("COPY captures TO '"+str(file)+"' (FORMAT PARQUET)")
+            first=select_candidates(db,[file],1,1)
+            second=select_candidates(db,[file],2,2,excluded=[first[0][0]])
+            self.assertEqual(len(second),2)
+            self.assertNotIn(first[0][0],{u for u,_ in second})
