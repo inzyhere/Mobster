@@ -150,6 +150,7 @@ class Discovery:
         # A wakeup contains no query, publisher or result data. Workers on
         # other instances are covered by a final read at the same deadline.
         self._watch_change = threading.Event()
+        self._embedding_change = threading.Event()
         self.worker = None
         self.sitemaps = ThreadPoolExecutor(1, thread_name_prefix="sitemap")
         # Existing PostgreSQL origin leases prevent overlapping validation on
@@ -188,6 +189,7 @@ class Discovery:
         self.stopping.set()
         with self.lock:
             self._watch_change.set()
+            self._embedding_change.set()
         self.wake.set()
         self.workers.shutdown(wait=True, cancel_futures=True)
         if self.worker and self.worker.is_alive():
@@ -611,14 +613,26 @@ class Discovery:
             self.done(key, generation, state)
         return state
 
+    def embedding_checkpoint(self):
+        """Capture before dispatch. Only committed public embeddings signal a read."""
+        with self.lock:
+            if not self.semantic or self.stopping.is_set():
+                return None
+            return self._embedding_change
+
     def _refresh(self):
         # Do not block the request, the dispatcher or the sitemap worker on
         # model loading. Process only committed rows from the public view.
         from .video_semantic_search import refresh_public
         try:
             result = refresh_public(self.connect, self.semantic[0])
-            if result and result['next_after_key'] and result['written']:
-                self.refresh_needed.set()
+            if result and result['written']:
+                # refresh_public has exited its database context and committed.
+                with self.lock:
+                    self._embedding_change.set()
+                    self._embedding_change = threading.Event()
+                if result['next_after_key']:
+                    self.refresh_needed.set()
         except Exception as error:
             # A busy encoder, absent optional schema or model failure will
             # retry on a later observation or scan. Lexical serving continues.

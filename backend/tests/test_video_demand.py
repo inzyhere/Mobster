@@ -931,6 +931,54 @@ class DurableTests(unittest.TestCase):
                 ready.set()
                 self.service.close()
 
+    def test_first_page_collects_one_newly_embedded_public_hit_without_redispatch(self):
+        from backend.mobster.video_watch import Observation
+        initial_read = threading.Event()
+        embedded = threading.Event()
+        title = "Tides and waves"
+        self.service.public_index = True
+        self.service.semantic = (object(),.85)
+        def check(url, origin, **kwargs):
+            if not initial_read.wait(2):
+                raise AssertionError('semantic read never started')
+            return Observation(title,ORIGIN+'/still.jpg',180,None,(),None,
+                               metadata_endpoint=URL),2
+        def refresh(connect, encoder):
+            with connect() as db:
+                visible = db.execute("SELECT count(*) FROM mobster_public_video_search_document").fetchone()[0]
+            if visible:
+                embedded.set()
+            return dict(written=visible,next_after_key=None)
+        def recall(db, encoder, threshold, query, position, count, **policy):
+            if not embedded.is_set():
+                initial_read.set()
+                return [],False
+            found = db.execute('SELECT watch_url FROM mobster_public_video_search_document WHERE title=%s',
+                               (title,)).fetchall()
+            return [row(title,url,provider='Index') for url, in found],False
+        api = SearchGateway(None,enabled=True,rust_enabled=False,public_index=True,
+            index_connection_factory=self.connect, cursor_secret=b'x'*32, discovery=self.service,
+            live_wait=True,semantic=self.service.semantic)
+        def request(kind):
+            output=api(dict(PATH_INFO='/search',REQUEST_METHOD='GET',
+                QUERY_STRING=urlencode(dict(q='ocean currents',kind=kind))),lambda status,headers:None)
+            return json.loads(output[0])
+        with patch.object(self.service,'scan'), \
+             patch('backend.mobster.video_demand.run_one',side_effect=lambda connect,**kw:run_one(connect,check,**kw)), \
+             patch('backend.mobster.video_semantic_search.refresh_public',side_effect=refresh), \
+             patch('backend.mobster.video_semantic_search.recall',side_effect=recall) as reader:
+            try:
+                first=request('video')
+                self.assertEqual([item['url'] for item in first['results']],[URL])
+                self.assertEqual(first['results'][0]['relevance_tier'],25)
+                self.assertEqual(reader.call_count,2)
+                self.assertEqual([call.args[4:] for call in reader.call_args_list],[(0,5),(0,5)])
+                self.assertEqual(request('refresh')['results'],first['results'])
+                self.assertEqual(reader.call_count,3)
+                self.assertEqual(len(self.calls),1)
+            finally:
+                self.service.close()
+
     def test_empty_live_wait_respects_budget_and_never_serves_hints(self):
         checkpoint = threading.Event()
         with patch.object(self.service,'start'), \

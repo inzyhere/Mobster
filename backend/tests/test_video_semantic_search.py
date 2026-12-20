@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 from backend.mobster.video_semantic_search import literal, recall
 from backend.mobster.video_search import row, rank, identity
 
@@ -23,7 +23,6 @@ class SemanticTests(unittest.TestCase):
 
     def test_refresh_failure_does_not_discard_next_request_or_leak_queries(self):
         from backend.mobster.video_demand import Discovery
-        from unittest.mock import patch
         service=Discovery(MagicMock(),b'x'*32,[],public_index=True,semantic=(MagicMock(),0.85))
         self.addCleanup(service.close)
         with patch('backend.mobster.video_semantic_search.refresh_public',
@@ -34,6 +33,25 @@ class SemanticTests(unittest.TestCase):
             self.assertFalse(service.refresh_needed.is_set())
             service._refresh()
             self.assertTrue(service.refresh_needed.is_set())
+
+    def test_embedding_notification_requires_committed_writes_and_releases_on_close(self):
+        from backend.mobster.video_demand import Discovery
+        service=Discovery(MagicMock(),b'x'*32,[],public_index=True,semantic=(MagicMock(),0.85))
+        self.addCleanup(service.close)
+        before=service.embedding_checkpoint()
+        with patch('backend.mobster.video_semantic_search.refresh_public',
+                   side_effect=[None,{'written':0,'next_after_key':None},
+                                {'written':1,'next_after_key':None}]):
+            service._refresh()
+            service._refresh()
+            self.assertFalse(before.is_set())
+            service._refresh()
+            self.assertTrue(before.is_set())
+            after=service.embedding_checkpoint()
+            self.assertFalse(after.is_set())
+        service.close()
+        self.assertTrue(after.is_set())
+        self.assertIsNone(service.embedding_checkpoint())
 
     def test_vector_validation(self):
         self.assertTrue(literal([1]+[0]*383).startswith("[1,"))

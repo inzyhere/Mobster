@@ -208,8 +208,9 @@ class SearchGateway:
             recheck_after = None
             refresh = params.get("kind") == "refresh"
             submitted = not refresh and params.get("kind") != "suggest"
+            embedding_wait = None
             def durable(count,position):
-                nonlocal discovery_state, recheck_after
+                nonlocal discovery_state, recheck_after, embedding_wait
                 ticket = None
                 from .video_index import search_index
                 with self.index_connection_factory() as db:
@@ -246,6 +247,9 @@ class SearchGateway:
                 if self.discovery and not page and not position and submitted:
                     try:
                         self.discovery.start()
+                        change = (self.discovery.embedding_checkpoint()
+                                  if ticket and self.live_wait and self.semantic and not result[0]
+                                  and "semantic" in names else None)
                         future = self.discovery.dispatch(ticket)
                         # Empty first-page requests can collect newly committed
                         # verified hits within a bounded latency budget. Never
@@ -258,6 +262,8 @@ class SearchGateway:
                                 outcome = 'discovering'
                             if outcome in ('complete','partial','limited','unavailable','discovering'):
                                 discovery_state = outcome
+                            if change is not None and outcome == 'partial':
+                                embedding_wait = (change, until)
                             # Provider completion can precede a publisher commit.
                             # Only an empty first page with outstanding validation
                             # may spend the remaining time. Cap index reads even
@@ -357,6 +363,19 @@ class SearchGateway:
                         return self.reply(start_response,"503 Service Unavailable",{"code":"search_unavailable"})
                     partial=True
                     break
+                # The first semantic read races the publisher commit. If all
+                # lanes were empty, use only the original live-wait remainder
+                # for a single read of the same semantic window. No provider
+                # request, database connection while waiting, or cursor advance.
+                if (attempt == 0 and embedding_wait is not None and not failed
+                        and 'semantic' in completed and not any(batch or more for batch,more in completed.values())):
+                    change, until = embedding_wait
+                    cutoff = min(deadline,until)
+                    if change.wait(max(0,cutoff-time.monotonic())):
+                        left = cutoff-time.monotonic()
+                        if left > 0:
+                            retry, _ = gather([(name,fn) for name,fn in lanes if name=='semantic'],deadline=left)
+                            completed.update(retry)
                 rows=[row for batch,_ in completed.values() for row in batch]
                 following=VideoSearchCursor.advance(following,completed)
                 partial=partial or bool(failed)

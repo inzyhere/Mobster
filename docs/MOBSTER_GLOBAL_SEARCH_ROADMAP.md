@@ -3341,3 +3341,39 @@ PostgreSQL. The separate live yield is still unknown. The verification
 recipe now tests language expansion and semantic admission explicitly
 and reports frozen-index coverage by mode alongside the unchanged cold
 score. No query, time, publisher budget or relevance threshold changes.
+
+### December 20 — recheck the original semantic window after a publisher commit
+
+[PR 166](https://github.com/inzyhere/UniversalVideoExtractor/pull/166)
+merged only offline tools and their notes at b17ba8a. Its complete tree
+matched the tested canonical checkout. The repair absorbed this and the
+subsequent design guidance from 7e42aa8 at 9a5fbf1.
+
+[Run 31](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50579003593)
+at f9d95f1 passed 217 focused tests and all three regression jobs.
+With the same seven web-only submissions from empty, 0/7 first
+responses, 4/7 by polling and 3/3 separate delayed reads. Animation
+4.780 s, SRK interview 7.029 s, cricket news 13.063 s and ABBA 5.025 s.
+Glaciers 35.142 s, guitar 40.153 s and Hindi Python 75.135 s needed
+delayed reads. Three serving domains. The same relevance caveats
+apply to the animated short and cricket news. Neither primary HTML
+yield nor an improvement in end-to-end user latency is established.
+All 19 public rows had embeddings. The frozen corpus recovered 5/7
+lexically and 7/7 combined in 7–11 ms. The extra Hindi guitar probe
+returned the correct lesson. Both glacier translations missed. The
+26 WSGI requests passed isolation and revocation with five nonempty
+personalized lexical searches.
+
+The live log and gateway code exposed a race. The semantic read started
+before the new publication and only the lexical window was rechecked.
+Reviewed publisher commit handling, bounded embedding batch and advisory
+lock, cursor allocation, WSGI flags, release gates, Android refresh and
+the unchanged first-page limit. Capture an event before dispatch. After
+a committed embedding write, retry the same empty semantic window once
+within the original deadline. No wait on a nonempty response, additional
+provider call, database connection while waiting or cursor advance.
+The controlled race failed before the fix and passed 15/15 after.
+An initial missing mock import in the notification test was corrected.
+227 focused checks including pagination and all 1,040 backend tests
+then passed on disposable PostgreSQL. The local test used a controlled
+embedding reader. Live model behaviour requires a separate run.
