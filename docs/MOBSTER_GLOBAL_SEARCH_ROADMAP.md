@@ -3286,3 +3286,39 @@ took 5.316 seconds here including setup. These are local zero-delay
 observations with background scans stubbed. They measure contention,
 not external fetch latency or production capacity. All 192 focused
 tests passed. No provider calls, schema edits or rollout in this change.
+
+### December 20 — web-only breadth and language mismatch
+
+[Run 30](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50577436919)
+at 365f330 started empty. No catalogue input. All three regression
+jobs passed. 189 focused tests, 14 provider calls, 0/7 first responses,
+3/7 within the original window across YouTube, Dailymotion and Febspot.
+All four separate delayed reads succeeded. The cold gate failed.
+
+| Submission | First observed nonempty result | Evidence |
+| --- | ---: | --- |
+| Independent animated short films | 4.918 s | Animated short. Independence unconfirmed. |
+| How do glaciers shape valleys | 35.163 s | Delayed. Glacial erosion and U-shaped valleys. |
+| Jazz guitar fingerstyle lesson | 40.180 s | Delayed. Fingerstyle exercise. |
+| शाहरुख खान इंटरव्यू | 15.080 s | Interview on Dailymotion. |
+| Python tutorial in Hindi | 65.165 s | Delayed. Title names topic and language. |
+| Cricket highlights | 9.051 s | Local cricket news. Match footage unconfirmed. |
+| ABBA The Winner Takes It All | 100.152 s | Delayed. Artist and song in title. |
+
+After closing workers the public view contained 19 records and 19 current
+embeddings. Lexical reads returned 5/7. Combined reads returned 7/7 in
+10–13 ms on that tiny corpus. The authenticated WSGI smoke used 26 requests,
+two disposable accounts, 5 nonempty personalized lexical queries, isolated
+history and revoked-session rejection. No automatic relevance verdict.
+
+The extra Hindi jazz lesson probe surfaced a Python tutorial in combined
+mode and nothing in lexical mode. Audited 0b11dea and ee310ae, the query
+and language contracts, hint GIN, serving predicates and semantic filtering.
+The frontier used literal words even for reviewed aliases. Share bound
+concept predicates with the existing index, preserving each required term.
+Extend the existing music and instruction vocabulary across scripts.
+Five failing checks reproduced the wrong topic and missed promotion.
+They now pass, including Hindi, Urdu, mixed-script, wrong instrument,
+numbered intent, no unverified serving and no refresh dispatch. All 1,036
+backend tests passed using disposable PostgreSQL. No query-specific URL,
+external rewrite, new index or change to the similarity threshold.

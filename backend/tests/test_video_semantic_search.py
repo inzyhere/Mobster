@@ -60,6 +60,21 @@ class SemanticTests(unittest.TestCase):
         self.assertIn("admission_kind='primary_watch'",cur.execute.call_args.args[0])
         self.assertEqual(recall(db,encoder,0.85,"Suits S01E06",0,2),([],False))
 
+    def test_cross_script_skill_search_requires_the_subject_even_for_semantic_hits(self):
+        lesson = row('Jazz Exercise No 2 - Fingerstyle Guitar Lesson',
+                     'https://example.org/watch/a',provider='Index')
+        wrong = [row(title, 'https://example.org/watch/'+str(i),provider='Index')
+                 for i,title in enumerate(('Python Tutorial In Hindi','Piano lesson',
+                                            'Jazz guitar concert','Jazz violin lesson','Guitar lesson'))]
+        keys = {identity(r['url']) for r in wrong}
+        for query in ('जैज़ गिटार सीखें','جاز گٹار سیکھیں','jazz गिटार lesson'):
+            with self.subTest(query=query):
+                self.assertEqual(rank(query,wrong,semantic_keys=keys),[])
+                ranked = rank(query,[*wrong,lesson],semantic_keys=keys)
+                self.assertEqual([(r['url'],r['relevance_tier']) for r in ranked],[(lesson['url'],40)])
+        self.assertEqual(rank('वायलिन सीखें', [lesson],semantic_keys={identity(lesson['url'])}),[])
+        self.assertEqual(rank('गिटार S01E06',[lesson],semantic_keys={identity(lesson['url'])}),[])
+
     def test_cross_script_concepts_beat_unrelated_model_hits(self):
         from backend.mobster.video_search import topic_query
         wrong=row('How Glaciers Move','https://example.org/watch/wrong',provider='Index')

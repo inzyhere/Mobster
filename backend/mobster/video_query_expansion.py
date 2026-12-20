@@ -7,6 +7,12 @@ import unicodedata
 
 # Only conservative, unambiguous topic aliases. No external translation API.
 _GROUPS = (
+    ("guitar", "गिटार", "گٹار"),
+    ("piano", "पियानो", "پیانو"),
+    ("violin", "वायलिन", "وائلن", "वायोलिन"),
+    ("drums", "ड्रम", "ڈرم", "drum"),
+    ("jazz", "जैज़", "جاز", "जैज"),
+    ("lesson", "पाठ", "سبق", "lessons", "learn", "सीखें", "सीखिए", "سیکھیں"),
     ("music", "संगीत", "موسیقی"),
     ("cricket", "क्रिकेट", "کرکٹ"),
     ("football", "फुटबॉल", "فٹبال"),

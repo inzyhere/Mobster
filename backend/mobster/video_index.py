@@ -158,6 +158,27 @@ def retrieval_source(*,safe_only=False,public_index=False):
     return "mobster_general_video_search_document" if safe_only else "mobster_video_search_document"
 
 
+def concept_predicate(groups):
+    """One bound tsquery for serving and nominating unverified candidates."""
+    if not groups:
+        raise ValueError('a concept is required')
+    conditions = " && ".join(
+        "(" + " || ".join("plainto_tsquery('simple',%s)" for _ in group) + ")"
+        for group in groups)
+    return conditions, tuple(word for group in groups for word in group)
+
+
+def demand_predicate(terms):
+    """Retain all terms. Numbered and unknown entities stay literal."""
+    words = terms[:24]
+    if any(ch.isdigit() for word in words for ch in word):
+        return "plainto_tsquery('simple',%s)", (' '.join(words),)
+    groups = concept_groups(words)
+    if not any(len(group) > 1 for group in groups):
+        return "plainto_tsquery('simple',%s)", (' '.join(words),)
+    return concept_predicate(groups)
+
+
 def search_index(connection,query,page,count,*,safe_only=False,public_index=False,suggestions=False):
     if type(page) is not int or not 0<=page<=100 or type(count) is not int or not 1<=count<=20:
         raise ValueError("invalid index page")
@@ -226,10 +247,7 @@ def search_index(connection,query,page,count,*,safe_only=False,public_index=Fals
             # One candidate set and one pagination contract: complete title
             # matches and existing spelling/alias recall precede context-only
             # matches. Context uses the bounded publisher description, not body.
-            conditions = " && ".join(
-                "(" + " || ".join("plainto_tsquery('simple',%s)" for _ in group) + ")"
-                for group in groups)
-            alias_params = tuple(word for group in groups for word in group)
+            conditions, alias_params = concept_predicate(groups)
             fuzzy = " OR title_tokens @@ to_tsquery('simple',%s)" if spelling else ""
             fuzzy_params = (spelling,) if spelling else ()
             title_match = ("(title_tokens @@ ("+conditions+")"+fuzzy+
@@ -269,10 +287,7 @@ def search_index(connection,query,page,count,*,safe_only=False,public_index=Fals
         elif alternatives or spelling:
             # Complete concept matches precede one-edit recall, before paging.
             # All user-derived text is bound, including the ASCII tsquery.
-            conditions = " && ".join(
-                "(" + " || ".join("plainto_tsquery('simple',%s)" for _ in group) + ")"
-                for group in groups)
-            alias_params = tuple(word for group in groups for word in group)
+            conditions, alias_params = concept_predicate(groups)
             fuzzy_condition = " OR title_tokens @@ to_tsquery('simple',%s)" if spelling else ""
             fuzzy_params = (spelling,) if spelling else ()
             cur.execute(f"""SELECT title,watch_url,thumbnail_url,duration_seconds,published_at

@@ -334,14 +334,15 @@ class Discovery:
         terms = tokens(_EPISODE.sub(' ', topic_query(query))) or tokens(query)
         if not terms:
             return 0
-        from .video_index import retrieval_source
+        from .video_index import demand_predicate, retrieval_source
+        predicate, params = demand_predicate(terms)
         source = retrieval_source(safe_only=True, public_index=self.public_index)
         with self.connect() as db, db.cursor() as cur:
             cur.execute("SET LOCAL statement_timeout='750ms'")
             cur.execute(f"""SELECT d.title,d.watch_url FROM mobster_video_search_document d
                 JOIN mobster_video_crawl_source s ON s.origin='https://'||d.domain
                 WHERE s.enabled AND s.watch_allowed
-                  AND d.title_tokens @@ plainto_tsquery('simple',%s)
+                  AND d.title_tokens @@ ({predicate})
                   AND NOT EXISTS (SELECT 1 FROM mobster_video_search_safety_review r
                                   WHERE r.canonical_key=d.canonical_key
                                     AND r.classification IN ('blocked','restricted'))
@@ -349,7 +350,7 @@ class Discovery:
                                   WHERE g.canonical_key=d.canonical_key
                                     AND g.admission_kind='primary_watch'
                                     AND g.observed_at>=now()-interval '30 days')
-                ORDER BY d.observed_at DESC,d.canonical_key LIMIT 24""", (' '.join(terms[:24]),))
+                ORDER BY d.observed_at DESC,d.canonical_key LIMIT 24""", params)
             matches = [row(title, url, provider='index') for title, url in cur.fetchall()]
             urls = [r['url'] for r in rank(query, filter(None, matches))]
             cur.execute("""SELECT 1 FROM mobster_video_demand

@@ -1613,6 +1613,29 @@ class DurableTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM mobster_video_search_document").fetchone(),(0,))
             self.assertEqual(db.execute("SELECT count(*) FROM mobster_video_watch_job").fetchone(),(2004,))
 
+    def test_multilingual_hints_use_the_same_concepts_before_and_after_verification(self):
+        from backend.mobster.video_watch import Observation
+        second = ORIGIN+'/watch/2'
+        other = ORIGIN+'/watch/3'
+        title = 'Jazz exercise for guitar students - fingerstyle lesson'
+        with self.connect() as db:
+            enqueue(db,[URL,second,other],0,hint_titles={
+                URL:title,second:'Python tutorial in Hindi',other:'Jazz piano lesson'})
+            ticket = self.service.consider(db,'जैज़ गिटार सीखें',[])[1]
+        self.service.public_index = True
+        self.assertEqual(self.service.prioritize(*ticket),1)
+        with self.connect() as db:
+            self.assertEqual(db.execute('SELECT watch_url FROM mobster_video_validation').fetchall(),[(URL,)])
+            self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_search_document').fetchone(),(0,))
+        observation = Observation(title,ORIGIN+'/thumb.jpg',180,None,(),None)
+        self.assertTrue(run_one(self.connect,lambda *_:(observation,2)))
+        with patch.object(self.service,'dispatch') as dispatch:
+            for query in ('जैज़ गिटार सीखें','جاز گٹار سیکھیں','jazz गिटार lesson'):
+                results = self.search(query,kind='refresh')['results']
+                self.assertEqual([item['url'] for item in results],[URL])
+            self.assertEqual(self.search('जैज़ पियानो सीखें',kind='refresh')['results'],[])
+            dispatch.assert_not_called()
+
     def test_query_promotes_independent_archive_hints_without_catalogues(self):
         import gzip
         from backend.mobster.video_open_web import CATALOGUE, discover_once
