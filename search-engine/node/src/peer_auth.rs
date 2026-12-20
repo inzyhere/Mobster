@@ -179,11 +179,17 @@ mod tests {
         let request = ChallengeRequest::create(&requester, 10_000).unwrap();
         let response = ChallengeResponse::create(&responder, &request, 10_001).unwrap();
         let mut replay = response.clone();
-        replay.nonce = "00".repeat(32);
+        let replacement = if replay.nonce.starts_with("00") { "01" } else { "00" };
+        replay.nonce.replace_range(..2, replacement);
+        assert_ne!(replay.nonce, response.nonce);
         assert!(replay.verify(&request, &responder.node_id(), &responder.public_key_hex(), 10_002).is_err());
         assert!(response.verify(&request, &requester.node_id(), &requester.public_key_hex(), 10_002).is_err());
         let mut forged = response;
-        forged.signature.replace_range(0..2, "00");
+        // Keep the fixture well formed and always different, even for a 00 prefix.
+        let original = forged.signature.clone();
+        let replacement = if original.starts_with("00") { "01" } else { "00" };
+        forged.signature.replace_range(..2, replacement);
+        assert_ne!(forged.signature, original);
         assert!(forged.verify(&request, &responder.node_id(), &responder.public_key_hex(), 10_002).is_err());
     }
 
