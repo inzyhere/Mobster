@@ -3,6 +3,29 @@ import unittest
 from verify_video_discovery import probe
 
 class DiscoveryProbeTests(unittest.TestCase):
+    def test_wat_probe_counts_only_html_frontier_candidates_and_redacts_errors(self):
+        from verify_video_discovery import probe_wat
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        url='https://web.example.org/film/one'
+        def acquire():
+            return [url,url,'https://youtu.be/abcdefghijk','https://web.example.org/watch/one?token=private',
+                    'https://web.example.org/videos/clip.mp4','https://web.example.org/news/story']
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)/"urls.txt"
+            result=probe_wat(acquire=acquire,seed_output=path)
+            self.assertEqual(result['publisher_count'],1)
+            self.assertEqual(result['candidate_count'],1)
+            self.assertFalse(result['indexed'] or result['database_applied'])
+            self.assertEqual(path.read_text(),url+'\n')
+            with self.assertRaises(FileExistsError):
+                probe_wat(acquire=acquire,seed_output=path)
+        def failed():
+            raise TimeoutError('private')
+        error=probe_wat(acquire=failed)
+        self.assertEqual(error['error_type'],'TimeoutError')
+        self.assertNotIn('private',json.dumps(error))
+
     def test_independent_probes_and_redacted_output(self):
         def catalogue(path):
             path.write_text(json.dumps({"directory_status":"unavailable"}))
