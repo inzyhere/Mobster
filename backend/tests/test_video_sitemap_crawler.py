@@ -8,6 +8,76 @@ ROBOTS=b"User-agent: *\nDisallow: /private/\nDisallow: /*blocked$\nSitemap: http
 INDEX=b'<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><sitemap><loc>https://example.org/videos.xml</loc></sitemap><sitemap><loc>https://other.org/videos.xml</loc></sitemap></sitemapindex>'
 VIDEO=b'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:v="http://www.google.com/schemas/sitemap-video/1.1"><url><loc>https://example.org/watch/one</loc><v:video><v:title>Moon</v:title><v:thumbnail_loc>https://example.org/img.jpg</v:thumbnail_loc><v:player_loc>https://example.org/player/one</v:player_loc></v:video></url><url><loc>https://example.org/private/two</loc><v:video><v:title>Private</v:title><v:thumbnail_loc>https://example.org/img.jpg</v:thumbnail_loc><v:player_loc>https://example.org/player/two</v:player_loc></v:video></url></urlset>'
 
+class PublisherTransportTests(unittest.TestCase):
+    def fetch(self,body,*,encoding='gzip',limit=1024,headers=None,watch=False):
+        from email.message import Message
+        from io import BytesIO
+        from backend.mobster.video_sitemap_crawler import fetch
+        data=BytesIO(body)
+        with patch('backend.mobster.video_sitemap_crawler.public_addresses',return_value=['93.184.216.34']), \
+             patch('backend.mobster.video_sitemap_crawler.PinnedHTTPS') as https:
+            connection=https.return_value
+            response=connection.getresponse.return_value
+            response.headers=Message()
+            response.headers['Content-Type']='text/html' if watch else 'text/plain'
+            response.headers['Content-Encoding']=encoding
+            for name,value in (headers or {}).items():
+                response.headers[name]=value
+            response.status=200
+            response.getheader.side_effect=response.headers.get
+            response.read1.side_effect=lambda size:data.read(min(11,size))
+            try:
+                result=fetch(ORIGIN+('/watch/1' if watch else '/robots.txt'),ORIGIN,limit,watch=watch)
+                if watch and not result:
+                    response.read1.assert_not_called()
+                return result
+            finally:
+                connection.close.assert_called_once()
+
+    def test_compressed_robots_watch_html_and_identity(self):
+        policy=self.fetch(gzip.compress(ROBOTS),encoding='GZip')
+        self.assertFalse(robots_policy(policy)[0](ORIGIN+'/private/1'))
+        html=b'<html>'+b'a'*1011+b'</html>'
+        self.assertEqual(self.fetch(gzip.compress(html),watch=True),html)
+        self.assertEqual(self.fetch(html,encoding='identity',watch=True),html)
+
+    def test_reject_incomplete_or_ambiguous_transfers(self):
+        payload=gzip.compress(ROBOTS)
+        for raw in (b'',payload[:-1],payload+b'x',payload+payload,payload[:-6]+b'broken',ROBOTS):
+            with self.subTest(size=len(raw)),self.assertRaises(ValueError):
+                self.fetch(raw)
+        for coding in ('br','gzip, identity','gzip, gzip'):
+            with self.assertRaises(ValueError):
+                self.fetch(payload,encoding=coding)
+        with self.assertRaises(ValueError):
+            self.fetch(ROBOTS,encoding='identity',headers={'Content-Length':str(len(ROBOTS)+1)})
+
+    def test_compressed_and_expanded_bodies_have_independent_limits(self):
+        compressed=gzip.compress(b'a'*1000000)
+        self.assertLess(len(compressed),2048)
+        with self.assertRaises(ValueError):
+            self.fetch(compressed,limit=2048)
+        with self.assertRaises(ValueError):
+            self.fetch(gzip.compress(b'x'*10),limit=20)
+        with self.assertRaises(ValueError):
+            self.fetch(b'a'*21,limit=20,encoding='identity')
+
+    def test_opt_outs_precede_decompression(self):
+        for headers in ({'X-Robots-Tag':'noindex'},{'Cache-Control':'private'},
+                        {'Cache-Control':'no-store'}):
+            self.assertEqual(self.fetch(b'invalid gzip',watch=True,headers=headers),b'')
+
+    def test_eof_after_deadline_cannot_complete_a_response(self):
+        from backend.mobster.video_sitemap_crawler import read_publisher_body
+        from unittest.mock import Mock
+        response=Mock()
+        response.getheader.side_effect={}.get
+        response.read1.return_value=b''
+        with patch('backend.mobster.video_sitemap_crawler.time.monotonic',side_effect=[19,21]):
+            with self.assertRaises(TimeoutError):
+                read_publisher_body(response,1024,20)
+
+
 class CrawlTests(unittest.TestCase):
     def test_bounded_resume_and_no_cross_host(self):
         calls=[]
