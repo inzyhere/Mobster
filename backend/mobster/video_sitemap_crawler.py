@@ -16,6 +16,7 @@ import re
 import socket
 import ssl
 import time
+import zlib
 from urllib.parse import urlsplit
 import xml.etree.ElementTree as ET
 
@@ -129,7 +130,7 @@ def fetch(url, origin, max_bytes, *, watch=False, metadata=False, accept="applic
     try:
         target=(p.path or "/")+("?" + p.query if p.query else "")
         connection.request("GET",target,
-            headers={"User-Agent":AGENT+"/1.0","Accept-Encoding":"identity",
+            headers={"User-Agent":AGENT+"/1.0","Accept-Encoding":"gzip, identity",
                      "Accept":accept})
         response=connection.getresponse()
         if response.status!=200:
@@ -146,21 +147,54 @@ def fetch(url, origin, max_bytes, *, watch=False, metadata=False, accept="applic
             if exclusion:
                 logging.info("Publisher host=%s transport_exclusion=%s",p.hostname,exclusion)
                 return b""
-        if response.getheader("Content-Encoding","identity").lower()!="identity":
-            raise ValueError("unsupported HTTP encoding")
-        chunks=bytearray()
-        while True:
-            if time.monotonic()>deadline:
-                raise TimeoutError("publisher fetch deadline")
-            block=response.read1(min(65536,max_bytes+1-len(chunks)))
-            if not block:
-                break
-            chunks.extend(block)
-            if len(chunks)>max_bytes:
-                raise ValueError("publisher response too large")
-        return bytes(chunks)
+        return read_publisher_body(response,max_bytes,deadline)
     finally:
         connection.close()
+
+
+def read_publisher_body(response,max_bytes,deadline):
+    """Check a single HTTP representation before parsing even robots.txt.
+
+    Bound both the transferred bytes and the decoded payload. A sitemap
+    file can still have its own gzip format, handled by decode_xml.
+    """
+    encoding=response.getheader("Content-Encoding","identity").strip().lower()
+    if encoding not in ("identity","gzip"):
+        raise ValueError("unsupported HTTP encoding")
+    length=response.getheader("Content-Length")
+    if length is not None:
+        if not re.fullmatch(r"[0-9]{1,16}",length) or response.getheader("Transfer-Encoding"):
+            raise ValueError("invalid publisher length")
+        length=int(length)
+        if length>max_bytes:
+            raise ValueError("publisher response too large")
+    decoder=zlib.decompressobj(16+zlib.MAX_WBITS) if encoding=="gzip" else None
+    chunks=bytearray()
+    received=0
+    while True:
+        if time.monotonic()>deadline:
+            raise TimeoutError("publisher fetch deadline")
+        block=response.read1(min(65536,max_bytes+1-received))
+        if time.monotonic()>deadline:
+            raise TimeoutError("publisher fetch deadline")
+        if not block:
+            break
+        received+=len(block)
+        if received>max_bytes:
+            raise ValueError("publisher response too large")
+        if decoder:
+            try:
+                block=decoder.decompress(block,max_bytes+1-len(chunks))
+            except zlib.error:
+                raise ValueError("invalid publisher gzip") from None
+            if decoder.unused_data:
+                raise ValueError("trailing publisher data")
+        chunks.extend(block)
+        if len(chunks)>max_bytes:
+            raise ValueError("publisher response too large")
+    if (length is not None and received!=length) or (decoder and not decoder.eof):
+        raise ValueError("incomplete publisher response")
+    return bytes(chunks)
 
 
 def normalize_robot_pattern(pattern):
