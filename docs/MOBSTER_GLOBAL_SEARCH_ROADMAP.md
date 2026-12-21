@@ -65,28 +65,23 @@ freshness without measured evidence.
 
 ## Current checkpoint, December 21, 2026
 
-**Resume at stage 1.** The main repair remains in
-[PR 161](https://github.com/inzyhere/UniversalVideoExtractor/pull/161).
-The canonical branch includes the Rust extractor and regression fixtures
-(#165, #168), tracking cleanup and publisher sampling (#166, #169), the
-roadmap (#171), the HTTPS verifier (#173) and offline archive rotation
-(#174) with page and embed recovery (#175). The demand queue now
-gives available publishers a turn (#176). Archive titles survive
-duplicate URL observations (#177). The online index upgrade, Android
-polling and schema changes remain in the draft. Both hosted services
-still reported 78aeb62 after #177. See the
-[latest observations](#latest-observations) for live search results.
+**Resume at stage 1.** The online repair, Android refresh and schema
+changes remain in [PR 161](https://github.com/inzyhere/UniversalVideoExtractor/pull/161).
+The canonical branch includes the earlier crawler, archive, queue and
+verification fixes through #178. It now also includes archive player
+recovery (#179), malformed anchor isolation (#180) and HTTPS deadline
+checks (#181). Both hosted services still reported 78aeb62 after #180.
 
 | Stage | Measured evidence and remaining work |
 | --- | --- |
-| 1. Discovery | Active. [Run 37](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50691167528) started empty. No first response had a hit. Four of seven queries returned something by 25 seconds, including a bulletin for match highlights. Three more waited 33–78 seconds. [See titles and timings](#seven-independent-searches-on-december-21-2026). |
+| 1. Discovery | Active. [Run 39](#publisher-scheduling-and-independent-discovery) reached 3/7 by 25 seconds. [Run 41](#four-independent-topics-on-december-21-2026) reached 1/4 on a different workload. All first responses were empty. The other three results in run 41 took 38–53 seconds and all four matches came from one publisher. |
 | 2. Crawling | Four local repeats across four processes and twelve threads processed 24,576 controlled observations. No missed or duplicate observations or host overlap. Measure sustained throughput with independent live publishers. |
-| 3. Indexing | Run 37 automatically indexed 20 public videos across four domains and created 20 embeddings. Verify coverage growth and source availability over time. |
+| 3. Indexing | Run 39 indexed 19 public records across three domains. Run 41 indexed six across two. All received embeddings. Verify coverage growth and source availability over time. |
 | 4. Freshness | Local change, backoff, withdrawal, stale worker and restart checks passed. Longitudinal freshness remains unmeasured. |
 | 5. Query understanding | Hindi guitar and name controls passed. The Urdu name control passed. The warm reader found both translated glacier questions in run 34. Run 36 found the Python lesson for Hindi, Urdu and a spelling variant. Check more languages and spelling variants on unseen data. |
-| 6. Ranking | The local 624-record replay removed four unsupported answers while preserving 20/20 exact titles. All 41 broader queries still missed. Real intent and personalization quality remain open. |
+| 6. Ranking | The [624-record replay](#retained-title-coverage-on-december-21-2026) found every expected identity in its first 20 exact-title results. All 41 broader queries still missed. Real intent and personalization quality remain open. |
 | 7. Real-world verification | Guest and account WSGI checks, native regression tests and the run 35 Kotlin compile passed. Cold acquisition, judged relevance, long-tail coverage and end-to-end device behavior remain open. |
-| 8. Production | Rehearsal 095, deployed API 089. A fresh recovery point, coordinated approval, readiness checks and a live verification are outstanding. |
+| 8. Production | All 95 rehearsal and 89 production checksums matched on December 21. A fresh recovery point, coordinated approval, readiness checks and a live verification are outstanding. |
 
 Use the web-only workload separately from catalogue-assisted runs.
 A hit after polling is a delayed hit. Warm replay, exact-title controls
@@ -3829,3 +3824,164 @@ to the first suitable title on unseen requests. Preserve the 90-second
 publisher reservation, opt-outs and original polling deadline. The
 production schema remains at 089. Rehearsal 095 and passing unit tests
 do not establish release readiness.
+
+### Publisher scheduling and independent discovery
+
+December 21, 2026
+
+[Run 38](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50694732784)
+on d3f54ca and
+[run 39](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50724612331)
+on 0d304d7 each started with an empty database, seven submissions,
+14 web lookups, the 25-second polling window and one optional delayed
+read. Both failed cold coverage. No first response contained a video.
+A time below is the first nonempty gateway response, in seconds.
+
+| Search | Run 38 | Run 39 | Run 39 title check |
+| --- | --- | --- | --- |
+| Independent animated short films | 5.047 | 5.068 | Animated short, independent status unknown |
+| How do glaciers shape valleys | Empty | 38.204 delayed | Glacier flow and U-shaped valleys |
+| Jazz guitar fingerstyle lesson | Empty | 48.202 delayed | Jazz fingerstyle guitar lesson |
+| शाहरुख खान इंटरव्यू | 7.048 | 9.052 | Shahrukh Khan interview |
+| Python tutorial in Hindi | Empty | 78.193 delayed | Python beginners course in Hindi |
+| Cricket highlights | Empty | 88.191 delayed | Highlights before the bulletin, footage unverified |
+| ABBA The Winner Takes It All | Empty | 9.062 | Artist and song matched |
+
+In run 38 none of five delayed reads returned a video. It indexed
+22 public records and 22 embeddings. In run 39 all four delayed reads
+returned videos. Each had a newly committed priority-two job. The
+worker indexed 19 public records from three domains with 19 embeddings.
+Three FreeSerp calls failed in run 39. The top warm results came from
+two publishers. Both runs reached 5/7 on lexical replay and 7/7 with
+the optional model. The separate late gateway diagnostic is lexical.
+The 26 application requests per run confirmed account history isolation
+and rejection after revocation. A matching title does not establish
+visual content, playback, rights or an independent relevance judgment.
+
+The PostgreSQL reproduction showed that a child discovered several
+seconds later could take the next publisher slot once the direct link's
+20-second validation window closed. The repair orders a still-pending
+direct metadata job behind fresh direct work and ahead of later child
+links while the same demand is alive. The 90-second reservation, expiry
+timestamps, polling limits and publisher permissions are unchanged.
+Publisher responses vary, so two runs cannot isolate the effect size.
+
+The audit traced WAT and live HTML through the watch queue, gateway and
+Android read-only refresh. #179 recovers unambiguous head players and
+links behind resource entries. #180 isolates malformed anchors while
+preserving publisher opt-outs. #181 prevents a late timer from starting
+another HTTPS probe. The draft also shares equal child matches among
+publishers and can preserve up to three distinct topical pages from
+the same bounded web response (8560a3b and c298a96). No player URL
+is fetched as a result of those declarations.
+
+The canonical backend passed 911 tests on disposable PostgreSQL and
+the tools passed 152 tests. The integrated draft passed 1,082 backend
+tests and 172 tool tests. A local four-process exercise covered two
+waves of 3,072 observations on 96 controlled origins, including 768
+changes on revisit. This measures local concurrency. Live crawl
+endurance and sustained index growth are still open.
+
+### December 21, 2026, deployed search inventory
+
+Read-only aggregate queries and a check of the actual Render commit
+78aeb62 showed the following. The deployed WSGI gateway selects the
+general view for its PostgreSQL reads. Enabling this gateway alone
+cannot supply results while the view is empty.
+
+| Database | Migrations | Documents | Domains | General view | Watch origins enabled | Watch jobs |
+| --- | --- | --- | --- | --- | --- | --- |
+| Production | 89 | 247 | 8 | 0 | 0 | 0 |
+| Rehearsal | 95 | 884 | 22 | 0 | 1 | 2 |
+
+Every recorded checksum matched the corresponding accepted migration
+digest. The latest document observation in each database was December 14.
+The separate rehearsal public metadata view contained 624 records over
+20 domains. The proposed release changes admission and discovery
+together. Preserve publisher opt-outs and withdrawals. Applying 090–095
+alone breaks the deployed readiness contract. No production write,
+publisher submission, APK or release was part of this inventory.
+
+### Four independent topics on December 21, 2026
+
+[Run 40](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50725872304)
+on a09964a submitted four previously unused queries through the same
+gateway. One produced a result in 25 seconds. The two delayed reads
+both found titles. None of the first responses had a hit. Eight web
+lookups led to six public records from two domains with six embeddings.
+Only one publisher supplied the matching videos. Lexical replay
+returned 2/4 and combined replay 3/4. Twenty application requests
+passed the account checks.
+
+The interview lighting miss exposed a shared retrieval problem. A
+verified title about filming a professional interview with one light
+was visible inside the polling period. The all-term lexical query
+missed the equipment synonym. A separate local replay with that title
+as a semantic candidate showed that the guest-name guard also rejected
+it. The original run did not log the raw semantic candidate score.
+
+The repair uses the existing concept groups for pending nominations
+and title retrieval. It recognizes common names for counted lights,
+cameras and microphones in media production requests. The ranker
+requires evidence for the action and number with the corresponding
+equipment. It does not change the external phrase, grant a new right,
+drop guest or episode checks or adjust the model threshold. Local
+PostgreSQL tests distinguish an unverified podcast hint from a verified
+answer. Negative controls cover a different count, tool, guest and episode.
+
+[Run 41](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50727437987)
+replayed the four submissions on 2009ed4 with no seeds. The first
+responses stayed empty. All three delayed reads returned videos. The
+25-second gate still failed. The same six public videos were indexed
+and embedded. Warm lexical retrieval reached 3/4 and combined retrieval
+4/4. Both modes returned no hits on the extra two-lamp and microphone
+checks. Twenty application requests passed the account checks.
+
+| Search | Run 40 | Run 41 |
+| --- | --- | --- |
+| Interview lighting with one lamp | Empty | 7.058 s |
+| इंद्रधनुष कैसे बनता है | 19.103 s | 38.126 s delayed |
+| Beginner salsa footwork tutorial | 38.187 s delayed | 43.154 s delayed |
+| Sachin Tendulkar retirement speech | 43.188 s delayed | 53.189 s delayed |
+
+The last title named the requested speech. Its completeness is unknown.
+All eight web lookups in run 41 produced hints, but all four matching
+titles came from one publisher. Slot availability and independent
+publisher yield remain the bottleneck. The 1,085 backend, 172 tool,
+254 Rust and nine JVM regression tests passed. No APK or device run.
+
+### Retained title coverage on December 21, 2026
+
+A separate disposable replay at 2009ed4 imported all 624 public
+rehearsal records from 20 domains. No new discovery was enabled. The
+standard controls passed 20/20. A second sweep found the corresponding
+identity in the first 20 ranked results for **624/624** title submissions.
+There were 542 distinct titles. The expected identity was first for
+542 submissions. The largest two publishers accounted for 321 records.
+All 624 descriptions were absent.
+
+The default 34 probes plus the original seven submissions returned
+**0/41**. For each query at least one term or concept group was absent
+from the entire title vocabulary. Seventeen had zero overlap. Running
+the ranker over all 624 titles without a database shortlist returned no
+matches either. This isolates the retained data gap from the live
+publisher tests. It does not establish the reason each publisher
+omitted a description, or that a description would answer a query.
+
+Reviewing the Rust extractor and live watch parser identified a gap
+when the video object omits its description. Draft 397162e can retain
+a single matching publisher head description after primary video,
+page identity, access and opt-out checks. It requires the same video
+title. Conflicting, excessive, unrelated or body-only metadata stays
+out. An explicit video description takes precedence, including an
+explicit empty value. The two new checks failed before this repair.
+All 1,087 backend and 172 tool tests passed locally, plus the
+6,144-observation worker exercise. This later change has no live
+publisher yield measurement. No historical metadata was backfilled.
+
+**Resume at stage 1.** Measure how many candidate publishers supply
+a verified on-topic video before the next reserved metadata slot.
+Track opt-outs, permanent failures, inconclusive pages and successful
+observations separately. Preserve host reservations and the cold
+deadline. Repeat both workloads before a release decision. Rehearsal
+and local success alone cannot authorize migrations or deployment.
