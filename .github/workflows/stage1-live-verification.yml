@@ -116,7 +116,7 @@ jobs:
               cases=("${cases[@]:0:6}")
             fi
           fi
-          python -u search-engine/tools/verify_real_discovery.py --${{ matrix.mode }} --web-input freeserp --web-input firecrawl --drain-metadata-seconds 105 --trace-refresh --semantic-evaluation --app-smoke \
+          python -u search-engine/tools/verify_real_discovery.py --${{ matrix.mode }} --web-input freeserp --web-input firecrawl --drain-metadata-seconds 105 --trace-refresh --trace-publishers --semantic-evaluation --app-smoke \
             "${cases[@]}" \
             --probe-query "जैज़ गिटार सीखें" \
             --probe-query "گلیشیئر وادیاں کیسے بناتے ہیں" \

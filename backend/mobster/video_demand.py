@@ -15,7 +15,7 @@ import unicodedata
 import uuid
 
 from .video_discovery_providers import Provider, crawlable_hint, lookup_phrase, providers, public_words
-from .video_frontier import enqueue, enqueue_indexed, enqueue_metadata_only, promote_discovery_hints, run_one, validation_delay
+from .video_frontier import enqueue, enqueue_indexed, nominate_metadata_only, promote_discovery_hints, run_one, validation_delay
 from .video_search import episode, identity, rank, row, tokens, _EPISODE, topic_query
 from .video_watch import landing_target, target
 
@@ -600,12 +600,15 @@ class Discovery:
                             r['url'],metadata_evidence=crawlable_hint(r),
                             discovery_landing=allow_landing and r.get('_landing_page_hint') is True)]
                         nominate_open_web(db,urls,metadata_evidence=True,discovery_landing=allow_landing)
-                        queued = enqueue(db,urls,2,key,metadata_evidence=True,
-                                         discovery_landing=allow_landing,
-                                         hint_titles={r['url']:r['title'] for r in matches if r['url'] in urls})
-                        if allow_landing:
-                            queued += enqueue_metadata_only(db,[r['url'] for r in matches],2,key,
-                                hint_titles={r['url']:r['title'] for r in matches})
+                        # Keep the original nomination order across transports.
+                        # Two separate inserts put even the best metadata lead
+                        # behind every weak landing page in the same response.
+                        metadata = nominate_metadata_only(db,[r['url'] for r in matches]) if allow_landing else ()
+                        eligible = set(urls).union(metadata)
+                        ordered = [r['url'] for r in matches if r['url'] in eligible]
+                        queued = enqueue(db,ordered,2,key,metadata_evidence=True,
+                                         discovery_landing=allow_landing,deferred_metadata=metadata,
+                                         hint_titles={r['url']:r['title'] for r in matches if r['url'] in eligible})
                     else:
                         queued = enqueue(db, urls, 2, key)
                 if self.semantic and check is None and (admitted or web_indexed > indexed_before):

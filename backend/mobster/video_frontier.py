@@ -12,8 +12,25 @@ from .video_watch import DiscoveryLanding, InconclusiveWatch, PermanentWatchMove
 from .video_discovery_urls import metadata_only_origin, html_origin_predicate
 
 
+_publisher_log = logging.getLogger(__name__+'.publisher')
+
+
+def publisher_failure(error):
+    """Report only local categories. Publisher responses can contain private URLs."""
+    if type(error) is ValueError:
+        return {'publisher response too large':'body_limit',
+                'unsupported HTTP encoding':'encoding',
+                'non-public publisher address':'address',
+                'invalid robots':'robots_format',
+                'not robots text':'robots_format',
+                'malformed robots escape':'robots_format',
+                'unsupported robots rule':'robots_format',
+                'unsupported crawl delay':'robots_delay'}.get(str(error),'invalid')
+    return type(error).__name__
+
+
 def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False, hint_titles=None,
-            discovery_landing=False, retain_deferred=False):
+            discovery_landing=False, deferred_metadata=()):
     pending = 0
     with db.cursor() as cur:
         # Retain relevance order when choosing the bounded candidate set.
@@ -42,7 +59,7 @@ def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False, hi
             ([identity(u) for u in selected],selected))
         observed=dict(cur.fetchall())
         primary_origins=set()
-        if retain_deferred and fingerprint and priority == 2:
+        if deferred_metadata and fingerprint and priority == 2:
             # Multiple discovery inputs can nominate the same publisher.
             # Keep at most one leading nomination per demand and origin
             # ahead of the remaining batch, even after the short poll
@@ -73,7 +90,8 @@ def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False, hi
             # statement's arrival time to keep the ranker's nomination order
             # within a batch instead of sorting tied videos by opaque URL.
             # Never move an existing due time, including a publisher backoff.
-            weight = 1 if priority == 2 and origin in primary_origins else priority
+            retain_deferred = url in deferred_metadata
+            weight = 1 if retain_deferred and priority == 2 and origin in primary_origins else priority
             cur.execute("""INSERT INTO mobster_video_watch_job(watch_url,origin,priority,hint_terms,due)
                 SELECT %s,%s,%s,%s,statement_timestamp() WHERE
                     (SELECT count(*) FROM mobster_video_watch_job WHERE origin=%s)<2000
@@ -100,7 +118,7 @@ def enqueue(db, urls, priority, fingerprint=None, *, metadata_evidence=False, hi
     return pending
 
 
-def enqueue_metadata_only(db, urls, priority, fingerprint=None, *, hint_titles=None):
+def nominate_metadata_only(db, urls):
     """Persist trusted public watch hints, not an HTML or editorial grant.
 
     The existing integration-policy origin gate excludes these rows from
@@ -113,15 +131,20 @@ def enqueue_metadata_only(db, urls, priority, fingerprint=None, *, hint_titles=N
                     if target(u) and metadata_only_origin(u)))[:24]
     origins=sorted({'https://'+urlsplit(u).hostname for u in candidates})
     if not origins:
-        return 0
+        return []
     with db.cursor() as cur:
         cur.execute("""INSERT INTO mobster_video_crawl_source
             (origin,enabled,watch_allowed,editorial_ratings,discovery_source)
             SELECT origin,true,true,false,'open-web'
             FROM unnest(%s::text[]) AS t(origin) ORDER BY origin
             ON CONFLICT(origin) DO NOTHING""",(origins,))
+    return candidates
+
+
+def enqueue_metadata_only(db, urls, priority, fingerprint=None, *, hint_titles=None):
+    candidates=nominate_metadata_only(db,urls)
     return enqueue(db,candidates,priority,fingerprint,hint_titles=hint_titles,
-                   retain_deferred=True)
+                   deferred_metadata=candidates)
 
 
 def promote_discovery_hints(db, terms, fingerprint, *, discovery_landing=False):
@@ -518,6 +541,8 @@ def run_one(connect, observer=observe, *, public_metadata=False):
         job = claim(db,public_metadata=public_metadata)
     if not job:
         return False
+    host=urlsplit(job[1]).hostname
+    _publisher_log.debug('Publisher claim host=%s metadata=%s',host,metadata_only_origin(job[0]))
     try:
         if metadata_only_origin(job[0]):
             # claim() filters these jobs in strict mode. Even if a caller
@@ -529,11 +554,17 @@ def run_one(connect, observer=observe, *, public_metadata=False):
                          if public_metadata else observer(*job[:2]))
         with connect() as db:
             accepted = finish(db, job, result, delay)
+        if accepted:
+            _publisher_log.debug('Publisher host=%s outcome=%s',host,
+                                 'observed' if result else 'withdrawn')
     except InconclusiveWatch as error:
-        return expand_demand_links(connect, job, error, public_metadata=public_metadata)
+        committed = expand_demand_links(connect, job, error, public_metadata=public_metadata)
+        if committed:
+            _publisher_log.debug('Publisher host=%s outcome=%s',host,type(error).__name__)
+        return committed
     except Exception as error:
-        logging.info('Watch host=%s failure=%s status=%s', urlsplit(job[1]).hostname,
-                     type(error).__name__, getattr(error, 'status', None))
+        logging.info('Watch host=%s failure=%s status=%s',host,publisher_failure(error),
+                     error.status if isinstance(error,PublisherHTTPError) else None)
         wait = 120
         if isinstance(error, PublisherHTTPError):
             retry = error.retry_after

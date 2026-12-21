@@ -2713,6 +2713,47 @@ class DurableTests(unittest.TestCase):
             self.assertEqual(job[0],first)
             self.assertIsNone(claim(db,public_metadata=True))
 
+    def test_publisher_diagnostics_never_log_arbitrary_error_text(self):
+        from backend.mobster.video_frontier import publisher_failure
+        self.assertEqual(publisher_failure(ValueError('publisher response too large')),'body_limit')
+        self.assertEqual(publisher_failure(ValueError('unsupported HTTP encoding')),'encoding')
+        self.assertEqual(publisher_failure(ValueError('private https://example.org/?token=1')),'invalid')
+
+    def test_mixed_web_batch_preserves_ranking_across_transports(self):
+        metadata='https://www.youtube.com/watch?v=zzzzzzzzzzz'
+        weak=[row('Marine biology',f'https://news{i}.example.org/watch/8',provider='web')
+              for i in range(4)]
+        hits=[*weak,row('Ocean currents',metadata,provider='web')]
+        self.service.public_index=True
+        self.service.sources=(Provider('general-web',lambda _:hits,10,web_hints=True),)
+        with self.connect() as db:
+            ticket=self.service.consider(db,'ocean currents',[])[1]
+        self.assertEqual(self.service.discover(*ticket),'partial')
+        with self.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_watch_job').fetchone(),(5,))
+            self.assertEqual(claim(db,public_metadata=True)[0],metadata)
+            self.assertIn(claim(db)[0],{hit['url'] for hit in weak})
+            self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_search_document').fetchone(),(0,))
+
+    def test_stronger_html_lead_precedes_metadata_without_promoting_deferred_html(self):
+        metadata='https://www.youtube.com/watch?v=zzzzzzzzzzz'
+        deferred=ORIGIN+'/watch/2'
+        hits=[row('Marine biology',metadata,provider='web'),
+              row('Ocean currents',URL,provider='web'),
+              row('Ocean currents course',deferred,provider='web')]
+        self.service.public_index=True
+        self.service.sources=(Provider('general-web',lambda _:hits,10,web_hints=True),)
+        with self.connect() as db:
+            ticket=self.service.consider(db,'ocean currents',[])[1]
+            enqueue(db,[deferred],0)
+            db.execute("UPDATE mobster_video_watch_job SET due=now()+interval '1 hour',outcome='retry'")
+        self.assertEqual(self.service.discover(*ticket),'partial')
+        with self.connect() as db:
+            self.assertEqual(claim(db,public_metadata=True)[0],URL)
+            self.assertEqual(claim(db,public_metadata=True)[0],metadata)
+            self.assertEqual(db.execute("""SELECT priority,due>now(),outcome FROM mobster_video_watch_job
+                WHERE watch_url=%s""",(deferred,)).fetchone(),(0,True,'retry'))
+
     def test_metadata_jobs_survive_shared_budget_and_demand_expiry_without_html(self):
         from hashlib import sha256
         from backend.mobster.video_frontier import enqueue_metadata_only

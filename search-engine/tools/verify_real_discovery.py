@@ -96,6 +96,8 @@ def main():
                         help='Additional read-only warm query, never sent to discovery')
     parser.add_argument('--trace-refresh', action='store_true',
                         help='Compare queued jobs and public commits around a deferred read')
+    parser.add_argument('--trace-publishers', action='store_true',
+                        help='Report host-only claims and committed HTML observations')
     parser.add_argument('--drain-metadata-seconds', type=int, default=0,
                         choices=range(121), metavar='0..120',
                         help='Observe durable metadata retry after the cold-query window')
@@ -106,6 +108,8 @@ def main():
     if args.previous_query and (len(queries) != 1 or args.previous_query.casefold() == queries[0].casefold()):
         parser.error('--previous-query requires one different --query')
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    if args.trace_publishers:
+        logging.getLogger('backend.mobster.video_frontier.publisher').setLevel(logging.DEBUG)
     if not native_available():
         raise RuntimeError("native PostgreSQL is unavailable")
     os.environ.pop("DATABASE_URL", None)
