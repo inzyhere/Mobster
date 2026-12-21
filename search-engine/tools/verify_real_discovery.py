@@ -94,6 +94,8 @@ def main():
                         help='Verify account-scoped /v1/search on the same post-discovery disposable DB')
     parser.add_argument('--probe-query',action='append',default=[],
                         help='Additional read-only warm query, never sent to discovery')
+    parser.add_argument('--trace-refresh', action='store_true',
+                        help='Compare queued jobs and public commits around a deferred read')
     parser.add_argument('--drain-metadata-seconds', type=int, default=0,
                         choices=range(121), metavar='0..120',
                         help='Observe durable metadata retry after the cold-query window')
@@ -170,11 +172,12 @@ def main():
                    if metadata_only_origin(o)]
         if not origins:
             return []
-        return [{'url':u,'outcome':status,'failures':failures,'wait_seconds':wait,'in_flight':active}
-                for u,status,failures,wait,active in db.execute("""SELECT j.watch_url,
+        return [{'url':u,'outcome':status,'failures':failures,'wait_seconds':wait,'in_flight':active,
+                 'priority':priority}
+                for u,status,failures,wait,active,priority in db.execute("""SELECT j.watch_url,
                 coalesce(j.outcome,'pending'),j.failures,
                 greatest(0,extract(epoch FROM greatest(j.due,s.watch_after)-now()))::int,
-                j.lease_id IS NOT NULL AND j.lease_until>now()
+                j.lease_id IS NOT NULL AND j.lease_until>now(),j.priority
                 FROM mobster_video_watch_job j JOIN mobster_video_crawl_source s USING(origin)
                 WHERE j.origin=ANY(%s) AND s.enabled AND s.watch_allowed
                 ORDER BY j.due,j.watch_url LIMIT 128""",(origins,))]
@@ -312,6 +315,17 @@ def main():
                     observed={'query':query,'wait_seconds':delay,
                               'elapsed_ms':round((time.monotonic()-start)*1000),
                               'titles':[r['title'] for r in refreshed['results']]}
+                    if args.trace_refresh:
+                        # Observe the disposable index after timing the API read.
+                        # Never wake a worker or count these rows as served.
+                        pending = {j['url']:j['priority'] for j in metadata if j['outcome']=='pending'}
+                        with connect() as db:
+                            observed['committed_since_poll'] = [
+                                {'title':title,'prior_priority':pending[url]}
+                                for url,title in db.execute('''SELECT watch_url,title
+                                    FROM mobster_public_video_search_document
+                                    WHERE watch_url=ANY(%s) ORDER BY watch_url LIMIT 8''',
+                                    (list(pending),))]
                     refresh_checks.append(observed)
                     print(json.dumps({'deferred_read':observed},ensure_ascii=False),flush=True)
                 time.sleep(max(0,next_submit-time.monotonic()))

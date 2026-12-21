@@ -2453,6 +2453,40 @@ class DurableTests(unittest.TestCase):
             self.assertIsNone(claim(db,public_metadata=True))
             self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_watch_job').fetchone(),(4,))
 
+    def test_deferred_leader_keeps_its_turn_when_a_landing_page_finishes_later(self):
+        from backend.mobster.video_frontier import enqueue_metadata_only
+        host='https://www.youtube.com'
+        first, child=[host+'/watch?v='+c*11 for c in 'za']
+        with self.connect() as db:
+            key=self.service.consider(db,'planet formation',[])[1][0]
+            enqueue_metadata_only(db,[first],2,key)
+            # A publisher slot opens just after the direct nomination's
+            # validation window. A later page still has a live child link.
+            db.execute("UPDATE mobster_video_validation SET deadline=now()-interval '6 seconds'")
+            enqueue_metadata_only(db,[child],1,key)
+            db.execute("UPDATE mobster_video_crawl_source SET watch_after=now()+interval '5 seconds'")
+            self.assertIsNone(claim(db,public_metadata=True))
+            db.execute("UPDATE mobster_video_crawl_source SET watch_after=now()")
+            self.assertIsNone(claim(db))
+            self.assertEqual(claim(db,public_metadata=True)[0],first)
+            self.assertIsNone(claim(db,public_metadata=True))
+            self.assertEqual(db.execute("""SELECT deadline<now() FROM mobster_video_validation
+                WHERE watch_url=%s""",(first,)).fetchone(),(True,))
+            self.assertEqual(db.execute("""SELECT priority,lease_id FROM mobster_video_watch_job
+                WHERE watch_url=%s""",(child,)).fetchone(),(1,None))
+
+    def test_deferred_leader_yields_to_newer_live_primary(self):
+        from backend.mobster.video_frontier import enqueue_metadata_only
+        host='https://www.youtube.com'
+        old,fresh=[host+'/watch?v='+c*11 for c in 'az']
+        with self.connect() as db:
+            one=self.service.consider(db,'night sky',[])[1][0]
+            enqueue_metadata_only(db,[old],2,one)
+            db.execute("UPDATE mobster_video_validation SET deadline=now()-interval '8 seconds'")
+            two=self.service.consider(db,'how volcanoes form',[])[1][0]
+            enqueue_metadata_only(db,[fresh],2,two)
+            self.assertEqual(claim(db,public_metadata=True)[0],fresh)
+
     def test_active_demand_precedes_old_metadata_and_respects_the_origin_wait(self):
         from backend.mobster.video_frontier import enqueue_metadata_only
         host='https://www.youtube.com'
