@@ -389,6 +389,19 @@ def finish(db, job, observation, delay, failed=False, *, page_delay=None):
         return True
 
 
+def landing_shortlist(hints, topic, declarations, limit):
+    """Order by topic overlap, then share equal matches across publishers."""
+    matches = {url:len(topic.intersection(tokens(title))) for url,title in hints.items()}
+    ordered = sorted(hints,key=lambda url:(-matches[url],url not in declarations))
+    turns = {}
+    positions = {}
+    for url in ordered:
+        host = urlsplit(url).hostname.removeprefix('www.')
+        positions[url] = turns.get(host,0)
+        turns[host] = positions[url]+1
+    return sorted(ordered,key=lambda url:(-matches[url],positions[url]))[:limit]
+
+
 def expand_demand_links(connect, job, error, *, public_metadata=False):
     """Atomically retain bounded first-hop children before retiring the parent."""
     from .video_crawl_runner import nominate_open_web, open_web_target
@@ -414,9 +427,8 @@ def expand_demand_links(connect, job, error, *, public_metadata=False):
                     FOR UPDATE""",(key,generation)).fetchone():
                     continue
                 topic=set((terms or '').split())
-                options=sorted(hints,key=lambda u:-len(topic.intersection(tokens(hints[u]))))[:6]
-                endpoint_options=sorted(endpoint_hints,
-                    key=lambda u:-len(topic.intersection(tokens(endpoint_hints[u]))))[:3]
+                options=landing_shortlist(hints,topic,declarations,6)
+                endpoint_options=landing_shortlist(endpoint_hints,topic,declarations,3)
                 batches.append((key,options,endpoint_options))
                 related.update('https://'+urlsplit(u).hostname
                                for u in options+endpoint_options)

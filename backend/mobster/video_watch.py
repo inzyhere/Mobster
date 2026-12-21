@@ -10,7 +10,8 @@ from urllib.parse import urljoin, urlsplit
 
 from .video_search import (public_url, identity, video_navigation_url, document_page,
                            duration_seconds, specific_video_metadata)
-from .video_discovery_urls import (discovery_hint_url, canonical_public_embed_watch, metadata_only_origin,
+from .video_discovery_urls import (PLAYER_META_KEYS, declared_player_watch, discovery_hint_url,
+                                   canonical_public_embed_watch, metadata_only_origin,
                                    resolve_watch_anchor, watch_target as target, plain_page)
 from .video_sitemap_crawler import (MAX_ROBOTS, PublisherHTTPError, fetch,
                                     robots_policy, same_origin)
@@ -101,6 +102,7 @@ class WatchPage(HTMLParser):
         self.in_head = False
         self.head_closed = False
         self.oembed_links = set()
+        self.head_players = set()
         self.links = {}
         self.external_links = {}
         self.declared_links = {}
@@ -162,6 +164,9 @@ class WatchPage(HTMLParser):
         if name == 'meta':
             key = (a.get('name') or a.get('property') or '').strip().lower()
             value = (a.get('content') or '').lower()
+            if self.in_head and key in PLAYER_META_KEYS and len(self.head_players) <= 8:
+                player = a.get('content') or ''
+                self.head_players.add(player if len(player) <= 2048 else '')
             if key in ('og:title', 'og:image', 'og:image:secure_url', 'og:video',
                        'og:video:url', 'og:video:secure_url', 'og:url', 'video:duration',
                        'og:description'):
@@ -475,7 +480,16 @@ class InconclusiveWatch(ValueError):
         self.metadata_links = set(page.declared_links) if include_declared else set()
         self.links = dict((*page.links.items(), *page.external_links.items()))
         if include_declared:
-            self.links.update(page.declared_links)
+            for url, title in page.declared_links.items():
+                if title or url not in self.links:
+                    self.links[url] = title
+            # Head players can only nominate an independently verified child.
+            # Inspect these after the full page and its directives are known.
+            if len(self.metadata_links) < 8 and len(page.head_players) <= 8:
+                watch = declared_player_watch(page.head_players)
+                if watch and watch != page.url and target(watch):
+                    self.links.setdefault(watch, '')
+                    self.metadata_links.add(watch)
 
 
 class DiscoveryLanding(InconclusiveWatch):

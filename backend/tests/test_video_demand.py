@@ -372,6 +372,36 @@ class WatchTests(unittest.TestCase):
             '@type':'VideoObject','isAccessibleForFree':False})+'</script>'
         self.assertIsNone(inspect(private)[0])
 
+    def test_head_player_is_only_a_public_child_hint_after_final_page_checks(self):
+        from backend.mobster.video_watch import DiscoveryLanding
+        parent=ORIGIN+'/articles/feature'
+        watch='https://www.youtube.com/watch?v=abcdefghijk'
+        player='https://www.youtube-nocookie.com/embed/abcdefghijk'
+        def read(head,body=''):
+            calls=[]
+            def get(url,*args,**kwargs):
+                calls.append(url)
+                return (b'User-agent: *' if url.endswith('/robots.txt') else
+                        ('<head>'+head+'</head><body>'+body+'</body>').encode())
+            try:
+                observe(parent,ORIGIN,fetcher=get,sleep=lambda _:None,public_metadata=True)
+            except DiscoveryLanding as error:
+                return error.links
+            finally:
+                self.assertEqual(calls,[ORIGIN+'/robots.txt',parent])
+        tag=f'<meta name="twitter:player" content="{player}">'
+        alt=f'<meta property="og:video:url" content="{player}?rel=0">'
+        self.assertEqual(read(tag+alt),{watch:''})
+        self.assertEqual(read(tag, '<a href="'+watch+'">Northern lights</a>')[watch].strip(),
+                         'Northern lights')
+        self.assertEqual(read('',tag),{})
+        self.assertEqual(read(tag+alt.replace('abcdefghijk','zzzzzzzzzzz')),{})
+        self.assertEqual(read(tag.replace('embed/abcdefghijk','embed/abcdefghijk?token=private')),{})
+        self.assertEqual(read('<template>'+tag+'</template>'),{})
+        self.assertIsNone(read(tag,'<meta name="robots" content="nofollow">'))
+        self.assertIsNone(read(tag,'<script type="application/ld+json">'
+            '{"@type":"WebPage","isAccessibleForFree":false}</script>'))
+
     def test_web_provider_single_video_hints(self):
         from backend.mobster.video_discovery_providers import _hints
         canonical = 'https://www.youtube.com/watch?v=abcdefghijk'
@@ -2173,6 +2203,30 @@ class DurableTests(unittest.TestCase):
         self.assertTrue(run_one(self.connect,inspect))
         with self.connect() as db:
             self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_watch_job').fetchone(),(2,))
+            self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_search_document').fetchone(),(0,))
+
+    def test_related_links_give_another_publisher_a_turn_before_repeated_navigation(self):
+        other='https://other.example.org/watch/different'
+        declared='https://vimeo.com/321'
+        first=ORIGIN+'/watch/focus'
+        html='<head><meta name="twitter:player" content="https://player.vimeo.com/video/321"></head>'
+        html+=f'<a href="{first}">Ocean currents</a>'
+        html+=''.join(f'<a href="/watch/menu{i}">More</a>' for i in range(7))
+        html+=f'<a href="{other}">Interview</a>'
+        def inspect(url,origin,*,public_metadata=False):
+            return observe(url,origin,fetcher=lambda u,*a,**kw:
+                b'User-agent: *' if u.endswith('robots.txt') else html.encode(),
+                sleep=lambda _:None, public_metadata=public_metadata)
+        with self.connect() as db:
+            key=self.service.consider(db,'ocean currents',[])[1][0]
+            enqueue(db,[URL],2,key,hint_titles={URL:'Ocean currents'})
+        with patch('backend.mobster.video_provider_admission.publisher_video_registry',return_value=[]):
+            self.assertTrue(run_one(self.connect,inspect,public_metadata=True))
+        with self.connect() as db:
+            urls=[r[0] for r in db.execute("""SELECT watch_url FROM mobster_video_watch_job
+                WHERE priority=1 ORDER BY due,watch_url""")]
+            self.assertEqual(urls[:3],[first,declared,other])
+            self.assertLessEqual(len(urls),6)
             self.assertEqual(db.execute('SELECT count(*) FROM mobster_video_search_document').fetchone(),(0,))
 
     def test_document_discovery_expands_to_verified_children_not_document(self):
