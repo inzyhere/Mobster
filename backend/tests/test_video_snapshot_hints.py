@@ -43,6 +43,47 @@ class SnapshotHintTests(unittest.TestCase):
             self.assertEqual(sample(suffix),[])
         self.assertEqual(sample('?utm_source=feed',[{'name':'robots','content':'noindex'}]),[])
 
+    def test_unique_head_player_is_a_weak_identity_even_on_a_non_video_page(self):
+        from backend.mobster.video_snapshot_hints import extract_hints
+        page='https://press.example.org/news/feature'
+        player='https://player.vimeo.com/video/721'
+        def read(*declarations):
+            doc=json.loads(record(page))
+            html=doc['Envelope']['Payload-Metadata']['HTTP-Response-Metadata']['HTML-Metadata']
+            html['Head']={'Title':'Parent article','Metas':[
+                {'property':'og:type','content':'article'},*declarations]}
+            labels={}
+            hits=extract_hints(gzip.compress(json.dumps(doc).encode()+b'\n'),titles=labels)
+            self.assertNotIn('Parent article',labels.values())
+            return hits
+        og={'property':'og:video:secure_url','content':player}
+        card={'name':'twitter:player','content':player+'?controls=0'}
+        watch=[('https://vimeo.com/721',False)]
+        self.assertEqual(read(og),watch)
+        self.assertEqual(read(card,og),watch)
+        self.assertEqual(read({'name':'twitter:player','content':
+            'https://www.youtube-nocookie.com/embed/abcdefghijk'}),[
+            ('https://www.youtube.com/watch?v=abcdefghijk',False)])
+        for value in (player+'9',player+'?h=private','https://cdn.example.org/movie.mp4','https://['):
+            self.assertEqual(read(og,{'property':'og:video','content':value}),[])
+        for directive in ('noindex','nofollow','none','nosnippet','noarchive','noimageindex'):
+            self.assertEqual(read(card,{'name':'robots','content':directive}),[])
+        self.assertEqual(read(*([og]*255),{'name':'robots','content':'none'}),[])
+
+    def test_resources_do_not_displace_watch_links_and_late_opt_out_is_respected(self):
+        from backend.mobster.video_snapshot_hints import extract_hints
+        page='https://press.example.org/news/feature'
+        link={'path':'A@/href','url':'https://new.example.org/watch/one'}
+        noise={'path':'IMG@/src','url':'https://cdn.example.org/logo.png'}
+        def read(links,metas=None):
+            doc=json.loads(record(page,links))
+            html=doc['Envelope']['Payload-Metadata']['HTTP-Response-Metadata']['HTML-Metadata']
+            html['Head']={'Metas':metas or []}
+            return extract_hints(gzip.compress(json.dumps(doc).encode()+b'\n'))
+        self.assertEqual(read([noise]*110+[link]),[(link['url'],False)])
+        self.assertEqual(read([noise]*512+[link]),[])
+        self.assertEqual(read([link],[{}]*256+[{'name':'robots','content':'nofollow'}]),[])
+
     def test_archived_embeds_become_weak_watch_hints_only(self):
         from backend.mobster.video_snapshot_hints import extract_hints, html_candidate
         yt='https://www.youtube-nocookie.com/embed/abcdefghijk?start=12'
