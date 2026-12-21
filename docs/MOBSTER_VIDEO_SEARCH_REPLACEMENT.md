@@ -14,12 +14,14 @@ The canonical offline tools can already collect and schedule candidates.
 Production is still at 089. The repair needs 090–095 as a coordinated
 rollout after independent acquisition and relevance checks pass.
 
-[Run 37](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50691167528)
-found four of seven topics with any result in 25 seconds. One was a
-sports bulletin. All first responses were empty. The draft now preserves
-the deferred read when the only hits are sports bulletins for a highlights
-request. See the [per-query measurements](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#seven-independent-searches-on-december-21-2026)
-before evaluating further acquisition work.
+[Run 39](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50724612331)
+returned three of seven searches within 25 seconds. All four delayed
+checks succeeded after 38–88 seconds. No first response had a result.
+See the [comparison with run 38](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#publisher-scheduling-and-independent-discovery)
+and the [four new topics](MOBSTER_GLOBAL_SEARCH_ROADMAP.md#four-independent-topics-on-december-21-2026).
+Run 41 found a lighting tutorial at 7.058 seconds. The other three
+queries required delayed reads. All four matches came from one
+publisher. Independent coverage remains open.
 
 ## Original root cause
 The production Web route sent generic text queries to Tavily, returned article snippets, and skipped the established engagement profile. The Rust/Tantivy index is already present, but no production evidence demonstrates a populated global video corpus. Its existing video classification can also accept embedded video in articles.

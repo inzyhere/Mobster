@@ -65,8 +65,24 @@ and three deferred hits. The cricket result was a bulletin. Local
 checks on ebc7284 cover the subsequent correction. The full draft
 still needs live validation. See the [timings and limitations](../docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md#seven-independent-searches-on-december-21-2026).
 
+[Run 38](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50694732784)
+returned 2/7 by 25 seconds. All five delayed checks were empty.
+[Run 39](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50724612331)
+retested direct nominations waiting on a publisher. Three of seven
+queries returned videos by 25 seconds and four required delayed reads.
+All first responses were empty. Both cold checks failed. See
+[the per-query comparison](../docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md#publisher-scheduling-and-independent-discovery).
+The separate `[web only] [holdout]` workload submits four new topics
+with the same empty database, application gateway and cold deadline.
+[Run 40](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50725872304)
+and [run 41](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50727437987)
+each returned one of four within 25 seconds. After the equipment
+matching change the lighting query returned a verified title in 7.058
+seconds. The other three took 38–53 seconds. Count those as delayed.
+All four matches came from one domain. See the [four-topic comparison](../docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md#four-independent-topics-on-december-21-2026).
+
 The owner authorized isolated testing and incremental merges.
-PRs 165, 166, 168, 169, 171, 173, 174, 175, 176 and 177 landed with
+PRs 165, 166, 168, 169, 171, 173, 174, 175, 176, 177, 178, 179, 180 and 181 landed with
 deployment and automatic builds skipped. The release checks below apply to the remaining
 application repair. Run `python -m backend.tests.search_frontier_smoke`
 on the repair branch for the offline multi-process recrawl check.
@@ -99,6 +115,12 @@ before considering a rollout.
   On December 20 both services still reported 78aeb62 live. Ledger reads
   showed 89 applied production versions and 95 in rehearsal, none missing
   checksums. No search rollout or authenticated user smoke is implied.
+- On December 21 the production general view selected by 78aeb62 had
+  zero rows despite 247 documents across eight domains. There were
+  no enabled watch origins or queued jobs. Rehearsal had 624 public
+  metadata rows from 20 domains. Read-only checks matched every
+  applied checksum in both ledgers. Keep production data separate
+  from [the disposable workload results](../docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md#publisher-scheduling-and-independent-discovery).
 - The old API expects exactly 089. Applying search 090–095 in isolation
   would fail readiness. Before release, obtain coordinated production
   approval and a fresh recovery point at 089. Follow the rollout, smoke
