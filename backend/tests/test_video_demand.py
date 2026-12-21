@@ -432,6 +432,20 @@ class WatchTests(unittest.TestCase):
             self.assertFalse(list(_hints([{'title': 'Example video', 'link': url}], 'link')))
         self.assertTrue(target(canonical))
 
+    def test_outbound_public_players_match_anchors_but_never_replace_primary_page(self):
+        from backend.mobster.video_discovery_providers import _web_shortlist
+        from backend.mobster.video_watch import WatchPage
+        player='https://geo.dailymotion.com/player/xabcd.html?video=xabc123'
+        video='https://www.dailymotion.com/video/xabc123'
+        raw=[player,player+'&token=secret','https://player.vimeo.com/video/12?h=secret',
+             'https://www.dailymotion.com/embed/video/xabc123',video]
+        items=[{'url':u,'title':'Ocean currents'} for u in raw]
+        self.assertEqual([h['url'] for h in _web_shortlist(items,'ocean currents')],[video])
+        parser=WatchPage(URL)
+        parser.feed(''.join(f'<a href="{u}">Ocean currents</a>' for u in raw[:-1]))
+        self.assertEqual(list(parser.external_links),[video])
+        self.assertIsNone(parser.observation(public_metadata=True))
+
     def test_google_structured_video_hint_routes_opaque_public_page_only(self):
         from backend.mobster.video_discovery_providers import google, _hints
         url = ORIGIN + '/programs/ocean-current'
@@ -897,17 +911,42 @@ class WatchTests(unittest.TestCase):
             self.assertEqual(urlsplit(url).hostname,'freeserp.ai')
             self.assertEqual(urlsplit(url).path,'/api.php')
             self.assertEqual(parse_qs(urlsplit(url).query),
-                             {'index':['web'],'q':['ocean currents video'],'size':['40']})
+                             {'index':['web'],'q':['ocean currents video'],'size':['100']})
             self.assertEqual(headers['X-Agent'],'MobsterVideoBot/1.0')
             self.assertNotIn('Authorization',headers)
         for invalid in ({'ok':False,'index':'web','results':[]},
                         {'ok':True,'index':'sites','results':[]},
                         {'ok':True,'index':'web','engine_fallback':True,'results':[]},
                         {'ok':True,'index':'web'},
-                        {'ok':True,'index':'web','results':[{}]*41}):
+                        {'ok':True,'index':'web','results':[{}]*101}):
             with patch('backend.mobster.video_discovery_providers._request',return_value=invalid):
                 with self.assertRaises(ValueError):
                     list(freeserp('ocean'))
+
+    def test_video_path_diagnostic_uses_one_lookup_without_changing_defaults(self):
+        with patch.dict(os.environ,{'MOBSTER_FREE_URL_DISCOVERY':'firecrawl'},clear=True), \
+             patch('backend.mobster.video_discovery_providers._request',
+                   return_value={'success':True,'data':{'web':[]}}) as get:
+            for options in ({'video_paths':True},{}):
+                source=next(p for p in providers(**options) if p.name=='firecrawl')
+                self.assertEqual(source.interval,60)
+                self.assertEqual(source.lookup('ocean currents'),[])
+            requests=[json.loads(call.args[2]) for call in get.call_args_list]
+            self.assertEqual([body.pop('query') for body in requests],
+                             ['ocean currents inurl:video','ocean currents video'])
+            self.assertEqual(requests[0],requests[1])
+
+    def test_full_web_page_discovers_deep_watch_links_without_growing_the_queue(self):
+        from backend.mobster.video_discovery_providers import freeserp
+        items=[{'url':f'https://press{i}.example.org/articles/ocean','title':'Ocean stories'}
+               for i in range(99)]
+        items.append({'url':ORIGIN+'/watch/current','title':'Ocean currents'})
+        with patch('backend.mobster.video_discovery_providers._request',
+                   return_value={'index':'web','ok':True,'results':items}) as get:
+            hits=freeserp('ocean currents')
+        get.assert_called_once()
+        self.assertEqual(len(hits),12)
+        self.assertEqual(hits[0]['url'],items[-1]['url'])
 
     def test_deep_web_shortlist_reserves_direct_publishers_without_more_calls(self):
         from backend.mobster.video_discovery_providers import freeserp

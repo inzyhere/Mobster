@@ -10,7 +10,7 @@ from urllib.parse import urljoin, urlsplit
 
 from .video_search import (public_url, identity, video_navigation_url, document_page,
                            duration_seconds, specific_video_metadata)
-from .video_discovery_urls import (PLAYER_META_KEYS, declared_player_watch, discovery_hint_url,
+from .video_discovery_urls import (PLAYER_META_KEYS, declared_player_watch, discovery_link_url,
                                    canonical_public_embed_watch, metadata_only_origin,
                                    resolve_watch_anchor, watch_target as target, plain_page)
 from .video_sitemap_crawler import (MAX_ROBOTS, PublisherHTTPError, fetch,
@@ -202,7 +202,7 @@ class WatchPage(HTMLParser):
                 return
             # Use the same narrow canonical public video identity as the
             # discovery adapters, stripping only recognized tracking fields.
-            link = discovery_hint_url(link)
+            link = discovery_link_url(link)
             if 'nofollow' not in rel and link != self.url and target(link):
                 if same_origin(link, self.url):
                     if len(self.links) < 8:
@@ -274,7 +274,7 @@ class WatchPage(HTMLParser):
                             continue
                         try:
                             link=urljoin(self.url,ref)
-                            link=discovery_hint_url(link)
+                            link=discovery_link_url(link)
                             if link != self.url and target(link,metadata_evidence=True):
                                 name=node.get('name')
                                 self.declared_links.setdefault(link,name[:300] if isinstance(name,str) else '')

@@ -98,12 +98,16 @@ def main():
                         help='Compare queued jobs and public commits around a deferred read')
     parser.add_argument('--trace-publishers', action='store_true',
                         help='Report host-only claims and committed HTML observations')
+    parser.add_argument('--video-paths', action='store_true',
+                        help='Diagnose direct video URLs within one ordinary anonymous lookup')
     parser.add_argument('--drain-metadata-seconds', type=int, default=0,
                         choices=range(121), metavar='0..120',
                         help='Observe durable metadata retry after the cold-query window')
     args = parser.parse_args()
     if args.web_input and not (args.web_only or args.combined):
         parser.error('--web-input requires --web-only or --combined')
+    if args.video_paths and (not args.web_only or 'firecrawl' not in (args.web_input or ['firecrawl'])):
+        parser.error('--video-paths requires an independent Firecrawl web lookup')
     queries = tuple(args.query or QUERIES)
     if args.previous_query and (len(queries) != 1 or args.previous_query.casefold() == queries[0].casefold()):
         parser.error('--previous-query requires one different --query')
@@ -156,7 +160,7 @@ def main():
                 print(json.dumps(event), flush=True)
         return Provider(provider.name, lookup, provider.interval, web_hints=provider.web_hints)
 
-    sources = [instrument(p) for p in providers()
+    sources = [instrument(p) for p in providers(video_paths=args.video_paths)
                if (p.web_hints and (args.web_only or args.combined)
                    or not p.web_hints and not args.web_only and p.name in ("sepia", "archive"))]
 
@@ -435,6 +439,7 @@ def main():
                       "late_queries_with_results":sum(bool(c["results"]) for c in late_checks),
                       "late_queries":len(late_checks),
                       "web_only":args.web_only, "combined":args.combined,
+                      "video_path_diagnostic":args.video_paths,
                       "configured_discovery_inputs":[p.name for p in sources],
                       "all_queries_returned_results":all_returned, "release_passed":False,
                       "passed":passed}), flush=True)

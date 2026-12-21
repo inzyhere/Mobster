@@ -15,7 +15,7 @@ from urllib.request import Request, build_opener
 from .video_provider_discovery import NoRedirect
 from .video_search import peertube_page, archive_page, tokens, _EPISODE, row, topic_query, identity
 from .video_watch import landing_target, target
-from .video_discovery_urls import discovery_hint_url
+from .video_discovery_urls import discovery_link_url
 
 # Only submitted bounded search phrases may reach discovery providers.
 # Never attach account IDs, location, authorization headers or history.
@@ -128,7 +128,7 @@ def _hints(items, field, *, structured_video=False, public_web_pages=False, subm
         if not isinstance(item, dict):
             continue
         raw = item.get(field)
-        url = discovery_hint_url(raw)
+        url = discovery_link_url(raw)
         # A structured Google result can point to a publisher's real video
         # page without a conventional /watch or /video path. This remains a
         # weak discovery hint; publisher-side primary evidence is required.
@@ -177,13 +177,14 @@ def brave(word):
     return _hints(data['results'], 'url', submitted=word)
 
 
-def firecrawl(word, *, exclude_domains=()):
+def firecrawl(word, *, exclude_domains=(), video_paths=False):
     """Anonymous official web search API: URL hints only, never scrape.
 
     Deliberately send no authentication or billing account credentials.
     Daily per-IP free caps and Retry-After are honored; no quota workaround.
     """
-    params = {'query':word+' video','limit':20,
+    suffix = ' inurl:video' if video_paths else ' video'
+    params = {'query':word+suffix,'limit':20,
               'sources':[{'type':'web'}],'safe':True,'timeout':5000}
     if exclude_domains:
         # Official search filter; no additional calls, no permanent block.
@@ -244,7 +245,8 @@ class AdaptiveFirecrawl:
     Reuse the provider budget. Retain one ephemeral keyed digest, never a
     raw query or user identity. Unrelated demand starts unrestricted.
     """
-    def __init__(self):
+    def __init__(self, *, video_paths=False):
+        self.video_paths = video_paths
         self.lock = threading.Lock()
         self.salt = os.urandom(32)
         self.pending = None
@@ -257,7 +259,7 @@ class AdaptiveFirecrawl:
         excluded = (host,) if host and not publisher_named(word, host) else ()
         if excluded:
             logging.info('Web discovery diversity provider=firecrawl temporary_exclusion=%s', host)
-        rows = list(firecrawl(word, exclude_domains=excluded))
+        rows = list(firecrawl(word, exclude_domains=excluded,video_paths=self.video_paths))
         # Always return to a general lookup after a diversity attempt, even if
         # the remote provider ignores the filter or returns zero candidates.
         if not excluded:
@@ -269,9 +271,9 @@ class AdaptiveFirecrawl:
         return rows
 
 
-def _web_shortlist(items, word):
+def _web_shortlist(items, word, *, page_limit=40):
     """Look past high-ranking directories without growing the validation queue."""
-    if not isinstance(items, list) or len(items) > 40:
+    if not isinstance(items, list) or len(items) > page_limit:
         raise ValueError('invalid independent web response')
     # Reuse the provider-independent parser and its per-batch size bound.
     rows = [hit for start in range(0, len(items), 20)
@@ -330,10 +332,13 @@ def freeserp(word):
     billing. Identify the application and use the shared provider budget.
     Never request the site's cached full text, profile summaries, or scores.
     """
-    params = urlencode({'index': 'web', 'q': word+' video', 'size': 40})
+    # Search the documented first-page pool in one request. The existing
+    # byte ceiling, timeout, 12 accepted URLs and validation caps stay fixed.
+    page_limit=100
+    params = urlencode({'index': 'web', 'q': word+' video', 'size': page_limit})
     data = _request('https://freeserp.ai/api.php?'+params,
                     {'User-Agent':'MobsterVideoBot/1.0',
-                     'X-Agent':'MobsterVideoBot/1.0'}, timeout=6)
+                     'X-Agent':'MobsterVideoBot/1.0'}, timeout=7)
     if isinstance(data, dict) and data.get('engine_fallback'):
         raise ValueError('profile fallback')
     if (not isinstance(data, dict) or data.get('ok') is not True or
@@ -343,7 +348,7 @@ def freeserp(word):
     # Never interpret its profiles or page snippets as actual video evidence.
     if 'results' not in data:
         raise ValueError('invalid independent web response')
-    return _web_shortlist(data['results'], word)
+    return _web_shortlist(data['results'], word, page_limit=page_limit)
 
 
 def tavily_key():
@@ -401,7 +406,7 @@ def tavily(word):
     return _hints(data['results'], 'url', public_web_pages=True, submitted=word)
 
 
-def providers():
+def providers(*, video_paths=False):
     # Key presence alone is never authorization to use credits or retain URLs.
     yield Provider('sepia', lambda w: peertube_page(_client(), w, 0, 20, evidence=True)[0], 5)
     yield Provider('archive', lambda w: archive_page(_client(), w, 0, 20, discovery_recall=True)[0], 5)
@@ -413,7 +418,7 @@ def providers():
         if name in grants and all(os.getenv(k) for k in required):
             yield Provider(name, method, 3600, web_hints=True)
     if 'firecrawl' in grants:
-        yield Provider('firecrawl', AdaptiveFirecrawl(), 60, web_hints=True)
+        yield Provider('firecrawl', AdaptiveFirecrawl(video_paths=video_paths), 60, web_hints=True)
     if 'freeserp' in grants:
         # Public docs request reasonable traffic (a few calls/second).
         # One global reservation per five seconds is deliberately conservative.
