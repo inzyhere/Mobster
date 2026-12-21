@@ -18,7 +18,8 @@ from urllib.error import HTTPError, URLError
 from socket import gaierror
 
 from .video_discovery_providers import _client
-from .video_discovery_urls import (canonical_public_embed_watch, discovery_hint_url,
+from .video_discovery_urls import (PLAYER_META_KEYS, canonical_public_embed_watch,
+                                   declared_player_watch, discovery_hint_url,
                                    metadata_only_origin, watch_target as target)
 from .video_search import public_url, document_page, video_navigation_url
 
@@ -218,18 +219,25 @@ def _collect_hints(raw, limit, labels):
                 metas = head.get('Metas', []) if isinstance(head, dict) else []
                 kinds = set()
                 directives = set()
-                if isinstance(metas, list):
-                    for meta in metas[:256]:
-                        if not isinstance(meta, dict):
-                            continue
-                        key = meta.get('property') or meta.get('name')
-                        value = meta.get('content')
-                        if not isinstance(key, str) or not isinstance(value, str):
-                            continue
-                        if key.lower() == 'og:type':
-                            kinds.add(value.strip().lower())
-                        if key.lower() in ('robots', 'mobsterbot', 'mobstervideobot'):
-                            directives.update(re.findall(r'[a-z]+', value.lower()))
+                players = []
+                # A truncated head could hide a later opt-out or conflicting
+                # declaration. Skip this record, preserving its siblings.
+                if not isinstance(metas, list) or len(metas) > 256:
+                    continue
+                for meta in metas:
+                    if not isinstance(meta, dict):
+                        continue
+                    key = meta.get('property') or meta.get('name')
+                    value = meta.get('content')
+                    if not isinstance(key, str) or not isinstance(value, str):
+                        continue
+                    key = key.strip().lower()
+                    if key in PLAYER_META_KEYS:
+                        players.append(value)
+                    if key == 'og:type':
+                        kinds.add(value.strip().lower())
+                    if key in ('robots', 'mobsterbot', 'mobstervideobot'):
+                        directives.update(re.findall(r'[a-z]+', value.lower()))
                 opted_out = bool(directives & {'noindex','none','noarchive','nosnippet','noimageindex','nofollow'})
                 canonical = discovery_hint_url(page)
                 strong = metadata_video_hint(canonical, html)
@@ -239,13 +247,25 @@ def _collect_hints(raw, limit, labels):
                         _keep_label(labels, canonical, _label(canonical, head))
                 if directives & {'nofollow','none'}:
                     continue
+                if players and not opted_out:
+                    watch = declared_player_watch(players)
+                    if watch and watch != canonical and target(watch):
+                        remember_hint(hosts, watch, False)
+                        if labels is not None and watch in hosts.get(urlsplit(watch).hostname, {}):
+                            _keep_label(labels, watch, _label(watch))
                 links = html.get('Links', [])
                 if isinstance(links, list):
-                    for link in links[:100]:
+                    # WAT includes images and scripts in Links. Bound both
+                    # the raw scan and the number of URLs we actually parse.
+                    remaining = 100
+                    for link in links[:512]:
+                        if remaining == 0:
+                            break
                         if (not isinstance(link, dict) or link.get('path') not in ('A@/href','IFRAME@/src')
                                 or not isinstance(link.get('url'), str) or len(link['url']) > 2048
                                 or 'nofollow' in str(link.get('rel', '')).lower()):
                             continue
+                        remaining -= 1
                         try:
                             value = urljoin(page, link['url'])
                         except ValueError:
