@@ -106,6 +106,34 @@ class ProgressiveProbeTests(unittest.TestCase):
         self.assertEqual(result['phase'], 'first')
         self.assertEqual(gateway.opener.open.call_count, 1)
 
+    def test_scheduler_overrun_never_issues_another_request(self):
+        for response,wait in (({'results':[],'discovery':'discovering'},5),
+                              ({'results':[],'discovery':'partial','recheck_after_seconds':10},15)):
+            with self.subTest(response=response):
+                elapsed = [0]
+                calls = []
+                def opener(request, timeout):
+                    calls.append(request.full_url)
+                    return io.BytesIO(json.dumps({'query':QUERY,**response}).encode())
+                def late_wake(seconds):
+                    elapsed[0] = wait+1
+                result = progressive_probe(BASE,QUERY,wait_seconds=wait,opener=opener,
+                    clock=lambda:elapsed[0],sleeper=late_wake)
+                self.assertEqual(len(calls),1)
+                self.assertEqual(result['attempts'],1)
+                self.assertEqual(result['first_response_ms'],0)
+                self.assertFalse(result['deferred_read'])
+                self.assertEqual(result['phase'],'empty')
+                self.assertFalse(result['passed'])
+
+    def test_partial_page_with_more_results_cannot_trigger_a_deferred_read(self):
+        result,calls=self.probe([{'results':[], 'discovery':'partial',
+                                  'has_more':True, 'recheck_after_seconds':10},
+                                 {'results':[VIDEO]}])
+        self.assertEqual(len(calls),1)
+        self.assertFalse(result['deferred_read'])
+        self.assertFalse(result['passed'])
+
     def test_late_network_completion_never_counts_within_budget(self):
         elapsed = [0]
         def opener(request, timeout):
