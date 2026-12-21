@@ -93,6 +93,13 @@ jobs:
             # A single new database and one submission distinguish this
             # diagnostic from field queries sharing a publisher budget.
             cases=(--query "python में list reverse कैसे करें")
+          elif [[ "${{ contains(github.event.head_commit.message, '[holdout]') }}" == true ]]; then
+            # Report independently of the original seven. These phrases
+            # only drive the real search gateway on an empty database.
+            cases=(--query "how to light an interview with one lamp"
+                   --query "इंद्रधनुष कैसे बनता है"
+                   --query "beginner salsa footwork tutorial"
+                   --query "sachin tendulkar retirement speech")
           elif [[ "${{ contains(github.event.head_commit.message, '[field]') }}" == true ]]; then
             # Report separately. Keep one prior control alongside three
             # fresh submissions. No watch URLs or publisher seeds.
