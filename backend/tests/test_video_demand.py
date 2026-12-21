@@ -48,6 +48,20 @@ def parse(html):
 
 
 class WatchTests(unittest.TestCase):
+    def test_malformed_anchors_do_not_hide_later_video_evidence_or_directives(self):
+        prefix=('<a href="https://[">Broken</a><a href="/watch/first">First</a>'
+                '<a href="https://example.org:bad/watch/9">Bad port</a>'
+                '<a href="/watch/hidden" rel="nofollow">Hidden</a>')
+        result=parse(prefix+page())
+        self.assertEqual(result.links,(ORIGIN+'/watch/first', ORIGIN+'/watch/next'))
+        self.assertIsNone(parse(prefix+page()+'<meta name="robots" content="noindex">'))
+        self.assertIsNone(parse(prefix+page()+'<meta name="MobsterBot" content="nofollow">'))
+
+    def test_invalid_links_never_consume_the_eight_watch_page_slots(self):
+        html=''.join(f'<a href="https://[">{n}</a><a href="/watch/{n}"></a>'
+                     for n in range(10,22))
+        self.assertEqual(parse(html+page()).links,tuple(ORIGIN+f'/watch/{n}' for n in range(10,18)))
+
     def test_evidence_and_conservative_uncertainty(self):
         self.assertEqual(parse(page()).links, (ORIGIN+'/watch/next',))
         for change in ({'isFamilyFriendly': False}, {'contentRating': 'PG'}, {'contentRating': None}):
