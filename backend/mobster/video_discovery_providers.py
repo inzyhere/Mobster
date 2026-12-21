@@ -296,20 +296,30 @@ def _web_shortlist(items, word):
         selected.setdefault(identity(hit['url']), hit)
         if len(selected) == 12:
             break
-    # A publisher may use an opaque programme path. In a full result
-    # window, replace only a repeated origin near the tail, never the
-    # sole candidate of any host. The page still needs primary evidence.
+    # A dominant first page can hide independent programme pages or
+    # articles with video links. Use only the same response and replace
+    # at most three repeated hosts from the tail. Prefer full title matches
+    # before support from the temporary snippet coverage count.
     if len(selected)==12 and terms:
         hosts = Counter(r['domain'].removeprefix('www.') for r in selected.values())
-        alternate = next((r for r in rows if r.get('_web_page_hint')
-                          and r['domain'].removeprefix('www.') not in hosts
-                          and terms.issubset(tokens(r['title']))),None)
-        if alternate:
-            for key in reversed(selected):
-                if hosts[selected[key]['domain'].removeprefix('www.')]>1:
-                    del selected[key]
-                    selected[identity(alternate['url'])]=alternate
-                    break
+        backups = [r for r in rows if (r.get('_web_page_hint') or r.get('_landing_page_hint'))
+                   and (terms.issubset(tokens(r['title'])) or r.get('_hint_coverage')==len(terms))]
+        replacements = 0
+        for alternate in sorted(backups,key=lambda r:bool(r.get('_hint_coverage'))):
+            host = alternate['domain'].removeprefix('www.')
+            candidate = identity(alternate['url'])
+            if host in hosts or candidate in selected:
+                continue
+            key = next((key for key in reversed(selected)
+                        if hosts[selected[key]['domain'].removeprefix('www.')]>1),None)
+            if key is None:
+                break
+            hosts[selected.pop(key)['domain'].removeprefix('www.')] -= 1
+            hosts[host] = 1
+            selected[candidate] = alternate
+            replacements += 1
+            if replacements==3:
+                break
     return list(selected.values())
 
 

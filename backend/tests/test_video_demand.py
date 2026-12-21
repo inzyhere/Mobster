@@ -928,6 +928,41 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(json.loads(lookup.call_args.args[2])['limit'],20)
         self.assertEqual(len({h['url'] for h in hits}),12)
 
+    def test_dominant_first_page_keeps_distinct_deeper_routes_with_topic_evidence(self):
+        from backend.mobster.video_discovery_providers import firecrawl
+        from backend.mobster.video_demand import discovery_candidates
+        query='ocean currents'
+        first=[{'url':f'https://busy.example.org/watch/{i}','title':'Ocean currents'}
+               for i in range(12)]
+        other=[{'url':'https://a.example.org/programmes/one','title':'Ocean currents'},
+               {'url':'https://b.example.org/articles/coast','title':'Ocean currents'},
+               {'url':'https://c.example.org/programmes/shores','title':'Ocean shores',
+                'description':'a public guide to currents'}]
+        items=first+[
+            {'url':'https://x.example.org/lesson/1','title':'Unrelated','snippet':query},
+            {'url':'https://y.example.org/articles/z','title':'Ocean only'},
+            other[0],dict(other[0],url='https://www.a.example.org/programmes/two'),
+            *other[1:]]
+        with patch('backend.mobster.video_discovery_providers._request',
+                   return_value={'success':True,'data':{'web':items}}) as lookup:
+            hits=firecrawl(query)
+        lookup.assert_called_once()
+        self.assertEqual(len(hits),12)
+        self.assertEqual([h['url'] for h in hits[:9]],[i['url'] for i in first[:9]])
+        self.assertEqual({h['url'] for h in hits[9:]},{i['url'] for i in other})
+        self.assertNotIn('public guide',json.dumps(hits))
+        matches=discovery_candidates(query,hits,expand=True)
+        self.assertTrue({i['url'] for i in other}.issubset({h['url'] for h in matches}))
+        self.assertNotIn('_hint_coverage',json.dumps(matches))
+        self.assertTrue(next(h for h in matches if h['url']==other[1]['url'])['_landing_page_hint'])
+
+    def test_later_web_page_does_not_replace_the_only_hint_for_an_origin(self):
+        from backend.mobster.video_discovery_providers import _web_shortlist
+        items=[{'url':f'https://p{i}.example.org/program/one','title':'Ocean currents'}
+               for i in range(15)]
+        self.assertEqual([h['url'] for h in _web_shortlist(items,'ocean currents')],
+                         [item['url'] for item in items[:12]])
+
     def test_weak_direct_hint_wins_only_a_topic_tie(self):
         from backend.mobster.video_discovery_providers import _hints
         from backend.mobster.video_demand import discovery_candidates
