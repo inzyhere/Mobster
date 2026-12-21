@@ -129,6 +129,39 @@ class SemanticTests(unittest.TestCase):
                 self.assertEqual(len(accepted),1)
                 self.assertNotIn('_publisher_description',accepted[0])
 
+    def test_instructional_interviews_preserve_the_task_and_equipment_count(self):
+        cases=[
+            ('how to light an interview with one lamp',
+             'How to film a professional interview with only one light',
+             ['How to film an interview with one camera',
+              'How to light an interview with two lights',
+              'Interview with one light technician']),
+            ('how to record an interview with two microphones',
+             'How to record an interview with two mics',
+             ['How to edit an interview with two mics',
+              'How to record an interview with one mic',
+              'How to record an interview with two cameras and one mic',
+              'How to record a concert with two mics']),
+            ('how to record a concert with two microphones',
+             'Record a concert with two wireless microphones',
+             ['Record a concert with three mics'])]
+        for query,good,bad in cases:
+            with self.subTest(query=query):
+                rows=[row(title,'https://example.org/watch/'+str(i),provider='Index')
+                      for i,title in enumerate([good,*bad])]
+                keys={identity(item['url']) for item in rows}
+                self.assertEqual([item['title'] for item in rank(query,rows,semantic_keys=keys)],[good])
+
+    def test_how_to_question_keeps_explicit_guest_name_and_episode_constraints(self):
+        for query,title in [('how to get an interview with Alex James',
+                             'How to get an interview with Alex Gordon'),
+                            ('how to film an interview with Martin Jones',
+                             'How to film an interview with Martin Scott'),
+                            ('how to record an interview with two microphones S02E03',
+                             'How to record an interview with two mics S02E04')]:
+            item=row(title,'https://example.org/watch/1',provider='Index')
+            self.assertEqual(rank(query,[item],semantic_keys={identity(item['url'])}),[])
+
     def test_named_interview_needs_the_requested_person_across_scripts(self):
         titles = ['Interview with Kim Cameron', 'Salman Khan Interview',
                   'Interview with Shah Rukh Kapoor', 'The 2 AM Interview With Shah Rukh Khan',

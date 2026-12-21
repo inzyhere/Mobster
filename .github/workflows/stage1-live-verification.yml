@@ -138,6 +138,8 @@ jobs:
             --probe-query "क्रिकेट की हाइलाइट्स" \
             --probe-query "cricket news highlights" \
             --probe-query "tennis highlights" \
+            --probe-query "how to light an interview with two lamps" \
+            --probe-query "how to record an interview with one microphone" \
             --probe-query "Suits S01E06" \
             --probe-query "antique porcelain kiln restoration"
 

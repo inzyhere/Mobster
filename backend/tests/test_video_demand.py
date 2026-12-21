@@ -2160,6 +2160,26 @@ class DurableTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM mobster_video_search_document").fetchone(),(0,))
             self.assertEqual(db.execute("SELECT count(*) FROM mobster_video_watch_job").fetchone(),(2004,))
 
+    def test_counted_equipment_matches_a_pending_hint_and_only_a_verified_title(self):
+        from backend.mobster.video_watch import Observation
+        from backend.mobster.video_discovery_providers import lookup_phrase
+        query='how to record a podcast with two microphones'
+        title='How to record a podcast with two mics'
+        wrong=ORIGIN+'/watch/other'
+        self.assertEqual(lookup_phrase(query),query)
+        with self.connect() as db:
+            enqueue(db,[URL,wrong],0,hint_titles={URL:title,wrong:'Record a podcast with one mic'})
+            ticket=self.service.consider(db,query,[])[1]
+        self.service.public_index=True
+        self.assertEqual(self.service.prioritize(*ticket),1)
+        with patch.object(self.service,'dispatch') as dispatch:
+            self.assertEqual(self.search(query,kind='refresh')['results'],[])
+            observation=Observation(title,ORIGIN+'/thumb.jpg',180,None,(),None)
+            self.assertTrue(run_one(self.connect,lambda *_:(observation,2)))
+            self.assertEqual([item['url'] for item in self.search(query,kind='refresh')['results']],[URL])
+            self.assertEqual(self.search(query.replace('two','three'),kind='refresh')['results'],[])
+            dispatch.assert_not_called()
+
     def test_multilingual_hints_use_the_same_concepts_before_and_after_verification(self):
         from backend.mobster.video_watch import Observation
         second = ORIGIN+'/watch/2'

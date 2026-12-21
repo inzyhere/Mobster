@@ -18,7 +18,7 @@ from urllib.request import Request
 from .video_provider_discovery import normalize_video
 from .video_query_expansion import (expanded_match, spelling_match, topic_concept,
                                     hashtag_groups, concept_groups, interview_subject_matches,
-                                    landform_context, landform_relation)
+                                    landform_context, landform_relation, counted_tool, tool_evidence)
 
 PEERTUBE = "https://sepiasearch.org/api/v1/search/videos"
 ARCHIVE = "https://archive.org/advancedsearch.php"
@@ -566,6 +566,7 @@ def rank(query,rows,*,semantic_keys=(),suggestions=False):
     instruction=(not suggestions and not query.isascii() and topic.isascii()
                  and _mixed_how_to(unicodedata.normalize("NFKC",query).casefold().split()) is not None)
     relation=not suggestions and landform_relation(terms)
+    tools = () if suggestions else counted_tool(terms)
     highlights=not suggestions and _sports_highlights(terms)
     anchors={c for w in terms if (c:=topic_concept(w))}
     unknown=[w for w in terms if not topic_concept(w) and
@@ -574,6 +575,13 @@ def rank(query,rows,*,semantic_keys=(),suggestions=False):
     for item in rows:
         if not suggestions and intent_conflict(query, item["title"]):
             continue
+        if tools:
+            # The index narrows by term. Confirm the count belongs to
+            # this noun, separately in each verified field. An action
+            # elsewhere in the title cannot satisfy the instrument slot.
+            fields = (tokens(item['title']), tokens(item.get('_publisher_description') or ''))
+            if not tool_evidence(terms, tools, fields):
+                continue
         score=(suggestion_relevance if suggestions else relevance)(query,item)
         if not suggestions:
             contextual=contextual_relevance(query,item)

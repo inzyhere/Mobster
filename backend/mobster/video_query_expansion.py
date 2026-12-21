@@ -84,14 +84,51 @@ def landform_relation(words):
             and landform_context(words))
 
 
+# Only in media production instructions with an explicitly counted tool.
+# A verb such as "light" cannot stand in for the equipment itself.
+_TOOLS = (('light','lamp'), ('lights','lamps'), ('microphone','mic'),
+          ('microphones','mics'), ('camera','cam'), ('cameras','cams'))
+_TOOL_FORMS = {word:group for group in _TOOLS for word in group}
+_PRODUCTION_ACTIONS = frozenset({'film','shoot','record','light','photograph'})
+_COUNTS = frozenset('one two three four five six seven eight nine ten'.split())
+
+
+def counted_tool(words):
+    if (5 <= len(words) <= 24 and words[0] in _PRODUCTION_ACTIONS
+            and words[-3] in {'with','using'} and words[-2] in _COUNTS):
+        return _TOOL_FORMS.get(words[-1], ())
+    return ()
+
+
+def tool_evidence(terms, tools, fields):
+    """Require separate action and counted noun evidence in public metadata."""
+    counted = False
+    action = False
+    for words in fields:
+        for i, word in enumerate(words):
+            # Permit a modifier such as "two wireless microphones" while
+            # keeping "two cameras with one mic" distinct from "two mics".
+            adjacent = i > 0 and words[i-1] == terms[-2]
+            modified = (i > 1 and words[i-2] == terms[-2] and
+                        words[i-1] not in _TOOL_FORMS and words[i-1] not in _COUNTS)
+            if (adjacent or modified) and word in tools:
+                counted = True
+            elif word == terms[0] or (terms[0] in tools and word in _PRODUCTION_ACTIONS):
+                action = True
+    return counted and action
+
+
 def concept_groups(words):
     """One bounded synonym group per token, preserving names and numbers."""
     if not words or len(words)>24:
         return ()
     verbs = _LANDFORM_VERBS if landform_relation(words) else ()
+    tools = counted_tool(words)
     groups = []
-    for word in words:
+    for i, word in enumerate(words):
         aliases = verbs if word in verbs else _ALIASES.get(word, ())
+        if tools and i == len(words)-1:
+            aliases = tools
         groups.append(tuple(dict.fromkeys((word, *aliases))))
     return tuple(groups)
 
