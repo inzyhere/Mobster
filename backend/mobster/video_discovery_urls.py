@@ -83,6 +83,28 @@ def discovery_hint_url(value):
     return value
 
 
+def _player_location(parts):
+    host=parts.hostname
+    return (host in ('player.vimeo.com','geo.dailymotion.com')
+            or host in ('www.dailymotion.com','dailymotion.com',
+                        'www.youtube-nocookie.com','youtube-nocookie.com',
+                        'www.youtube.com','youtube.com','m.youtube.com')
+            and parts.path.casefold().startswith('/embed/'))
+
+
+def discovery_link_url(value):
+    """Normalize an outbound lead, never the publisher page being observed."""
+    if isinstance(value,str) and len(value)<=2048:
+        try:
+            if _player_location(urlsplit(value)):
+                # Do not strip arbitrary parameters and then reinterpret
+                # an ambiguous player as an ordinary public page.
+                return canonical_public_embed_watch(value)
+        except ValueError:
+            return None
+    return discovery_hint_url(value)
+
+
 def canonical_public_embed_watch(value):
     """Resolve an explicit single-video embed to a watch identity.
 
@@ -103,6 +125,18 @@ def canonical_public_embed_watch(value):
                           strict_parsing=True, max_num_fields=12)
     except ValueError:
         return None
+    # Accept a single explicit video ID in the publisher's legacy and
+    # current iframe formats. Do not send a player request, accept private
+    # IDs, or infer a video from a playlist or a player configuration.
+    if p.netloc == 'geo.dailymotion.com':
+        if (re.fullmatch(r'/player/[A-Za-z0-9]{3,20}\.html',p.path)
+                and re.fullmatch(r'video=x[a-z0-9]{5,15}',p.query)):
+            return 'https://www.dailymotion.com/video/'+p.query[6:]
+        return None
+    if p.netloc == 'www.dailymotion.com' and not p.query:
+        match=re.fullmatch(r'/embed/video/(x[a-z0-9]{5,15})/?',p.path)
+        if match:
+            return 'https://www.dailymotion.com/video/'+match.group(1)
     # Strip only known numeric presentation settings, never identity,
     # access or session parameters (including Vimeo unlisted h hashes).
     flags = {'autoplay', 'mute', 'muted', 'controls', 'rel', 'playsinline',
@@ -180,7 +214,7 @@ def plain_page(url, *, root=False):
     if not public_url(url):
         return False
     p=urlsplit(url)
-    return (not p.fragment and not p.query and (root or p.path not in ('', '/'))
+    return (not _player_location(p) and not p.fragment and not p.query and (root or p.path not in ('', '/'))
             and p.netloc == p.hostname and len(p.hostname) <= 253 and len(url.encode()) <= 2048
             and (p.path in ('', '/') and root or re.fullmatch(r'/[\w./~-]+', p.path) is not None)
             and not set(p.path.split('/')) & {'.', '..'}

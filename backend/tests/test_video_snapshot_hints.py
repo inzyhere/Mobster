@@ -14,6 +14,46 @@ def record(page, links=(), kind='response'):
 
 
 class SnapshotHintTests(unittest.TestCase):
+    def test_watch_links_and_iframes_share_one_public_identity(self):
+        from backend.mobster.video_snapshot_hints import extract_hints
+        from backend.mobster.video_discovery_urls import watch_target, plain_page
+        page='https://press.example.org/news/feature'
+        formats={
+            'https://www.dailymotion.com/video/xabc123':[
+                'https://geo.dailymotion.com/player/xabcd.html?video=xabc123',
+                'https://www.dailymotion.com/embed/video/xabc123'],
+            'https://vimeo.com/123':['https://player.vimeo.com/video/123'],
+            'https://www.youtube.com/watch?v=abcdefghijk':[
+                'https://www.youtube-nocookie.com/embed/abcdefghijk?start=4']}
+        for expected,players in formats.items():
+            for path in ('A@/href','IFRAME@/src'):
+                with self.subTest(expected=expected,path=path):
+                    links=[{'path':path,'url':u} for u in players]
+                    self.assertEqual(extract_hints(gzip.compress(record(page,links))),[(expected,False)])
+                    doc=json.loads(record(page,links))
+                    html=doc['Envelope']['Payload-Metadata']['HTTP-Response-Metadata']['HTML-Metadata']
+                    html['Head']={'Metas':[{'name':'robots','content':'nosnippet'}]}
+                    self.assertEqual(extract_hints(gzip.compress(json.dumps(doc).encode()+b'\n')),[])
+                    for u in players:
+                        self.assertFalse(watch_target(u,metadata_evidence=True))
+                        self.assertFalse(plain_page(u))
+                    links.append({'path':'A@/href','url':expected})
+                    self.assertEqual(extract_hints(gzip.compress(record(page,links))),[(expected,False)])
+
+    def test_ambiguous_player_links_cannot_become_crawl_targets(self):
+        from backend.mobster.video_snapshot_hints import extract_hints
+        modern='https://geo.dailymotion.com/player/xabcd.html?video=xabc123'
+        old='https://www.dailymotion.com/embed/video/'
+        invalid=[modern+'&video=xother1',modern+'&playlist=xother1',modern+'#private',
+                 modern.replace('/xabcd.html','.html'),modern+'&token=t',
+                 modern.replace('?video=x','?video=k'),old+'ksecret',old+'xabc123?token=t',
+                 old+'xabc123?utm_medium=link',old+'xabc123/extra',
+                 'https://player.vimeo.com/video/123?h=private',
+                 'https://www.youtube-nocookie.com/embed/videoseries?list=list']
+        for path in ('A@/href','IFRAME@/src'):
+            links=[{'path':path,'url':u} for u in invalid]
+            self.assertEqual(extract_hints(gzip.compress(record('https://press.example.org/news/one',links))),[])
+
     def test_snapshot_public_titles_and_anchor_text_are_discovery_only(self):
         from backend.mobster.video_snapshot_hints import extract_hints
         watch = 'https://publisher.example.org/watch/one'

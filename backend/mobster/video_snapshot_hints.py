@@ -19,7 +19,7 @@ from socket import gaierror
 
 from .video_discovery_providers import _client
 from .video_discovery_urls import (PLAYER_META_KEYS, canonical_public_embed_watch,
-                                   declared_player_watch, discovery_hint_url,
+                                   declared_player_watch, discovery_hint_url, discovery_link_url,
                                    metadata_only_origin, watch_target as target)
 from .video_search import public_url, document_page, video_navigation_url
 
@@ -279,7 +279,7 @@ def _collect_hints(raw, limit, labels):
                             # Never enqueue the iframe or treat it as proof.
                             url = canonical_public_embed_watch(value)
                         else:
-                            url = discovery_hint_url(value)
+                            url = discovery_hint_url(value) if opted_out else discovery_link_url(value)
                         if url != canonical and target(url, metadata_evidence=embedded):
                             remember_hint(hosts, url, False)
                             if labels is not None and url in hosts.get(urlsplit(url).hostname, {}):
