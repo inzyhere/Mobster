@@ -11,7 +11,7 @@ from urllib.parse import urljoin, urlsplit
 from .video_search import (public_url, identity, video_navigation_url, document_page,
                            duration_seconds, specific_video_metadata)
 from .video_discovery_urls import (discovery_hint_url, canonical_public_embed_watch, metadata_only_origin,
-                                   watch_target as target, plain_page)
+                                   resolve_watch_anchor, watch_target as target, plain_page)
 from .video_sitemap_crawler import (MAX_ROBOTS, PublisherHTTPError, fetch,
                                     robots_policy, same_origin)
 
@@ -160,7 +160,7 @@ class WatchPage(HTMLParser):
             href = a.get('href')
             self.canonical.append(urljoin(self.url, href) if href else None)
         if name == 'meta':
-            key = (a.get('name') or a.get('property') or '').lower()
+            key = (a.get('name') or a.get('property') or '').strip().lower()
             value = (a.get('content') or '').lower()
             if key in ('og:title', 'og:image', 'og:image:secure_url', 'og:video',
                        'og:video:url', 'og:video:secure_url', 'og:url', 'video:duration',
@@ -185,7 +185,9 @@ class WatchPage(HTMLParser):
             self.anchor = None
         if name == 'a':
             self.anchor = None
-            link = urljoin(self.url, a.get('href') or '')
+            link = resolve_watch_anchor(self.url, a.get('href'))
+            if not link:
+                return
             # Use the same narrow canonical public video identity as the
             # discovery adapters, stripping only recognized tracking fields.
             link = discovery_hint_url(link)
