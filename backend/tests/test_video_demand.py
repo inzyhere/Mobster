@@ -226,6 +226,23 @@ class WatchTests(unittest.TestCase):
         self.assertIsNone(parse(page(thumbnailUrl=['https://127.0.0.1/photo.jpg'])))
         self.assertIsNone(parse(page(embedUrl='https://127.0.0.1/embed/1')))
 
+    def test_structured_description_fallback_requires_the_same_primary_video(self):
+        for field in ('og','twitter'):
+            title=f'<meta property="{field}:title" content="Ocean currents">'
+            desc=f'<meta name="{field}:description" content="Continental shelves">'
+            def source(tags, **values):
+                return '<head>'+tags+'</head>'+page(**values)
+            self.assertEqual(parse(source(title+desc)).description,'Continental shelves')
+            self.assertEqual(parse(source(title+desc,description='Video detail')).description,'Video detail')
+            self.assertEqual(parse(source(title+desc,description='')).description,'')
+            self.assertIsNone(parse(source(title+desc,description=['untrusted'])).description)
+            for tags in (desc,title+desc+desc.replace('shelves','ridges'),
+                         title.replace('Ocean','Wind')+desc, title+desc.replace('shelves','x'*1030),
+                         title+desc+'<meta property="og:url" content="https://other.example.org/watch/1">'):
+                self.assertIsNone(parse(source(tags)).description)
+            self.assertIsNone(parse(page()+title+desc).description)
+            self.assertIsNone(parse(source(title+desc)+'<meta name="robots" content="nosnippet">'))
+
     def test_same_origin_labels_survive_both_structured_and_graph_observations(self):
         html='<a href="/watch/part">Ocean waves<script>hidden</script></a>'
         for public in (False,True):
@@ -2493,6 +2510,26 @@ class DurableTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM mobster_video_watch_job WHERE outcome='review'").fetchone(),(2,))
         with patch.object(self.service,'start'):
             self.assertEqual({r['url'] for r in self.search()['results']},set(urls))
+
+    def test_publisher_head_context_reaches_the_index_only_after_verification(self):
+        self.service.public_index=True
+        query='submarine canyon habitats'
+        with self.connect() as db:
+            enqueue(db,[URL],2,hint_titles={URL:'Unverified provider summary'})
+        html=('<head><meta property="og:title" content="Ocean currents">'
+              '<meta property="og:description" content="Submarine canyon habitats"></head>'+page())
+        def inspect(u,o,*,public_metadata=False):
+            return observe(u,o,fetcher=lambda target,*a,**kw:
+                b'User-agent: *' if target.endswith('/robots.txt') else html.encode(),
+                sleep=lambda _:None,public_metadata=public_metadata)
+        with patch.object(self.service,'dispatch') as dispatch:
+            self.assertEqual(self.search(query,kind='refresh')['results'],[])
+            self.assertTrue(run_one(self.connect,inspect,public_metadata=True))
+            results=self.search(query,kind='refresh')['results']
+            self.assertEqual([r['url'] for r in results],[URL])
+            self.assertNotIn('_publisher_description',results[0])
+            self.assertEqual(self.search('unverified provider summary',kind='refresh')['results'],[])
+            dispatch.assert_not_called()
 
     def test_verified_publisher_description_reaches_existing_context_search(self):
         from backend.mobster.video_discovery_providers import _hints

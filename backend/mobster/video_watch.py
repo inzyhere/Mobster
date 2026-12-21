@@ -103,6 +103,8 @@ class WatchPage(HTMLParser):
         self.head_closed = False
         self.oembed_links = set()
         self.head_players = set()
+        self.head_titles = set()
+        self.head_descriptions = set()
         self.links = {}
         self.external_links = {}
         self.declared_links = {}
@@ -164,6 +166,11 @@ class WatchPage(HTMLParser):
         if name == 'meta':
             key = (a.get('name') or a.get('property') or '').strip().lower()
             value = (a.get('content') or '').lower()
+            if self.in_head and key in ('og:title', 'twitter:title', 'og:description', 'twitter:description'):
+                bucket = self.head_titles if key.endswith(':title') else self.head_descriptions
+                if len(bucket) < 2:
+                    text = a.get('content') or ''
+                    bucket.add(text if len(text) <= 1024 else None)
             if self.in_head and key in PLAYER_META_KEYS and len(self.head_players) <= 8:
                 player = a.get('content') or ''
                 self.head_players.add(player if len(player) <= 2048 else '')
@@ -290,6 +297,17 @@ class WatchPage(HTMLParser):
                 or (self.canonical and set(self.canonical) != {self.url})):
             return False, False
         return True, bool(self.canonical or declared)
+
+    def primary_description(self, video):
+        """Only supply missing context after the existing single-video checks."""
+        from .crawled_video_snapshot import normalized_description
+        if 'description' in video:
+            # An explicit empty or malformed declaration cannot be replaced.
+            return normalized_description(video['description'])
+        if (self.page_identity() != (True, True) or not self.primary or self.denied
+                or self.head_titles != {video['name']} or len(self.head_descriptions) != 1):
+            return None
+        return normalized_description(next(iter(self.head_descriptions)))
 
     def primary_schema(self, video):
         """Recognize explicit schema main-entity binding, not arbitrary embeds."""
@@ -421,8 +439,7 @@ class WatchPage(HTMLParser):
         open_license = license_url if isinstance(license_url, str) and re.fullmatch(
             r'https://creativecommons\.org/(?:licenses/(?:by|by-sa)/(?:3\.0|4\.0)|publicdomain/(?:zero|mark)/1\.0)/?',
             license_url) else None
-        from .crawled_video_snapshot import normalized_description
-        description = normalized_description(video.get('description'))
+        description = self.primary_description(video)
         if public_metadata:
             # It is public metadata, not a reuse license or editorial approval.
             return Observation(title.strip(), thumb, seconds or None, None,
