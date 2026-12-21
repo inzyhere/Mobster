@@ -3,7 +3,7 @@
 No network access; these are discovery hints, not validation or playback grants.
 """
 import re
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, urljoin, urlsplit
 
 from .video_search import public_url, document_page, watch_page, video_navigation_url
 
@@ -43,6 +43,17 @@ def canonical_youtube_watch(value):
 
 _CAMPAIGN = frozenset({'utm_source','utm_medium','utm_campaign','utm_content',
                        'utm_term','utm_id','fbclid','gclid'})
+
+
+def resolve_watch_anchor(page, href):
+    """Resolve one bounded anchor before the caller's watch URL policy."""
+    if (not isinstance(href, str) or not 1 <= len(href) <= 2048 or chr(92) in href
+            or any(c.isspace() or ord(c) < 32 for c in href)):
+        return None
+    try:
+        return urljoin(page, href)
+    except ValueError:
+        return None
 
 
 def discovery_hint_url(value):

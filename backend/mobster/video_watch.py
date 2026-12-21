@@ -5,8 +5,9 @@ from html.parser import HTMLParser
 import json
 import re
 import time
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urlsplit
 
+from .video_discovery_urls import resolve_watch_anchor
 from .video_search import (public_url, watch_page, video_navigation_url,
                            duration_seconds, specific_video_metadata)
 from .video_sitemap_crawler import (MAX_ROBOTS, PublisherHTTPError, fetch,
@@ -52,9 +53,9 @@ class WatchPage(HTMLParser):
         if name == 'link' and 'canonical' in rel:
             self.canonical.append(a.get('href'))
         if name == 'meta':
-            key = (a.get('name') or a.get('property') or '').lower()
+            key = (a.get('name') or a.get('property') or '').strip().lower()
             value = (a.get('content') or '').lower()
-            if key in ('robots', 'mobstervideobot') and re.search(
+            if key in ('robots', 'mobsterbot', 'mobstervideobot') and re.search(
                     r'\b(noindex|none|nofollow|noarchive|nosnippet|noimageindex)\b', value):
                 self.denied = True
             if key == 'og:type':
@@ -63,7 +64,7 @@ class WatchPage(HTMLParser):
                 else:
                     self.denied = True
         if name == 'a' and 'nofollow' not in rel and len(self.links) < 8:
-            link = urljoin(self.url, a.get('href') or '')
+            link = resolve_watch_anchor(self.url, a.get('href'))
             if link != self.url and target(link) and same_origin(link, self.url):
                 self.links[link] = None
         if name == 'script':
