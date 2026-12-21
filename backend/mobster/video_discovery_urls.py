@@ -116,6 +116,20 @@ def canonical_public_embed_watch(value):
     return None
 
 
+PLAYER_META_KEYS = frozenset({'og:video','og:video:url','og:video:secure_url','twitter:player'})
+
+
+def declared_player_watch(players):
+    """Only unambiguous public identities can become child nominations."""
+    watch = None
+    for player in players:
+        candidate = canonical_public_embed_watch(player)
+        if not candidate or (watch and watch != candidate):
+            return None
+        watch = candidate
+    return watch
+
+
 def metadata_only_origin(value):
     """Existing integration policy: YouTube public metadata, never HTML crawl."""
     try:
