@@ -4,6 +4,7 @@ from datetime import datetime
 from .notification_service import _id, emit_post_comment
 from .creator_assets import ASSET_GATE, AVATAR_GATE
 from .feed_repository import ModeratorAccessDenied
+from .comment_gifs import active_provider, direct_klipy_enabled, lookup, reference, valid_ref
 
 
 def _eligible(cur, owner, post):
@@ -113,7 +114,8 @@ def _item(row):
             "authorName": row[2] or ("Mobster member" if row[3].startswith("m_") else row[3]),
             "username": "" if row[3].startswith("m_") else row[3],
             "avatarAssetId": str(row[8]) if row[8] else None,
-            "parentId": row[7], "body": row[4], "state": row[5], "createdAt": row[6].isoformat()}
+            "parentId": row[7], "body": row[4], "state": row[5], "createdAt": row[6].isoformat(),
+            "gif": reference(row[9], row[10])}
 
 
 def _check_parent(cur, post, owner, parent):
@@ -207,7 +209,8 @@ def list_comments(connection, account_id, post_id, *, limit=20, cursor=None, par
                 c.body, c.state, c.created_at, c.parent_id::text,
                 (SELECT c.content_id FROM mobster_profile_avatar av JOIN content_item c
                  ON c.content_id=av.asset_id AND c.creator_account_id=av.account_id
-                 WHERE av.account_id=a.account_id AND """ + ASSET_GATE + " AND " + AVATAR_GATE + """)
+                 WHERE av.account_id=a.account_id AND """ + ASSET_GATE + " AND " + AVATAR_GATE + """),
+                c.external_gif_provider, c.external_gif_key
                 FROM mobster_post_comment c
                 JOIN fluxhub_account a ON a.account_id = c.author_id
                 WHERE c.post_id = %s AND (c.state = 'approved' OR
@@ -239,6 +242,21 @@ def list_comments(connection, account_id, post_id, *, limit=20, cursor=None, par
             if len(rows) > limit else None}
 
 
+def recent_comment_gifs(connection, account_id, provider):
+    """Derive recent IDs from this member's own submitted comments; no history table."""
+    owner = _id(account_id)
+    with connection.cursor() as cur:
+        cur.execute("""SELECT external_gif_key FROM (
+            SELECT external_gif_key, created_at, comment_id
+            FROM mobster_post_comment
+            WHERE author_id=%s AND external_gif_provider=%s AND external_gif_key IS NOT NULL
+              AND state IN ('approved','pending')
+            ORDER BY created_at DESC, comment_id DESC LIMIT 80
+        ) AS recent ORDER BY created_at DESC, comment_id DESC""", (owner, provider))
+        keys = list(dict.fromkeys(key for (key,) in cur.fetchall()))[:12]
+    return {"items": [reference(provider, key) for key in keys]}
+
+
 def _lock_submission(cur, identifier):
     cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
                 ("mobster:comment-media:" + identifier,))
@@ -254,10 +272,11 @@ def change_comment(connection, account_id, payload):
     if action == "remove" and set(payload) == {"action","commentId"}:
         identifier = _id(payload["commentId"])
         with connection.cursor() as cur:
-            cur.execute("""UPDATE mobster_post_comment SET state = 'removed', body = '', attachment_content_id=NULL, gallery_attachment_id=NULL
+            cur.execute("""UPDATE mobster_post_comment SET state = 'removed', body = '', attachment_content_id=NULL, gallery_attachment_id=NULL,
+                           external_gif_provider=NULL, external_gif_key=NULL
                            WHERE author_id = %s AND comment_id = %s""", (owner, identifier))
         return {"accepted": True}
-    if action != "create" or set(payload) - {"parentId", "attachmentId"} != {"action","postId","commentId","body"}:
+    if action != "create" or set(payload) - {"parentId", "attachmentId", "gif"} != {"action","postId","commentId","body"}:
         raise ValueError("invalid comment action")
     post, identifier = _id(payload["postId"]), _id(payload["commentId"])
     body = payload["body"]
@@ -265,32 +284,56 @@ def change_comment(connection, account_id, payload):
         raise ValueError("comment must contain at most 2000 characters")
     body = body.strip()
     attachment = _id(payload["attachmentId"]) if "attachmentId" in payload else None
-    if not body and not attachment:
+    provider = gif_key = None
+    if "gif" in payload:
+        gif = payload["gif"]
+        if not isinstance(gif, dict) or set(gif) != {"provider", "id"}:
+            raise ValueError("invalid GIF reference")
+        provider, gif_key = gif["provider"], gif["id"]
+        if attachment or not isinstance(provider, str) or not valid_ref(provider, gif_key):
+            raise ValueError("invalid GIF reference")
+    if not body and not attachment and not gif_key:
         raise ValueError("comment requires text or an attachment")
+    parent = _id(payload["parentId"]) if "parentId" in payload else None
     with connection.cursor() as cur:
         _lock_submission(cur, identifier)
         _eligible(cur, owner, post)
         cur.execute("SELECT 1 FROM mobster_comment_media WHERE media_id=%s", (identifier,))
         if cur.fetchone():
             raise ValueError("comment submission unavailable")
-        parent = _id(payload["parentId"]) if "parentId" in payload else None
         if attachment:
             _check_attachment(cur, owner, attachment)
         if parent:
             _check_parent(cur, post, owner, parent)
-            cur.execute("""INSERT INTO mobster_post_comment (comment_id, post_id, author_id, body, parent_id, attachment_content_id)
-                        VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING""",
-                        (identifier, post, owner, body, parent, attachment))
-        else:
-            cur.execute("""INSERT INTO mobster_post_comment (comment_id, post_id, author_id, body, attachment_content_id)
-                        VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING""",
-                        (identifier, post, owner, body, attachment))
+        if gif_key:
+            # Idempotent retries must not use a new provider request or attach a different GIF.
+            cur.execute("""SELECT state FROM mobster_post_comment
+                WHERE comment_id=%s AND author_id=%s AND post_id=%s AND body=%s
+                AND parent_id IS NOT DISTINCT FROM %s::uuid
+                AND external_gif_provider=%s AND external_gif_key=%s""",
+                (identifier, owner, post, body, parent, provider, gif_key))
+            existing = cur.fetchone()
+            if existing:
+                return {"commentId": identifier, "state": existing[0]}
+            if provider == "klipy":
+                # Untrusted client supplies an ID only. It stays pending until
+                # an independent moderator resolves and inspects the exact item.
+                if active_provider() != "klipy" or not direct_klipy_enabled():
+                    raise ValueError("GIF source is not available")
+            elif lookup(provider, gif_key) is None:
+                raise ValueError("GIF is no longer available")
+        cur.execute("""INSERT INTO mobster_post_comment (comment_id, post_id, author_id,
+                       body, parent_id, attachment_content_id, external_gif_provider, external_gif_key, state)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'pending') ON CONFLICT DO NOTHING""",
+                    (identifier, post, owner, body, parent, attachment, provider, gif_key))
         cur.execute("""SELECT state FROM mobster_post_comment c
                        WHERE comment_id = %s AND author_id = %s AND post_id = %s AND body = %s
                        AND (c.parent_id::text) IS NOT DISTINCT FROM %s::text
                        AND c.attachment_content_id IS NOT DISTINCT FROM %s::uuid
-                       AND c.gallery_attachment_id IS NULL""",
-                    (identifier, owner, post, body, parent, attachment))
+                       AND c.gallery_attachment_id IS NULL
+                       AND c.external_gif_provider IS NOT DISTINCT FROM %s::text
+                       AND c.external_gif_key IS NOT DISTINCT FROM %s::text""",
+                    (identifier, owner, post, body, parent, attachment, provider, gif_key))
         row = cur.fetchone()
         if not row:
             raise ValueError("comment submission unavailable")
@@ -309,19 +352,21 @@ def moderation_queue(connection, account_id, *, limit=25):
     _limit(limit)
     with connection.cursor() as cur:
         _moderator(cur, reviewer)
-        cur.execute("""SELECT comment_id, post_id, author_id, body, created_at, attachment_content_id, gallery_attachment_id
+        cur.execute("""SELECT comment_id, post_id, author_id, body, created_at, attachment_content_id,
+                              gallery_attachment_id, external_gif_provider, external_gif_key
                        FROM mobster_post_comment WHERE state = 'pending' AND author_id <> %s
                        ORDER BY created_at, comment_id LIMIT %s""", (reviewer, limit))
         rows = cur.fetchall()
     return {"items": [{"commentId": str(r[0]), "postId": str(r[1]), "authorId": str(r[2]),
                        "body": r[3], "createdAt": r[4].isoformat(),
                        "attachmentId": str(r[5] or r[6]) if r[5] or r[6] else None,
-                       "attachmentSource": "comment_gallery" if r[6] else "catalogue"} for r in rows]}
+                       "attachmentSource": "comment_gallery" if r[6] else "catalogue",
+                       "gif": reference(r[7], r[8])} for r in rows]}
 
 
 def review_comment(connection, account_id, payload, *, storage=None):
     reviewer = _id(account_id)
-    if not isinstance(payload, dict) or set(payload) != {"commentId","decision"}:
+    if not isinstance(payload, dict) or set(payload) - {"reviewedGif"} != {"commentId","decision"}:
         raise ValueError("commentId and decision required")
     identifier = _id(payload["commentId"])
     decision = payload["decision"]
@@ -329,7 +374,8 @@ def review_comment(connection, account_id, payload, *, storage=None):
         raise ValueError("invalid moderation decision")
     with connection.cursor() as cur:
         _moderator(cur, reviewer)
-        cur.execute("""SELECT post_id, author_id, state, attachment_content_id, gallery_attachment_id, parent_id FROM mobster_post_comment
+        cur.execute("""SELECT post_id, author_id, state, attachment_content_id, gallery_attachment_id, parent_id,
+                              external_gif_provider, external_gif_key FROM mobster_post_comment
                        WHERE comment_id = %s FOR UPDATE""", (identifier,))
         row = cur.fetchone()
         if not row or row[2] != "pending":
@@ -344,6 +390,16 @@ def review_comment(connection, account_id, payload, *, storage=None):
                 raise ValueError("comment author unavailable")
             if row[5]:
                 _check_parent(cur, post, author, str(row[5]))
+        if decision == "approved" and row[6] == "klipy":
+            # The server does not claim independent provider validation. Only
+            # an authorized, distinct reviewer can attest to the exact stored
+            # reference, after resolving it on their client and inspecting it.
+            if not direct_klipy_enabled() or payload.get("reviewedGif") != reference(row[6], row[7]):
+                raise ValueError("GIF requires independent client inspection")
+        elif "reviewedGif" in payload:
+            raise ValueError("invalid GIF review")
+        elif decision == "approved" and row[7] and lookup(row[6], row[7]) is None:
+            raise ValueError("GIF is no longer available")
         if decision == "approved" and row[3]:
             _check_attachment(cur, author, str(row[3]))
         if decision == "approved" and row[4]:
@@ -364,8 +420,11 @@ def review_comment(connection, account_id, payload, *, storage=None):
         cur.execute("""UPDATE mobster_post_comment SET state = %s,
                        body = CASE WHEN %s = 'removed' THEN '' ELSE body END,
                        attachment_content_id = CASE WHEN %s = 'removed' THEN NULL ELSE attachment_content_id END,
-                       gallery_attachment_id = CASE WHEN %s = 'removed' THEN NULL ELSE gallery_attachment_id END
-                       WHERE comment_id = %s""", (decision, decision, decision, decision, identifier))
+                       gallery_attachment_id = CASE WHEN %s = 'removed' THEN NULL ELSE gallery_attachment_id END,
+                       external_gif_provider = CASE WHEN %s = 'removed' THEN NULL ELSE external_gif_provider END,
+                       external_gif_key = CASE WHEN %s = 'removed' THEN NULL ELSE external_gif_key END
+                       WHERE comment_id = %s""",
+                    (decision, decision, decision, decision, decision, decision, identifier))
     if recipient and recipient != author:
         emit_post_comment(connection, recipient, author, post)
     return {"commentId": identifier, "state": decision}

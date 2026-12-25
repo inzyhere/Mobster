@@ -6,7 +6,10 @@ import re
 from .passkey_service import PasskeyAuthService
 
 _FINGERPRINT = re.compile(r"(?:[0-9A-F]{2}:){31}[0-9A-F]{2}")
-_PACKAGE_NAME = "com.inzyhere.universalvideoextractor"
+_ANDROID_PACKAGES = (
+    ("com.inzyhere.universalvideoextractor", "MOBSTER_ANDROID_CERT_SHA256"),
+    ("online.mobster", "MOBSTER_ANDROID_ONLINE_CERT_SHA256"),
+)
 
 
 def android_fingerprints(raw):
@@ -15,7 +18,7 @@ def android_fingerprints(raw):
         return ()
     values = tuple(dict.fromkeys(item.strip().upper() for item in raw.split(",")))
     if not all(_FINGERPRINT.fullmatch(value) for value in values):
-        raise ValueError("MOBSTER_ANDROID_CERT_SHA256 must contain SHA-256 certificate fingerprints")
+        raise ValueError("Android signing certificate settings must contain SHA-256 fingerprints")
     return values
 
 
@@ -24,11 +27,17 @@ def android_origin(fingerprint):
     return "android:apk-key-hash:" + base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
 
 
+def android_associations(environ):
+    """Keep separate package/certificate pairings for legacy and current APKs."""
+    return tuple((package, android_fingerprints(environ.get(setting, "")))
+                 for package, setting in _ANDROID_PACKAGES)
+
+
 def configured_passkey_service(environ):
     rp_id = environ.get("MOBSTER_WEBAUTHN_RP_ID", "").strip()
     rp_name = environ.get("MOBSTER_WEBAUTHN_RP_NAME", "").strip()
     raw = environ.get("MOBSTER_WEBAUTHN_ORIGINS", "").strip()
-    fingerprints = android_fingerprints(environ.get("MOBSTER_ANDROID_CERT_SHA256", ""))
+    fingerprints = tuple(dict.fromkeys(value for _, values in android_associations(environ) for value in values))
     if not any((rp_id, rp_name, raw, fingerprints)):
         return None
     if not rp_id or not rp_name:
@@ -50,9 +59,10 @@ def configured_passkey_service(environ):
 
 
 def assetlinks_payload(environ):
-    fingerprints = android_fingerprints(environ.get("MOBSTER_ANDROID_CERT_SHA256", ""))
-    if not fingerprints:
-        return None
-    return [{"relation": ["delegate_permission/common.get_login_creds"],
-             "target": {"namespace": "android_app", "package_name": _PACKAGE_NAME,
-                        "sha256_cert_fingerprints": list(fingerprints)}}]
+    statements = [
+        {"relation": ["delegate_permission/common.get_login_creds"],
+         "target": {"namespace": "android_app", "package_name": package,
+                    "sha256_cert_fingerprints": list(fingerprints)}}
+        for package, fingerprints in android_associations(environ) if fingerprints
+    ]
+    return statements or None

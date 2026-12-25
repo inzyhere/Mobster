@@ -18,7 +18,8 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 @Composable
-internal fun MobsterReportDialog(owner: String, post: String, comment: String?, onDismiss: () -> Unit) {
+internal fun MobsterReportDialog(owner: String, post: String, comment: String?,
+                                gif: JSONObject? = null, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     var reason by remember(owner,post,comment) { mutableStateOf<String?>(null) }
     var busy by remember(owner,post,comment) { mutableStateOf(false) }
@@ -29,6 +30,9 @@ internal fun MobsterReportDialog(owner: String, post: String, comment: String?, 
         text = {
             if (accepted) Text("Your report has been submitted for independent review.")
             else Column {
+                if (gif?.optString("provider") == "klipy" && MobsterKlipyClient.available)
+                    Text("GIF reports also send the GIF ID, reason and a provider-scoped identifier to KLIPY.",
+                        style = MaterialTheme.typography.bodySmall)
                 listOf("spam" to "Spam", "harassment" to "Harassment",
                     "sexual_content" to "Sexual content", "violence" to "Violence",
                     "rights" to "Rights concern", "other" to "Other").forEach { (key,label) ->
@@ -51,7 +55,14 @@ internal fun MobsterReportDialog(owner: String, post: String, comment: String?, 
                 scope.launch {
                     try {
                         MobsterSession.authenticated("POST","/community/reports",body,expectedId = owner)
-                        if (MobsterSession.accountId.value == owner) accepted = true
+                        if (MobsterSession.accountId.value == owner) {
+                            accepted = true
+                            if (gif != null) {
+                                try { MobsterKlipyClient.report(owner, gif, body.getString("reason")) }
+                                catch (cancelled: CancellationException) { throw cancelled }
+                                catch (_: Exception) { /* Mobster report remains recorded. */ }
+                            }
+                        }
                     } catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { failed = true }
                     finally { busy = false }
@@ -64,7 +75,8 @@ internal fun MobsterReportDialog(owner: String, post: String, comment: String?, 
 private data class ReviewQueue(val path: String, val label: String, val idKey: String,
                                val rights: Boolean = false, val patch: Boolean = false,
                                val readOnly: Boolean = false, val musicOffline: Boolean = false)
-private data class ReviewDecision(val queue: ReviewQueue, val id: String, val value: String, val contentId: String = "")
+private data class ReviewDecision(val queue: ReviewQueue, val id: String, val value: String,
+                                  val contentId: String = "", val reviewedGif: JSONObject? = null)
 private val contentQueues = listOf(
     ReviewQueue("reports", "Reports", "reportId"),
     ReviewQueue("comments", "Pending comments", "commentId"),
@@ -90,9 +102,12 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
     var decision by remember(owner) { mutableStateOf<ReviewDecision?>(null) }
     var note by remember(owner) { mutableStateOf("") }
     var reviewed by remember(owner) { mutableStateOf(false) }
+    var gifLoaded by remember(owner) { mutableStateOf(false) }
     var menu by remember(owner) { mutableStateOf(false) }
     var revision by remember(owner) { mutableIntStateOf(0) }
     var preview by remember(owner) { mutableStateOf<String?>(null) }
+    var gifPreview by remember(owner) { mutableStateOf<JSONObject?>(null) }
+    val gifLoader = rememberCommentGifLoader()
     var commentPreview by remember(owner) { mutableStateOf<Pair<String,String?>?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val account by MobsterSession.accountId.collectAsState()
@@ -137,6 +152,9 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
             rows = emptyList()
             decision = null
             commentPreview = null
+            gifPreview = null
+            gifLoaded = false
+            reviewed = false
             busy = false
             return@LaunchedEffect
         }
@@ -162,10 +180,12 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
         finally { busy = false }
     }
 
-    fun choose(selected: ReviewQueue, id: String, value: String, contentId: String = "") {
+    fun choose(selected: ReviewQueue, id: String, value: String, contentId: String = "", gif: JSONObject? = null) {
         note = ""
         reviewed = false
-        decision = ReviewDecision(selected, id, value, contentId)
+        gifLoaded = false
+        val directGif = gif?.takeIf { selected.path == "comments" && value == "approved" && it.optString("provider") == "klipy" }
+        decision = ReviewDecision(selected, id, value, contentId, directGif)
     }
 
     Column(Modifier.fillMaxSize().padding(MobsterSpacing.md),verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -227,6 +247,11 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
                                     commentPreview = commentId to id.takeIf { selected.path == "reports" }
                                 }) { Text("Inspect attachment") }
                             }
+                            row.optJSONObject("gif")?.let { gif ->
+                                TextButton(enabled = !busy && resumed, onClick = { gifPreview = gif }) {
+                                    Text("Inspect GIF")
+                                }
+                            }
                             if (!selected.readOnly) {
                                 val options = when {
                                     selected.musicOffline -> listOf("approve" to "Approve downloads", "reject" to "Reject")
@@ -238,7 +263,7 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
                                 }
                                 Row {
                                     options.forEach { (value,label) ->
-                                        TextButton(enabled = !busy && resumed,onClick = { choose(selected,id,value,row.optString("contentId")) }) { Text(label) }
+                                        TextButton(enabled = !busy && resumed,onClick = { choose(selected,id,value,row.optString("contentId"),row.optJSONObject("gif")) }) { Text(label) }
                                     }
                                 }
                             }
@@ -252,11 +277,23 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
     commentPreview?.let { (id, reportId) ->
         MobsterModeratorCommentPreview(owner,id,reportId,onDismiss = { commentPreview = null })
     }
+    gifPreview?.let { gif ->
+        AlertDialog(onDismissRequest = { gifPreview = null }, title = { Text("Comment GIF") },
+            text = { Column { MobsterCommentGifReference(owner, gif, gifLoader) } },
+            confirmButton = { TextButton(onClick = { gifPreview = null }) { Text("Close") } })
+    }
     decision?.let { selected ->
         AlertDialog(onDismissRequest = { decision = null },title = { Text("Confirm review decision") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Record " + selected.value + " for this item.")
+                    selected.reviewedGif?.let { gif ->
+                        MobsterCommentGifReference(owner, gif, gifLoader, onLoaded = { gifLoaded = true })
+                        Row {
+                            Checkbox(checked = reviewed, onCheckedChange = { reviewed = it }, enabled = gifLoaded)
+                            Text("I independently inspected this exact GIF and approve its content.")
+                        }
+                    }
                     if (selected.queue.patch || selected.queue.musicOffline) {
                         if (selected.queue.musicOffline) Text("Approve only if the evidence authorizes permanent offline copies for signed-in listeners, not just streaming.")
                         OutlinedTextField(note, { note = it.take(2000) }, label = { Text("Review note") },
@@ -270,6 +307,7 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
             },
             confirmButton = { TextButton(enabled = !busy && resumed &&
                 (!(selected.queue.patch || selected.queue.musicOffline) || reviewed) &&
+                (selected.reviewedGif == null || (gifLoaded && reviewed)) &&
                 (!selected.queue.musicOffline || note.isNotBlank()),onClick = {
                 val body = if (selected.queue.musicOffline) JSONObject()
                     .put("action",selected.value).put("permissionId",selected.id).put("reviewNote",note.trim())
@@ -279,6 +317,8 @@ internal fun MobsterNativeReportQueue(owner: String, onBack: () -> Unit) {
                 val method = if (selected.queue.patch) "PATCH" else "POST"
                 if (selected.queue.patch) body.put("reviewNote",note.trim())
                 else if (!selected.queue.musicOffline) body.put(selected.queue.idKey,selected.id)
+                selected.reviewedGif?.let { body.put("reviewedGif", JSONObject()
+                    .put("provider", it.getString("provider")).put("id", it.getString("id"))) }
                 decision = null
                 busy = true
                 error = ""

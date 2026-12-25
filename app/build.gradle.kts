@@ -35,6 +35,11 @@ val mobsterRtmpsOrigin = providers.gradleProperty("MOBSTER_LIVE_RTMPS_ORIGIN").o
 require(!mobsterEncoderEnabled || mobsterRtmpsOrigin.matches(Regex("rtmps://[A-Za-z0-9.-]+:[0-9]{1,5}"))) {
     "Experimental publisher requires explicit RTMPS host and port"
 }
+// Public, provider-issued direct-client app key only. Never embed a server credential.
+val mobsterKlipyClientKey = providers.gradleProperty("MOBSTER_KLIPY_CLIENT_APP_KEY").orElse("").get().trim()
+require(mobsterKlipyClientKey.isEmpty() || mobsterKlipyClientKey.matches(Regex("[A-Za-z0-9._~-]{1,180}"))) {
+    "MOBSTER_KLIPY_CLIENT_APP_KEY must be a documented client app key"
+}
 android {
     val mobsterPublisherDir = if (mobsterEncoderEnabled) "src/livePublisher/java" else "src/noLivePublisher/java"
     sourceSets.getByName("main").apply {
@@ -45,13 +50,14 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.inzyhere.universalvideoextractor"
+        applicationId = "online.mobster"
         minSdk = 29
         targetSdk = 36
         versionCode = 7
         versionName = "0.6.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "MOBSTER_SEARCH_API_BASE_URL", "\"$mobsterSearchApiBaseUrl\"")
+        buildConfigField("String", "MOBSTER_KLIPY_CLIENT_APP_KEY", "\"$mobsterKlipyClientKey\"")
 
         buildConfigField("String", "MOBSTER_ACCOUNT_API_URL", "\"$mobsterAccountApi\"")
         resValue("string", "mobster_asset_statements", mobsterAssetStatements)

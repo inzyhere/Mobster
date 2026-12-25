@@ -79,6 +79,23 @@ class PublisherTransportTests(unittest.TestCase):
 
 
 class CrawlTests(unittest.TestCase):
+    def test_opaque_declared_video_only_nominates_safe_unambiguous_page(self):
+        opaque=VIDEO.replace(b'/watch/one',b'/programme/173')
+        restricted=opaque.replace(b'<v:title>Moon',b'<v:restriction>US</v:restriction><v:title>Moon')
+        for source,valid in ((opaque,True),(restricted,False),
+                (opaque.replace(b'/programme/173',b'/programme/173?token=abc'),False),
+                (opaque.replace(b'/programme/173',b'/category/173'),False),
+                (opaque.replace(b'/programme/173',b'/programme/blocked'),False),
+                (opaque.replace(b'/programme/173',b'/programme/173.mp4'),False),
+                (opaque.replace(b'</urlset>',restricted[restricted.index(b'<url>'):]),False)):
+            with self.subTest(source=source):
+                strong,weak={},[]
+                docs,*_=harvest(ORIGIN,fetcher=lambda u,*_:ROBOTS if u.endswith('robots.txt') else source,
+                                sleeper=lambda _:None,on_video_candidates=strong.update,
+                                on_weak_candidates=weak.extend)
+                self.assertEqual((docs,weak),([],[]))
+                self.assertEqual(strong,{ORIGIN+'/programme/173':'Moon'} if valid else {})
+
     def test_bounded_resume_and_no_cross_host(self):
         calls=[]
         def get(url,origin,limit):
@@ -108,6 +125,50 @@ class CrawlTests(unittest.TestCase):
         self.assertFalse(allowed(ORIGIN+"/some/blocked"))
         self.assertFalse(allowed(ORIGIN+"/%70rivate/video"))
         self.assertTrue(allowed(ORIGIN+"/watch/one"))
+
+    def test_encoded_robots_rules_do_not_block_unrelated_urls(self):
+        raw = (b'User-agent: *\nDisallow: /%70rivate/\n'
+               b'Disallow: /*%3Fsecret\nDisallow: /encoded%2Fresource$\n')
+        allowed,_,_=robots_policy(raw)
+        self.assertFalse(allowed(ORIGIN+'/private/movie'))
+        self.assertFalse(allowed(ORIGIN+'/encoded%2fresource'))
+        self.assertTrue(allowed(ORIGIN+'/watch/public'))
+        self.assertTrue(allowed(ORIGIN+'/encoded/resource'))
+        with self.assertRaises(ValueError):
+            robots_policy(b'User-agent: *\nDisallow: /bad%Z1')
+
+    def test_transport_accepts_only_unrestricted_indexing_headers(self):
+        from email.message import Message
+        from unittest.mock import MagicMock
+        from backend.mobster.video_sitemap_crawler import fetch,retention_header_permits
+        for header in (None,'index, follow','all, max-image-preview: large',
+                       'MAX-SNIPPET: -1, max-video-preview:-1'):
+            self.assertTrue(retention_header_permits(header))
+        for header in ('index, noindex','nofollow','none','nosnippet','noimageindex',
+                       'noarchive','unavailable_after: 1 Jan 2027','max-snippet:12',
+                       'max-image-preview:standard','unknown','googlebot: noindex',
+                       'all, max-video-preview:0'):
+            self.assertFalse(retention_header_permits(header))
+        for header, cache, expected in (
+                ('index, follow','public',b'<html></html>'),
+                ('max-image-preview:large','public',b'<html></html>'),
+                ('all, noindex','public',b''),
+                ('index','private',b''),('index','no-store',b'')):
+            with self.subTest(header=header,cache=cache), \
+                 patch('backend.mobster.video_sitemap_crawler.public_addresses',return_value=['93.184.216.34']), \
+                 patch('backend.mobster.video_sitemap_crawler.PinnedHTTPS') as pinned:
+                response=MagicMock()
+                response.status=200
+                response.headers=Message()
+                response.headers['Content-Type']='text/html'
+                response.headers['Cache-Control']=cache
+                response.headers['X-Robots-Tag']=header
+                response.getheader.side_effect=lambda key,default=None:response.headers.get(key,default)
+                response.read1.side_effect=[b'<html></html>',b'']
+                pinned.return_value.getresponse.return_value=response
+                self.assertEqual(fetch(ORIGIN+'/watch/one',ORIGIN,1000,watch=True),expected)
+                self.assertEqual(response.read1.called,bool(expected))
+                pinned.return_value.close.assert_called_once()
 
     def test_reject_entities(self):
         with self.assertRaises(ValueError): decode_xml(b"<!DOCTYPE a><a/>")
@@ -182,6 +243,7 @@ class CrawlTests(unittest.TestCase):
                 connection.connect()
             tcp.assert_called_once()
             raw.close.assert_called_once()
+
 
     def test_plain_sitemap_hints_never_become_import_documents(self):
         hints=[]

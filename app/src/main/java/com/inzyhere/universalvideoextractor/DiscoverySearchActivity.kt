@@ -65,6 +65,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -96,6 +98,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -137,7 +140,8 @@ private data class DiscoverySearchResult(
     val height: Int = 0,
     val artist: String = "",
     val album: String = "",
-    val genre: String = ""
+    val genre: String = "",
+    val sourcePageOnly: Boolean = false
 )
 
 
@@ -146,7 +150,11 @@ private data class MobsterIndexedVideo(
     val id: String, val title: String, val url: String, val domain: String, val thumbnail: String,
     val creator: String, val duration: Int, val relevance: Int
 )
-private data class MobsterVideoPage(val results: List<MobsterIndexedVideo>, val hasMore: Boolean, val partial: Boolean, val nextCursor: String?, val personalized: Boolean = false, val discovery: String = "idle")
+private data class MobsterVideoPage(
+    val results: List<MobsterIndexedVideo>, val hasMore: Boolean, val partial: Boolean,
+    val nextCursor: String?, val personalized: Boolean = false, val discovery: String = "idle",
+    val supportsRefresh: Boolean = false, val recheckSeconds: Int = 0
+)
 
 /** Device-local account-scoped engagement. Explicit query relevance always wins. */
 private fun personalizeIndexedVideos(rows: List<MobsterIndexedVideo>, query: String, profile: JSONObject): List<MobsterIndexedVideo> {
@@ -180,7 +188,7 @@ private fun personalizeIndexedVideos(rows: List<MobsterIndexedVideo>, query: Str
         { it.relevance }, { it.title }, { it.creator }, { it.url })
 }
 
-private suspend fun searchMobsterVideoIndex(query: String, page: Int, suggestionsOnly: Boolean = false, cursor: String? = null, owner: String? = null): MobsterVideoPage =
+private suspend fun searchMobsterVideoIndex(query: String, page: Int, suggestionsOnly: Boolean = false, cursor: String? = null, owner: String? = null, refresh: Boolean = false): MobsterVideoPage =
     withContext(Dispatchers.IO) {
         val baseUrl = BuildConfig.MOBSTER_SEARCH_API_BASE_URL.trim().trimEnd('/')
         require(baseUrl.startsWith("https://"))
@@ -189,7 +197,13 @@ private suspend fun searchMobsterVideoIndex(query: String, page: Int, suggestion
             "&cursor=" + Uri.encode(it)
         }.orEmpty()
         require(page == 0 || cursor != null)
-        val path = "/search?q=${Uri.encode(query)}&page=$page&limit=20&kind=${if (suggestionsOnly) "suggest" else "video"}$continuation"
+        require(!refresh || !suggestionsOnly && page == 0 && cursor == null)
+        val kind = when {
+            suggestionsOnly -> "suggest"
+            refresh -> "refresh"
+            else -> "video"
+        }
+        val path = "/search?q=${Uri.encode(query)}&page=$page&limit=20&kind=$kind$continuation"
         require(owner == null || !suggestionsOnly)
         val payload = if (owner != null) MobsterSearchAccountApi.search(owner,path + "&personalized=1") else {
         val connection = (URL("$baseUrl/v1$path").openConnection() as HttpURLConnection).apply {
@@ -247,7 +261,9 @@ private suspend fun searchMobsterVideoIndex(query: String, page: Int, suggestion
                 !payload.isNull("next_cursor") && it.length in 1..2048 && it.matches(Regex("[A-Za-z0-9_-]+"))
             }
             require(more == (next != null))
-            MobsterVideoPage(parsed,more,payload.optBoolean("partial"),next,payload.optBoolean("personalized"),payload.optString("discovery","idle"))
+            MobsterVideoPage(parsed,more,payload.optBoolean("partial"),next,payload.optBoolean("personalized"),
+                payload.optString("discovery","idle"), payload.has("recheck_after_seconds"),
+                payload.optInt("recheck_after_seconds",0))
     }
 
 private fun webSearchConfigured(): Boolean = BuildConfig.MOBSTER_SEARCH_API_BASE_URL.startsWith("https://")
@@ -322,6 +338,7 @@ private fun DiscoverySearchScreen(
     onReturnResults: (String, String) -> Unit
 ) {
     val context = LocalContext.current
+    val searchView = LocalView.current
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val searchFocus = remember { FocusRequester() }
@@ -336,6 +353,8 @@ private fun DiscoverySearchScreen(
     var results by remember { mutableStateOf(emptyList<DiscoverySearchResult>()) }
     val videoSearchOwner by MobsterSession.accountId.collectAsState()
     var directoryJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var directoryBusy by remember(videoSearchOwner) { mutableStateOf(false) }
+    var directoryBlocks by remember(videoSearchOwner) { mutableStateOf(emptySet<String>()) }
     var previousOwner by remember { mutableStateOf(videoSearchOwner) }
     var directoryResults by remember(videoSearchOwner) { mutableStateOf(emptyList<MobsterIndexedVideo>()) }
     var directoryPage by remember(videoSearchOwner) { mutableStateOf(0) }
@@ -488,10 +507,20 @@ private fun DiscoverySearchScreen(
         platform = item.platform, channelId = item.channelId, channelUrl = item.channelUrl)
 
     fun indexedSearchItem(video: MobsterIndexedVideo) = DiscoverySearchResult(video.url, video.title,
-        video.url, video.thumbnail, video.creator.ifBlank { video.domain }, video.duration, video.domain)
+        video.url, video.thumbnail, video.creator.ifBlank { video.domain }, video.duration, video.domain,
+        sourcePageOnly = true)
+
+    fun searchRows(): List<DiscoverySearchResult> {
+        if (selectedTab == "Web") return directoryResults.map(::indexedSearchItem)
+        if (!IndexedVideoResults.mixed(selectedTab) || !webSearchConfigured()) return results
+        return IndexedVideoResults.merge(directoryResults.map(::indexedSearchItem), results,
+            directoryBlocks, DiscoverySearchResult::url) { url ->
+                MobsterPlaybackRouter.youtubeVideoId(url)?.let { "youtube:$it" } ?: url
+            }
+    }
 
     fun regularVideoQueue(item: DiscoverySearchResult): List<PlayerQueueItem> {
-        val source = if (selectedTab == "Web") directoryResults.map(::indexedSearchItem) else results
+        val source = searchRows()
         val index = source.indexOfFirst { it.url == item.url }
         return if (index < 0 || item.isLive) emptyList() else source.drop(index + 1)
             .filter { !it.isLive && !isShortSearchResult(it) &&
@@ -567,7 +596,7 @@ private fun DiscoverySearchScreen(
                             (selectedProvider == "All providers" ||
                                 candidate.platform.equals(selectedProvider, ignoreCase = true))
                     }
-                    .take(20)
+                    .take(if (selectedTab == "Music") 100 else 20)
                     .map {
                         PlayerQueueItem(
                             url = it.url,
@@ -583,8 +612,8 @@ private fun DiscoverySearchScreen(
                         )
                     }
             }
-            putExtra(VideoRequest.EXTRA_PLAYER_QUEUE_JSON, encodePlayerQueue(
-                if (selectedTab == "Music") queue else regularVideoQueue(item)))
+            putExtra(VideoRequest.EXTRA_PLAYER_QUEUE_JSON, if (selectedTab == "Music")
+                encodeMusicSourceQueue(queue) else encodePlayerQueue(regularVideoQueue(item)))
             // A provider-qualified stable key lets Mobster viewers watching the
             // same live broadcast share one Pulse audience. VOD stays untouched.
             if (item.isLive && item.id.isNotBlank()) {
@@ -644,11 +673,143 @@ private fun DiscoverySearchScreen(
         }
     }
 
+    fun loadVideoDirectory(clean: String, tab: String, append: Boolean) {
+        if (directoryBusy || !webSearchConfigured() || selectedTab != tab || query.trim() != clean) return
+        val exclusive = tab == "Web"
+        val owner = videoSearchOwner
+        val profile = FeedEngagement.profile(context)
+        if (!append) {
+            val blocks = profile.optJSONArray("blocked_urls")
+            directoryBlocks = if (blocks == null) emptySet() else
+                (0 until blocks.length()).map { blocks.optString(it) }.toSet()
+            directoryPersonalizedOwner = owner?.takeIf {
+                MobsterSearchAccountApi.available(it) &&
+                    profile.optDouble("personalization_strength",0.65) > 0.0
+            }
+        }
+        val requestOwner = directoryPersonalizedOwner
+        val requestId = searchGeneration
+        val requestedPage = if (append) directoryPage + 1 else 0
+        val requestedCursor = if (append) directoryCursor ?: return else null
+        directoryBusy = true
+        if (exclusive) {
+            loading = true
+            status = if (append) "Loading…" else "Searching videos…"
+        }
+        directoryJob = scope.launch {
+            try {
+                val metered = runCatching {
+                    context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered
+                }.getOrNull() != false
+                val intervals = if (metered) longArrayOf(1500, 3500, 6000, 9500)
+                    else longArrayOf(700, 1200, 2200, 3600, 5200, 7600)
+                var poll = 0
+                var refresh = false
+                var deferredRead = false
+                while (true) {
+                    if (requestId != searchGeneration || query.trim() != clean || selectedTab != tab) return@launch
+                    if (MobsterSession.accountId.value != owner) return@launch
+                    if (deferredRead && (!searchView.isShown || !searchView.hasWindowFocus())) return@launch
+                    val response = searchMobsterVideoIndex(clean, requestedPage, cursor = requestedCursor,
+                        owner = requestOwner, refresh = refresh)
+                    if (MobsterSession.accountId.value != owner) return@launch
+                    if (requestId != searchGeneration || query.trim() != clean || selectedTab != tab) return@launch
+                    if (deferredRead && (!searchView.isShown || !searchView.hasWindowFocus())) return@launch
+                    val ordered = if (response.personalized) {
+                        // Keep server ordering; retain local explicit URL blocks.
+                        response.results.filterNot { it.url in directoryBlocks }
+                    } else personalizeIndexedVideos(response.results,clean,profile)
+                    require(response.nextCursor == null || response.nextCursor != requestedCursor)
+                    val previousCount = directoryResults.size
+                    directoryResults = when {
+                        append -> (directoryResults + ordered).distinctBy { it.id }
+                        poll == 0 -> ordered
+                        else -> {
+                            // Keep surviving rows stable, drop revoked rows and append new matches.
+                            val fresh = ordered.associateBy { it.id }
+                            (directoryResults.mapNotNull { fresh[it.id] } + ordered).distinctBy { it.id }
+                        }
+                    }
+                    val pending = !append && response.discovery == "discovering"
+                    if (pending && !deferredRead && poll < intervals.size) {
+                        // Once a gateway advertises read-only polling, an
+                        // omitted field cannot turn a poll into a new search.
+                        refresh = refresh || response.supportsRefresh
+                        if (exclusive) status = "Searching videos…"
+                        delay(intervals[poll++])
+                        continue
+                    }
+                    val waitMillis = IndexedVideoResults.deferredReadMillis(
+                        response.recheckSeconds, deferredRead, !append, response.results.isNotEmpty(),
+                        response.hasMore, response.discovery)
+                    if (waitMillis != null) {
+                        // Keep local results and manual retry usable. Changing
+                        // query, account or tab cancels this same directory job.
+                        directoryBusy = false
+                        directoryError = "Still checking video sources."
+                        if (exclusive) {
+                            loading = false
+                            status = directoryError
+                        }
+                        deferredRead = true
+                        refresh = true
+                        delay(waitMillis)
+                        continue
+                    }
+                    directoryEmptyPages = MobsterFeedLookahead.nextEmptySearchPages(
+                        directoryEmptyPages, directoryResults.size - (if (append) previousCount else 0))
+                    directoryPage = requestedPage
+                    directoryCursor = response.nextCursor
+                    directoryHasMore = response.hasMore
+                    directoryError = when {
+                        directoryHasMore && directoryEmptyPages >= MobsterFeedLookahead.MAX_EMPTY_SEARCH_PAGES ->
+                            "No new videos in recent batches."
+                        pending && directoryResults.isEmpty() -> "Still checking video sources."
+                        response.discovery == "limited" && directoryResults.isEmpty() && !directoryHasMore ->
+                            "No verified matches in the current index."
+                        response.partial && directoryResults.isEmpty() && !directoryHasMore ->
+                            "Some video sources are unavailable."
+                        else -> ""
+                    }
+                    if (exclusive) status = when {
+                        directoryResults.isNotEmpty() -> "${directoryResults.size} videos"
+                        directoryError.isNotBlank() -> directoryError
+                        else -> "No videos found"
+                    }
+                    break
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (MobsterSession.accountId.value == owner && requestId == searchGeneration && query.trim() == clean && selectedTab == tab) {
+                    directoryError = if (directoryResults.isNotEmpty()) "Couldn't load more results."
+                        else "Video search unavailable."
+                    if (exclusive) status = "Video search unavailable"
+                }
+            } finally {
+                if (MobsterSession.accountId.value == owner && requestId == searchGeneration && selectedTab == tab) {
+                    directoryBusy = false
+                    if (exclusive) loading = false
+                }
+            }
+        }
+    }
+
     fun runSearch(term: String, tab: String = selectedTab, append: Boolean = false, attempt: Int = 0) {
         val clean = term.trim()
         if (clean.isBlank() || (append && loading)) return
-        if (!append && attempt == 0) clearVideoPreview()
-        directoryJob?.cancel()
+        if (!append && attempt == 0) {
+            clearVideoPreview()
+            directoryJob?.cancel()
+            directoryBusy = false
+            directoryResults = emptyList()
+            directoryBlocks = emptySet()
+            directoryPage = 0
+            directoryCursor = null
+            directoryHasMore = false
+            directoryError = ""
+            directoryEmptyPages = 0
+        }
         if (tab == "Web") {
             query = clean
             selectedTab = "Web"
@@ -659,12 +820,6 @@ private fun DiscoverySearchScreen(
                 searchGeneration += 1
                 FeedEngagement.record(context, "search", "", clean, topic = "web")
                 history = FeedEngagement.searchHistory(context)
-                directoryResults = emptyList()
-                directoryPage = 0
-                directoryCursor = null
-                directoryHasMore = false
-                directoryError = ""
-                directoryEmptyPages = 0
             }
             if (!webSearchConfigured()) {
                 loading = false
@@ -673,93 +828,8 @@ private fun DiscoverySearchScreen(
                 status = ""
                 return
             }
-            val owner = videoSearchOwner
-            val profile = FeedEngagement.profile(context)
-            if (!append) {
-                directoryPersonalizedOwner = owner?.takeIf {
-                    MobsterSearchAccountApi.available(it) &&
-                        profile.optDouble("personalization_strength",0.65) > 0.0
-                }
-                if (attempt == 0 && syncedHistory?.enabled != false) changeSyncedHistory("record", clean)
-            }
-            val requestOwner = directoryPersonalizedOwner
-            val requestId = searchGeneration
-            val requestedPage = if (append) directoryPage + 1 else 0
-            val requestedCursor = if (append) directoryCursor ?: return else null
-            loading = true
-            status = if (append) "Loading…" else "Searching videos…"
-            directoryJob = scope.launch {
-                try {
-                    val metered = runCatching {
-                        context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered
-                    }.getOrNull() != false
-                    val intervals = if (metered) longArrayOf(1500, 3500, 6000, 9500)
-                        else longArrayOf(700, 1200, 2200, 3600, 5200, 7600)
-                    var poll = 0
-                    while (true) {
-                        if (requestId != searchGeneration || query.trim() != clean || selectedTab != "Web") return@launch
-                        if (MobsterSession.accountId.value != owner) return@launch
-                        val response = searchMobsterVideoIndex(clean, requestedPage, cursor = requestedCursor, owner = requestOwner)
-                        if (MobsterSession.accountId.value != owner) return@launch
-                        if (requestId != searchGeneration || query.trim() != clean || selectedTab != "Web") return@launch
-                        val ordered = if (response.personalized) {
-                            // Keep server ordering; retain local explicit URL blocks.
-                            val blocks = profile.optJSONArray("blocked_urls")
-                            val blocked = if (blocks == null) emptySet() else
-                                (0 until blocks.length()).map { blocks.optString(it) }.toSet()
-                            response.results.filterNot { it.url in blocked }
-                        } else personalizeIndexedVideos(response.results,clean,profile)
-                        require(response.nextCursor == null || response.nextCursor != requestedCursor)
-                        val previousCount = directoryResults.size
-                        directoryResults = when {
-                            append -> (directoryResults + ordered).distinctBy { it.id }
-                            poll == 0 -> ordered
-                            else -> {
-                                // Keep surviving rows stable, drop revoked rows and append new matches.
-                                val fresh = ordered.associateBy { it.id }
-                                (directoryResults.mapNotNull { fresh[it.id] } + ordered).distinctBy { it.id }
-                            }
-                        }
-                        val pending = !append && response.discovery == "discovering"
-                        if (pending && poll < intervals.size) {
-                            status = "Searching videos…"
-                            delay(intervals[poll++])
-                            continue
-                        }
-                        directoryEmptyPages = MobsterFeedLookahead.nextEmptySearchPages(
-                            directoryEmptyPages, directoryResults.size - (if (append) previousCount else 0))
-                        directoryPage = requestedPage
-                        directoryCursor = response.nextCursor
-                        directoryHasMore = response.hasMore
-                        directoryError = when {
-                            directoryHasMore && directoryEmptyPages >= MobsterFeedLookahead.MAX_EMPTY_SEARCH_PAGES ->
-                                "No new videos in recent batches."
-                            pending && directoryResults.isEmpty() -> "Still checking video sources."
-                            response.discovery == "limited" && directoryResults.isEmpty() && !directoryHasMore ->
-                                "No verified matches in the current index."
-                            response.partial && directoryResults.isEmpty() && !directoryHasMore ->
-                                "Some video sources are unavailable."
-                            else -> ""
-                        }
-                        status = when {
-                            directoryResults.isNotEmpty() -> "${directoryResults.size} videos"
-                            directoryError.isNotBlank() -> directoryError
-                            else -> "No videos found"
-                        }
-                        break
-                    }
-                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    if (MobsterSession.accountId.value == owner && requestId == searchGeneration && query.trim() == clean && selectedTab == "Web") {
-                        directoryError = if (directoryResults.isNotEmpty()) "Couldn't load more results."
-                            else "Video search unavailable."
-                        status = "Video search unavailable"
-                    }
-                } finally {
-                    if (MobsterSession.accountId.value == owner && requestId == searchGeneration) loading = false
-                }
-            }
+            if (!append && attempt == 0 && syncedHistory?.enabled != false) changeSyncedHistory("record", clean)
+            loadVideoDirectory(clean, tab, append)
             return
         }
         val candidateAddress = if (clean.startsWith("http://", true) || clean.startsWith("https://", true)) {
@@ -792,7 +862,7 @@ private fun DiscoverySearchScreen(
         hasSearched = true
         focusManager.clearFocus()
         suggestions = emptyList()
-        if (!append) {
+        if (!append && attempt == 0) {
             searchGeneration += 1
             page = 0
             globalCursor = null
@@ -811,6 +881,12 @@ private fun DiscoverySearchScreen(
         val requestId = searchGeneration
         loading = true
         status = if (append) "Loading more results…" else "Searching across platforms…"
+
+        // Address handling above must finish before dispatching a search.
+        // Local retries and pagination never restart the submitted query.
+        if (IndexedVideoResults.submitAlongside(tab, webSearchConfigured(), append, attempt)) {
+            loadVideoDirectory(clean, tab, append = false)
+        }
 
         // Playlist discovery has an independent deadline. The video-search
         // first-paint window used to cancel slower YouTube playlist parsing.
@@ -859,6 +935,7 @@ private fun DiscoverySearchScreen(
         // continues independently and remains usable if the server or its
         // provider quota is unavailable.
         if (signedInUid != null && tab != "Shorts" && tab != "Music" &&
+            !(webSearchConfigured() && IndexedVideoResults.mixed(tab)) &&
             (!append || globalCursor != null)
         ) {
             val expectedUid = signedInUid
@@ -1063,7 +1140,11 @@ private fun DiscoverySearchScreen(
             clearVideoPreview()
             directoryJob?.cancel()
             previousOwner = videoSearchOwner
-            if (selectedTab == "Web") {
+            if (selectedTab == "Web" || IndexedVideoResults.mixed(selectedTab)) {
+                results = emptyList()
+                globalResults = emptyList()
+                playlists = emptyList()
+                hasMore = false
                 query = ""
                 hasSearched = false
                 status = ""
@@ -1124,9 +1205,12 @@ private fun DiscoverySearchScreen(
 
     BackHandler { clearVideoPreview(); onBack() }
 
+    var musicMiniVisible by remember { mutableStateOf(false) }
+    val musicTailClearance = if (musicMiniVisible && hasSearched) MobsterMusicMiniPlayerHeight else 0.dp
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
     Column(
-        Modifier.fillMaxSize().statusBarsPadding().nestedScroll(searchChromeScrollConnection)
+        Modifier.fillMaxSize().padding(bottom = if (musicMiniVisible && !hasSearched) MobsterMusicMiniPlayerHeight else 0.dp)
+            .statusBarsPadding().nestedScroll(searchChromeScrollConnection)
     ) {
         AnimatedVisibility(
             visible = searchChromeVisible,
@@ -1193,6 +1277,16 @@ private fun DiscoverySearchScreen(
                 keyboardActions = KeyboardActions(onSearch = { runSearch(query) })
             )
         }
+        }
+
+        if (initialTab != "Music" && webSearchConfigured() && searchChromeVisible &&
+            (selectedTab == "Web" || IndexedVideoResults.mixed(selectedTab))) {
+            Text(
+                "Video searches may share your search terms with external search providers.",
+                modifier = Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
 
         if (suggestions.isNotEmpty() && !hasSearched) {
@@ -1298,7 +1392,12 @@ private fun DiscoverySearchScreen(
             if(showRooms) MobsterNativeLiveDiscovery(onDismiss={showRooms=false})
         }
         if (hasSearched) {
-            val visibleMedia = results.filter { item ->
+            val mixedSearch = IndexedVideoResults.mixed(selectedTab) && webSearchConfigured()
+            val searchingVideos = loading || (mixedSearch && directoryBusy)
+            val displayedRows = remember(selectedTab, directoryResults, results, directoryBlocks) {
+                searchRows()
+            }
+            val visibleMedia = displayedRows.filter { item ->
                 (selectedProvider == "All providers" || item.platform.equals(selectedProvider, ignoreCase = true)) &&
                     when (selectedTab) {
                         "Videos" -> !item.isLive && !isShortSearchResult(item)
@@ -1314,7 +1413,7 @@ private fun DiscoverySearchScreen(
             val visiblePlaylists = if (selectedTab in setOf("All", "Playlists")) playlists.filter {
                 selectedProvider == "All providers" || it.platform.equals(selectedProvider, ignoreCase = true)
             } else emptyList()
-            if (loading && visibleMedia.isEmpty() && visiblePlaylists.isEmpty() &&
+            if (searchingVideos && visibleMedia.isEmpty() && visiblePlaylists.isEmpty() &&
                 (selectedTab != "Web" || directoryResults.isEmpty())) {
                 Text("Searching…", Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xxs),
                     style = MaterialTheme.typography.labelMedium,
@@ -1342,6 +1441,7 @@ private fun DiscoverySearchScreen(
                     }
                 }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = webListState,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = musicTailClearance),
                     verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
                     if (directoryResults.isEmpty() && loading) items(3) {
                         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(MaterialTheme.colorScheme.surfaceVariant))
@@ -1383,7 +1483,8 @@ private fun DiscoverySearchScreen(
                     horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
                     verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                        horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm
+                        start = MobsterSpacing.md, end = MobsterSpacing.md, top = MobsterSpacing.sm,
+                        bottom = MobsterSpacing.sm + musicTailClearance
                     )
                 ) {
                     if (visibleShorts.isEmpty() && loading) {
@@ -1409,10 +1510,38 @@ private fun DiscoverySearchScreen(
                     }
                 }
             } else {
+                // Explicit source hand-off only: never send the query or resolve an audio stream
+                // automatically, and keep official playback outside the native audio queue.
+                if (selectedTab == "Music" && selectedProvider == "All providers") {
+                    MusicSourceDiscovery.youtubeMusicSearchUrl(query)?.let { sourceUrl ->
+                        TextButton(
+                            onClick = {
+                                try {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(sourceUrl)))
+                                } catch (_: android.content.ActivityNotFoundException) {
+                                    Toast.makeText(context, "No app available to open YouTube Music", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            modifier = Modifier.padding(horizontal = MobsterSpacing.sm)
+                        ) { Text("Search on YouTube Music") }
+                    }
+                }
                 val resultListState = key(searchGeneration, selectedTab, nativeMusicOwner) { rememberLazyListState() }
                 MobsterAutomaticTail(resultListState, searchGeneration, MobsterFeedLookahead.MUSIC,
                     candidate = { if (selectedTab == "Music" && hasMore && !loading) page else null }) {
                     runSearch(query, "Music", append = true)
+                }
+                if (mixedSearch) {
+                    MobsterAutomaticTail(resultListState, searchGeneration, MobsterFeedLookahead.VIDEO_SEARCH,
+                        candidate = {
+                            directoryCursor?.takeIf { !directoryBusy && directoryError.isBlank() &&
+                                directoryHasMore && directoryPage < 100 && selectedProvider == "All providers" }
+                        }) { cursor ->
+                        if (directoryCursor == cursor && !directoryBusy && directoryHasMore &&
+                            directoryError.isBlank() && directoryPage < 100 && IndexedVideoResults.mixed(selectedTab)) {
+                            loadVideoDirectory(query.trim(), selectedTab, append = true)
+                        }
+                    }
                 }
                 // Native rows precede external results. Prefetch relative to their own boundary,
                 // rather than waiting for the end of the mixed-provider result list.
@@ -1445,7 +1574,10 @@ private fun DiscoverySearchScreen(
                     Modifier.weight(1f).fillMaxWidth(),
                     state = resultListState,
                     verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = if (selectedTab == "Music" || selectedTab == "Playlists") 8.dp else 0.dp, vertical = 8.dp)
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                        start = if (selectedTab == "Music" || selectedTab == "Playlists") 8.dp else 0.dp,
+                        end = if (selectedTab == "Music" || selectedTab == "Playlists") 8.dp else 0.dp,
+                        top = 8.dp, bottom = 8.dp + musicTailClearance)
                 ) {
                     if (selectedTab == "Music" && nativeMusicEnabled &&
                         selectedProvider in setOf("All providers", "Mobster")) {
@@ -1455,7 +1587,7 @@ private fun DiscoverySearchScreen(
                                 thumbnail = track.thumbnail, uploader = track.artist,
                                 duration = 0, platform = "Mobster", artist = track.artist
                             )
-                            MusicSearchTrackRow(item, onPlay = {
+                            MusicSearchTrackRow(item, queueTrack = track, queueOwner = nativeMusicOwner, onPlay = {
                                 if (MobsterSession.accountId.value == nativeMusicOwner) {
                                     val index = nativeMusicTracks.indexOfFirst { it.url == track.url }
                                     if (index >= 0) launchMobsterAudioOrActivity(context,
@@ -1490,14 +1622,14 @@ private fun DiscoverySearchScreen(
                             else Box(Modifier.fillMaxWidth().height(1.dp))
                         }
                     }
-                    if (results.isEmpty() && loading && visibleNativeMusic.isEmpty()) {
+                    if (displayedRows.isEmpty() && searchingVideos && visibleNativeMusic.isEmpty()) {
                         items(5) {
                             Box(Modifier.fillMaxWidth().height(112.dp).background(
                                 MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(MobsterCorners.card)))
                         }
                     }
                     if (visibleMedia.isEmpty() && visiblePlaylists.isEmpty() && visibleNativeMusic.isEmpty() &&
-                        !loading && !(nativeMusicEnabled && (nativeMusicBusy || nativeMusicFailed))) {
+                        !searchingVideos && !(nativeMusicEnabled && (nativeMusicBusy || nativeMusicFailed))) {
                         item {
                             Surface(
                                 onClick = {
@@ -1551,18 +1683,22 @@ private fun DiscoverySearchScreen(
                         visibleMedia,
                         key = { it.url }
                     ) { item ->
-                        if (selectedTab == "Music") MusicSearchTrackRow(item, onPlay = { openMedia(item) }, onDownload = { downloadMedia(item) })
+                        if (selectedTab == "Music") MusicSearchTrackRow(item,
+                            queueTrack = PlayerQueueItem(url = item.url, title = item.title, thumbnail = item.thumbnail,
+                                uploader = item.uploader, platform = item.platform, channelId = item.channelId,
+                                channelUrl = item.channelUrl, artist = item.artist, album = item.album, genre = item.genre),
+                            queueOwner = videoSearchOwner, onPlay = { openMedia(item) }, onDownload = { downloadMedia(item) })
                         else SearchResultCard(
                             item = item,
                             active = activePreviewUrl == item.url && !VideoPresentation.active,
                             onPlay = { if (item.isLive) openMedia(item) else previewVideo(item) },
                             onExpand = { openMedia(item, attach = true, fullscreen = true) },
                             onClose = { clearVideoPreview() },
-                            onDownload = { downloadMedia(item) }
+                            onDownload = if (item.sourcePageOnly) null else ({ downloadMedia(item) })
                         )
                     }
                     item {
-                        if (loading && results.isNotEmpty()) {
+                        if (searchingVideos && displayedRows.isNotEmpty()) {
                             Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.Center) {
                                 CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
                             }
@@ -1584,6 +1720,7 @@ private fun DiscoverySearchScreen(
     }
         MobsterPlaybackMiniPlayer(
             modifier = Modifier.align(Alignment.BottomEnd),
+            onMusicVisibleChanged = { musicMiniVisible = it },
             onOpen = { mediaUrl, title, artwork, audioOnly ->
                 launchMobsterAudioOrActivity(context, (if (audioOnly) Intent(context, MobsterAudioPlayerActivity::class.java) else Intent(VideoRequest.ACTION)).apply {
                     putExtra(VideoRequest.EXTRA_PLAYER_URL, mediaUrl)
@@ -1595,7 +1732,7 @@ private fun DiscoverySearchScreen(
         )
     }
     if (showProviderFilters) {
-        val providers = (results.map { it.platform } + playlists.map { it.platform })
+        val providers = (searchRows().map { it.platform } + playlists.map { it.platform })
             .plus(if (nativeMusicEnabled) listOf("Mobster") else emptyList())
             .filter { it.isNotBlank() }.distinct().sorted()
         AlertDialog(
@@ -1813,7 +1950,10 @@ private fun formatSearchDuration(seconds: Int): String {
 }
 
 @Composable
-private fun MusicSearchTrackRow(item: DiscoverySearchResult, onPlay: () -> Unit, onDownload: (() -> Unit)?) {
+private fun MusicSearchTrackRow(item: DiscoverySearchResult, queueTrack: PlayerQueueItem, queueOwner: String?,
+                                onPlay: () -> Unit, onDownload: (() -> Unit)?) {
+    val context = LocalContext.current
+    var queueMenu by remember(item.url) { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().clickable(onClick = onPlay).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Surface(Modifier.size(64.dp), shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
@@ -1833,5 +1973,16 @@ private fun MusicSearchTrackRow(item: DiscoverySearchResult, onPlay: () -> Unit,
             Text("Mobster", style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else if (onDownload != null) IconButton(onClick = onDownload) { Icon(Icons.Outlined.Download, contentDescription = "Download track") }
+        Box {
+            IconButton(onClick = { queueMenu = true }) { Text("⋯") }
+            DropdownMenu(expanded = queueMenu, onDismissRequest = { queueMenu = false }) {
+                DropdownMenuItem(text = { Text("Play next") }, onClick = {
+                    queueMenu = false; enqueueMusicFromUi(context, queueTrack, queueOwner, true, onPlay)
+                })
+                DropdownMenuItem(text = { Text("Add to queue") }, onClick = {
+                    queueMenu = false; enqueueMusicFromUi(context, queueTrack, queueOwner, false, onPlay)
+                })
+            }
+        }
     }
 }

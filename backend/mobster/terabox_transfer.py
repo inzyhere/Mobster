@@ -84,12 +84,25 @@ class Transfer:
         require(spending_control_verified is True and size_bytes <= reserved_limit_bytes
                 and upload_id == self.upload_id)
         data = self.call("precreate", form=dict(self.form(self.path, self.blocks, size_bytes), autoinit="1"))
-        remote = text(data["uploadid"])
-        requested = data.get("block_list", list(range(len(self.blocks))))
-        require(isinstance(requested, list) and all(isinstance(i, (int, str)) and str(i).isdigit()
+        # The documented return_type=2 is a pre-existing cloud object,
+        # not a fresh Mobster upload. Never adopt or overwrite it; the
+        # multipart service holds ambiguous initiation for reconciliation.
+        require(type(data.get("return_type")) is int and data["return_type"] == 1
+                and data.get("path") == self.path)
+        remote = text(data.get("uploadid"))
+        requested = data.get("block_list")
+        require(isinstance(requested, list))
+        # TeraBox documents an empty block list as [0], not an indication
+        # that every shard was uploaded. For a multipart response with no
+        # explicit list, conservatively hold the session for reconciliation.
+        if not requested:
+            require(len(self.blocks) == 1)
+            requested = [0]
+        require(all(type(i) in (int, str) and re.fullmatch(r"[0-9]{1,12}", str(i))
                 and int(i) < len(self.blocks) for i in requested))
         # Only skip parts that the provider explicitly reports as already present.
         missing = {int(n) for n in requested}
+        require(len(missing) == len(requested))
         received = [n + 1 for n in range(len(self.blocks)) if n not in missing]
         if received:
             with self.cloud.connect() as db, db.cursor() as cur:
@@ -130,8 +143,11 @@ class Transfer:
     def complete(self, target):
         path, blocks, received, _ = self.manifest(target)
         require(sorted(received) == list(range(1, len(blocks) + 1)))
-        result = self.call("create", isdir="0", rtype="1",
-                           form=dict(self.form(path, blocks, target.size_bytes), uploadid=target.provider_upload_id))
+        # rtype is a documented form field: 0 fails on an existing path.
+        # The default (1) renames on collision, leaving an untracked object.
+        # Never allow a provider to rename, replace or adopt creator files.
+        result = self.call("create", form=dict(self.form(path, blocks, target.size_bytes),
+                           uploadid=target.provider_upload_id, rtype="0"))
         file_id = str(result["fs_id"])
         require(file_id.isdigit() and result.get("path") == path and result.get("size") == target.size_bytes)
         # File ID alone is mutable. Delivery also checks every SHA-256 block.

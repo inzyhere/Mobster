@@ -74,6 +74,12 @@ class DatabaseRateLimitMiddleware:
             return ("native-live-owner-control", 20, 60)
         if path == "/search/history" and method in {"GET","POST"}:
             return ("search-history", 30, 60)
+        if path == "/community/comment-gifs/recent" and method == "GET":
+            return ("comment-gif-recent", 30, 60)
+        if path == "/community/comment-gifs/search" and method == "GET":
+            return ("comment-gif-search", 12, 60)
+        if path == "/community/comment-gifs/item" and method == "GET":
+            return ("comment-gif-item", 30, 60)
         if path == "/search" and method == "GET":
             return ("search", 30, 60)
         if path == BATCH_PATH and method == "POST":

@@ -9,6 +9,7 @@ import gzip
 import http.client
 import ipaddress
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -26,8 +27,8 @@ AGENT = "MobsterVideoBot"
 MAX_ROBOTS = 512 * 1024
 MAX_QUEUE = 2000
 MAX_MAPS = 12
-MAX_WEAK_HINTS = 64
 MAX_ROWS_PER_RUN = MAX_ROWS
+MAX_WEAK_HINTS = 64
 
 
 def same_origin(url, origin):
@@ -56,6 +57,8 @@ class PublisherHTTPError(ValueError):
         self.status=status
         self.retry_after=retry_after
         self.has_redirect=bool(location) and 300<=status<400
+        # Kept only for safe permanent-redirect nomination; never logged.
+        self.location=location if self.has_redirect and isinstance(location,str) and len(location)<=2048 else None
 
 
 def diagnostic(url,stage,error=None,**fields):
@@ -100,7 +103,25 @@ class PinnedHTTPS(http.client.HTTPSConnection):
         raise error or OSError("publisher has no usable public address")
 
 
-def fetch(url, origin, max_bytes, *, watch=False, accept="application/xml,text/xml,text/plain,application/gzip"):
+def retention_header_permits(value):
+    """Recognize only explicitly nonrestrictive X-Robots-Tag directives.
+
+    Never override denial (including other-agent denial), unknown directives,
+    snippet/preview limits, expiry, or cache privacy restrictions. This keeps
+    prior fail-closed behavior except well-defined unrestricted directives.
+    """
+    if value is None or not value.strip():
+        return True
+    if len(value)>4096:
+        return False
+    unrestricted = {'all','index','follow','max-snippet:-1',
+                    'max-video-preview:-1','max-image-preview:large'}
+    directives = [re.sub(r'\s*:\s*', ':', part.strip().lower())
+                  for part in value.split(',')]
+    return bool(directives) and all(part in unrestricted for part in directives)
+
+
+def fetch(url, origin, max_bytes, *, watch=False, metadata=False, accept="application/xml,text/xml,text/plain,application/gzip"):
     if not same_origin(url,origin):
         raise ValueError("outside approved publisher")
     p=urlsplit(url)
@@ -114,11 +135,18 @@ def fetch(url, origin, max_bytes, *, watch=False, accept="application/xml,text/x
         response=connection.getresponse()
         if response.status!=200:
             raise PublisherHTTPError(response.status,response.getheader("Location"),response.getheader("Retry-After"))
-        if watch and (response.headers.get_content_type() != "text/html"
-                      or response.getheader("X-Robots-Tag")
-                      or "no-store" in response.getheader("Cache-Control","").lower()
-                      or "private" in response.getheader("Cache-Control","").lower()):
-            return b""
+        if watch or metadata:
+            cache = response.getheader("Cache-Control","").lower()
+            exclusion = None
+            if not retention_header_permits(response.getheader("X-Robots-Tag")):
+                exclusion = "robots_header"
+            elif "no-store" in cache or "private" in cache:
+                exclusion = "cache_privacy"
+            elif response.headers.get_content_type() != ("application/json" if metadata else "text/html"):
+                exclusion = "media_type"
+            if exclusion:
+                logging.info("Publisher host=%s transport_exclusion=%s",p.hostname,exclusion)
+                return b""
         return read_publisher_body(response,max_bytes,deadline)
     finally:
         connection.close()
@@ -169,6 +197,22 @@ def read_publisher_body(response,max_bytes,deadline):
     return bytes(chunks)
 
 
+def normalize_robot_pattern(pattern):
+    """Decode percent-encoded unreserved ASCII per RFC 9309/3986.
+
+    Keep encoded reserved bytes literal (and normalize hexadecimal case);
+    malformed escapes remain fail-closed. Actual encoded request targets
+    are still refused by this crawler's URL policy.
+    """
+    if re.search(r'%(?![0-9A-Fa-f]{2})', pattern):
+        raise ValueError("malformed robots escape")
+    def replace(match):
+        value=int(match.group()[1:],16)
+        char=chr(value)
+        return char if re.fullmatch(r'[A-Za-z0-9._~-]', char) else match.group().upper()
+    return re.sub(r'%[0-9A-Fa-f]{2}',replace,pattern)
+
+
 def robots_policy(raw):
     """Conservative policy: honour every applicable denial, including wildcard
     and end anchors. Allow rules never override denials in this crawler.
@@ -210,14 +254,16 @@ def robots_policy(raw):
                 if kind=="disallow":
                     if len(pattern)>2048: raise ValueError("unsupported robots rule")
                     anchored=pattern.endswith("$")
-                    expr=re.escape(pattern[:-1] if anchored else pattern).replace(r"\*",".*")
+                    # Split wildcard syntax before normalization so escaped
+                    # metacharacters remain literal.
+                    path=pattern[:-1] if anchored else pattern
+                    expr=".*".join(re.escape(normalize_robot_pattern(part)) for part in path.split("*"))
                     denies.append(re.compile("^"+expr+("$" if anchored else "")))
                     if len(denies)>5000: raise ValueError("too many robots rules")
     def allowed(url):
         p=urlsplit(url)
         # Deny encoded paths conservatively rather than misinterpret robots rules.
         if "%" in p.path or "%" in p.query or any(part in {".",".."} for part in p.path.split("/")): return False
-        if any("%" in rule.pattern for rule in denies): return False
         return not any(rule.search((p.path or "/")+("?" + p.query if p.query else "")) for rule in denies)
     return allowed,maps,delay
 
@@ -234,7 +280,7 @@ def decode_xml(raw):
     return raw,ET.fromstring(decoded)
 
 
-def harvest(origin, pending=None, seen=None, *, fetcher=fetch, sleeper=time.sleep, max_maps=MAX_MAPS, on_error=None, on_diagnostic=None, on_weak_candidates=None):
+def harvest(origin, pending=None, seen=None, *, fetcher=fetch, sleeper=time.sleep, max_maps=MAX_MAPS, on_error=None, on_diagnostic=None, on_weak_candidates=None, on_video_candidates=None):
     if not 1<=max_maps<=MAX_MAPS: raise ValueError("invalid crawl budget")
     p=urlsplit(origin)
     if not public_url(origin) or p.path not in ("","/") or p.query:
@@ -262,6 +308,7 @@ def harvest(origin, pending=None, seen=None, *, fetcher=fetch, sleeper=time.slee
     if len(queue)>MAX_QUEUE: raise ValueError("too many sitemap URLs")
     documents={}
     weak_hints={}
+    video_hints={}
     declared_video_urls=set()
     retry=[]
     requests=0
@@ -286,7 +333,13 @@ def harvest(origin, pending=None, seen=None, *, fetcher=fetch, sleeper=time.slee
                         if len(queue)>=MAX_QUEUE: raise ValueError("sitemap frontier exceeds budget")
                         queue.append(child)
             elif root.tag=="{"+NS["s"]+"}urlset":
-                batch=parse_sitemap(raw,url)
+                nominations={}
+                def note_video(link,title):
+                    from .video_watch import target
+                    if (len(nominations)<MAX_WEAK_HINTS and same_origin(link,origin)
+                            and target(link,metadata_evidence=True) and allowed(link)):
+                        nominations[link]=title
+                batch=parse_sitemap(raw,url,on_video_hint=note_video if on_video_candidates else None)
                 batch=[d for d in batch if allowed(d[1])]
                 if on_diagnostic is not None:
                     on_diagnostic(diagnostic(url,"urlset",eligible=len(batch),xml_bytes=len(raw)))
@@ -294,7 +347,7 @@ def harvest(origin, pending=None, seen=None, *, fetcher=fetch, sleeper=time.slee
                     queue.appendleft(url)
                     break
                 documents.update((d[0],d) for d in batch)
-                if on_weak_candidates is not None:
+                if on_weak_candidates is not None or on_video_candidates is not None:
                     for node in root.findall("s:url",NS):
                         hint=public_url(node.findtext("s:loc",default="",namespaces=NS))
                         if not hint or not same_origin(hint,origin):
@@ -303,6 +356,10 @@ def harvest(origin, pending=None, seen=None, *, fetcher=fetch, sleeper=time.slee
                         # metadata lane even when the same URL also appears
                         # as a plain entry in another map in this harvest.
                         if node.findall("v:video",NS):
+                            if hint in declared_video_urls:
+                                video_hints.pop(hint,None)
+                            elif hint in nominations and len(video_hints)<MAX_WEAK_HINTS:
+                                video_hints[hint]=nominations[hint]
                             declared_video_urls.add(hint)
                             weak_hints.pop(hint,None)
                             continue
@@ -334,6 +391,8 @@ def harvest(origin, pending=None, seen=None, *, fetcher=fetch, sleeper=time.slee
     if on_weak_candidates is not None:
         strong={d[1] for d in documents.values()}
         on_weak_candidates([u for u in weak_hints if u not in strong])
+    if on_video_candidates is not None:
+        on_video_candidates(video_hints)
     return list(documents.values()),following,sorted(done),requests
 
 

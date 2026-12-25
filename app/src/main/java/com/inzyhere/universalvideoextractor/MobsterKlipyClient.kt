@@ -1,0 +1,158 @@
+package com.inzyhere.universalvideoextractor
+
+import android.net.Uri
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.security.MessageDigest
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+
+/**
+ * KLIPY's free ad-disabled integration is direct-client only. Never route this
+ * through MobsterSession, use a server credential, or cache its media on disk.
+ */
+internal object MobsterKlipyClient {
+    private const val pageSize = 16
+    private const val maxJsonBytes = 512 * 1024
+    private val slugPattern = Regex("[A-Za-z0-9_-]{1,180}")
+    private val clientKey get() = BuildConfig.MOBSTER_KLIPY_CLIENT_APP_KEY
+    val available: Boolean get() = clientKey.isNotBlank()
+
+    private val http = OkHttpClient.Builder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .retryOnConnectionFailure(false)
+        .callTimeout(5, TimeUnit.SECONDS)
+        .build()
+
+    internal data class Page(val items: List<MobsterGif>, val nextPage: Int?)
+
+    // A stable, provider-scoped pseudonym; not the Mobster UUID, session or username.
+    internal fun customerId(owner: String): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(("mobster-klipy-v1:" + owner).toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+
+    private fun endpoint(operation: String, slug: String? = null): HttpUrl.Builder {
+        check(available)
+        return HttpUrl.Builder().scheme("https").host("api.klipy.com")
+            .addPathSegment("api").addPathSegment("v1").addPathSegment(clientKey)
+            .addPathSegment("gifs").addPathSegment(operation).apply {
+                if (slug != null) {
+                    require(slugPattern.matches(slug))
+                    addPathSegment(slug)
+                }
+            }
+    }
+
+    private suspend fun request(url: HttpUrl, body: JSONObject? = null): JSONObject =
+        withContext(Dispatchers.IO) {
+            val builder = Request.Builder().url(url).header("Accept", "application/json")
+            if (body != null) builder.post(body.toString().toRequestBody("application/json".toMediaType()))
+            http.newCall(builder.build()).execute().use { response ->
+                if (!response.isSuccessful) throw IOException("GIF provider temporarily unavailable")
+                val input = response.body?.byteStream() ?: throw IOException("Missing GIF response")
+                val data = ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                while (true) {
+                    ensureActive()
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    if (data.size() + count > maxJsonBytes) throw IOException("GIF response too large")
+                    data.write(buffer, 0, count)
+                }
+                JSONObject(String(data.toByteArray(), Charsets.UTF_8))
+            }
+        }
+
+    private fun hasAdvertisement(obj: JSONObject): Boolean {
+        val ad = obj.opt("advertisement")
+        return obj.optString("type") in setOf("ad", "advertisement") ||
+            (ad != null && ad != JSONObject.NULL && ad != false)
+    }
+
+    internal fun parsePage(body: JSONObject, page: Int, query: String = ""): Page {
+        if (hasAdvertisement(body)) throw IOException("GIF provider returned an unexpected ad")
+        if (!body.optBoolean("result")) throw IOException("GIF provider response unavailable")
+        val data = body.optJSONObject("data") ?: throw IOException("Invalid GIF response")
+        if (hasAdvertisement(data)) throw IOException("GIF provider returned an unexpected ad")
+        val rows = data.optJSONArray("data") ?: throw IOException("Invalid GIF response")
+        if (rows.length() > 50) throw IOException("GIF response too large")
+        // Preserve the provider's exact Search/Trending sequence. Fail the
+        // whole page rather than remove/reorder an unexpected or invalid row.
+        val items = List(rows.length()) { i ->
+            val raw = rows.optJSONObject(i) ?: throw IOException("Invalid GIF row")
+            if (hasAdvertisement(raw)) throw IOException("GIF provider returned an unexpected ad")
+            if (raw.optString("type") !in setOf("", "gif")) throw IOException("Unexpected GIF content")
+            val file = raw.optJSONObject("file")
+            fun format(size: String, kind: String): String? =
+                file?.optJSONObject(size)?.optJSONObject(kind)?.optString("url")?.takeIf { it.isNotBlank() }
+            val media = format("sm", "gif") ?: format("xs", "gif")
+                ?: format("sm", "webp") ?: format("xs", "webp")
+                ?: throw IOException("GIF media unavailable")
+            val thumb = format("xs", "jpg") ?: format("sm", "jpg") ?: media
+            val title = raw.optString("title").trim().take(160).ifBlank { "Reaction GIF" }
+            val creator = raw.optString("username").ifBlank { raw.optJSONObject("user")?.optString("username").orEmpty() }
+                .trim().take(160)
+            val source = Uri.parse(raw.optString("sourceUrl").ifBlank { raw.optString("url") }).host
+                ?.takeUnless { it in setOf("klipy.com", "www.klipy.com") }.orEmpty().take(160)
+            JSONObject().put("provider", "klipy").put("id", raw.optString("slug"))
+                .put("url", media).put("previewUrl", thumb).put("title", title)
+                .put("attribution", listOf(creator, source).filter { it.isNotBlank() }.distinct().joinToString(" · "))
+                .gifOrNull()?.copy(searchQuery = query) ?: throw IOException("Invalid GIF reference")
+        }
+        return Page(items, if (data.optBoolean("has_next") && page < 30) page + 1 else null)
+    }
+
+    suspend fun search(owner: String, query: String, page: Int): Page {
+        require(query.length <= 100 && page in 0..30)
+        val locale = Locale.getDefault()
+        val url = endpoint(if (query.isBlank()) "trending" else "search")
+            .addQueryParameter("page", (page + 1).toString())
+            .addQueryParameter("per_page", pageSize.toString())
+            .addQueryParameter("customer_id", customerId(owner))
+            .addQueryParameter("content_filter", "high")
+            .addQueryParameter("format_filter", "gif,webp,jpg").apply {
+                if (locale.language.length == 2 && locale.country.length == 2)
+                    addQueryParameter("locale", locale.language.lowercase(Locale.ROOT) + "_" +
+                        locale.country.uppercase(Locale.ROOT))
+                if (query.isNotBlank()) addQueryParameter("q", query)
+            }.build()
+        return parsePage(request(url), page, query)
+    }
+
+    suspend fun lookup(ids: List<String>): List<MobsterGif> {
+        require(ids.size in 1..12 && ids.all { slugPattern.matches(it) })
+        val rows = parsePage(request(endpoint("items").addQueryParameter("slugs", ids.joinToString(",")).build()), 0)
+            .items.associateBy { it.id }
+        // Saved references, unlike provider search, follow Mobster's own recency.
+        return ids.mapNotNull { rows[it] }
+    }
+
+    suspend fun share(owner: String, gif: MobsterGif) {
+        if (!available || gif.provider != "klipy") return
+        request(endpoint("share", gif.id).build(),
+            JSONObject().put("customer_id", customerId(owner)).put("q", gif.searchQuery))
+    }
+
+    suspend fun report(owner: String, reference: JSONObject, reason: String) {
+        if (!available || reference.optString("provider") != "klipy") return
+        val mapped = when (reason) {
+            "sexual_content" -> "nudity"
+            "rights" -> "copyright"
+            "violence", "harassment", "spam" -> reason
+            else -> "other"
+        }
+        request(endpoint("report", reference.optString("id")).build(),
+            JSONObject().put("customer_id", customerId(owner)).put("reason", mapped))
+    }
+}
