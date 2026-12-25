@@ -275,14 +275,9 @@ internal object MobsterSession {
             try {
                 return@withContext call(method, path, body, saved.getString("accessToken"), idempotencyKey, feedSession)
             } catch (failure: AccountError) {
-                if (failure.status == 401 && failure.code == "unauthorized") {
-                    val renewed = rotateAndSave(saved, requestedOwner)
-                    // Only replay safe reads; mutations must not be replayed implicitly.
-                    if (method == "GET" || method == "HEAD") {
-                        return@withContext call(method, path, body, renewed.getString("accessToken"), idempotencyKey, feedSession)
-                    }
-                }
-                throw failure
+                return@withContext recoverRejectedAccountRequest(method, failure, requestGuard,
+                    rotate = { rotateAndSave(saved, requestedOwner) },
+                    replay = { renewed -> call(method, path, body, renewed.getString("accessToken"), idempotencyKey, feedSession) })
             }
         }
         val stamp = requireNotNull(transferStamp)
@@ -334,8 +329,8 @@ internal object MobsterSession {
                 if (failure.status != 401 || failure.code != "unauthorized") throw failure
                 lock.withLock {
                     if (!readFence.sameSession(stamp) || accountId.value != requestedOwner) throw staleRead()
+                    if (it == 1) throw failure
                     if (session?.optString("accessToken") == token) {
-                        if (it == 1) throw failure
                         rotateAndSave(requireNotNull(session), requestedOwner)
                     }
                 }
