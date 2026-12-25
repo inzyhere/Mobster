@@ -6,7 +6,7 @@
 
 Android-first · Source-available · Actively developed
 
-[Download APK](https://github.com/inzyhere/UniversalVideoExtractor/releases) · [Vision](#the-vision) · [Features](#what-mobster-does) · [Showcase](#showcase) · [Architecture](#architecture) · [Contribute](#build-with-us)
+[Download APK](https://github.com/inzyhere/Mobster/releases) · [Vision](#the-vision) · [Features](#what-mobster-does) · [Showcase](#showcase) · [Architecture](#architecture) · [Contribute](#build-with-us)
 
 </div>
 
@@ -91,9 +91,9 @@ Architecture is designed for incremental scaling, not claimed to have proven mas
 
 Mobster is building a video-only web index. Publisher sitemaps, public links and web index samples supply candidate URLs. A candidate needs current publisher evidence before it can appear in search. The Rust crawler uses a persistent SQLite queue, WARC archives and Tantivy. PostgreSQL serves the verified video index.
 
-**December 20, 2026.** The crawler and sampling changes are merged. The main search repair is still in [draft PR 161](https://github.com/inzyhere/UniversalVideoExtractor/pull/161). The deployed service remains on schema 089. The independent discovery milestone is open.
+**December 20, 2026.** The crawler and sampling changes are merged. The main search repair is still in [draft PR 161](https://github.com/inzyhere/Mobster/pull/161). The deployed service remains on schema 089. The independent discovery milestone is open.
 
-A disposable replay of 624 public records from 20 publishers recovered 20/20 exact-title controls but answered 0/41 broader queries after filtering unsupported matches. In [live run 33](https://github.com/inzyhere/UniversalVideoExtractor/actions/runs/50604921359) an empty index produced 0/7 hits on the first response, 3/7 within polling and four delayed hits after 35–100 seconds. The same seven queries returned hits in 8–11 ms once the index had filled. Two top titles left the intended content uncertain.
+A disposable replay of 624 public records from 20 publishers recovered 20/20 exact-title controls but answered 0/41 broader queries after filtering unsupported matches. In [live run 33](https://github.com/inzyhere/Mobster/actions/runs/50604921359) an empty index produced 0/7 hits on the first response, 3/7 within polling and four delayed hits after 35–100 seconds. The same seven queries returned hits in 8–11 ms once the index had filled. Two top titles left the intended content uncertain.
 
 See the [eight-stage search roadmap](docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md), [search design](docs/MOBSTER_VIDEO_SEARCH_REPLACEMENT.md) and [release checks](search-engine/AUTONOMOUS_SEARCH_RELEASE.md).
 
@@ -110,7 +110,7 @@ Advertising and creator monetization are future possibilities, not current featu
 
 ## Downloads and release status
 
-[**Download Mobster for Android**](https://github.com/inzyhere/UniversalVideoExtractor/releases)
+[**Download Mobster for Android**](https://github.com/inzyhere/Mobster/releases)
 
 Android 10+ · ARM64-v8a. The one-time maintainer-authorized CI build publishes a debug-signed 0.6.0 testing pre-release only if compilation and APK signature verification succeed. The release includes an APK and SHA-256 checksum. It is not a stable or device-verified release. A different signing certificate may prevent updating an existing installation; back up data before changing installations.
 
@@ -123,8 +123,8 @@ Playlist browsing now includes a device-local saved playlist library, playback f
 Canonical branch: `feature/mobster-discovery-feed`.
 
 ```sh
-git clone --branch feature/mobster-discovery-feed https://github.com/inzyhere/UniversalVideoExtractor.git
-cd UniversalVideoExtractor
+git clone --branch feature/mobster-discovery-feed https://github.com/inzyhere/Mobster.git
+cd Mobster
 ```
 
 Android baseline: Android 10 (API 29) or later, target SDK 36, ARM64-v8a. Inspect [app build configuration](app/build.gradle.kts) for exact toolchain versions and local overrides. Configure your own development endpoints, signing and Firebase resources; never use production credentials.
@@ -149,7 +149,7 @@ Whether you're learning your first Kotlin screen or experienced in distributed s
 
 Explore the code, study the architecture, and discuss ideas or reproducible bugs with [@inzyhere](https://github.com/inzyhere). Start small: a clear bug report, focused design improvement, documentation correction or thoughtful architecture proposal matters more than a giant rewrite.
 
-[Browse issues](https://github.com/inzyhere/UniversalVideoExtractor/issues) · [Contribution guide](CONTRIBUTING.md) · [Contributor License Agreement](CLA.md)
+[Browse issues](https://github.com/inzyhere/Mobster/issues) · [Contribution guide](CONTRIBUTING.md) · [Contributor License Agreement](CLA.md)
 
 The source is public; formal external code acceptance remains gated until the maintainer establishes the private CLA assent process and opens intake. Do not submit private legal identity or credentials in public issues. Accepted contributions require affirmative CLA assent and maintainer review. No payment or revenue share is implied.
 

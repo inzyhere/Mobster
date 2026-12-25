@@ -50,7 +50,7 @@ internal fun mobsterLocalAudioIntent(context: Context, item: SavedMediaItem,
 private data class MusicNavigationSnapshot(val rows: List<PlayerQueueItem>, val anchor: String?, val offset: Int)
 
 @Composable
-internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
+internal fun MobsterMusicLibrary(onDownloads: () -> Unit, navigationTailClearance: androidx.compose.ui.unit.Dp = 0.dp) {
     val context = LocalContext.current
     var tracks by remember { mutableStateOf<List<SavedMediaItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
@@ -525,7 +525,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
         loadOpenContinuation(cursor)
     }
     Box(Modifier.fillMaxSize()) {
-    LazyColumn(Modifier.fillMaxSize(), state = feedListState, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 100.dp),
+    LazyColumn(Modifier.fillMaxSize(), state = feedListState, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 100.dp + navigationTailClearance),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

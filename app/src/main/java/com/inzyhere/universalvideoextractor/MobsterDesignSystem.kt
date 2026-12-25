@@ -1,5 +1,6 @@
 package com.inzyhere.universalvideoextractor
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,7 +21,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.AddCircle
@@ -37,9 +38,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -166,13 +169,17 @@ internal fun MobsterBottomBar(
         Destination(5, "Me", Icons.Outlined.PersonOutline, Icons.Filled.Person)
     )
 
+    val light = MaterialTheme.colorScheme.background.luminance() > .5f
+    val foreground = if (light) MobsterPalette.LightForeground else MobsterPalette.DarkForeground
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .navigationBarsPadding(),
-        shape = RectangleShape,
-        color = MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.onSurface,
+            .navigationBarsPadding()
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(32.dp),
+        color = MobsterPalette.glassFill(light),
+        contentColor = foreground,
+        border = BorderStroke(1.dp, foreground.copy(alpha = .12f)),
         tonalElevation = 0.dp,
         shadowElevation = 0.dp
     ) {
@@ -191,6 +198,10 @@ internal fun MobsterBottomBar(
                         5 -> selectedTab == 5 || selectedTab == 1
                         else -> selectedTab == destination.tab
                     }
+                    val iconScale by animateFloatAsState(
+                        targetValue = if (selected) 1.06f else 1f,
+                        label = "Mobster navigation selection"
+                    )
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -204,14 +215,13 @@ internal fun MobsterBottomBar(
                         Icon(
                             imageVector = if (selected) destination.selectedIcon else destination.icon,
                             contentDescription = null,
-                            modifier = Modifier.size(24.dp),
-                            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                            modifier = Modifier.size(24.dp).graphicsLayer { scaleX = iconScale; scaleY = iconScale },
+                            tint = foreground
                         )
                         Text(
                             destination.label,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (selected) MaterialTheme.colorScheme.onSurface
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = foreground,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 1
                         )

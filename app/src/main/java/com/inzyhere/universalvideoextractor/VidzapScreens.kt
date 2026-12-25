@@ -950,7 +950,7 @@ fun AboutScreen(onBack: () -> Unit) {
             }
         }
         TextButton(onClick = { open("https://github.com/inzyhere") }, modifier = Modifier.fillMaxWidth()) { Text("GitHub profile · @inzyhere") }
-        Button(onClick = { open("https://github.com/inzyhere/UniversalVideoExtractor") }, modifier = Modifier.fillMaxWidth()) { Text("Mobster source repository") }
+        Button(onClick = { open("https://github.com/inzyhere/Mobster") }, modifier = Modifier.fillMaxWidth()) { Text("Mobster source repository") }
         Text("Version $versionName · Android", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

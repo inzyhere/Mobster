@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.activity.compose.BackHandler
 import androidx.core.view.WindowCompat
@@ -589,12 +590,14 @@ private fun ExtractorScreen(
 
     var musicMiniVisible by remember { mutableStateOf(false) }
     var musicExpanded by remember { mutableStateOf(false) }
+    val showBottomNavigation = !musicExpanded && activeTab !in setOf(4, 8, 11, 13)
+    val layoutDirection = LocalLayoutDirection.current
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
         bottomBar = {
             Column {
-                if (!musicExpanded && activeTab !in setOf(4, 8, 11, 13)) {
+                if (showBottomNavigation) {
                     MobsterBottomBar(
                         selectedTab = when (activeTab) {
                             1 -> historyReturnTab
@@ -615,15 +618,21 @@ private fun ExtractorScreen(
             }
         }
     ) { padding ->
+        val navigationTailClearance = if (showBottomNavigation) padding.calculateBottomPadding() else 0.dp
+        val scrollPadding = if (showBottomNavigation) PaddingValues(
+            start = padding.calculateStartPadding(layoutDirection),
+            top = padding.calculateTopPadding(),
+            end = padding.calculateEndPadding(layoutDirection)
+        ) else padding
         Box(Modifier.fillMaxSize()) {
-        // Home and Music lists scroll behind the floating capsule. Other destinations
+        // Home and Music lists scroll behind the floating capsules. Other destinations
         // retain their existing safe layout clearance for fixed or unaudited content.
         Box(Modifier.fillMaxSize().padding(bottom = if (musicMiniVisible && activeTab !in setOf(0, 12, 13))
             MobsterMusicMiniPlayerHeight else 0.dp)) {
         CompositionLocalProvider(LocalMobsterFeedNavigation provides feedNavigation) {
         key(feedNavigation) {
         when (activeTab) {
-            0 -> Box(Modifier.fillMaxSize().padding(padding)) {
+            0 -> Box(Modifier.fillMaxSize().padding(scrollPadding)) {
                 HomeDashboard(
                     onSearch = {
                         VideoPresentation.close()
@@ -634,7 +643,7 @@ private fun ExtractorScreen(
                     onOpenMovies = { activeTab = 11 },
                     onOpenMusic = { activeTab = 12 },
                     homeReselectKey = homeReselectKey,
-                    musicTailClearance = if (musicMiniVisible) MobsterMusicMiniPlayerHeight else 0.dp,
+                    musicTailClearance = navigationTailClearance + (if (musicMiniVisible) MobsterMusicMiniPlayerHeight else 0.dp),
                 )
             }
             1 -> Box(Modifier.fillMaxSize().padding(padding)) { WatchHistoryScreen() }
@@ -654,8 +663,9 @@ private fun ExtractorScreen(
                     }
                 }
             }
-            12 -> Box(Modifier.fillMaxSize().padding(padding)) {
-                MobsterMusicLibrary(onDownloads = { downloadsReturnTab = 12; activeTab = 3 })
+            12 -> Box(Modifier.fillMaxSize().padding(scrollPadding)) {
+                MobsterMusicLibrary(onDownloads = { downloadsReturnTab = 12; activeTab = 3 },
+                    navigationTailClearance = navigationTailClearance)
             }
             3 -> Box(Modifier.fillMaxSize().padding(padding)) { DownloadsScreen() }
             4 -> Box(Modifier.fillMaxSize().padding(padding)) {

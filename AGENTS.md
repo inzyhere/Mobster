@@ -57,7 +57,7 @@ See `docs/MOBSTER_HASSLE_FREE_PRODUCT_RULE.md` for the binding product direction
 - Preserve approved work, valuable code, and commit history. Use non-destructive Git operations. Review merges and rollbacks deliberately and resolve conflicts explicitly.
 - Verify that an implementation exists before reporting it. Report test passes only when verified.
 - Edit the GitHub repository directly. Use a disposable local clone to test, compile, and build. Deliver the verified APK and remove the disposable checkout afterward.
-- Obtain explicit permission before building an APK.
+- Obtain explicit permission before building an APK. Finish and consolidate pending source changes first. Run targeted local checks; do not trigger a separate GitHub workflow or produce an artifact for each patch. Build one reviewed combined candidate only when appropriate and authorized.
 - Continue authorized implementation without waiting for repeated prompts to proceed.
 
 ## Authentication
