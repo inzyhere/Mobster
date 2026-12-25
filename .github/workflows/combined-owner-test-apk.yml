@@ -1,5 +1,7 @@
 name: Mobster combined owner-signing test APK
 
+# Owner-approved compilation verification after the two Compose scope fixes.
+
 on:
   push:
     branches: [review/combined-source-20261225]
