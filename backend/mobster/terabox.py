@@ -80,6 +80,38 @@ def request(method, url, *, polling=False, **kwargs):
         raise MultipartUnavailable("TeraBox unavailable") from None
 
 
+def list_local_connections(connect, owner):
+    """Opaque, owner-scoped metadata remains readable without provider keys."""
+    owner = _owner(owner)
+    with connect() as db, db.cursor() as cur:
+        # A disabled adapter may be running before the creator migrations.
+        cur.execute("SELECT to_regclass('mobster_creator_cloud_connection')")
+        if not cur.fetchone()[0]:
+            return []
+        cur.execute("""SELECT connection_id,state
+            FROM mobster_creator_cloud_connection WHERE owner_account_id=%s
+            AND provider='terabox' ORDER BY created_at,connection_id""", (owner,))
+        return [{"connectionId": str(row[0]), "provider": "terabox", "state": row[1],
+                 "publicUploadAvailable": False} for row in cur.fetchall()]
+
+
+def disconnect_local(connect, owner, cid):
+    """Erase locally stored credentials even if provider access is disabled.
+
+    Do not obtain/decrypt credentials or make provider calls. Publication
+    withdrawal and removal of pending consent are in the same transaction.
+    """
+    owner, cid = _owner(owner), _owner(cid)
+    with connect() as db, db.cursor() as cur:
+        cur.execute("DELETE FROM mobster_terabox_device WHERE owner_account_id=%s", (owner,))
+        cur.execute("""UPDATE mobster_creator_cloud_connection SET state='revoked',
+            sealed_credentials=NULL,updated_at=now() WHERE owner_account_id=%s
+            AND provider='terabox' AND connection_id=%s AND state='authorized'""", (owner, cid))
+        require(cur.rowcount == 1)
+        hide_connection_media(cur, cid)
+    return {"state": "revoked"}
+
+
 class TeraBox:
     def __init__(self, connect, vault, config):
         self.connect = connect
@@ -234,14 +266,7 @@ class TeraBox:
                 raise MultipartUnavailable("relay limit reached")
 
     def disconnect(self, owner, cid):
-        with self.connect() as db, db.cursor() as cur:
-            cur.execute("DELETE FROM mobster_terabox_device WHERE owner_account_id=%s", (owner,))
-            cur.execute("""UPDATE mobster_creator_cloud_connection SET state='revoked',
-                sealed_credentials=NULL,updated_at=now() WHERE owner_account_id=%s
-                AND provider='terabox' AND connection_id=%s AND state='authorized'""", (owner, cid))
-            require(cur.rowcount == 1)
-            hide_connection_media(cur, cid)
-        return {"state": "revoked"}
+        return disconnect_local(self.connect, owner, cid)
 
     def action(self, owner, action, payload):
         owner = _owner(owner)

@@ -5,7 +5,7 @@ import java.util.UUID
 internal data class NativePushEnvelope(val notificationId:String,val bindingId:String) {
     companion object {
         const val SCHEMA="mobster.native.activity.v1"
-        const val ACTION="com.inzyhere.universalvideoextractor.NATIVE_NOTIFICATION"
+        const val ACTION=BuildConfig.APPLICATION_ID + ".NATIVE_NOTIFICATION"
         private fun valid(value:String?):String? {
             if(value==null || value.length!=36) return null
             return runCatching { UUID.fromString(value).toString() }.getOrNull()?.takeIf { it==value }

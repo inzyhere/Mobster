@@ -63,6 +63,61 @@ class ProtocolTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     request("POST", url, params=params)
 
+    def test_precreate_requires_fresh_path_bound_receipt_and_explicit_shards(self):
+        from mobster.terabox_transfer import Transfer
+        transfer = object.__new__(Transfer)
+        transfer.owner, transfer.cid, transfer.upload_id = (str(uuid.uuid4()) for _ in range(3))
+        transfer.cloud = Mock(root="/From: Other Device/Mobster")
+        transfer.path = transfer.cloud.root + f"/{transfer.upload_id}.mp4"
+        transfer.blocks = ["a" * 32, "b" * 32]
+        transfer.call = Mock()
+        fresh = dict(return_type=1, path=transfer.path, uploadid="remote", block_list=[0, "1"])
+        transfer.call.return_value = fresh
+        result = transfer.initiate(transfer.upload_id, 2 * PART, "video/mp4",
+                                   reserved_limit_bytes=2 * PART, spending_control_verified=True)
+        self.assertEqual(result.provider_upload_id, "remote")
+        transfer.cloud.connect.assert_not_called()
+        for invalid in (dict(fresh, return_type=2), dict(fresh, return_type=True),
+                        dict(fresh, path="/unrelated"), dict(fresh, block_list=[]),
+                        dict(fresh, block_list=[0, 0]), dict(fresh, block_list=[False]),
+                        dict(fresh, block_list=[2]), dict(fresh, block_list=None),
+                        {k: v for k, v in fresh.items() if k != "return_type"}):
+            with self.subTest(receipt=invalid), self.assertRaises(ValueError):
+                transfer.call.return_value = invalid
+                transfer.initiate(transfer.upload_id, 2 * PART, "video/mp4",
+                                  reserved_limit_bytes=2 * PART, spending_control_verified=True)
+        transfer.cloud.connect.assert_not_called()
+
+    def test_precreate_empty_single_shard_is_not_already_uploaded(self):
+        from mobster.terabox_transfer import Transfer
+        transfer = object.__new__(Transfer)
+        transfer.owner, transfer.cid, transfer.upload_id = (str(uuid.uuid4()) for _ in range(3))
+        transfer.cloud = Mock(root="/From: Other Device/Mobster")
+        transfer.path = transfer.cloud.root + f"/{transfer.upload_id}.mp4"
+        transfer.blocks = ["a" * 32]
+        transfer.call = Mock(return_value=dict(return_type=1, path=transfer.path,
+                                               uploadid="remote", block_list=[]))
+        result = transfer.initiate(transfer.upload_id, 4096, "video/mp4",
+                                   reserved_limit_bytes=4096, spending_control_verified=True)
+        self.assertEqual(result.provider_upload_id, "remote")
+        transfer.cloud.connect.assert_not_called()
+
+    def test_create_conflict_policy_is_create_only_form_field(self):
+        from mobster.terabox_transfer import Transfer
+        transfer = object.__new__(Transfer)
+        target = Mock(provider_upload_id="remote", size_bytes=4096)
+        path = "/From: Other Device/Mobster/upload.mp4"
+        transfer.cloud = Mock(root="/From: Other Device/Mobster")
+        transfer.manifest = Mock(return_value=(path, ["a" * 32], [1], []))
+        transfer.call = Mock(return_value=dict(fs_id=77, path=path, size=4096))
+        self.assertEqual(transfer.complete(target), {"VersionId": "77"})
+        self.assertEqual(transfer.call.call_args.args, ("create",))
+        self.assertEqual(set(transfer.call.call_args.kwargs), {"form"})
+        self.assertEqual(transfer.call.call_args.kwargs["form"]["rtype"], "0")
+        transfer.call.return_value = dict(fs_id=77, path=path + ".renamed", size=4096)
+        with self.assertRaises(ValueError):
+            transfer.complete(target)
+
     def test_policy_is_per_subject_and_each_approval_required(self):
         for key in ("COMMERCIAL_USE_APPROVED", "FREE_ONLY_VERIFIED", "PUBLIC_PLAYBACK_APPROVED"):
             self.assertFalse(TeraBox(Mock(), Mock(), dict(CONFIG, **{key: "false"})).approved("123"))
@@ -213,7 +268,8 @@ class TeraBoxFlow(unittest.TestCase):
             data.update(total=40*PART, used=5*PART)
         elif name == "precreate":
             self.path = kwargs["data"]["path"]
-            data.update(uploadid="remote", block_list=list(range(len(json.loads(kwargs["data"]["block_list"])))))
+            data.update(path=self.path, return_type=1, uploadid="remote",
+                        block_list=list(range(len(json.loads(kwargs["data"]["block_list"])))))
         elif name == "superfile2":
             chunk = kwargs["files"]["file"][1]
             self.sent.append(chunk)
@@ -222,7 +278,8 @@ class TeraBoxFlow(unittest.TestCase):
                         partseq=kwargs["params"]["partseq"])
         elif name == "create":
             self.assertEqual(b"".join(self.sent), self.data)
-            self.assertEqual(kwargs["params"]["rtype"], "1")
+            self.assertEqual(kwargs["data"]["rtype"], "0")
+            self.assertNotIn("rtype", kwargs["params"])
             data.update(fs_id=77, path=self.path, size=len(self.data))
         elif name == "filemetas":
             data["info"] = [dict(fs_id=77, isdir=0, path=self.path, size=len(self.data),
@@ -272,6 +329,22 @@ class TeraBoxFlow(unittest.TestCase):
             self.assertEqual(result["state"], "pending" if pending else "authorized")
         self.call(ROOT + "poll", poll, status=400)
         return result["connectionId"]
+
+    def test_disabled_provider_keeps_owner_disconnect_and_no_provider_calls(self):
+        cid = self.authorize()
+        self.api.terabox = None
+        with patch("requests.request") as blocked:
+            options = self.call("/me/storage/connections")
+            self.assertIn({"connectionId": cid, "provider": "terabox", "state": "authorized",
+                           "publicUploadAvailable": False}, options["connections"])
+            self.call(ROOT + "disconnect", dict(connectionId=cid), owner=self.other, status=400)
+            self.call(ROOT + "connect", {}, status=503)
+            self.call(ROOT + "preflight", dict(connectionId=cid), status=503)
+            self.call(ROOT + "disconnect", dict(connectionId=cid))
+            blocked.assert_not_called()
+        with self.connect() as db:
+            self.assertEqual(db.execute("""SELECT state,sealed_credentials FROM mobster_creator_cloud_connection
+                WHERE connection_id=%s""", (cid,)).fetchone(), ("revoked", None))
 
     def test_cancel_and_replay(self):
         poll = dict(attemptId=self.call(ROOT + "connect", {})["attemptId"])

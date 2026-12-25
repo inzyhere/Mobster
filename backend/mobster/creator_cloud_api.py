@@ -19,7 +19,7 @@ from .creator_cloud_onboarding import (
 )
 from .creator_cloud_store import CredentialVault, CreatorCloudStore
 
-from .terabox import ROOT as TB_ROOT, ACTIONS as TB_ACTIONS
+from .terabox import ROOT as TB_ROOT, ACTIONS as TB_ACTIONS, disconnect_local, list_local_connections
 
 OPTIONS = "/me/storage/connections"
 START = "/me/storage/cloudflare/connect"
@@ -198,6 +198,12 @@ def dispatch(api, environ, start_response, request_id):
             return api._response(start_response, "200 OK", payload)
         terabox = vars(api).get("terabox")
         if path.startswith(TB_ROOT):
+            if path == TB_ROOT + "disconnect":
+                data = api._read_json(environ)
+                if set(data) != {"connectionId"}:
+                    raise CloudConsentError("invalid connection request")
+                return api._response(start_response, "200 OK",
+                                     disconnect_local(api.connection_factory, owner, data["connectionId"]))
             if terabox is None:
                 return respond("503 Service Unavailable", "storage_unavailable", "TeraBox unavailable")
             data = terabox.action(owner, path[len(TB_ROOT):], api._read_json(environ))
@@ -218,9 +224,16 @@ def dispatch(api, environ, start_response, request_id):
                            "backblazePrefix": creator_prefix(owner)}
             if terabox:
                 payload["connections"] = terabox.store.list_connections(owner)
+            else:
+                # Existing owner connections can be revoked while the
+                # provider feature, encryption key or client credentials
+                # are unavailable. Do not advertise new connection/upload.
+                payload["connections"] = [c for c in payload["connections"] if c["provider"] != "terabox"]
+                payload["connections"].extend(list_local_connections(api.connection_factory, owner))
             payload["options"].insert(0, {"id":"terabox", "name":"TeraBox",
                 "description":"Use your own cloud storage", "onboarding":"device_code",
-                "connectAvailable":terabox is not None, "publicUploadAvailable":False})
+                "connectAvailable":terabox is not None, "disconnectAvailable":True,
+                "publicUploadAvailable":False})
         elif path == B2_CONNECT:
             if b2_store is None:
                 return respond("503 Service Unavailable", "storage_unavailable", "Backblaze setup unavailable")
