@@ -1,0 +1,122 @@
+name: Build local-only Mobster identity probe
+on:
+  push:
+    branches: [test/passkey-identity-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+          log-accepted-android-sdk-licenses: 'false'
+      - name: Build tiny offline certificate inspector
+        run: |
+          set -euo pipefail
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          jar="$ANDROID_HOME/platforms/android-35/android.jar"
+          mkdir -p probe/classes probe/dex dist
+          cd probe
+          cat > AndroidManifest.xml <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="online.mobster.identityprobe">
+            <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35" />
+            <queries>
+              <package android:name="com.inzyhere.universalvideoextractor" />
+              <package android:name="com.inzyhere.universalvideoextractor.music" />
+              <package android:name="com.inzyhere.universalvideoextractor.musictest" />
+              <package android:name="online.mobster" />
+            </queries>
+            <application android:label="Mobster Certificate Check" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true">
+                <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          XML
+          cat > MainActivity.java <<'JAVA'
+          package online.mobster.identityprobe;
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.content.ClipData;
+          import android.content.ClipboardManager;
+          import android.content.pm.PackageInfo;
+          import android.content.pm.PackageManager;
+          import android.content.pm.Signature;
+          import android.widget.Button;
+          import android.widget.LinearLayout;
+          import android.widget.ScrollView;
+          import android.widget.TextView;
+          import java.security.MessageDigest;
+          public class MainActivity extends Activity {
+            @Override public void onCreate(Bundle state) {
+              super.onCreate(state);
+              StringBuilder out = new StringBuilder("Mobster signing certificate report\n\n");
+              String[] packages = {"com.inzyhere.universalvideoextractor", "com.inzyhere.universalvideoextractor.music", "com.inzyhere.universalvideoextractor.musictest", "online.mobster"};
+              for (String name : packages) {
+                try {
+                  PackageInfo info = getPackageManager().getPackageInfo(name, PackageManager.GET_SIGNING_CERTIFICATES);
+                  Signature[] signatures = info.signingInfo.getApkContentsSigners();
+                  out.append(name).append("\n");
+                  for (Signature signature : signatures) {
+                    byte[] digest = MessageDigest.getInstance("SHA-256").digest(signature.toByteArray());
+                    out.append("SHA-256: ");
+                    for (int i = 0; i < digest.length; i++) {
+                      if (i > 0) out.append(":");
+                      out.append(String.format(java.util.Locale.ROOT, "%02X", digest[i] & 0xff));
+                    }
+                    out.append("\n");
+                  }
+                  out.append("\n");
+                } catch (PackageManager.NameNotFoundException absent) {
+                  // Package is not present or not visible.
+                } catch (Exception error) {
+                  out.append(name).append(": certificate unavailable\n\n");
+                }
+              }
+              if (out.toString().equals("Mobster signing certificate report\n\n")) out.append("No supported Mobster package found.");
+              final String report = out.toString();
+              LinearLayout column = new LinearLayout(this);
+              column.setOrientation(LinearLayout.VERTICAL);
+              column.setPadding(32, 40, 32, 32);
+              TextView text = new TextView(this);
+              text.setText(report);
+              text.setTextSize(16);
+              text.setTextIsSelectable(true);
+              Button copy = new Button(this);
+              copy.setText("Copy report");
+              copy.setOnClickListener(v -> ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Mobster certificate", report)));
+              column.addView(copy);
+              column.addView(text);
+              ScrollView scroll = new ScrollView(this);
+              scroll.addView(column);
+              setContentView(scroll);
+            }
+          }
+          JAVA
+          javac --release 8 -classpath "$jar" -d classes MainActivity.java
+          "$bt/d8" --lib "$jar" --min-api 29 --output dex $(find classes -name '*.class')
+          "$bt/aapt2" link -I "$jar" --manifest AndroidManifest.xml -o raw.apk
+          (cd dex && zip -q -u ../raw.apk classes.dex)
+          "$bt/zipalign" -f -p 4 raw.apk aligned.apk
+          keytool -genkeypair -keystore probe.jks -storepass android -keypass android -alias probe -dname "CN=Local identity probe" -keyalg RSA -keysize 2048 -validity 365 -noprompt >/dev/null
+          "$bt/apksigner" sign --ks probe.jks --ks-pass pass:android --key-pass pass:android --out ../dist/Mobster-Certificate-Check.apk aligned.apk
+          "$bt/apksigner" verify --verbose --print-certs ../dist/Mobster-Certificate-Check.apk
+          "$bt/aapt2" dump badging ../dist/Mobster-Certificate-Check.apk | grep -F "package: name='online.mobster.identityprobe'"
+          (cd ../dist && sha256sum Mobster-Certificate-Check.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mobster-Certificate-Check
+          path: dist/
+          retention-days: 3
+          if-no-files-found: error
