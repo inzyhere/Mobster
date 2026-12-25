@@ -40,7 +40,7 @@ jobs:
           MOBSTER_AUTH_TEST_DATABASE_URL: postgresql://postgres:disposable@127.0.0.1:5432/mobster_auth_test
         run: |
           bash -n scripts/build-android-termux.sh
-          python -m unittest -v backend.tests.test_passkey_apk_verifier backend.tests.test_passkey_config backend.tests.test_native_accounts_postgres
+          python -m unittest -v backend.tests.test_passkey_apk_verifier backend.tests.test_passkey_config backend.tests.test_native_accounts_postgres backend.tests.test_firebase_package_config
   apk-association:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -66,7 +66,12 @@ jobs:
           import json
           from pathlib import Path
           # Deliberately non-production. Do not reuse or fabricate an actual account credential.
-          package = "com.inzyhere.universalvideoextractor"
+          package = "online.mobster"
+          gradle = Path("app/build.gradle.kts")
+          source = gradle.read_text()
+          marker = "    buildFeatures {"
+          assert source.count(marker) == 1
+          gradle.write_text(source.replace(marker, '    buildTypes { getByName("debug") { signingConfig = null } }\n\n' + marker))
           config = {
             "project_info": {
               "project_number": "123456789012",
@@ -110,25 +115,44 @@ jobs:
           curl --fail --location --retry 3 'https://raw.githubusercontent.com/yausername/youtubedl-android/d725d5c9a18c3a99a13ee0308bf78275dc310760/library/src/main/jniLibs/arm64-v8a/libqjs.so' -o app/src/main/jniLibs/arm64-v8a/libqjs.so
           readelf -h app/src/main/jniLibs/arm64-v8a/libqjs.so | grep -q AArch64
       - id: build
-        name: Compile and assemble isolated APK
+        name: Compile owner-signable online.mobster APK
         run: gradle --no-daemon --stacktrace :app:assembleDebug -PMOBSTER_BUILD_PYTHON="$(command -v python)"
       - name: Check actual compiled RP, package, certificate and live association
         run: |
           set -euo pipefail
-          apk=app/build/outputs/apk/debug/app-debug.apk
+          apk="$(find app/build/outputs/apk/debug -maxdepth 1 -type f -name '*.apk' | head -n 1)"
           signer="$(find "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}" -path '*/build-tools/*/apksigner' -type f | sort -V | tail -n 1)"
           aapt2="$(find "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}" -path '*/build-tools/*/aapt2' -type f | sort -V | tail -n 1)"
           config=app/build/generated/source/buildConfig/debug/com/inzyhere/universalvideoextractor/BuildConfig.java
           test -s "$apk" && test -x "$signer" && test -x "$aapt2" && test -s "$config"
+          if "$signer" verify "$apk"; then echo "Unexpected pre-signed APK"; exit 1; fi
+          align="$(dirname "$signer")/zipalign"
+          mkdir -p dist
+          "$align" -f -p 4 "$apk" dist/Mobster-Native-Account-unsigned-arm64.apk
+          "$aapt2" dump badging dist/Mobster-Native-Account-unsigned-arm64.apk > "$RUNNER_TEMP/apk-badging.txt"
+          grep -F "package: name='online.mobster'" "$RUNNER_TEMP/apk-badging.txt"
+          grep -F "launchable-activity: name='com.inzyhere.universalvideoextractor.MainActivity'" "$RUNNER_TEMP/apk-badging.txt"
+          grep -F 'MOBSTER_ACCOUNT_API_URL = "https://mobster-platform-api-3kk4.onrender.com"' "$config"
+          grep -F 'MOBSTER_PASSKEY_RP_ID = "mobster-platform-api-3kk4.onrender.com"' "$config"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test-only.jks" -storepass android -keypass android -alias test -dname "CN=Disposable CI Test" -keyalg RSA -keysize 2048 -validity 30 -noprompt >/dev/null
+          "$signer" sign --ks "$RUNNER_TEMP/test-only.jks" --ks-pass pass:android --key-pass pass:android --out "$RUNNER_TEMP/probe-signed.apk" dist/Mobster-Native-Account-unsigned-arm64.apk
           # A newly generated debug identity must not be authorized on production.
           # Exercise the real CLI rather than pretending a mismatch is a build failure.
-          if python scripts/verify-passkey-apk.py --apk "$apk" --apksigner "$signer" --aapt2 "$aapt2" --build-config "$config" > "$RUNNER_TEMP/passkey-gate.log" 2>&1; then
+          if python scripts/verify-passkey-apk.py --apk "$RUNNER_TEMP/probe-signed.apk" --apksigner "$signer" --aapt2 "$aapt2" --build-config "$config" > "$RUNNER_TEMP/passkey-gate.log" 2>&1; then
             cat "$RUNNER_TEMP/passkey-gate.log"
             echo "Unexpected production trust for a freshly generated signing identity"
             exit 1
           fi
           cat "$RUNNER_TEMP/passkey-gate.log"
           grep -q 'Actual signed APK not authorized by this RP' "$RUNNER_TEMP/passkey-gate.log"
-          grep -q 'APK application ID: com.inzyhere.universalvideoextractor' "$RUNNER_TEMP/passkey-gate.log"
+          grep -q 'APK application ID: online.mobster' "$RUNNER_TEMP/passkey-gate.log"
           grep -q 'APK signer SHA-256:' "$RUNNER_TEMP/passkey-gate.log"
-          echo "Real signed APK correctly blocked; no APK distributed and no server changes."
+          echo "Real signed APK correctly blocked; no untrusted signed APK distributed and no server changes."
+          (cd dist && sha256sum Mobster-Native-Account-unsigned-arm64.apk > SHA256SUMS.txt)
+          git rev-parse HEAD > dist/SOURCE_COMMIT.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mobster-Native-Account-online-owner-signable
+          path: dist/
+          retention-days: 7
+          if-no-files-found: error

@@ -157,9 +157,10 @@ class NativeAccountsTests(unittest.TestCase):
         fingerprint = ":".join(("12",) * 32)
         env = {"MOBSTER_WEBAUTHN_RP_ID": TestAuthenticator.rp,
                "MOBSTER_WEBAUTHN_RP_NAME": "Mobster",
-               "MOBSTER_ANDROID_CERT_SHA256": fingerprint}
+               "MOBSTER_ANDROID_ONLINE_CERT_SHA256": fingerprint}
         service = configured_passkey_service(env)
         self.assertEqual(assetlinks_payload(env)[0]["target"]["sha256_cert_fingerprints"], [fingerprint])
+        self.assertEqual(assetlinks_payload(env)[0]["target"]["package_name"], "online.mobster")
         self.device = TestAuthenticator(android_origin(fingerprint))
         signup = service.begin_signup(self.connection)
         registered = service.complete_registration(
@@ -191,7 +192,7 @@ class NativeAccountsTests(unittest.TestCase):
         service = configured_passkey_service({
             "MOBSTER_WEBAUTHN_RP_ID": TestAuthenticator.rp,
             "MOBSTER_WEBAUTHN_RP_NAME": "Mobster",
-            "MOBSTER_ANDROID_CERT_SHA256": fingerprint,
+            "MOBSTER_ANDROID_ONLINE_CERT_SHA256": fingerprint,
         })
         username = "member_" + uuid.uuid4().hex[:10]
         password = "example test password 123"

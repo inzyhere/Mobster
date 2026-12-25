@@ -6,9 +6,9 @@ The Android account entry point uses Credential Manager. The shared Python API v
 
 Choose a long-lived HTTPS relying-party hostname controlled by the project. A project-owned hosting subdomain works. Passkeys created under a staging domain stay scoped to that relying party. Keep the test signing certificate on the staging domain and the release signing certificate on the production domain.
 
-Configure `MOBSTER_WEBAUTHN_RP_ID` and `MOBSTER_WEBAUTHN_RP_NAME` on the backend. For Android, configure `MOBSTER_ANDROID_CERT_SHA256` with the verified signing certificate fingerprint; the backend derives the matching APK-key-hash origin and serves the same fingerprint in Digital Asset Links. Set `MOBSTER_WEBAUTHN_ORIGINS` only for explicitly trusted HTTPS web origins. Android origins are derived exclusively from the verified signing fingerprints. The Android origin is `android:apk-key-hash:` followed by the unpadded base64url SHA-256 digest of the DER signing certificate. Set the Android build property `MOBSTER_ACCOUNT_API_URL` to the shared API's HTTPS origin. The API and relying party can have different hostnames.
+Configure `MOBSTER_WEBAUTHN_RP_ID` and `MOBSTER_WEBAUTHN_RP_NAME` on the backend. For Android, configure `MOBSTER_ANDROID_ONLINE_CERT_SHA256` with the verified signing certificate fingerprint for the canonical Android application ID `online.mobster`. Preserve the old `MOBSTER_ANDROID_CERT_SHA256` setting for the legacy package until explicitly retiring it; the backend derives the matching APK-key-hash origin and serves the same fingerprint in Digital Asset Links. Set `MOBSTER_WEBAUTHN_ORIGINS` only for explicitly trusted HTTPS web origins. Android origins are derived exclusively from the verified signing fingerprints. The Android origin is `android:apk-key-hash:` followed by the unpadded base64url SHA-256 digest of the DER signing certificate. Set the Android build property `MOBSTER_ACCOUNT_API_URL` to the shared API's HTTPS origin. The API and relying party can have different hostnames.
 
-Publish `/.well-known/assetlinks.json` at the relying-party hostname, with a direct HTTP 200 response and an application/json content type. Use the relation `delegate_permission/common.get_login_creds`, Android package `com.inzyhere.universalvideoextractor` and the colon-separated SHA-256 certificate fingerprint. The Python host can serve this file when `MOBSTER_ANDROID_CERT_SHA256` is configured. A separate static host can serve the same JSON. Firebase Hosting provides HTTPS subdomains for this association independently of Firebase Authentication.
+Publish `/.well-known/assetlinks.json` at the relying-party hostname, with a direct HTTP 200 response and an application/json content type. Use the relation `delegate_permission/common.get_login_creds`, Android package `online.mobster` and the colon-separated SHA-256 certificate fingerprint. The Python host serves this independently of the old package statement when `MOBSTER_ANDROID_ONLINE_CERT_SHA256` is configured; existing legacy trust is preserved. A separate static host can serve the same JSON. Firebase Hosting provides HTTPS subdomains for this association independently of Firebase Authentication.
 
 ## API contract
 
@@ -109,7 +109,7 @@ Production storage inspection confirmed Neon object storage enabled and existing
 
 ### Android passkey troubleshooting
 
-The APK's *signing certificate* SHA-256 is different from its APK file SHA-256.
+Changing Android application ID installs a separate app; Android will not migrate private app data or Keystore automatically. The Kotlin source namespace stays unchanged, and the account UUID and relying party stay unchanged. Register the new Firebase app separately before enabling real legacy Firebase messaging/auth. The APK's *signing certificate* SHA-256 is different from its APK file SHA-256.
 An APK built with a newly generated local debug key or different CI signing key
 cannot use a production passkey RP until its exact signing identity is
 authorized. Keep a stable private signing key; never publish or send it,

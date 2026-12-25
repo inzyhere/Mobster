@@ -13,7 +13,7 @@ spec.loader.exec_module(verifier)
 
 class PasskeyApkVerifierTests(unittest.TestCase):
     def setUp(self):
-        self.package = "com.inzyhere.universalvideoextractor"
+        self.package = "online.mobster"
         self.good = verifier.normalized("12" * 32)
         self.other = verifier.normalized("34" * 32)
         self.association = [{

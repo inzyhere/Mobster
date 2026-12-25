@@ -45,6 +45,7 @@ jobs:
       - name: Provision Firebase client configuration
         env:
           MOBSTER_FIREBASE_API_KEY: ${{ secrets.MOBSTER_FIREBASE_API_KEY }}
+          MOBSTER_FIREBASE_ANDROID_APP_ID: ${{ vars.MOBSTER_FIREBASE_ANDROID_APP_ID }}
         run: python scripts/prepare-firebase-config.py
       - name: Prepare Android SDK
         run: |

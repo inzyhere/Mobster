@@ -1,4 +1,6 @@
-# Enable Firebase Phone Authentication for Mobster
+# Historical Firebase Phone Authentication setup (not current Mobster auth)
+
+The native account system now uses password/passkeys, not Firebase Phone OTP. Do not enable phone authentication to fix passkeys. This historical document describes the old Android app registration; the current application ID is online.mobster.
 
 The Android application is configured against Firebase project `mobster-cac5b` and package `com.inzyhere.universalvideoextractor`.
 

@@ -45,7 +45,7 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.inzyhere.universalvideoextractor"
+        applicationId = "online.mobster"
         minSdk = 29
         targetSdk = 36
         versionCode = 7
