@@ -552,8 +552,8 @@ internal fun MobsterMusicLibrary(
     BackHandler(enabled = !isRootMusic) { closeMusicDetail() }
 
     Box(Modifier.fillMaxSize()) {
-    LazyColumn(Modifier.fillMaxSize(), state = feedListState, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 100.dp + navigationTailClearance),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), state = feedListState, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 72.dp + navigationTailClearance),
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
         item {
             if (isRootMusic) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -583,12 +583,18 @@ internal fun MobsterMusicLibrary(
         }
         item {
                 if (collection == "feed") {
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = ::search) { Text("Find music") }
-                        TextButton(onClick = { collection = "open" }) { Text("Sources") }
-                        TextButton(onClick = { collection = "creators" }) { Text("Creators") }
-                        TextButton(onClick = { collection = "downloads" }) { Text("Offline") }
+                        Spacer(Modifier.weight(1f))
+                        var browseMenu by remember { mutableStateOf(false) }
+                        Box {
+                            IconButton(onClick = { browseMenu = true }) { Icon(Icons.Outlined.MoreVert, "Browse music") }
+                            DropdownMenu(expanded = browseMenu, onDismissRequest = { browseMenu = false }) {
+                                DropdownMenuItem(text = { Text("Music creators") }, onClick = { browseMenu = false; collection = "creators" })
+                                DropdownMenuItem(text = { Text("Offline music") }, onClick = { browseMenu = false; collection = "downloads" })
+                                DropdownMenuItem(text = { Text("Source catalogue") }, onClick = { browseMenu = false; collection = "open" })
+                            }
+                        }
                     }
                 } else if (collection in setOf("saved", "recent", "liked")) {
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -676,12 +682,20 @@ internal fun MobsterMusicLibrary(
                 else if (!playlistBusy && owner != null && playlists.isEmpty()) Text("No playlists yet")
             }
             itemsIndexed(playlists, key = { _, p -> p.id }) { _, p ->
-                Row(Modifier.fillMaxWidth().clickable { collection = "playlist:" + p.id }.padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.QueueMusic, null)
-                    Text(p.name, Modifier.weight(1f).padding(horizontal = 12.dp), maxLines = 2)
-                    TextButton(enabled = !playlistBusy, onClick = { editPlaylist = p; playlistName = p.name; naming = true }) { Text("Rename") }
-                    TextButton(enabled = !playlistBusy, onClick = { deletePlaylist = p }) { Text("Delete") }
+                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.weight(1f).clickable { collection = "playlist:" + p.id }, verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.QueueMusic, null, Modifier.size(22.dp))
+                        Text(p.name, Modifier.weight(1f).padding(horizontal = 12.dp), maxLines = 2,
+                            style = MaterialTheme.typography.bodyLarge)
+                    }
+                    var playlistMenu by remember(p.id) { mutableStateOf(false) }
+                    Box {
+                        IconButton(enabled = !playlistBusy, onClick = { playlistMenu = true }) { Icon(Icons.Outlined.MoreVert, "Playlist actions") }
+                        DropdownMenu(expanded = playlistMenu, onDismissRequest = { playlistMenu = false }) {
+                            DropdownMenuItem(text = { Text("Rename") }, onClick = { playlistMenu = false; editPlaylist = p; playlistName = p.name; naming = true })
+                            DropdownMenuItem(text = { Text("Delete") }, onClick = { playlistMenu = false; deletePlaylist = p })
+                        }
+                    }
                 }
             }
         }
@@ -719,7 +733,7 @@ internal fun MobsterMusicLibrary(
                 )
                 if (featured.isNotEmpty()) {
                     val (lead, leadNative, leadIndex) = featured.first()
-                    Surface(Modifier.fillMaxWidth().aspectRatio(1.12f).clickable(enabled = !leadNative || !cachedPreview) {
+                    Surface(Modifier.fillMaxWidth().aspectRatio(1.85f).clickable(enabled = !leadNative || !cachedPreview) {
                         if (leadNative) playRecommended(leadIndex) else playExternal(leadIndex)
                     }, shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
                         Box {
@@ -729,10 +743,7 @@ internal fun MobsterMusicLibrary(
                             Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(
                                 0.70f to androidx.compose.ui.graphics.Color.Transparent,
                                 1f to androidx.compose.ui.graphics.Color.Black.copy(alpha = .22f))))
-                            FilledIconButton(onClick = { if (leadNative) playRecommended(leadIndex) else playExternal(leadIndex) },
-                                enabled = !leadNative || !cachedPreview, modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp)) {
-                                Icon(Icons.Filled.PlayArrow, "Play " + lead.title)
-                            }
+
                         }
                     }
                     Text(lead.title, Modifier.padding(top = 12.dp), maxLines = 2,
@@ -740,30 +751,9 @@ internal fun MobsterMusicLibrary(
                         fontWeight = FontWeight.SemiBold)
                     Text(lead.artist.ifBlank { lead.uploader }, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    featured.drop(1).forEach { (track, native, index) ->
-                        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(enabled = !native || !cachedPreview) {
-                            if (native) playRecommended(index) else playExternal(index)
-                        }.padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Surface(Modifier.size(48.dp), shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant) {
-                                if (track.thumbnail.isNotBlank()) coil.compose.AsyncImage(track.thumbnail, null,
-                                    Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                                else Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.MusicNote, null) }
-                            }
-                            Column(Modifier.weight(1f)) {
-                                Text(track.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.titleMedium)
-                                Text(track.artist.ifBlank { track.uploader }, maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            IconButton(enabled = !native || !cachedPreview,
-                                onClick = { if (native) playRecommended(index) else playExternal(index) }) {
-                                Icon(Icons.Filled.PlayArrow, "Play " + track.title)
-                            }
-                        }
-                    }
+                    // The actual native/external track rows below retain queue and download actions.
+                    // Do not repeat the same quick-pick tracks in a second list.
+
                 } else if (feedBusy || externalBusy) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         repeat(2) {
@@ -782,9 +772,9 @@ internal fun MobsterMusicLibrary(
         }
         itemsIndexed(recommendations, key = { _, track -> track.url }) { index, track ->
             Column {
-            Row(Modifier.fillMaxWidth().clickable(enabled = !cachedPreview) { playRecommended(index) }.padding(vertical = 8.dp),
+            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(enabled = !cachedPreview) { playRecommended(index) }.padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Surface(Modifier.size(54.dp), shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                Surface(Modifier.size(48.dp), shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
                     if (track.thumbnail.isNotBlank()) coil.compose.AsyncImage(track.thumbnail, null,
                         Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                     else Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.MusicNote, null) }
@@ -850,7 +840,6 @@ internal fun MobsterMusicLibrary(
                         })
                     }
                 }
-                IconButton(onClick = { playRecommended(index) }) { Icon(Icons.Filled.PlayArrow, "Play track") }
             }
             }
         }
@@ -859,9 +848,9 @@ internal fun MobsterMusicLibrary(
                 Text("Discover music", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             }
             itemsIndexed(externalTracks, key = { _, track -> "external:" + track.url }) { index, track ->
-                Row(Modifier.fillMaxWidth().clickable { playExternal(index) }.padding(vertical = 8.dp),
+                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { playExternal(index) }.padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Surface(Modifier.size(54.dp), shape = RoundedCornerShape(8.dp),
+                    Surface(Modifier.size(48.dp), shape = RoundedCornerShape(8.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant) {
                         if (track.thumbnail.isNotBlank()) coil.compose.AsyncImage(track.thumbnail, null,
                             Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
@@ -885,7 +874,6 @@ internal fun MobsterMusicLibrary(
                             })
                         }
                     }
-                    IconButton(onClick = { playExternal(index) }) { Icon(Icons.Filled.PlayArrow, "Play track") }
                 }
             }
             if (externalBusy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -933,7 +921,6 @@ internal fun MobsterMusicLibrary(
                     Text(localMetadata?.artist?.takeIf { it.isNotBlank() } ?: item.name.substringAfterLast('.', "").uppercase(),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                IconButton(onClick = { play(index) }) { Icon(Icons.Filled.PlayArrow, "Play track") }
             }
         }
         }

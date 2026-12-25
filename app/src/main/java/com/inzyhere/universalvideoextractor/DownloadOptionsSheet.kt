@@ -159,7 +159,7 @@ fun DownloadOptionsSheet(
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
                 .padding(start = MobsterSpacing.lg, end = MobsterSpacing.lg, bottom = MobsterSpacing.xxl),
-            verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
+            verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
         ) {
             Text("Download options", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Row(
@@ -167,8 +167,8 @@ fun DownloadOptionsSheet(
                 horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.md),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                AsyncImage(
-                    model = thumbnailUrl.ifBlank { null },
+                if (thumbnailUrl.isNotBlank()) AsyncImage(
+                    model = thumbnailUrl,
                     contentDescription = mediaTitle,
                     modifier = Modifier.width(116.dp).height(76.dp)
                         .clip(RoundedCornerShape(MobsterCorners.control)),
@@ -198,11 +198,10 @@ fun DownloadOptionsSheet(
                             selected = if (isSelected) selected - format.id else selected + format.id
                         },
                         shape = RoundedCornerShape(MobsterCorners.control),
-                        color = if (isSelected) MaterialTheme.colorScheme.surfaceVariant
-                            else androidx.compose.ui.graphics.Color.Transparent
+                        color = androidx.compose.ui.graphics.Color.Transparent
                     ) {
                         Row(
-                            Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.sm, vertical = MobsterSpacing.xs),
+                            Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(vertical = MobsterSpacing.xxs),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
                         ) {

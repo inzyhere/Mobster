@@ -42,7 +42,7 @@ internal fun MobsterV3AccountRow(owner: String, name: String, subtitle: String, 
         .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
         .padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        MobsterProfileAvatar(owner, avatarAsset, size = 42.dp)
+        MobsterProfileAvatar(owner, avatarAsset, size = 40.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -96,7 +96,7 @@ internal fun MobsterV3NativeMedia(owner: String, post: NativePost, modifier: Mod
 internal fun MobsterV3NativePostRow(owner: String, post: NativePost, onOpen: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        MobsterV3NativeMedia(owner, post, Modifier.size(width = 112.dp, height = 66.dp))
+        MobsterV3NativeMedia(owner, post, Modifier.size(width = 106.dp, height = 60.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(post.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)

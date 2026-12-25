@@ -34,6 +34,21 @@ class MobsterPlayerMotionTest {
     }
 
 
+    @Test fun referenceMiniStripReservesSpaceForMetadataAndControls() {
+        for ((w, h) in listOf(390f to 844f, 360f to 800f, 800f to 360f, 200f to 160f, 1f to 1f)) {
+            val g = mobsterWatchGeometry(w, h, 16f / 9f, minOf(72f, h * .22f))
+            val strip = mobsterWatchStripGeometry(w, h, g, 24f)
+            assertEquals(w, strip.width + 2f * strip.side, .001f)
+            assertTrue(strip.height <= h)
+            assertTrue(strip.bottom + strip.height <= h + .001f)
+            assertTrue(strip.width >= g.compactWidth)
+            if (w >= 360f && h >= 360f) {
+                assertTrue(strip.width - g.compactWidth >= 190f)
+                assertTrue(strip.height <= 64f)
+            }
+        }
+    }
+
     @Test fun disposedMotionRejectsLateGestureCallbacks() {
         val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Job())
         val motion = MobsterPlayerMotion(false, scope)

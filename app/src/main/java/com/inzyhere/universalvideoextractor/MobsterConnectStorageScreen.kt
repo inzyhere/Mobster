@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.*
@@ -13,6 +14,7 @@ import android.graphics.BitmapFactory
 import android.util.Base64
 import android.text.format.Formatter
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.delay
 import androidx.browser.customtabs.CustomTabsIntent
@@ -61,7 +63,8 @@ internal fun MobsterConnectStorageScreen(
                 val enabled = !option.connecting && if (option.connected) {
                     option.id == "terabox" && option.disconnectAvailable
                 } else option.connectAvailable
-                Row(Modifier.fillMaxWidth().heightIn(min = 72.dp),
+                Row(Modifier.fillMaxWidth().heightIn(min = 64.dp)
+                    .then(if (enabled && !option.connected) Modifier.clickable { onConnect(option.id) } else Modifier),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Icon(Icons.Outlined.Cloud, null, Modifier.size(24.dp))
@@ -70,15 +73,13 @@ internal fun MobsterConnectStorageScreen(
                         Text(option.includedStorage, style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    FilledTonalButton(enabled = enabled, onClick = { onConnect(option.id) },
-                        modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(when {
-                            option.connecting -> "Connecting…"
-                            option.connected && option.id == "terabox" -> "Disconnect"
-                            option.connected -> "Authorized"
-                            !option.connectAvailable -> "Unavailable"
-                            else -> "Connect"
-                        })
+                    when {
+                        option.connecting -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        option.connected && option.id == "terabox" -> TextButton(enabled = enabled, onClick = { onConnect(option.id) }) { Text("Disconnect") }
+                        option.connected -> Text("Authorized", style = MaterialTheme.typography.bodySmall)
+                        !option.connectAvailable -> Text("Unavailable", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        else -> Icon(Icons.Outlined.ChevronRight, "Connect", Modifier.size(22.dp))
                     }
                 }
             }
@@ -274,7 +275,11 @@ internal fun MobsterCreatorStorageRoute(owner: String, onBack: () -> Unit) {
                         Text("Scan with the TeraBox app on another device and approve access. Keep this code private.",
                             modifier = Modifier.fillMaxWidth())
                         if (image != null) {
-                            Image(image, "TeraBox authorization code", Modifier.size(156.dp))
+                            Spacer(Modifier.height(24.dp))
+                            Surface(Modifier.size(184.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                                color = MobsterPalette.White) {
+                                Image(image, "TeraBox authorization code", Modifier.fillMaxSize().padding(14.dp))
+                            }
                             Text("Waiting for approval…", style = MaterialTheme.typography.bodyMedium)
                         } else Text("Could not display the authorization code.")
                         FilledTonalButton(onClick = { cancel() }) { Text("Cancel") }

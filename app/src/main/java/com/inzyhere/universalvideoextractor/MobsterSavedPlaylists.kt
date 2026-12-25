@@ -92,7 +92,7 @@ internal fun MobsterSavedPlaylistRows(owner: String, onOpen: (MobsterSavedPlayli
 @Composable
 internal fun MobsterSavedPlaylistsScreen(owner: String, onBack: () -> Unit) {
     val context = LocalContext.current
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         MobsterV3SocialHeader("Saved playlists", onBack)
         MobsterSavedPlaylistRows(owner, modifier = Modifier.weight(1f), onOpen = { item ->
             context.startActivity(Intent(context, SearchActivity::class.java)

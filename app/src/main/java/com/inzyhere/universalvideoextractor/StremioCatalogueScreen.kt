@@ -207,7 +207,7 @@ internal fun StremioCatalogueScreen(
 
     Column(
         Modifier.fillMaxSize().padding(horizontal = MobsterSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
+        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
     ) {
         Row(
             Modifier.fillMaxWidth().padding(top = MobsterSpacing.xs),
@@ -317,11 +317,11 @@ internal fun StremioCatalogueScreen(
                 }
                 catalogItems.isEmpty() -> CatalogueEmpty()
                 else -> LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 104.dp),
+                    columns = GridCells.Adaptive(minSize = 100.dp),
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = MobsterSpacing.xl),
-                    horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
-                    verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
+                    horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
                 ) {
                     gridItems(catalogItems, key = { it.type + ":" + it.id }) { item ->
                         Column(
@@ -368,8 +368,8 @@ internal fun StremioCatalogueScreen(
                             if (heroArtwork != null) CatalogueArtwork(imageUrl = heroArtwork,
                                 title = details.name, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f))
                             else CatalogueArtwork(imageUrl = details.poster ?: selectedTitle.poster,
-                                title = details.name, modifier = Modifier.width(112.dp).aspectRatio(2f / 3f))
-                            Column(Modifier.fillMaxWidth().mobsterAmbientThumbnail(heroArtwork.orEmpty())
+                                title = details.name, modifier = Modifier.width(144.dp).aspectRatio(2f / 3f))
+                            Column(Modifier.fillMaxWidth()
                                 .padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(details.name, style = MaterialTheme.typography.headlineSmall,
                                     fontWeight = FontWeight.SemiBold)

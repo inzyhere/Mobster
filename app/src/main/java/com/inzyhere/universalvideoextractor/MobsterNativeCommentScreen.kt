@@ -170,7 +170,20 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
             pickerMime = null
         }
     }
-    if (activeOwner != owner) return
+    if (activeOwner != owner) {
+        // Keep the sheet dismissible after sign-out/account switch, but never
+        // expose the former account's comments or draft.
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text("Comments", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                IconButton(onClick = onBack) { Icon(Icons.Outlined.Close, "Close comments") }
+            }
+            Text(if (activeOwner == null) "Sign in to view comments." else "Your account changed. Reopen comments to continue.",
+                modifier = Modifier.padding(bottom = 24.dp), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        return
+    }
 
     @Composable
     fun Comment(row: JSONObject, child: Boolean = false) {
@@ -264,11 +277,11 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
     }
 
     val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    Column(Modifier.fillMaxWidth().fillMaxHeight(if (keyboardOpen) .94f else .58f)
+    Column(Modifier.fillMaxWidth().fillMaxHeight(if (keyboardOpen) .94f else .56f)
         .imePadding().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Text("Comments", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            Text("Comments", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
             IconButton(enabled = !busy, onClick = { run { parent = null; replying = false; load() } }) {
                 Icon(Icons.Outlined.Refresh, "Refresh comments")
             }
@@ -279,7 +292,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
         if (!busy && rows.isEmpty() && message.isBlank()) Text("No comments yet.")
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp),
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(vertical = 8.dp)) {
             rows.forEach { row ->
                 item(key = row.getString("commentId")) { Comment(row) }
@@ -297,7 +310,6 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
         if (replying) TextButton(enabled = !busy, onClick = { replying = false }) {
             Text("Replying to ${parent?.optString("authorName")} · Cancel")
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         if (showEmoji) LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp),
             contentPadding = PaddingValues(vertical = 4.dp)) {
             items(listOf("😀", "😂", "❤️", "🔥", "👏", "🙌", "😍", "👍", "😮", "😢", "🤔", "🎉")) { emoji ->

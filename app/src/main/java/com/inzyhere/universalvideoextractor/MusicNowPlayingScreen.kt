@@ -171,11 +171,11 @@ internal fun MusicNowPlayingScreen(
         val availableHeight = maxHeight
         val compact = availableHeight < 570.dp
         val narrowActions = maxWidth < 330.dp
-        val artworkSize = minOf(maxWidth - 40.dp, if (compact) maxWidth * .76f else maxHeight - 305.dp, 440.dp)
+        val artworkSize = minOf(maxWidth - 48.dp, if (compact) maxWidth * .76f else maxHeight - 330.dp, 440.dp)
             .coerceAtLeast(80.dp)
         val content = Modifier.widthIn(max = 500.dp).fillMaxSize().align(Alignment.TopCenter)
             .then(if (compact) Modifier.verticalScroll(rememberScrollState()) else Modifier)
-            .padding(horizontal = 20.dp)
+            .padding(horizontal = 24.dp)
         Column(content, horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth().height(54.dp).then(headerDrag ?: Modifier.pointerInput(activity) {
                 var total = 0f
@@ -204,7 +204,7 @@ internal fun MusicNowPlayingScreen(
                     }
                 }
             }
-            if (!compact) Spacer(Modifier.weight(.4f)) else Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(if (compact) 12.dp else 26.dp))
             if (!showLyrics) {
                 Surface(Modifier.size(artworkSize)
                     .pointerInput(queueCurrentId) {
@@ -243,7 +243,7 @@ internal fun MusicNowPlayingScreen(
                     onImport = { pickingTrack = queueCurrentId; lyricsPicker.launch(arrayOf("*/*")) }
                 )
             }
-            if (!compact) Spacer(Modifier.weight(1f)) else Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(16.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (showLyrics && artwork != null) AsyncImage(artwork, null,
@@ -276,9 +276,9 @@ internal fun MusicNowPlayingScreen(
                     scrub = null
                 },
                 modifier = Modifier.fillMaxWidth().height(36.dp).semantics { contentDescription = "Track position" },
-                thumb = { Box(Modifier.size(4.dp, 20.dp).background(if (duration > 0) foreground else Color.Transparent, RoundedCornerShape(2.dp))) },
+                thumb = { Box(Modifier.size(3.dp, 12.dp).background(if (duration > 0) foreground else Color.Transparent, RoundedCornerShape(2.dp))) },
                 track = {
-                    Box(Modifier.fillMaxWidth().height(4.dp).background(foreground.copy(alpha = .24f), CircleShape)) {
+                    Box(Modifier.fillMaxWidth().height(2.dp).background(foreground.copy(alpha = .24f), CircleShape)) {
                         Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(accent, CircleShape))
                     }
                 })
@@ -304,10 +304,9 @@ internal fun MusicNowPlayingScreen(
                     Icon(Icons.Outlined.SkipNext, "Next track", Modifier.size(26.dp))
                 }
             }
-            Spacer(Modifier.height(18.dp))
+            if (!compact) Spacer(Modifier.weight(1f)) else Spacer(Modifier.height(18.dp))
             Row(Modifier.fillMaxWidth().then(if (narrowActions) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
                 horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                MusicCompactAction(Icons.Outlined.QueueMusic, "Playing next", showQueue, buttonBackground) { showQueue = true }
                 MusicCompactAction(Icons.Outlined.Bedtime, "Sleep timer", sleepRemainingMs > 0, buttonBackground) { showSleepTimer = true }
                 MusicCompactAction(Icons.Outlined.Shuffle, if (shuffleEnabled) "Shuffle on" else "Shuffle off",
                     shuffleEnabled, buttonBackground, onShuffleToggle)
@@ -317,7 +316,7 @@ internal fun MusicNowPlayingScreen(
                     when (repeatMode) { 1 -> "Repeat one"; 2 -> "Repeat all"; else -> "Repeat off" },
                     repeatMode != 0, buttonBackground, onRepeatCycle)
                 if (!narrowActions) Spacer(Modifier.weight(1f)) else Spacer(Modifier.width(4.dp))
-
+                MusicCompactAction(Icons.Outlined.QueueMusic, "Playing next", showQueue, buttonBackground) { showQueue = true }
             }
             if (sleepRemainingMs > 0) Text("Pauses in " + formatMusicTime(sleepRemainingMs),
                 color = secondary, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp))

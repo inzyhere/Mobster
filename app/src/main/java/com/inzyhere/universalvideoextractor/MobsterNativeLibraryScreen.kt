@@ -65,8 +65,8 @@ internal fun MobsterNativeLibraryScreen(
         }
     }
 
-    Column(modifier.fillMaxSize().padding(MobsterSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
+    Column(modifier.fillMaxSize().padding(horizontal = MobsterSpacing.md),
+        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
         MobsterV3SocialHeader(if (kind == "history") "History" else title, onBack, trailing = {
             if (kind == "history" && entries.isNotEmpty())
                 TextButton(enabled = !busy && !loading, onClick = { confirmClear = true }) { Text("Clear") }
@@ -77,7 +77,7 @@ internal fun MobsterNativeLibraryScreen(
         }
         if (!loading && failure == null && entries.isEmpty())
             MobsterStateMessage("No videos yet.")
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
             items(entries, key = { it.url }) { entry ->
                 HistoryRow(entry, onPlay = {
                     if (MobsterSession.accountId.value == owner) launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {

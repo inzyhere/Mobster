@@ -83,10 +83,10 @@ internal fun MobsterNativeMeScreen(
     }
     selectedPost?.let { post ->
         BackHandler { selectedPost = null }
-        Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+        Column(Modifier.fillMaxSize()) {
             MobsterV3SocialHeader("", onBack = { selectedPost = null }, close = true)
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                NativePostCard(accountId, post) { selectedPost = null }
+                NativePostCard(accountId, post, socialLayout = true) { selectedPost = null }
             }
         }
         return
@@ -240,9 +240,12 @@ internal fun MobsterNativeMeScreen(
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = { profileMode = false }) {
-                            Icon(Icons.Outlined.FolderOpen, null, Modifier.size(18.dp)); Spacer(Modifier.width(5.dp)); Text("Library")
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { profileMode = false }) {
+                            Icon(Icons.Outlined.FolderOpen, "Library", Modifier.size(22.dp))
+                        }
+                        IconButton(onClick = onOpenSettings) {
+                            Icon(Icons.Outlined.Settings, "Settings", Modifier.size(22.dp))
                         }
                     }
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -259,7 +262,7 @@ internal fun MobsterNativeMeScreen(
                             }
                         }
                     }
-                    Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     if (handle.isNotBlank()) Text("@$handle", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     profile?.optString("bio")?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }

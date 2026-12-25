@@ -514,7 +514,8 @@ private fun MobsterBrowser(
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     urls.take(12).forEach { item ->
                         MobsterListRow(if (browsingHistory) Icons.Outlined.History else Icons.Outlined.BookmarkBorder,
-                            item, onClick = { dismissBrowserSheet(); navigate(item) })
+                            runCatching { android.net.Uri.parse(item).host }.getOrNull()?.takeIf { it.isNotBlank() } ?: item,
+                            subtitle = item, horizontalPadding = 0.dp, onClick = { dismissBrowserSheet(); navigate(item) })
                     }
                 }
             }

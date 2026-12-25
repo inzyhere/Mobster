@@ -23,7 +23,7 @@ internal fun MobsterHiddenCreatorsScreen(owner: String, onBack: () -> Unit) {
         failed = !MobsterCreatorSuppression.refresh(context, owner)
         loading = false
     }
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         MobsterV3SocialHeader("Hidden creators", onBack)
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (failed) Row(verticalAlignment = Alignment.CenterVertically) {

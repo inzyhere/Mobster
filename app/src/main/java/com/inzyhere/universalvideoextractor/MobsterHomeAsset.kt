@@ -25,6 +25,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.ui.draw.clip
 import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
@@ -263,107 +266,140 @@ internal fun NativePostCard(owner: String, post: NativePost, onAuthor: (() -> Un
         MobsterNativeCommentScreen(owner, post.id) { comments = false }
     }
     if (report) MobsterReportDialog(owner, post.id, null) { report = false }
-    val identity: @Composable (Modifier) -> Unit = { modifier ->
-        Row(modifier.clickable(enabled = onAuthor != null) { onAuthor?.invoke() },
-            verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(38.dp)) {
+    fun sharePost() {
+        val link = BuildConfig.MOBSTER_ACCOUNT_API_URL.trimEnd('/') + "/post/" + post.id
+        val text = listOf(post.creator, post.caption, link).filter { it.isNotBlank() }.joinToString("\n")
+        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND)
+            .setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Share post"))
+    }
+    val overflow: @Composable () -> Unit = {
+        Box {
+            IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreHoriz, "More actions") }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                if (post.public) {
+                    DropdownMenuItem(text = { Text(if (disliked) "Undo dislike" else "Dislike") },
+                        leadingIcon = { Icon(if (disliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown, null) },
+                        enabled = !busy, onClick = { menu = false; react(if (disliked) "none" else "dislike") })
+                    if (post.creatorId == owner && post.kind in setOf("image", "video", "audio")) {
+                        val downloadReferences = if (post.kind == "image") post.images.map { (id, asset) ->
+                            MobsterCommunityMedia.reference(id, asset)
+                        } else listOf(post.reference)
+                        downloadReferences.forEachIndexed { index, reference ->
+                            DropdownMenuItem(
+                                text = { Text(if (downloadReferences.size > 1) "Download image ${index + 1}" else "Download original") },
+                                leadingIcon = { Icon(Icons.Outlined.Download, null) },
+                                onClick = {
+                                    menu = false
+                                    scope.launch {
+                                        NativeMusicDownload.enqueueWithFeedback(context,
+                                            PlayerQueueItem(reference, post.title), owner)
+                                    }
+                                })
+                        }
+                    }
+
+                    if (post.creatorId != owner) {
+                        DropdownMenuItem(text = { Text("Report") },
+                            leadingIcon = { Icon(Icons.Outlined.Flag, null) }, onClick = { menu = false; report = true })
+                        DropdownMenuItem(text = { Text("Not interested") },
+                            leadingIcon = { Icon(Icons.Outlined.Block, null) }, enabled = !busy,
+                            onClick = { menu = false; react("not_interested") })
+                        DropdownMenuItem(text = { Text("Don’t recommend this creator") },
+                            leadingIcon = { Icon(Icons.Outlined.PersonRemove, null) }, onClick = {
+                            menu = false
+                            FeedEngagement.hideCreator(context, "Mobster", post.creator, post.creatorId)
+                            onHide(true)
+                        })
+                    }
+                }
+                if (onFollow != null) DropdownMenuItem(text = {
+                    Text(if (post.row.optBoolean("following")) "Unfollow" else "Follow")
+                }, onClick = { menu = false; onFollow() })
+                if (onWithdraw != null) DropdownMenuItem(text = { Text("Withdraw post") },
+                    onClick = { menu = false; onWithdraw() })
+            }
+        }
+    }
+    val libraryRevision by MobsterNativeLibrary.changes.collectAsState()
+    val signedInOwner by MobsterSession.accountId.collectAsState()
+    var confirmedSaved by remember(owner, post.reference) { mutableStateOf<Boolean?>(null) }
+    if (playable && post.public) LaunchedEffect(owner, post.reference, signedInOwner, libraryRevision) {
+        if (signedInOwner != owner) { confirmedSaved = null; return@LaunchedEffect }
+        try {
+            val state = MobsterNativeLibrary.reactionState(owner, post.reference)
+            if (MobsterSession.accountId.value == owner) confirmedSaved = state.saved
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { /* Keep the last confirmed action, not a fake selected state. */ }
+    }
+    val saved = confirmedSaved == true
+    val identity: @Composable (Modifier, Boolean) -> Unit = { modifier, mediaTitle ->
+        Row(modifier, verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(36.dp).clickable(enabled = onAuthor != null) { onAuthor?.invoke() }) {
                 MobsterProfileAvatar(owner, post.row.valueOrEmpty("avatarAssetId").ifBlank { null })
             }
-            Column(Modifier.padding(start = MobsterSpacing.xs)) {
-                Text(post.creator, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.titleSmall)
+            Column(Modifier.weight(1f)) {
+                if (mediaTitle && post.caption.isNotBlank()) {
+                    Text(post.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
+                }
                 val time = relativePostTime(post.row.optString("createdAt", post.row.optString("publishedAt")))
-                Text(listOf(when (count) { 0L -> ""; 1L -> "1 like"; else -> "$count likes" }, time)
-                    .filter { it.isNotBlank() }.joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(listOf(post.creator, time).filter { it.isNotBlank() }.joinToString(" · "),
+                    modifier = Modifier.clickable(enabled = onAuthor != null) { onAuthor?.invoke() },
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = if (mediaTitle && post.caption.isNotBlank()) MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp)
+                        else MaterialTheme.typography.titleMedium,
+                    color = if (mediaTitle && post.caption.isNotBlank()) MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.onBackground)
             }
+            overflow()
+        }
+    }
+    val mediaTitle = playable && !socialLayout
+    val header: @Composable () -> Unit = {
+        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            identity(Modifier.fillMaxWidth(), mediaTitle)
+            if (!mediaTitle && post.caption.isNotBlank()) Text(post.caption,
+                modifier = Modifier.padding(end = 8.dp),
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = if (immersiveImage) 4 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
         }
     }
     val footer: @Composable () -> Unit = {
-        Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 8.dp)) {
-            if (!socialLayout && post.caption.isNotBlank()) Text(post.caption, Modifier.padding(end = 10.dp, bottom = 6.dp),
-                style = if (post.kind == "text") MaterialTheme.typography.bodyLarge else MaterialTheme.typography.titleSmall,
-                maxLines = if (immersiveImage) 4 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (!socialLayout) identity(Modifier.weight(1f))
-                if (post.public) {
-                    IconButton(enabled = !busy, onClick = { react(if (liked) "none" else "like") }) {
-                        Icon(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp, if (liked) "Unlike" else "Like")
-                    }
-                    IconButton(enabled = !busy, onClick = { react(if (disliked) "none" else "dislike") }) {
-                        Icon(if (disliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown, if (disliked) "Undo dislike" else "Dislike")
-                    }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        IconButton(onClick = { comments = true }) { Icon(Icons.Outlined.ChatBubbleOutline, "Comments") }
-                        commentCount?.takeIf { it>0 }?.let { Text(it.toString(),style=MaterialTheme.typography.labelSmall) }
-                    }
-                }
-                if (socialLayout) Spacer(Modifier.weight(1f))
-                Box {
-                    IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreHoriz, "More actions") }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        if (post.public) {
-                            if (post.creatorId == owner && post.kind in setOf("image", "video", "audio")) {
-                                val downloadReferences = if (post.kind == "image") post.images.map { (id, asset) ->
-                                    MobsterCommunityMedia.reference(id, asset)
-                                } else listOf(post.reference)
-                                downloadReferences.forEachIndexed { index, reference ->
-                                    DropdownMenuItem(
-                                        text = { Text(if (downloadReferences.size > 1) "Download image ${index + 1}" else "Download original") },
-                                        leadingIcon = { Icon(Icons.Outlined.Download, null) },
-                                        onClick = {
-                                            menu = false
-                                            scope.launch {
-                                                NativeMusicDownload.enqueueWithFeedback(context,
-                                                    PlayerQueueItem(reference, post.title), owner)
-                                            }
-                                        })
-                                }
-                            }
-                            DropdownMenuItem(text = { Text("Share") },
-                                leadingIcon = { Icon(Icons.Outlined.Share, null) }, onClick = {
-                                menu = false
-                                val link = BuildConfig.MOBSTER_ACCOUNT_API_URL.trimEnd('/') + "/post/" + post.id
-                                val text = listOf(post.creator, post.caption, link).filter { it.isNotBlank() }.joinToString("\n")
-                                context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND)
-                                    .setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Share post"))
-                            })
-                            if (post.creatorId != owner) {
-                                DropdownMenuItem(text = { Text("Report") },
-                                    leadingIcon = { Icon(Icons.Outlined.Flag, null) }, onClick = { menu = false; report = true })
-                                DropdownMenuItem(text = { Text("Not interested") },
-                                    leadingIcon = { Icon(Icons.Outlined.Block, null) }, enabled = !busy,
-                                    onClick = { menu = false; react("not_interested") })
-                                DropdownMenuItem(text = { Text("Don’t recommend this creator") },
-                                    leadingIcon = { Icon(Icons.Outlined.PersonRemove, null) }, onClick = {
-                                    menu = false
-                                    FeedEngagement.hideCreator(context, "Mobster", post.creator, post.creatorId)
-                                    onHide(true)
-                                })
-                            }
-                        }
-                        if (onFollow != null) DropdownMenuItem(text = {
-                            Text(if (post.row.optBoolean("following")) "Unfollow" else "Follow")
-                        }, onClick = { menu = false; onFollow() })
-                        if (onWithdraw != null) DropdownMenuItem(text = { Text("Withdraw post") },
-                            onClick = { menu = false; onWithdraw() })
-                    }
+        Column(Modifier.fillMaxWidth()) {
+            if (mediaTitle && post.kind == "video") header()
+            if (post.public) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween) {
+                MobsterFeedAction(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
+                    if (liked) "Unlike" else "Like", { react(if (liked) "none" else "like") },
+                    label = count.takeIf { it > 0 }?.toString(), selected = liked, enabled = !busy)
+                MobsterFeedAction(Icons.Outlined.ChatBubbleOutline, "Comments", { comments = true },
+                    label = commentCount?.takeIf { it > 0 }?.toString())
+                MobsterFeedAction(Icons.Outlined.Share, "Share", ::sharePost, label = "Share")
+                if (playable) {
+                    MobsterFeedAction(if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                        if (saved) "Remove from saved" else "Save", {
+                            MobsterNativeLibrary.requestReaction(context, owner, "saved",
+                                WatchHistoryEntry(post.reference, post.title, uploader = post.creator, platform = "Mobster"))
+                        }, selected = saved, enabled = signedInOwner == owner)
                 }
             }
-            if (!post.public) Text(post.row.optString("moderationState"), style = MaterialTheme.typography.labelSmall)
+            if (!post.public) Text(post.row.optString("moderationState"), Modifier.padding(16.dp),
+                style = MaterialTheme.typography.labelSmall)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f),
+                modifier = Modifier.padding(horizontal = 16.dp))
         }
     }
     Surface(modifier=if(immersiveImage) Modifier.fillMaxSize() else Modifier,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        shape = RoundedCornerShape(bottomStart = MobsterCorners.card, bottomEnd = MobsterCorners.card)) {
+        color = MaterialTheme.colorScheme.background,
+        shape = RoundedCornerShape(0.dp)) {
         Column(if(immersiveImage) Modifier.fillMaxSize().statusBarsPadding().padding(top=56.dp).navigationBarsPadding() else Modifier) {
-            if (socialLayout) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
-                    verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
-                    identity(Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum))
-                    if (post.caption.isNotBlank()) Text(post.caption, style = MaterialTheme.typography.bodyLarge)
-                }
-            }
+            // Text and image posts identify the creator and caption before the media.
+            // Video feed titles sit immediately below the player, separate from actions.
+            if (!mediaTitle || post.kind != "video" || !post.public) header()
             if (post.public && post.kind == "video") {
                 val like = { if (!liked) react("like") }
                 if (videoCard != null) videoCard(footer, like)

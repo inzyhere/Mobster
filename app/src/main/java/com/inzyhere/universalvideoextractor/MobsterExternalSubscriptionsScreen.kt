@@ -20,7 +20,7 @@ internal fun MobsterExternalSubscriptionsScreen(owner:String,onBack:()->Unit) {
     LaunchedEffect(owner) { MobsterExternalSubscriptions.refresh(owner) }
     LaunchedEffect(account) { if(account!=owner) onBack() }
     val entries=state.entries.takeIf { state.owner==owner && account==owner }.orEmpty()
-    Column(Modifier.fillMaxSize().padding(MobsterSpacing.md)) {
+    Column(Modifier.fillMaxSize().padding(horizontal = MobsterSpacing.md)) {
         MobsterV3SocialHeader("Subscriptions", onBack)
         if(error) Text("Could not update subscription.",color=MaterialTheme.colorScheme.error)
         if(entries.isEmpty()) Text("Follow external creators from the feed.")

@@ -85,11 +85,14 @@ internal fun MobsterNativeQualitySheet(reference: String, onDismiss: () -> Unit,
                         0 -> "Original"
                         else -> "${tier}p"
                     }
-                    Column(Modifier.fillMaxWidth()) {
-                        Text(if (tier == selectedQuality) "✓  $label" else label,
-                            style = MaterialTheme.typography.titleMedium)
-                        if (tier == MobsterCommunityMedia.AUTO_QUALITY)
-                            Text("Recommended", style = MaterialTheme.typography.bodySmall)
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        MobsterChoiceMark(tier == selectedQuality)
+                        Column(Modifier.padding(start = 12.dp)) {
+                            Text(label, style = MaterialTheme.typography.titleMedium)
+                            if (tier == MobsterCommunityMedia.AUTO_QUALITY)
+                                Text("Recommended", style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                 }
             }

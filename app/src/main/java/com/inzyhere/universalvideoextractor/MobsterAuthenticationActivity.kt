@@ -259,6 +259,7 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
             Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
                 .padding(vertical = MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
             if (signedOut) {
+                Spacer(Modifier.height(16.dp))
                 Text("Mobster", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
                 Text(if (passwordSignup) "Create account" else if (passwordLogin) "Sign in with password"
                     else if (passkeySignup) "Create account" else if (legacyUid != null) "Secure your account" else "Your account",
@@ -343,12 +344,12 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val available = accountConfigured && !busy
                     MobsterListRow(Icons.Outlined.Security, "Use a passkey", subtitle = "Sign in on this device",
-                        onClick = if (available) ({ runAction { MobsterSession.accept(client.passkeySignIn()) } }) else null)
+                        horizontalPadding = 0.dp, onClick = if (available) ({ runAction { MobsterSession.accept(client.passkeySignIn()) } }) else null)
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     MobsterListRow(Icons.Outlined.Person, "Create account",
-                        onClick = if (available) ({ passkeySignup = true; message = "" }) else null)
+                        horizontalPadding = 0.dp, onClick = if (available) ({ passkeySignup = true; message = "" }) else null)
                     MobsterListRow(Icons.Outlined.Lock, "Use my password",
-                        onClick = if (available) ({ passwordSignup = false; passwordLogin = true }) else null)
+                        horizontalPadding = 0.dp, onClick = if (available) ({ passwordSignup = false; passwordLogin = true }) else null)
                 }
             } else {
                 val handle = profile?.optString("username").orEmpty()

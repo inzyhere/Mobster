@@ -240,9 +240,8 @@ internal fun MobsterPlaybackMiniPlayer(
         val colors = MaterialTheme.colorScheme
         val light = colors.background.luminance() > .5f
         val glassForeground = if (light) MobsterPalette.LightGlassForeground else MobsterPalette.DarkGlassForeground
-        // Only the capsule fill is translucent. The host content remains visible
-        // through it, without applying a blur/alpha layer to text or controls.
-        val miniBackground = MobsterPalette.glassFill(light)
+        // The shared scene supplies backdrop pixels; the controls remain opaque.
+        val miniBackground = Color.Transparent
         val motion = rememberMobsterPlayerMotion(local)
         val expanded = motion.progress >= .99f
         DisposableEffect(expanded) {
@@ -252,14 +251,18 @@ internal fun MobsterPlaybackMiniPlayer(
         androidx.activity.compose.BackHandler(enabled = motion.progress > .05f) { motion.settle(false) }
         BoxWithConstraints(modifier.fillMaxWidth()) {
             val compactHeight = minOf(MobsterMusicMiniPlayerHeight, maxHeight)
-            val showSkipButtons = maxWidth >= 350.dp
+            // Previous/next remain available through track swipe and accessibility actions.
+            // The compact strip reserves space for the actual title instead of extra buttons.
             val fullHeight = maxHeight
             val travel = with(density) { (fullHeight - compactHeight).toPx() }.coerceAtLeast(1f)
             val p = motion.progress
             val height = compactHeight + (fullHeight - compactHeight) * p
-            Surface(Modifier.fillMaxWidth().padding(horizontal = 8.dp * (1f - p))
-                .height(height).graphicsLayer { translationY = motion.downwardOverdrag }.clipToBounds(),
-                shape = RoundedCornerShape(32.dp * (1f - p)),
+            val compactShape = RoundedCornerShape(24.dp * (1f - p))
+            val blur = Modifier.mobsterBackdrop(light)
+            Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp * (1f - p))
+                .height(height).graphicsLayer { translationY = motion.downwardOverdrag }
+                .clip(compactShape).then(if (p < .52f) blur else Modifier),
+                shape = compactShape,
                 color = lerp(miniBackground, colors.background, p),
                 contentColor = glassForeground,
                 border = if (p < 1f) BorderStroke(1.dp, glassForeground.copy(alpha = .12f * (1f - p))) else null,
@@ -315,20 +318,12 @@ internal fun MobsterPlaybackMiniPlayer(
                         if (artist.isNotBlank()) Text(artist, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.bodySmall, color = glassForeground)
                     }
-                    if (showSkipButtons) IconButton(onClick = { local.previousAudio() }, modifier = Modifier.size(48.dp),
-                        enabled = session.history.isNotEmpty() || local.currentPlaybackKey == session.playbackKey) {
-                        Icon(Icons.Outlined.SkipPrevious, "Previous track", Modifier.size(20.dp))
-                    }
-                    FilledIconButton(onClick = { toggle() }, enabled = !session.loading,
-                        modifier = Modifier.size(48.dp),
-                        colors = IconButtonDefaults.filledIconButtonColors(containerColor = colors.onBackground, contentColor = colors.background)) {
+                    IconButton(onClick = { toggle() }, enabled = !session.loading,
+                        modifier = Modifier.size(48.dp)) {
                         if (session.loading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp,
                             color = LocalContentColor.current)
                         else Icon(if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                             if (isPlaying) "Pause" else "Play", Modifier.size(24.dp))
-                    }
-                    if (showSkipButtons) IconButton(onClick = { local.nextAudio() }, modifier = Modifier.size(48.dp), enabled = canNext) {
-                        Icon(Icons.Outlined.SkipNext, "Next track", Modifier.size(20.dp))
                     }
                     IconButton(onClick = { close() }, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Outlined.Close, "Close player", Modifier.size(20.dp))

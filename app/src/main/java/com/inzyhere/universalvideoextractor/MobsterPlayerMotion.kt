@@ -194,11 +194,25 @@ internal fun mobsterWatchGeometry(width: Float, height: Float, aspect: Float, he
     val w = width.coerceAtLeast(0f)
     val h = height.coerceAtLeast(0f)
     val ratio = aspect.takeIf { it.isFinite() && it > 0f }?.coerceIn(9f / 16f, 21f / 9f) ?: (16f / 9f)
-    val end = minOf(8f, w * .04f)
+    val end = minOf(12f, w * .04f)
     val expanded = minOf(w / ratio, h * .62f, (h - header.coerceAtLeast(0f)).coerceAtLeast(0f))
-    val compactHeightLimit = minOf(h * .32f, expanded)
-    val compactWidth = minOf(w * .52f, 230f, (w - end).coerceAtLeast(0f), compactHeightLimit * ratio)
+    val compactHeightLimit = minOf(48f, h * .32f, expanded)
+    val compactWidth = minOf(w * .30f, 110f, (w - 2f * end).coerceAtLeast(0f), compactHeightLimit * ratio)
     val compactHeight = compactWidth / ratio
     val bottom = minOf(88f, (h - compactHeight).coerceAtLeast(0f))
     return MobsterWatchGeometry(compactWidth, compactHeight, expanded, bottom, end)
+}
+
+/** A separate full-width shell leaves the compact live video tile source-shaped.
+ * The same player is measured inside it throughout the compact/expanded transition. */
+internal data class MobsterWatchStripGeometry(val width: Float, val height: Float, val side: Float, val bottom: Float)
+
+internal fun mobsterWatchStripGeometry(width: Float, height: Float, geometry: MobsterWatchGeometry,
+                                      navigationInset: Float): MobsterWatchStripGeometry {
+    val w = width.coerceAtLeast(0f)
+    val h = height.coerceAtLeast(0f)
+    val side = minOf(12f, w * .04f)
+    val stripHeight = minOf(64f, h, maxOf(geometry.compactHeight, 60f))
+    val bottom = minOf(76f + navigationInset.coerceAtLeast(0f), (h - stripHeight).coerceAtLeast(0f))
+    return MobsterWatchStripGeometry((w - 2f * side).coerceAtLeast(0f), stripHeight, side, bottom)
 }

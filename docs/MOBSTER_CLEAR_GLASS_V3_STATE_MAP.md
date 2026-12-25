@@ -1,115 +1,98 @@
-# Clear Glass V3 — native Android verification map
+# Clear Glass V3 — structural fidelity revision and verification map
 
-Source references: owner-approved Mobster Clear Glass V3, 82 state pairs / 164 light and dark SVGs. These reference screens are design records, not runtime screenshots. The branch contains native Compose source changes, not a reproduced static gallery. Use actual backend/media/account content and permission gates.
+82 owner-supplied design states / 164 light and dark SVGs reviewed as 10 contact sheets. Reference artwork is not shipped. This records source inspection and real changes against each reference; it is **not** an assertion of pixel-identical completion. Source baseline: combined review 8bd96899931068c800db271790fcd582cdfc3ec4. No workflow, APK or live deployment executed for this revision.
 
-## State-by-state verification checklist
+**Structural** = concrete layout/interaction arrangement changed. **Revised** = actual route had near-reference structure or targeted edits. **Retained** = existing route inspected; no direct structural rewrite unless shared components apply. **Intentional difference** = retained behavior/data/authorization requirement conflicts with illustration. Every device check is pending: these are reference-versus-source findings, not runtime captures.
 
-Each row identifies the reference, runtime source and visual verification target. Source review is separate from Android compilation and real-device visual/interaction verification; all handset checks here remain pending until the single authorized combined build. Do not mark a state complete merely because it appears in this list.
+| # | Reference state | Runtime source | Source scope | Actual change, remaining difference or gate | Physical screenshot |
+|---:|---|---|---|---|---|
+| 01 | Home | MainActivity · HomeDashboard | Structural | Home native and external cards use 16:9 viewport, separate title/creator and action rows, one genuine missing-poster action, compact chips, search before notifications, and actual shared backdrop capsule. Native fallback still requires real asset delivery. | Pending |
+| 02 | Discover | ShortsFeedScreen | Structural | Shorts/Discover retains vertically paged native media, creator/follow overlay and actual controls; Like, Comments and Share remain the compact rail, overflow moves to top, subtitles stays in overflow. Protected Live/Image variants need device review. | Pending |
+| 03 | Search | DiscoverySearchActivity | Revised | Single Search activity; opaque brand canvas field and smaller shadow/header, recent query rows retained. Existing disclosure of external providers preserved. | Pending |
+| 04 | Search results | DiscoverySearchActivity | Revised | Existing compact real results; active preview bounded to landscape rather than very tall media. Real search quality unchanged. | Pending |
+| 05 | Videos & playlists | DiscoverySearchActivity | Revised | Video/playlist result rows continue same layout and tabs; playable metadata and playlist retrieval unchanged. | Pending |
+| 06 | Search Shorts | DiscoverySearchActivity | Retained | Existing portrait Shorts grid in DiscoverySearchActivity; same header revision applies. Actual grid bounds pending. | Pending |
+| 07 | Search Live | DiscoverySearchActivity | Retained | Existing Live result rows and genuine status. No fake live broadcasts. | Pending |
+| 08 | Search people | DiscoverySearchActivity | Retained | Actual username directory results, account-granted entry; retain account privacy and separate video history. | Pending |
+| 09 | Live rooms | DiscoverySearchActivity · live rooms | Structural | Room list uses restrained live icon instead of large decorative initials bubble, compact title/status/Join, preserves schedule/access state. | Pending |
+| 10 | Live room | MobsterCommunityLiveRooms | Revised | Dedicated protected player remains media above chat, dark Mobster palette replaces generic dark scheme. Live controls and real Pulse remain; service availability gate. | Pending |
+| 11 | Movies catalogue | StremioCatalogueScreen | Revised | Actual catalogue adaptive poster grid uses tighter three-column spacing at typical width; working catalogue selection/query stays. | Pending |
+| 12 | Catalogue title | StremioCatalogueScreen · title detail | Revised | Real backdrop/poster detail and metadata; preserve genuine source lookup, licensing, actual episode selection, no pretend direct Play. | Pending |
+| 13 | Video player | NativeWatchScreen | Structural | Watch media toolbar overlays single video instead of blank strip; title and compact direct Like/Comments/Download/Share; Save/Dislike and feedback preserved in context sheet; Up next actual queue. | Pending |
+| 14 | Persistent mini-player | MainActivity · MobsterPlaybackMiniPlayer | Structural | Single native player shrinks into full-width strip with actual source-shaped video tile, title and play/close alongside. Both themes. Separate native overlay uses translucent fallback (no cross-root Haze capture claimed). | Pending |
+| 15 | Fullscreen playback | NativeWatchScreen · fullscreen | Intentional difference | Existing landscape fullscreen behavior retained rather than forcing portrait illustration; source-fit and actual controls unchanged. Portrait fullscreen mock not exact. | Pending |
+| 16 | Video quality | NativeWatchScreen · Video quality | Revised | Native and external quality choice rows use aligned selection marks, actual supported options, recommendation label. External selection reads player parameters. | Pending |
+| 17 | Subtitle track | NativeWatchScreen · Subtitle track | Revised | Actual Media3 tracks as check-mark rows, Off and real languages, no fabricated tracks. | Pending |
+| 18 | Playback speed | NativeWatchScreen · Playback speed | Revised | Aligned current-speed mark, actual working rate list (more rates than mock retained). | Pending |
+| 19 | Download options | NativeWatchScreen · DownloadOptionsSheet | Revised | Flatter compact multiselect quality/size rows and genuine metadata, conversion/schedule retained. Reference one choice differs from multi-download. | Pending |
+| 20 | Player options | NativeWatchScreen · Player options | Revised | Quality and subtitle options precede speed; existing fit, mute and relevant download/feedback controls remain in native sheet. | Pending |
+| 21 | Music | MobsterMusicLibrary | Structural | Music hero uses wide real artwork, secondary actions contextual, duplicate quick-pick list removed; actual native/external tracks retain queue actions. | Pending |
+| 22 | Music library | MobsterMusicLibrary | Revised | Library rows real artwork/artist, playback on row, queue menu; no redundant play. Existing liked/recent tabs remain. | Pending |
+| 23 | Music playlists | MobsterMusicLibrary | Structural | Playlist title and contextual Rename/Delete, not wide inline action buttons; actual count unavailable from backend. | Pending |
+| 24 | Music search | MobsterMusicLibrary | Revised | Actual search route from music still uses DiscoverySearchActivity music tab. Native search row and dedicated playback preserved. | Pending |
+| 25 | Music creators | MobsterMusicLibrary | Retained | Music creator list real known names and generic icon when no avatar supplied. No invented portraits. | Pending |
+| 26 | Offline music | MobsterMusicLibrary | Revised | Offline music rows use local artwork/title; row launches actual media, redundant play removed; Play all and Shuffle retained. | Pending |
+| 27 | Music player | MusicNowPlayingScreen | Structural | Dark artwork player in both modes, square artwork, compact title/artist spacing, slim seek track, transport/secondary controls; queue lower right. | Pending |
+| 28 | Music queue | MusicNowPlayingScreen · Playing next | Retained | Queue sheet keeps actual current/past/upcoming, reorder/remove/undo and playback; mock simplified list cannot hide real controls. Sheet gestures pending. | Pending |
+| 29 | Track details | MusicNowPlayingScreen · details | Retained | Track detail native sheet real title/artist/album/duration/source and available volume/creator action. | Pending |
+| 30 | Create | MobsterCreateSheet | Retained | Create sheet already native list with five destinations; root backdrop revised. | Pending |
+| 31 | Upload video | MobsterNativeUploadsScreen · create mode | Structural | Selected real preview edge-to-edge, creator/file/storage/rights rows and anchored upload gate, native Back. Actual upload unchanged. | Pending |
+| 32 | Upload photo | MobsterNativeUploadsScreen · create mode | Structural | Same selected-media flow with real selected image and compact Replace file/Storage rows. No baked artwork. | Pending |
+| 33 | Upload audio | MobsterNativeUploadsScreen · create mode | Structural | Selected audio flow actual filename/size and music fallback rather than fake artwork. Anchored submission retains rights. | Pending |
+| 34 | Write a post | MobsterNativeCommunityScreen · composer | Retained | Native composer already full-screen, real identity, editable text, attachment preview/removal, anchored Post. Existing permissions preserved. | Pending |
+| 35 | Live studio | MobsterCreateScreen · MobsterLiveStudio | Retained | Live studio actual native preview/room setup and permission-gated publishing. No false enabled Go live; camera/encoder and service need verification. | Pending |
+| 36 | My uploads | MobsterNativeUploadsScreen | Revised | Actual upload list/status rows and create/storage action retained; selected media flow updated. No imaginary published state. | Pending |
+| 37 | Connect storage | MobsterConnectStorageScreen | Structural | Storage provider chooser row-tap/chevron for connect, explicit authorized/unavailable/disconnect instead of oversized filled buttons. | Pending |
+| 38 | Connect TeraBox | MobsterConnectStorageScreen · provider | Revised | Actual QR, centered white quiet-zone card, private window security and cancel/poll semantics. Consent unverified. | Pending |
+| 39 | Connect Backblaze | MobsterConnectStorageScreen · provider | Retained | Backblaze actual restricted key, private secure dialog and genuine prefix/evidence requirements. No shortened credential checks. | Pending |
+| 40 | Me profile | MeScreen · MobsterOwnProfileScreen | Revised | Actual avatar/count/post grid, compact library/settings actions and glass root capsule. Missing counts remain unavailable, not zero. | Pending |
+| 41 | Me library hub | MobsterNativeMeScreen | Revised | Library hub flat compact native rows, existing destinations and account options. Bottom clearance preserved. | Pending |
+| 42 | Edit profile | MeScreen · profile editor | Retained | Native editor centered actual avatar, flat display name/bio fields, Save/draft discard/IME. No fake profile. | Pending |
+| 43 | Public profile | MobsterNativeRelationshipsScreen · MobsterNativePublicProfile | Revised | Public profile actual avatar/counts/tabs and thumbnail rows; compact real post row and common header. Follow/block gates retained. | Pending |
+| 44 | Find people | MobsterNativeAccountSearch | Retained | Find people actual username directory and compact avatar rows; blank records neutral fallback. | Pending |
+| 45 | Followers | MobsterNativeRelationshipsScreen / native preferences | Revised | Follower list real avatar/account rows and header, compact row spacing/top clearance. | Pending |
+| 46 | Following | MobsterNativeRelationshipsScreen / native preferences | Revised | Following list real avatar/account rows and header, compact row spacing/top clearance. | Pending |
+| 47 | Blocked accounts | MobsterNativeRelationshipsScreen / native preferences | Revised | Blocked list real account rows and Unblock confirmation preserved; prior follows not restored. | Pending |
+| 48 | Hidden creators | MobsterNativeRelationshipsScreen / native preferences | Revised | Hidden creator preferences compact row/restore, actual identifiers when names missing. | Pending |
+| 49 | Subscriptions | MobsterNativeRelationshipsScreen / native preferences | Revised | Subscriptions compact rows and actual provider/Unfollow. No fabricated avatar or separate Following feed. | Pending |
+| 50 | Community posts | MobsterNativeCommunityScreen | Structural | Community existing tabs and real native post cards, creator/caption before media, separate actions and contextual controls. | Pending |
+| 51 | Shared post | SharedPostActivity | Structural | Shared post real deep link uses social layout with media/caption/action rows. | Pending |
+| 52 | Comments | MobsterNativeCommentScreen · proposed sheet over player | Revised | Comments title/compact thread, existing replies/like/report/delete and text/emoji/gallery/GIF composer. Signed-out/account-switched sheet provides a safe message and close action without exposing private comments or draft. No fabricated attachment. | Pending |
+| 53 | Notifications | MobsterNativeNotificationScreen | Revised | Notifications existing real actor/event list and read/dismiss context remain, compact header/list and role/owner state. | Pending |
+| 54 | Moderation queue | MobsterNativeReportQueue · role gated | Retained | Moderation queue existing compact review rows and role-gated workflow; shared row changes. Actual permissions retained. | Pending |
+| 55 | History | WatchHistoryScreen | Structural | History compact real thumbnail and combined creator/watch-time metadata, remove menu. Duration not invented. | Pending |
+| 56 | Watch later | MobsterNativeLibraryScreen · saved | Structural | Watch later same real library row and tight list/header; server remove remains. | Pending |
+| 57 | Liked videos | MobsterNativeLibraryScreen · liked | Structural | Liked videos same real shared library row and compact spacing; reaction state genuine. | Pending |
+| 58 | Disliked videos | MobsterNativeLibraryScreen · disliked | Structural | Disliked videos same real shared library row and compact spacing; no fake duration. | Pending |
+| 59 | Saved playlists | MobsterSavedPlaylists | Revised | Saved playlist native row/menu, actual saved links. No invented count. | Pending |
+| 60 | Saved music | MobsterSavedMusic | Revised | Saved music compact square artwork row, actual artist/remove; queue retained. | Pending |
+| 61 | Playlist detail | MobsterSavedPlaylists · items | Structural | Playlist detail actual extracted ordered selection rows, anchored quality with contextual sheet; saved playlist launch preserved. | Pending |
+| 62 | Downloads | VidzapScreens · DownloadsScreen | Revised | Downloads active/completed groups and actual progress/actions retained, shared row/heading changes; detailed torrent controls deliberately differ. | Pending |
+| 63 | Add torrent | VidzapScreens · proposed sheet over Downloads | Retained | Add torrent existing sheet actual magnet field, optional sequential/file controls; no fake download. | Pending |
+| 64 | Link extractor | SearchBrowserActivities · SearchActivity | Structural | Find media native URL field and real analysis/error, browser row accessible before analysis, bottom Find media action. | Pending |
+| 65 | Playlist download | SearchBrowserActivities · playlist selection | Structural | Playlist download list-first; anchored choose quality and actual counts; MP4/Download all contextual quality sheets, schedule/save/pagination. | Pending |
+| 66 | Mobster browser | BrowserActivity | Retained | Browser native blank address and History/Bookmarks rows, actual WebView navigation. | Pending |
+| 67 | Browser history | BrowserActivity · History overlay | Revised | Browser history sheet real hostname/URL instead of long raw URL alone; Clear/navigation preserved. | Pending |
+| 68 | Browser bookmarks | BrowserActivity · Bookmarks overlay | Revised | Browser bookmarks same real host + URL compact row, real saved destinations. | Pending |
+| 69 | Schedule download | DownloadScheduleSelector · download schedule overlay | Intentional difference | Schedule sheet actual Now/1h/6h/custom date and global Wi-Fi policy; no nonexistent per-download Wi-Fi mode. | Pending |
+| 70 | Settings | VidzapScreens · SettingsScreen | Structural | Settings compact flat native groups/theme pills, OS permission secondary actions inline, privacy/cache/download preferences preserved. | Pending |
+| 71 | Theme selection | VidzapScreens · Appearance filter chips | Revised | Theme selector compact borderless pills using original palette. | Pending |
+| 72 | About Mobster | VidzapScreens · AboutScreen | Retained | About product/version/project/developer/license rows, native heading; no fake metadata. | Pending |
+| 73 | Sign in | MobsterAuthenticationActivity | Revised | Native signed-out header/action spacing, existing passkey/password/legacy migration and error gates untouched. | Pending |
+| 74 | Create account | MobsterAuthenticationActivity · registration | Intentional difference | Passkey creation uses server-generated temporary username, not illustrated user-entered username; actual provider flow and anchored button. | Pending |
+| 75 | Password sign-in | MobsterAuthenticationActivity · password | Revised | Integrated password fields/validation, bottom primary Sign in/Create account; session behavior unchanged. | Pending |
+| 76 | Account security | MobsterAuthenticationActivity · account management | Retained | Account security actual profile/credentials/add/remove/password flow. Mock simplified method navigation not fully identical; reauthentication preserved. | Pending |
+| 77 | Confirm identity | MobsterAuthenticationActivity · confirmation | Retained | Full-screen identity confirmation actual supported password/passkey cases and bottom Confirm. No false identity success. | Pending |
+| 78 | Music offline options | MobsterMusicOfflinePolicyDialog | Intentional difference | Listener downloads actual creator policy requires rights evidence/attestation/review; not cosmetic allow/no-allow toggle. | Pending |
+| 79 | Search filters | DiscoverySearchActivity · provider filter overlay | Retained | Existing optional result-filter sheet displays only actually discovered providers, automatic retrieval unchanged. No provider-only architecture. | Pending |
+| 80 | Add comment media | MobsterNativeCommentScreen · attachment picker | Revised | Comment attachment existing Gallery/My uploads/GIF routes, compact shared row and genuine picker. Provider production may remain gated. | Pending |
+| 81 | Video · rights not yet confirmed | MobsterNativeUploadsScreen · rights-gated selected state | Structural | Real selected video preview and anchored disabled upload until agreement/storage/file checks. | Pending |
+| 82 | Post · keyboard open | MobsterNativeCommunityScreen · keyboard design state | Retained | Native composer IME padding and preserved draft. Keyboard only from Android, not baked. | Pending |
 
-| # | Reference state | Existing runtime source | Target visual treatment | Device check |
-|---:|---|---|---|---|
-| 01 | Home | MainActivity · HomeDashboard | Thumbnail color fades behind metadata and actions. The only Search launcher is here. | Pending |
-| 02 | Discover | ShortsFeedScreen | Immersive media scrim | Pending |
-| 03 | Search | DiscoverySearchActivity | Solid search field and calm, readable result surface. | Pending |
-| 04 | Search results | DiscoverySearchActivity | Solid search field and calm, readable result surface. | Pending |
-| 05 | Videos & playlists | DiscoverySearchActivity | Solid search field and calm, readable result surface. | Pending |
-| 06 | Search Shorts | DiscoverySearchActivity | Solid search field and calm, readable result surface. | Pending |
-| 07 | Search Live | DiscoverySearchActivity | Solid search field and calm, readable result surface. | Pending |
-| 08 | Search people | DiscoverySearchActivity | Solid search field and calm, readable result surface. | Pending |
-| 09 | Live rooms | DiscoverySearchActivity · live rooms | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 10 | Live room | MobsterCommunityLiveRooms | Content-edge tint | Pending |
-| 11 | Movies catalogue | StremioCatalogueScreen | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 12 | Catalogue title | StremioCatalogueScreen · title detail | Content-edge tint | Pending |
-| 13 | Video player | NativeWatchScreen | Content-edge tint | Pending |
-| 14 | Persistent mini-player | MainActivity · MobsterPlaybackMiniPlayer | Content-edge tint, Translucent navigation fill | Pending |
-| 15 | Fullscreen playback | NativeWatchScreen · fullscreen | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 16 | Video quality | NativeWatchScreen · Video quality | Content-edge tint, Translucent sheet fill | Pending |
-| 17 | Subtitle track | NativeWatchScreen · Subtitle track | Content-edge tint, Translucent sheet fill | Pending |
-| 18 | Playback speed | NativeWatchScreen · Playback speed | Content-edge tint, Translucent sheet fill | Pending |
-| 19 | Download options | NativeWatchScreen · DownloadOptionsSheet | Content-edge tint, Translucent sheet fill | Pending |
-| 20 | Player options | NativeWatchScreen · Player options | Content-edge tint, Translucent sheet fill | Pending |
-| 21 | Music | MobsterMusicLibrary | Artwork fade, Translucent navigation fill | Pending |
-| 22 | Music library | MobsterMusicLibrary | Translucent navigation fill | Pending |
-| 23 | Music playlists | MobsterMusicLibrary | Translucent navigation fill | Pending |
-| 24 | Music search | MobsterMusicLibrary | Solid search field and calm, readable result surface. | Pending |
-| 25 | Music creators | MobsterMusicLibrary | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 26 | Offline music | MobsterMusicLibrary | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 27 | Music player | MusicNowPlayingScreen | Artwork fade | Pending |
-| 28 | Music queue | MusicNowPlayingScreen · Playing next | Artwork fade, Translucent sheet fill | Pending |
-| 29 | Track details | MusicNowPlayingScreen · details | Artwork fade, Translucent sheet fill | Pending |
-| 30 | Create | MobsterCreateSheet | Content-edge tint, Translucent sheet fill, Translucent navigation fill | Pending |
-| 31 | Upload video | MobsterNativeUploadsScreen · create mode | Content-edge tint | Pending |
-| 32 | Upload photo | MobsterNativeUploadsScreen · create mode | Content-edge tint | Pending |
-| 33 | Upload audio | MobsterNativeUploadsScreen · create mode | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 34 | Write a post | MobsterNativeCommunityScreen · composer | Artwork fade | Pending |
-| 35 | Live studio | MobsterCreateScreen · MobsterLiveStudio | Content-edge tint | Pending |
-| 36 | My uploads | MobsterNativeUploadsScreen | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 37 | Connect storage | MobsterConnectStorageScreen | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 38 | Connect TeraBox | MobsterConnectStorageScreen · provider | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 39 | Connect Backblaze | MobsterConnectStorageScreen · provider | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 40 | Me profile | MeScreen · MobsterOwnProfileScreen | Translucent navigation fill | Pending |
-| 41 | Me library hub | MobsterNativeMeScreen | Translucent navigation fill | Pending |
-| 42 | Edit profile | MeScreen · profile editor | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 43 | Public profile | MobsterNativeRelationshipsScreen · MobsterNativePublicProfile | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 44 | Find people | MobsterNativeAccountSearch | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 45 | Followers | MobsterNativeRelationshipsScreen / native preferences | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 46 | Following | MobsterNativeRelationshipsScreen / native preferences | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 47 | Blocked accounts | MobsterNativeRelationshipsScreen / native preferences | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 48 | Hidden creators | MobsterNativeRelationshipsScreen / native preferences | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 49 | Subscriptions | MobsterNativeRelationshipsScreen / native preferences | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 50 | Community posts | MobsterNativeCommunityScreen | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 51 | Shared post | SharedPostActivity | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 52 | Comments | MobsterNativeCommentScreen · proposed sheet over player | Content-edge tint, Translucent sheet fill | Pending |
-| 53 | Notifications | MobsterNativeNotificationScreen | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 54 | Moderation queue | MobsterNativeReportQueue · role gated | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 55 | History | WatchHistoryScreen | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 56 | Watch later | MobsterNativeLibraryScreen · saved | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 57 | Liked videos | MobsterNativeLibraryScreen · liked | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 58 | Disliked videos | MobsterNativeLibraryScreen · disliked | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 59 | Saved playlists | MobsterSavedPlaylists | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 60 | Saved music | MobsterSavedMusic | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 61 | Playlist detail | MobsterSavedPlaylists · items | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 62 | Downloads | VidzapScreens · DownloadsScreen | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 63 | Add torrent | VidzapScreens · proposed sheet over Downloads | Translucent sheet fill | Pending |
-| 64 | Link extractor | SearchBrowserActivities · SearchActivity | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 65 | Playlist download | SearchBrowserActivities · playlist selection | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 66 | Mobster browser | BrowserActivity | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 67 | Browser history | BrowserActivity · History overlay | Translucent sheet fill | Pending |
-| 68 | Browser bookmarks | BrowserActivity · Bookmarks overlay | Translucent sheet fill | Pending |
-| 69 | Schedule download | DownloadScheduleSelector · download schedule overlay | Translucent sheet fill | Pending |
-| 70 | Settings | VidzapScreens · SettingsScreen | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 71 | Theme selection | VidzapScreens · Appearance filter chips | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 72 | About Mobster | VidzapScreens · AboutScreen | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 73 | Sign in | MobsterAuthenticationActivity | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 74 | Create account | MobsterAuthenticationActivity · registration | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 75 | Password sign-in | MobsterAuthenticationActivity · password | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 76 | Account security | MobsterAuthenticationActivity · account management | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 77 | Confirm identity | MobsterAuthenticationActivity · confirmation | Quiet theme surface; no tint where media is not the focus. | Pending |
-| 78 | Music offline options | MobsterMusicOfflinePolicyDialog | Artwork fade, Translucent sheet fill | Pending |
-| 79 | Search filters | DiscoverySearchActivity · provider filter overlay | Translucent sheet fill | Pending |
-| 80 | Add comment media | MobsterNativeCommentScreen · attachment picker | Content-edge tint, Translucent sheet fill | Pending |
-| 81 | Video · rights not yet confirmed | MobsterNativeUploadsScreen · rights-gated selected state | Content-edge tint | Pending |
-| 82 | Post · keyboard open | MobsterNativeCommunityScreen · keyboard design state | Artwork fade | Pending |
+## Release gates
 
-## Scope and validation gates
-
-- Build only after the pending source is consolidated; no individual GitHub workflow or APK for each patch.
-- Verify native layouts at handset size in both modes: font scaling, 48dp targets, nav insets, keyboard, reduced motion, scroll tail clearance, loading/empty/error/offline, role and provider gating.
-- Test real media, queue, playback and navigation; do not use reference artwork or fake posts/results to fill empty states.
-- Native backdrop blur is not claimed by a static mockup; the current low-cost clear capsule and localized contrast backing are real alpha compositing with opaque control foregrounds. Actual moving-media readability and performance require device verification.
-- Maintain one shared Search launch route and no duplicate detail navigation bars. Preserve actual account identity, service ownership, download permissions, session isolation, and safety contracts.
-
-
-## Source review evidence and deliberate differences
-
-- All 82 reference states were mapped and their light/dark designs reviewed across the native Explore, playback/music, creation/storage, social/library and utility/account groups. The integrated source revision uses real dynamic content and shared components; the reference photographs and identifiers are not app assets.
-- State 08 now uses the actual signed-in Mobster username directory within the existing Search activity, with its real public-profile flow. Account queries are isolated from video search history, provider requests, and video ranking.
-- State 14 preserves the existing single native draggable video surface and its playback ownership instead of converting it to the reference’s exact horizontal video strip; compact Music uses the shared glass background and preserves its gestures and controls.
-- State 35 offers the actual authorized live-room scheduling/camera preview flow; starting an encoder-backed live session remains permission and provider gated.
-- States 37–39 retain the secure TeraBox/Backblaze account and upload gates. No fake connected storage, unlimited quota, or provider approval is implied.
-- Legacy text/audio profile content retains the appropriate playable layout; no fabricated public profile counts or saved playlist quantities. Existing backend-provided availability is used.
-- State 69 preserves the existing global Wi-Fi policy and actual immediate/1h/6h/custom scheduling. State 74 does not imply the user can select a passkey-signup name before the existing server automatically generates a temporary username.
-- Root clear shell is 36% and 42% opaque, with localized opaque-foreground contrast backing; calculated worst-case standard sRGB text contrast is 7.24:1 light and 5.40:1 dark. Selected red icon contrast is 3.70:1 and 3.49:1. These are source color calculations, not a moving-media device test.
-- Actual video frame backdrop blur is deliberately not claimed. No new blur dependency was added to the existing Compose toolchain without compilation evidence; the implemented alpha-based fallback keeps overlay content sharp. Runtime blur and exact horizontal video mini geometry remain visual validation work.
-- Static syntax parser diagnostics did not increase relative to the prior combined source after normalizing catch/finally line breaks for the parser; this is not equivalent to a Kotlin/Android compile. Source checks preserve navigation destinations, People account boundaries, post actions, queue, download and owner/security gates.
-- No new workflows, APK artifacts, production changes or migrations performed for the redesign.
+- Android local verification (Dec 25, 18:40 UTC): `:app:compileDebugKotlin` succeeded; `:app:testDebugUnitTest --tests '*NativePostTest' --tests '*MobsterPlayerMotionTest'` succeeded with 19/19 tests (7 native-post/Compose tests, 12 player geometry/motion tests). An initial test exposed an empty signed-out comment sheet; its corrected safe dismissible state passed. No APK or CI workflow was triggered. Actual physical visual verification remains a separate gate.
+- Capture all accessible 82 runtime states on phone in light/dark. Use actual permitted media/account data; inaccessible states must be marked blocked rather than faked. Check font scale, touch targets, scroll/keyboard/gesture, media fit, transitions, loading/error/empty/offline. Verify root tail clearance and mini-player tap/pass-through/focus.
+- Haze 1.7.0 pinned for existing Compose BOM; exact Maven source API inspected. Captures only app scene via hazeSource and draws background via hazeEffect; icons opaque. Android pre-12 documented scrim fallback. Real Android view video surfaces and different Compose roots cannot be claimed as captured frames; compact watch overlay uses local translucency. Readability, animation and GPU cost await device test.
+- Preserve public access/consent, owner identity, secure QR/key dialog, provider status, media permissions, app data, queue and service ownership. No backend, credential or build configuration change except Haze dependency.
+- Build one reviewed candidate after confirmed passkey and UI source gates. No duplicate APK/CI jobs. Do not mark 82-state fidelity complete without actual screenshots.

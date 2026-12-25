@@ -1272,8 +1272,8 @@ private fun DiscoverySearchScreen(
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 decorationBox = { innerTextField ->
                     Surface(
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                            .shadow(3.dp, RoundedCornerShape(24.dp)),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                            .shadow(1.dp, RoundedCornerShape(24.dp)),
                         shape = RoundedCornerShape(24.dp),
                         // The search fill is fully opaque in both modes; the shadow alone separates it.
                         color = if (MaterialTheme.colorScheme.background.luminance() > .5f) Color.White
@@ -1948,8 +1948,7 @@ private fun SearchResultCard(
         return
     }
     val context = LocalContext.current
-    val aspect = if (item.width > 0 && item.height > 0)
-        (item.width.toFloat() / item.height).coerceIn(.45f, 2.4f) else 16f / 9f
+    val aspect = 16f / 9f
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = MobsterCorners.card, bottomEnd = MobsterCorners.card),
@@ -1983,7 +1982,7 @@ private fun SearchResultCard(
                 }
                 }
             }
-            Column(Modifier.fillMaxWidth().mobsterAmbientThumbnail(item.thumbnail)
+            Column(Modifier.fillMaxWidth()
                 .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(item.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,

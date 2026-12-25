@@ -733,13 +733,13 @@ fun SettingsScreen(
                             modifier = Modifier.heightIn(min = MobsterTouchTarget.minimum),
                             selected = themeMode == value,
                             onClick = { onThemeModeChange(value) },
-                            label = {
-                                Text(
-                                    label,
-                                    maxLines = 1,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                                )
-                            }
+                            border = null,
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = .14f),
+                                selectedLabelColor = MaterialTheme.colorScheme.primary),
+                            label = { Text(label, maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
                         )
                     }
                 }
@@ -823,16 +823,11 @@ fun SettingsScreen(
                     })
                 }
             )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-            Text(
-                if (accessibilityEnabled) "Accessibility service is enabled." else "Accessibility service needs to be enabled in Android Settings.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            SettingsPreferenceRow(
+                if (accessibilityEnabled) "Review accessibility access" else "Enable accessibility detection",
+                if (accessibilityEnabled) "Android settings" else "Optional · permission required",
+                onClick = { requestAccessibilitySetup() }
             )
-            androidx.compose.material3.Button(
-                onClick = { requestAccessibilitySetup() },
-                modifier = Modifier.fillMaxWidth()
-            ) { Text(if (accessibilityEnabled) "Review accessibility access" else "Enable accessibility detection") }
         }
 
         val recommendationOwner by MobsterSession.accountId.collectAsState()
@@ -908,7 +903,8 @@ private fun SettingsPreferenceRow(
         "About Mobster" -> Icons.Outlined.Info
         else -> Icons.Outlined.Settings
     }
-    MobsterListRow(icon, title, subtitle = summary, onClick = onClick, trailing = trailing)
+    MobsterListRow(icon, title, subtitle = summary, onClick = onClick, trailing = trailing,
+        horizontalPadding = 0.dp)
 }
 
 @Composable

@@ -62,7 +62,7 @@ internal fun MobsterNativeNotificationScreen(owner: String, onBack: () -> Unit) 
         load()
     }
 
-    Column(Modifier.fillMaxSize().padding(MobsterSpacing.md),
+    Column(Modifier.fillMaxSize().padding(horizontal = MobsterSpacing.md),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         MobsterV3SocialHeader("Notifications", onBack, trailing = {
             IconButton(enabled = !busy, onClick = { run { load() } }) { Icon(Icons.Outlined.Refresh, "Refresh") }

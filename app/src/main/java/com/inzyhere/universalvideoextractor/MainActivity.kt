@@ -1,5 +1,7 @@
 package com.inzyhere.universalvideoextractor
 
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import android.app.Activity
 import android.content.ContentValues
 import android.content.Intent
@@ -599,6 +601,8 @@ private fun ExtractorScreen(
         if (activeTab != 5) meRootSurface = true
         if (activeTab != 12) musicRootSurface = true
     }
+    val backdrop = rememberHazeState()
+    CompositionLocalProvider(LocalMobsterBackdrop provides backdrop) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
@@ -629,7 +633,7 @@ private fun ExtractorScreen(
         Box(Modifier.fillMaxSize()) {
         // Home and Music lists scroll behind the floating capsules. Other destinations
         // retain their existing safe layout clearance for fixed or unaudited content.
-        Box(Modifier.fillMaxSize().padding(bottom = if (musicMiniVisible && activeTab !in setOf(0, 2, 12, 13) && !(activeTab == 5 && meRootSurface))
+        Box(Modifier.fillMaxSize().then(if (showBottomNavigation || musicMiniVisible) Modifier.hazeSource(backdrop) else Modifier).padding(bottom = if (musicMiniVisible && activeTab !in setOf(0, 2, 12, 13) && !(activeTab == 5 && meRootSurface))
             MobsterMusicMiniPlayerHeight else 0.dp)) {
         CompositionLocalProvider(LocalMobsterFeedNavigation provides feedNavigation) {
         key(feedNavigation) {
@@ -788,6 +792,7 @@ private fun ExtractorScreen(
             )
         }
         }
+    }
     }
 }
 

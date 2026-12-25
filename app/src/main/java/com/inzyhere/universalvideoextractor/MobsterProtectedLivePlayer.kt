@@ -190,7 +190,7 @@ private fun ActiveLivePlayer(player: ExoPlayer, owner: String, room: MobsterNati
         if (error == null) {
             if (immersive) {
                 val mediaHeight = minOf(maxWidth * (9f / 16f), maxHeight * (if (maxHeight < 440.dp) .32f else .45f))
-                Column(Modifier.fillMaxSize().background(Color(0xFF0C0F14)).statusBarsPadding().padding(top = 56.dp)) {
+                Column(Modifier.fillMaxSize().background(MobsterPalette.DarkBackground).statusBarsPadding().padding(top = 56.dp)) {
                     Box(Modifier.fillMaxWidth().height(mediaHeight).background(Color.Black)) {
                         AndroidView(factory = { ctx -> LiveSwipePlayerView(ctx) },
                             modifier = Modifier.fillMaxSize(),
@@ -202,7 +202,7 @@ private fun ActiveLivePlayer(player: ExoPlayer, owner: String, room: MobsterNati
                                 modifier = Modifier.fillMaxSize(), compact = true)
                         }
                     }
-                    MaterialTheme(colorScheme = darkColorScheme(primary = MobsterPalette.BrandRed)) {
+                    VidzapTheme(darkMode = true) {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
                             Text(room.title, color = Color.White, style = MaterialTheme.typography.titleLarge,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)

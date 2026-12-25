@@ -184,7 +184,7 @@ internal fun HistoryRow(entry: WatchHistoryEntry, onPlay: () -> Unit, onRemove: 
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
         Surface(
             onClick = onPlay,
-            modifier = Modifier.size(width = 112.dp, height = 66.dp).clip(RoundedCornerShape(MobsterCorners.control)),
+            modifier = Modifier.size(width = 106.dp, height = 60.dp).clip(RoundedCornerShape(8.dp)),
             color = MaterialTheme.colorScheme.surfaceVariant
         ) {
             val nativeFrame = if (MobsterCommunityMedia.isReference(entry.url)) nativePoster(entry.url) else null
@@ -192,16 +192,16 @@ internal fun HistoryRow(entry: WatchHistoryEntry, onPlay: () -> Unit, onRemove: 
             else if (entry.thumbnail.isNotBlank()) AsyncImage(entry.thumbnail, entry.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             else Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.History, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
-        Column(Modifier.weight(1f).clickable(onClick = onPlay), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(Modifier.weight(1f).heightIn(min = 60.dp).clickable(onClick = onPlay),
+            verticalArrangement = Arrangement.Center) {
             Text(entry.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (entry.uploader.isNotBlank()) {
-                Text(entry.uploader,
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Text(SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(entry.watchedAt)),
-                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val metadata = listOf(entry.uploader.ifBlank { entry.platform },
+                SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(entry.watchedAt)))
+                .filter { it.isNotBlank() }.joinToString(" · ")
+            Text(metadata, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
         }
         Box {
             IconButton(onClick = { expanded = true }) { Icon(Icons.Outlined.MoreVert, "History item options") }

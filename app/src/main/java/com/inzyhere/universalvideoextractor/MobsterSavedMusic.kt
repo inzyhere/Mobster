@@ -138,17 +138,17 @@ internal fun MobsterSavedMusicScreen(owner: String, onBack: () -> Unit) {
             finally { opening = false }
         }
     }
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         MobsterV3SocialHeader("Saved music", onBack)
         if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
         if (opening) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (rows.isEmpty()) Text("No saved music yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             items(rows, key = { it.url }) { track ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f).clickable(enabled = !opening) { open(track) },
+                    Row(Modifier.weight(1f).heightIn(min = 56.dp).clickable(enabled = !opening) { open(track) },
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Surface(Modifier.size(50.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(7.dp),
+                        Surface(Modifier.size(44.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(7.dp),
                             color = MaterialTheme.colorScheme.background) {
                             if (track.thumbnail.isNotBlank()) AsyncImage(track.thumbnail, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                             else Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.MusicNote, null, tint = MaterialTheme.colorScheme.onBackground) }

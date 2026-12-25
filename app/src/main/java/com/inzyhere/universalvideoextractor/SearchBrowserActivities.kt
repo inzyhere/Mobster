@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
 package com.inzyhere.universalvideoextractor
 
 import android.content.ClipboardManager
@@ -612,10 +614,7 @@ class SearchActivity : ComponentActivity() {
                         )
                         }
                         Text(status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (
-                            !analyzing && status.contains("anti-bot verification", ignoreCase = true) &&
-                            (link.contains("youtube.com", ignoreCase = true) || link.contains("youtu.be", ignoreCase = true))
-                        ) {
+                        if (!analyzing && !openingPlaylist) {
                             MobsterListRow(Icons.Outlined.Language, "Open in Mobster Browser", onClick = {
                                 startActivity(Intent(this@SearchActivity, BrowserActivity::class.java).apply {
                                     putExtra(BrowserActivity.EXTRA_START_URL, link)
@@ -631,109 +630,6 @@ class SearchActivity : ComponentActivity() {
                         }
                         if (playlistEntries.isNotEmpty()) {
                             Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                            OutlinedButton(
-                                onClick = { showSingleFileQuality = true },
-                                enabled = !playlistQueueing && !analyzing,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Icon(Icons.Outlined.Download, null)
-                                Spacer(Modifier.padding(horizontal = 4.dp))
-                                Text("Download complete playlist as one MP4")
-                            }
-                            if (showSingleFileQuality) {
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(MobsterCorners.card),
-                                    color = MaterialTheme.colorScheme.surfaceVariant
-                                ) {
-                                    Column(
-                                        Modifier.padding(MobsterSpacing.md),
-                                        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
-                                    ) {
-                                        Text(
-                                            "Choose video quality",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        Text(
-                                            "Mobster downloads the playlist in order, uses the best common quality (up to 1080p), normalizes the videos and combines them into one MP4. It can take longer and needs extra free storage. The limit is 1,000 videos.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        listOf("Best available", "1080p", "720p", "480p", "360p").forEach { quality ->
-                                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                                RadioButton(
-                                                    selected = playlistQuality == quality,
-                                                    onClick = { playlistQuality = quality }
-                                                )
-                                                Text(quality, style = MaterialTheme.typography.bodyMedium)
-                                            }
-                                        }
-                                        Button(
-                                            onClick = {
-                                                queueSingleFilePlaylist(playlistQuality)
-                                                showSingleFileQuality = false
-                                            },
-                                            enabled = !playlistQueueing && resolvedUrl.isNotBlank(),
-                                            modifier = Modifier.fillMaxWidth().height(52.dp)
-                                        ) {
-                                            if (playlistQueueing) {
-                                                CircularProgressIndicator(Modifier.height(18.dp), strokeWidth = 2.dp)
-                                            } else {
-                                                Icon(Icons.Outlined.Download, null)
-                                            }
-                                            Spacer(Modifier.padding(horizontal = 4.dp))
-                                            Text("Download as one MP4")
-                                        }
-                                        OutlinedButton(
-                                            onClick = { showSingleFileQuality = false },
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Text("Cancel")
-                                        }
-                                    }
-                                }
-                            }
-                            Button(
-                                onClick = {
-                                    selectedPlaylistUrls = playlistEntries.map { it.url }.toSet()
-                                    showPlaylistQuality = true
-                                },
-                                enabled = !playlistQueueing && !analyzing && !playlistLoadingMore && !playlistHasMore,
-                                modifier = Modifier.fillMaxWidth().height(54.dp)
-                            ) {
-                                Icon(Icons.Outlined.Download, null)
-                                Spacer(Modifier.padding(horizontal = 4.dp))
-                                Text(if (playlistLoadingMore || playlistHasMore) "Loading playlist…" else "Download all (${if (playlistTotalCount > 0) playlistTotalCount else playlistEntries.size})")
-                            }
-                            if (showPlaylistQuality) {
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(MobsterCorners.card),
-                                    color = MaterialTheme.colorScheme.surfaceVariant
-                                ) {
-                                    Column(Modifier.padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
-                                        Text("Choose download quality", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                        listOf("Best available", "1080p", "720p", "480p", "360p", "Audio only").forEach { quality ->
-                                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                                RadioButton(selected = playlistQuality == quality, onClick = { playlistQuality = quality })
-                                                Text(quality, style = MaterialTheme.typography.bodyMedium)
-                                            }
-                                        }
-                                        Button(
-                                            onClick = { queueSelectedPlaylist(playlistQuality); showPlaylistQuality = false },
-                                            enabled = selectedPlaylistUrls.isNotEmpty() && !playlistQueueing,
-                                            modifier = Modifier.fillMaxWidth().height(52.dp)
-                                        ) {
-                                            if (playlistQueueing) CircularProgressIndicator(Modifier.height(18.dp), strokeWidth = 2.dp)
-                                            else Icon(Icons.Outlined.Download, null)
-                                            Spacer(Modifier.padding(horizontal = 4.dp))
-                                            Text("Download ${selectedPlaylistUrls.size} videos")
-                                        }
-                                        OutlinedButton(onClick = { showPlaylistQuality = false }, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
-                                    }
-                                }
-                            }
                             Text(
                                 if (playlistTotalCount > playlistEntries.size) {
                                     "Showing first ${playlistEntries.size} of ${playlistTotalCount} videos · ${selectedPlaylistUrls.size} selected"
@@ -744,18 +640,18 @@ class SearchActivity : ComponentActivity() {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                OutlinedButton(
+                                androidx.compose.material3.TextButton(
                                     onClick = { selectedPlaylistUrls = playlistEntries.map { it.url }.toSet() },
                                     enabled = selectedPlaylistUrls.size != playlistEntries.size
                                 ) { Text("Select all") }
-                                OutlinedButton(
+                                androidx.compose.material3.TextButton(
                                     onClick = { selectedPlaylistUrls = emptySet() },
                                     enabled = selectedPlaylistUrls.isNotEmpty()
                                 ) { Text("Clear") }
                             }
                             if (isProbablePlaylistUrl(resolvedUrl)) {
                                 val alreadySaved = savedPlaylists.any { it.url == resolvedUrl }
-                                OutlinedButton(onClick = {
+                                androidx.compose.material3.TextButton(onClick = {
                                     savedPlaylists = MobsterSavedPlaylists.toggle(this@SearchActivity, playlistOwner,
                                         MobsterSavedPlaylist(resolvedUrl, title.ifBlank { "Playlist" },
                                             playlistEntries.firstOrNull()?.thumbnail.orEmpty()))
@@ -825,19 +721,110 @@ class SearchActivity : ComponentActivity() {
                                     Text(if (playlistLoadingMore) "Loading more…" else "Load next 30 videos")
                                 }
                             }
-                            Button(
-                                onClick = { showPlaylistQuality = true },
-                                enabled = selectedPlaylistUrls.isNotEmpty() && !playlistQueueing && !analyzing,
+                            androidx.compose.material3.TextButton(
+                                onClick = { showSingleFileQuality = true },
+                                enabled = !playlistQueueing && !analyzing,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                if (playlistQueueing) CircularProgressIndicator(Modifier.height(18.dp), strokeWidth = 2.dp)
-                                else Icon(Icons.Outlined.Download, null)
+                                Icon(Icons.Outlined.Download, null)
                                 Spacer(Modifier.padding(horizontal = 4.dp))
-                                Text(
-                                    if (playlistQueueing) "Preparing downloads…"
-                                    else "Choose download quality (${selectedPlaylistUrls.size})"
-                                )
+                                Text("Download complete playlist as one MP4")
                             }
+                            if (showSingleFileQuality) {
+                                androidx.compose.material3.ModalBottomSheet(
+                                    onDismissRequest = { showSingleFileQuality = false },
+                                    containerColor = MaterialTheme.colorScheme.background,
+                                    contentColor = MaterialTheme.colorScheme.onBackground
+                                ) {
+                                    Column(
+                                        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(MobsterSpacing.md),
+                                        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
+                                    ) {
+                                        Text(
+                                            "Choose video quality",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            "Mobster downloads the playlist in order, uses the best common quality (up to 1080p), normalizes the videos and combines them into one MP4. It can take longer and needs extra free storage. The limit is 1,000 videos.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        listOf("Best available", "1080p", "720p", "480p", "360p").forEach { quality ->
+                                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                                RadioButton(
+                                                    selected = playlistQuality == quality,
+                                                    onClick = { playlistQuality = quality }
+                                                )
+                                                Text(quality, style = MaterialTheme.typography.bodyMedium)
+                                            }
+                                        }
+                                        Button(
+                                            onClick = {
+                                                queueSingleFilePlaylist(playlistQuality)
+                                                showSingleFileQuality = false
+                                            },
+                                            enabled = !playlistQueueing && resolvedUrl.isNotBlank(),
+                                            modifier = Modifier.fillMaxWidth().height(52.dp)
+                                        ) {
+                                            if (playlistQueueing) {
+                                                CircularProgressIndicator(Modifier.height(18.dp), strokeWidth = 2.dp)
+                                            } else {
+                                                Icon(Icons.Outlined.Download, null)
+                                            }
+                                            Spacer(Modifier.padding(horizontal = 4.dp))
+                                            Text("Download as one MP4")
+                                        }
+                                        OutlinedButton(
+                                            onClick = { showSingleFileQuality = false },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("Cancel")
+                                        }
+                                    }
+                                }
+                            }
+                            androidx.compose.material3.TextButton(
+                                onClick = {
+                                    selectedPlaylistUrls = playlistEntries.map { it.url }.toSet()
+                                    showPlaylistQuality = true
+                                },
+                                enabled = !playlistQueueing && !analyzing && !playlistLoadingMore && !playlistHasMore,
+                                modifier = Modifier.fillMaxWidth().height(54.dp)
+                            ) {
+                                Icon(Icons.Outlined.Download, null)
+                                Spacer(Modifier.padding(horizontal = 4.dp))
+                                Text(if (playlistLoadingMore || playlistHasMore) "Loading playlist…" else "Download all (${if (playlistTotalCount > 0) playlistTotalCount else playlistEntries.size})")
+                            }
+                            if (showPlaylistQuality) {
+                                androidx.compose.material3.ModalBottomSheet(
+                                    onDismissRequest = { showPlaylistQuality = false },
+                                    containerColor = MaterialTheme.colorScheme.background,
+                                    contentColor = MaterialTheme.colorScheme.onBackground
+                                ) {
+                                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
+                                        Text("Choose download quality", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                        listOf("Best available", "1080p", "720p", "480p", "360p", "Audio only").forEach { quality ->
+                                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                                RadioButton(selected = playlistQuality == quality, onClick = { playlistQuality = quality })
+                                                Text(quality, style = MaterialTheme.typography.bodyMedium)
+                                            }
+                                        }
+                                        Button(
+                                            onClick = { queueSelectedPlaylist(playlistQuality); showPlaylistQuality = false },
+                                            enabled = selectedPlaylistUrls.isNotEmpty() && !playlistQueueing,
+                                            modifier = Modifier.fillMaxWidth().height(52.dp)
+                                        ) {
+                                            if (playlistQueueing) CircularProgressIndicator(Modifier.height(18.dp), strokeWidth = 2.dp)
+                                            else Icon(Icons.Outlined.Download, null)
+                                            Spacer(Modifier.padding(horizontal = 4.dp))
+                                            Text("Download ${selectedPlaylistUrls.size} videos")
+                                        }
+                                        OutlinedButton(onClick = { showPlaylistQuality = false }, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
+                                    }
+                                }
+                            }
+
                         }
                         if (formats.isNotEmpty()) {
                             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -857,6 +844,22 @@ class SearchActivity : ComponentActivity() {
                         if (attempted && formats.isEmpty() && playlistEntries.isEmpty() && !analyzing) {
                             Text("If the source requires sign-in, uses DRM, or hides its media URL, Mobster may not be able to extract it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        }
+                        if (playlistEntries.isNotEmpty()) {
+                            Button(
+                                onClick = { showPlaylistQuality = true },
+                                enabled = selectedPlaylistUrls.isNotEmpty() && !playlistQueueing && !analyzing,
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(bottom = 8.dp),
+                                shape = RoundedCornerShape(24.dp)
+                            ) {
+                                if (playlistQueueing) CircularProgressIndicator(Modifier.height(18.dp), strokeWidth = 2.dp)
+                                else Icon(Icons.Outlined.Download, null)
+                                Spacer(Modifier.padding(horizontal = 4.dp))
+                                Text(
+                                    if (playlistQueueing) "Preparing downloads…"
+                                    else "Choose download quality (${selectedPlaylistUrls.size})"
+                                )
+                            }
                         }
                         if (!openingPlaylist) {
                         Button(onClick = { analyzeLink() }, enabled = !analyzing && link.isNotBlank(), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(bottom = 8.dp), shape = RoundedCornerShape(24.dp)) {

@@ -1243,40 +1243,10 @@ private fun ShortVideoPage(
             }
         }
         Column(
-            Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 100.dp + navTailClearance),
+            Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 92.dp + navTailClearance),
             verticalArrangement = Arrangement.spacedBy(4.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            ShortActionButton(
-                Icons.Outlined.ClosedCaption,
-                if (subtitlesEnabled) "Turn subtitles off" else "Turn subtitles on",
-                selected = subtitlesEnabled,
-                selectedColor = MobsterPalette.BrandRed
-            ) {
-                val player = playbackCoordinator.player
-                val hasTextTracks = runCatching {
-                    player.currentTracks.groups.any { group ->
-                        group.type == androidx.media3.common.C.TRACK_TYPE_TEXT &&
-                            group.isSupported && group.length > 0
-                    }
-                }.getOrDefault(false)
-                if (!hasTextTracks) {
-                    Toast.makeText(context, "No subtitles available for this video.", Toast.LENGTH_SHORT).show()
-                } else {
-                    runCatching {
-                        val nextEnabled = !subtitlesEnabled
-                        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                            .setTrackTypeDisabled(
-                                androidx.media3.common.C.TRACK_TYPE_TEXT,
-                                !nextEnabled
-                            ).build()
-                        subtitlesEnabled = nextEnabled
-                    }.onFailure {
-                        android.util.Log.w("MobsterShorts", "Could not toggle subtitles on the active player type=${it.javaClass.simpleName}")
-                        Toast.makeText(context, "Subtitle controls are temporarily unavailable.", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
             ShortActionButton(
                 if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                 "Like", liked, MobsterPalette.BrandRed
@@ -1311,7 +1281,9 @@ private fun ShortVideoPage(
                     Toast.makeText(context, "Unable to share this video.", Toast.LENGTH_SHORT).show()
                 }
             }
-            Box {
+
+        }
+        Box(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(end = 8.dp)) {
                 ShortActionButton(Icons.Outlined.MoreVert, "More actions") {
                     moreExpanded = true
                 }
@@ -1319,6 +1291,35 @@ private fun ShortVideoPage(
                     expanded = moreExpanded,
                     onDismissRequest = { moreExpanded = false }
                 ) {
+                    DropdownMenuItem(
+                        text = { Text(if (subtitlesEnabled) "Turn subtitles off" else "Turn subtitles on") },
+                        leadingIcon = { Icon(Icons.Outlined.ClosedCaption, null) },
+                        onClick = {
+                            moreExpanded = false
+                val player = playbackCoordinator.player
+                val hasTextTracks = runCatching {
+                    player.currentTracks.groups.any { group ->
+                        group.type == androidx.media3.common.C.TRACK_TYPE_TEXT &&
+                            group.isSupported && group.length > 0
+                    }
+                }.getOrDefault(false)
+                if (!hasTextTracks) {
+                    Toast.makeText(context, "No subtitles available for this video.", Toast.LENGTH_SHORT).show()
+                } else {
+                    runCatching {
+                        val nextEnabled = !subtitlesEnabled
+                        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                            .setTrackTypeDisabled(
+                                androidx.media3.common.C.TRACK_TYPE_TEXT,
+                                !nextEnabled
+                            ).build()
+                        subtitlesEnabled = nextEnabled
+                    }.onFailure {
+                        android.util.Log.w("MobsterShorts", "Could not toggle subtitles on the active player type=${it.javaClass.simpleName}")
+                        Toast.makeText(context, "Subtitle controls are temporarily unavailable.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                        })
                     DropdownMenuItem(
                         text = { Text(if (muted) "Unmute" else "Mute") },
                         leadingIcon = { Icon(if (muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp, null) },
@@ -1386,7 +1387,6 @@ private fun ShortVideoPage(
                     )
                 }
             }
-        }
         if (showSatisfactionDialog) {
             AlertDialog(
                 onDismissRequest = { showSatisfactionDialog = false },
@@ -1476,7 +1476,7 @@ private fun ShortActionButton(
             imageVector = icon,
             contentDescription = description,
             tint = tint,
-            modifier = Modifier.size(24.dp).graphicsLayer {
+            modifier = Modifier.size(22.dp).graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }

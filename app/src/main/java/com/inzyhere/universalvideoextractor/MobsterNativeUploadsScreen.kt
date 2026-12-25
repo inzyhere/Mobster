@@ -281,7 +281,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit,
     Column(Modifier.fillMaxSize()) {
         CreationHeader(if (createMode != null) {
             if (file == null) createMode.label else "Add details"
-        } else "My uploads", onBack, close = createMode != null, enabled = !busy,
+        } else "My uploads", onBack, close = createMode != null && file == null, enabled = !busy,
             action = {
                 IconButton(enabled = !busy, onClick = { runOperation { load() } }) {
                     Icon(Icons.Outlined.Refresh, "Refresh")
@@ -291,10 +291,10 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit,
             contentPadding = PaddingValues(bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
+                if (file != null) SelectedCreationMedia(file)
                 Column(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (file != null) {
-                        SelectedCreationMedia(file)
                         CreationCreatorIdentity(owner)
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = .35f))
                         Text("Selected file", color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -306,7 +306,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = .35f))
                         MobsterListRow(Icons.Outlined.InsertDriveFile, "Replace file",
-                            onClick = if (canChoose) ({ chooseMedia() }) else null)
+                            horizontalPadding = 0.dp, onClick = if (canChoose) ({ chooseMedia() }) else null)
                     } else {
                         if (createMode != null) CreationCreatorIdentity(owner)
                         if (createMode == null) {
@@ -326,7 +326,7 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit,
                     }
                     Box {
                         MobsterListRow(Icons.Outlined.Cloud, "Storage",
-                            subtitle = if (selectedConnection != null) storageLabel(destination)
+                            horizontalPadding = 0.dp, subtitle = if (selectedConnection != null) storageLabel(destination)
                                 else if (platformLimit > 0L) "Mobster" else "Unavailable",
                             onClick = if (!busy) ({ storageMenu = true }) else null)
                         DropdownMenu(expanded = storageMenu, onDismissRequest = { storageMenu = false }) {
@@ -554,7 +554,7 @@ private fun SelectedCreationMedia(file: MobsterNativeUpload.Selection) {
     }
     val previewFrame = frame
     Box(Modifier.fillMaxWidth().aspectRatio(if (isImage || isVideo) 16f / 9f else 2f)
-        .clip(RoundedCornerShape(12.dp))
+        .clip(RoundedCornerShape(0.dp))
         .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center) {
         when {

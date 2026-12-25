@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.SmartDisplay
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.*
@@ -155,17 +156,12 @@ private fun NativeLiveRoomList(owner: String?, modifier: Modifier, onRefresh: ()
         Spacer(Modifier.weight(1f))
         IconButton(onClick = onRefresh, enabled = !busy && resumed) { Icon(Icons.Outlined.Refresh, "Refresh rooms") }
     }
-    LazyColumn(modifier.fillMaxWidth(), state = list, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(modifier.fillMaxWidth(), state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(rooms, key = { it.roomId }) { room ->
             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Surface(modifier = Modifier.size(48.dp), shape = androidx.compose.foundation.shape.CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(room.creator.ifBlank { room.title }.firstOrNull()?.uppercase() ?: "•",
-                            style = MaterialTheme.typography.titleMedium)
-                    }
-                }
+                Icon(Icons.Outlined.SmartDisplay, null, Modifier.size(24.dp),
+                    tint = MaterialTheme.colorScheme.onBackground)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(room.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2,
                         overflow = TextOverflow.Ellipsis)
@@ -180,7 +176,6 @@ private fun NativeLiveRoomList(owner: String?, modifier: Modifier, onRefresh: ()
                         onClick = { onWatch(room) }) { Text(if (owner == null) "Sign in to watch" else "Join") }
                 }
             }
-            HorizontalDivider()
         }
         item(key = "native-live-status") {
             when {

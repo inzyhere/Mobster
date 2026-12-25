@@ -15,7 +15,8 @@ import androidx.compose.ui.unit.dp
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun WatchFeedback(url: String, title: String, creator: String, platform: String,
-                           surface: String, creatorId: String = "", onHidden: () -> Unit) {
+                           surface: String, creatorId: String = "", compact: Boolean = false,
+                           extraActions: (@Composable (() -> Unit) -> Unit)? = null, onHidden: () -> Unit) {
     val context = LocalContext.current
     val account by MobsterSession.accountId.collectAsState()
     val post = url.takeIf { MobsterCommunityMedia.isReference(it) }
@@ -29,7 +30,8 @@ internal fun WatchFeedback(url: String, title: String, creator: String, platform
     if (owner != null && post != null) {
         if (report) MobsterReportDialog(owner, post, null) { report = false }
     }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    if (compact) MobsterWatchAction(Icons.Outlined.MoreHoriz, "More", onClick = { more = true })
+    else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         MobsterDiscussionAction(url, textAction = true)
         Spacer(Modifier.weight(1f))
         IconButton(onClick = { more = true }) {
@@ -39,6 +41,7 @@ internal fun WatchFeedback(url: String, title: String, creator: String, platform
     if (more) ModalBottomSheet(onDismissRequest = { more = false }) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
             .navigationBarsPadding().padding(bottom = 12.dp)) {
+            extraActions?.invoke { more = false }
             DropdownMenuItem(text = { Text("Not interested") }, onClick = {
                 more = false
                 FeedEngagement.record(context, "not_interested", url, title, creator, platform, surface = surface)

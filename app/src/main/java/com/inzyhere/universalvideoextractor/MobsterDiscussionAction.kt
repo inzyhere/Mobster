@@ -17,14 +17,15 @@ import org.json.JSONObject
 @Composable
 internal fun MobsterDiscussionAction(url: String, modifier: Modifier = Modifier,
                                      tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                     textAction: Boolean = false) {
+                                     textAction: Boolean = false, labeledAction: Boolean = false) {
     val owner by MobsterSession.accountId.collectAsState()
-    var open by remember(owner, url) { mutableStateOf(false) }
-    if (textAction) TextButton(onClick = { open = true }, modifier = modifier) { Text("Comments") }
-    else IconButton(onClick = { open = true }, modifier = modifier) {
+    var discussionOpen by remember(owner, url) { mutableStateOf(false) }
+    if (labeledAction) MobsterWatchAction(Icons.Outlined.ChatBubbleOutline, "Comments", onClick = { discussionOpen = true })
+    else if (textAction) TextButton(onClick = { discussionOpen = true }, modifier = modifier) { Text("Comments") }
+    else IconButton(onClick = { discussionOpen = true }, modifier = modifier) {
         Icon(Icons.Outlined.ChatBubbleOutline, "Comments", tint = tint)
     }
-    if (open) MobsterDiscussionSheet(url) { open = false }
+    if (discussionOpen) MobsterDiscussionSheet(url) { discussionOpen = false }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
