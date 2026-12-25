@@ -1,6 +1,6 @@
 name: Mobster combined owner-signing test APK
 
-# Owner-approved release verification after Compose scope and WorkManager manifest fixes.
+# Owner-approved single candidate after physical passkey success and Clear Glass V3 source verification.
 
 on:
   push:
@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   build:
-    if: ${{ github.event.repository.id == 1462986075 && startsWith(github.event.head_commit.message, '[combined-apk-once-20261225]') }}
+    if: ${{ github.event.repository.id == 1462986075 && startsWith(github.event.head_commit.message, '[combined-apk-once-20261226]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -75,6 +75,25 @@ jobs:
           mkdir -p app/src/main/jniLibs/arm64-v8a
           curl --fail --location --retry 3 'https://raw.githubusercontent.com/yausername/youtubedl-android/d725d5c9a18c3a99a13ee0308bf78275dc310760/library/src/main/jniLibs/arm64-v8a/libqjs.so' -o app/src/main/jniLibs/arm64-v8a/libqjs.so
           readelf -h app/src/main/jniLibs/arm64-v8a/libqjs.so | grep -q AArch64
+      - name: Focused debug-variant regression tests
+        run: |
+          set -euo pipefail
+          gradle --no-daemon --stacktrace :app:testDebugUnitTest -PMOBSTER_BUILD_PYTHON="$(command -v python)" \
+            --tests '*MobsterCredentialProofTest' --tests '*MobsterGuestSearchHistoryTest' \
+            --tests '*MobsterKlipyClientTest' --tests '*MobsterMusicTimelineTest' \
+            --tests '*MobsterMusicCheckpointTest' --tests '*MusicSourceDiscoveryTest' \
+            --tests '*MobsterMediaSurfacePolicyTest' --tests '*MobsterFeedNavigationCacheTest' \
+            --tests '*NativePostTest' --tests '*MobsterPlayerMotionTest'
+          python - <<'PY'
+          import glob, os, xml.etree.ElementTree as ET
+          suites = [ET.parse(p).getroot() for p in glob.glob('app/build/test-results/testDebugUnitTest/TEST-*.xml')]
+          totals = {key: sum(int(s.attrib.get(key, '0')) for s in suites) for key in ('tests', 'failures', 'errors', 'skipped')}
+          assert totals['tests'] == 46 and not any(totals[k] for k in ('failures', 'errors', 'skipped')), totals
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
+              out.write(f"\nFocused debug regressions: {totals['tests']} executed, all passed.\n")
+          PY
+      - name: Release lint gate
+        run: gradle --no-daemon --stacktrace :app:lintRelease -PMOBSTER_BUILD_PYTHON="$(command -v python)"
       - name: Compile and assemble single unsigned APK
         id: assemble
         run: gradle --no-daemon --stacktrace :app:assembleRelease -PMOBSTER_BUILD_PYTHON="$(command -v python)"
@@ -111,15 +130,8 @@ jobs:
           (cd dist && sha256sum Mobster-combined-owner-unsigned.apk > SHA256SUMS.txt)
           git rev-parse HEAD > dist/SOURCE_COMMIT.txt
           echo "Unsigned and aligned. Owner must sign and verify on device before installing."
-      - name: Focused release-variant regression tests
-        run: |
-          gradle --no-daemon --stacktrace :app:testReleaseUnitTest -PMOBSTER_BUILD_PYTHON="$(command -v python)" \
-            --tests '*MobsterCredentialProofTest' --tests '*MobsterGuestSearchHistoryTest' \
-            --tests '*MobsterKlipyClientTest' --tests '*MobsterMusicTimelineTest' \
-            --tests '*MobsterMusicCheckpointTest' --tests '*MusicSourceDiscoveryTest' \
-            --tests '*MobsterMediaSurfacePolicyTest' --tests '*MobsterFeedNavigationCacheTest'
       - name: Upload single short-lived test APK artifact
-        if: ${{ always() && steps.assemble.outcome == 'success' && steps.package.outcome == 'success' }}
+        if: ${{ success() && steps.assemble.outcome == 'success' && steps.package.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:
           name: Mobster-combined-owner-unsigned
