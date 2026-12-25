@@ -2,6 +2,7 @@ package com.inzyhere.universalvideoextractor
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -11,12 +12,15 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ArrowBack
-import androidx.compose.ui.res.painterResource
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Security
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -63,8 +67,7 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var passwordLogin by remember(owner) { mutableStateOf(false) }
-    var passwordSignup by remember(owner) { mutableStateOf(false) }
-    var confirmPassword by remember(owner) { mutableStateOf("") }
+    var passkeySignup by remember(owner) { mutableStateOf(false) }
     var username by remember(owner) { mutableStateOf("") }
     var password by remember(owner) { mutableStateOf("") }
     var newPassword by remember(owner) { mutableStateOf("") }
@@ -189,60 +192,76 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
             pendingCredentialChange = null
             proofPassword = ""
         }
-        AlertDialog(
-            onDismissRequest = { dismissConfirmation() },
-            title = { Text("Confirm your identity") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Verify an existing sign-in method before changing your account security.")
-                    if (method == MobsterCredentialProof.PASSWORD) {
-                        SecretField("Current password", proofPassword) { proofPassword = it }
-                        if (!handleReady) Text("Your profile must finish loading first.")
-                    } else if (method == MobsterCredentialProof.PASSKEY) {
-                        Text("Your device will ask for your existing Mobster passkey. This is confirmation, not a new sign-in.")
-                    } else Text("No existing sign-in method is available. Reload your account.")
-                    if (hasPassword && keyCount > 0) {
-                        TextButton(onClick = {
-                            preferPasswordProof = !preferPasswordProof
-                            proofPassword = ""
-                        }) { Text(if (method == MobsterCredentialProof.PASSWORD) "Use existing passkey instead" else "Use password instead") }
+        Dialog(onDismissRequest = { dismissConfirmation() },
+            properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(horizontal = MobsterSpacing.md)) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { dismissConfirmation() }) { Icon(Icons.Outlined.Close, "Cancel confirmation") }
+                        Text("Confirm identity", style = MaterialTheme.typography.titleLarge)
                     }
-                }
-            },
-            confirmButton = {
-                TextButton(enabled = !busy && method != null &&
+                    Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(vertical = MobsterSpacing.md),
+                        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
+                        val handle = profile?.optString("username").orEmpty()
+                        val displayName = profile?.optString("displayName").orEmpty()
+                        MobsterListRow(Icons.Outlined.Person, displayName.ifBlank { "Your account" },
+                            subtitle = handle.takeIf { it.isNotBlank() }?.let { "@$it" })
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Text("Verify an existing sign-in method before changing your account security.")
+                        if (method == MobsterCredentialProof.PASSWORD) {
+                            SecretField("Current password", proofPassword) { proofPassword = it }
+                            if (!handleReady) Text("Your profile must finish loading first.")
+                        } else if (method == MobsterCredentialProof.PASSKEY) {
+                            MobsterListRow(Icons.Outlined.Security, "Verify an existing passkey",
+                                subtitle = "Android will request your existing Mobster passkey. This is confirmation, not a new sign-in.")
+                        } else Text("No existing sign-in method is available. Reload your account.")
+                        if (hasPassword && keyCount > 0) {
+                            TextButton(onClick = {
+                                preferPasswordProof = !preferPasswordProof
+                                proofPassword = ""
+                            }) { Text(if (method == MobsterCredentialProof.PASSWORD) "Use existing passkey instead" else "Use password instead") }
+                        }
+                    }
+                Button(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(24.dp), enabled = !busy && method != null &&
                     (method != MobsterCredentialProof.PASSWORD || (handleReady && proofPassword.isNotEmpty())),
                     onClick = {
-                        val selected = method ?: return@TextButton
+                        val selected = method ?: return@Button
                         val secret = proofPassword
                         dismissConfirmation()
                         runAction { credentialChange(selected, secret, pending) }
                     }) { Text("Confirm") }
-            },
-            dismissButton = { TextButton(onClick = { dismissConfirmation() }) { Text("Cancel") } }
-        )
+
+                    Spacer(Modifier.height(MobsterSpacing.xs))
+                }
+            }
+        }
     }
 
-    Surface(modifier = Modifier.fillMaxSize()) {
-        BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
-        val viewport = maxHeight
-        val signedOut = owner == null
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-            .heightIn(min = if (signedOut) viewport else 0.dp)
-            .padding(start = 28.dp, end = 28.dp, top = if (signedOut) 72.dp else 16.dp, bottom = 28.dp),
-            verticalArrangement = if (signedOut) Arrangement.spacedBy(14.dp, Alignment.CenterVertically)
-                else Arrangement.spacedBy(12.dp),
-            horizontalAlignment = if (signedOut) Alignment.CenterHorizontally else Alignment.Start) {
+    val signedOut = owner == null
+    fun closeAccountTask() {
+        if (passwordLogin || passkeySignup) {
+            passwordLogin = false; passkeySignup = false
+            password = ""; message = ""
+        } else activity.finish()
+    }
+    BackHandler(enabled = signedOut && (passwordLogin || passkeySignup)) { closeAccountTask() }
+    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(horizontal = MobsterSpacing.md)) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { closeAccountTask() }) {
+                    Icon(if (signedOut && !passwordLogin && !passkeySignup) Icons.Outlined.Close else Icons.Outlined.ArrowBack,
+                        contentDescription = if (signedOut && !passwordLogin && !passkeySignup) "Skip sign-in" else "Back")
+                }
+                if (!signedOut) Text("Account security", style = MaterialTheme.typography.titleLarge)
+            }
+            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
+                .padding(vertical = MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
             if (signedOut) {
-                Image(painterResource(R.drawable.ic_mobster), contentDescription = null,
-                    modifier = Modifier.size(84.dp))
-                Text("Mobster", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(16.dp))
-                Text(if (passwordSignup) "Create account" else if (passwordLogin) "Sign in" else if (legacyUid != null) "Secure your account" else "Welcome",
-                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-            } else {
-                IconButton(onClick = { activity.finish() }) { Icon(Icons.Outlined.ArrowBack, "Back") }
-                Text("Your account", style = MaterialTheme.typography.headlineMedium)
+                Text("Mobster", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+                Text(if (passwordLogin) "Sign in with password"
+                    else if (passkeySignup) "Create account" else if (legacyUid != null) "Secure your account" else "Your account",
+                    style = MaterialTheme.typography.headlineSmall)
             }
             if (owner == null) {
                 if (legacyUid != null && !passwordLogin) {
@@ -292,55 +311,31 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
                     } }) { Text("I already have a Mobster passkey") }
                     TextButton(enabled = accountConfigured && !busy, onClick = { passwordLogin = true }) { Text("Use my Mobster password") }
                 } else if (passwordLogin) {
-                    val creating = passwordSignup && legacyUid == null
-                    val validUsername = username.trim().lowercase(java.util.Locale.ROOT).let {
-                        it.matches(Regex("[a-z0-9_]{3,32}")) && !it.startsWith("m_")
-                    }
-                    val passwordBytes = password.toByteArray(Charsets.UTF_8).size
-                    OutlinedTextField(username, { username = it }, label = { Text("Username") },
-                        singleLine = true, enabled = accountConfigured && !busy, modifier = Modifier.fillMaxWidth())
+                    TextField(username, { username = it }, label = { Text("Username") },
+                        singleLine = true, enabled = accountConfigured && !busy, modifier = Modifier.fillMaxWidth(),
+                        colors = accountFieldColors())
                     SecretField("Password", password) { password = it }
-                    if (creating) {
-                        SecretField("Confirm password", confirmPassword) { confirmPassword = it }
-                        Text("Username: 3–32 letters, digits or underscores. Password: at least 12 bytes.",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (confirmPassword.isNotEmpty() && confirmPassword != password)
-                            Text("Passwords do not match.", color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.bodySmall)
-                    }
-                    Button(modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
-                        enabled = accountConfigured && !busy && (if (creating)
-                            validUsername && passwordBytes in 12..1024 && password == confirmPassword
-                            else username.isNotBlank() && password.isNotEmpty()), onClick = { runAction {
-                        val session = if (creating) client.passwordSignUp(username, password)
-                            else client.passwordSignIn(username, password)
+                    if (legacyUid == null) TextButton(enabled = accountConfigured && !busy, onClick = {
+                        passwordLogin = false; passkeySignup = true; password = ""; message = ""
+                    }) { Text("Create account") }
+                    TextButton(onClick = { passwordLogin = false; password = ""; message = "" },
+                        enabled = accountConfigured && !busy) { Text("Use a passkey") }
+                } else if (passkeySignup) {
+                    MobsterSignupWizard(activity, client, accountConfigured) { session ->
                         MobsterSession.accept(session)
                         legacyAuth.signOut()
-                        password = ""
-                        confirmPassword = ""
-                    } }) { Text(if (creating) "Create account" else "Sign in") }
-                    if (legacyUid == null) TextButton(enabled = accountConfigured && !busy, onClick = {
-                        passwordSignup = !creating
-                        password = ""
-                        confirmPassword = ""
-                        message = ""
-                    }) { Text(if (creating) "Already have an account? Sign in" else "Create account with password") }
-                    TextButton(onClick = { passwordLogin = false; passwordSignup = false; password = ""; confirmPassword = ""; message = "" },
-                        enabled = accountConfigured && !busy) { Text("Use a passkey") }
+                    }
                 } else {
-                    Text("Your private account library helps personalize recommendations across devices.",
+                    Text("Sign in or create an account to continue. Your private library helps personalize recommendations across devices.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Button(modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                        shape = RoundedCornerShape(14.dp), enabled = accountConfigured && !busy,
-                        onClick = { runAction { MobsterSession.accept(client.passkeySignIn()) } }) {
-                        Text("Sign in with a passkey")
-                    }
-                    OutlinedButton(modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                        shape = RoundedCornerShape(14.dp), enabled = accountConfigured && !busy,
-                        onClick = { runAction { MobsterSession.accept(client.signUp()) } }) {
-                        Text("Create account")
-                    }
-                    TextButton(enabled = accountConfigured && !busy, onClick = { passwordSignup = false; passwordLogin = true }) { Text("Use a password") }
+                    val available = accountConfigured && !busy
+                    MobsterListRow(Icons.Outlined.Security, "Use a passkey", subtitle = "Sign in on this device",
+                        horizontalPadding = 0.dp, onClick = if (available) ({ runAction { MobsterSession.accept(client.passkeySignIn()) } }) else null)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    MobsterListRow(Icons.Outlined.Person, "Create account",
+                        horizontalPadding = 0.dp, onClick = if (available) ({ passkeySignup = true; message = "" }) else null)
+                    MobsterListRow(Icons.Outlined.Lock, "Use my password",
+                        horizontalPadding = 0.dp, onClick = if (available) ({ passwordLogin = true }) else null)
                 }
             } else {
                 val handle = profile?.optString("username").orEmpty()
@@ -360,7 +355,11 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
                         }
                     } }) { Text("Claim username") }
                     for (name in suggestions) TextButton(onClick = { username = name }) { Text("@" + name) }
-                } else if (handle.isNotEmpty()) Text("@" + handle, style = MaterialTheme.typography.titleMedium)
+                } else if (handle.isNotEmpty()) {
+                    val name = profile?.optString("displayName").orEmpty()
+                    MobsterListRow(Icons.Outlined.Person, name.ifBlank { "Your account" }, subtitle = "@$handle")
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
 
                 val currentProfile = profile
                 if (profileError) {
@@ -421,7 +420,8 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
                         val label = key.optString("displayName").takeUnless { it.isBlank() || it == "null" }
                             ?: ("Passkey · " + key.getString("createdAt").take(10))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(label, Modifier.weight(1f))
+                            Icon(Icons.Outlined.Security, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurface)
+                            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                             if (keys.length() > 1 || hasPassword) TextButton(enabled = !busy, onClick = {
                                 requestCredentialChange { id -> MobsterSession.authenticated("DELETE",
                                     "/me/passkeys/" + key.getString("credentialId"), expectedId = id) }
@@ -459,20 +459,32 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
             if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (signedOut) {
-            IconButton(onClick = { activity.finish() },
-                modifier = Modifier.align(Alignment.TopEnd).padding(12.dp)) {
-                Icon(Icons.Outlined.Close, contentDescription = "Skip sign-in")
-            }
+        if (signedOut && passwordLogin) {
+            Button(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(24.dp),
+                enabled = accountConfigured && !busy && username.isNotBlank() && password.isNotEmpty(),
+                onClick = { runAction {
+                    MobsterSession.accept(client.passwordSignIn(username, password))
+                    legacyAuth.signOut()
+                    password = ""
+                } }) { Text("Sign in") }
         }
+        Spacer(Modifier.height(MobsterSpacing.xs))
         }
     }
 }
 
 @Composable
 private fun SecretField(label: String, value: String, change: (String) -> Unit) {
-    OutlinedTextField(value, change, label = { Text(label) }, singleLine = true,
-        modifier = Modifier.fillMaxWidth(),
+    TextField(value, change, label = { Text(label) }, singleLine = true,
+        modifier = Modifier.fillMaxWidth(), colors = accountFieldColors(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
         visualTransformation = PasswordVisualTransformation())
 }
+
+@Composable
+private fun accountFieldColors() = TextFieldDefaults.colors(
+    focusedContainerColor = MaterialTheme.colorScheme.background,
+    unfocusedContainerColor = MaterialTheme.colorScheme.background,
+    focusedIndicatorColor = MaterialTheme.colorScheme.primary,
+    unfocusedIndicatorColor = MaterialTheme.colorScheme.outlineVariant
+)

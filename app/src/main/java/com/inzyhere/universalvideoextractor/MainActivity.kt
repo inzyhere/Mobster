@@ -1,5 +1,7 @@
 package com.inzyhere.universalvideoextractor
 
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import android.app.Activity
 import android.content.ContentValues
 import android.content.Intent
@@ -27,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.activity.compose.BackHandler
 import androidx.core.view.WindowCompat
@@ -589,20 +592,26 @@ private fun ExtractorScreen(
 
     var musicMiniVisible by remember { mutableStateOf(false) }
     var musicExpanded by remember { mutableStateOf(false) }
+    var meRootSurface by remember { mutableStateOf(true) }
+    var musicRootSurface by remember { mutableStateOf(true) }
+    val showBottomNavigation = !musicExpanded && (activeTab == 0 || activeTab == 2 ||
+        (activeTab == 5 && meRootSurface) || (activeTab == 12 && musicRootSurface))
+    val layoutDirection = LocalLayoutDirection.current
+    LaunchedEffect(activeTab) {
+        if (activeTab != 5) meRootSurface = true
+        if (activeTab != 12) musicRootSurface = true
+    }
+    val backdrop = rememberHazeState()
+    CompositionLocalProvider(LocalMobsterBackdrop provides backdrop) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
         bottomBar = {
             Column {
-                if (!musicExpanded && activeTab !in setOf(4, 8, 11, 13)) {
+                if (showBottomNavigation) {
                     MobsterBottomBar(
-                        selectedTab = when (activeTab) {
-                            1 -> historyReturnTab
-                            3 -> downloadsReturnTab
-                            7 -> notificationsReturnTab
-                            9 -> 5
-                            else -> activeTab
-                        }
+                        selectedTab = if (showCreate) 13 else activeTab,
+                        immersive = activeTab == 2
                     ) { destination ->
                         if (destination == 13) showCreate = true
                         else if (destination == 0 && activeTab == 0) homeReselectKey++
@@ -615,15 +624,21 @@ private fun ExtractorScreen(
             }
         }
     ) { padding ->
+        val navigationTailClearance = if (showBottomNavigation) padding.calculateBottomPadding() else 0.dp
+        val scrollPadding = if (showBottomNavigation) PaddingValues(
+            start = padding.calculateStartPadding(layoutDirection),
+            top = padding.calculateTopPadding(),
+            end = padding.calculateEndPadding(layoutDirection)
+        ) else padding
         Box(Modifier.fillMaxSize()) {
-        // Home and Music lists scroll behind the floating capsule. Other destinations
+        // Home and Music lists scroll behind the floating capsules. Other destinations
         // retain their existing safe layout clearance for fixed or unaudited content.
-        Box(Modifier.fillMaxSize().padding(bottom = if (musicMiniVisible && activeTab !in setOf(0, 12, 13))
+        Box(Modifier.fillMaxSize().then(if (showBottomNavigation || musicMiniVisible) Modifier.hazeSource(backdrop) else Modifier).padding(bottom = if (musicMiniVisible && activeTab !in setOf(0, 2, 12, 13) && !(activeTab == 5 && meRootSurface))
             MobsterMusicMiniPlayerHeight else 0.dp)) {
         CompositionLocalProvider(LocalMobsterFeedNavigation provides feedNavigation) {
         key(feedNavigation) {
         when (activeTab) {
-            0 -> Box(Modifier.fillMaxSize().padding(padding)) {
+            0 -> Box(Modifier.fillMaxSize().padding(scrollPadding)) {
                 HomeDashboard(
                     onSearch = {
                         VideoPresentation.close()
@@ -634,12 +649,14 @@ private fun ExtractorScreen(
                     onOpenMovies = { activeTab = 11 },
                     onOpenMusic = { activeTab = 12 },
                     homeReselectKey = homeReselectKey,
-                    musicTailClearance = if (musicMiniVisible) MobsterMusicMiniPlayerHeight else 0.dp,
+                    musicTailClearance = navigationTailClearance + (if (musicMiniVisible) MobsterMusicMiniPlayerHeight else 0.dp),
                 )
             }
-            1 -> Box(Modifier.fillMaxSize().padding(padding)) { WatchHistoryScreen() }
-            2 -> Box(Modifier.fillMaxSize().padding(bottom=padding.calculateBottomPadding())) {
-                ShortsFeedScreen(modifier=Modifier.fillMaxSize())
+            1 -> Box(Modifier.fillMaxSize().padding(padding)) { WatchHistoryScreen(onBack = { activeTab = historyReturnTab }) }
+            2 -> Box(Modifier.fillMaxSize()) {
+                ShortsFeedScreen(modifier = Modifier.fillMaxSize(),
+                    navTailClearance = padding.calculateBottomPadding() +
+                        (if (musicMiniVisible) MobsterMusicMiniPlayerHeight else 0.dp))
             }
             13 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 val owner = createOwner
@@ -654,10 +671,12 @@ private fun ExtractorScreen(
                     }
                 }
             }
-            12 -> Box(Modifier.fillMaxSize().padding(padding)) {
-                MobsterMusicLibrary(onDownloads = { downloadsReturnTab = 12; activeTab = 3 })
+            12 -> Box(Modifier.fillMaxSize().padding(scrollPadding)) {
+                MobsterMusicLibrary(onDownloads = { downloadsReturnTab = 12; activeTab = 3 },
+                    navigationTailClearance = navigationTailClearance,
+                    onRootSurfaceChanged = { musicRootSurface = it })
             }
-            3 -> Box(Modifier.fillMaxSize().padding(padding)) { DownloadsScreen() }
+            3 -> Box(Modifier.fillMaxSize().padding(padding)) { DownloadsScreen(onBack = { activeTab = downloadsReturnTab }) }
             4 -> Box(Modifier.fillMaxSize().padding(padding)) {
                 SettingsScreen(
                     themeMode = themeMode,
@@ -684,7 +703,7 @@ private fun ExtractorScreen(
                     )
                 }
             }
-            5 -> Box(Modifier.fillMaxSize().padding(padding)) {
+            5 -> Box(Modifier.fillMaxSize().padding(if (meRootSurface) scrollPadding else padding)) {
                 MeScreen(
                     onOpenHistory = {
                         if (MobsterSession.accountId.value == null && MobsterBackend.currentUser == null) context.startActivity(android.content.Intent(context, MobsterAuthenticationActivity::class.java))
@@ -695,7 +714,10 @@ private fun ExtractorScreen(
                     notificationId = selectedNotification?.id ?: initialNotificationId,
                     notificationLaunchSequence = notificationLaunchSequence + selectedNotificationSequence,
                     notification = selectedNotification,
-                    onNotificationHandled = { selectedNotification = null }
+                    onNotificationHandled = { selectedNotification = null },
+                    navigationTailClearance = navigationTailClearance +
+                        (if (musicMiniVisible && meRootSurface) MobsterMusicMiniPlayerHeight else 0.dp),
+                    onRootSurfaceChanged = { meRootSurface = it }
                 )
             }
             8 -> Box(Modifier.fillMaxSize().padding(padding)) {
@@ -770,6 +792,7 @@ private fun ExtractorScreen(
             )
         }
         }
+    }
     }
 }
 
@@ -881,7 +904,8 @@ private fun mergeSeparateStreams(videoFile: File, audioFile: File): File {
                 buffer.clear()
                 val sampleSize = extractor.readSampleData(buffer, 0)
                 if (sampleSize < 0) break
-                info.set(0, sampleSize, extractor.sampleTime, extractor.sampleFlags)
+                val codecFlags = codecFlagsForExtractorSample(extractor.sampleFlags)
+                info.set(0, sampleSize, extractor.sampleTime, codecFlags)
                 muxer!!.writeSampleData(outputTrack, buffer, info)
                 if (!extractor.advance()) break
             }

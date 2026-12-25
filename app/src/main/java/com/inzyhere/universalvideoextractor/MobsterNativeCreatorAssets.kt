@@ -15,6 +15,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
@@ -23,7 +24,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 @Composable
-internal fun MobsterProfileAvatar(owner: String, asset: String?) {
+internal fun MobsterProfileAvatar(owner: String, asset: String?, size: Dp = 56.dp) {
     val context = LocalContext.current
     val activeOwner by MobsterSession.accountId.collectAsState()
     var source by remember(owner, asset) { mutableStateOf<String?>(null) }
@@ -39,9 +40,9 @@ internal fun MobsterProfileAvatar(owner: String, asset: String?) {
         }
     }
     Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant,
-        modifier = Modifier.size(56.dp)) {
+        modifier = Modifier.size(size)) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(Icons.Outlined.Person, contentDescription = null, modifier = Modifier.size(28.dp))
+            Icon(Icons.Outlined.Person, contentDescription = null, modifier = Modifier.size(size * .5f))
             if (activeOwner == owner) source?.let {
                 AsyncImage(model = ImageRequest.Builder(context).data(it).size(168)
                     .diskCachePolicy(CachePolicy.DISABLED).memoryCachePolicy(CachePolicy.DISABLED)

@@ -3,6 +3,13 @@ package com.inzyhere.universalvideoextractor
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
@@ -16,6 +23,22 @@ import org.json.JSONObject
 @Composable
 internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: () -> Unit) {
     var list by remember(owner, target) { mutableStateOf<String?>(null) }
+    var contentTab by remember(owner, target) { mutableStateOf("posts") }
+    var contentRows by remember(owner, target, contentTab) { mutableStateOf<List<NativePost>>(emptyList()) }
+    var contentCursor by remember(owner, target, contentTab) { mutableStateOf<String?>(null) }
+    var contentBusy by remember(owner, target, contentTab) { mutableStateOf(true) }
+    var contentError by remember(owner, target, contentTab) { mutableStateOf("") }
+    var openPost by remember(owner, target) { mutableStateOf<NativePost?>(null) }
+    openPost?.let { post ->
+        BackHandler { openPost = null }
+        Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+            MobsterV3SocialHeader("", onBack = { openPost = null }, close = true)
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                NativePostCard(owner, post) { openPost = null }
+            }
+        }
+        return
+    }
     list?.let { kind ->
         BackHandler { list = null }
         key(kind) {
@@ -45,6 +68,28 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
         catch (_: Exception) { error = "Profile unavailable." }
         finally { busy = false }
     }
+    suspend fun loadContent(next: String? = null) {
+        val selected = contentTab
+        val result = MobsterSession.authenticated("GET", "/community/profiles/" + Uri.encode(target) + "/" + selected +
+            "?limit=20" + (next?.let { "&cursor=" + Uri.encode(it) } ?: ""), expectedId = owner)
+        if (MobsterSession.accountId.value != owner || selected != contentTab) return
+        val items = result.getJSONArray("items")
+        val incoming = List(items.length()) { items.getJSONObject(it) }.mapNotNull {
+            runCatching {
+                NativePost(if (selected == "assets") JSONObject(it.toString()).put("creatorId", target) else it)
+            }.getOrNull()
+        }
+        contentRows = if (next == null) incoming else (contentRows + incoming).distinctBy { it.id }
+        contentCursor = result.optString("nextCursor").takeIf { !result.isNull("nextCursor") && it.isNotBlank() && it != next }
+    }
+    LaunchedEffect(owner, target, contentTab, remoteReload) {
+        contentBusy = true
+        contentError = ""
+        try { loadContent() }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { contentError = "Could not load creator media." }
+        finally { contentBusy = false }
+    }
     fun run(action: suspend () -> Unit) {
         if (busy || MobsterSession.accountId.value != owner) return
         busy = true
@@ -56,35 +101,73 @@ internal fun MobsterNativePublicProfile(owner: String, target: String, onBack: (
             finally { busy = false }
         }
     }
-    Column(Modifier.fillMaxSize().padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(onClick = onBack) { Text("Back") }
-            TextButton(enabled = !busy, onClick = { run { profile = null; load() } }) { Text("Refresh") }
-        }
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
-        profile?.let { value ->
-            MobsterProfileAvatar(owner, value.optString("avatarAssetId").takeIf { it != "null" && it.isNotBlank() })
-            Text(value.optString("displayName"), style = MaterialTheme.typography.headlineSmall)
-            value.optString("username").takeIf { it.isNotBlank() }?.let { Text("@" + it) }
-            Text(value.optString("bio"))
-            OutlinedButton(enabled = !busy, onClick = { list = "posts" }) { Text("Published posts") }
-            OutlinedButton(enabled = !busy, onClick = { list = "assets" }) { Text("Creator media") }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(enabled = !busy, onClick = { list = "followers" }) { Text("Followers") }
-                OutlinedButton(enabled = !busy, onClick = { list = "following" }) { Text("Following") }
-            }
-            if (owner != target) {
-                val following = value.optBoolean("following")
-                Button(enabled = !busy, onClick = {
-                    run {
-                        val result = MobsterSession.authenticated("POST", "/me/follow",
-                            JSONObject().put("targetId",target).put("following",!following), expectedId = owner)
-                        if (MobsterSession.accountId.value == owner)
-                            profile = JSONObject(value.toString()).put("following",result.getBoolean("following"))
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        var menu by remember(owner, target) { mutableStateOf(false) }
+        val handle = profile?.optString("username").orEmpty().takeUnless { it == "null" || it.startsWith("m_") }.orEmpty()
+        MobsterV3SocialHeader(if (handle.isNotBlank()) "@$handle" else profile?.optString("displayName").orEmpty().ifBlank { "Profile" },
+            onBack, trailing = {
+                Box {
+                    IconButton(enabled = !busy, onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "Profile options") }
+                    DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("Refresh") }, onClick = { menu = false; remoteReload++ })
+                        if (owner != target) DropdownMenuItem(text = { Text("Block account") }, onClick = { menu = false; confirm = true })
                     }
-                }) { Text(if (following) "Unfollow" else "Follow") }
-                TextButton(enabled = !busy, onClick = { confirm = true }) { Text("Block account") }
+                }
+            })
+        if (busy || contentBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+        if (contentError.isNotBlank()) TextButton(onClick = { remoteReload++ }) { Text("$contentError Retry") }
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            profile?.let { value -> item {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        MobsterProfileAvatar(owner, value.optString("avatarAssetId").takeIf { it != "null" && it.isNotBlank() }, size = 76.dp)
+                        listOf("Posts" to "publishedCount", "Followers" to "followerCount", "Following" to "followingCount")
+                            .forEach { (label, field) ->
+                                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(if (value.has(field) && !value.isNull(field)) value.optLong(field).toString() else "—",
+                                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                    if (field == "publishedCount") Text(label, style = MaterialTheme.typography.labelSmall)
+                                    else TextButton(contentPadding = PaddingValues(0.dp), onClick = {
+                                        list = if (field == "followerCount") "followers" else "following"
+                                    }) { Text(label, style = MaterialTheme.typography.labelSmall) }
+                                }
+                            }
+                    }
+                    Text(value.optString("displayName"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    value.optString("bio").takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                    if (owner != target) {
+                        val following = value.optBoolean("following")
+                        Button(enabled = !busy, onClick = {
+                            run {
+                                val result = MobsterSession.authenticated("POST", "/me/follow",
+                                    JSONObject().put("targetId",target).put("following",!following), expectedId = owner)
+                                if (MobsterSession.accountId.value == owner)
+                                    profile = JSONObject(value.toString()).put("following",result.getBoolean("following"))
+                            }
+                        }) { Text(if (following) "Unfollow" else "Follow") }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        MobsterUnderlineTab("Posts", contentTab == "posts") { contentTab = "posts" }
+                        MobsterUnderlineTab("Creator media", contentTab == "assets") { contentTab = "assets" }
+                    }
+                }
+            } }
+            items(contentRows, key = { it.id }) { post -> MobsterV3NativePostRow(owner, post) { openPost = post } }
+            if (!contentBusy && contentError.isBlank() && contentRows.isEmpty()) item { Text("No published media.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            if (contentCursor != null) item {
+                TextButton(enabled = !contentBusy, onClick = {
+                    val next = contentCursor ?: return@TextButton
+                    contentBusy = true
+                    scope.launch {
+                        try { loadContent(next) }
+                        catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { contentError = "Could not load more media." }
+                        finally { contentBusy = false }
+                    }
+                }) { Text("Load more") }
             }
         }
     }
@@ -145,25 +228,20 @@ internal fun MobsterNativeRelationshipsScreen(owner: String, target: String, kin
             finally { busy = false }
         }
     }
-    Column(Modifier.fillMaxSize().padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(onClick = onBack) { Text("Back") }
-            TextButton(enabled = !busy, onClick = { run { load() } }) { Text("Refresh") }
-        }
-        Text(when(kind) { "blocked" -> "Blocked accounts"; "followers" -> "Followers"; else -> "Following" },
-            style = MaterialTheme.typography.headlineSmall)
+    Column(Modifier.fillMaxSize().padding(horizontal = MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        MobsterV3SocialHeader(when(kind) { "blocked" -> "Blocked accounts"; "followers" -> "Followers"; else -> "Following" },
+            onBack, trailing = {
+                IconButton(enabled = !busy, onClick = { run { load() } }) { Icon(Icons.Outlined.Refresh, "Refresh") }
+            })
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
         if (loaded && !busy && error.isBlank() && rows.isEmpty()) Text("No accounts.")
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(rows, key = { it.getString("accountId") }) { row ->
-                MobsterGlassSurface(modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text(row.optString("displayName"), style = MaterialTheme.typography.titleSmall)
-                        row.optString("username").takeIf { it.isNotBlank() }?.let { Text("@" + it) }
-                        if (kind == "blocked") TextButton(enabled = !busy, onClick = { selected = row }) { Text("Unblock") }
-                    }
-                }
+                MobsterV3AccountRow(owner, row.optString("displayName"),
+                    row.optString("username").takeIf { it.isNotBlank() }?.let { "@$it" }.orEmpty(),
+                    avatarAsset = row.optString("avatarAssetId").takeIf { it.isNotBlank() && it != "null" },
+                    trailing = if (kind == "blocked") ({ TextButton(enabled = !busy, onClick = { selected = row }) { Text("Unblock") } }) else null)
             }
             if (cursor != null) item {
                 TextButton(enabled = !busy, onClick = { val next = cursor ?: return@TextButton; run { load(next) } }) {

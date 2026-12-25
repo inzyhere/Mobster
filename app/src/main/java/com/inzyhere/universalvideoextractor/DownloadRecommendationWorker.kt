@@ -307,7 +307,9 @@ class DownloadRecommendationWorker(
                 return Result.success()
             }
             val notification = notificationBuilder.build()
-            NotificationManagerCompat.from(applicationContext).notify(NOTIFICATION_ID, notification)
+            if (!postMobsterNotification(applicationContext, NOTIFICATION_ID, notification)) {
+                return Result.success()
+            }
 
             val history = JSONArray()
             (recentlyRecommended + best.url).toList().takeLast(30).forEach { history.put(it) }

@@ -51,7 +51,7 @@ pub async fn fetch_public_conditional(
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(REQUEST_TIMEOUT)
         .http1_only()
-        .user_agent("MobsterBot/0.1 (+https://github.com/inzyhere/UniversalVideoExtractor)")
+        .user_agent("MobsterBot/0.1 (+https://github.com/inzyhere/Mobster)")
         .pool_max_idle_per_host(0);
 
     if host.parse::<IpAddr>().is_err() {
@@ -368,7 +368,7 @@ pub async fn fetch_common_crawl_warc_range(
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(REQUEST_TIMEOUT)
         .http1_only()
-        .user_agent("MobsterBot/0.1 (+https://github.com/inzyhere/UniversalVideoExtractor)")
+        .user_agent("MobsterBot/0.1 (+https://github.com/inzyhere/Mobster)")
         .pool_max_idle_per_host(0)
         .resolve_to_addrs(host, &pinned)
         .build()

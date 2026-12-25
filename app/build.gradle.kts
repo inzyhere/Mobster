@@ -35,6 +35,11 @@ val mobsterRtmpsOrigin = providers.gradleProperty("MOBSTER_LIVE_RTMPS_ORIGIN").o
 require(!mobsterEncoderEnabled || mobsterRtmpsOrigin.matches(Regex("rtmps://[A-Za-z0-9.-]+:[0-9]{1,5}"))) {
     "Experimental publisher requires explicit RTMPS host and port"
 }
+// Public, provider-issued direct-client app key only. Never embed a server credential.
+val mobsterKlipyClientKey = providers.gradleProperty("MOBSTER_KLIPY_CLIENT_APP_KEY").orElse("").get().trim()
+require(mobsterKlipyClientKey.isEmpty() || mobsterKlipyClientKey.matches(Regex("[A-Za-z0-9._~-]{1,180}"))) {
+    "MOBSTER_KLIPY_CLIENT_APP_KEY must be a documented client app key"
+}
 android {
     val mobsterPublisherDir = if (mobsterEncoderEnabled) "src/livePublisher/java" else "src/noLivePublisher/java"
     sourceSets.getByName("main").apply {
@@ -52,6 +57,7 @@ android {
         versionName = "0.6.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "MOBSTER_SEARCH_API_BASE_URL", "\"$mobsterSearchApiBaseUrl\"")
+        buildConfigField("String", "MOBSTER_KLIPY_CLIENT_APP_KEY", "\"$mobsterKlipyClientKey\"")
 
         buildConfigField("String", "MOBSTER_ACCOUNT_API_URL", "\"$mobsterAccountApi\"")
         resValue("string", "mobster_asset_statements", mobsterAssetStatements)
@@ -159,9 +165,11 @@ dependencies {
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
     implementation(platform("androidx.compose:compose-bom:2025.11.00"))
     implementation("com.google.android.gms:play-services-auth:21.5.0")
+    implementation("com.google.android.gms:play-services-auth-api-phone:17.4.0")
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.activity:activity-compose:1.11.0")
     implementation("androidx.compose.animation:animation")
+    implementation("dev.chrisbanes.haze:haze:1.7.0")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")

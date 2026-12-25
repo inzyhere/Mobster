@@ -49,22 +49,28 @@ class NativePostTest {
         renderTextPost()
         compose.onNodeWithText("A community update").assertIsDisplayed()
         compose.onNodeWithText("@ellie").assertIsDisplayed()
-        for (label in listOf("Like", "Dislike", "Comments"))
+        val identityTop = compose.onNodeWithText("@ellie").fetchSemanticsNode().boundsInRoot.top
+        val bodyTop = compose.onNodeWithText("A community update").fetchSemanticsNode().boundsInRoot.top
+        val actionsTop = compose.onNodeWithContentDescription("Like").fetchSemanticsNode().boundsInRoot.top
+        assertTrue(identityTop < bodyTop)
+        assertTrue(bodyTop < actionsTop)
+        for (label in listOf("Like", "Comments", "Share"))
             compose.onNodeWithContentDescription(label).assertHasClickAction()
         compose.onNodeWithText("Report").assertDoesNotExist()
         compose.onNodeWithContentDescription("More actions").performClick()
-        for (label in listOf("Share", "Report", "Not interested", "Don’t recommend this creator"))
+        for (label in listOf("Dislike", "Report", "Not interested", "Don’t recommend this creator"))
             compose.onNodeWithText(label).assertHasClickAction()
         compose.onNodeWithText("Report").performClick()
         compose.onNodeWithText("Report content").assertExists()
     }
 
-    @Test fun commentSheetOpensAndCloses() {
+    @Test fun signedOutCommentSheetOpensAndClosesWithoutPrivateContent() {
         renderTextPost()
         compose.onNodeWithContentDescription("Comments").performClick()
-        compose.onNodeWithText("Post comments").assertExists()
-        compose.onNodeWithText("Close").performClick()
-        compose.onNodeWithText("Post comments").assertDoesNotExist()
+        compose.onNodeWithText("Comments").assertExists()
+        compose.onNodeWithText("Sign in to view comments.").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Close comments").performClick()
+        compose.onNodeWithText("Comments").assertDoesNotExist()
     }
 
     @Test fun mixedVerticalRowsKeepMediaIdentitiesSeparate() {

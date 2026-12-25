@@ -14,12 +14,14 @@ from mobster.firebase_identity import FirebaseIdentityVerifier, resolve_mobster_
 from mobster.http_api import create_feed_app
 from mobster.terabox import configure_terabox
 from mobster.passkey_config import assetlinks_payload, configured_passkey_service
+from mobster.phone_signup import configured_phone_signup
 from mobster.migrations import apply_migrations, migration_status
 from mobster.optional_storage import optional_upload_storage
 from mobster.media_delivery import NeonMediaDeliveryAdapter
 from mobster.security_headers import wrap_start_response
 from mobster.rate_limit import DatabaseRateLimitMiddleware
 from mobster.search_gateway import SearchGateway
+from mobster.video_maintenance_trigger import PATH as MAINTENANCE_PATH, VideoMaintenanceTrigger
 from mobster.feed_repository import PostgresFeedRepository
 
 
@@ -66,6 +68,8 @@ firebase_identity = FirebaseIdentityVerifier(legacy_project) if legacy_project e
 # existing-account transfer remains explicitly available.
 legacy_bearer_enabled = os.environ.get("MOBSTER_LEGACY_BEARER_ENABLED", "true").strip().lower() == "true"
 legacy_migration_enabled = os.environ.get("MOBSTER_LEGACY_MIGRATION_ENABLED", "true").strip().lower() == "true"
+phone_signup_required = os.environ.get("MOBSTER_REQUIRE_PHONE_SIGNUP", "false").strip().lower() == "true"
+phone_signup_service = configured_phone_signup(os.environ)
 
 
 def authenticate_bearer(token: str):
@@ -87,7 +91,8 @@ def authenticate_bearer(token: str):
     firebase_uid, display_name = firebase_identity.verify(token)
     connection = connect_database()
     try:
-        account_id = resolve_mobster_account_id(connection, firebase_uid, display_name)
+        account_id = resolve_mobster_account_id(connection, firebase_uid, display_name,
+                                                       allow_create=not phone_signup_required)
         with connection.cursor() as cursor:
             cursor.execute("SELECT migrated_at FROM mobster_firebase_identity WHERE account_id = %s", (account_id,))
             if cursor.fetchone()[0] is not None:
@@ -106,7 +111,8 @@ def verify_migration(connection, token):
         raise PermissionError("legacy account verification unavailable")
     try:
         uid, display_name = firebase_identity.verify(token, require_recent=True)
-        return resolve_mobster_account_id(connection, uid, display_name)
+        return resolve_mobster_account_id(connection, uid, display_name,
+                                          allow_create=not phone_signup_required)
     except ValueError as exc:
         raise PermissionError("verify your existing account again") from exc
 
@@ -126,6 +132,8 @@ api = create_feed_app(
     auth_service=password_auth,
     passkey_service=passkey_auth,
     verify_migration=verify_migration,
+    phone_signup_required=phone_signup_required,
+    phone_signup_service=phone_signup_service,
 )
 
 
@@ -135,12 +143,15 @@ configure_terabox(api)
 class PrefixAndHealthMiddleware:
     """Expose the versioned API and dependency readiness endpoints."""
 
-    def __init__(self, application):
+    def __init__(self, application, maintenance=None):
         self.application = application
+        self.maintenance = maintenance
 
     def __call__(self, environ, start_response):
         start_response = wrap_start_response(start_response)
         path = environ.get("PATH_INFO", "")
+        if path == MAINTENANCE_PATH and self.maintenance is not None:
+            return self.maintenance(environ, start_response)
         if path == "/.well-known/assetlinks.json":
             try:
                 payload = assetlinks_payload(os.environ) if passkey_auth is not None else None
@@ -241,11 +252,16 @@ from mobster.video_semantic_search import configured as configured_semantic_sear
 
 from mobster.video_demand import Discovery
 
-discovery = Discovery(connect_database, CURSOR_SECRET)
-search_api = SearchGateway(api, discovery=discovery, semantic=configured_semantic_search(), authenticate_bearer=authenticate_bearer,
+semantic_search = configured_semantic_search()
+discovery = Discovery(connect_database, CURSOR_SECRET, public_index=True, semantic=semantic_search)
+search_api = SearchGateway(api, discovery=discovery, semantic=semantic_search, authenticate_bearer=authenticate_bearer,
                            profile_loader=load_search_profile, enabled=os.environ.get("MOBSTER_SEARCH_GATEWAY_ENABLED", "false").strip().lower() == "true",
                            index_connection_factory=connect_database, cursor_secret=CURSOR_SECRET,
-                           safe_only=True,
+                           public_index=True, live_wait=True,
                            vector_enabled=os.environ.get("MOBSTER_VIDEO_VECTOR_SEARCH_ENABLED","false").strip().lower()=="true",
                            rust_enabled=os.environ.get("MOBSTER_RUST_VIDEO_SEARCH_ENABLED","false").strip().lower()=="true")
-app = PrefixAndHealthMiddleware(DatabaseRateLimitMiddleware(search_api, connect_database, CURSOR_SECRET))
+maintenance = VideoMaintenanceTrigger(discovery.schedule_maintenance,
+                                      os.getenv("MOBSTER_VIDEO_MAINTENANCE_TOKEN_HEX"),
+                                      enabled=search_api.enabled)
+app = PrefixAndHealthMiddleware(DatabaseRateLimitMiddleware(search_api, connect_database, CURSOR_SECRET),
+                                maintenance=maintenance)

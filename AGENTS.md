@@ -45,6 +45,7 @@ See `docs/MOBSTER_HASSLE_FREE_PRODUCT_RULE.md` for the binding product direction
 - Provide loading, empty, error, and success states. Fully support Light, Dark, and System themes.
 - Omit unnecessary decoration and technical explanations.
 
+- Apply the [Clear Glass V3 Mobster-wide native design system](MOBSTER_BRAND.md#clear-glass-v3--mobster-wide-native-design-system-revision-december-25-2026) across all screen and sheet states, not a superficial color or component refresh.
 - Review Android screens as one cohesive composition, not a stack of web-style sections. Follow the [Mobster brand kit](MOBSTER_BRAND.md#visual-cohesion-native-android-screens) and verify the full screen and its transitions on a phone.
 
 - Apply [intentional design](MOBSTER_BRAND.md#intentional-design-purpose-before-emphasis) to every UI change and mockup: keep only what serves the screen's purpose or essential navigation; don't make every icon extra bold or give secondary actions oversized filled backgrounds.
@@ -57,25 +58,37 @@ See `docs/MOBSTER_HASSLE_FREE_PRODUCT_RULE.md` for the binding product direction
 - Preserve approved work, valuable code, and commit history. Use non-destructive Git operations. Review merges and rollbacks deliberately and resolve conflicts explicitly.
 - Verify that an implementation exists before reporting it. Report test passes only when verified.
 - Edit the GitHub repository directly. Use a disposable local clone to test, compile, and build. Deliver the verified APK and remove the disposable checkout afterward.
-- Obtain explicit permission before building an APK.
+- Obtain explicit permission before building an APK. Finish and consolidate pending source changes first. Run targeted local checks; do not trigger a separate GitHub workflow or produce an artifact for each patch. Build one reviewed combined candidate only when appropriate and authorized.
 - Continue authorized implementation without waiting for repeated prompts to proceed.
 
 ## Authentication
 
 - Keep authentication decoupled from the rest of the platform. Assign every account a permanent, Mobster-owned UUID and store authentication identities separately from editable profiles.
 - Use passkeys and support multiple passkeys per account. Offer an optional password secured with Argon2id.
-- Exclude Firebase Auth, Neon Managed Auth, Google Sign-in, phone OTP, email OTP, and magic links from the authentication design.
-- Generate a temporary username automatically. Support claiming a username, checking availability, and suggesting alternatives.
-- Preserve account ownership during migration. Keep editable email addresses and phone numbers out of account matching.
+- Mobster owns its authentication. Exclude Firebase Auth, Neon Managed Auth, Google Sign-in, email OTP, magic links, and external authentication vendors from new account signup/login. New accounts require one-time mobile possession verification using a Mobster-generated, server-verified SMS OTP and replaceable authorized SMS transport; normal sign-in remains passkey/password only. Use SMS Retriever where available without SMS inbox permissions and support manual code entry. Never claim free/unlimited delivery or turn on a paid service without owner authorization.
+- Require a chosen available username during new signup. Preserve legacy temporary handles until the existing account owner claims a username. Offer an optional profile-photo pick, crop and preview; preserve private upload, moderation, and authorization gates.
+- Preserve account ownership during migration. Never use editable phone/email or possession of a recycled number as account recovery or auto-link authority. Bind one verified normalized phone HMAC per newly created account, consume signup proof atomically, and retain only private verification records. Do not require existing accounts to reverify for sign-in. See `docs/PHONE_VERIFIED_SIGNUP.md` for the source and rollout gates.
 - Prevent removal of the last authentication method. Require additional authentication for sensitive changes and revoke sessions when credentials change.
 
 ## Search and discovery
+
+- Mandatory: follow `docs/MOBSTER_GLOBAL_SEARCH_ROADMAP.md` in its exact development order. Before **every** search-related change, audit the roadmap, existing search architecture and release docs, canonical source, current PR, logs, tests and affected contracts. Reuse the existing crawler, frontier, index and ranking infrastructure; repair overlap before building dependent features. Record actual verification and remaining blockers. No fixed provider boundaries, manual video indexing or fabricated results. The roadmap is binding for future search work.
+
 
 - Use the supplied Endless Feed and Cold-Start Music Recommendation & Search Ranking guides as architecture references for Mobster's own feeds and in-app search. Keep query intent ahead of personalization; never change external providers' search operations or ranking contracts to implement Mobster personalization. Internal retrieval lanes are not separate user-facing feeds. See `docs/MOBSTER_ALGORITHM_GUIDE_IMPLEMENTATION.md` for implementation boundaries and verification gaps.
 
 - Treat web search as a core Mobster feature. Support internet-wide discovery across providers without a fixed provider list.
 - Maintain Mobster's own search directory and listing system. Exclude embedded Google search interfaces and avoid relying on unreliable public APIs as permanent infrastructure.
 - Preserve search quality under the ₹0 budget. Keep search failures isolated from playback, downloads, and authentication.
+
+
+- Owner correction (2026-12-16): public video metadata discovery must not require a manual publisher approval or a positive safety certificate. Keep explicit blocks, withdrawals, opt-outs, real video evidence, legal/access rules and privacy. Unknown is not certified safe. No new product restrictions without owner direction. Owner clarification: Mobster is a universal video search engine, not a category-curated video platform. Topic, genre, publisher niche and the presence of video podcasts are not standalone release failures. Focus on verified video evidence, relevance, broad coverage, and existing explicit legal/access/safety obligations; do not add arbitrary topic filters or confuse media-type validation with editorial curation. Verify independently where possible; request Termux only for genuine inaccessible-runtime/device blockers.
+
+- Owner correction (2026-12-17): actual submitted search must automatically trigger relevant discovery, publisher validation, durable crawl/index growth and progressive ranked results when existing coverage is insufficient. Publisher and topic diversity must grow autonomously; no manually indexed URLs, operator-selected publishers, or offline snapshot growth presented as a working search milestone. Background open-web discovery complements demand discovery. Reuse existing authorized Google search-result adapter as an optional discovery input when its access and zero-cost allowance are verified; validate original public video pages and do not bypass access controls or depend on discontinued/paid access. Verify actual search requests from an empty disposable index using live sources, with no seeded results. Public metadata is not a reuse license or general-audience certification.
+
+- Owner clarification (2026-12-17): no static provider list may define search coverage. Independent public URL discovery and crawl-link expansion must be query-addressable through the existing durable frontier, with publisher/topic breadth growing autonomously. External indices are optional inputs, never the serving authority. No additional manual indexing or provider-only milestones.
+
+- Owner clarification (2026-12-16): do not equate a fixed list of generic queries with real-world search quality. Evaluate natural, long-tail, ambiguous, multilingual, misspelled and unexpected queries, including independently supplied workloads. Keep exact-title smoke controls separate from intent coverage and judged relevance. Never use evaluation queries as hardcoded results or discovery seeds to inflate benchmarks.
 
 ## Playback and platform
 

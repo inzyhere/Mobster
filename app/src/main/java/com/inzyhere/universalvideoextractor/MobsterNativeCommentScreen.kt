@@ -19,6 +19,9 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material.icons.outlined.EmojiEmotions
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.Gif
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.draw.clip
@@ -37,10 +40,11 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.util.UUID
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
-    var reportComment by remember(owner,post) { mutableStateOf<String?>(null) }
+    var reportComment by remember(owner,post) { mutableStateOf<Pair<String,JSONObject?>?>(null) }
     var rows by remember(owner, post) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var cursor by remember(owner, post) { mutableStateOf<String?>(null) }
     var busy by remember(owner, post) { mutableStateOf(true) }
@@ -49,6 +53,10 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
     var showEmoji by remember(owner, post) { mutableStateOf(false) }
     var attachment by remember(owner, post) { mutableStateOf<JSONObject?>(null) }
     var pickerMime by remember(owner, post) { mutableStateOf<Set<String>?>(null) }
+    var gifPicker by remember(owner, post) { mutableStateOf(false) }
+    var gifError by remember(owner, post) { mutableStateOf("") }
+    var gifPending by remember(owner, post) { mutableStateOf<Pair<String,String>?>(null) }
+    val gifLoader = rememberCommentGifLoader()
     var sourceMime by remember(owner, post) { mutableStateOf<Set<String>?>(null) }
     var galleryMime by remember(owner, post) { mutableStateOf<Set<String>?>(null) }
     var gallery by remember(owner, post) { mutableStateOf<MobsterCommentGallery.Selection?>(null) }
@@ -150,6 +158,9 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
     }
     LaunchedEffect(activeOwner, owner) {
         if (activeOwner != owner) {
+            gifPicker = false
+            gifError = ""
+            gifPending = null
             gallery = null
             attachment = null
             pending = null
@@ -159,7 +170,20 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
             pickerMime = null
         }
     }
-    if (activeOwner != owner) return
+    if (activeOwner != owner) {
+        // Keep the sheet dismissible after sign-out/account switch, but never
+        // expose the former account's comments or draft.
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text("Comments", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                IconButton(onClick = onBack) { Icon(Icons.Outlined.Close, "Close comments") }
+            }
+            Text(if (activeOwner == null) "Sign in to view comments." else "Your account changed. Reopen comments to continue.",
+                modifier = Modifier.padding(bottom = 24.dp), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        return
+    }
 
     @Composable
     fun Comment(row: JSONObject, child: Boolean = false) {
@@ -167,7 +191,8 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
         var menu by remember(id) { mutableStateOf(false) }
         Row(Modifier.fillMaxWidth().padding(start = if (child) 36.dp else 0.dp)) {
             Box(Modifier.size(if (child) 28.dp else 34.dp)) {
-                MobsterProfileAvatar(owner, if (row.isNull("avatarAssetId")) null else row.getString("avatarAssetId"))
+                MobsterProfileAvatar(owner, if (row.isNull("avatarAssetId")) null else row.getString("avatarAssetId"),
+                    size = if (child) 28.dp else 34.dp)
             }
             Column(Modifier.weight(1f).padding(start = 10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically,
@@ -182,13 +207,17 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                 val commentBody = row.optString("body")
                 if (commentBody.isNotBlank()) Text(commentBody, Modifier.padding(top = 4.dp),
                     style = MaterialTheme.typography.bodyMedium)
-                else if (row.optJSONObject("attachment") == null) Text("Attachment unavailable",
+                else if (row.optJSONObject("attachment") == null && row.optJSONObject("gif") == null)
+                    Text("Attachment unavailable",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 row.optJSONObject("attachment")?.let { media ->
                     CommentAttachment(owner, media.getString("assetId"), imageLoader,
                         media.optString("mimeType") == "image/gif",
                         galleryMedia = media.optString("source") == "comment_gallery")
+                }
+                row.optJSONObject("gif")?.let { reference ->
+                    MobsterCommentGifReference(owner, reference, gifLoader)
                 }
                 if (row.optString("state") == "pending") Text("Awaiting review", style = MaterialTheme.typography.labelSmall)
                 if (!child && row.optString("state") == "approved") Row {
@@ -241,16 +270,18 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     if (row.optString("authorId") == owner)
                         DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; remove = id })
-                    else DropdownMenuItem(text = { Text("Report") }, onClick = { menu = false; reportComment = id })
+                    else DropdownMenuItem(text = { Text("Report") }, onClick = { menu = false; reportComment = id to row.optJSONObject("gif") })
                 }
             }
         }
     }
 
-    Column(Modifier.fillMaxWidth().fillMaxHeight(.88f).imePadding().padding(horizontal = 16.dp),
+    val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    Column(Modifier.fillMaxWidth().fillMaxHeight(if (keyboardOpen) .94f else .56f)
+        .imePadding().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Text("Comments", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            Text("Comments", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
             IconButton(enabled = !busy, onClick = { run { parent = null; replying = false; load() } }) {
                 Icon(Icons.Outlined.Refresh, "Refresh comments")
             }
@@ -261,7 +292,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
         if (!busy && rows.isEmpty() && message.isBlank()) Text("No comments yet.")
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp),
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(vertical = 8.dp)) {
             rows.forEach { row ->
                 item(key = row.getString("commentId")) { Comment(row) }
@@ -279,7 +310,6 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
         if (replying) TextButton(enabled = !busy, onClick = { replying = false }) {
             Text("Replying to ${parent?.optString("authorName")} · Cancel")
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         if (showEmoji) LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp),
             contentPadding = PaddingValues(vertical = 4.dp)) {
             items(listOf("😀", "😂", "❤️", "🔥", "👏", "🙌", "😍", "👍", "😮", "😢", "🤔", "🎉")) { emoji ->
@@ -320,26 +350,20 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
+        Surface(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 8.dp),
+            shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(enabled = !busy, onClick = { showEmoji = !showEmoji }) {
                 Icon(Icons.Outlined.EmojiEmotions, "Emojis",
                     tint = if (showEmoji) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
             }
-            TextButton(enabled = !busy, onClick = { sourceMime = MobsterCommentGallery.gifTypes },
-                contentPadding = PaddingValues(0.dp), modifier = Modifier.width(48.dp)) { Text("GIF") }
-            IconButton(enabled = !busy, onClick = {
-                sourceMime = MobsterCommentGallery.imageTypes
-            }) { Icon(Icons.Outlined.Image, "Attach image") }
-            Surface(modifier = Modifier.weight(1f), shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant) {
-                BasicTextField(value = draft, onValueChange = {
+            BasicTextField(value = draft, onValueChange = {
                     // Avoid cutting a Unicode surrogate pair at the input limit.
                     if (it.length <= 2000) draft = it
                 }, enabled = !busy, maxLines = 4,
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)
+                    modifier = Modifier.weight(1f).padding(horizontal = 6.dp, vertical = 12.dp)
                         .semantics { contentDescription = if (replying) "Write reply" else "Write comment" },
                     decorationBox = { inner ->
                         Box {
@@ -349,6 +373,8 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                             inner()
                         }
                     })
+            IconButton(enabled = !busy, onClick = { sourceMime = MobsterCommentGallery.imageTypes }) {
+                Icon(Icons.Outlined.Image, "Add attachment")
             }
             val canSend = !busy && (draft.isNotBlank() || attachment != null || gallery != null)
             IconButton(enabled = canSend, onClick = {
@@ -394,27 +420,86 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                         else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        }
     }
-    sourceMime?.let { types ->
-        AlertDialog(onDismissRequest = { sourceMime = null },
-            title = { Text(if (types == MobsterCommentGallery.gifTypes) "Choose GIF" else "Choose image") },
-            text = {
-                Column(Modifier.fillMaxWidth()) {
-                    TextButton(modifier = Modifier.fillMaxWidth(), onClick = {
-                        sourceMime = null
-                        galleryMime = types
-                        try { galleryPicker.launch(types.toTypedArray()) }
-                        catch (_: Exception) {
-                            galleryMime = null
-                            message = "Gallery unavailable."
+    if (gifPicker) MobsterCommentGifPicker(owner, gifLoader, postBusy = busy, postError = gifError,
+        onDismiss = { gifPicker = false },
+        onPost = { gif ->
+            if (!busy && MobsterSession.accountId.value == owner) {
+                val thread = parent.takeIf { replying }
+                val parentId = thread?.getString("commentId")
+                val key = "${gif.provider}:${gif.id}:${parentId.orEmpty()}"
+                val submission = gifPending?.takeIf { it.first == key } ?: (key to UUID.randomUUID().toString())
+                gifPending = submission
+                gifError = ""
+                run {
+                    val response = try {
+                        MobsterSession.authenticated("POST", "/community/comments", JSONObject()
+                            .put("action", "create").put("postId", post).put("body", "")
+                            .put("parentId", parentId).put("gif", gif.reference())
+                            .put("commentId", submission.second), expectedId = owner).also {
+                            check(it.optString("commentId") == submission.second)
+                            check(it.optString("state") in setOf("pending", "approved"))
                         }
-                    }) { Text("Gallery") }
-                    TextButton(modifier = Modifier.fillMaxWidth(), onClick = {
-                        sourceMime = null
-                        pickerMime = types
-                    }) { Text("My uploads") }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        gifError = "Could not confirm the GIF. Tap the same GIF to retry."
+                        return@run
+                    }
+                    // Record the explicit share only after Mobster confirms submission.
+                    // A provider outage must not undo the local comment or cause a duplicate.
+                    if (MobsterSession.accountId.value == owner && gif.provider == "klipy") {
+                        scope.launch {
+                            if (MobsterSession.accountId.value != owner) return@launch
+                            try { MobsterKlipyClient.share(owner, gif) }
+                            catch (cancelled: CancellationException) { throw cancelled }
+                            catch (_: Exception) { /* Already submitted to Mobster; no automatic retries. */ }
+                        }
+                    }
+                    if (MobsterSession.accountId.value == owner) {
+                        gifPicker = false
+                        gifPending = null
+                        message = if (response.optString("state") == "approved") "GIF posted."
+                            else "GIF submitted for review."
+                        // The GIF is its own comment; a text or Gallery draft remains untouched.
+                        load()
+                        if (thread != null) {
+                            load(thread = rows.firstOrNull { it.optString("commentId") == parentId } ?: thread)
+                        }
+                    }
                 }
-            }, confirmButton = { TextButton(onClick = { sourceMime = null }) { Text("Cancel") } })
+            }
+        },
+        onUseLocalFile = { gifPicker = false; sourceMime = MobsterCommentGallery.gifTypes })
+    sourceMime?.let { types ->
+        ModalBottomSheet(onDismissRequest = { sourceMime = null },
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = .96f)) {
+            Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text(if (types == MobsterCommentGallery.gifTypes) "Add GIF file" else "Add attachment",
+                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(bottom = 8.dp))
+                MobsterListRow(Icons.Outlined.Image, "Gallery", onClick = {
+                    sourceMime = null
+                    galleryMime = types
+                    try { galleryPicker.launch(types.toTypedArray()) }
+                    catch (_: Exception) {
+                        galleryMime = null
+                        message = "Gallery unavailable."
+                    }
+                })
+                MobsterListRow(Icons.Outlined.CloudUpload, "My uploads", onClick = {
+                    sourceMime = null
+                    pickerMime = types
+                })
+                if (types != MobsterCommentGallery.gifTypes)
+                    MobsterListRow(Icons.Outlined.Gif, "GIF", onClick = {
+                        sourceMime = null
+                        gifError = ""
+                        gifPicker = true
+                    })
+            }
+        }
     }
     pickerMime?.let { types ->
         MobsterNativeAssetPicker(owner, onDismiss = { pickerMime = null }, onSelect = {
@@ -424,7 +509,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
             pickerMime = null
         }, commentMimeTypes = types)
     }
-    reportComment?.let { id -> MobsterReportDialog(owner,post,id,onDismiss = { reportComment = null }) }
+    reportComment?.let { (id, gif) -> MobsterReportDialog(owner,post,id,gif = gif,onDismiss = { reportComment = null }) }
     remove?.let { id ->
         AlertDialog(onDismissRequest = { remove = null }, title = { Text("Delete comment?") },
             text = { Text("Your comment will be removed from this post.") },

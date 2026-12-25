@@ -1,0 +1,34 @@
+# Comment GIF picker
+
+The existing `GIF` button opens one contextual grid. With no query it shows the member's Recently used items when available, otherwise trending results. Tapping a GIF submits a GIF-only comment or reply; typed text and local attachments remain drafts. Submission uses the existing idempotent comment ID and moderation path. Gallery and My uploads remain available; app-wide Search is unchanged.
+
+## KLIPY direct-client design
+
+KLIPY support's written December 25 response permits free, ads-disabled **development** direct-client integration under standard terms, retaining GIF IDs or original URLs as references and resolving IDs through the client Items endpoint. This is not production approval. Server-side search is paid and excluded. The Mobster server never calls KLIPY: legacy `MOBSTER_KLIPY_GIF_KEY` no longer enables any KLIPY server request.
+
+The Android client calls `gifs/search`, `gifs/trending`, `gifs/items`, `gifs/share/{slug}` and `gifs/report/{slug}` directly from the device. Search/trending use the high content filter and preserve provider ordering and duplicate results. Unexpected ads, unsafe URLs, malformed rows, oversized responses and redirects fail closed; no ad-supported fallback is enabled. Use the original response URLs without rewriting. Media is loaded from the documented HTTPS media hosts without persistent or in-memory media caching; no media is mirrored to Mobster storage. The search placeholder is “Search KLIPY”; the provider name, creator and available source attribution are visible, as required by the terms. Search results are never mixed with another provider. The search query and provider-scoped hashed account UUID are sent to KLIPY, never Mobster authentication data, a raw account UUID or username. A confirmed GIF comment submission triggers a best-effort direct share report; a confirmed user-initiated comment report also sends the GIF ID and mapped reason to KLIPY. Failures do not undo Mobster submissions and are not automatically replayed.
+
+The API keeps only provider + opaque slug in comments. Recents are deduplicated from the authenticated member's last 80 non-removed GIF comments for the active source and capped at 12 IDs. KLIPY Recents resolves those IDs in one direct Items request. Posted comment references resolve from the recipient's Android client. Deleted or unavailable items render as unavailable, not through alternate delivery sources.
+
+### Moderation boundary
+
+There is no free server-side provider attestation or signed Items response. A submission's slug is untrusted even if structurally valid and only becomes pending (visible to its author and authorized moderation queue). The independent reviewer must open the exact stored GIF via the direct Items endpoint, load and inspect the media in the confirmation dialog, and explicitly confirm review. The API checks authenticated moderator authorization, rejects self-review, and requires the exact stored provider + slug in the review attestation; an absent or mismatched attestation cannot approve it. Provider IDs, not client-supplied URLs, are accepted by the server. This is an independent human moderation attestation, **not** a claim of server-verified provider authenticity or immutability. Removed or changed provider content should be reported/removed via the existing Mobster and provider controls. Confirm the provider's Items behavior and moderation requirements before production, including takedowns and content filtering.
+
+## Rollout (disabled by default)
+
+- For a closed development integration only, provision a documented public **direct-client** KLIPY application key into the APK via Gradle property `MOBSTER_KLIPY_CLIENT_APP_KEY`, never a server credential or committed secret. The property is empty by default. Its value is inherently retrievable from the APK; verify in the Partner Panel that the key is intended for distribution in client applications. Do not publish a test key.
+- After preparing matching staging backend and app, explicitly enable `MOBSTER_KLIPY_CLIENT_GIF_ENABLED=1` and select `MOBSTER_COMMENT_GIF_PROVIDER=klipy` in staging only. Disable ads in the Partner Panel and configure content controls. If either app key or backend capability is missing, online picker stays unavailable. The capability is not itself an API credential.
+- The existing `gifs_so` backend adapter is an alternate source only if independently approved for free ad-free production access with `MOBSTER_GIFS_SO_KEY`; no source mixing or automatic fallback. It is not required for KLIPY. Legacy comments remain tied to their provider.
+- Migration 096 adds only provider and slug references; migrations 090–095 belong to the parallel search series. Apply migrations in a disposable/staging database and coordinate existing numbering before rollout. This draft does not authorize production migrations.
+- Use targeted local tests; combine Android compilation/device verification with other approved pending changes. No standalone APK/CI dispatch. KLIPY testing-mode limit is 100 API requests/hour; avoid excessive real calls.
+- After integration is verified request production access through the KLIPY Partner Panel. Obtain written confirmation of continuing free ad-disabled production and moderation compatibility. Until then keep the production capability and key disabled.
+
+## Verification checklist
+
+1. No key/no capability: online picker unavailable, local GIF file still works. Direct search uses provider response ordering, exact HTTPS URLs, visible attribution, high filtering and no provider mixing.
+2. On a closed testing device, search and submit a GIF-only comment/reply with a text draft. Confirm draft preserved, retry idempotency, pending visibility limited to author/review queue, and no server-side KLIPY calls.
+3. Confirm independently authorized review resolves the exact GIF before approval; no approval with missing/incorrect ID, missing media or self-review. Check ordinary text/gallery review remains unaffected.
+4. Confirm another account sees only approved references, resolves on-device without server API calls, Recents are account scoped, repeat IDs deduplicate, and removed/unavailable GIFs fail closed. Check explicit report/share behavior and network/ads disabled in Partner Panel.
+5. Verify light/dark, accessibility, real-device rendering, provider attribution/terms, and 100 requests/hour test limit before requesting production access.
+
+Provider references: [KLIPY API terms](https://klipy.com/support/api-terms), [integration and network requirements](https://docs.klipy.com/), [API overview and attribution](https://klipy.com/api-overview), [Items and GIF endpoints](https://docs.klipy.com/gifs-api/gif-items-api), [content filtering](https://docs.klipy.com/additional-resources/content-filtering), [gifs.so REST docs](https://gifs.so/api/docs).

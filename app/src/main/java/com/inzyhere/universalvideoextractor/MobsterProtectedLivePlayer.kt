@@ -1,3 +1,4 @@
+@file:androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 package com.inzyhere.universalvideoextractor
 
 import android.os.SystemClock
@@ -185,51 +186,55 @@ private fun ActiveLivePlayer(player: ExoPlayer, owner: String, room: MobsterNati
     }
     BoxWithConstraints(modifier.fillMaxWidth().then(if (immersive) Modifier.imePadding() else Modifier),
         contentAlignment = Alignment.Center) {
-        val chatHeight = (maxHeight * (if (maxHeight < 400.dp) .65f else .36f)).coerceAtMost(260.dp)
+        val availableHeight = maxHeight
         val showChat = immersive && overlayChat && started && error==null
         if (error == null) {
-            AndroidView(factory = { ctx -> if (immersive) LiveSwipePlayerView(ctx) else PlayerView(ctx).apply {
-                useController = true
-            } }, modifier = Modifier.fillMaxSize(),
-                update = { MobsterVideoSurface.attach(it, player, MobsterVideoSurface.Role.RESTRICTED) },
-                onRelease = { MobsterVideoSurface.detach(it) })
-            if (started && (!immersive || maxHeight >= 400.dp)) {
-                MobsterPulseOverlay(streamId = room.roomId, provider = "mobster",
-                    providerStreamId = room.roomId, nativeRoomId = room.roomId,
-                    modifier = if (immersive) Modifier.padding(top=96.dp,
-                        bottom=if (showChat) chatHeight else 0.dp) else Modifier,
-                    compact=immersive)
-            }
             if (immersive) {
-                Column(Modifier.align(Alignment.TopStart).fillMaxWidth().statusBarsPadding()
-                    .padding(top=56.dp).background(Brush.verticalGradient(
-                        listOf(Color.Black.copy(alpha=.70f),Color.Transparent))).padding(horizontal=14.dp,vertical=8.dp)) {
-                    Text("LIVE",color=MobsterPalette.BrandRed,style=MaterialTheme.typography.labelMedium)
-                    Text(room.title,color=Color.White,style=MaterialTheme.typography.titleMedium,
-                        maxLines=2,overflow=TextOverflow.Ellipsis)
-                    if (room.creator.isNotBlank()) Text(room.creator,color=Color.White,
-                        style=MaterialTheme.typography.bodySmall,maxLines=1,overflow=TextOverflow.Ellipsis)
-                    Row {
-                        TextButton(onClick={ player.playWhenReady=!player.playWhenReady }) {
-                            Text(if (playing) "Pause" else "Play",color=Color.White)
+                val mediaHeight = minOf(maxWidth * (9f / 16f), maxHeight * (if (maxHeight < 440.dp) .32f else .45f))
+                Column(Modifier.fillMaxSize().background(MobsterPalette.DarkBackground).statusBarsPadding().padding(top = 56.dp)) {
+                    Box(Modifier.fillMaxWidth().height(mediaHeight).background(Color.Black)) {
+                        AndroidView(factory = { ctx -> LiveSwipePlayerView(ctx) },
+                            modifier = Modifier.fillMaxSize(),
+                            update = { MobsterVideoSurface.attach(it, player, MobsterVideoSurface.Role.RESTRICTED) },
+                            onRelease = { MobsterVideoSurface.detach(it) })
+                        if (started && availableHeight >= 400.dp) {
+                            MobsterPulseOverlay(streamId = room.roomId, provider = "mobster",
+                                providerStreamId = room.roomId, nativeRoomId = room.roomId,
+                                modifier = Modifier.fillMaxSize(), compact = true)
                         }
-                        TextButton(onClick={ muted=!muted; player.volume=if (muted) 0f else 1f }) {
-                            Text(if (muted) "Unmute" else "Mute",color=Color.White)
+                    }
+                    VidzapTheme(darkMode = true) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
+                            Text(room.title, color = Color.White, style = MaterialTheme.typography.titleLarge,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(listOf("LIVE", room.creator).filter { it.isNotBlank() }.joinToString(" · "),
+                                color = MobsterPalette.BrandRed, style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Row {
+                                TextButton(onClick = { player.playWhenReady = !player.playWhenReady }) {
+                                    Text(if (playing) "Pause" else "Play", color = Color.White)
+                                }
+                                TextButton(onClick = { muted = !muted; player.volume = if (muted) 0f else 1f }) {
+                                    Text(if (muted) "Unmute" else "Mute", color = Color.White)
+                                }
+                                TextButton(onClick = { overlayChat = !overlayChat }) {
+                                    Text(if (overlayChat) "Hide chat" else "Chat", color = Color.White)
+                                }
+                            }
                         }
-                        TextButton(onClick={ overlayChat=!overlayChat }) {
-                            Text(if (overlayChat) "Hide chat" else "Chat",color=Color.White)
+                        if (showChat) Box(Modifier.fillMaxWidth().weight(1f).navigationBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 4.dp)) {
+                            key(owner, room.roomId) { MobsterLiveChat(owner, room.roomId, Modifier.fillMaxSize(), immersive = true) }
                         }
                     }
                 }
-                if (showChat) {
-                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(chatHeight)
-                        .background(Brush.verticalGradient(listOf(Color.Transparent,Color.Black.copy(alpha=.84f))))
-                        .navigationBarsPadding().padding(horizontal=12.dp,vertical=4.dp)) {
-                        MaterialTheme(colorScheme=darkColorScheme(primary=MobsterPalette.BrandRed)) {
-                            key(owner,room.roomId) { MobsterLiveChat(owner,room.roomId,Modifier.fillMaxSize(),immersive=true) }
-                        }
-                    }
-                }
+            } else {
+                AndroidView(factory = { ctx -> PlayerView(ctx).apply { useController = true } },
+                    modifier = Modifier.fillMaxSize(),
+                    update = { MobsterVideoSurface.attach(it, player, MobsterVideoSurface.Role.RESTRICTED) },
+                    onRelease = { MobsterVideoSurface.detach(it) })
+                if (started) MobsterPulseOverlay(streamId = room.roomId, provider = "mobster",
+                    providerStreamId = room.roomId, nativeRoomId = room.roomId)
             }
             if (buffering) CircularProgressIndicator()
         } else {

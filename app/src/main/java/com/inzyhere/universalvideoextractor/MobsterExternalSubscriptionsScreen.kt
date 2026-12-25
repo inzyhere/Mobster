@@ -20,11 +20,8 @@ internal fun MobsterExternalSubscriptionsScreen(owner:String,onBack:()->Unit) {
     LaunchedEffect(owner) { MobsterExternalSubscriptions.refresh(owner) }
     LaunchedEffect(account) { if(account!=owner) onBack() }
     val entries=state.entries.takeIf { state.owner==owner && account==owner }.orEmpty()
-    Column(Modifier.fillMaxSize().padding(MobsterSpacing.md)) {
-        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-            MobsterBackAction(onBack)
-            Text("Subscriptions",style=MaterialTheme.typography.titleLarge)
-        }
+    Column(Modifier.fillMaxSize().padding(horizontal = MobsterSpacing.md)) {
+        MobsterV3SocialHeader("Subscriptions", onBack)
         if(error) Text("Could not update subscription.",color=MaterialTheme.colorScheme.error)
         if(entries.isEmpty()) Text("Follow external creators from the feed.")
         LazyColumn(Modifier.weight(1f)) {
@@ -33,7 +30,8 @@ internal fun MobsterExternalSubscriptionsScreen(owner:String,onBack:()->Unit) {
                     verticalAlignment=Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(entry.name,style=MaterialTheme.typography.bodyLarge)
-                        Text(entry.key.substringBefore(':'),style=MaterialTheme.typography.bodySmall)
+                        Text(entry.key.substringBefore(':'),style=MaterialTheme.typography.bodySmall,
+                            color=MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     TextButton(enabled=busy==null,onClick={
                         busy=entry.key

@@ -439,7 +439,7 @@ function createWikimediaCommonsDiscoveryAdapter({ fetchImpl = globalThis.fetch, 
       try {
         const headers = {
           Accept: "application/json",
-          "User-Agent": "Mobster/1.0 (public video discovery; https://github.com/inzyhere/UniversalVideoExtractor)"
+          "User-Agent": "Mobster/1.0 (public video discovery; https://github.com/inzyhere/Mobster)"
         };
         const searchResponse = await fetchImpl(searchUrl, { method: "GET", headers, signal: controller.signal });
         if (!searchResponse.ok) {

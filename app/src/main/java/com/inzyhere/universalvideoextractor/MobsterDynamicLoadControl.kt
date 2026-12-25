@@ -1,3 +1,4 @@
+@file:androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 package com.inzyhere.universalvideoextractor
 
 import androidx.media3.common.C

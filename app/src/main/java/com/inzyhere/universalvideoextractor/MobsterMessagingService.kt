@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingService
@@ -84,9 +83,7 @@ class MobsterMessagingService : FirebaseMessagingService() {
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()
-        runCatching {
-            NotificationManagerCompat.from(this).notify(notificationId.hashCode(), notification)
-        }
+        postMobsterNotification(this, notificationId.hashCode(), notification)
     }
 
     override fun onDeletedMessages() {

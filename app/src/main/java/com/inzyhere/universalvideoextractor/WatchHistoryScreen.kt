@@ -59,10 +59,10 @@ object WatchHistoryStore {
 }
 
 @Composable
-fun WatchHistoryScreen(modifier: Modifier = Modifier) {
+fun WatchHistoryScreen(modifier: Modifier = Modifier, onBack: (() -> Unit)? = null) {
     val nativeOwner by MobsterSession.accountId.collectAsState()
     nativeOwner?.let { id ->
-        key(id) { MobsterNativeLibraryScreen(id, "history", modifier = modifier) }
+        key(id) { MobsterNativeLibraryScreen(id, "history", modifier = modifier, onBack = onBack) }
         return
     }
     val context = LocalContext.current
@@ -75,6 +75,7 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier) {
     }
     val entries by MobsterCloudInteractions.historyFlow.collectAsState()
     var query by remember { mutableStateOf("") }
+    var showFilter by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
     val filtered = entries.filter {
@@ -82,15 +83,18 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier) {
     }
     Column(modifier.fillMaxSize().padding(horizontal = MobsterSpacing.md)) {
         Row(Modifier.fillMaxWidth().padding(top = MobsterSpacing.lg, bottom = MobsterSpacing.xs).heightIn(min = MobsterTouchTarget.minimum), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("History", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-            }
+            if (onBack != null) MobsterBackAction(onBack)
+            Text("History", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             if (entries.isNotEmpty()) {
                 Box {
                     IconButton(onClick = { menu = true }) {
                         Icon(Icons.Outlined.MoreVert, contentDescription = "History options")
                     }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text(if (showFilter) "Close history filter" else "Filter history") },
+                            leadingIcon = { Icon(Icons.Outlined.Search, null) }, onClick = {
+                                showFilter = !showFilter; if (!showFilter) query = ""; menu = false
+                            })
                         DropdownMenuItem(text = { Text("Clear all watch history") },
                             leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null) },
                             onClick = { confirmClear = true; menu = false })
@@ -98,7 +102,7 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier) {
                 }
             }
         }
-        if (signedIn && entries.isNotEmpty()) {
+        if (signedIn && entries.isNotEmpty() && showFilter) {
             TextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(),
                 singleLine = true, shape = RoundedCornerShape(MobsterCorners.control),
                 colors = TextFieldDefaults.colors(
@@ -177,25 +181,27 @@ fun WatchHistoryScreen(modifier: Modifier = Modifier) {
 @Composable
 internal fun HistoryRow(entry: WatchHistoryEntry, onPlay: () -> Unit, onRemove: () -> Unit, removeLabel: String) {
     var expanded by remember(entry.url) { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
         Surface(
             onClick = onPlay,
-            modifier = Modifier.size(width = 124.dp, height = 76.dp).clip(RoundedCornerShape(MobsterCorners.control)),
+            modifier = Modifier.size(width = 106.dp, height = 60.dp).clip(RoundedCornerShape(8.dp)),
             color = MaterialTheme.colorScheme.surfaceVariant
         ) {
-            if (entry.thumbnail.isNotBlank()) AsyncImage(entry.thumbnail, entry.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            val nativeFrame = if (MobsterCommunityMedia.isReference(entry.url)) nativePoster(entry.url) else null
+            if (nativeFrame != null) AsyncImage(nativeFrame, entry.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            else if (entry.thumbnail.isNotBlank()) AsyncImage(entry.thumbnail, entry.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             else Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.History, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
-        Column(Modifier.weight(1f).clickable(onClick = onPlay), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(Modifier.weight(1f).heightIn(min = 60.dp).clickable(onClick = onPlay),
+            verticalArrangement = Arrangement.Center) {
             Text(entry.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (entry.uploader.isNotBlank()) {
-                Text(entry.uploader,
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Text(SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(entry.watchedAt)),
-                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val metadata = listOf(entry.uploader.ifBlank { entry.platform },
+                SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(entry.watchedAt)))
+                .filter { it.isNotBlank() }.joinToString(" · ")
+            Text(metadata, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
         }
         Box {
             IconButton(onClick = { expanded = true }) { Icon(Icons.Outlined.MoreVert, "History item options") }

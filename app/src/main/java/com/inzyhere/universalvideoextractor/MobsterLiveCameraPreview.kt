@@ -10,6 +10,9 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -128,19 +131,25 @@ internal fun MobsterLiveCameraPreview(owner:String,room:MobsterLiveStudioApi.Roo
             }
         }
     }
-    Column(modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-            Text("Camera preview",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
-            TextButton(onClick={active=false;onBack()}) {Text("Back")}
-        }
-        Text(room.title.ifBlank {"Live room"},style=MaterialTheme.typography.titleMedium)
-        Text("Local only · Not broadcasting · Microphone off",style=MaterialTheme.typography.labelMedium)
-        Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center) {
+    Column(modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md),
+        verticalArrangement=Arrangement.spacedBy(8.dp)) {
+        CreationHeader("Camera preview", { active = false; onBack() })
+        Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment=Alignment.Center) {
             if(active && allowed) {
                 AndroidView(factory={view},modifier=Modifier.fillMaxSize())
                 if(!cameraReady) CircularProgressIndicator()
             } else Text(if(!now.isBefore(room.end)) "Room schedule ended." else "Camera is off.")
+            Surface(Modifier.align(Alignment.TopStart).padding(10.dp),
+                color = MaterialTheme.colorScheme.background.copy(alpha = .96f),
+                shape = RoundedCornerShape(6.dp)) {
+                Text("Local only · Microphone off", Modifier.padding(8.dp),
+                    style = MaterialTheme.typography.labelSmall)
+            }
         }
+        CreationCreatorIdentity(owner)
+        Text(room.title.ifBlank {"Live room"},style=MaterialTheme.typography.titleMedium)
+        Text("Not broadcasting", style = MaterialTheme.typography.labelMedium)
         if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             if(!permission) Button(enabled=resumed && !requested && account==owner,onClick={

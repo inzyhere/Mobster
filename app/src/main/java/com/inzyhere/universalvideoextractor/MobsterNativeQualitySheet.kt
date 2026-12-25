@@ -43,7 +43,9 @@ internal fun MobsterNativeQualitySheet(reference: String, onDismiss: () -> Unit,
         catch (_: Exception) { error = "Quality options are temporarily unavailable." }
         finally { loading = false }
     }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.background.copy(alpha = .97f),
+        contentColor = MaterialTheme.colorScheme.onBackground) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Video quality", style = MaterialTheme.typography.titleLarge)
@@ -83,7 +85,15 @@ internal fun MobsterNativeQualitySheet(reference: String, onDismiss: () -> Unit,
                         0 -> "Original"
                         else -> "${tier}p"
                     }
-                    Text(if (tier == selectedQuality) "$label (current)" else label, Modifier.fillMaxWidth())
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        MobsterChoiceMark(tier == selectedQuality)
+                        Column(Modifier.padding(start = 12.dp)) {
+                            Text(label, style = MaterialTheme.typography.titleMedium)
+                            if (tier == MobsterCommunityMedia.AUTO_QUALITY)
+                                Text("Recommended", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                 }
             }
             Spacer(Modifier.height(16.dp))

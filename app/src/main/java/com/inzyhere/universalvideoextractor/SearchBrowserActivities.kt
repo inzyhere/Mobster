@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
 package com.inzyhere.universalvideoextractor
 
 import android.content.ClipboardManager
@@ -18,6 +20,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -30,6 +34,7 @@ import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -44,6 +49,7 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -67,7 +73,14 @@ import java.util.UUID
 import coil.compose.AsyncImage
 import java.util.concurrent.TimeUnit
 
-private data class PlaylistMediaEntry(val id: String, val url: String, val title: String, val durationSeconds: Int, val thumbnail: String)
+private data class PlaylistMediaEntry(val sourceIndex: Int, val id: String, val url: String, val title: String, val durationSeconds: Int, val thumbnail: String)
+
+private fun missingPlaylistPositions(playlistJson: JSONObject): Set<Int> {
+    val positions = playlistJson.optJSONArray("missing_indices") ?: return emptySet()
+    return (0 until positions.length()).mapNotNull { offset ->
+        positions.optInt(offset, 0).takeIf { it > 0 }
+    }.toSet()
+}
 
 private fun parsePlaylistEntries(playlistJson: JSONObject): List<PlaylistMediaEntry> {
     val entriesJson = playlistJson.optJSONArray("entries") ?: return emptyList()
@@ -76,7 +89,10 @@ private fun parsePlaylistEntries(playlistJson: JSONObject): List<PlaylistMediaEn
             val item = entriesJson.optJSONObject(index) ?: continue
             val itemUrl = item.optString("url")
             if (!isHttpUrl(itemUrl)) continue
+            val sourceIndex = item.optInt("source_index", 0)
+            if (sourceIndex <= 0) continue
             add(PlaylistMediaEntry(
+                sourceIndex = sourceIndex,
                 id = item.optString("id", itemUrl),
                 url = itemUrl,
                 title = item.optString("title", "Untitled video"),
@@ -119,7 +135,10 @@ class SearchActivity : ComponentActivity() {
                 }
                 var showSavedPlaylists by remember { mutableStateOf(false) }
                 var playlistTotalCount by remember { mutableIntStateOf(0) }
-                var selectedPlaylistUrls by remember { mutableStateOf(emptySet<String>()) }
+                var selectedPlaylistPositions by remember { mutableStateOf(emptySet<Int>()) }
+                var offlinePlaylistId by remember { mutableStateOf("") }
+                var playlistSourceId by remember { mutableStateOf("") }
+                var playlistMissingPositions by remember { mutableStateOf(emptySet<Int>()) }
                 var playlistQueueing by remember { mutableStateOf(false) }
                 var playlistNextStart by remember { mutableIntStateOf(31) }
                 var playlistHasMore by remember { mutableStateOf(false) }
@@ -148,7 +167,7 @@ class SearchActivity : ComponentActivity() {
                         sourceLocatorStatus = ""
                         playlistEntries = emptyList()
                         playlistTotalCount = 0
-                        selectedPlaylistUrls = emptySet()
+                        selectedPlaylistPositions = emptySet()
                         showPlaylistQuality = false
                         showSingleFileQuality = false
                         playlistNextStart = 1
@@ -209,12 +228,29 @@ class SearchActivity : ComponentActivity() {
                 }
 
                 fun queueSelectedPlaylist(quality: String = playlistQuality) {
-                    val selectedEntries = playlistEntries.filter { it.url in selectedPlaylistUrls }
+                    val selectedEntries = playlistEntries.filter { it.sourceIndex in selectedPlaylistPositions }
                     if (selectedEntries.isEmpty() || playlistQueueing) return
                     scope.launch {
                         playlistQueueing = true
                         status = "Checking the best available quality for ${selectedEntries.size} selected videos…"
                         try {
+                            val groupId = offlinePlaylistId.ifBlank { UUID.randomUUID().toString().also { offlinePlaylistId = it } }
+                            val sourceSnapshot = playlistEntries.sortedBy { it.sourceIndex }
+                            val selectedSnapshot = selectedEntries.map { it.sourceIndex }.toSet()
+                            val sourceUrlSnapshot = resolvedUrl
+                            val sourceIdSnapshot = playlistSourceId
+                            val playlistTitleSnapshot = title.ifBlank { "Playlist" }
+                            val countSnapshot = playlistTotalCount
+                            val missingSnapshot = playlistMissingPositions
+                            withContext(Dispatchers.IO) {
+                                MobsterOfflinePlaylistIndex.capture(this@SearchActivity, groupId, sourceUrlSnapshot,
+                                    sourceIdSnapshot, playlistTitleSnapshot, countSnapshot,
+                                    sourceSnapshot.map { MobsterOfflinePlaylistIndex.Entry(it.sourceIndex, it.title,
+                                        sourceFingerprint = MobsterOfflinePlaylistIndex.entryFingerprint(it.id, it.url)) } +
+                                        (missingSnapshot - sourceSnapshot.map { it.sourceIndex }.toSet()).map {
+                                            MobsterOfflinePlaylistIndex.Entry(it, "Unavailable source item")
+                                        }, selectedSnapshot)
+                            }
                             val prepared = withContext(Dispatchers.IO) {
                                 ensureVidzapPython(this@SearchActivity)
                                 val module = Python.getInstance().getModule("ytdlp_bridge")
@@ -245,10 +281,25 @@ class SearchActivity : ComponentActivity() {
                             }
                             val plannedStartAt = scheduledAtMillis ?: 0L
                             val initialDelay = (plannedStartAt - System.currentTimeMillis()).coerceAtLeast(0L)
+                            val transferable = requestHeaders.isBlank() || requestHeaders.trim() == "{}"
+                            val scheduledPrimary = mutableMapOf<Pair<String, String>, Int>()
+                            var queuedCount = 0
+                            var reusedCount = 0
+                            var aliasesCount = 0
                             prepared.forEach { preparedItem ->
                                 val entry = preparedItem.first
                                 val formatId = preparedItem.second
                                 val extractedTitle = preparedItem.third
+                                val transferIdentity = MobsterOfflinePlaylistIndex.entryFingerprint(entry.id, entry.url) to formatId
+                                val decision = withContext(Dispatchers.IO) {
+                                    MobsterOfflinePlaylistIndex.prepareTransfer(this@SearchActivity, groupId, entry.sourceIndex,
+                                        formatId, transferable, scheduledPrimary[transferIdentity])
+                                }
+                                if (decision != MobsterOfflinePlaylistIndex.TransferDecision.QUEUE) {
+                                    if (decision == MobsterOfflinePlaylistIndex.TransferDecision.ALIAS_PENDING) aliasesCount++
+                                    else reusedCount++
+                                    return@forEach
+                                }
                                 val downloadRoot = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir
                                 val jobDir = File(downloadRoot, "mobster_jobs/${UUID.randomUUID()}")
                                 val headerFile = MediaRequestHeaders.persist(jobDir, requestHeaders)
@@ -256,6 +307,8 @@ class SearchActivity : ComponentActivity() {
                                     .putString(DownloadWorker.KEY_URL, entry.url)
                                     .putString(DownloadWorker.KEY_FORMAT, formatId)
                                     .putString(DownloadWorker.KEY_TITLE, extractedTitle.ifBlank { entry.title })
+                                    .putString(DownloadWorker.KEY_OFFLINE_PLAYLIST_ID, groupId)
+                                    .putInt(DownloadWorker.KEY_OFFLINE_PLAYLIST_POSITION, entry.sourceIndex)
                                     .putString(DownloadWorker.KEY_JOB_DIR, jobDir.absolutePath)
                                     .putLong(DownloadWorker.KEY_SCHEDULED_AT, plannedStartAt)
                                 headerFile?.let { input.putString(DownloadWorker.KEY_HEADERS_FILE, it) }
@@ -266,24 +319,27 @@ class SearchActivity : ComponentActivity() {
                                     .setInputData(requestData)
                                     .addTag(DownloadWorker.TAG)
                                     .build()
-                                DownloadTaskManager.record(this@SearchActivity, request.id, requestData)
-                                WorkManager.getInstance(this@SearchActivity).enqueueUniqueWork(
-                                    "mobster-download-${jobDir.name}", ExistingWorkPolicy.REPLACE, request
-                                )
+                                withContext(Dispatchers.IO) {
+                                    DownloadTaskManager.record(this@SearchActivity, request.id, requestData)
+                                    WorkManager.getInstance(this@SearchActivity).enqueueUniqueWork(
+                                        "mobster-download-${jobDir.name}", ExistingWorkPolicy.REPLACE, request
+                                    ).result.get()
+                                }
+                                queuedCount++
+                                if (transferable) scheduledPrimary[transferIdentity] = entry.sourceIndex
                             }
                             if (prepared.isNotEmpty()) {
-                                selectedPlaylistUrls = selectedPlaylistUrls - prepared.map { it.first.url }.toSet()
+                                selectedPlaylistPositions = selectedPlaylistPositions - prepared.map { it.first.sourceIndex }.toSet()
                             }
                             status = if (prepared.isEmpty()) {
                                 "None of the selected playlist items exposed downloadable formats."
                             } else {
-                                "Downloading started · ${prepared.size} of ${selectedEntries.size} videos queued."
+                                "$queuedCount transfers queued · $aliasesCount repeated entries share transfers · $reusedCount already saved. Remove an existing download to replace its quality."
                             }
                             Toast.makeText(
                                 this@SearchActivity,
                                 if (prepared.isEmpty()) "No videos could be queued"
-                                else if (prepared.size < selectedEntries.size) "Downloading started · ${prepared.size}/${selectedEntries.size} queued"
-                                else "Downloading started",
+                                else "$queuedCount transfers queued · $reusedCount saved · $aliasesCount shared",
                                 if (prepared.size < selectedEntries.size) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
                             ).show()
                         } catch (error: Exception) {
@@ -370,14 +426,22 @@ class SearchActivity : ComponentActivity() {
                                 throw IllegalStateException(json.optString("error", "More playlist entries are unavailable."))
                             }
                             val added = parsePlaylistEntries(json)
-                            playlistEntries = (playlistEntries + added).distinctBy { it.url }
+                            val existingPositions = playlistEntries.associateBy { it.sourceIndex }
+                            require(added.all { item ->
+                                existingPositions[item.sourceIndex]?.let { existing ->
+                                    existing.id == item.id && existing.url == item.url
+                                } ?: true
+                            }) { "Playlist changed during loading. Analyze again to get updated source order." }
+                            playlistMissingPositions = (playlistMissingPositions + missingPlaylistPositions(json)) -
+                                added.map { it.sourceIndex }.toSet()
+                            playlistEntries = (playlistEntries + added).distinctBy { it.sourceIndex }.sortedBy { it.sourceIndex }
                             // Newly loaded entries start selected, matching the initial page.
-                            selectedPlaylistUrls = selectedPlaylistUrls + added.map { it.url }
+                            selectedPlaylistPositions = selectedPlaylistPositions + added.map { it.sourceIndex }
                             playlistNextStart = json.optInt("next_start", start + 30).coerceAtLeast(start + 1)
                             playlistTotalCount = maxOf(playlistTotalCount, json.optInt("playlist_count", 0))
-                            playlistHasMore = json.optBoolean("has_more", false) && added.isNotEmpty()
+                            playlistHasMore = json.optBoolean("has_more", false)
                             status = if (added.isEmpty()) {
-                                "No additional unique videos were returned. Try loading the next page again."
+                                "No downloadable videos on this page."
                             } else {
                                 "Loaded ${added.size} more videos · ${playlistEntries.size} available so far."
                             }
@@ -406,7 +470,7 @@ class SearchActivity : ComponentActivity() {
                         formats = emptyList()
                         playlistEntries = emptyList()
                         playlistTotalCount = 0
-                        selectedPlaylistUrls = emptySet()
+                        selectedPlaylistPositions = emptySet()
                         showPlaylistQuality = false
                         showSingleFileQuality = false
                         selected = ""
@@ -456,10 +520,13 @@ class SearchActivity : ComponentActivity() {
                                         val foundEntries = parsePlaylistEntries(playlistJson)
                                         if (foundEntries.isNotEmpty()) {
                                             playlistEntries = foundEntries
+                                            offlinePlaylistId = UUID.randomUUID().toString()
+                                            playlistSourceId = playlistJson.optString("playlist_id")
+                                            playlistMissingPositions = missingPlaylistPositions(playlistJson)
                                             playlistTotalCount = playlistJson.optInt("playlist_count", 0).coerceAtLeast(0)
                                             playlistNextStart = playlistJson.optInt("next_start", foundEntries.size + 1)
                                             playlistHasMore = playlistJson.optBoolean("has_more", false)
-                                            selectedPlaylistUrls = foundEntries.map { it.url }.toSet()
+                                            selectedPlaylistPositions = foundEntries.map { it.sourceIndex }.toSet()
                                             resolvedUrl = candidate
                                             title = playlistJson.optString("title", "Playlist")
                                             status = "Found ${foundEntries.size} playlist items. Select the videos to queue for download."
@@ -564,18 +631,20 @@ class SearchActivity : ComponentActivity() {
                 }
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     Column(
-                        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(17.dp)
+                        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding().padding(horizontal = MobsterSpacing.md)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onClick = { finish() }) {
                                 Icon(Icons.Outlined.ArrowBack, "Back")
                             }
-                            Text(if (openingPlaylist) "Playlist" else "Search & download", modifier = Modifier.weight(1f),
+                            Text(if (openingPlaylist) "Playlist download" else "Find media", modifier = Modifier.weight(1f),
                                 style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                             androidx.compose.material3.TextButton(onClick = { showSavedPlaylists = true }) { Text("Saved") }
                         }
+                        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
+                            .padding(bottom = MobsterSpacing.sm), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
                         if (!openingPlaylist) {
+                        Text("Video link", style = MaterialTheme.typography.titleSmall)
                         TextField(
                             value = link,
                             onValueChange = {
@@ -584,7 +653,7 @@ class SearchActivity : ComponentActivity() {
                                 scheduledAtMillis = null
                                 sourceLocatorStatus = ""
                                 playlistEntries = emptyList()
-                                selectedPlaylistUrls = emptySet()
+                                selectedPlaylistPositions = emptySet()
                                 formats = emptyList()
                                 selected = ""
                                 scheduledAtMillis = null
@@ -595,37 +664,23 @@ class SearchActivity : ComponentActivity() {
                             singleLine = true,
                             shape = RoundedCornerShape(MobsterCorners.card),
                             colors = TextFieldDefaults.colors(
-                                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                focusedIndicatorColor = Color.Transparent,
-                                unfocusedIndicatorColor = Color.Transparent
+                                focusedContainerColor = MaterialTheme.colorScheme.background,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.background,
+                                focusedIndicatorColor = MaterialTheme.colorScheme.primary,
+                                unfocusedIndicatorColor = MaterialTheme.colorScheme.outlineVariant
                             ),
                             trailingIcon = {
                                 IconButton(onClick = { pasteLink() }) { Icon(Icons.Outlined.ContentPaste, "Paste link") }
                             }
                         )
-                        Button(onClick = { analyzeLink() }, enabled = !analyzing && link.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
-                            if (analyzing) CircularProgressIndicator(Modifier.height(18.dp), strokeWidth = 2.dp)
-                            else Icon(Icons.Outlined.Search, null)
-                            Spacer(Modifier.padding(horizontal = 4.dp))
-                            Text(if (analyzing) "Analyzing…" else "Find media")
-                        }
                         }
                         Text(status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (
-                            !analyzing && status.contains("anti-bot verification", ignoreCase = true) &&
-                            (link.contains("youtube.com", ignoreCase = true) || link.contains("youtu.be", ignoreCase = true))
-                        ) {
-                            OutlinedButton(
-                                onClick = {
-                                    startActivity(Intent(this@SearchActivity, BrowserActivity::class.java).apply {
-                                        putExtra(BrowserActivity.EXTRA_START_URL, link)
-                                    })
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("Open in Mobster Browser")
-                            }
+                        if (!analyzing && !openingPlaylist) {
+                            MobsterListRow(Icons.Outlined.Language, "Open in Mobster Browser", onClick = {
+                                startActivity(Intent(this@SearchActivity, BrowserActivity::class.java).apply {
+                                    putExtra(BrowserActivity.EXTRA_START_URL, link)
+                                })
+                            })
                         }
                         if (playlistEntries.isNotEmpty() || formats.isNotEmpty()) {
                             DownloadScheduleSelector(
@@ -635,8 +690,99 @@ class SearchActivity : ComponentActivity() {
                             )
                         }
                         if (playlistEntries.isNotEmpty()) {
-                            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                            OutlinedButton(
+                            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                if (playlistTotalCount > playlistEntries.size) {
+                                    "Showing first ${playlistEntries.size} of ${playlistTotalCount} videos · ${selectedPlaylistPositions.size} selected"
+                                } else {
+                                    "${playlistEntries.size} videos detected · ${selectedPlaylistPositions.size} selected"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                androidx.compose.material3.TextButton(
+                                    onClick = { selectedPlaylistPositions = playlistEntries.map { it.sourceIndex }.toSet() },
+                                    enabled = selectedPlaylistPositions.size != playlistEntries.size
+                                ) { Text("Select all") }
+                                androidx.compose.material3.TextButton(
+                                    onClick = { selectedPlaylistPositions = emptySet() },
+                                    enabled = selectedPlaylistPositions.isNotEmpty()
+                                ) { Text("Clear") }
+                            }
+                            if (isProbablePlaylistUrl(resolvedUrl)) {
+                                val alreadySaved = savedPlaylists.any { it.url == resolvedUrl }
+                                androidx.compose.material3.TextButton(onClick = {
+                                    savedPlaylists = MobsterSavedPlaylists.toggle(this@SearchActivity, playlistOwner,
+                                        MobsterSavedPlaylist(resolvedUrl, title.ifBlank { "Playlist" },
+                                            playlistEntries.firstOrNull()?.thumbnail.orEmpty()))
+                                }, modifier = Modifier.fillMaxWidth()) {
+                                    Text(if (alreadySaved) "Remove saved playlist" else "Save playlist")
+                                }
+                            }
+                            MobsterSectionHeading("Choose videos")
+                            playlistEntries.forEachIndexed { index, item ->
+                                fun playEntry() {
+                                    if (playlistQueueing || analyzing) return
+                                    launchMobsterAudioOrActivity(this@SearchActivity, Intent(VideoRequest.ACTION).apply {
+                                        putExtra(VideoRequest.EXTRA_PLAYER_URL, item.url)
+                                        putExtra(VideoRequest.EXTRA_PLAYER_TITLE, item.title)
+                                        putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, item.thumbnail)
+                                        putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, "home")
+                                        putExtra(VideoRequest.EXTRA_RETURN_TO_PLAYLIST, true)
+                                        putExtra(VideoRequest.EXTRA_PLAYER_QUEUE_JSON,
+                                            encodePlayerQueue(playlistEntries.drop(index + 1).map {
+                                                PlayerQueueItem(it.url, it.title, it.thumbnail)
+                                            }))
+                                    })
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (item.thumbnail.isNotBlank()) {
+                                        AsyncImage(
+                                            model = item.thumbnail,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(width = 108.dp, height = 64.dp).clip(RoundedCornerShape(8.dp)).clickable { playEntry() },
+                                            contentScale = ContentScale.Crop
+                                        )
+                                    }
+                                    Column(Modifier.weight(1f).padding(start = 10.dp).clickable { playEntry() }) {
+                                        Text(item.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2)
+                                        if (item.durationSeconds > 0) {
+                                            Text(
+                                                "${item.durationSeconds / 60}:${(item.durationSeconds % 60).toString().padStart(2, '0')}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    Checkbox(
+                                        checked = item.sourceIndex in selectedPlaylistPositions,
+                                        onCheckedChange = { checked ->
+                                            selectedPlaylistPositions = if (checked) {
+                                                selectedPlaylistPositions + item.sourceIndex
+                                            } else {
+                                                selectedPlaylistPositions - item.sourceIndex
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                            if (playlistHasMore) {
+                                OutlinedButton(
+                                    onClick = { loadMorePlaylist() },
+                                    enabled = !playlistLoadingMore && !playlistQueueing && !analyzing,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    if (playlistLoadingMore) CircularProgressIndicator(Modifier.height(16.dp), strokeWidth = 2.dp)
+                                    else Icon(Icons.Outlined.Search, null)
+                                    Spacer(Modifier.padding(horizontal = 4.dp))
+                                    Text(if (playlistLoadingMore) "Loading more…" else "Load next 30 videos")
+                                }
+                            }
+                            androidx.compose.material3.TextButton(
                                 onClick = { showSingleFileQuality = true },
                                 enabled = !playlistQueueing && !analyzing,
                                 modifier = Modifier.fillMaxWidth()
@@ -646,13 +792,13 @@ class SearchActivity : ComponentActivity() {
                                 Text("Download complete playlist as one MP4")
                             }
                             if (showSingleFileQuality) {
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(MobsterCorners.card),
-                                    color = MaterialTheme.colorScheme.surfaceVariant
+                                androidx.compose.material3.ModalBottomSheet(
+                                    onDismissRequest = { showSingleFileQuality = false },
+                                    containerColor = MaterialTheme.colorScheme.background,
+                                    contentColor = MaterialTheme.colorScheme.onBackground
                                 ) {
                                     Column(
-                                        Modifier.padding(MobsterSpacing.md),
+                                        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(MobsterSpacing.md),
                                         verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
                                     ) {
                                         Text(
@@ -699,9 +845,9 @@ class SearchActivity : ComponentActivity() {
                                     }
                                 }
                             }
-                            Button(
+                            androidx.compose.material3.TextButton(
                                 onClick = {
-                                    selectedPlaylistUrls = playlistEntries.map { it.url }.toSet()
+                                    selectedPlaylistPositions = playlistEntries.map { it.sourceIndex }.toSet()
                                     showPlaylistQuality = true
                                 },
                                 enabled = !playlistQueueing && !analyzing && !playlistLoadingMore && !playlistHasMore,
@@ -712,12 +858,12 @@ class SearchActivity : ComponentActivity() {
                                 Text(if (playlistLoadingMore || playlistHasMore) "Loading playlist…" else "Download all (${if (playlistTotalCount > 0) playlistTotalCount else playlistEntries.size})")
                             }
                             if (showPlaylistQuality) {
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(MobsterCorners.card),
-                                    color = MaterialTheme.colorScheme.surfaceVariant
+                                androidx.compose.material3.ModalBottomSheet(
+                                    onDismissRequest = { showPlaylistQuality = false },
+                                    containerColor = MaterialTheme.colorScheme.background,
+                                    contentColor = MaterialTheme.colorScheme.onBackground
                                 ) {
-                                    Column(Modifier.padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
+                                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(MobsterSpacing.md), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
                                         Text("Choose download quality", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                                         listOf("Best available", "1080p", "720p", "480p", "360p", "Audio only").forEach { quality ->
                                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -727,121 +873,19 @@ class SearchActivity : ComponentActivity() {
                                         }
                                         Button(
                                             onClick = { queueSelectedPlaylist(playlistQuality); showPlaylistQuality = false },
-                                            enabled = selectedPlaylistUrls.isNotEmpty() && !playlistQueueing,
+                                            enabled = selectedPlaylistPositions.isNotEmpty() && !playlistQueueing,
                                             modifier = Modifier.fillMaxWidth().height(52.dp)
                                         ) {
                                             if (playlistQueueing) CircularProgressIndicator(Modifier.height(18.dp), strokeWidth = 2.dp)
                                             else Icon(Icons.Outlined.Download, null)
                                             Spacer(Modifier.padding(horizontal = 4.dp))
-                                            Text("Download ${selectedPlaylistUrls.size} videos")
+                                            Text("Download ${selectedPlaylistPositions.size} videos")
                                         }
                                         OutlinedButton(onClick = { showPlaylistQuality = false }, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
                                     }
                                 }
                             }
-                            Text(
-                                if (playlistTotalCount > playlistEntries.size) {
-                                    "Showing first ${playlistEntries.size} of ${playlistTotalCount} videos · ${selectedPlaylistUrls.size} selected"
-                                } else {
-                                    "${playlistEntries.size} videos detected · ${selectedPlaylistUrls.size} selected"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                OutlinedButton(
-                                    onClick = { selectedPlaylistUrls = playlistEntries.map { it.url }.toSet() },
-                                    enabled = selectedPlaylistUrls.size != playlistEntries.size
-                                ) { Text("Select all") }
-                                OutlinedButton(
-                                    onClick = { selectedPlaylistUrls = emptySet() },
-                                    enabled = selectedPlaylistUrls.isNotEmpty()
-                                ) { Text("Clear") }
-                            }
-                            if (isProbablePlaylistUrl(resolvedUrl)) {
-                                val alreadySaved = savedPlaylists.any { it.url == resolvedUrl }
-                                OutlinedButton(onClick = {
-                                    savedPlaylists = MobsterSavedPlaylists.toggle(this@SearchActivity, playlistOwner,
-                                        MobsterSavedPlaylist(resolvedUrl, title.ifBlank { "Playlist" },
-                                            playlistEntries.firstOrNull()?.thumbnail.orEmpty()))
-                                }, modifier = Modifier.fillMaxWidth()) {
-                                    Text(if (alreadySaved) "Remove saved playlist" else "Save playlist")
-                                }
-                            }
-                            playlistEntries.forEachIndexed { index, item ->
-                                fun playEntry() {
-                                    if (playlistQueueing || analyzing) return
-                                    launchMobsterAudioOrActivity(this@SearchActivity, Intent(VideoRequest.ACTION).apply {
-                                        putExtra(VideoRequest.EXTRA_PLAYER_URL, item.url)
-                                        putExtra(VideoRequest.EXTRA_PLAYER_TITLE, item.title)
-                                        putExtra(VideoRequest.EXTRA_PLAYER_THUMBNAIL, item.thumbnail)
-                                        putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, "home")
-                                        putExtra(VideoRequest.EXTRA_RETURN_TO_PLAYLIST, true)
-                                        putExtra(VideoRequest.EXTRA_PLAYER_QUEUE_JSON,
-                                            encodePlayerQueue(playlistEntries.drop(index + 1).map {
-                                                PlayerQueueItem(it.url, it.title, it.thumbnail)
-                                            }))
-                                    })
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Checkbox(
-                                        checked = item.url in selectedPlaylistUrls,
-                                        onCheckedChange = { checked ->
-                                            selectedPlaylistUrls = if (checked) {
-                                                selectedPlaylistUrls + item.url
-                                            } else {
-                                                selectedPlaylistUrls - item.url
-                                            }
-                                        }
-                                    )
-                                    if (item.thumbnail.isNotBlank()) {
-                                        AsyncImage(
-                                            model = item.thumbnail,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(width = 108.dp, height = 64.dp).clickable { playEntry() },
-                                            contentScale = ContentScale.Crop
-                                        )
-                                    }
-                                    Column(Modifier.weight(1f).padding(start = 10.dp).clickable { playEntry() }) {
-                                        Text(item.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2)
-                                        if (item.durationSeconds > 0) {
-                                            Text(
-                                                "${item.durationSeconds / 60}:${(item.durationSeconds % 60).toString().padStart(2, '0')}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            if (playlistHasMore) {
-                                OutlinedButton(
-                                    onClick = { loadMorePlaylist() },
-                                    enabled = !playlistLoadingMore && !playlistQueueing && !analyzing,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    if (playlistLoadingMore) CircularProgressIndicator(Modifier.height(16.dp), strokeWidth = 2.dp)
-                                    else Icon(Icons.Outlined.Search, null)
-                                    Spacer(Modifier.padding(horizontal = 4.dp))
-                                    Text(if (playlistLoadingMore) "Loading more…" else "Load next 30 videos")
-                                }
-                            }
-                            Button(
-                                onClick = { showPlaylistQuality = true },
-                                enabled = selectedPlaylistUrls.isNotEmpty() && !playlistQueueing && !analyzing,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                if (playlistQueueing) CircularProgressIndicator(Modifier.height(18.dp), strokeWidth = 2.dp)
-                                else Icon(Icons.Outlined.Download, null)
-                                Spacer(Modifier.padding(horizontal = 4.dp))
-                                Text(
-                                    if (playlistQueueing) "Preparing downloads…"
-                                    else "Download selected (${selectedPlaylistUrls.size})"
-                                )
-                            }
+
                         }
                         if (formats.isNotEmpty()) {
                             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -860,6 +904,31 @@ class SearchActivity : ComponentActivity() {
                         }
                         if (attempted && formats.isEmpty() && playlistEntries.isEmpty() && !analyzing) {
                             Text("If the source requires sign-in, uses DRM, or hides its media URL, Mobster may not be able to extract it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        }
+                        if (playlistEntries.isNotEmpty()) {
+                            Button(
+                                onClick = { showPlaylistQuality = true },
+                                enabled = selectedPlaylistPositions.isNotEmpty() && !playlistQueueing && !analyzing,
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(bottom = 8.dp),
+                                shape = RoundedCornerShape(24.dp)
+                            ) {
+                                if (playlistQueueing) CircularProgressIndicator(Modifier.height(18.dp), strokeWidth = 2.dp)
+                                else Icon(Icons.Outlined.Download, null)
+                                Spacer(Modifier.padding(horizontal = 4.dp))
+                                Text(
+                                    if (playlistQueueing) "Preparing downloads…"
+                                    else "Choose download quality (${selectedPlaylistPositions.size})"
+                                )
+                            }
+                        }
+                        if (!openingPlaylist) {
+                        Button(onClick = { analyzeLink() }, enabled = !analyzing && link.isNotBlank(), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(bottom = 8.dp), shape = RoundedCornerShape(24.dp)) {
+                            if (analyzing) CircularProgressIndicator(Modifier.height(18.dp), strokeWidth = 2.dp)
+                            else Icon(Icons.Outlined.Search, null)
+                            Spacer(Modifier.padding(horizontal = 4.dp))
+                            Text(if (analyzing) "Analyzing…" else "Find media")
+                        }
                         }
                     }
                 }

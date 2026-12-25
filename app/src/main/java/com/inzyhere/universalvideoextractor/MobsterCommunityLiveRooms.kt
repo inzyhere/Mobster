@@ -75,8 +75,9 @@ internal fun MobsterCommunityLiveRooms(
                 val status = room.status(clock, wall)
                 val playable = owner != null && resumed && MobsterLivePlayback.configured &&
                     room.viewerAccess && status == "Live at last check"
-                OutlinedCard(onClick = { if (playable) onWatch(room) else onBrowse() },
-                    modifier = Modifier.width(210.dp)) {
+                Surface(onClick = { if (playable) onWatch(room) else onBrowse() },
+                    modifier = Modifier.width(210.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .7f)) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(status, color = MaterialTheme.colorScheme.primary,
                             style = MaterialTheme.typography.labelSmall)

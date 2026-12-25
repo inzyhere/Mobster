@@ -152,27 +152,29 @@ fun DownloadOptionsSheet(
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, shape = RoundedCornerShape(topStart = MobsterCorners.sheet, topEnd = MobsterCorners.sheet)) {
+    ModalBottomSheet(onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(topStart = MobsterCorners.sheet, topEnd = MobsterCorners.sheet),
+        containerColor = MaterialTheme.colorScheme.background.copy(alpha = .97f),
+        contentColor = MaterialTheme.colorScheme.onBackground) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
                 .padding(start = MobsterSpacing.lg, end = MobsterSpacing.lg, bottom = MobsterSpacing.xxl),
-            verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md)
+            verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
         ) {
+            Text("Download options", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.md),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                AsyncImage(
-                    model = thumbnailUrl.ifBlank { null },
+                if (thumbnailUrl.isNotBlank()) AsyncImage(
+                    model = thumbnailUrl,
                     contentDescription = mediaTitle,
                     modifier = Modifier.width(116.dp).height(76.dp)
                         .clip(RoundedCornerShape(MobsterCorners.control)),
                     contentScale = ContentScale.Crop
                 )
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(if (audioOnly) "DOWNLOAD MUSIC" else "SAVE OFFLINE", style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                     Text(mediaTitle.ifBlank { "Your video" }, style = MaterialTheme.typography.titleMedium,
                         maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     Text("Choose quality and estimated size", style = MaterialTheme.typography.bodySmall,
@@ -196,11 +198,10 @@ fun DownloadOptionsSheet(
                             selected = if (isSelected) selected - format.id else selected + format.id
                         },
                         shape = RoundedCornerShape(MobsterCorners.control),
-                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
-                            else MaterialTheme.colorScheme.surfaceVariant
+                        color = androidx.compose.ui.graphics.Color.Transparent
                     ) {
                         Row(
-                            Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.sm, vertical = MobsterSpacing.xs),
+                            Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(vertical = MobsterSpacing.xxs),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
                         ) {

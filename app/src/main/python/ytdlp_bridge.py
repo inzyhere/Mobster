@@ -971,8 +971,23 @@ def analyze_playlist(url, qjs_path=None, headers_json=None, limit=30, start=1):
         raw_entries = list(raw_entries)
         raw_page_count = len(raw_entries)
         entries = []
-        for entry in raw_entries:
+        missing_indices = []
+        used_indices = set()
+        for offset, entry in enumerate(raw_entries):
+            fallback_index = start + offset
+            source_index = fallback_index
+            if isinstance(entry, dict):
+                try:
+                    supplied_index = int(entry.get("playlist_index") or 0)
+                except (ValueError, TypeError):
+                    supplied_index = 0
+                if supplied_index >= start:
+                    source_index = supplied_index
+            if source_index in used_indices:
+                raise RuntimeError("Playlist source positions are ambiguous.")
+            used_indices.add(source_index)
             if not isinstance(entry, dict):
+                missing_indices.append(source_index)
                 continue
             video_id = str(entry.get("id") or "")
             extractor = str(entry.get("ie_key") or entry.get("extractor_key") or
@@ -985,15 +1000,18 @@ def analyze_playlist(url, qjs_path=None, headers_json=None, limit=30, start=1):
                 elif "youtube" in extractor and candidate:
                     candidate = "https://www.youtube.com/watch?v=" + str(candidate)
                 else:
+                    missing_indices.append(source_index)
                     continue
             parsed = urlsplit(str(candidate))
             if parsed.scheme not in ("http", "https") or not parsed.hostname:
+                missing_indices.append(source_index)
                 continue
             thumbnails = entry.get("thumbnails") or []
             thumbnail = entry.get("thumbnail") or ""
             if not thumbnail and thumbnails:
                 thumbnail = thumbnails[-1].get("url") or thumbnails[0].get("url") or ""
             entries.append({
+                "source_index": source_index,
                 "id": video_id or str(candidate),
                 "url": str(candidate),
                 "title": str(entry.get("title") or "Untitled video"),
@@ -1004,7 +1022,7 @@ def analyze_playlist(url, qjs_path=None, headers_json=None, limit=30, start=1):
             if len(entries) >= limit:
                 break
 
-        if not entries:
+        if not raw_entries and not entries:
             return json.dumps({"ok": True, "is_playlist": False, "entries": []})
         try:
             playlist_count = int((info or {}).get("playlist_count") or 0)
@@ -1014,7 +1032,7 @@ def analyze_playlist(url, qjs_path=None, headers_json=None, limit=30, start=1):
             playlist_count = 0
         # Keep unknown total counts unknown. Guessing the total from the current
         # page would disable pagination after the first 30 entries.
-        next_start = start + raw_page_count
+        next_start = max(start + raw_page_count, max(used_indices, default=start - 1) + 1)
         has_more = (next_start <= playlist_count) if playlist_count > 0 else (raw_page_count >= limit)
         return json.dumps({
             "ok": True,
@@ -1023,6 +1041,7 @@ def analyze_playlist(url, qjs_path=None, headers_json=None, limit=30, start=1):
             "playlist_id": str((info or {}).get("id") or ""),
             "playlist_count": playlist_count,
             "playlist_start": start,
+            "missing_indices": missing_indices,
             "next_start": next_start,
             "has_more": has_more,
             "entries": entries,
@@ -1666,6 +1685,8 @@ def download_playlist(url, quality, output_dir, progress_path=None, control_path
         if expected_count > 1000:
             raise RuntimeError("Single-file playlist downloads are limited to 1,000 videos.")
 
+        if page.get("missing_indices"):
+            raise RuntimeError("A playlist entry could not be resolved; Mobster stopped rather than creating an incomplete video.")
         page_entries = page.get("entries") or []
         if not isinstance(page_entries, list):
             raise RuntimeError("Playlist analysis returned an invalid entry list.")

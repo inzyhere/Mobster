@@ -85,6 +85,7 @@ internal fun MusicNowPlayingScreen(
     onDownload: (() -> Unit)? = null,
     onOpenDownloads: (() -> Unit)? = null,
     album: String = "",
+    sourceLabel: String = "",
     localArtwork: android.graphics.Bitmap? = null,
     playbackReady: Boolean = true,
     playbackError: String = "",
@@ -104,6 +105,7 @@ internal fun MusicNowPlayingScreen(
     headerDrag: Modifier? = null,
     creatorAction: (@Composable () -> Unit)? = null
 ) {
+    VidzapTheme(darkMode = true) {
     val context = LocalContext.current
     val activity = context as? Activity
     val minimize = onMinimize ?: { activity?.finish(); Unit }
@@ -153,9 +155,9 @@ internal fun MusicNowPlayingScreen(
     }
     val base = colors.background
     val cover = sampledColor ?: colors.surfaceVariant
-    val coverBackground = lerp(base, cover, if (base.luminance() > .5f) .12f else .42f)
-    val buttonBackground = lerp(colors.surfaceVariant, cover, if (base.luminance() > .5f) .08f else .22f)
-    val background = Brush.verticalGradient(listOf(coverBackground, base))
+    val coverBackground = lerp(base, cover, .25f)
+    val buttonBackground = colors.surfaceVariant
+    val background = Brush.verticalGradient(0f to coverBackground, .6f to base)
     val artwork = remember(artworkUrl, localArtwork) {
         localArtwork ?: artworkUrl.takeIf { it.isNotBlank() }?.let {
             ImageRequest.Builder(context).data(it).allowHardware(false).crossfade(true).build()
@@ -166,13 +168,14 @@ internal fun MusicNowPlayingScreen(
         if (showQueue) showQueue = false else showLyrics = false
     }
     BoxWithConstraints(modifier.fillMaxSize().background(background)) {
-        val compact = maxHeight < 570.dp
+        val availableHeight = maxHeight
+        val compact = availableHeight < 570.dp
         val narrowActions = maxWidth < 330.dp
-        val artworkSize = minOf(maxWidth - 40.dp, if (compact) maxWidth * .76f else maxHeight - 305.dp, 440.dp)
+        val artworkSize = minOf(maxWidth - 48.dp, if (compact) maxWidth * .76f else maxHeight - 330.dp, 440.dp)
             .coerceAtLeast(80.dp)
         val content = Modifier.widthIn(max = 500.dp).fillMaxSize().align(Alignment.TopCenter)
             .then(if (compact) Modifier.verticalScroll(rememberScrollState()) else Modifier)
-            .padding(horizontal = 20.dp)
+            .padding(horizontal = 24.dp)
         Column(content, horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth().height(54.dp).then(headerDrag ?: Modifier.pointerInput(activity) {
                 var total = 0f
@@ -180,13 +183,28 @@ internal fun MusicNowPlayingScreen(
                     onVerticalDrag = { change, amount -> change.consume(); total += amount },
                     onDragEnd = { if (total > 48.dp.toPx()) minimize() })
             }), verticalAlignment = Alignment.CenterVertically) {
-                FilledTonalIconButton(onClick = minimize, modifier = Modifier.size(44.dp),
-                    colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = buttonBackground,
+                FilledTonalIconButton(onClick = minimize, modifier = Modifier.size(48.dp),
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = Color.Transparent,
                         contentColor = foreground)) { Icon(Icons.Outlined.KeyboardArrowDown, "Minimize player") }
                 Spacer(Modifier.weight(1f))
-                // Mobster's native music source is audio-only. No decorative video/cast controls.
+                // Mobster's native music source is audio-only. Keep contextual actions in the header.
+                Box {
+                    MusicCompactAction(Icons.Outlined.MoreVert, "Track actions", false, buttonBackground) { showMenu = true }
+                    DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                        if (onSave != null) DropdownMenuItem(text = { Text(if (saved) "Remove from saved" else "Save music") },
+                            onClick = { showMenu = false; onSave() })
+                        if (onDislike != null) DropdownMenuItem(text = { Text(if (disliked) "Remove dislike" else "Dislike") },
+                            onClick = { showMenu = false; onDislike() })
+                        if (onDownload != null) DropdownMenuItem(text = { Text("Download audio") },
+                            onClick = { showMenu = false; onDownload() })
+                        if (onOpenDownloads != null) DropdownMenuItem(text = { Text("Downloads") },
+                            onClick = { showMenu = false; onOpenDownloads() })
+                        if (creatorAction != null) DropdownMenuItem(text = { Text("Creator") }, onClick = { showMenu = false; showInfo = true })
+                        DropdownMenuItem(text = { Text("Track details") }, onClick = { showMenu = false; showInfo = true })
+                    }
+                }
             }
-            if (!compact) Spacer(Modifier.weight(.4f)) else Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(if (compact) 12.dp else 26.dp))
             if (!showLyrics) {
                 Surface(Modifier.size(artworkSize)
                     .pointerInput(queueCurrentId) {
@@ -225,13 +243,13 @@ internal fun MusicNowPlayingScreen(
                     onImport = { pickingTrack = queueCurrentId; lyricsPicker.launch(arrayOf("*/*")) }
                 )
             }
-            if (!compact) Spacer(Modifier.weight(1f)) else Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(16.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (showLyrics && artwork != null) AsyncImage(artwork, null,
                     Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(title.ifBlank { "Unknown track" }, style = MaterialTheme.typography.titleLarge,
+                    Text(title.ifBlank { "Unknown track" }, style = MaterialTheme.typography.headlineMedium,
                         color = foreground, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(artist, style = MaterialTheme.typography.bodyMedium, color = secondary,
                         modifier = if (onOpenCreator != null) Modifier.clickable(onClick = onOpenCreator) else Modifier,
@@ -258,10 +276,10 @@ internal fun MusicNowPlayingScreen(
                     scrub = null
                 },
                 modifier = Modifier.fillMaxWidth().height(36.dp).semantics { contentDescription = "Track position" },
-                thumb = { Box(Modifier.size(4.dp, 20.dp).background(if (duration > 0) foreground else Color.Transparent, RoundedCornerShape(2.dp))) },
+                thumb = { Box(Modifier.size(3.dp, 12.dp).background(if (duration > 0) foreground else Color.Transparent, RoundedCornerShape(2.dp))) },
                 track = {
-                    Box(Modifier.fillMaxWidth().height(4.dp).background(foreground.copy(alpha = .24f), CircleShape)) {
-                        Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(foreground, CircleShape))
+                    Box(Modifier.fillMaxWidth().height(2.dp).background(foreground.copy(alpha = .24f), CircleShape)) {
+                        Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(accent, CircleShape))
                     }
                 })
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -270,33 +288,25 @@ internal fun MusicNowPlayingScreen(
                     style = MaterialTheme.typography.labelSmall)
             }
             Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                FilledTonalIconButton(onClick = onPrevious, enabled = canGoPrevious, modifier = Modifier.size(58.dp),
-                    colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = buttonBackground, contentColor = foreground)) {
-                    Icon(Icons.Filled.SkipPrevious, "Previous track", Modifier.size(28.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onPrevious, enabled = canGoPrevious, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Outlined.SkipPrevious, "Previous track", Modifier.size(26.dp))
                 }
-                Button(onClick = onPlayPause, enabled = playbackReady, modifier = Modifier.weight(1f).height(62.dp),
-                    shape = RoundedCornerShape(35.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = foreground, contentColor = base)) {
-                    if (isBuffering && playbackError.isBlank()) CircularProgressIndicator(Modifier.size(22.dp),
+                FilledTonalIconButton(onClick = onPlayPause, enabled = playbackReady, modifier = Modifier.size(64.dp),
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = buttonBackground, contentColor = foreground)) {
+                    if (isBuffering && playbackError.isBlank()) CircularProgressIndicator(Modifier.size(24.dp),
                         strokeWidth = 2.dp, color = LocalContentColor.current)
-                    else {
-                        Icon(if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                            null, Modifier.size(26.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (isPlaying) "Pause" else "Play", fontWeight = FontWeight.SemiBold,
-                            style = MaterialTheme.typography.titleMedium)
-                    }
+                    else Icon(if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                        if (isPlaying) "Pause" else "Play", Modifier.size(28.dp))
                 }
-                FilledTonalIconButton(onClick = onNext, enabled = canGoNext, modifier = Modifier.size(58.dp),
-                    colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = buttonBackground, contentColor = foreground)) {
-                    Icon(Icons.Filled.SkipNext, "Next track", Modifier.size(28.dp))
+                IconButton(onClick = onNext, enabled = canGoNext, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Outlined.SkipNext, "Next track", Modifier.size(26.dp))
                 }
             }
-            Spacer(Modifier.height(18.dp))
+            if (!compact) Spacer(Modifier.weight(1f)) else Spacer(Modifier.height(18.dp))
             Row(Modifier.fillMaxWidth().then(if (narrowActions) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
                 horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                MusicCompactAction(Icons.Outlined.QueueMusic, "Playing next", showQueue, buttonBackground) { showQueue = true }
                 MusicCompactAction(Icons.Outlined.Bedtime, "Sleep timer", sleepRemainingMs > 0, buttonBackground) { showSleepTimer = true }
                 MusicCompactAction(Icons.Outlined.Shuffle, if (shuffleEnabled) "Shuffle on" else "Shuffle off",
                     shuffleEnabled, buttonBackground, onShuffleToggle)
@@ -306,34 +316,25 @@ internal fun MusicNowPlayingScreen(
                     when (repeatMode) { 1 -> "Repeat one"; 2 -> "Repeat all"; else -> "Repeat off" },
                     repeatMode != 0, buttonBackground, onRepeatCycle)
                 if (!narrowActions) Spacer(Modifier.weight(1f)) else Spacer(Modifier.width(4.dp))
-                Box {
-                    MusicCompactAction(Icons.Outlined.MoreVert, "Track actions", false, buttonBackground) { showMenu = true }
-                    DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                        if (onSave != null) DropdownMenuItem(text = { Text(if (saved) "Remove from saved" else "Save music") },
-                            onClick = { showMenu = false; onSave() })
-                        if (onDislike != null) DropdownMenuItem(text = { Text(if (disliked) "Remove dislike" else "Dislike") },
-                            onClick = { showMenu = false; onDislike() })
-                        if (onDownload != null) DropdownMenuItem(text = { Text("Download audio") },
-                            onClick = { showMenu = false; onDownload() })
-                        if (onOpenDownloads != null) DropdownMenuItem(text = { Text("Downloads") },
-                            onClick = { showMenu = false; onOpenDownloads() })
-                        if (creatorAction != null) DropdownMenuItem(text = { Text("Creator") }, onClick = { showMenu = false; showInfo = true })
-                        DropdownMenuItem(text = { Text("Track details") }, onClick = { showMenu = false; showInfo = true })
-                    }
-                }
+                MusicCompactAction(Icons.Outlined.QueueMusic, "Playing next", showQueue, buttonBackground) { showQueue = true }
             }
             if (sleepRemainingMs > 0) Text("Pauses in " + formatMusicTime(sleepRemainingMs),
                 color = secondary, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp))
             Spacer(Modifier.height(12.dp))
         }
-        if (showQueue) MusicQueuePanel(
-            modifier = Modifier.fillMaxSize().background(background), title = title, artist = artist,
-            artwork = artwork, isPlaying = isPlaying, onPlayPause = onPlayPause,
-            sessionId = queueSessionId, currentId = queueCurrentId, past = queuePast, entries = queueItems, onSelect = onQueueItemClick, onMove = onQueueMove,
-            onRemove = onQueueRemove, onUndo = onQueueUndo, onDismiss = { showQueue = false }
-        )
+        if (showQueue) ModalBottomSheet(onDismissRequest = { showQueue = false },
+            containerColor = colors.background.copy(alpha = .97f), contentColor = foreground) {
+            MusicQueuePanel(
+                modifier = Modifier.fillMaxWidth().height((availableHeight * .54f).coerceAtLeast(220.dp).coerceAtMost(availableHeight)),
+                title = title, artist = artist, artwork = artwork, isPlaying = isPlaying, onPlayPause = onPlayPause,
+                sessionId = queueSessionId, currentId = queueCurrentId, past = queuePast, entries = queueItems,
+                onSelect = onQueueItemClick, onMove = onQueueMove, onRemove = onQueueRemove, onUndo = onQueueUndo,
+                onDismiss = { showQueue = false }
+            )
+        }
     }
-    if (showSleepTimer) ModalBottomSheet(onDismissRequest = { showSleepTimer = false }) {
+    if (showSleepTimer) ModalBottomSheet(onDismissRequest = { showSleepTimer = false },
+        containerColor = colors.background.copy(alpha = .97f), contentColor = foreground) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
             Text("Sleep timer", style = MaterialTheme.typography.titleLarge)
             if (sleepRemainingMs > 0) {
@@ -351,18 +352,41 @@ internal fun MusicNowPlayingScreen(
             Spacer(Modifier.height(16.dp))
         }
     }
-    if (showInfo) AlertDialog(onDismissRequest = { showInfo = false }, title = { Text("Track details") },
-        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title)
-            if (artist.isNotBlank()) Text(artist)
-            if (album.isNotBlank()) Text(album)
-            if (duration > 0L) Text(formatMusicTime(duration))
+    if (showInfo) ModalBottomSheet(onDismissRequest = { showInfo = false },
+        containerColor = colors.background.copy(alpha = .97f), contentColor = foreground) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Track details", style = MaterialTheme.typography.titleLarge)
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.MusicNote, null, Modifier.size(24.dp))
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(title, style = MaterialTheme.typography.titleMedium)
+                    if (artist.isNotBlank()) Text(artist, style = MaterialTheme.typography.bodyMedium, color = secondary)
+                }
+            }
+            if (album.isNotBlank()) Column(Modifier.padding(start = 40.dp)) {
+                Text("Album", style = MaterialTheme.typography.titleMedium)
+                Text(album, style = MaterialTheme.typography.bodyMedium, color = secondary)
+            }
+            if (duration > 0L) Column(Modifier.padding(start = 40.dp)) {
+                Text("Duration", style = MaterialTheme.typography.titleMedium)
+                Text(formatMusicTime(duration), color = secondary)
+            }
+            if (sourceLabel.isNotBlank()) Column(Modifier.padding(start = 40.dp)) {
+                Text("Source", style = MaterialTheme.typography.titleMedium)
+                Text(sourceLabel, color = secondary)
+            }
             creatorAction?.invoke()
             if (onVolumeChange != null) {
                 Text("Volume")
                 Slider(value = volume.coerceIn(0f, 1f), onValueChange = onVolumeChange)
             }
-        } }, confirmButton = { TextButton(onClick = { showInfo = false }) { Text("Done") } })
+            TextButton(onClick = { showInfo = false }, modifier = Modifier.align(Alignment.End)) { Text("Done") }
+        }
+    }
+    }
 }
 
 @Composable
@@ -370,8 +394,8 @@ private fun MusicCompactAction(icon: androidx.compose.ui.graphics.vector.ImageVe
                                selected: Boolean, background: Color, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(onClick = onClick, modifier = Modifier.size(48.dp), shape = RoundedCornerShape(12.dp),
-        color = if (selected) colors.onBackground else background,
-        contentColor = if (selected) colors.background else colors.onBackground) {
+        color = if (selected) background else Color.Transparent,
+        contentColor = if (selected) colors.primary else colors.onBackground) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Icon(icon, label, Modifier.size(23.dp)) }
     }
 }
@@ -452,7 +476,8 @@ private fun MusicQueuePanel(
         if (!listState.isScrollInProgress) listState.scrollToItem(past.size)
     }
     val rowPx = with(LocalDensity.current) { 68.dp.toPx() }
-    Column(modifier.padding(horizontal = 16.dp)) {
+    Column(modifier.padding(horizontal = 20.dp)) {
+            Text("Playing next", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Row(Modifier.fillMaxWidth().height(60.dp).pointerInput(sessionId) {
                 var distance = 0f
                 detectVerticalDragGestures(onDragStart = { distance = 0f },
@@ -490,7 +515,7 @@ private fun MusicQueuePanel(
                             Column { Text(title, fontWeight = FontWeight.SemiBold); Text(artist, style = MaterialTheme.typography.bodySmall) }
                         }
                     }
-                    Text("Playing next · ${entries.size}", style = MaterialTheme.typography.titleMedium,
+                    Text("Upcoming · ${entries.size}", style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.padding(vertical = 12.dp))
                 }
                 if (entries.isEmpty()) item { Text("Queue is empty.", Modifier.padding(vertical = 12.dp)) }

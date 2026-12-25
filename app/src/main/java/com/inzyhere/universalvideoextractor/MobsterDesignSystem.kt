@@ -1,10 +1,13 @@
 package com.inzyhere.universalvideoextractor
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material3.IconButton
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.selection.selectable
@@ -14,13 +17,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.AddCircle
@@ -36,13 +40,25 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.runtime.staticCompositionLocalOf
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -81,8 +97,8 @@ internal fun MobsterSectionHeading(
         Text(
             title,
             style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontWeight = FontWeight.Bold
+            color = MaterialTheme.colorScheme.onSurface,
+            fontWeight = FontWeight.SemiBold
         )
         if (!description.isNullOrBlank()) {
             Text(
@@ -137,42 +153,59 @@ internal fun MobsterSettingsPanel(
         verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
     ) {
         MobsterSectionHeading(title.lowercase().replaceFirstChar { it.uppercase() })
-        MobsterSectionCard {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(MobsterSpacing.sm),
-                verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs),
-                content = content
-            )
-        }
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs),
+            content = content
+        )
     }
 }
 
-/**
- * A compact native-feeling destination bar. Selection is expressed through
- * the icon surface and label rather than a large pill behind the whole item.
- */
+/** Only the root app scene is a backdrop source. Foreground controls are never blurred. */
+internal val LocalMobsterBackdrop = staticCompositionLocalOf<HazeState?> { null }
+
+@Composable
+internal fun Modifier.mobsterBackdrop(light: Boolean, tint: Color = MobsterPalette.clearGlassFill(light)): Modifier {
+    val state = LocalMobsterBackdrop.current
+    val base = if (light) MobsterPalette.LightBackground else MobsterPalette.DarkBackground
+    return if (state != null) hazeEffect(state, style = HazeStyle(
+        backgroundColor = base,
+        tints = listOf(HazeTint(tint)),
+        blurRadius = 12.dp,
+        noiseFactor = 0f,
+        fallbackTint = HazeTint(MobsterPalette.glassFill(light))
+    )) else background(MobsterPalette.glassFill(light))
+}
+
+/** Floating native destination capsule with one active pill. */
 @Composable
 internal fun MobsterBottomBar(
     selectedTab: Int,
+    immersive: Boolean = false,
     onSelect: (Int) -> Unit
 ) {
-    data class Destination(val tab: Int, val label: String, val icon: ImageVector, val selectedIcon: ImageVector)
+    data class Destination(val tab: Int, val label: String, val icon: ImageVector)
 
     val destinations = listOf(
-        Destination(0, "Home", Icons.Outlined.Home, Icons.Filled.Home),
-        Destination(2, "Discover", Icons.Outlined.SmartDisplay, Icons.Filled.SmartDisplay),
-        Destination(13, "Create", Icons.Outlined.AddCircleOutline, Icons.Filled.AddCircle),
-        Destination(12, "Music", Icons.Outlined.MusicNote, Icons.Filled.MusicNote),
-        Destination(5, "Me", Icons.Outlined.PersonOutline, Icons.Filled.Person)
+        Destination(0, "Home", Icons.Outlined.Home),
+        Destination(2, "Discover", Icons.Outlined.SmartDisplay),
+        Destination(13, "Create", Icons.Outlined.AddCircleOutline),
+        Destination(12, "Music", Icons.Outlined.MusicNote),
+        Destination(5, "Me", Icons.Outlined.PersonOutline)
     )
 
+    val light = !immersive && MaterialTheme.colorScheme.background.luminance() > .5f
+    val foreground = if (light) MobsterPalette.LightForeground else MobsterPalette.DarkForeground
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .navigationBarsPadding(),
-        shape = RectangleShape,
-        color = MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.onSurface,
+            .navigationBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(34.dp)).mobsterBackdrop(light),
+        shape = RoundedCornerShape(34.dp),
+        color = Color.Transparent,
+        contentColor = foreground,
+        border = BorderStroke(1.dp, MobsterPalette.White.copy(alpha = if (light) .65f else .28f)),
         tonalElevation = 0.dp,
         shadowElevation = 0.dp
     ) {
@@ -180,38 +213,42 @@ internal fun MobsterBottomBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 56.dp)
-                    .padding(horizontal = MobsterSpacing.sm, vertical = 2.dp),
+                    .heightIn(min = 68.dp)
+                    .padding(horizontal = 5.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 destinations.forEach { destination ->
                     val selected = when (destination.tab) {
-                        13 -> false
+                        13 -> selectedTab == 13
                         5 -> selectedTab == 5 || selectedTab == 1
                         else -> selectedTab == destination.tab
                     }
+                    val iconScale by animateFloatAsState(
+                        targetValue = if (selected) 1.06f else 1f,
+                        label = "Mobster navigation selection"
+                    )
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 52.dp)
-                            .clip(RoundedCornerShape(MobsterCorners.control))
+                            .clip(RoundedCornerShape(26.dp))
+                            .background(if (selected) MobsterPalette.selectedGlassFill(light) else Color.Transparent)
                             .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(destination.tab) })
                             .padding(vertical = 5.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Icon(
-                            imageVector = if (selected) destination.selectedIcon else destination.icon,
+                            imageVector = destination.icon,
                             contentDescription = null,
-                            modifier = Modifier.size(24.dp),
-                            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                            modifier = Modifier.size(24.dp).graphicsLayer { scaleX = iconScale; scaleY = iconScale },
+                            tint = if (selected) MobsterPalette.BrandRed else foreground
                         )
                         Text(
                             destination.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (selected) MaterialTheme.colorScheme.onSurface
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                            color = foreground,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 1
                         )
@@ -222,7 +259,7 @@ internal fun MobsterBottomBar(
     }
 }
 
-/** Plain outlined grouping surface, without decorative gray fill. */
+/** Flat grouping surface: let content and whitespace define the section. */
 @Composable
 internal fun MobsterSectionCard(
     modifier: Modifier = Modifier,
@@ -233,7 +270,6 @@ internal fun MobsterSectionCard(
         shape = RoundedCornerShape(MobsterCorners.panel),
         color = MaterialTheme.colorScheme.background,
         contentColor = MaterialTheme.colorScheme.onBackground,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .24f)),
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,
         content = content
@@ -255,13 +291,14 @@ internal fun MobsterListRow(
     subtitle: String? = null,
     highlighted: Boolean = false,
     onClick: (() -> Unit)? = null,
+    horizontalPadding: Dp = MobsterSpacing.md,
     trailing: (@Composable () -> Unit)? = null
 ) {
     Row(
         modifier = modifier.fillMaxWidth()
             .heightIn(min = MobsterTouchTarget.minimum)
             .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
-            .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
+            .padding(horizontal = horizontalPadding, vertical = MobsterSpacing.xs),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
     ) {
@@ -287,6 +324,58 @@ internal fun MobsterBackAction(onBack: () -> Unit) {
     }
 }
 
+/** Shared native pushed-screen header. Root screens can omit Back and retain their own primary content. */
+@Composable
+internal fun MobsterNativeTopBar(
+    title: String,
+    onBack: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    close: Boolean = false,
+    backEnabled: Boolean = true,
+    actions: @Composable RowScope.() -> Unit = {}
+) {
+    Row(
+        modifier = modifier.fillMaxWidth().heightIn(min = 56.dp)
+            .padding(start = if (onBack == null) MobsterSpacing.md else MobsterSpacing.xxs,
+                end = MobsterSpacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)
+    ) {
+        if (onBack != null) IconButton(onClick = onBack, enabled = backEnabled) {
+            Icon(if (close) Icons.Outlined.Close else Icons.Outlined.ArrowBack,
+                if (close) "Close" else "Back", tint = MaterialTheme.colorScheme.onBackground)
+        }
+        Text(title, modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        actions()
+    }
+}
+
+/** Content-first loading/empty/error/offline messaging; callers own actual state and recovery. */
+@Composable
+internal fun MobsterStateMessage(
+    title: String,
+    description: String? = null,
+    modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null
+) {
+    Column(modifier.fillMaxWidth().padding(MobsterSpacing.lg),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
+        Text(title, style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onBackground)
+        if (!description.isNullOrBlank()) Text(description,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (!actionLabel.isNullOrBlank() && onAction != null) {
+            TextButton(onClick = onAction) { Text(actionLabel) }
+        }
+    }
+}
+
 @Composable
 internal fun MobsterUnderlineTab(label: String, selected: Boolean, onClick: () -> Unit) {
     Column(
@@ -302,5 +391,51 @@ internal fun MobsterUnderlineTab(label: String, selected: Boolean, onClick: () -
         Box(Modifier.padding(top = 6.dp).size(width = 28.dp, height = 3.dp)
             .clip(RoundedCornerShape(2.dp))
             .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent))
+    }
+}
+
+
+/** Balanced outline action with a real, optional metric, not a fabricated zero. */
+@Composable
+internal fun MobsterFeedAction(
+    icon: ImageVector, description: String, onClick: () -> Unit,
+    modifier: Modifier = Modifier, label: String? = null, selected: Boolean = false, enabled: Boolean = true
+) {
+    Row(modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+        .clip(RoundedCornerShape(8.dp))
+        .clickable(enabled = enabled, role = Role.Button, onClickLabel = description, onClick = onClick)
+        .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        Icon(icon, description, Modifier.size(21.dp),
+            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground)
+        if (!label.isNullOrBlank()) Text(label, Modifier.padding(start = 5.dp),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+
+/** Watch screen media actions have a single outline icon and aligned label. */
+@Composable
+internal fun MobsterWatchAction(icon: ImageVector, label: String, selected: Boolean = false, onClick: () -> Unit) {
+    Column(Modifier.defaultMinSize(minWidth = 60.dp, minHeight = 56.dp)
+        .clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onClick)
+        .padding(horizontal = 5.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
+        Icon(icon, label, Modifier.size(22.dp),
+            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+
+/** Visual selection marker for exclusive native sheet choices. */
+@Composable
+internal fun MobsterChoiceMark(selected: Boolean) {
+    Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+        if (selected) Icon(Icons.Outlined.Check, "Selected", Modifier.size(22.dp),
+            tint = MaterialTheme.colorScheme.onBackground)
     }
 }

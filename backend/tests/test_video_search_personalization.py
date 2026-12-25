@@ -1,7 +1,7 @@
 import json
 import unittest
 from unittest.mock import MagicMock,patch
-from backend.mobster.video_search import row,rank
+from backend.mobster.video_search import identity,row,rank
 from backend.mobster.video_search_personalization import rerank
 from backend.mobster.search_gateway import SearchGateway
 from backend.mobster.video_search_cursor import VideoSearchCursor
@@ -18,6 +18,45 @@ class SearchPersonalizationTests(unittest.TestCase):
                    return_value=[{"url":"indexed-video:b"},{"url":"indexed-video:c"}]):
             result=rerank(rows,"exact",{}, {})
         self.assertEqual([r["video_id"] for r in result],["c","a","b"])
+
+    def test_personalization_preserves_publisher_diversity_and_relevance(self):
+        rows=rank("camera",[row("camera","https://example.org/watch/1",provider="Index"),
+                            row("camera","https://www.example.org/watch/2",provider="Index"),
+                            row("camera","https://other.org/watch/3",provider="Index"),
+                            row("camera tutorials","https://third.org/watch/4",provider="Index")])
+        expected=["https://example.org/watch/1","https://other.org/watch/3",
+                  "https://www.example.org/watch/2","https://third.org/watch/4"]
+        self.assertEqual([r["url"] for r in rows],expected)
+        with patch("backend.mobster.video_search_personalization.engine.rank_candidates",
+                   return_value=[{"url":"indexed-video:"+r["video_id"]}
+                                 for r in [rows[0],rows[2],rows[1],rows[3]]]):
+            self.assertEqual([r["url"] for r in rerank(rows,"camera",{}, {})],expected)
+
+    def test_sports_highlights_prefer_play_over_news_even_after_personalization(self):
+        for query,news,play in (
+                ('cricket highlights', 'Local Cricket News Highlights', 'Hundreds Highlights of cricket'),
+                ('क्रिकेट की हाइलाइट्स', 'Local Cricket News Highlights', 'Hundreds Highlights of cricket'),
+                ('کرکٹ کی جھلکیاں', 'Local Cricket News Highlights', 'Hundreds Highlights of cricket'),
+                ('football highlights', 'Football News Highlights', 'Football match highlights'),
+                ('tennis highlights', 'Tennis news highlights', 'Tennis final highlights | Sport News')):
+            with self.subTest(query=query):
+                report=row(news, 'https://first.example.org/watch/1', provider='Index')
+                match=row(play, 'https://second.example.org/watch/2', provider='Index')
+                self.assertFalse(rank(query,[report]))
+                self.assertFalse(rank(query,[report],semantic_keys={identity(report['url'])}))
+                hits=rank(query,[report,match])
+                self.assertEqual([r['title'] for r in hits],[play,news])
+                self.assertGreater(hits[0]['relevance_tier'],hits[1]['relevance_tier'])
+                with patch('backend.mobster.video_search_personalization.engine.rank_candidates',
+                           return_value=[{'url':'indexed-video:'+r['video_id']} for r in hits[::-1]]):
+                    self.assertEqual(rerank(hits,query,{},{}),hits)
+                # A news search or a non-sport topic must not lose its literal match.
+                self.assertGreaterEqual(rank(news,[report])[0]['relevance_tier'],85)
+        mixed=row('Cricket Match Highlights and News Highlights',
+                  'https://first.example.org/watch/4',provider='Index')
+        self.assertTrue(rank('cricket highlights',[mixed]))
+        election=row('Election news highlights','https://first.example.org/watch/3',provider='Index')
+        self.assertEqual(rank('election highlights',[election])[0]['relevance_tier'],60)
 
     def test_cursor_is_bound_to_account_and_mode(self):
         codec=VideoSearchCursor(b"x"*32)

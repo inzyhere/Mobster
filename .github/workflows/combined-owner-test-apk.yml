@@ -1,0 +1,160 @@
+name: Mobster combined owner-signing test APK
+
+# Owner-approved single candidate after physical passkey success and Clear Glass V3 source verification.
+
+on:
+  push:
+    branches: [review/combined-source-20261225]
+    paths: ['.github/workflows/combined-owner-test-apk.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobster-combined-owner-test-20261225
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: ${{ github.event.repository.id == 1462986075 && startsWith(github.event.head_commit.message, '[combined-apk-once-20261226]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.9.3'
+          cache-disabled: true
+      - name: Verify registered Firebase client and live passkey association
+        env:
+          MOBSTER_FIREBASE_API_KEY: ${{ secrets.MOBSTER_FIREBASE_API_KEY }}
+          MOBSTER_FIREBASE_ANDROID_APP_ID: ${{ vars.MOBSTER_FIREBASE_ANDROID_APP_ID }}
+        run: |
+          set -euo pipefail
+          test "$MOBSTER_FIREBASE_ANDROID_APP_ID" = '1:481768527782:android:5cb19315cea362ae4de167'
+          python scripts/prepare-firebase-config.py
+          python - <<'PY'
+          import importlib.util
+          import json
+          spec = importlib.util.spec_from_file_location('verify_passkey', 'scripts/verify-passkey-apk.py')
+          mod = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(mod)
+          cfg = json.load(open('app/google-services.json'))
+          assert cfg['project_info']['project_id'] == 'mobster-cac5b'
+          assert any(x['client_info']['mobilesdk_app_id'] == '1:481768527782:android:5cb19315cea362ae4de167' and x['client_info']['android_client_info']['package_name'] == 'online.mobster' for x in cfg['client'])
+          owner = '44:ED:C9:CE:85:8A:77:00:A5:2F:06:DC:7E:C1:7C:C8:39:5F:B7:33:A3:7F:C8:5F:86:37:EF:AB:9A:98:1E:B2'
+          assert mod.association_matches(mod.fetch_association('mobster-platform-api-3kk4.onrender.com'), 'online.mobster', {owner})
+          print('Firebase client ID and owner certificate association verified.')
+          PY
+      - name: Set up Android command-line tools
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3, verified by MetroList build
+        with:
+          packages: platform-tools
+          cmdline-tools-version: '12266719'
+          log-accepted-android-sdk-licenses: false
+      - name: Provision Android SDK 37
+        run: |
+          set -euo pipefail
+          command -v sdkmanager
+          sdkmanager --list > "$RUNNER_TEMP/sdk-list.txt"
+          platform="$(awk -F '|' '{gsub(/^[ \t]+|[ \t]+$/, "", $1); if ($1 ~ /^platforms;android-37(\.0)?$/) print $1}' "$RUNNER_TEMP/sdk-list.txt" | sort -u | head -n 1)"
+          test -n "$platform" || { echo "Android SDK 37 platform unavailable"; grep 'platforms;android-37' "$RUNNER_TEMP/sdk-list.txt" || true; exit 1; }
+          sdkmanager "$platform"
+      - name: Bundle pinned QuickJS runtime
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/main/jniLibs/arm64-v8a
+          curl --fail --location --retry 3 'https://raw.githubusercontent.com/yausername/youtubedl-android/d725d5c9a18c3a99a13ee0308bf78275dc310760/library/src/main/jniLibs/arm64-v8a/libqjs.so' -o app/src/main/jniLibs/arm64-v8a/libqjs.so
+          readelf -h app/src/main/jniLibs/arm64-v8a/libqjs.so | grep -q AArch64
+      - name: Focused debug-variant regression tests
+        run: |
+          set -euo pipefail
+          gradle --no-daemon --stacktrace :app:testDebugUnitTest -PMOBSTER_BUILD_PYTHON="$(command -v python)" \
+            --tests '*MobsterCredentialProofTest' --tests '*MobsterGuestSearchHistoryTest' \
+            --tests '*MobsterKlipyClientTest' --tests '*MobsterMusicTimelineTest' \
+            --tests '*MobsterMusicCheckpointTest' --tests '*MusicSourceDiscoveryTest' \
+            --tests '*MobsterMediaSurfacePolicyTest' --tests '*MobsterFeedNavigationCacheTest' \
+            --tests '*NativePostTest' --tests '*MobsterPlayerMotionTest'
+          python - <<'PY'
+          import glob, os, xml.etree.ElementTree as ET
+          suites = [ET.parse(p).getroot() for p in glob.glob('app/build/test-results/testDebugUnitTest/TEST-*.xml')]
+          totals = {key: sum(int(s.attrib.get(key, '0')) for s in suites) for key in ('tests', 'failures', 'errors', 'skipped')}
+          assert totals['tests'] == 46 and not any(totals[k] for k in ('failures', 'errors', 'skipped')), totals
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
+              out.write(f"\nFocused debug regressions: {totals['tests']} executed, all passed.\n")
+          PY
+      - name: Release lint gate
+        id: release_lint
+        run: gradle --no-daemon --stacktrace :app:lintRelease -PMOBSTER_BUILD_PYTHON="$(command -v python)"
+      - name: Report all release lint findings on failure
+        if: ${{ failure() && steps.release_lint.outcome == 'failure' }}
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          report = Path('app/build/reports/lint-results-release.xml')
+          if not report.is_file():
+              print('Release lint XML unavailable; inspect lint task failure above.')
+              raise SystemExit(0)
+          for issue in ET.parse(report).getroot().findall('issue'):
+              if issue.get('severity') not in {'Error', 'Fatal'}:
+                  continue
+              loc = issue.find('location')
+              path = loc.get('file', '') if loc is not None else ''
+              line = loc.get('line', '') if loc is not None else ''
+              print(f"{issue.get('id', '')} {path}:{line} {issue.get('message', '')}")
+          PY
+      - name: Compile and assemble single unsigned APK
+        id: assemble
+        run: gradle --no-daemon --stacktrace :app:assembleRelease -PMOBSTER_BUILD_PYTHON="$(command -v python)"
+      - name: Validate unsigned APK and prepare owner signing
+        id: package
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          test -s "$apk"
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          aapt2="$(find "$sdk" -path '*/build-tools/*/aapt2' -type f | sort -V | tail -n 1)"
+          signer="$(find "$sdk" -path '*/build-tools/*/apksigner' -type f | sort -V | tail -n 1)"
+          align="$(find "$sdk" -path '*/build-tools/*/zipalign' -type f | sort -V | tail -n 1)"
+          test -x "$aapt2" && test -x "$signer" && test -x "$align"
+          unzip -tq "$apk"
+          "$aapt2" dump badging "$apk" > "$RUNNER_TEMP/apk-badging.txt"
+          grep -q "^package: name='online.mobster'" "$RUNNER_TEMP/apk-badging.txt"
+          grep -q "^native-code: 'arm64-v8a'" "$RUNNER_TEMP/apk-badging.txt"
+          if "$signer" verify "$apk" >/dev/null 2>&1; then
+            echo "Refusing to ship a CI-signed APK"; exit 1
+          fi
+          python - <<'PY'
+          import importlib.util
+          from pathlib import Path
+          s = importlib.util.spec_from_file_location('verify_passkey', 'scripts/verify-passkey-apk.py')
+          m = importlib.util.module_from_spec(s)
+          s.loader.exec_module(m)
+          build_config = Path('app/build/generated/source/buildConfig/release/com/inzyhere/universalvideoextractor/BuildConfig.java')
+          assert m.compiled_config(build_config) == ('https://mobster-platform-api-3kk4.onrender.com', 'mobster-platform-api-3kk4.onrender.com')
+          PY
+          mkdir -p dist
+          "$align" -f -P 16 4 "$apk" dist/Mobster-combined-owner-unsigned.apk
+          "$align" -c -P 16 4 dist/Mobster-combined-owner-unsigned.apk
+          (cd dist && sha256sum Mobster-combined-owner-unsigned.apk > SHA256SUMS.txt)
+          git rev-parse HEAD > dist/SOURCE_COMMIT.txt
+          echo "Unsigned and aligned. Owner must sign and verify on device before installing."
+      - name: Upload single short-lived test APK artifact
+        if: ${{ success() && steps.assemble.outcome == 'success' && steps.package.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mobster-combined-owner-unsigned
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2

@@ -98,6 +98,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.google.firebase.auth.FirebaseAuth
 import com.chaquo.python.Python
@@ -1550,19 +1551,18 @@ fun VideoDiscoverySection(
                     exit = androidx.compose.animation.shrinkVertically() + fadeOut()
                 ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                        .padding(horizontal = 16.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                        .padding(start = 16.dp, end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (liveSurface && onBackFromCommunity != null) {
                         IconButton(onClick = onBackFromCommunity) { Icon(Icons.Outlined.ArrowBack, "Back") }
-                    } else Image(painterResource(R.drawable.ic_mobster), contentDescription = null,
-                        modifier = Modifier.size(28.dp))
+                    }
                     Text(
                         if (liveSurface) "Community" else "Mobster",
-                        modifier = Modifier.padding(start = MobsterSpacing.sm).weight(1f),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 21.sp),
+                        fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     if (!liveSurface && onOpenCommunity != null) IconButton(onClick = {
@@ -1570,6 +1570,9 @@ fun VideoDiscoverySection(
                         onOpenCommunity()
                     }) {
                         Icon(Icons.Outlined.Groups, contentDescription = "Community")
+                    }
+                    if (!liveSurface) IconButton(onClick = onSearch) {
+                        Icon(Icons.Outlined.Search, contentDescription = "Search")
                     }
                     IconButton(onClick = onOpenNotifications) {
                         androidx.compose.material3.BadgedBox(badge = {
@@ -1580,16 +1583,13 @@ fun VideoDiscoverySection(
                             Icon(Icons.Outlined.Notifications, contentDescription = "Notifications")
                         }
                     }
-                    IconButton(onClick = onSearch) {
-                        Icon(Icons.Outlined.Search, contentDescription = "Search")
-                    }
                 }
                 }
                 if (initialFeedQuery.isBlank()) {
                     Row(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            .padding(start = 16.dp, end = 12.dp, bottom = 12.dp, top = 3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         feedCategories.forEach { category ->
                             val term = if (category == "For you") "" else category
@@ -1619,14 +1619,14 @@ fun VideoDiscoverySection(
                                         }
                                     }
                                 },
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (selected) MaterialTheme.colorScheme.onSurface
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = .16f)
                                     else MaterialTheme.colorScheme.surfaceVariant
                             ) {
-                                Text(category, Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                                    color = if (selected) MaterialTheme.colorScheme.surface
-                                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    style = MaterialTheme.typography.labelLarge,
+                                Text(category, Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                    color = if (selected) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurface,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
                                     maxLines = 1)
                             }
                         }
@@ -1640,7 +1640,7 @@ fun VideoDiscoverySection(
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
             start = 0.dp, top = 0.dp, end = 0.dp, bottom = MobsterSpacing.xl + musicTailClearance
         ),
-        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.lg)
+        verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
     ) {
         if (liveSurface) item(key = "community-native-live") {
             Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),
@@ -2143,11 +2143,9 @@ private fun FeedVideoCard(
                     pulseProviderStreamId?.let { mobsterPulseStreamId(pulseProvider, it) }
                 } else null
 
-                // Reserve the exact source aspect ratio before playback starts. The
-                // thumbnail and player now occupy identical bounds, avoiding the
-                // small-then-expand jump and preventing artificial digital zoom.
-                val feedAspectRatio = video.aspectRatio.takeIf { it.isFinite() && it in 0.45f..2.4f }
-                    ?: (16f / 9f)
+                // Home owns a stable landscape media viewport; player fits the actual
+                // stream within it. Fullscreen remains source-aware.
+                val feedAspectRatio = 16f / 9f
                 Box(Modifier.fillMaxWidth()
                     .aspectRatio(feedAspectRatio).clipToBounds()) {
                     ResolvedMediaPlayer(
@@ -2180,35 +2178,23 @@ private fun FeedVideoCard(
                     // Shared native chrome owns the only inline playback overlay.
                 }
             } else {
-                Box(Modifier.fillMaxWidth().aspectRatio(video.aspectRatio.takeIf { it.isFinite() && it in 0.45f..2.4f } ?: (16f / 9f))) {
-                    AsyncImage(
-                        model = if (nativeFooter != null) nativePoster(video.url) else video.thumbnail.ifBlank { null },
-                        contentDescription = video.title,
-                        modifier = Modifier.fillMaxSize()
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .pointerInput(video.url, liked) {
-                                detectTapGestures(
-                                    onTap = { onPlay() },
-                                    onDoubleTap = { if (nativeFooter != null) onLike() else if (!video.isLive) setLiked(true) }
-                                )
-                            },
-                        contentScale = ContentScale.Crop
-                    )
-                    if (video.thumbnail.isBlank() && nativeFooter == null) {
-                        Box(
-                            Modifier.fillMaxSize()
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                .pointerInput(video.url, liked) {
-                                    detectTapGestures(onTap = { onPlay() })
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                Icons.Outlined.PlayArrow,
-                                contentDescription = "Play video",
-                                modifier = Modifier.size(54.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
+                    val poster = if (nativeFooter != null) nativePoster(video.url) else video.thumbnail.ifBlank { null }
+                    var failedPoster by remember(video.url, poster) { mutableStateOf(false) }
+                    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant)
+                        .pointerInput(video.url, liked) {
+                            detectTapGestures(onTap = { onPlay() },
+                                onDoubleTap = { if (nativeFooter != null) onLike() else if (!video.isLive) setLiked(true) })
+                        }, contentAlignment = Alignment.Center) {
+                        if (poster != null && !failedPoster) AsyncImage(
+                            model = poster,
+                            contentDescription = video.title,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Fit,
+                            onError = { failedPoster = true }
+                        ) else IconButton(onClick = onPlay, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Outlined.PlayArrow, "Play video", Modifier.size(32.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     val streamBadge = when {
@@ -2247,22 +2233,14 @@ private fun FeedVideoCard(
                             )
                         }
                     }
-                    if (video.thumbnail.isBlank()) {
-                        IconButton(onClick = onPlay, modifier = Modifier.align(Alignment.Center).size(52.dp)) {
-                            Icon(Icons.Outlined.PlayArrow, "Play", modifier = Modifier.size(32.dp))
-                        }
-                    }
                 }
             }
-            if (nativeFooter != null) nativeFooter() else Column(Modifier.fillMaxWidth().mobsterAmbientThumbnail(video.thumbnail)
-                .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 10.dp),
+            if (nativeFooter != null) nativeFooter() else Column(Modifier.fillMaxWidth()
+                .mobsterAmbientThumbnail(video.thumbnail)
+                .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(video.title, style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.clickable { if (isPlaying) onFullscreenChange(false, currentPositionMs) else onPlay() })
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (video.creatorAvatar.isNotBlank()) {
                         AsyncImage(model = video.creatorAvatar, contentDescription = null,
                             modifier = Modifier.size(36.dp).clip(CircleShape), contentScale = ContentScale.Crop)
@@ -2274,29 +2252,18 @@ private fun FeedVideoCard(
                             }
                         }
                     }
-                    Column(Modifier.weight(1f).padding(start = 6.dp)) {
-                        Text(video.uploader.ifBlank { video.platform }, style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Column(Modifier.weight(1f)) {
+                        Text(video.title, style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
+                            fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.clickable { if (isPlaying) onFullscreenChange(false, currentPositionMs) else onPlay() })
                         val metadata = buildList {
+                            add(video.uploader.ifBlank { video.platform })
                             if (video.viewCount > 0) add(formatFeedCount(video.viewCount) + " views")
                             if (video.platform.isNotBlank() && !video.platform.equals(video.uploader, true)) add(video.platform)
-                        }.joinToString(" · ")
+                        }.filter { it.isNotBlank() }.distinct().joinToString(" · ")
                         if (metadata.isNotBlank()) Text(metadata, style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
                             overflow = TextOverflow.Ellipsis)
-                    }
-                    if (!video.isLive) {
-                        IconButton(onClick = { setLiked(!liked) }) {
-                            Icon(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
-                                if (liked) "Unlike" else "Like", modifier = Modifier.size(20.dp),
-                                tint = if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                    if (!video.isLive) MobsterDiscussionAction(video.url)
-                    IconButton(onClick = ::toggleSaved) {
-                        Icon(if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder, if (saved) "Remove from saved" else "Save",
-                            modifier = Modifier.size(21.dp),
-                            tint = if (saved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     FeedVideoOverflowMenu(
                         expanded = moreExpanded, onExpandedChange = { moreExpanded = it }, video = video,
@@ -2306,6 +2273,19 @@ private fun FeedVideoCard(
                         onToggleSave = ::toggleSaved, onDownload = onDownload, onShare = { shareFeedVideo(context, video) },
                         onOpen = onOpen, onCopy = onCopy, iconTint = MaterialTheme.colorScheme.onSurface
                     )
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween) {
+                    if (!video.isLive) {
+                        MobsterFeedAction(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
+                            if (liked) "Unlike" else "Like", { setLiked(!liked) },
+                            label = video.likeCount.takeIf { it > 0 }?.let(::formatFeedCount), selected = liked)
+                        MobsterDiscussionAction(video.url, tint = MaterialTheme.colorScheme.onSurface)
+                    }
+                    MobsterFeedAction(Icons.Outlined.Share, "Share", { shareFeedVideo(context, video) }, label = "Share")
+                    MobsterFeedAction(if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                        if (saved) "Remove from saved" else "Save", ::toggleSaved, selected = saved)
+
                 }
             }
         }

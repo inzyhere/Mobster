@@ -62,22 +62,20 @@ internal fun MobsterNativeNotificationScreen(owner: String, onBack: () -> Unit) 
         load()
     }
 
-    Column(Modifier.fillMaxSize().padding(MobsterSpacing.md),
+    Column(Modifier.fillMaxSize().padding(horizontal = MobsterSpacing.md),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            MobsterBackAction(onBack)
-            TextButton(enabled = !busy, onClick = { run { load() } }) { Text("Refresh") }
-        }
-        Text("Notifications", style = MaterialTheme.typography.headlineSmall)
+        MobsterV3SocialHeader("Notifications", onBack, trailing = {
+            IconButton(enabled = !busy, onClick = { run { load() } }) { Icon(Icons.Outlined.Refresh, "Refresh") }
+        })
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
-        if (loaded && !busy && error.isBlank() && items.isEmpty()) Text("No new activity.")
+        if (error.isNotBlank()) MobsterStateMessage("Notifications unavailable", error,
+            actionLabel = "Retry", onAction = { if (!busy) run { load() } })
+        if (loaded && !busy && error.isBlank() && items.isEmpty()) MobsterStateMessage("No new activity.")
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(items, key = { it.getString("id") }) { entry ->
                 val read = entry.optBoolean("read")
-                MobsterGlassSurface(modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        val actorName = entry.optString("actorName", "Mobster member")
+                var menu by remember(entry.getString("id")) { mutableStateOf(false) }
+                val actorName = entry.optString("actorName", "Mobster member")
                         val kind = entry.optString("kind")
                         MobsterListRow(
                             icon = when (kind) {
@@ -97,19 +95,23 @@ internal fun MobsterNativeNotificationScreen(owner: String, onBack: () -> Unit) 
                                 "comment_reply" -> actorName + " replied to your comment."
                                 else -> "New account activity."
                             },
-                            subtitle = entry.optString("createdAt").take(10),
-                            highlighted = !read
-                        )
-                        Row {
-                            TextButton(enabled = !busy, onClick = {
-                                update(entry.getString("id"), if (read) "unread" else "read")
-                            }) { Text(if (read) "Mark unread" else "Mark read") }
-                            TextButton(enabled = !busy, onClick = { update(entry.getString("id"), "dismiss") }) {
-                                Text("Dismiss")
+                            subtitle = relativePostTime(entry.optString("createdAt"))
+                                .ifBlank { entry.optString("createdAt").take(10) },
+                            highlighted = !read,
+                            trailing = {
+                                Box {
+                                    IconButton(enabled = !busy, onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "Notification options") }
+                                    DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                                        DropdownMenuItem(text = { Text(if (read) "Mark unread" else "Mark read") }, onClick = {
+                                            menu = false; update(entry.getString("id"), if (read) "unread" else "read")
+                                        })
+                                        DropdownMenuItem(text = { Text("Dismiss") }, onClick = {
+                                            menu = false; update(entry.getString("id"), "dismiss")
+                                        })
+                                    }
+                                }
                             }
-                        }
-                    }
-                }
+                        )
             }
             if (cursor != null) item {
                 TextButton(enabled = !busy, onClick = {

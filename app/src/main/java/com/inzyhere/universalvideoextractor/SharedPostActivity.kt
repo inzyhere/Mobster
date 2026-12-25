@@ -37,13 +37,13 @@ class SharedPostActivity : ComponentActivity() {
                 }
                 Surface(Modifier.fillMaxSize()) {
                     Column(Modifier.systemBarsPadding().verticalScroll(rememberScrollState())) {
-                        TextButton(onClick = { finish() }) { Text("Close") }
+                        MobsterV3SocialHeader("", onBack = { finish() }, close = true)
                         when {
                             user == null -> TextButton(onClick = {
                                 startActivity(android.content.Intent(this@SharedPostActivity, MobsterAuthenticationActivity::class.java))
                             }) { Text("Sign in to view post") }
                             failed -> TextButton(onClick = { revision++ }) { Text("Post unavailable · Retry") }
-                            item != null -> NativePostCard(user, item!!) { finish() }
+                            item != null -> NativePostCard(user, item!!, socialLayout = true) { finish() }
                             else -> LinearProgressIndicator(Modifier.fillMaxWidth())
                         }
                     }

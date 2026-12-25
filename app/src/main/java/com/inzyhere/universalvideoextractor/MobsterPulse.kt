@@ -11,9 +11,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -32,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.key
@@ -265,15 +270,15 @@ private fun NativePulseOverlay(owner: String, streamId: String, provider: String
                     .take(4)
                 Surface(
                     modifier = Modifier
-                        .sizeIn(maxWidth = 300.dp)
-                        .clickable(enabled = !busy) {
+                        .sizeIn(minHeight = MobsterTouchTarget.minimum, maxWidth = 300.dp)
+                        .clickable(enabled = !busy, role = Role.Button) {
                             startPickerVisible=false
                             joinPickerMomentId = if (joinPickerMomentId == moment.momentId) null else moment.momentId
                         },
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .94f),
                     contentColor = MaterialTheme.colorScheme.onSurface,
                     shape = RoundedCornerShape(24.dp),
-                    shadowElevation = 5.dp
+                    shadowElevation = 0.dp
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
@@ -330,18 +335,19 @@ private fun NativePulseOverlay(owner: String, streamId: String, provider: String
 
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Surface(
-                    modifier = Modifier.clickable(enabled = !busy && !paused) { joinPickerMomentId=null; startPickerVisible = !startPickerVisible },
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.94f),
+                    modifier = Modifier.sizeIn(minHeight = MobsterTouchTarget.minimum).clickable(enabled = !busy && !paused, role = Role.Button) { joinPickerMomentId=null; startPickerVisible = !startPickerVisible },
+                    color = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                     shape = RoundedCornerShape(24.dp),
-                    shadowElevation = 6.dp
+                    shadowElevation = 0.dp
                 ) {
-                    Text(
-                        if (paused) "Pulse paused" else if (busy) "Sending…" else "⚡ Pulse",
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(Modifier.padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.xxs)) {
+                        Icon(Icons.Outlined.Bolt, null, modifier = Modifier.size(20.dp))
+                        Text(if (paused) "Pulse paused" else if (busy) "Sending…" else "Pulse",
+                            style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    }
                 }
                 if (compact && visibleMoments.size > 1) TextButton(enabled = !busy, onClick = {
                     joinPickerMomentId=null
@@ -379,9 +385,9 @@ private fun PulseExpressionPicker(
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
         contentColor = MaterialTheme.colorScheme.onSurface,
         shape = RoundedCornerShape(20.dp),
-        shadowElevation = 7.dp
+        shadowElevation = 1.dp
     ) {
-        Column(modifier = Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Column(modifier = Modifier.padding(MobsterSpacing.sm), verticalArrangement = Arrangement.spacedBy(MobsterSpacing.xs)) {
             Text("Add your expression", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -422,7 +428,8 @@ private fun PulseChoiceChip(
     onChoose: (String) -> Unit
 ) {
     Surface(
-        modifier = Modifier.clickable(enabled = !busy) { onChoose(choice.code) },
+        modifier = Modifier.sizeIn(minWidth = MobsterTouchTarget.minimum, minHeight = MobsterTouchTarget.minimum)
+            .clickable(enabled = !busy, role = Role.Button) { onChoose(choice.code) },
         color = MaterialTheme.colorScheme.secondaryContainer,
         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
         shape = RoundedCornerShape(14.dp)

@@ -1,5 +1,7 @@
 # Mobster account authentication setup
 
+> Historical Firebase-era design. Do not activate Firebase authentication or treat these steps as current signup guidance. Current Mobster-owned signup source and rollout gates: [Phone-verified signup](PHONE_VERIFIED_SIGNUP.md).
+
 This branch introduces Firebase-backed phone authentication, username/password credentials, Google sign-in, SMS password recovery, and Firebase phone multi-factor enrollment/challenges.
 
 ## Firebase Console requirements
