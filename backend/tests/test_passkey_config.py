@@ -61,3 +61,25 @@ class PasskeyConfigTests(unittest.TestCase):
         self.env.pop("MOBSTER_ANDROID_CERT_SHA256")
         with self.assertRaises(ValueError):
             configured_passkey_service(self.env)
+
+    def test_passkey_association_requires_both_official_relations_for_each_package(self):
+        self.env["MOBSTER_ANDROID_ONLINE_CERT_SHA256"] = ":".join(("56",) * 32)
+        statements = assetlinks_payload(self.env)
+        self.assertEqual(len(statements), 2)
+        for statement in statements:
+            self.assertEqual(set(statement["relation"]), {
+                "delegate_permission/common.handle_all_urls",
+                "delegate_permission/common.get_login_creds",
+            })
+
+    def test_package_specific_certificates_are_not_exchanged(self):
+        new_cert = ":".join(("56",) * 32)
+        self.env["MOBSTER_ANDROID_ONLINE_CERT_SHA256"] = new_cert
+        by_package = {entry["target"]["package_name"]: entry["target"]["sha256_cert_fingerprints"]
+                      for entry in assetlinks_payload(self.env)}
+        self.assertEqual(by_package, {
+            "com.inzyhere.universalvideoextractor": [self.fingerprint],
+            "online.mobster": [new_cert],
+        })
+        self.assertEqual(set(configured_passkey_service(self.env).expected_origins),
+                         {android_origin(self.fingerprint), android_origin(new_cert)})
