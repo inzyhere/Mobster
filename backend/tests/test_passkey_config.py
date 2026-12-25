@@ -90,3 +90,13 @@ class PasskeyConfigTests(unittest.TestCase):
             configured_passkey_service(self.env)
         with self.assertRaises(ValueError):
             assetlinks_payload(self.env)
+
+    def test_passkey_association_requires_both_official_relations_for_each_package(self):
+        self.env["MOBSTER_ANDROID_ONLINE_CERT_SHA256"] = ":".join(("56",) * 32)
+        statements = assetlinks_payload(self.env)
+        self.assertEqual(len(statements), 2)
+        for statement in statements:
+            self.assertEqual(set(statement["relation"]), {
+                "delegate_permission/common.handle_all_urls",
+                "delegate_permission/common.get_login_creds",
+            })

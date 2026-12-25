@@ -17,7 +17,7 @@ class PasskeyApkVerifierTests(unittest.TestCase):
         self.good = verifier.normalized("12" * 32)
         self.other = verifier.normalized("34" * 32)
         self.association = [{
-            "relation": [verifier.RELATION],
+            "relation": sorted(verifier.REQUIRED_RELATIONS),
             "target": {
                 "namespace": "android_app",
                 "package_name": self.package,
@@ -34,8 +34,9 @@ class PasskeyApkVerifierTests(unittest.TestCase):
     def test_unlisted_certificate_package_and_relation_rejected(self):
         self.assertFalse(verifier.association_matches(self.association, self.package, {self.other}))
         self.assertFalse(verifier.association_matches(self.association, self.package + ".debug", {self.good}))
-        self.association[0]["relation"] = ["delegate_permission/common.handle_all_urls"]
-        self.assertFalse(verifier.association_matches(self.association, self.package, {self.good}))
+        for relation in verifier.REQUIRED_RELATIONS:
+            self.association[0]["relation"] = [relation]
+            self.assertFalse(verifier.association_matches(self.association, self.package, {self.good}))
 
     def test_all_signers_must_be_authorized(self):
         self.assertFalse(verifier.association_matches(self.association, self.package, {self.good, self.other}))

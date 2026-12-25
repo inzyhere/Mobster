@@ -10,6 +10,7 @@ import urllib.request
 from pathlib import Path
 
 RELATION = "delegate_permission/common.get_login_creds"
+REQUIRED_RELATIONS = {RELATION, "delegate_permission/common.handle_all_urls"}
 FP = re.compile(r"[0-9A-F]{64}")
 HOST = re.compile(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))+")
 
@@ -36,11 +37,11 @@ def package_name(output):
 
 
 def association_matches(payload, package, signers):
-    """Require all actual signers and the credential-sharing relation for this package."""
+    """Require all actual signers and both required passkey association relations for this package."""
     if not isinstance(payload, list) or not signers:
         return False
     for entry in payload:
-        if not isinstance(entry, dict) or not isinstance(entry.get("relation"), list) or RELATION not in entry["relation"]:
+        if not isinstance(entry, dict) or not isinstance(entry.get("relation"), list) or not all(relation in entry["relation"] for relation in REQUIRED_RELATIONS):
             continue
         target = entry.get("target")
         if not isinstance(target, dict) or target.get("namespace") != "android_app" or target.get("package_name") != package:
