@@ -99,12 +99,22 @@ printf 'Project: %s\nJava: %s\nPython: %s\nSDK: %s\nPlatform: %s\nAAPT2: %s\nLog
 gradle --version
 
 # Check signing tooling before spending time on a complete APK build.
-APKSIGNER=""
-for candidate in "$SDK_ROOT"/build-tools/*/apksigner; do
-  if [[ -x "$candidate" ]]; then APKSIGNER="$candidate"; fi
-done
+APKSIGNER="$(command -v apksigner || true)"
+if [[ -z "$APKSIGNER" ]]; then
+  for candidate in "$SDK_ROOT"/build-tools/*/apksigner; do
+    if [[ -x "$candidate" ]]; then APKSIGNER="$candidate"; fi
+  done
+fi
+OWNER_KEYSTORE="${MOBSTER_OWNER_KEYSTORE:-$HOME/mobster-signing/mobster.p12}"
+OWNER_KEY_ALIAS="${MOBSTER_OWNER_KEY_ALIAS:-mobster}"
 if [[ "$MODE" == "build" ]]; then
-  [[ -n "$APKSIGNER" ]] || fail "Android SDK build-tools apksigner is missing."
+  [[ -n "$APKSIGNER" ]] || fail "apksigner is missing (install apksigner in Termux)."
+  if [[ -n "${MOBSTER_OWNER_KEYSTORE:-}" && ! -r "$OWNER_KEYSTORE" ]]; then
+    fail "Explicit owner keystore is not readable. No APK build started."
+  fi
+  if [[ ! -r "$OWNER_KEYSTORE" ]]; then
+    printf '%s\n' 'No local owner keystore found. Only an already-authorized APK signer or a deliberate guest build can pass the final verification.'
+  fi
 fi
 
 # Forward explicitly provided public API origins; never guess them from DNS
@@ -167,6 +177,17 @@ gradle "${GRADLE_ARGS[@]}" :app:assembleDebug
 APK="$ROOT/app/build/outputs/apk/debug/app-debug.apk"
 [[ -s "$APK" ]] || fail "Gradle finished without producing $APK"
 
+if [[ -r "$OWNER_KEYSTORE" ]]; then
+  printf '\nSigning with the owner-held local key (password entered locally)...\n'
+  OWNER_SIGN_DIR="$(mktemp -d "$ROOT/app/build/outputs/apk/debug/owner-signing.XXXXXX")"
+  OWNER_APK="$OWNER_SIGN_DIR/Mobster-owner-signed.apk"
+  # Signing replaces the Gradle debug signature. Never provide a password via
+  # command-line arguments, environment variables, a log, or a remote service.
+  "$APKSIGNER" sign --ks "$OWNER_KEYSTORE" --ks-key-alias "$OWNER_KEY_ALIAS" --out "$OWNER_APK" "$APK"
+  [[ -s "$OWNER_APK" ]] || fail "Owner signing did not produce an APK."
+  APK="$OWNER_APK"
+fi
+
 printf '\nVerifying APK signature...\n'
 "$APKSIGNER" verify --verbose --print-certs "$APK"
 
@@ -185,7 +206,11 @@ for candidate in "/storage/emulated/0/Download" "$HOME/storage/shared/Download";
   if [[ -d "$candidate" && -w "$candidate" ]]; then DEST_DIR="$candidate"; break; fi
 done
 if [[ -n "$DEST_DIR" ]]; then
-  DEST="$DEST_DIR/Mobster-Android-Review-ARM64-debug.apk"
+  if [[ -r "$OWNER_KEYSTORE" ]]; then
+    DEST="$DEST_DIR/Mobster-owner-signed.apk"
+  else
+    DEST="$DEST_DIR/Mobster-Android-Review-ARM64-debug.apk"
+  fi
   cp "$APK" "$DEST"
   printf '\nCopied APK to: %s\n' "$DEST"
 else
