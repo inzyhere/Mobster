@@ -6,15 +6,24 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import coil.request.ImageRequest
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.SkipNext
+import androidx.compose.material.icons.outlined.SkipPrevious
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -35,6 +44,9 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 
+// Layout clearance is shared by the player and its host scroll tails.
+internal val MobsterMusicMiniPlayerHeight = 64.dp
+
 /** Home's visible inline video owns the native surface until it leaves the card. */
 internal object MobsterInlineVideoSurface {
     val owner = MutableStateFlow<String?>(null)
@@ -45,7 +57,9 @@ internal object MobsterInlineVideoSurface {
 internal fun MobsterPlaybackMiniPlayer(
     onOpen: (String, String, String, Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    audioOnlySurface: Boolean = false
+    audioOnlySurface: Boolean = false,
+    onMusicVisibleChanged: (Boolean) -> Unit = {},
+    onMusicExpandedChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -61,8 +75,6 @@ internal fun MobsterPlaybackMiniPlayer(
     var progress by remember { mutableFloatStateOf(0f) }
     val density = LocalDensity.current
     val audioRequest by MobsterAudioLaunch.requests.collectAsState()
-    var expandSerial by remember { mutableIntStateOf(0) }
-    var consumedExpandSerial by remember { mutableIntStateOf(0) }
     DisposableEffect(context, binder, resumed) {
         MobsterAudioLaunch.registerHost(context, binder != null && resumed)
         onDispose { MobsterAudioLaunch.registerHost(context, false) }
@@ -76,7 +88,7 @@ internal fun MobsterPlaybackMiniPlayer(
             context.startService(Intent(context, MobsterPlaybackService::class.java)
                 .setAction(MobsterPlaybackService.ACTION_LOCAL_BIND))
             service.startAudio(start.initial, start.queue, start.local, start.attach)
-            expandSerial++
+            // Browsing starts playback in the compact player. Expand only by tapping/swiping it.
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (_: Exception) {
             android.widget.Toast.makeText(context, "Could not start music. Try again.",
@@ -173,8 +185,8 @@ internal fun MobsterPlaybackMiniPlayer(
         val local = binder ?: return
         if (mediaUrl.isBlank()) return
         val session = local.audioState.value
-        if (audioOnly && session?.playbackKey == mediaUrl && session.error.isNotBlank()) {
-            local.retryAudio()
+        if (audioOnly && session?.playbackKey == mediaUrl) {
+            local.toggleAudioPlayback()
             return
         }
         if (local.currentPlaybackKey != mediaUrl) return
@@ -195,31 +207,61 @@ internal fun MobsterPlaybackMiniPlayer(
         visible = false
     }
 
-    if (VideoPresentation.active || !visible || !resumed || (audioOnlySurface && !audioOnly) || (!audioOnly && inlineOwner == mediaUrl)) return
+    val showPlayer = !VideoPresentation.active && visible && resumed &&
+        !(audioOnlySurface && !audioOnly) && (audioOnly || inlineOwner != mediaUrl)
+    val showMusic = showPlayer && audioOnly && binder?.audioState?.value != null
+    val reportVisible by rememberUpdatedState(onMusicVisibleChanged)
+    val reportExpanded by rememberUpdatedState(onMusicExpandedChanged)
+    DisposableEffect(showMusic) {
+        reportVisible(showMusic)
+        onDispose { reportVisible(false) }
+    }
+    if (!showPlayer) return
 
     if (audioOnly) {
         val local = binder ?: return
-        val session = local.audioState.value ?: return
-        val motion = rememberMobsterPlayerMotion(local)
-        LaunchedEffect(motion, expandSerial) {
-            if (expandSerial != consumedExpandSerial) {
-                consumedExpandSerial = expandSerial
-                motion.settle(true)
+        val liveSession by local.audioState.collectAsState()
+        val session = liveSession ?: return
+        val localMetadata by produceState<LocalMusicMetadata?>(null, session.localUri) {
+            value = null
+            val uri = session.localUri ?: return@produceState
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                readLocalMusicMetadata(context, uri)
             }
+        }
+        val miniArtwork = remember(localMetadata?.artwork, session.track.thumbnail) {
+            localMetadata?.artwork ?: session.track.thumbnail.takeIf { it.isNotBlank() }?.let {
+                ImageRequest.Builder(context).data(it).allowHardware(false).crossfade(true).build()
+            }
+        }
+        val colors = MaterialTheme.colorScheme
+        val light = colors.background.luminance() > .5f
+        val glassTint = if (light) MobsterPalette.LightGlass else MobsterPalette.DarkGlass
+        val glassForeground = if (light) MobsterPalette.LightGlassForeground else MobsterPalette.DarkGlassForeground
+        // Only the capsule fill is translucent. The host content remains visible
+        // through it, without applying a blur/alpha layer to text or controls.
+        val miniBackground = glassTint.copy(alpha = if (light) .70f else .74f)
+        val motion = rememberMobsterPlayerMotion(local)
+        val expanded = motion.progress >= .99f
+        DisposableEffect(expanded) {
+            reportExpanded(expanded)
+            onDispose { reportExpanded(false) }
         }
         androidx.activity.compose.BackHandler(enabled = motion.progress > .05f) { motion.settle(false) }
         BoxWithConstraints(modifier.fillMaxWidth()) {
-            val compactHeight = minOf(64.dp, maxHeight)
+            val compactHeight = minOf(MobsterMusicMiniPlayerHeight, maxHeight)
             val fullHeight = maxHeight
             val travel = with(density) { (fullHeight - compactHeight).toPx() }.coerceAtLeast(1f)
             val p = motion.progress
             val height = compactHeight + (fullHeight - compactHeight) * p
             Surface(Modifier.fillMaxWidth().padding(horizontal = 8.dp * (1f - p))
                 .height(height).graphicsLayer { translationY = motion.downwardOverdrag }.clipToBounds(),
-                shape = RoundedCornerShape(12.dp * (1f - p)),
-                color = MaterialTheme.colorScheme.background,
-                border = androidx.compose.foundation.BorderStroke(1.dp,
-                    MaterialTheme.colorScheme.outline.copy(alpha = .2f * (1f - p)))) {
+                shape = RoundedCornerShape(32.dp * (1f - p)),
+                color = lerp(miniBackground, colors.background, p),
+                contentColor = glassForeground,
+                border = if (p < 1f) BorderStroke(1.dp, glassForeground.copy(alpha = .12f * (1f - p))) else null,
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp) {
                 Box(Modifier.fillMaxSize().clipToBounds()) {
                     if (p > .01f || (motion.dragging && motion.dragStartedExpanded)) {
                         Box(Modifier.align(Alignment.TopCenter).fillMaxWidth()
@@ -233,28 +275,51 @@ internal fun MobsterPlaybackMiniPlayer(
                     if (p < .52f || (motion.dragging && !motion.dragStartedExpanded)) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                         .graphicsLayer { alpha = (1f - p / .52f).coerceIn(0f, 1f) }
                         .mobsterPlayerDrag(motion, travel, onDismiss = { close() })) {
-            Column {
-                Row(Modifier.fillMaxWidth().clickable { motion.settle(true) }.padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
-                        if (artwork.isNotBlank()) AsyncImage(artwork, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            Column(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+                Row(Modifier.fillMaxWidth().height(56.dp).clickable { motion.settle(true) }.padding(horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Box(Modifier.size(44.dp).clip(CircleShape), contentAlignment = Alignment.Center) {
+                        if (miniArtwork != null) AsyncImage(miniArtwork, null, Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop)
                         else Icon(Icons.Outlined.MusicNote, null)
                     }
-                    Column(Modifier.weight(1f)) {
-                        Text(title.ifBlank { "Now playing" }, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.titleSmall)
-                        val artist = binder?.audioState?.value?.track?.let { it.artist.ifBlank { it.uploader } }
-                            ?.takeIf { it.isNotBlank() }
-                            ?: binder?.player?.currentMediaItem?.mediaMetadata?.artist?.toString().orEmpty()
+                    val canNext = session.queue.isNotEmpty() || (session.repeatMode == 2 && session.history.isNotEmpty())
+                    Column(Modifier.weight(1f).pointerInput(session.timeline.current.id) {
+                        var delta = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = { delta = 0f },
+                            onHorizontalDrag = { change, amount -> change.consume(); delta += amount },
+                            onDragEnd = {
+                                if (delta < -42.dp.toPx() && canNext) local.nextAudio()
+                                else if (delta > 42.dp.toPx()) local.previousAudio()
+                            }
+                        )
+                    }) {
+                        Text(localMetadata?.title?.takeIf { it.isNotBlank() } ?: session.track.title.ifBlank { "Now playing" },
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+                        val artist = localMetadata?.artist?.takeIf { it.isNotBlank() }
+                            ?: session.track.artist.ifBlank { session.track.uploader }
                         if (artist.isNotBlank()) Text(artist, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            style = MaterialTheme.typography.bodySmall, color = glassForeground)
                     }
-                    IconButton(onClick = { toggle() }, enabled = binder?.audioState?.value?.loading != true) {
-                        Icon(if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, if (isPlaying) "Pause" else "Play")
+                    FilledTonalIconButton(onClick = { local.previousAudio() }, modifier = Modifier.size(40.dp),
+                        enabled = session.history.isNotEmpty() || local.currentPlaybackKey == session.playbackKey) {
+                        Icon(Icons.Outlined.SkipPrevious, "Previous track", Modifier.size(20.dp))
                     }
-                    IconButton(onClick = { close() }) { Icon(Icons.Outlined.Close, "Close player") }
+                    FilledIconButton(onClick = { toggle() }, enabled = !session.loading,
+                        modifier = Modifier.size(46.dp),
+                        colors = IconButtonDefaults.filledIconButtonColors(containerColor = colors.onBackground, contentColor = colors.background)) {
+                        if (session.loading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp,
+                            color = LocalContentColor.current)
+                        else Icon(if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                            if (isPlaying) "Pause" else "Play", Modifier.size(24.dp))
+                    }
+                    FilledTonalIconButton(onClick = { local.nextAudio() }, modifier = Modifier.size(40.dp), enabled = canNext) {
+                        Icon(Icons.Outlined.SkipNext, "Next track", Modifier.size(20.dp))
+                    }
                 }
-                LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(2.dp))
+                LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth()
+                    .padding(horizontal = 20.dp).height(2.dp))
             }
 
                     }

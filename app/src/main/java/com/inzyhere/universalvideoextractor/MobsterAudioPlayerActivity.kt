@@ -114,14 +114,14 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
     var playbackError by remember { mutableStateOf("") }
     var volume by remember(service) { mutableFloatStateOf(player.volume) }
     var downloadTrack by remember { mutableStateOf<PlayerQueueItem?>(null) }
-    LaunchedEffect(service, session?.playbackKey, session?.loading) {
+    LaunchedEffect(service, session?.timeline?.current?.id, session?.loading) {
         playbackError = ""
-        position = 0L
+        val current = session
+        position = current?.recoveryPositionMs ?: 0L
         duration = 0L
         playing = false
-        buffering = true
-        val current = session ?: return@LaunchedEffect
-        if (current.loading || current.error.isNotBlank()) return@LaunchedEffect
+        buffering = current?.loading == true
+        if (current == null || current.loading || current.error.isNotBlank()) return@LaunchedEffect
         while (true) {
             if (service.currentPlaybackKey == current.playbackKey && service.isAudioOnlyPlayback) {
                 position = player.currentPosition.coerceAtLeast(0L)
@@ -136,6 +136,16 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
     }
     val current = session
     val track = current?.track ?: initial
+    val sleepDeadline by service.sleepTimerDeadline.collectAsState()
+    var sleepRemaining by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(sleepDeadline) {
+        val deadline = sleepDeadline
+        if (deadline == null) { sleepRemaining = 0L; return@LaunchedEffect }
+        do {
+            sleepRemaining = (deadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+            if (sleepRemaining > 0L) delay(1000L)
+        } while (sleepRemaining > 0L)
+    }
     val downloadAccount by produceState<String?>(null, owner, track.url, current?.localUri, current?.loading) {
         value = null
         val account = owner ?: return@produceState
@@ -187,6 +197,7 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
     }
     val error = current?.error.orEmpty().ifBlank { playbackError }
     val ready = current != null && !current.loading && error.isBlank()
+    val attached = current != null && service.currentPlaybackKey == current.playbackKey && service.isAudioOnlyPlayback
     MusicNowPlayingScreen(
         modifier = modifier, onMinimize = onMinimize, headerDrag = headerDrag, title = localMetadata?.title?.takeIf { it.isNotBlank() } ?: track.title,
         artist = localMetadata?.artist?.takeIf { it.isNotBlank() } ?: track.artist.ifBlank { track.uploader.ifBlank { "Mobster Music" } }, artworkUrl = track.thumbnail,
@@ -196,16 +207,32 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
                 track.uploader.ifBlank { track.artist },allowNative=MobsterMusicFeedApi.contentId(track.url)!=null)
         }) else null,
         positionMs = position, durationMs = duration, isPlaying = ready && playing, isBuffering = current == null || current.loading || (ready && buffering),
-        canGoPrevious = current?.history?.isNotEmpty() == true, canGoNext = current?.queue?.isNotEmpty() == true,
-        onPlayPause = { if (!ready) Unit else if (player.playWhenReady && player.playbackState != Player.STATE_ENDED) player.pause()
-            else { if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L); player.play() } },
+        canGoPrevious = attached || current?.history?.isNotEmpty() == true,
+        canGoNext = current?.queue?.isNotEmpty() == true || (current?.repeatMode == 2 && current.history.isNotEmpty()),
+        onPlayPause = { service.toggleAudioPlayback() },
         onPrevious = { service.previousAudio() }, onNext = { service.nextAudio() },
         shuffleEnabled = current?.shuffle ?: false, repeatMode = current?.repeatMode ?: 0,
         onShuffleToggle = { service.toggleAudioShuffle() }, onRepeatCycle = { service.cycleAudioRepeat() },
-        queueItems = current?.queue.orEmpty(), onQueueItemClick = { service.selectAudio(it) }, onSeek = { if (ready) player.seekTo(it) },
+        queuePast = current?.timeline?.past.orEmpty(), queueItems = current?.timeline?.upcoming.orEmpty(), queueCurrentId = current?.timeline?.current?.id.orEmpty(),
+        queueSessionId = current?.timeline?.sessionId.orEmpty(),
+        onQueueItemClick = service::selectAudioOccurrence, onQueueMove = service::moveAudioOccurrence,
+        onQueueRemove = service::removeAudioOccurrence, onQueueUndo = service::undoAudioRemoval,
+        onSeek = { if (ready && attached) player.seekTo(it) },
         volume = volume, onVolumeChange = { volume = it; player.volume = it },
         album = localMetadata?.album?.takeIf { it.isNotBlank() } ?: track.album,
         playbackReady = ready, playbackError = error,
+        sleepRemainingMs = sleepRemaining, onSetSleepTimer = service::setSleepTimer, onClearSleepTimer = service::clearSleepTimer,
+        onOpenCreator = if (current != null && current.feedOwner == owner &&
+            MobsterMusicFeedApi.contentId(track.url) != null && track.channelId.isNotBlank()) ({
+                onMinimize()
+                MobsterMusicNavigation.openCreator(context, owner, track.channelId, track.artist.ifBlank { track.uploader })
+            }) else null,
+        onShare = if (current != null && current.feedOwner == owner && track.url.startsWith("https://") &&
+            MobsterSavedMusic.canStore(track.url) &&
+            MobsterPlaybackRouter.route(track.url) is MobsterPlaybackRouter.Route.ResolveProvider) ({
+            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, track.url)
+            runCatching { context.startActivity(Intent.createChooser(send, "Share track source")) }
+        }) else null,
         onRetry = { service.retryAudio() },
         liked = feedback.liked, disliked = feedback.disliked, saved = feedback.saved,
         onLike = if (current != null && MobsterSavedMusic.canStore(libraryTrack.url)) ({ feedbackAction("like") }) else null,

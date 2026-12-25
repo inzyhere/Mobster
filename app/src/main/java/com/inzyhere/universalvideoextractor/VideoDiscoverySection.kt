@@ -265,7 +265,8 @@ fun VideoDiscoverySection(
     onOpenMovies: () -> Unit = {},
     onOpenMusic: (() -> Unit)? = null,
     onOpenCommunity: (() -> Unit)? = null,
-    onBackFromCommunity: (() -> Unit)? = null
+    onBackFromCommunity: (() -> Unit)? = null,
+    musicTailClearance: androidx.compose.ui.unit.Dp = 0.dp
 ) {
     val context = LocalContext.current
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -1637,7 +1638,7 @@ fun VideoDiscoverySection(
         modifier = Modifier.weight(1f).fillMaxWidth(),
         state = listState,
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
-            start = 0.dp, top = 0.dp, end = 0.dp, bottom = MobsterSpacing.xl
+            start = 0.dp, top = 0.dp, end = 0.dp, bottom = MobsterSpacing.xl + musicTailClearance
         ),
         verticalArrangement = Arrangement.spacedBy(MobsterSpacing.lg)
     ) {

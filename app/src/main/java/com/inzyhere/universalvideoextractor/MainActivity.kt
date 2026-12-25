@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.activity.compose.BackHandler
@@ -586,12 +587,14 @@ private fun ExtractorScreen(
         }
     }
 
+    var musicMiniVisible by remember { mutableStateOf(false) }
+    var musicExpanded by remember { mutableStateOf(false) }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
         bottomBar = {
             Column {
-                if (activeTab !in setOf(4, 8, 11, 13)) {
+                if (!musicExpanded && activeTab !in setOf(4, 8, 11, 13)) {
                     MobsterBottomBar(
                         selectedTab = when (activeTab) {
                             1 -> historyReturnTab
@@ -613,6 +616,10 @@ private fun ExtractorScreen(
         }
     ) { padding ->
         Box(Modifier.fillMaxSize()) {
+        // Home and Music lists scroll behind the floating capsule. Other destinations
+        // retain their existing safe layout clearance for fixed or unaudited content.
+        Box(Modifier.fillMaxSize().padding(bottom = if (musicMiniVisible && activeTab !in setOf(0, 12, 13))
+            MobsterMusicMiniPlayerHeight else 0.dp)) {
         CompositionLocalProvider(LocalMobsterFeedNavigation provides feedNavigation) {
         key(feedNavigation) {
         when (activeTab) {
@@ -627,6 +634,7 @@ private fun ExtractorScreen(
                     onOpenMovies = { activeTab = 11 },
                     onOpenMusic = { activeTab = 12 },
                     homeReselectKey = homeReselectKey,
+                    musicTailClearance = if (musicMiniVisible) MobsterMusicMiniPlayerHeight else 0.dp,
                 )
             }
             1 -> Box(Modifier.fillMaxSize().padding(padding)) { WatchHistoryScreen() }
@@ -722,9 +730,12 @@ private fun ExtractorScreen(
         }
         }
         }
+        }
         if (activeTab != 13) {
             MobsterPlaybackMiniPlayer(
                 audioOnlySurface = activeTab == 2,
+                onMusicVisibleChanged = { musicMiniVisible = it },
+                onMusicExpandedChanged = { musicExpanded = it },
                 modifier = Modifier.align(Alignment.BottomEnd).padding(padding),
                 onOpen = { mediaUrl, title, artwork, _ ->
                     launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {
