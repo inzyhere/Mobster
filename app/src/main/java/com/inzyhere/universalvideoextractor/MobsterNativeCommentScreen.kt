@@ -40,7 +40,7 @@ import java.util.UUID
 @Composable
 internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
-    var reportComment by remember(owner,post) { mutableStateOf<String?>(null) }
+    var reportComment by remember(owner,post) { mutableStateOf<Pair<String,JSONObject?>?>(null) }
     var rows by remember(owner, post) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var cursor by remember(owner, post) { mutableStateOf<String?>(null) }
     var busy by remember(owner, post) { mutableStateOf(true) }
@@ -252,7 +252,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     if (row.optString("authorId") == owner)
                         DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; remove = id })
-                    else DropdownMenuItem(text = { Text("Report") }, onClick = { menu = false; reportComment = id })
+                    else DropdownMenuItem(text = { Text("Report") }, onClick = { menu = false; reportComment = id to row.optJSONObject("gif") })
                 }
             }
         }
@@ -431,6 +431,16 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
                         gifError = "Could not confirm the GIF. Tap the same GIF to retry."
                         return@run
                     }
+                    // Record the explicit share only after Mobster confirms submission.
+                    // A provider outage must not undo the local comment or cause a duplicate.
+                    if (MobsterSession.accountId.value == owner && gif.provider == "klipy") {
+                        scope.launch {
+                            if (MobsterSession.accountId.value != owner) return@launch
+                            try { MobsterKlipyClient.share(owner, gif) }
+                            catch (cancelled: CancellationException) { throw cancelled }
+                            catch (_: Exception) { /* Already submitted to Mobster; no automatic retries. */ }
+                        }
+                    }
                     if (MobsterSession.accountId.value == owner) {
                         gifPicker = false
                         gifPending = null
@@ -475,7 +485,7 @@ internal fun MobsterNativeCommentScreen(owner: String, post: String, onBack: () 
             pickerMime = null
         }, commentMimeTypes = types)
     }
-    reportComment?.let { id -> MobsterReportDialog(owner,post,id,onDismiss = { reportComment = null }) }
+    reportComment?.let { (id, gif) -> MobsterReportDialog(owner,post,id,gif = gif,onDismiss = { reportComment = null }) }
     remove?.let { id ->
         AlertDialog(onDismissRequest = { remove = null }, title = { Text("Delete comment?") },
             text = { Text("Your comment will be removed from this post.") },

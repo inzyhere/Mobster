@@ -24,44 +24,42 @@ class TestCommentGifs(unittest.TestCase):
         with self.assertRaises(gifs.GifProviderUnavailable):
             gifs.search("klipy")
 
-    @patch.dict(os.environ, {"MOBSTER_KLIPY_GIF_KEY": "test",
+    @patch.dict(os.environ, {"MOBSTER_KLIPY_GIF_KEY": "legacy-test",
                              "MOBSTER_GIFS_SO_KEY": "test"}, clear=True)
-    def test_providers_do_not_mix_and_separate_requests(self):
-        with patch.object(gifs, "_read", return_value={"result": True, "data": {
-                "data": [KLIPY, KLIPY, GIFS_SO], "has_next": True}}) as request:
-            page = gifs.search("klipy", "अच्छा", 1)
-            self.assertEqual([g["id"] for g in page["items"]], ["thumbs-up"])
-            self.assertEqual(page["items"][0]["attribution"], "creator")
-            self.assertEqual(page["nextPage"], 2)
-            self.assertIn("/gifs/search?page=2&per_page=16&q=", request.call_args.args[0])
+    def test_legacy_klipy_secret_cannot_activate_server_access(self):
+        self.assertEqual(gifs.active_provider(), "gifs_so")
+        with patch.object(gifs, "_read") as read:
+            for call in (lambda: gifs.search("klipy", "clap"), lambda: gifs.lookup("klipy", "clap")):
+                with self.assertRaises(gifs.GifProviderUnavailable):
+                    call()
+            read.assert_not_called()
+
+    @patch.dict(os.environ, {"MOBSTER_KLIPY_CLIENT_GIF_ENABLED": "1",
+                             "MOBSTER_GIFS_SO_KEY": "test"}, clear=True)
+    def test_one_active_source_admits_direct_klipy_without_proxy(self):
+        self.assertEqual(gifs.active_provider(), "klipy")
+        with patch.object(gifs, "_read") as read:
+            data = gifs.search_active("hello")
+            self.assertEqual(data, {"items": [], "nextPage": None, "enabled": False,
+                                    "directClient": True, "source": "klipy"})
+            read.assert_not_called()
+        os.environ["MOBSTER_COMMENT_GIF_PROVIDER"] = "gifs_so"
+        self.assertEqual(gifs.active_provider(), "gifs_so")
+        os.environ["MOBSTER_COMMENT_GIF_PROVIDER"] = "invalid"
+        self.assertFalse(gifs.search_active("hello")["enabled"])
+
+    @patch.dict(os.environ, {"MOBSTER_GIFS_SO_KEY": "test"}, clear=True)
+    def test_gifs_so_adapter_uses_its_own_request_and_no_other_source(self):
         with patch.object(gifs, "_read", return_value={"items": [GIFS_SO, KLIPY]}) as request:
             page = gifs.search("gifs_so", "clap")
             self.assertEqual([g["id"] for g in page["items"]], ["abcdef"])
             self.assertEqual(request.call_args.args[1], {"x-api-key": "test"})
 
-    @patch.dict(os.environ, {"MOBSTER_KLIPY_GIF_KEY": "test",
-                             "MOBSTER_GIFS_SO_KEY": "test"}, clear=True)
+    @patch.dict(os.environ, {"MOBSTER_GIFS_SO_KEY": "test"}, clear=True)
     def test_does_not_deliver_sponsored_response(self):
         with patch.object(gifs, "_read", return_value={"items": [GIFS_SO], "sponsors": [{}]}):
             with self.assertRaises(gifs.GifProviderUnavailable):
                 gifs.search("gifs_so")
-        with patch.object(gifs, "_read", return_value={"result": True, "data": {
-                "data": [KLIPY, {"type": "ad"}]}}):
-            with self.assertRaises(gifs.GifProviderUnavailable):
-                gifs.search("klipy")
-
-    @patch.dict(os.environ, {"MOBSTER_KLIPY_GIF_KEY": "test",
-                             "MOBSTER_GIFS_SO_KEY": "test"}, clear=True)
-    def test_one_active_source_does_not_mix_or_fall_over(self):
-        with patch.object(gifs, "search", return_value={"items": [], "nextPage": None}) as search:
-            self.assertEqual(gifs.search_active("hello")["source"], "klipy")
-            search.assert_called_once_with("klipy", "hello", 0)
-            os.environ["MOBSTER_COMMENT_GIF_PROVIDER"] = "gifs_so"
-            self.assertEqual(gifs.search_active("hello")["source"], "gifs_so")
-            search.assert_called_with("gifs_so", "hello", 0)
-            os.environ["MOBSTER_COMMENT_GIF_PROVIDER"] = "invalid"
-            self.assertFalse(gifs.search_active("hello")["enabled"])
-            self.assertEqual(search.call_count, 2)
 
     def test_recents_are_scoped_deduplicated_and_bounded(self):
         c = MagicMock()
@@ -93,14 +91,11 @@ class TestCommentGifs(unittest.TestCase):
                     gifs.search("klipy", query, page)
             read.assert_not_called()
 
-    @patch.dict(os.environ, {"MOBSTER_KLIPY_GIF_KEY": "test",
-                             "MOBSTER_GIFS_SO_KEY": "test"}, clear=True)
+    @patch.dict(os.environ, {"MOBSTER_GIFS_SO_KEY": "test"}, clear=True)
     def test_resolves_canonical_id_and_handles_removed_items(self):
-        with patch.object(gifs, "_read", return_value={"result": True, "data": {"data": [KLIPY]}}):
-            self.assertEqual(gifs.lookup("klipy", "thumbs-up")["url"], KLIPY["file"]["sm"]["gif"]["url"])
-            self.assertIsNone(gifs.lookup("klipy", "not-returned"))
         with patch.object(gifs, "_read", return_value=GIFS_SO):
             self.assertEqual(gifs.lookup("gifs_so", "abcdef")["id"], "abcdef")
+            self.assertIsNone(gifs.lookup("gifs_so", "removed"))
 
     def test_gif_and_existing_attachment_are_mutually_exclusive(self):
         identifier = "00000000-0000-4000-8000-000000000001"

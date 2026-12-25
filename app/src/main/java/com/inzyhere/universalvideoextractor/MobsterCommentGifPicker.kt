@@ -39,18 +39,22 @@ internal data class MobsterGif(
     val url: String,
     val previewUrl: String,
     val attribution: String,
+    val searchQuery: String = "",
 ) {
     fun reference() = JSONObject().put("provider", provider).put("id", id)
 }
 
-private fun JSONObject.gifOrNull(): MobsterGif? {
+internal fun JSONObject.gifOrNull(): MobsterGif? {
     val provider = optString("provider")
     val hosts = GifHosts[provider] ?: return null
     val id = optString("id").takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,180}")) } ?: return null
     fun media(key: String): String? = optString(key).takeIf { value ->
-        if (value.length !in 1..2048) return@takeIf false
+        if (value.length !in 1..2048 || value.any { it.code < 33 }) return@takeIf false
         val url = Uri.parse(value)
-        url.scheme == "https" && url.encodedAuthority in hosts && url.fragment == null
+        val path = url.path.orEmpty().lowercase(java.util.Locale.ROOT)
+        val extensions = if (key == "url") setOf(".gif", ".webp") else setOf(".gif", ".webp", ".jpg", ".jpeg", ".png")
+        url.scheme == "https" && url.encodedAuthority in hosts && url.fragment == null &&
+            extensions.any { path.endsWith(it) }
     }
     val full = media("url") ?: return null
     return MobsterGif(provider, id, optString("title", "Reaction GIF"),
@@ -83,6 +87,7 @@ internal fun rememberCommentGifLoader(): ImageLoader {
 @Composable
 internal fun MobsterGifImage(
     gif: MobsterGif, loader: ImageLoader, modifier: Modifier = Modifier, preview: Boolean = false,
+    onLoaded: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val model = remember(context, gif, preview) {
@@ -94,7 +99,7 @@ internal fun MobsterGifImage(
     }
     AsyncImage(model = model, imageLoader = loader, contentDescription = gif.title,
         contentScale = if (preview) ContentScale.Crop else ContentScale.Fit,
-        modifier = modifier.clip(RoundedCornerShape(10.dp)))
+        modifier = modifier.clip(RoundedCornerShape(10.dp)), onSuccess = { onLoaded?.invoke() })
 }
 
 @Composable
@@ -108,19 +113,30 @@ internal fun MobsterGifAttribution(gif: MobsterGif) {
         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
+private suspend fun resolveCommentGif(owner: String, provider: String, id: String): MobsterGif? {
+    return if (provider == "klipy") {
+        if (MobsterKlipyClient.available) MobsterKlipyClient.lookup(listOf(id)).singleOrNull() else null
+    } else MobsterSession.authenticated("GET",
+        "$GifPath/item?provider=${Uri.encode(provider)}&id=${Uri.encode(id)}",
+        expectedId = owner).optJSONObject("item")?.gifOrNull()
+}
+
 @Composable
 internal fun MobsterCommentGifReference(
     owner: String, reference: JSONObject, loader: ImageLoader,
+    onLoaded: (() -> Unit)? = null,
 ) {
+    val activeOwner by MobsterSession.accountId.collectAsState()
     val provider = reference.optString("provider")
     val id = reference.optString("id")
     var gif by remember(owner, provider, id) { mutableStateOf<MobsterGif?>(null) }
     var failed by remember(owner, provider, id) { mutableStateOf(false) }
-    LaunchedEffect(owner, provider, id) {
+    LaunchedEffect(owner, provider, id, activeOwner) {
+        gif = null
+        failed = false
+        if (activeOwner != owner) return@LaunchedEffect
         try {
-            gif = MobsterSession.authenticated("GET",
-                "$GifPath/item?provider=${Uri.encode(provider)}&id=${Uri.encode(id)}",
-                expectedId = owner).optJSONObject("item")?.gifOrNull()
+            gif = resolveCommentGif(owner, provider, id).takeIf { MobsterSession.accountId.value == owner }
             failed = gif == null
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -128,8 +144,9 @@ internal fun MobsterCommentGifReference(
             failed = true
         }
     }
+    if (activeOwner != owner) return
     gif?.let {
-        MobsterGifImage(it, loader, Modifier.padding(top = 4.dp).size(150.dp, 108.dp))
+        MobsterGifImage(it, loader, Modifier.padding(top = 4.dp).size(150.dp, 108.dp), onLoaded = onLoaded)
         MobsterGifAttribution(it)
     } ?: Text(if (failed) "GIF unavailable" else "Loading GIF…",
         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -146,9 +163,7 @@ private fun RecentGifTile(
     var loaded by remember(owner, provider, id) { mutableStateOf(false) }
     LaunchedEffect(owner, provider, id) {
         try {
-            gif = MobsterSession.authenticated("GET",
-                "$GifPath/item?provider=${Uri.encode(provider)}&id=${Uri.encode(id)}",
-                expectedId = owner).optJSONObject("item")?.gifOrNull()
+            gif = resolveCommentGif(owner, provider, id).takeIf { MobsterSession.accountId.value == owner }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -182,7 +197,9 @@ internal fun MobsterCommentGifPicker(
     var recent by remember(owner) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var results by remember(owner) { mutableStateOf<List<MobsterGif>>(emptyList()) }
     var resultSource by remember(owner) { mutableStateOf("") }
-    var enabled by remember(owner) { mutableStateOf(true) }
+    var directRecent by remember(owner) { mutableStateOf(false) }
+    val activeOwner by MobsterSession.accountId.collectAsState()
+    var enabled by remember(owner) { mutableStateOf(false) }
     var busy by remember(owner) { mutableStateOf(true) }
     var failed by remember(owner) { mutableStateOf(false) }
     var retry by remember(owner) { mutableIntStateOf(0) }
@@ -200,7 +217,8 @@ internal fun MobsterCommentGifPicker(
         page = 0
         retry++
     }
-    LaunchedEffect(owner, submitted, page, retry) {
+    LaunchedEffect(owner, submitted, page, retry, activeOwner) {
+        if (activeOwner != owner) return@LaunchedEffect
         busy = true
         failed = false
         nextPage = null
@@ -208,32 +226,52 @@ internal fun MobsterCommentGifPicker(
             recent = emptyList()
             results = emptyList()
             resultSource = ""
+            directRecent = false
         }
         try {
-            if (submitted.isEmpty() && page == 0) {
-                val history = MobsterSession.authenticated("GET", "$GifPath/recent", expectedId = owner)
-                enabled = history.optBoolean("enabled")
-                if (!enabled) return@LaunchedEffect
-                val rows = history.getJSONArray("items")
-                recent = (0 until minOf(rows.length(), 12)).mapNotNull { rows.optJSONObject(it) }
-                if (recent.isNotEmpty()) return@LaunchedEffect
-            }
-            val data = MobsterSession.authenticated("GET",
-                "$GifPath/search?q=${Uri.encode(submitted)}&page=$page", expectedId = owner)
-            enabled = data.optBoolean("enabled")
+            // Mobster sends IDs and rollout state only. Every KLIPY API call
+            // (search, trending, lookup) originates directly on this client.
+            val history = MobsterSession.authenticated("GET", "$GifPath/recent", expectedId = owner)
+            enabled = history.optBoolean("enabled")
             if (!enabled) { results = emptyList(); return@LaunchedEffect }
-            val source = data.optString("source")
-            // Never append a different provider's results after a server-side configuration change.
-            if (page > 0 && source != resultSource) {
-                page = 0
+            val source = history.optString("source")
+            if (source == "klipy" && !MobsterKlipyClient.available) {
+                enabled = false
+                results = emptyList()
                 return@LaunchedEffect
             }
+            if (page > 0 && source != resultSource) { page = 0; return@LaunchedEffect }
             resultSource = source
-            val rows = data.getJSONArray("items")
-            val batch = (0 until rows.length()).mapNotNull { rows.optJSONObject(it)?.gifOrNull() }
-                .filter { it.provider == source }
-            results = (results + batch).distinctBy { it.id }
-            nextPage = if (data.isNull("nextPage")) null else data.getInt("nextPage")
+            if (submitted.isEmpty() && page == 0) {
+                val rows = history.getJSONArray("items")
+                val refs = (0 until minOf(rows.length(), 12)).mapNotNull { rows.optJSONObject(it) }
+                    .filter { it.optString("provider") == source }
+                if (refs.isNotEmpty()) {
+                    if (source == "klipy") {
+                        results = MobsterKlipyClient.lookup(refs.map { it.optString("id") })
+                        if (results.isNotEmpty()) { directRecent = true; return@LaunchedEffect }
+                    } else {
+                        recent = refs
+                        return@LaunchedEffect
+                    }
+                }
+            }
+            if (source == "klipy") {
+                val data = MobsterKlipyClient.search(owner, submitted, page)
+                results = results + data.items
+                nextPage = data.nextPage
+            } else {
+                val data = MobsterSession.authenticated("GET",
+                    "$GifPath/search?q=${Uri.encode(submitted)}&page=$page", expectedId = owner)
+                enabled = data.optBoolean("enabled")
+                if (!enabled) { results = emptyList(); return@LaunchedEffect }
+                if (data.optString("source") != source) { page = 0; retry++; return@LaunchedEffect }
+                val rows = data.getJSONArray("items")
+                val batch = (0 until rows.length()).mapNotNull { rows.optJSONObject(it)?.gifOrNull() }
+                    .filter { it.provider == source }
+                results = (results + batch).distinctBy { it.id }
+                nextPage = if (data.isNull("nextPage")) null else data.getInt("nextPage")
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -242,6 +280,7 @@ internal fun MobsterCommentGifPicker(
             busy = false
         }
     }
+    if (activeOwner != owner) return
     ModalBottomSheet(onDismissRequest = { if (!postBusy) onDismiss() }) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).imePadding().navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -258,10 +297,12 @@ internal fun MobsterCommentGifPicker(
                     }
                 },
                 enabled = !postBusy, modifier = Modifier.fillMaxWidth(), singleLine = true,
-                placeholder = { Text("Search GIFs") },
+                placeholder = { Text(if (resultSource == "klipy") "Search KLIPY" else "Search GIFs") },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { submit() }),
                 trailingIcon = { TextButton(enabled = !postBusy, onClick = { submit() }) { Text("Search") } })
+            if (enabled && resultSource == "klipy") Text("Powered by KLIPY · search and GIF delivery are provided by KLIPY",
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (busy || postBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (postError.isNotBlank()) Text(postError, color = MaterialTheme.colorScheme.error)
             if (failed) Row {
@@ -272,7 +313,7 @@ internal fun MobsterCommentGifPicker(
                     style = MaterialTheme.typography.bodyMedium)
             }
             if (recent.isNotEmpty() || results.isNotEmpty()) {
-                Text(if (recent.isNotEmpty()) "Recently used · Tap to post" else "Tap a GIF to post",
+                Text(if (recent.isNotEmpty() || directRecent) "Recently used · Tap to post" else "Tap a GIF to post",
                     style = MaterialTheme.typography.labelLarge)
                 LazyVerticalGrid(columns = GridCells.Adaptive(95.dp),
                     modifier = Modifier.fillMaxWidth().heightIn(max = 310.dp),
@@ -283,7 +324,8 @@ internal fun MobsterCommentGifPicker(
                             RecentGifTile(owner, ref, loader, postBusy, onPost)
                         }
                     } else {
-                        items(results, key = { "${it.provider}:${it.id}" }) { gif ->
+                        // KLIPY search/trending order and duplicates are provider-owned.
+                        items(results) { gif ->
                             GifTile(gif, loader, postBusy, onPost)
                         }
                     }

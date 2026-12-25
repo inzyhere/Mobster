@@ -309,6 +309,8 @@ class FeedHttpApiTests(unittest.TestCase):
             response, body = self.request(path, headers=headers)
             self.assertEqual(response["status"], "200 OK")
             self.assertEqual(body["items"][0]["id"], "clap")
+            self.assertEqual(body["source"], "klipy")
+            self.assertTrue(body["directClient"])
             recent.assert_called_once_with(self.connections[0], "11111111-1111-4111-8111-111111111111", "klipy")
 
     def test_comment_gif_provider_failure_isolated(self):

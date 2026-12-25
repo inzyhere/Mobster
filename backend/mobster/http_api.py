@@ -398,7 +398,8 @@ class FeedHttpApi:
                         else:
                             from .comment_service import recent_comment_gifs
                             connection = self.connection_factory()
-                            result = {**recent_comment_gifs(connection, account_id, provider), "enabled": True}
+                            result = {**recent_comment_gifs(connection, account_id, provider),
+                                       "enabled": True, "source": provider, "directClient": provider == "klipy"}
                             connection.commit()
                     elif path.endswith("/search") and not set(query) - {"q", "page"}:
                         result = search_active(query.get("q", [""])[0], int(query.get("page", ["0"])[0]))

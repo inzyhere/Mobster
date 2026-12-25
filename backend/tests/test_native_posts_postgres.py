@@ -135,17 +135,21 @@ class NativePosts(unittest.TestCase):
         self.db.execute("INSERT INTO fluxhub_moderator(account_id,can_review_content) VALUES(%s,true)", (moderator,))
         gif = {"provider": "klipy", "id": "clap"}
         payload = dict(action="create", postId=post, commentId=comment, body="", gif=gif)
-        with patch("backend.mobster.comment_service.lookup", return_value={"id": "clap"}) as lookup:
+        with patch.dict("os.environ", {"MOBSTER_KLIPY_CLIENT_GIF_ENABLED":"1", "MOBSTER_COMMENT_GIF_PROVIDER":"klipy"}), \
+                patch("backend.mobster.comment_service.lookup") as lookup:
             self.assertEqual(change_comment(self.db, self.viewer, payload)["state"], "pending")
             self.assertEqual(change_comment(self.db, self.viewer, payload)["state"], "pending")
-            lookup.assert_called_once()
+            lookup.assert_not_called()
             self.assertEqual(list_comments(self.db, self.viewer, post)["items"][0]["gif"], gif)
             self.assertEqual(list_comments(self.db, self.author, post)["items"], [])
             self.assertEqual(moderation_queue(self.db, moderator)["items"][0]["gif"], gif)
             self.assertEqual(recent_comment_gifs(self.db, self.viewer, "klipy")["items"], [gif])
             self.assertEqual(recent_comment_gifs(self.db, self.author, "klipy")["items"], [])
             self.assertEqual(recent_comment_gifs(self.db, self.viewer, "gifs_so")["items"], [])
-            review_comment(self.db, moderator, {"commentId": comment, "decision": "approved"})
+            with self.assertRaisesRegex(ValueError, "independent client inspection"):
+                review_comment(self.db, moderator, {"commentId": comment, "decision": "approved"})
+            review_comment(self.db, moderator, {"commentId": comment, "decision": "approved", "reviewedGif":gif})
+            lookup.assert_not_called()
             self.assertEqual(list_comments(self.db, self.author, post)["items"][0]["gif"], gif)
         change_comment(self.db, self.viewer, {"action": "remove", "commentId": comment})
         self.assertEqual(recent_comment_gifs(self.db, self.viewer, "klipy")["items"], [])

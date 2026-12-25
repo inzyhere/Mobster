@@ -13,7 +13,7 @@ HOSTS = {
     "klipy": {"static.klipy.com", "static1.klipy.com", "static2.klipy.com"},
     "gifs_so": {"media.gifs.so"},
 }
-KEYS = {"klipy": "MOBSTER_KLIPY_GIF_KEY", "gifs_so": "MOBSTER_GIFS_SO_KEY"}
+KEYS = {"gifs_so": "MOBSTER_GIFS_SO_KEY"}
 PAGE = 16
 
 
@@ -27,21 +27,39 @@ class _NoRedirect(HTTPRedirectHandler):
 
 
 def _key(provider):
-    return os.getenv(KEYS[provider], "").strip()
+    env = KEYS.get(provider)
+    return os.getenv(env, "").strip() if env else ""
+
+
+def direct_klipy_enabled():
+    # This is a rollout capability, not a provider credential. KLIPY allows
+    # free ad-disabled client-side development, not server-side requests.
+    return os.getenv("MOBSTER_KLIPY_CLIENT_GIF_ENABLED", "").strip() == "1"
+
+
+def _enabled(provider):
+    return direct_klipy_enabled() if provider == "klipy" else bool(_key(provider))
 
 
 def active_provider():
     """One provider per search grid; never merge or fail over within a query."""
     choice = os.getenv("MOBSTER_COMMENT_GIF_PROVIDER", "").strip()
     if choice:
-        return choice if choice in PROVIDERS and _key(choice) else None
-    return next((p for p in PROVIDERS if _key(p)), None)
+        return choice if choice in PROVIDERS and _enabled(choice) else None
+    return next((p for p in PROVIDERS if _enabled(p)), None)
 
 
 def search_active(query="", page=0):
     provider = active_provider()
     if provider is None:
         return {"items": [], "nextPage": None, "enabled": False}
+    if provider == "klipy":
+        # Never proxy the client-side product. This capability response lets
+        # older clients fail empty rather than spend a paid server API request.
+        if not isinstance(query, str) or len(query) > 100 or type(page) is not int or not 0 <= page <= 30:
+            raise ValueError("invalid GIF search")
+        return {"items": [], "nextPage": None, "enabled": False,
+                "directClient": True, "source": provider}
     return {**search(provider, query, page), "enabled": True, "source": provider}
 
 
@@ -133,22 +151,11 @@ def _entry(provider, raw):
 
 
 def _request(provider, *, query="", page=0, key=None):
+    if provider != "gifs_so":
+        raise GifProviderUnavailable("GIF source requires a direct client")
     api_key = _key(provider)
     if not api_key:
         raise GifProviderUnavailable("GIF provider is not configured")
-    if provider == "klipy":
-        op = "items" if key else ("search" if query else "trending")
-        args = {"slugs": key} if key else {"page": page + 1, "per_page": PAGE}
-        if query and not key:
-            args["q"] = query
-        endpoint = "https://api.klipy.com/api/v1/" + quote(api_key, safe="") + "/gifs/" + op
-        body = _read(endpoint + "?" + urlencode(args))
-        if not body or body.get("result") is False:
-            return [], False
-        data = _obj(body.get("data"))
-        if data.get("advertisement") or body.get("advertisement"):
-            raise GifProviderUnavailable("GIF provider is not configured for ad-free use")
-        return data.get("data"), data.get("has_next") is True
     endpoint = "https://gifs.so/api/rest/gifs"
     if key:
         body = _read(endpoint + "/" + quote(key, safe=""), {"x-api-key": api_key})

@@ -4,7 +4,7 @@ from datetime import datetime
 from .notification_service import _id, emit_post_comment
 from .creator_assets import ASSET_GATE, AVATAR_GATE
 from .feed_repository import ModeratorAccessDenied
-from .comment_gifs import lookup, reference, valid_ref
+from .comment_gifs import active_provider, direct_klipy_enabled, lookup, reference, valid_ref
 
 
 def _eligible(cur, owner, post):
@@ -315,11 +315,16 @@ def change_comment(connection, account_id, payload):
             existing = cur.fetchone()
             if existing:
                 return {"commentId": identifier, "state": existing[0]}
-            if lookup(provider, gif_key) is None:
+            if provider == "klipy":
+                # Untrusted client supplies an ID only. It stays pending until
+                # an independent moderator resolves and inspects the exact item.
+                if active_provider() != "klipy" or not direct_klipy_enabled():
+                    raise ValueError("GIF source is not available")
+            elif lookup(provider, gif_key) is None:
                 raise ValueError("GIF is no longer available")
         cur.execute("""INSERT INTO mobster_post_comment (comment_id, post_id, author_id,
-                       body, parent_id, attachment_content_id, external_gif_provider, external_gif_key)
-                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+                       body, parent_id, attachment_content_id, external_gif_provider, external_gif_key, state)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'pending') ON CONFLICT DO NOTHING""",
                     (identifier, post, owner, body, parent, attachment, provider, gif_key))
         cur.execute("""SELECT state FROM mobster_post_comment c
                        WHERE comment_id = %s AND author_id = %s AND post_id = %s AND body = %s
@@ -361,7 +366,7 @@ def moderation_queue(connection, account_id, *, limit=25):
 
 def review_comment(connection, account_id, payload, *, storage=None):
     reviewer = _id(account_id)
-    if not isinstance(payload, dict) or set(payload) != {"commentId","decision"}:
+    if not isinstance(payload, dict) or set(payload) - {"reviewedGif"} != {"commentId","decision"}:
         raise ValueError("commentId and decision required")
     identifier = _id(payload["commentId"])
     decision = payload["decision"]
@@ -385,7 +390,15 @@ def review_comment(connection, account_id, payload, *, storage=None):
                 raise ValueError("comment author unavailable")
             if row[5]:
                 _check_parent(cur, post, author, str(row[5]))
-        if decision == "approved" and row[7] and lookup(row[6], row[7]) is None:
+        if decision == "approved" and row[6] == "klipy":
+            # The server does not claim independent provider validation. Only
+            # an authorized, distinct reviewer can attest to the exact stored
+            # reference, after resolving it on their client and inspecting it.
+            if not direct_klipy_enabled() or payload.get("reviewedGif") != reference(row[6], row[7]):
+                raise ValueError("GIF requires independent client inspection")
+        elif "reviewedGif" in payload:
+            raise ValueError("invalid GIF review")
+        elif decision == "approved" and row[7] and lookup(row[6], row[7]) is None:
             raise ValueError("GIF is no longer available")
         if decision == "approved" and row[3]:
             _check_attachment(cur, author, str(row[3]))
