@@ -304,10 +304,16 @@ def _web_shortlist(items, word, *, page_limit=40):
     # before support from the temporary snippet coverage count.
     if len(selected)==12 and terms:
         hosts = Counter(r['domain'].removeprefix('www.') for r in selected.values())
-        backups = [r for r in rows if (r.get('_web_page_hint') or r.get('_landing_page_hint'))
+        backups = [r for r in rows if
+                   (target(r['url']) or r.get('_web_page_hint') or r.get('_landing_page_hint'))
                    and (terms.issubset(tokens(r['title'])) or r.get('_hint_coverage')==len(terms))]
         replacements = 0
-        for alternate in sorted(backups,key=lambda r:bool(r.get('_hint_coverage'))):
+        # A direct watch page beyond the three initial reservations can
+        # still improve publisher breadth without growing the frontier.
+        # Prefer full title matches, then direct paths, then discovery-only
+        # pages. No candidate is granted serving eligibility here.
+        for alternate in sorted(backups,key=lambda r:(
+                not terms.issubset(tokens(r['title'])), not target(r['url']))):
             host = alternate['domain'].removeprefix('www.')
             candidate = identity(alternate['url'])
             if host in hosts or candidate in selected:
