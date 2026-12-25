@@ -53,12 +53,15 @@ jobs:
           assert mod.association_matches(mod.fetch_association('mobster-platform-api-3kk4.onrender.com'), 'online.mobster', {owner})
           print('Firebase client ID and owner certificate association verified.')
           PY
+      - name: Set up Android command-line tools
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3, verified by MetroList build
       - name: Provision Android SDK 37
         run: |
           set -euo pipefail
+          command -v sdkmanager
           sdkmanager --list > "$RUNNER_TEMP/sdk-list.txt"
           platform="$(awk -F '|' '{gsub(/^[ \t]+|[ \t]+$/, "", $1); if ($1 ~ /^platforms;android-37(\.0)?$/) print $1}' "$RUNNER_TEMP/sdk-list.txt" | sort -u | head -n 1)"
-          test -n "$platform" || { echo "Android SDK 37 platform unavailable"; exit 1; }
+          test -n "$platform" || { echo "Android SDK 37 platform unavailable"; grep 'platforms;android-37' "$RUNNER_TEMP/sdk-list.txt" || true; exit 1; }
           sdkmanager "$platform"
       - name: Bundle pinned QuickJS runtime
         run: |
