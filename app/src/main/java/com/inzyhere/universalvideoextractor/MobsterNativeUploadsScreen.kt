@@ -230,32 +230,32 @@ internal fun MobsterNativeUploadsScreen(owner: String, onBack: () -> Unit,
     fun uploadSelected(file: MobsterNativeUpload.Selection) {
         if (busy || !newUploadAttested || file.bytes > maxUploadBytes || selected?.key != file.key ||
             MobsterSession.accountId.value != owner) return
-                runOperation {
-                    uploading = true
-                    progress = 0f
-                    storageChosen = true
-                    val connection = selectedConnection
-                    if (connection != null) {
-                        val entry = MobsterCreatorUploadRecovery.prepare(context, owner, connection,
-                            file.uri, file.bytes, file.mime, file.name, newUploadAttested,
-                            terabox = creatorChoices.any { it.optString("connectionId") == connection &&
-                                it.optString("provider") == "terabox" })
-                        recoveryEntries = MobsterCreatorUploadRecovery.pending(context, owner)
-                        runCreator(entry)
-                        return@runOperation
-                    }
-                    val result = MobsterNativeUpload.upload(context, owner, file) { progress = it }
-                    selected = null
-                    load()
-                    message = when {
-                        result.optString("publicationState") == "published" -> {
-                            MobsterHomePublication.published()
-                            "Published."
-                        }
-                        result.optString("state") == "rejected" -> "Upload rejected."
-                        else -> "Publication was not confirmed. Refresh to check."
-                    }
+        runOperation {
+            uploading = true
+            progress = 0f
+            storageChosen = true
+            val connection = selectedConnection
+            if (connection != null) {
+                val entry = MobsterCreatorUploadRecovery.prepare(context, owner, connection,
+                    file.uri, file.bytes, file.mime, file.name, newUploadAttested,
+                    terabox = creatorChoices.any { it.optString("connectionId") == connection &&
+                        it.optString("provider") == "terabox" })
+                recoveryEntries = MobsterCreatorUploadRecovery.pending(context, owner)
+                runCreator(entry)
+                return@runOperation
+            }
+            val result = MobsterNativeUpload.upload(context, owner, file) { progress = it }
+            selected = null
+            load()
+            message = when {
+                result.optString("publicationState") == "published" -> {
+                    MobsterHomePublication.published()
+                    "Published."
                 }
+                result.optString("state") == "rejected" -> "Upload rejected."
+                else -> "Publication was not confirmed. Refresh to check."
+            }
+        }
 
     }
 

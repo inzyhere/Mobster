@@ -1023,7 +1023,7 @@ private fun DiscoverySearchScreen(
                 val raw = withContext(Dispatchers.IO) {
                     ensureVidzapPython(context)
                     // Discovery must not wait for optional cloud engagement delivery.
-                val profile = FeedEngagement.profile(context)
+                    val profile = FeedEngagement.profile(context)
                     profile.put("seen_urls", JSONArray(results.map { it.url }))
                     val bridge = Python.getInstance().getModule("feed_bridge")
                     if (tab == "Music") bridge.callAttr("search_videos", clean, 24, if (append) page + 1 else 0,

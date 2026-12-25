@@ -217,7 +217,8 @@ internal fun MobsterPlaybackMiniPlayer(
 
     val showPlayer = !VideoPresentation.active && visible && resumed &&
         !(audioOnlySurface && !audioOnly) && (audioOnly || inlineOwner != mediaUrl)
-    val showMusic = showPlayer && audioOnly && binder?.audioState?.value != null
+    val liveAudioSession = binder?.audioState?.collectAsState()?.value
+    val showMusic = showPlayer && audioOnly && liveAudioSession != null
     val reportVisible by rememberUpdatedState(onMusicVisibleChanged)
     val reportExpanded by rememberUpdatedState(onMusicExpandedChanged)
     DisposableEffect(showMusic) {
@@ -228,8 +229,7 @@ internal fun MobsterPlaybackMiniPlayer(
 
     if (audioOnly) {
         val local = binder ?: return
-        val liveSession by local.audioState.collectAsState()
-        val session = liveSession ?: return
+        val session = liveAudioSession ?: return
         val localMetadata by produceState<LocalMusicMetadata?>(null, session.localUri) {
             value = null
             val uri = session.localUri ?: return@produceState

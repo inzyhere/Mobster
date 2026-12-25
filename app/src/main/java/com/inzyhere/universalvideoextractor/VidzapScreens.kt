@@ -805,7 +805,9 @@ fun SettingsScreen(
     fun updateWifiOnlyDownloads(enabled: Boolean) {
         wifiOnlyDownloads = enabled
         prefs.edit().putBoolean("downloads_wifi_only", enabled).apply()
-        MobsterTorrentTransferJobService.refreshNetworkRequirement(context)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            MobsterTorrentTransferJobService.refreshNetworkRequirement(context)
+        }
         // WorkManager snapshots constraints when a request is enqueued. Rebuild
         // only unpaused queued jobs so turning Wi-Fi-only off can release them
         // onto mobile data, and turning it on tightens their network policy.

@@ -1969,3 +1969,7 @@ GitHub commit diffs were inspected for all five source commits. Static inspectio
 ### 2026-12-26 — Smart Offline Library (#185)
 
 Implemented source occurrence ordering, durable playlist groups, local playback/resume, exact safe transfer reuse and portable manifest export/explicit restore in the combined review source. See [the contract and actual verification record](MOBSTER_OFFLINE_LIBRARY.md). Keep issue #185 open until Android and remaining physical-folder/device requirements are verified. No APK or production deploy.
+
+### 2026-12-26 — Release lint and Android regression verification
+
+Exact combined review source was compiled locally in debug and release Kotlin variants. Local release lint initially found 391 errors: 381 AndroidX Media3 unstable-API opt-ins, four misleading indentation reports, three API-level issues, one extractor-to-codec flag mismatch, one receiver export flag, and one Compose StateFlow read. Fixed with explicit version-pinned AndroidX opt-ins (no blanket lint suppression), Android 14-only UIDT service enablement and guarded call, correct unencrypted complete-sample flag mapping with tests, a non-exported receiver, observed StateFlow and indentation repairs. Fresh targeted Android tests: 20 passed, 0 failed/skipped (7 offline library, 2 SMS, 3 GIF, 6 music timeline, 2 muxer flags). Fresh release lint: 0 errors, 279 warnings, 30 hints; Gradle task succeeded. No APK, GitHub workflow or production deploy. Device-level verification, provider credentials/authorization, and search live quality remain independent release gates.

@@ -755,7 +755,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 copyWithControl(out)
             } ?: throw IllegalStateException("Android could not open the saved download for writing.")
             if (nativeOwner != null && MobsterSession.accountId.value != nativeOwner) error("Original account required")
-                if (copiedBytes != expectedBytes) {
+            if (copiedBytes != expectedBytes) {
                 throw IllegalStateException(
                     "The saved download is incomplete ($copiedBytes of $expectedBytes bytes)."
                 )

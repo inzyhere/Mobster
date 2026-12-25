@@ -68,9 +68,9 @@ internal object PlaybackStreamResolver {
                     request.audioOnly
                 ).toString()
                 // Blocking adapters may finish after their calling surface was cancelled.
-            // Do not publish or cache that result on behalf of a cancelled request.
-            currentCoroutineContext().ensureActive()
-            val json = runCatching { JSONObject(payload) }.getOrNull()
+                // Do not publish or cache that result on behalf of a cancelled request.
+                currentCoroutineContext().ensureActive()
+                val json = runCatching { JSONObject(payload) }.getOrNull()
                     ?: return@defaultRegistry MobsterExtractionEngine.Attempt.Failure(
                         "invalid_provider_response", "The provider returned invalid extraction data"
                     )

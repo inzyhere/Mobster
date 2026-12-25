@@ -904,7 +904,8 @@ private fun mergeSeparateStreams(videoFile: File, audioFile: File): File {
                 buffer.clear()
                 val sampleSize = extractor.readSampleData(buffer, 0)
                 if (sampleSize < 0) break
-                info.set(0, sampleSize, extractor.sampleTime, extractor.sampleFlags)
+                val codecFlags = codecFlagsForExtractorSample(extractor.sampleFlags)
+                info.set(0, sampleSize, extractor.sampleTime, codecFlags)
                 muxer!!.writeSampleData(outputTrack, buffer, info)
                 if (!extractor.advance()) break
             }

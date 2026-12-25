@@ -93,8 +93,10 @@
         <service android:name="androidx.work.impl.foreground.SystemForegroundService" android:foregroundServiceType="dataSync" tools:node="merge" />
         <service
             android:name=".MobsterTorrentTransferJobService"
+            android:enabled="@bool/mobster_uidt_enabled"
             android:permission="android.permission.BIND_JOB_SERVICE"
-            android:exported="false" />
+            android:exported="false"
+            tools:targetApi="34" />
         <service
             android:name=".MobsterTorrentService"
             android:foregroundServiceType="dataSync"

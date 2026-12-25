@@ -122,12 +122,9 @@ class MediaAccessibilityService : AccessibilityService() {
                 android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
         }
         val filter = IntentFilter(MediaDetectionCoordinator.ACTION_CANDIDATE)
-        if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(candidateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            @Suppress("DEPRECATION")
-            registerReceiver(candidateReceiver, filter)
-        }
+        androidx.core.content.ContextCompat.registerReceiver(
+            this, candidateReceiver, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+        )
         receiverRegistered = true
     }
 
