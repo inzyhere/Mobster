@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   verify:
-    if: github.repository == 'inzyhere/UniversalVideoExtractor' && github.event.repository.private == false && !contains(github.event.head_commit.message, '[native only]')
+    if: github.event.repository.id == 1462986075 && github.event.repository.private == false && !contains(github.event.head_commit.message, '[native only]')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -149,7 +149,7 @@ jobs:
             --probe-query "antique porcelain kiln restoration"
 
   android-compile:
-    if: github.repository == 'inzyhere/UniversalVideoExtractor' && github.event.repository.private == false && contains(github.event.head_commit.message, '[compile android]')
+    if: github.event.repository.id == 1462986075 && github.event.repository.private == false && contains(github.event.head_commit.message, '[compile android]')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -207,7 +207,7 @@ jobs:
           fi
 
   regressions:
-    if: github.repository == 'inzyhere/UniversalVideoExtractor' && github.event.repository.private == false
+    if: github.event.repository.id == 1462986075 && github.event.repository.private == false
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
