@@ -30,8 +30,8 @@ internal object MobsterSearchAccountApi {
 
     suspend fun history(owner: String, action: String? = null, query: String? = null): History {
         check(available(owner) && MobsterSession.accountId.value == owner)
-        require(action == null || action in setOf("enable","disable","clear","record"))
-        require((action == "record") == (query != null))
+        require(action == null || action in setOf("clear","record","remove"))
+        require((action == "record" || action == "remove") == (query != null))
         val body = action?.let { JSONObject().put("action", it).apply {
             query?.let { put("query", it) }
         } }
