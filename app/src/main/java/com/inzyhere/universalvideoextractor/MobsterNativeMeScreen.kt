@@ -18,6 +18,8 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -107,6 +109,17 @@ internal fun MobsterNativeMeScreen(
     var chooseAvatar by remember(accountId) { mutableStateOf(false) }
     var avatarBusy by remember(accountId) { mutableStateOf(false) }
     var avatarMessage by remember(accountId) { mutableStateOf("") }
+    var signupPhoto by remember(accountId) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var remotePhoto by remember(accountId) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    LaunchedEffect(accountId, revision) {
+        signupPhoto = readSignupPhoto(context, accountId)
+        try {
+            val result = MobsterSession.authenticated("POST", "/me/avatar/draft",
+                JSONObject().put("action", "get"), expectedId = accountId)
+            if (MobsterSession.accountId.value == accountId) remotePhoto = decodeProfilePhotoDraft(result)
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { }
+    }
     fun updateAvatar(id: String?) {
         if (avatarBusy || MobsterSession.accountId.value != accountId) return
         avatarBusy = true
@@ -205,6 +218,44 @@ internal fun MobsterNativeMeScreen(
                 Column(Modifier.fillMaxWidth().padding(vertical = 20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     MobsterProfileAvatar(accountId, avatar, size = 84.dp)
+                    signupPhoto?.let { draft ->
+                        androidx.compose.foundation.Image(draft.asImageBitmap(), "Local profile photo draft", Modifier.size(84.dp).clip(androidx.compose.foundation.shape.CircleShape))
+                        Text("Private photo draft · upload pending.")
+                        TextButton(enabled = !avatarBusy, onClick = {
+                            avatarBusy = true
+                            scope.launch {
+                                try {
+                                    val result = MobsterSession.authenticated("POST", "/me/avatar/draft",
+                                        signupPhotoPayload(draft), expectedId = accountId)
+                                    if (result.optString("status") != "private_draft") error("Draft not accepted")
+                                    discardSignupPhoto(context, accountId)
+                                    signupPhoto = null; revision++
+                                } catch (cancelled: CancellationException) { throw cancelled }
+                                catch (_: Exception) { avatarMessage = "Could not upload photo. Your local draft is retained." }
+                                finally { avatarBusy = false }
+                            }
+                        }) { Text("Retry private upload") }
+                        TextButton(onClick = { scope.launch {
+                            discardSignupPhoto(context, accountId)
+                            signupPhoto = null
+                        } }) { Text("Discard draft") }
+                    }
+                    remotePhoto?.let { draft ->
+                        androidx.compose.foundation.Image(draft.asImageBitmap(), "Uploaded private photo draft", Modifier.size(84.dp).clip(androidx.compose.foundation.shape.CircleShape))
+                        Text("Uploaded privately · not published or approved as your avatar.")
+                        TextButton(enabled = !avatarBusy, onClick = {
+                            avatarBusy = true
+                            scope.launch {
+                                try {
+                                    MobsterSession.authenticated("POST", "/me/avatar/draft",
+                                        JSONObject().put("action", "delete"), expectedId = accountId)
+                                    remotePhoto = null
+                                } catch (cancelled: CancellationException) { throw cancelled }
+                                catch (_: Exception) { avatarMessage = "Could not remove uploaded draft." }
+                                finally { avatarBusy = false }
+                            }
+                        }) { Text("Remove uploaded draft") }
+                    }
                     TextButton(enabled = !avatarBusy && !saveBusy, onClick = { chooseAvatar = true }) { Text("Change photo") }
                     if (avatar != null) TextButton(enabled = !avatarBusy && !saveBusy, onClick = { updateAvatar(null) }) { Text("Remove photo") }
                 }

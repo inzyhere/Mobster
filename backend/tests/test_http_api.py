@@ -327,6 +327,33 @@ class FeedHttpApiTests(unittest.TestCase):
         self.assertEqual("200 OK", response["status"])
         self.assertEqual("Gaming", body["items"][0]["label"])
 
+    def test_phone_gate_blocks_old_signup_routes_and_preserves_login(self):
+        self.app.auth_service = FakeAuthService()
+        self.app.passkey_service = FakePasskeyService()
+        self.app.phone_signup_required = True
+        self.app.phone_signup_service = object()
+        for path, payload in (
+            ("/auth/accounts", {"credentialMethod": "passkey", "username": "creator_01"}),
+            ("/auth/accounts", {"credentialMethod": "password", "username": "creator_01",
+                                "password": "correct horse battery staple"}),
+            ("/auth/passkeys/signup/verify", {"challengeId": "signup", "credential": {}}),
+        ):
+            with self.subTest(path=path, payload=payload):
+                response, body = self.request(path, method="POST", payload=payload)
+                self.assertEqual(response["status"], "403 Forbidden")
+                self.assertEqual(body["code"], "phone_proof_required")
+                self.assertEqual(self.connections[-1].commits, 0)
+        self.app.phone_signup_service = None
+        response, body = self.request("/auth/accounts", method="POST",
+            payload={"credentialMethod":"passkey", "username":"creator_01"})
+        self.assertEqual(response["status"], "503 Service Unavailable")
+        self.assertEqual(body["code"], "sms_unavailable")
+        response, _ = self.request("/auth/username-sessions", method="POST",
+            payload={"username":"creator_01", "password":"correct horse battery staple"})
+        self.assertEqual(response["status"], "200 OK")
+        response, _ = self.request("/auth/passkeys/authentication/options", method="POST", payload={})
+        self.assertEqual(response["status"], "200 OK")
+
     def test_password_account_creation_route_is_mounted(self):
         self.app.auth_service = FakeAuthService()
         response, body = self.request(

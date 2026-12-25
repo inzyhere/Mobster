@@ -1,6 +1,6 @@
 # Mobster completion tracker
 
-Updated: 2026-12-10
+Updated: 2026-12-10 (historical checkpoint; current signup review: [Phone-verified signup](PHONE_VERIFIED_SIGNUP.md))
 
 Primary implementation branch: `feature/mobster-discovery-feed`
 

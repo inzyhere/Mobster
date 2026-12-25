@@ -1,5 +1,7 @@
 # Verified contact email and username authentication
 
+> Historical Firebase-era design. Do not activate Firebase authentication or treat these steps as current signup guidance. Current Mobster-owned signup source and rollout gates: [Phone-verified signup](PHONE_VERIFIED_SIGNUP.md).
+
 Status: implementation in progress on `feature/mobster-account-auth-cloud-data`
 
 ## Decision

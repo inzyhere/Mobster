@@ -15,6 +15,9 @@ from .auth_service import (
     InvalidAuthInput, InvalidCredentials, RefreshReplayDetected, UsernameUnavailable,
 )
 from .passkey_service import InvalidPasskey, PasskeyConflict
+from .phone_signup import (
+    SignupProofRequired, SignupRateLimited, SmsUnavailable, PhoneSignupConflict,
+)
 from .recovery_service import RecoveryDeliveryUnavailable
 from .provider_gateway import PROVIDER_PATHS, discover_provider, UnsupportedProviderSurface, ProviderUnavailable
 from .native_live_control import LiveRoomControl, LiveConflict, LiveNotFound, enabled as live_control_enabled, authorized_ingest
@@ -83,7 +86,8 @@ class FeedHttpApi:
                  repository_factory=PostgresFeedRepository, upload_storage=None,
                  upload_max_size_bytes=5 * 1024**3, media_delivery=None,
                  auth_service=None, passkey_service=None, recovery_service=None, verify_migration=None,
-                 creator_multipart_service=None, creator_publication_service=None):
+                 creator_multipart_service=None, creator_publication_service=None,
+                 phone_signup_required=False, phone_signup_service=None):
         if not callable(connection_factory):
             raise ValueError("connection_factory is required")
         if not isinstance(cursor_secret, (bytes, bytearray)) or len(cursor_secret) < 32:
@@ -103,6 +107,8 @@ class FeedHttpApi:
         self.recovery_service = recovery_service
         self.creator_multipart_service = creator_multipart_service
         self.creator_publication_service = creator_publication_service
+        self.phone_signup_required = bool(phone_signup_required)
+        self.phone_signup_service = phone_signup_service
 
     def _annotate_music_downloads(self, connection, result, account_id):
         rows = result.get("items", [])
@@ -273,6 +279,7 @@ class FeedHttpApi:
         is_upload_finalize_route = upload_finalize_match is not None
         is_upload_create_route = path == "/uploads"
         is_auth_account_route = path == "/auth/accounts"
+        is_phone_signup_route = path in {"/auth/signup/phone/send", "/auth/signup/phone/verify"}
         is_auth_username_session_route = path == "/auth/username-sessions"
         is_auth_refresh_route = path == "/auth/refresh"
         is_auth_logout_route = path == "/auth/logout"
@@ -309,7 +316,7 @@ class FeedHttpApi:
         is_post_like_route = path == "/community/likes"
         asset_grant_match = re.fullmatch(r"/community/assets/([0-9a-fA-F-]{36})", path)
         is_asset_grant = asset_grant_match is not None
-        is_avatar_route = path == "/me/avatar"
+        is_avatar_route = path in {"/me/avatar", "/me/avatar/draft"}
         profile_match = re.fullmatch(r"/community/profiles/([0-9a-fA-F-]{36})(?:/(followers|following|posts|assets))?", path)
         is_relationship_read = profile_match is not None or path == "/me/blocked"
         is_account_search = path == "/community/accounts/search"
@@ -336,7 +343,7 @@ class FeedHttpApi:
         }
         is_passkey_route = path in passkey_routes
         is_auth_route = (
-            is_auth_account_route or is_auth_username_session_route or is_auth_refresh_route
+            is_auth_account_route or is_phone_signup_route or is_auth_username_session_route or is_auth_refresh_route
             or is_auth_logout_route or is_recovery_contacts_route or is_recovery_consume_route
             or is_passkey_route or path in {"/auth/confirm", "/auth/password", "/auth/usernames/availability",
                                             "/auth/passkeys/signup/verify", "/auth/passkeys/migration/options",
@@ -888,7 +895,10 @@ class FeedHttpApi:
                 if not account_id:
                     raise PermissionError("sign-in is required")
                 from .creator_assets import set_avatar, resolve_asset
-                if is_avatar_route:
+                if path == "/me/avatar/draft":
+                    from .profile_photo_draft import handle_photo_draft
+                    result = handle_photo_draft(connection, account_id, self._read_json(environ))
+                elif is_avatar_route:
                     result = set_avatar(connection, account_id, self._read_json(environ))
                 else:
                     result = resolve_asset(connection, account_id, asset_grant_match.group(1), self.media_delivery,
@@ -1264,6 +1274,37 @@ class FeedHttpApi:
                                       "Identity service unavailable", retryable=True),
                     )
                 payload = self._read_json(environ)
+                signup_gate = self.phone_signup_required
+                signup_service = self.phone_signup_service if signup_gate else None
+                if is_phone_signup_route:
+                    if account_id is not None:
+                        raise ValueError("already signed in")
+                    if signup_service is None:
+                        raise SmsUnavailable("mobile verification is not configured")
+                    if path.endswith("/send"):
+                        if set(payload) != {"phoneNumber", "requestId"}:
+                            raise ValueError("phoneNumber and requestId are required")
+                        prepared = signup_service.reserve(connection, payload["phoneNumber"], payload["requestId"])
+                        connection.commit()  # Charge the rate budget before any external send.
+                        try:
+                            signup_service.send_reserved(connection, prepared)
+                        except SmsUnavailable:
+                            connection.commit()  # Persist invalidation of the unsuccessful delivery.
+                            raise
+                        connection.commit()
+                        return self._response(start_response, "202 Accepted", {"accepted": True})
+                    if set(payload) != {"requestId", "code"}:
+                        raise ValueError("requestId and code are required")
+                    proof = signup_service.verify(connection, payload["requestId"], payload["code"])
+                    connection.commit()  # Persist even failed attempts.
+                    if proof is None:
+                        return self._response(start_response, "400 Bad Request",
+                            self._problem(request_id, 400, "invalid_sms_code", "Invalid or expired SMS code"))
+                    return self._response(start_response, "200 OK", {"signupTicket": proof})
+                # Both credential methods and the old direct signup verify route
+                # require proof once the gate is enabled, even for old clients.
+                if signup_gate and (is_auth_account_route or path == "/auth/passkeys/signup/verify") and signup_service is None:
+                    raise SmsUnavailable("mobile verification is not configured")
                 if path == "/auth/usernames/availability":
                     if set(payload) != {"username"}:
                         raise ValueError("username is required")
@@ -1299,22 +1340,36 @@ class FeedHttpApi:
                             raise ValueError("request body must be empty")
                         result = self.passkey_service.begin_signup(connection, account_id)
                     else:
-                        if set(payload) != {"challengeId", "credential"}:
+                        signup_kwargs = {}
+                        if not migration and signup_gate:
+                            if "signupTicket" not in payload:
+                                raise SignupProofRequired("verify your mobile number first")
+                            if set(payload) != {"challengeId", "credential", "signupTicket"}:
+                                raise ValueError("challengeId, credential and signupTicket are required")
+                            signup_kwargs = {"signup_service": signup_service, "signup_ticket": payload["signupTicket"]}
+                        elif set(payload) != {"challengeId", "credential"}:
                             raise ValueError("challengeId and credential are required")
                         result = self.passkey_service.complete_registration(
                             connection, account_id, None, payload["challengeId"], payload["credential"],
                             purpose="migration" if migration else "signup",
-                            device_label=self._header(environ, "X-Device-Label"))
+                            device_label=self._header(environ, "X-Device-Label"), **signup_kwargs)
                     connection.commit()
                     return self._response(start_response, "200 OK", result)
                 if is_auth_account_route:
                     if account_id is not None:
                         raise ValueError("already signed in")
-                    if set(payload) - {"username", "credentialMethod", "password"}:
+                    signup_kwargs = {}
+                    allowed_fields = {"username", "credentialMethod", "password"}
+                    if signup_gate:
+                        if "signupTicket" not in payload:
+                            raise SignupProofRequired("verify your mobile number first")
+                        allowed_fields.add("signupTicket")
+                        signup_kwargs = {"signup_service": signup_service, "signup_ticket": payload["signupTicket"]}
+                    if set(payload) - allowed_fields:
                         raise ValueError("unsupported account creation field")
                     method_name = payload.get("credentialMethod")
                     if method_name == "passkey":
-                        if set(payload) - {"username", "credentialMethod"}:
+                        if set(payload) - (allowed_fields - {"password"}):
                             raise ValueError("passkey signup accepts only username and credentialMethod")
                         if self.passkey_service is None:
                             return self._response(
@@ -1322,7 +1377,8 @@ class FeedHttpApi:
                                 self._problem(request_id, 503, "passkey_unavailable",
                                               "Passkey service is not configured", retryable=True),
                             )
-                        result = self.passkey_service.begin_signup(connection)
+                        result = self.passkey_service.begin_signup(connection, username=payload.get("username"),
+                            **signup_kwargs) if signup_gate else self.passkey_service.begin_signup(connection)
                         connection.commit()
                         return self._response(start_response, "200 OK", result)
                     elif method_name == "password":
@@ -1332,7 +1388,7 @@ class FeedHttpApi:
                             raise ValueError("password is required")
                         result = self.auth_service.create_password_account(
                             connection, payload.get("username"), payload["password"],
-                            self._header(environ, "X-Device-Label"),
+                            self._header(environ, "X-Device-Label"), **signup_kwargs,
                         )
                     else:
                         raise ValueError("credentialMethod must be password or passkey")
@@ -1849,6 +1905,22 @@ class FeedHttpApi:
             return self._response(start_response, "401 Unauthorized",
                                   self._problem(request_id, 401, "refresh_reuse_detected",
                                                 "Refresh token rejected", str(exc)))
+        except SignupProofRequired:
+            self._rollback(connection)
+            return self._response(start_response, "403 Forbidden",
+                                  self._problem(request_id, 403, "phone_proof_required", "Verify your mobile number first"))
+        except SignupRateLimited:
+            self._rollback(connection)
+            return self._response(start_response, "429 Too Many Requests",
+                                  self._problem(request_id, 429, "sms_rate_limited", "SMS delivery limit reached; try again later"))
+        except PhoneSignupConflict:
+            self._rollback(connection)
+            return self._response(start_response, "409 Conflict",
+                                  self._problem(request_id, 409, "signup_unavailable", "Cannot create another account with this number; sign in or contact support"))
+        except SmsUnavailable:
+            self._rollback(connection)
+            return self._response(start_response, "503 Service Unavailable",
+                                  self._problem(request_id, 503, "sms_unavailable", "SMS verification unavailable", retryable=True))
         except PasskeyConflict as exc:
             self._rollback(connection)
             return self._response(start_response, "409 Conflict",
@@ -1953,7 +2025,8 @@ def create_feed_app(connection_factory, cursor_secret, authenticate_bearer, *,
                     upload_storage=None, upload_max_size_bytes=5 * 1024**3,
                     media_delivery=None, auth_service=None, passkey_service=None,
                     recovery_service=None, verify_migration=None, creator_multipart_service=None,
-                    creator_publication_service=None):
+                    creator_publication_service=None, phone_signup_required=False,
+                    phone_signup_service=None):
     """Return a WSGI app; mount it behind TLS, rate limits and request logging."""
     return FeedHttpApi(
         connection_factory, cursor_secret, authenticate_bearer,
@@ -1965,4 +2038,6 @@ def create_feed_app(connection_factory, cursor_secret, authenticate_bearer, *,
         recovery_service=recovery_service, verify_migration=verify_migration,
         creator_multipart_service=creator_multipart_service,
         creator_publication_service=creator_publication_service,
+        phone_signup_required=phone_signup_required,
+        phone_signup_service=phone_signup_service,
     )

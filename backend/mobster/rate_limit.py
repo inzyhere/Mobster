@@ -100,6 +100,10 @@ class DatabaseRateLimitMiddleware:
             return ("moderation-review", 30, 60)
         if method != "POST":
             return None
+        if path == "/auth/signup/phone/send":
+            return ("signup-sms-send", 5, 60)
+        if path == "/auth/signup/phone/verify":
+            return ("signup-sms-verify", 15, 60)
         if path in {"/auth/accounts", "/auth/username-sessions",
                     "/auth/refresh", "/auth/logout", "/auth/password", "/auth/confirm", "/auth/usernames/availability",
                     "/auth/recovery-contacts", "/auth/recovery-links/consume"}:
@@ -112,7 +116,7 @@ class DatabaseRateLimitMiddleware:
             return ("content-report", 10, 60)
         if path in {"/moderation/reports", "/me/posts/withdraw"}:
             return ("content-management", 30, 60)
-        if path == "/me/avatar":
+        if path in {"/me/avatar", "/me/avatar/draft"}:
             return ("profile-avatar", 10, 60)
         if path.startswith(("/community/media/", "/community/assets/")):
             return ("community-media", 60, 60)

@@ -12,7 +12,7 @@ import re
 import uuid
 from urllib.parse import urlsplit
 
-from .auth_service import InvalidCredentials, PasswordAuthService
+from .auth_service import InvalidCredentials, PasswordAuthService, UsernameUnavailable
 
 
 class InvalidPasskey(InvalidCredentials):
@@ -131,12 +131,23 @@ class PasskeyAuthService:
             exclude_credentials=excluded,
         )
 
-    def begin_signup(self, connection, legacy_account=None):
+    def begin_signup(self, connection, legacy_account=None, *, username=None,
+                     signup_service=None, signup_ticket=None):
         w = self._load_webauthn()
         challenge_id = uuid.uuid4()
         account_id = legacy_account or challenge_id
-        username = "m_" + challenge_id.hex[:24]
+        if signup_service is not None and legacy_account is None:
+            from .phone_signup import normalize_signup_username
+            username = normalize_signup_username(username)
+        else:
+            username = "m_" + challenge_id.hex[:24]
         with connection.cursor() as cursor:
+            ticket_id = None
+            if legacy_account is None and signup_service is not None:
+                ticket_id, _ = signup_service.require_ticket(cursor, signup_ticket)
+                cursor.execute("SELECT 1 FROM fluxhub_account WHERE username = %s", (username,))
+                if cursor.fetchone():
+                    raise UsernameUnavailable("username unavailable")
             if legacy_account:
                 self._require_unmigrated(cursor, legacy_account)
                 cursor.execute("SELECT username FROM fluxhub_account WHERE account_id = %s", (legacy_account,))
@@ -144,6 +155,9 @@ class PasskeyAuthService:
             options = self._registration_options(w, account_id, username, [])
             self._save_challenge(cursor, challenge=options.challenge, purpose="migration" if legacy_account else "signup",
                                  account_id=legacy_account, username=username, challenge_id=challenge_id)
+            if ticket_id is not None:
+                cursor.execute("UPDATE fluxhub_passkey_challenge SET signup_ticket_id = %s WHERE challenge_id = %s",
+                               (ticket_id, challenge_id))
         return {"challengeId": str(challenge_id), "publicKey": json.loads(w["options_to_json"](options))}
 
     @staticmethod
@@ -180,7 +194,7 @@ class PasskeyAuthService:
             )
             return {"challengeId": challenge_id, "publicKey": json.loads(w["options_to_json"](options))}
 
-    def complete_registration(self, connection, account_id, access_token, challenge_id, credential, display_name=None, *, purpose="registration", device_label=None):
+    def complete_registration(self, connection, account_id, access_token, challenge_id, credential, display_name=None, *, purpose="registration", device_label=None, signup_service=None, signup_ticket=None):
         w = self._load_webauthn()
         try:
             challenge_uuid = uuid.UUID(str(challenge_id))
@@ -195,6 +209,15 @@ class PasskeyAuthService:
                 self._require_unmigrated(cursor, account_id)
             elif purpose != "signup" or account_id is not None:
                 raise InvalidPasskey("invalid registration purpose")
+            ticket_id = None
+            if purpose == "signup" and signup_service is not None:
+                from .phone_signup import SignupProofRequired
+                ticket_id, _ = signup_service.require_ticket(cursor, signup_ticket)
+                cursor.execute("""SELECT signup_ticket_id FROM fluxhub_passkey_challenge
+                    WHERE challenge_id = %s AND purpose = 'signup' FOR UPDATE""", (challenge_uuid,))
+                bound = cursor.fetchone()
+                if not bound or bound[0] is None or str(bound[0]) != str(ticket_id):
+                    raise SignupProofRequired("verify your mobile number first")
             cursor.execute(
                 """SELECT challenge, relying_party_id, expected_origin, username_hint
                    FROM fluxhub_passkey_challenge
@@ -223,9 +246,14 @@ class PasskeyAuthService:
             if purpose == "signup":
                 account_id = challenge_uuid
                 cursor.execute(
-                    "INSERT INTO fluxhub_account(account_id, username) VALUES (%s, %s)",
+                    """INSERT INTO fluxhub_account(account_id, username) VALUES (%s, %s)
+                       ON CONFLICT (username) DO NOTHING RETURNING account_id""",
                     (account_id, username),
                 )
+                if not cursor.fetchone():
+                    raise UsernameUnavailable("username unavailable")
+                if signup_service is not None:
+                    signup_service.bind_account(cursor, account_id, signup_ticket, ticket_id)
             cursor.execute(
                 """INSERT INTO fluxhub_passkey_credential
                    (credential_id, account_id, public_key_cose, sign_count, transports, display_name)

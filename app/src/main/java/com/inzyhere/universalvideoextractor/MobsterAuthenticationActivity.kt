@@ -68,8 +68,6 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
     var message by remember { mutableStateOf("") }
     var passwordLogin by remember(owner) { mutableStateOf(false) }
     var passkeySignup by remember(owner) { mutableStateOf(false) }
-    var passwordSignup by remember(owner) { mutableStateOf(false) }
-    var confirmPassword by remember(owner) { mutableStateOf("") }
     var username by remember(owner) { mutableStateOf("") }
     var password by remember(owner) { mutableStateOf("") }
     var newPassword by remember(owner) { mutableStateOf("") }
@@ -242,8 +240,8 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
     val signedOut = owner == null
     fun closeAccountTask() {
         if (passwordLogin || passkeySignup) {
-            passwordLogin = false; passwordSignup = false; passkeySignup = false
-            password = ""; confirmPassword = ""; message = ""
+            passwordLogin = false; passkeySignup = false
+            password = ""; message = ""
         } else activity.finish()
     }
     BackHandler(enabled = signedOut && (passwordLogin || passkeySignup)) { closeAccountTask() }
@@ -261,7 +259,7 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
             if (signedOut) {
                 Spacer(Modifier.height(16.dp))
                 Text("Mobster", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-                Text(if (passwordSignup) "Create account" else if (passwordLogin) "Sign in with password"
+                Text(if (passwordLogin) "Sign in with password"
                     else if (passkeySignup) "Create account" else if (legacyUid != null) "Secure your account" else "Your account",
                     style = MaterialTheme.typography.headlineSmall)
             }
@@ -313,32 +311,20 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
                     } }) { Text("I already have a Mobster passkey") }
                     TextButton(enabled = accountConfigured && !busy, onClick = { passwordLogin = true }) { Text("Use my Mobster password") }
                 } else if (passwordLogin) {
-                    val creating = passwordSignup && legacyUid == null
                     TextField(username, { username = it }, label = { Text("Username") },
                         singleLine = true, enabled = accountConfigured && !busy, modifier = Modifier.fillMaxWidth(),
                         colors = accountFieldColors())
                     SecretField("Password", password) { password = it }
-                    if (creating) {
-                        SecretField("Confirm password", confirmPassword) { confirmPassword = it }
-                        Text("Username: 3–32 letters, digits or underscores. Password: at least 12 bytes.",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (confirmPassword.isNotEmpty() && confirmPassword != password)
-                            Text("Passwords do not match.", color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.bodySmall)
-                    }
                     if (legacyUid == null) TextButton(enabled = accountConfigured && !busy, onClick = {
-                        passwordSignup = !creating
-                        password = ""
-                        confirmPassword = ""
-                        message = ""
-                    }) { Text(if (creating) "Already have an account? Sign in" else "Create account with password") }
-                    TextButton(onClick = { passwordLogin = false; passwordSignup = false; password = ""; confirmPassword = ""; message = "" },
+                        passwordLogin = false; passkeySignup = true; password = ""; message = ""
+                    }) { Text("Create account") }
+                    TextButton(onClick = { passwordLogin = false; password = ""; message = "" },
                         enabled = accountConfigured && !busy) { Text("Use a passkey") }
                 } else if (passkeySignup) {
-                    Text("Create your Mobster passkey. Android will ask you to securely create the credential.",
-                        style = MaterialTheme.typography.bodyMedium)
-                    Text("A temporary username is assigned during registration. You can manage your username and profile in your account.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    MobsterSignupWizard(activity, client, accountConfigured) { session ->
+                        MobsterSession.accept(session)
+                        legacyAuth.signOut()
+                    }
                 } else {
                     Text("Sign in or create an account to continue. Your private library helps personalize recommendations across devices.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -349,7 +335,7 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
                     MobsterListRow(Icons.Outlined.Person, "Create account",
                         horizontalPadding = 0.dp, onClick = if (available) ({ passkeySignup = true; message = "" }) else null)
                     MobsterListRow(Icons.Outlined.Lock, "Use my password",
-                        horizontalPadding = 0.dp, onClick = if (available) ({ passwordSignup = false; passwordLogin = true }) else null)
+                        horizontalPadding = 0.dp, onClick = if (available) ({ passwordLogin = true }) else null)
                 }
             } else {
                 val handle = profile?.optString("username").orEmpty()
@@ -474,27 +460,13 @@ private fun AccountScreen(activity: MobsterAuthenticationActivity) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (signedOut && passwordLogin) {
-            val creating = passwordSignup && legacyUid == null
-                    val validUsername = username.trim().lowercase(java.util.Locale.ROOT).let {
-                        it.matches(Regex("[a-z0-9_]{3,32}")) && !it.startsWith("m_")
-                    }
-                    val passwordBytes = password.toByteArray(Charsets.UTF_8).size
-                    Button(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(24.dp),
-                        enabled = accountConfigured && !busy && (if (creating)
-                            validUsername && passwordBytes in 12..1024 && password == confirmPassword
-                            else username.isNotBlank() && password.isNotEmpty()), onClick = { runAction {
-                        val session = if (creating) client.passwordSignUp(username, password)
-                            else client.passwordSignIn(username, password)
-                        MobsterSession.accept(session)
-                        legacyAuth.signOut()
-                        password = ""
-                        confirmPassword = ""
-                    } }) { Text(if (creating) "Create account" else "Sign in") }
-
-        } else if (signedOut && passkeySignup && legacyUid == null) {
             Button(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(24.dp),
-                enabled = accountConfigured && !busy,
-                onClick = { runAction { MobsterSession.accept(client.signUp()) } }) { Text("Create a passkey") }
+                enabled = accountConfigured && !busy && username.isNotBlank() && password.isNotEmpty(),
+                onClick = { runAction {
+                    MobsterSession.accept(client.passwordSignIn(username, password))
+                    legacyAuth.signOut()
+                    password = ""
+                } }) { Text("Sign in") }
         }
         Spacer(Modifier.height(MobsterSpacing.xs))
         }

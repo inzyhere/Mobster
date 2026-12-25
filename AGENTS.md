@@ -65,9 +65,9 @@ See `docs/MOBSTER_HASSLE_FREE_PRODUCT_RULE.md` for the binding product direction
 
 - Keep authentication decoupled from the rest of the platform. Assign every account a permanent, Mobster-owned UUID and store authentication identities separately from editable profiles.
 - Use passkeys and support multiple passkeys per account. Offer an optional password secured with Argon2id.
-- Exclude Firebase Auth, Neon Managed Auth, Google Sign-in, phone OTP, email OTP, and magic links from the authentication design.
-- Generate a temporary username automatically. Support claiming a username, checking availability, and suggesting alternatives.
-- Preserve account ownership during migration. Keep editable email addresses and phone numbers out of account matching.
+- Mobster owns its authentication. Exclude Firebase Auth, Neon Managed Auth, Google Sign-in, email OTP, magic links, and external authentication vendors from new account signup/login. New accounts require one-time mobile possession verification using a Mobster-generated, server-verified SMS OTP and replaceable authorized SMS transport; normal sign-in remains passkey/password only. Use SMS Retriever where available without SMS inbox permissions and support manual code entry. Never claim free/unlimited delivery or turn on a paid service without owner authorization.
+- Require a chosen available username during new signup. Preserve legacy temporary handles until the existing account owner claims a username. Offer an optional profile-photo pick, crop and preview; preserve private upload, moderation, and authorization gates.
+- Preserve account ownership during migration. Never use editable phone/email or possession of a recycled number as account recovery or auto-link authority. Bind one verified normalized phone HMAC per newly created account, consume signup proof atomically, and retain only private verification records. Do not require existing accounts to reverify for sign-in. See `docs/PHONE_VERIFIED_SIGNUP.md` for the source and rollout gates.
 - Prevent removal of the last authentication method. Require additional authentication for sensitive changes and revoke sessions when credentials change.
 
 ## Search and discovery

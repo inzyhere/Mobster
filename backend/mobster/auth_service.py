@@ -133,8 +133,12 @@ class PasswordAuthService:
             "refreshExpiresAt": refresh_expires_at.isoformat(),
         }, session_id
 
-    def create_password_account(self, connection, username, password, device_label=None):
+    def create_password_account(self, connection, username, password, device_label=None, *,
+                                signup_service=None, signup_ticket=None):
         account_id = uuid.uuid4()
+        if signup_service is not None:
+            from .phone_signup import normalize_signup_username
+            username = normalize_signup_username(username)
         if username is None:
             username = "m_" + account_id.hex[:24]
         else:
@@ -142,14 +146,18 @@ class PasswordAuthService:
             if username.startswith("m_"):
                 raise InvalidAuthInput("this username prefix is reserved")
         password = self.validate_password(password)
-        password_hash = self.password_hasher.hash(password)
         try:
             with connection.cursor() as cursor:
+                if signup_service is not None:
+                    signup_service.require_ticket(cursor, signup_ticket)
+                password_hash = self.password_hasher.hash(password)
                 cursor.execute(
                     """INSERT INTO fluxhub_account
                        (account_id, username) VALUES (%s, %s)""",
                     (account_id, username),
                 )
+                if signup_service is not None:
+                    signup_service.bind_account(cursor, account_id, signup_ticket)
                 cursor.execute(
                     "INSERT INTO mobster_password_credential(account_id, password_hash) VALUES (%s, %s)",
                     (account_id, password_hash),

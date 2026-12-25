@@ -79,7 +79,7 @@
 | 71 | Theme selection | VidzapScreens · Appearance filter chips | Revised | Theme selector compact borderless pills using original palette. | Pending |
 | 72 | About Mobster | VidzapScreens · AboutScreen | Retained | About product/version/project/developer/license rows, native heading; no fake metadata. | Pending |
 | 73 | Sign in | MobsterAuthenticationActivity | Revised | Native signed-out header/action spacing, existing passkey/password/legacy migration and error gates untouched. | Pending |
-| 74 | Create account | MobsterAuthenticationActivity · registration | Intentional difference | Passkey creation uses server-generated temporary username, not illustrated user-entered username; actual provider flow and anchored button. | Pending |
+| 74 | Create account | MobsterAuthenticationActivity · MobsterSignupWizard | Structural | New source flow verifies one-time SMS, checks chosen username, previews/crops optional photo and uploads a private draft, then creates passkey or password account. Authorized SMS delivery and public-avatar promotion remain gated; no production rollout. | Pending |
 | 75 | Password sign-in | MobsterAuthenticationActivity · password | Revised | Integrated password fields/validation, bottom primary Sign in/Create account; session behavior unchanged. | Pending |
 | 76 | Account security | MobsterAuthenticationActivity · account management | Retained | Account security actual profile/credentials/add/remove/password flow. Mock simplified method navigation not fully identical; reauthentication preserved. | Pending |
 | 77 | Confirm identity | MobsterAuthenticationActivity · confirmation | Retained | Full-screen identity confirmation actual supported password/passkey cases and bottom Confirm. No false identity success. | Pending |
