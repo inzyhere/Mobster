@@ -185,6 +185,7 @@ private fun ActiveLivePlayer(player: ExoPlayer, owner: String, room: MobsterNati
     }
     BoxWithConstraints(modifier.fillMaxWidth().then(if (immersive) Modifier.imePadding() else Modifier),
         contentAlignment = Alignment.Center) {
+        val availableHeight = maxHeight
         val showChat = immersive && overlayChat && started && error==null
         if (error == null) {
             if (immersive) {
@@ -195,7 +196,7 @@ private fun ActiveLivePlayer(player: ExoPlayer, owner: String, room: MobsterNati
                             modifier = Modifier.fillMaxSize(),
                             update = { MobsterVideoSurface.attach(it, player, MobsterVideoSurface.Role.RESTRICTED) },
                             onRelease = { MobsterVideoSurface.detach(it) })
-                        if (started && maxHeight >= 400.dp) {
+                        if (started && availableHeight >= 400.dp) {
                             MobsterPulseOverlay(streamId = room.roomId, provider = "mobster",
                                 providerStreamId = room.roomId, nativeRoomId = room.roomId,
                                 modifier = Modifier.fillMaxSize(), compact = true)
