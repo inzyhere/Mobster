@@ -60,7 +60,8 @@ def configured_passkey_service(environ):
 
 def assetlinks_payload(environ):
     statements = [
-        {"relation": ["delegate_permission/common.get_login_creds"],
+        {"relation": ["delegate_permission/common.handle_all_urls",
+                      "delegate_permission/common.get_login_creds"],
          "target": {"namespace": "android_app", "package_name": package,
                     "sha256_cert_fingerprints": list(fingerprints)}}
         for package, fingerprints in android_associations(environ) if fingerprints

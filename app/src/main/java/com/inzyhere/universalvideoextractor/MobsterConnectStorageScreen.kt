@@ -40,6 +40,7 @@ internal data class CreatorCloudOption(
     val connectAvailable: Boolean,
     val connected: Boolean = false,
     val connecting: Boolean = false,
+    val disconnectAvailable: Boolean = false,
 )
 
 @Composable
@@ -76,7 +77,9 @@ internal fun MobsterConnectStorageScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 OutlinedButton(
-                    enabled = option.connectAvailable && (!option.connected || option.id == "terabox") && !option.connecting,
+                    enabled = !option.connecting && if (option.connected) {
+                        option.id == "terabox" && option.disconnectAvailable
+                    } else option.connectAvailable,
                     onClick = { onConnect(option.id) },
                 ) {
                     Text(when {
@@ -140,11 +143,14 @@ internal fun MobsterCreatorStorageRoute(owner: String, onBack: () -> Unit) {
                 options = (0 until rows.length()).map { rows.getJSONObject(it) }.map {
                     CreatorCloudOption(it.getString("id"), it.getString("name"),
                         it.getString("description"), it.optBoolean("connectAvailable"),
-                        connected = it.getString("id") in authorized)
+                        connected = it.getString("id") in authorized,
+                        disconnectAvailable = it.optBoolean("disconnectAvailable", it.optBoolean("connectAvailable")))
                 }
                 val connection = authorizedConnections.singleOrNull { it.optString("provider") == "terabox" }
                 teraId = connection?.getString("connectionId")
                 message = when {
+                    connection != null && options.none { it.id == "terabox" && it.connectAvailable } ->
+                        "TeraBox is currently unavailable. You can still disconnect."
                     connection != null -> {
                         try {
                             val status = terabox("preflight", JSONObject().put("connectionId", teraId))
@@ -188,6 +194,7 @@ internal fun MobsterCreatorStorageRoute(owner: String, onBack: () -> Unit) {
     MobsterConnectStorageScreen(
         options = options.map { it.copy(
             connectAvailable = it.connectAvailable && !opening && device == null,
+            disconnectAvailable = it.disconnectAvailable && !opening && device == null,
             connecting = (opening || device != null) && it.id == activeProvider,
         ) },
         onBack = onBack, message = message,
