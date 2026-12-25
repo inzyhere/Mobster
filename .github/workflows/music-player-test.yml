@@ -32,10 +32,41 @@ jobs:
         with:
           gradle-version: '9.9.3'
           cache-disabled: true
-      - name: Provision existing Firebase client configuration
-        env:
-          MOBSTER_FIREBASE_API_KEY: ${{ secrets.MOBSTER_FIREBASE_API_KEY }}
-        run: python scripts/prepare-firebase-config.py
+      - name: Create isolated local-player debug configuration
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          # Deliberately non-production. Do not reuse or fabricate an actual account credential.
+          package = "com.inzyhere.universalvideoextractor.musictest"
+          gradle = Path("app/build.gradle.kts")
+          source = gradle.read_text()
+          old = 'applicationId = "com.inzyhere.universalvideoextractor"'
+          assert source.count(old) == 1
+          gradle.write_text(source.replace(old, f'applicationId = "{package}"'))
+          manifest = Path("app/src/main/AndroidManifest.xml")
+          xml = manifest.read_text()
+          assert xml.count('android:label="Mobster"') == 1
+          manifest.write_text(xml.replace('android:label="Mobster"', 'android:label="Mobster Music Test"'))
+          config = {
+            "project_info": {
+              "project_number": "123456789012",
+              "project_id": "demo-mobster-music-test",
+              "storage_bucket": "demo-mobster-music-test.appspot.com"
+            },
+            "client": [{
+              "client_info": {
+                "mobilesdk_app_id": "1:123456789012:android:0000000000000000",
+                "android_client_info": {"package_name": package}
+              },
+              "oauth_client": [],
+              "api_key": [{"current_key": "AIza" + "0" * 35}],
+              "services": {}
+            }],
+            "configuration_version": "1"
+          }
+          Path("app/google-services.json").write_text(json.dumps(config))
+          PY
       - name: Prepare Android SDK
         run: |
           set -euo pipefail
