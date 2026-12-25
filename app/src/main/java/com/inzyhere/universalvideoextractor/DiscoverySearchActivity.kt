@@ -110,6 +110,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.json.JSONArray
@@ -347,18 +349,22 @@ private fun DiscoverySearchScreen(
     var syncedHistory by remember(videoSearchOwner) { mutableStateOf<MobsterSearchAccountApi.History?>(null) }
     var historyBusy by remember(videoSearchOwner) { mutableStateOf(false) }
     var historyError by remember(videoSearchOwner) { mutableStateOf("") }
+    val historyMutex = remember(videoSearchOwner) { Mutex() }
     LaunchedEffect(videoSearchOwner) {
         val owner = videoSearchOwner ?: return@LaunchedEffect
         if (!MobsterSearchAccountApi.available(owner)) return@LaunchedEffect
-        historyBusy = true
-        try {
-            val state = MobsterSearchAccountApi.history(owner)
-            if (MobsterSession.accountId.value == owner) syncedHistory = state
-        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-        catch (_: Exception) {
-            if (MobsterSession.accountId.value == owner) historyError = "Search history sync unavailable."
-        } finally {
-            if (MobsterSession.accountId.value == owner) historyBusy = false
+        historyMutex.withLock {
+            if (MobsterSession.accountId.value != owner) return@withLock
+            historyBusy = true
+            try {
+                val state = MobsterSearchAccountApi.history(owner)
+                if (MobsterSession.accountId.value == owner) syncedHistory = state
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                if (MobsterSession.accountId.value == owner) historyError = "Search history sync unavailable."
+            } finally {
+                if (MobsterSession.accountId.value == owner) historyBusy = false
+            }
         }
     }
     var globalResults by remember { mutableStateOf(emptyList<DiscoverySearchResult>()) }
@@ -377,7 +383,7 @@ private fun DiscoverySearchScreen(
         onDispose { auth.removeAuthStateListener(listener) }
     }
     val engagementEventsRevision by MobsterCloudInteractions.engagementEventsRevisionFlow.collectAsState()
-    var history by remember(videoSearchOwner) { mutableStateOf(FeedEngagement.searchHistory(context)) }
+    var history by remember(videoSearchOwner, signedInUid) { mutableStateOf(FeedEngagement.searchHistory(context)) }
     LaunchedEffect(videoSearchOwner, signedInUid, engagementEventsRevision) {
         MobsterCloudInteractions.awaitEngagementEvents()
         history = FeedEngagement.searchHistory(context)
@@ -621,18 +627,21 @@ private fun DiscoverySearchScreen(
 
     fun changeSyncedHistory(action: String, term: String? = null) {
         val owner = videoSearchOwner ?: return
-        if (!MobsterSearchAccountApi.available(owner) || historyBusy) return
-        historyBusy = true
-        historyError = ""
+        if (!MobsterSearchAccountApi.available(owner)) return
         scope.launch {
-            try {
-                val updated = MobsterSearchAccountApi.history(owner,action,term)
-                if (MobsterSession.accountId.value == owner) syncedHistory = updated
-            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-            catch (_: Exception) {
-                if (MobsterSession.accountId.value == owner) historyError = "Search history sync unavailable."
-            } finally {
-                if (MobsterSession.accountId.value == owner) historyBusy = false
+            historyMutex.withLock {
+                if (MobsterSession.accountId.value != owner) return@withLock
+                historyBusy = true
+                historyError = ""
+                try {
+                    val updated = MobsterSearchAccountApi.history(owner, action, term)
+                    if (MobsterSession.accountId.value == owner) syncedHistory = updated
+                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (_: Exception) {
+                    if (MobsterSession.accountId.value == owner) historyError = "Search history sync unavailable."
+                } finally {
+                    if (MobsterSession.accountId.value == owner) historyBusy = false
+                }
             }
         }
     }
@@ -673,7 +682,7 @@ private fun DiscoverySearchScreen(
                     MobsterSearchAccountApi.available(it) &&
                         profile.optDouble("personalization_strength",0.65) > 0.0
                 }
-                if (syncedHistory?.enabled == true) changeSyncedHistory("record",clean)
+                if (attempt == 0 && syncedHistory?.enabled != false) changeSyncedHistory("record", clean)
             }
             val requestOwner = directoryPersonalizedOwner
             val requestId = searchGeneration
@@ -798,6 +807,8 @@ private fun DiscoverySearchScreen(
             selectedProvider = "All providers"
             FeedEngagement.record(context, "search", "", clean, topic = tab.lowercase())
             history = FeedEngagement.searchHistory(context)
+            if (attempt == 0 && tab in setOf("All", "Videos", "Movies", "Series", "Shorts", "Live") &&
+                syncedHistory?.enabled != false) changeSyncedHistory("record", clean)
         }
         val requestId = searchGeneration
         loading = true
@@ -1211,32 +1222,11 @@ private fun DiscoverySearchScreen(
         }
 
         if (!hasSearched && suggestions.isEmpty() && query.isBlank()) {
-            if (MobsterSearchAccountApi.available(videoSearchOwner)) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Sync video search history", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    TextButton(enabled = !historyBusy, onClick = {
-                        changeSyncedHistory(if (syncedHistory?.enabled == true) "disable" else "enable")
-                    }) { Text(if (syncedHistory?.enabled == true) "Turn off" else "Turn on") }
-                }
-                if (historyError.isNotBlank()) Text(historyError,
-                    Modifier.padding(horizontal = MobsterSpacing.md), style = MaterialTheme.typography.bodySmall)
-                if (syncedHistory?.enabled == true) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = MobsterSpacing.md),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Synced searches", style = MaterialTheme.typography.titleSmall)
-                        TextButton(enabled = !historyBusy, onClick = { changeSyncedHistory("clear") }) { Text("Clear synced") }
-                    }
-                    syncedHistory?.queries.orEmpty().take(5).forEach { term ->
-                        Text(term, Modifier.fillMaxWidth().clickable { runSearch(term,"Web") }
-                            .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm),
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
-            if (history.isNotEmpty() && syncedHistory?.enabled != true) {
+            val recent = (syncedHistory?.queries.orEmpty() + history)
+                .distinctBy { it.lowercase(java.util.Locale.ROOT) }.take(5)
+            if (historyError.isNotBlank() && MobsterSearchAccountApi.available(videoSearchOwner))
+                Text(historyError, Modifier.padding(horizontal = MobsterSpacing.md), style = MaterialTheme.typography.bodySmall)
+            if (recent.isNotEmpty()) {
                 Row(
                     Modifier.fillMaxWidth().padding(start = MobsterSpacing.md, end = MobsterSpacing.sm, top = MobsterSpacing.lg),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1244,11 +1234,12 @@ private fun DiscoverySearchScreen(
                 ) {
                     Text("Recent searches", style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold)
-                    TextButton(onClick = {
+                    TextButton(enabled = !historyBusy, onClick = {
                         history = FeedEngagement.clearSearchHistory(context)
+                        changeSyncedHistory("clear")
                     }) { Text("Clear all") }
                 }
-                history.distinctBy { it.lowercase() }.take(5).forEach { term ->
+                recent.forEach { term ->
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = MobsterTouchTarget.minimum).clickable { runSearch(term) }
                             .padding(horizontal = MobsterSpacing.md, vertical = MobsterSpacing.xs),
@@ -1257,9 +1248,10 @@ private fun DiscoverySearchScreen(
                         Icon(Icons.Outlined.History, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(term, Modifier.weight(1f).padding(start = 12.dp), maxLines = 1,
                             overflow = TextOverflow.Ellipsis)
-                        IconButton(onClick = { history = FeedEngagement.removeSearchHistory(context, term) }) {
-                            Icon(Icons.Outlined.Clear, contentDescription = "Remove search")
-                        }
+                        IconButton(enabled = !historyBusy, onClick = {
+                            history = FeedEngagement.removeSearchHistory(context, term)
+                            changeSyncedHistory("remove", term)
+                        }) { Icon(Icons.Outlined.Clear, contentDescription = "Remove search") }
                     }
                 }
             }
