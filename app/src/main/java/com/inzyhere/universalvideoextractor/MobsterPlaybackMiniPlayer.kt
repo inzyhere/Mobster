@@ -240,7 +240,7 @@ internal fun MobsterPlaybackMiniPlayer(
         val glassForeground = if (light) MobsterPalette.LightGlassForeground else MobsterPalette.DarkGlassForeground
         // Only the capsule fill is translucent. The host content remains visible
         // through it, without applying a blur/alpha layer to text or controls.
-        val miniBackground = glassTint.copy(alpha = .82f)
+        val miniBackground = glassTint.copy(alpha = if (light) .70f else .74f)
         val motion = rememberMobsterPlayerMotion(local)
         val expanded = motion.progress >= .99f
         DisposableEffect(expanded) {
