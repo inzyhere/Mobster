@@ -330,6 +330,22 @@ class TeraBoxFlow(unittest.TestCase):
         self.call(ROOT + "poll", poll, status=400)
         return result["connectionId"]
 
+    def test_disabled_provider_keeps_owner_disconnect_and_no_provider_calls(self):
+        cid = self.authorize()
+        self.api.terabox = None
+        with patch("requests.request") as blocked:
+            options = self.call("/me/storage/connections")
+            self.assertIn({"connectionId": cid, "provider": "terabox", "state": "authorized",
+                           "publicUploadAvailable": False}, options["connections"])
+            self.call(ROOT + "disconnect", dict(connectionId=cid), owner=self.other, status=400)
+            self.call(ROOT + "connect", {}, status=503)
+            self.call(ROOT + "preflight", dict(connectionId=cid), status=503)
+            self.call(ROOT + "disconnect", dict(connectionId=cid))
+            blocked.assert_not_called()
+        with self.connect() as db:
+            self.assertEqual(db.execute("""SELECT state,sealed_credentials FROM mobster_creator_cloud_connection
+                WHERE connection_id=%s""", (cid,)).fetchone(), ("revoked", None))
+
     def test_cancel_and_replay(self):
         poll = dict(attemptId=self.call(ROOT + "connect", {})["attemptId"])
         self.call(ROOT + "cancel", poll)
