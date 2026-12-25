@@ -65,6 +65,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -561,7 +563,7 @@ private fun DiscoverySearchScreen(
                             (selectedProvider == "All providers" ||
                                 candidate.platform.equals(selectedProvider, ignoreCase = true))
                     }
-                    .take(20)
+                    .take(if (selectedTab == "Music") 100 else 20)
                     .map {
                         PlayerQueueItem(
                             url = it.url,
@@ -577,8 +579,8 @@ private fun DiscoverySearchScreen(
                         )
                     }
             }
-            putExtra(VideoRequest.EXTRA_PLAYER_QUEUE_JSON, encodePlayerQueue(
-                if (selectedTab == "Music") queue else regularVideoQueue(item)))
+            putExtra(VideoRequest.EXTRA_PLAYER_QUEUE_JSON, if (selectedTab == "Music")
+                encodeMusicSourceQueue(queue) else encodePlayerQueue(regularVideoQueue(item)))
             // A provider-qualified stable key lets Mobster viewers watching the
             // same live broadcast share one Pulse audience. VOD stays untouched.
             if (item.isLive && item.id.isNotBlank()) {
@@ -1113,9 +1115,11 @@ private fun DiscoverySearchScreen(
 
     BackHandler { clearVideoPreview(); onBack() }
 
+    var musicMiniVisible by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
     Column(
-        Modifier.fillMaxSize().statusBarsPadding().nestedScroll(searchChromeScrollConnection)
+        Modifier.fillMaxSize().padding(bottom = if (musicMiniVisible) 64.dp else 0.dp)
+            .statusBarsPadding().nestedScroll(searchChromeScrollConnection)
     ) {
         AnimatedVisibility(
             visible = searchChromeVisible,
@@ -1479,7 +1483,7 @@ private fun DiscoverySearchScreen(
                                 thumbnail = track.thumbnail, uploader = track.artist,
                                 duration = 0, platform = "Mobster", artist = track.artist
                             )
-                            MusicSearchTrackRow(item, onPlay = {
+                            MusicSearchTrackRow(item, queueTrack = track, queueOwner = nativeMusicOwner, onPlay = {
                                 if (MobsterSession.accountId.value == nativeMusicOwner) {
                                     val index = nativeMusicTracks.indexOfFirst { it.url == track.url }
                                     if (index >= 0) launchMobsterAudioOrActivity(context,
@@ -1575,7 +1579,11 @@ private fun DiscoverySearchScreen(
                         visibleMedia,
                         key = { it.url }
                     ) { item ->
-                        if (selectedTab == "Music") MusicSearchTrackRow(item, onPlay = { openMedia(item) }, onDownload = { downloadMedia(item) })
+                        if (selectedTab == "Music") MusicSearchTrackRow(item,
+                            queueTrack = PlayerQueueItem(url = item.url, title = item.title, thumbnail = item.thumbnail,
+                                uploader = item.uploader, platform = item.platform, channelId = item.channelId,
+                                channelUrl = item.channelUrl, artist = item.artist, album = item.album, genre = item.genre),
+                            queueOwner = videoSearchOwner, onPlay = { openMedia(item) }, onDownload = { downloadMedia(item) })
                         else SearchResultCard(
                             item = item,
                             active = activePreviewUrl == item.url && !VideoPresentation.active,
@@ -1608,6 +1616,7 @@ private fun DiscoverySearchScreen(
     }
         MobsterPlaybackMiniPlayer(
             modifier = Modifier.align(Alignment.BottomEnd),
+            onMusicVisibleChanged = { musicMiniVisible = it },
             onOpen = { mediaUrl, title, artwork, audioOnly ->
                 launchMobsterAudioOrActivity(context, (if (audioOnly) Intent(context, MobsterAudioPlayerActivity::class.java) else Intent(VideoRequest.ACTION)).apply {
                     putExtra(VideoRequest.EXTRA_PLAYER_URL, mediaUrl)
@@ -1837,7 +1846,10 @@ private fun formatSearchDuration(seconds: Int): String {
 }
 
 @Composable
-private fun MusicSearchTrackRow(item: DiscoverySearchResult, onPlay: () -> Unit, onDownload: (() -> Unit)?) {
+private fun MusicSearchTrackRow(item: DiscoverySearchResult, queueTrack: PlayerQueueItem, queueOwner: String?,
+                                onPlay: () -> Unit, onDownload: (() -> Unit)?) {
+    val context = LocalContext.current
+    var queueMenu by remember(item.url) { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().clickable(onClick = onPlay).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Surface(Modifier.size(64.dp), shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
@@ -1857,5 +1869,16 @@ private fun MusicSearchTrackRow(item: DiscoverySearchResult, onPlay: () -> Unit,
             Text("Mobster", style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else if (onDownload != null) IconButton(onClick = onDownload) { Icon(Icons.Outlined.Download, contentDescription = "Download track") }
+        Box {
+            IconButton(onClick = { queueMenu = true }) { Text("⋯") }
+            DropdownMenu(expanded = queueMenu, onDismissRequest = { queueMenu = false }) {
+                DropdownMenuItem(text = { Text("Play next") }, onClick = {
+                    queueMenu = false; enqueueMusicFromUi(context, queueTrack, queueOwner, true, onPlay)
+                })
+                DropdownMenuItem(text = { Text("Add to queue") }, onClick = {
+                    queueMenu = false; enqueueMusicFromUi(context, queueTrack, queueOwner, false, onPlay)
+                })
+            }
+        }
     }
 }

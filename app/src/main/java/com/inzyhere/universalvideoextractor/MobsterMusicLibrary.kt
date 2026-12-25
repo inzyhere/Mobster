@@ -42,7 +42,7 @@ internal fun mobsterLocalAudioIntent(context: Context, item: SavedMediaItem,
         .setData(item.uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         .putExtra(VideoRequest.EXTRA_PLAYER_TITLE, item.name.substringBeforeLast('.'))
         .putExtra(MobsterAudioPlayerActivity.EXTRA_LOCAL_QUEUE, JSONArray().apply {
-            queue.filter { isMobsterAudio(it) && it.uri != item.uri }.take(100).forEach {
+            queue.filter { isMobsterAudio(it) }.take(100).forEach {
                 put(JSONObject().put("uri", it.uri.toString()).put("title", it.name.substringBeforeLast('.')))
             }
         }.toString())
@@ -270,7 +270,7 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
             .putExtra(MobsterAudioPlayerActivity.EXTRA_ARTIST, track.artist)
             .putExtra(MobsterAudioPlayerActivity.EXTRA_ALBUM, track.album)
             .putExtra(VideoRequest.EXTRA_PLAYER_QUEUE_JSON,
-                encodePlayerQueue(externalTracks.drop(index + 1).take(20))))
+                encodeMusicSourceQueue(externalTracks.drop(index + 1))))
     }
     fun playRecommended(index: Int) {
         if (cachedPreview) return
@@ -741,6 +741,12 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                 Box {
                     TextButton(enabled = !cachedPreview && track.url !in pendingFeedback && !feedBusy, onClick = { menu = true }) { Text("⋯") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("Play next") }, onClick = {
+                            menu = false; enqueueMusicFromUi(context, track, owner, true) { playRecommended(index) }
+                        })
+                        DropdownMenuItem(text = { Text("Add to queue") }, onClick = {
+                            menu = false; enqueueMusicFromUi(context, track, owner, false) { playRecommended(index) }
+                        })
                         if (track.channelId.isNotBlank()) DropdownMenuItem(text = { Text("View creator") }, onClick = {
                             menu = false; creatorTitle = track.artist; collection = "creator:" + track.channelId
                         })
@@ -805,6 +811,18 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
                             style = MaterialTheme.typography.titleSmall)
                         Text(listOf(track.artist, track.platform).filter { it.isNotBlank() }.joinToString(" · "),
                             maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                    }
+                    var queueMenu by remember(track.url) { mutableStateOf(false) }
+                    Box {
+                        IconButton(onClick = { queueMenu = true }) { Text("⋯") }
+                        DropdownMenu(expanded = queueMenu, onDismissRequest = { queueMenu = false }) {
+                            DropdownMenuItem(text = { Text("Play next") }, onClick = {
+                                queueMenu = false; enqueueMusicFromUi(context, track, owner, true) { playExternal(index) }
+                            })
+                            DropdownMenuItem(text = { Text("Add to queue") }, onClick = {
+                                queueMenu = false; enqueueMusicFromUi(context, track, owner, false) { playExternal(index) }
+                            })
+                        }
                     }
                     IconButton(onClick = { playExternal(index) }) { Icon(Icons.Filled.PlayArrow, "Play track") }
                 }

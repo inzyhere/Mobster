@@ -15,6 +15,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -45,7 +46,9 @@ internal object MobsterInlineVideoSurface {
 internal fun MobsterPlaybackMiniPlayer(
     onOpen: (String, String, String, Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    audioOnlySurface: Boolean = false
+    audioOnlySurface: Boolean = false,
+    onMusicVisibleChanged: (Boolean) -> Unit = {},
+    onMusicExpandedChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -61,8 +64,6 @@ internal fun MobsterPlaybackMiniPlayer(
     var progress by remember { mutableFloatStateOf(0f) }
     val density = LocalDensity.current
     val audioRequest by MobsterAudioLaunch.requests.collectAsState()
-    var expandSerial by remember { mutableIntStateOf(0) }
-    var consumedExpandSerial by remember { mutableIntStateOf(0) }
     DisposableEffect(context, binder, resumed) {
         MobsterAudioLaunch.registerHost(context, binder != null && resumed)
         onDispose { MobsterAudioLaunch.registerHost(context, false) }
@@ -76,7 +77,7 @@ internal fun MobsterPlaybackMiniPlayer(
             context.startService(Intent(context, MobsterPlaybackService::class.java)
                 .setAction(MobsterPlaybackService.ACTION_LOCAL_BIND))
             service.startAudio(start.initial, start.queue, start.local, start.attach)
-            expandSerial++
+            // Browsing starts playback in the compact player. Expand only by tapping/swiping it.
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (_: Exception) {
             android.widget.Toast.makeText(context, "Could not start music. Try again.",
@@ -173,8 +174,8 @@ internal fun MobsterPlaybackMiniPlayer(
         val local = binder ?: return
         if (mediaUrl.isBlank()) return
         val session = local.audioState.value
-        if (audioOnly && session?.playbackKey == mediaUrl && session.error.isNotBlank()) {
-            local.retryAudio()
+        if (audioOnly && session?.playbackKey == mediaUrl) {
+            local.toggleAudioPlayback()
             return
         }
         if (local.currentPlaybackKey != mediaUrl) return
@@ -195,17 +196,26 @@ internal fun MobsterPlaybackMiniPlayer(
         visible = false
     }
 
-    if (VideoPresentation.active || !visible || !resumed || (audioOnlySurface && !audioOnly) || (!audioOnly && inlineOwner == mediaUrl)) return
+    val showPlayer = !VideoPresentation.active && visible && resumed &&
+        !(audioOnlySurface && !audioOnly) && (audioOnly || inlineOwner != mediaUrl)
+    val showMusic = showPlayer && audioOnly && binder?.audioState?.value != null
+    val reportVisible by rememberUpdatedState(onMusicVisibleChanged)
+    val reportExpanded by rememberUpdatedState(onMusicExpandedChanged)
+    DisposableEffect(showMusic) {
+        reportVisible(showMusic)
+        onDispose { reportVisible(false) }
+    }
+    if (!showPlayer) return
 
     if (audioOnly) {
         val local = binder ?: return
-        val session = local.audioState.value ?: return
+        val liveSession by local.audioState.collectAsState()
+        val session = liveSession ?: return
         val motion = rememberMobsterPlayerMotion(local)
-        LaunchedEffect(motion, expandSerial) {
-            if (expandSerial != consumedExpandSerial) {
-                consumedExpandSerial = expandSerial
-                motion.settle(true)
-            }
+        val expanded = motion.progress >= .99f
+        DisposableEffect(expanded) {
+            reportExpanded(expanded)
+            onDispose { reportExpanded(false) }
         }
         androidx.activity.compose.BackHandler(enabled = motion.progress > .05f) { motion.settle(false) }
         BoxWithConstraints(modifier.fillMaxWidth()) {
@@ -252,7 +262,10 @@ internal fun MobsterPlaybackMiniPlayer(
                     IconButton(onClick = { toggle() }, enabled = binder?.audioState?.value?.loading != true) {
                         Icon(if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, if (isPlaying) "Pause" else "Play")
                     }
-                    IconButton(onClick = { close() }) { Icon(Icons.Outlined.Close, "Close player") }
+                    IconButton(onClick = { local.nextAudio() },
+                        enabled = session.queue.isNotEmpty() || (session.repeatMode == 2 && session.history.isNotEmpty())) {
+                        Icon(Icons.Outlined.SkipNext, "Next track")
+                    }
                 }
                 LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(2.dp))
             }

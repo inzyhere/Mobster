@@ -3,13 +3,17 @@ package com.inzyhere.universalvideoextractor
 import android.app.Activity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
@@ -29,6 +33,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.launch
 import coil.compose.AsyncImage
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -51,8 +57,13 @@ internal fun MusicNowPlayingScreen(
     repeatMode: Int,
     onShuffleToggle: () -> Unit,
     onRepeatCycle: () -> Unit,
-    queueItems: List<PlayerQueueItem>,
-    onQueueItemClick: (Int) -> Unit,
+    queueItems: List<MusicOccurrence<PlayerQueueItem>>,
+    queueCurrentId: String,
+    queueSessionId: String,
+    onQueueItemClick: (String) -> Unit,
+    onQueueMove: (String, Int) -> Unit,
+    onQueueRemove: (String) -> MusicTimeline.Removed<PlayerQueueItem>?,
+    onQueueUndo: (MusicTimeline.Removed<PlayerQueueItem>, String) -> Unit,
     onSeek: (Long) -> Unit,
     volume: Float = 1f,
     onVolumeChange: ((Float) -> Unit)? = null,
@@ -80,15 +91,10 @@ internal fun MusicNowPlayingScreen(
     val secondary = colors.onSurfaceVariant
     val accent = colors.primary
     val duration = durationMs.coerceAtLeast(0L)
-    val latestSeek by rememberUpdatedState(onSeek)
-    val latestPosition by rememberUpdatedState(positionMs)
-    val latestDuration by rememberUpdatedState(duration)
-    val latestVolume by rememberUpdatedState(volume)
-    val latestVolumeChange by rememberUpdatedState(onVolumeChange)
-    val latestReady by rememberUpdatedState(playbackReady)
-    fun seekRelative(delta: Long) {
-        if (latestReady && latestDuration > 0) latestSeek((latestPosition + delta).coerceIn(0L, latestDuration))
-    }
+    val latestPrevious by rememberUpdatedState(onPrevious)
+    val latestNext by rememberUpdatedState(onNext)
+    val latestCanGoPrevious by rememberUpdatedState(canGoPrevious)
+    val latestCanGoNext by rememberUpdatedState(canGoNext)
     var showQueue by remember { mutableStateOf(false) }
     var showInfo by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
@@ -126,33 +132,29 @@ internal fun MusicNowPlayingScreen(
             }
             Spacer(Modifier.height(8.dp))
             Surface(Modifier.size(artworkSize)
-                .pointerInput(title) {
-                    detectTapGestures(onDoubleTap = { offset ->
-                        seekRelative(if (offset.x >= size.width / 2f) 10_000L else -10_000L)
-                    })
-                }
-                .pointerInput(title) {
-                    var gestureVolume = 0f
-                    detectVerticalDragGestures(
-                        onDragStart = { gestureVolume = latestVolume },
-                        onVerticalDrag = { change, amount ->
-                            change.consume()
-                            if (latestReady) {
-                                gestureVolume = (gestureVolume - amount / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
-                                latestVolumeChange?.invoke(gestureVolume)
-                            }
-                        })
+                .pointerInput(queueCurrentId) {
+                    var total = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { total = 0f },
+                        onHorizontalDrag = { change, amount -> change.consume(); total += amount },
+                        onDragEnd = {
+                            val threshold = 48.dp.toPx()
+                            if (total < -threshold && latestCanGoNext) latestNext()
+                            else if (total > threshold && latestCanGoPrevious) latestPrevious()
+                        }
+                    )
                 }
                 .semantics {
                     customActions = listOf(
-                        CustomAccessibilityAction("Seek back 10 seconds") { seekRelative(-10_000L); latestReady },
-                        CustomAccessibilityAction("Seek forward 10 seconds") { seekRelative(10_000L); latestReady },
-                        CustomAccessibilityAction("Increase volume") {
-                            if (latestReady) latestVolumeChange?.invoke((latestVolume + .1f).coerceAtMost(1f)); latestReady
+                        CustomAccessibilityAction("Previous track") {
+                            if (latestCanGoPrevious) latestPrevious()
+                            latestCanGoPrevious
                         },
-                        CustomAccessibilityAction("Decrease volume") {
-                            if (latestReady) latestVolumeChange?.invoke((latestVolume - .1f).coerceAtLeast(0f)); latestReady
-                        })
+                        CustomAccessibilityAction("Next track") {
+                            if (latestCanGoNext) latestNext()
+                            latestCanGoNext
+                        }
+                    )
                 }, shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.background,
                 border = androidx.compose.foundation.BorderStroke(1.dp, colors.outline.copy(alpha = .24f))) {
@@ -186,7 +188,7 @@ internal fun MusicNowPlayingScreen(
                     if (onRetry != null) TextButton(onClick = onRetry) { Text("Retry") }
                 }
             }
-            var scrub by remember(title, artist, duration, playbackReady) { mutableStateOf<Float?>(null) }
+            var scrub by remember(queueCurrentId, duration, playbackReady) { mutableStateOf<Float?>(null) }
             val fraction = scrub ?: if (duration > 0) (positionMs.toFloat() / duration).coerceIn(0f, 1f) else 0f
             val shownPosition = scrub?.let { (it * duration).toLong() } ?: positionMs
             Slider(
@@ -263,29 +265,16 @@ internal fun MusicNowPlayingScreen(
             Spacer(Modifier.height(16.dp))
         }
     }
-    if (showQueue) ModalBottomSheet(onDismissRequest = { showQueue = false }) {
-        Column(Modifier.fillMaxWidth().heightIn(max = 540.dp).verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 12.dp)) {
-            Text("Playing next", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium)
-            Text(title, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(vertical = 12.dp),
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (queueItems.isEmpty()) Text("Queue is empty.", style = MaterialTheme.typography.bodyMedium)
-            queueItems.forEachIndexed { index, item ->
-                Row(Modifier.fillMaxWidth().clickable { onQueueItemClick(index); showQueue = false }.padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Surface(Modifier.size(48.dp), shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-                        if (item.thumbnail.isNotBlank()) AsyncImage(item.thumbnail, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                        else Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.MusicNote, null) }
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                        Text(item.artist.ifBlank { item.uploader }, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
-        }
-    }
+    if (showQueue) MusicQueueSheet(
+        title = title,
+        sessionId = queueSessionId,
+        entries = queueItems,
+        onSelect = onQueueItemClick,
+        onMove = onQueueMove,
+        onRemove = onQueueRemove,
+        onUndo = onQueueUndo,
+        onDismiss = { showQueue = false }
+    )
     if (showInfo) AlertDialog(onDismissRequest = { showInfo = false }, title = { Text("Track details") },
         text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title)
@@ -293,6 +282,107 @@ internal fun MusicNowPlayingScreen(
             if (album.isNotBlank()) Text(album)
             if (duration > 0L) Text(formatMusicTime(duration))
         } }, confirmButton = { TextButton(onClick = { showInfo = false }) { Text("Done") } })
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MusicQueueSheet(
+    title: String,
+    sessionId: String,
+    entries: List<MusicOccurrence<PlayerQueueItem>>,
+    onSelect: (String) -> Unit,
+    onMove: (String, Int) -> Unit,
+    onRemove: (String) -> MusicTimeline.Removed<PlayerQueueItem>?,
+    onUndo: (MusicTimeline.Removed<PlayerQueueItem>, String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val latestEntries by rememberUpdatedState(entries)
+    val latestMove by rememberUpdatedState(onMove)
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+    val rowPx = with(LocalDensity.current) { 68.dp.toPx() }
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Now playing", style = MaterialTheme.typography.labelMedium)
+                    Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleMedium)
+                }
+                IconButton(onClick = onDismiss) { Icon(Icons.Outlined.KeyboardArrowDown, "Close queue") }
+            }
+            Text("Playing next · ${entries.size}", style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(vertical = 12.dp))
+            LazyColumn(state = listState, modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp)) {
+                if (entries.isEmpty()) item { Text("Queue is empty.", Modifier.padding(vertical = 12.dp)) }
+                items(entries, key = { it.id }) { entry ->
+                    val track = entry.track
+                    var menu by remember { mutableStateOf(false) }
+                    val index = entries.indexOfFirst { it.id == entry.id }
+                    Row(Modifier.fillMaxWidth().height(68.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.weight(1f).clickable { onSelect(entry.id) },
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Surface(Modifier.size(48.dp), shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant) {
+                                if (track.thumbnail.isNotBlank()) AsyncImage(track.thumbnail, null,
+                                    Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                                else Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.MusicNote, null) }
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.titleSmall)
+                                Text(track.artist.ifBlank { track.uploader }, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        Box(Modifier.size(48.dp).pointerInput(entry.id, rowPx) {
+                            var delta = 0f
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { delta = 0f },
+                                onDrag = { change, amount ->
+                                    change.consume()
+                                    delta += amount.y
+                                    val currentIndex = latestEntries.indexOfFirst { it.id == entry.id }
+                                    if (currentIndex >= 0 && kotlin.math.abs(delta) >= rowPx) {
+                                        val step = if (delta > 0) 1 else -1
+                                        val target = currentIndex + step
+                                        if (target in latestEntries.indices) latestMove(entry.id, target)
+                                        delta = 0f
+                                    }
+                                }
+                            )
+                        }, contentAlignment = Alignment.Center) {
+                            Icon(Icons.Outlined.DragHandle, "Hold to reorder")
+                        }
+                        Box {
+                            IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "Queue actions") }
+                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                if (index > 0) {
+                                    DropdownMenuItem(text = { Text("Play next") }, onClick = { menu = false; onMove(entry.id, 0) })
+                                    DropdownMenuItem(text = { Text("Move up") }, onClick = { menu = false; onMove(entry.id, index - 1) })
+                                }
+                                if (index < entries.lastIndex)
+                                    DropdownMenuItem(text = { Text("Move down") }, onClick = { menu = false; onMove(entry.id, index + 1) })
+                                DropdownMenuItem(text = { Text("Remove") }, onClick = {
+                                    menu = false
+                                    val removed = onRemove(entry.id) ?: return@DropdownMenuItem
+                                    val selection = sessionId
+                                    scope.launch {
+                                        if (snackbar.showSnackbar("Removed from queue", actionLabel = "Undo") == SnackbarResult.ActionPerformed)
+                                            onUndo(removed, selection)
+                                    }
+                                })
+                            }
+                        }
+                    }
+                }
+            }
+            SnackbarHost(snackbar)
+            Spacer(Modifier.height(16.dp))
+        }
+    }
 }
 
 private fun formatMusicTime(milliseconds: Long): String {

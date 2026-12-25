@@ -586,12 +586,14 @@ private fun ExtractorScreen(
         }
     }
 
+    var musicMiniVisible by remember { mutableStateOf(false) }
+    var musicExpanded by remember { mutableStateOf(false) }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
         bottomBar = {
             Column {
-                if (activeTab !in setOf(4, 8, 11, 13)) {
+                if (!musicExpanded && activeTab !in setOf(4, 8, 11, 13)) {
                     MobsterBottomBar(
                         selectedTab = when (activeTab) {
                             1 -> historyReturnTab
@@ -613,6 +615,7 @@ private fun ExtractorScreen(
         }
     ) { padding ->
         Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().padding(bottom = if (musicMiniVisible && activeTab != 13) 64.dp else 0.dp)) {
         CompositionLocalProvider(LocalMobsterFeedNavigation provides feedNavigation) {
         key(feedNavigation) {
         when (activeTab) {
@@ -722,9 +725,12 @@ private fun ExtractorScreen(
         }
         }
         }
+        }
         if (activeTab != 13) {
             MobsterPlaybackMiniPlayer(
                 audioOnlySurface = activeTab == 2,
+                onMusicVisibleChanged = { musicMiniVisible = it },
+                onMusicExpandedChanged = { musicExpanded = it },
                 modifier = Modifier.align(Alignment.BottomEnd).padding(padding),
                 onOpen = { mediaUrl, title, artwork, _ ->
                     launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION).apply {

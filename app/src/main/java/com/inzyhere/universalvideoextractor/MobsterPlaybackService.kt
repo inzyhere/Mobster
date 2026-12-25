@@ -158,22 +158,91 @@ class MobsterPlaybackService : MediaSessionService() {
 
     @Volatile private var activeAudioOnly: Boolean = false
     private fun ownsMusic(): Boolean = activeAudioOnly || audioUiSession.value != null
-    private fun ensureMediaSession() {
-        if (mediaSession == null) mediaSession = MediaSession.Builder(this, player).build()
+    private var musicSessionPlayer: MusicSessionPlayer? = null
+
+    // The actual ExoPlayer keeps one authorized rendition at a time. Expose the
+    // service-owned music timeline's transport commands to notification/headset
+    // controls without populating Media3 with unresolved or stale URLs.
+    private inner class MusicSessionPlayer : androidx.media3.common.ForwardingSimpleBasePlayer(this@MobsterPlaybackService.player) {
+        override fun getState(): androidx.media3.common.SimpleBasePlayer.State {
+            val state = super.getState()
+            val session = audioUiSession.value ?: return state
+            val next = session.queue.isNotEmpty() || (session.repeatMode == 2 && session.history.isNotEmpty())
+            val commands = state.availableCommands.buildUpon()
+                .remove(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                .remove(Player.COMMAND_SEEK_TO_NEXT)
+                .remove(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                .addIf(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM, session.history.isNotEmpty())
+                .addIf(Player.COMMAND_SEEK_TO_NEXT, next)
+                .addIf(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, next)
+                .remove(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+                .remove(Player.COMMAND_SEEK_TO_MEDIA_ITEM)
+                .build()
+            return state.buildUpon().setAvailableCommands(commands)
+                .setRepeatMode(session.repeatMode).setShuffleModeEnabled(session.shuffle).build()
+        }
+
+        override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int):
+            com.google.common.util.concurrent.ListenableFuture<*> {
+            if (audioUiSession.value == null) return super.handleSeek(mediaItemIndex, positionMs, seekCommand)
+            when (seekCommand) {
+                Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> localBinder.nextAudio()
+                Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> localBinder.previousAudio()
+                else -> return super.handleSeek(mediaItemIndex, positionMs, seekCommand)
+            }
+            return com.google.common.util.concurrent.Futures.immediateVoidFuture()
+        }
+
+        override fun handleSetPlayWhenReady(playWhenReady: Boolean): com.google.common.util.concurrent.ListenableFuture<*> {
+            if (audioUiSession.value == null) return super.handleSetPlayWhenReady(playWhenReady)
+            if (playWhenReady) localBinder.resumeAudio() else localBinder.pauseAudio()
+            return com.google.common.util.concurrent.Futures.immediateVoidFuture()
+        }
+
+        override fun handleSetRepeatMode(repeatMode: Int): com.google.common.util.concurrent.ListenableFuture<*> {
+            if (audioUiSession.value == null) return super.handleSetRepeatMode(repeatMode)
+            updateAudioTimeline { it.copy(repeatMode = repeatMode) }
+            return com.google.common.util.concurrent.Futures.immediateVoidFuture()
+        }
+
+        override fun handleSetShuffleModeEnabled(shuffleModeEnabled: Boolean): com.google.common.util.concurrent.ListenableFuture<*> {
+            if (audioUiSession.value == null) return super.handleSetShuffleModeEnabled(shuffleModeEnabled)
+            updateAudioTimeline { if (it.shuffle == shuffleModeEnabled) it else it.toggleShuffle() }
+            return com.google.common.util.concurrent.Futures.immediateVoidFuture()
+        }
+
+        fun refreshTimeline() = invalidateState()
     }
+
+    private fun ensureMediaSession() {
+        val exposed: Player = if (audioUiSession.value != null)
+            musicSessionPlayer ?: MusicSessionPlayer().also { musicSessionPlayer = it }
+        else player
+        val existing = mediaSession
+        if (existing == null) mediaSession = MediaSession.Builder(this, exposed).build()
+        else if (existing.player !== exposed) existing.setPlayer(exposed)
+    }
+    internal enum class QueueInsertResult { ADDED, NO_SESSION, REJECTED }
+
     internal data class AudioUiSession(
         val playbackKey: String,
-        val track: PlayerQueueItem,
-        val queue: List<PlayerQueueItem>,
-        val history: List<PlayerQueueItem> = emptyList(),
-        val shuffle: Boolean = false,
-        val repeatMode: Int = 0,
+        val timeline: MusicTimeline<PlayerQueueItem>,
         val localUri: android.net.Uri? = null,
         val feedOwner: String? = null,
         val loading: Boolean = true,
         val error: String = "",
-        val sessionGeneration: Long = MobsterSession.sessionGeneration.value
-    )
+        val sessionGeneration: Long = MobsterSession.sessionGeneration.value,
+        val recovered: Boolean = false,
+        val recoveryPositionMs: Long = 0L,
+        val playRequested: Boolean = true
+    ) {
+        val track get() = timeline.current.track
+        val queue get() = timeline.upcoming.map { it.track }
+        val history get() = timeline.past.map { it.track }
+        val shuffle get() = timeline.shuffle
+        val repeatMode get() = timeline.repeatMode
+    }
     private val audioUiSession = MutableStateFlow<AudioUiSession?>(null)
     private var audioLoadJob: Job? = null
     private var audioGeneration = 0L
@@ -300,7 +369,51 @@ class MobsterPlaybackService : MediaSessionService() {
         return pending
     }
 
-    private fun cancelAudioQueue() {
+    private fun persistMusicQueue(session: AudioUiSession) {
+        // Never persist signed transports or account grants. An account change invalidates the checkpoint.
+        val encrypted = if (session.feedOwner == MobsterSession.accountId.value) runCatching {
+            MobsterMusicCheckpoint.encode(session.timeline, session.feedOwner)?.let(::encryptPlaybackDescriptor)
+        }.getOrNull() else null
+        if (encrypted == null) preferences.edit().remove(KEY_MUSIC_QUEUE).apply()
+        else preferences.edit().putString(KEY_MUSIC_QUEUE, encrypted).apply()
+    }
+
+    private fun restoreMusicQueue(): Boolean {
+        val encrypted = preferences.getString(KEY_MUSIC_QUEUE, null) ?: return false
+        val timeline = runCatching {
+            MobsterMusicCheckpoint.decode(decryptPlaybackDescriptor(encrypted), MobsterSession.accountId.value)
+        }.getOrNull()
+        if (timeline == null) {
+            preferences.edit().remove(KEY_MUSIC_QUEUE).apply()
+            return false
+        }
+        val track = timeline.current.track
+        val key = audioKey(track)
+        // Only restore presentation and the queue here. No automatic network request,
+        // playback, or use of a previously issued grant after process restart.
+        audioUiSession.value = AudioUiSession(key, timeline, localUri = localAudioUri(track),
+            feedOwner = MobsterSession.accountId.value, loading = false, recovered = true, playRequested = false,
+            recoveryPositionMs = preferences.getLong(positionKey(key), 0L).coerceAtLeast(0L))
+        musicActive.value = true
+        return true
+    }
+
+    private suspend fun resolveRecoveredNative(track: PlayerQueueItem, session: AudioUiSession): JSONObject {
+        return try { MobsterMusicFeedApi.resolve(track.url, session.feedOwner) }
+        catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            if (!session.recovered || session.feedOwner != MobsterSession.accountId.value ||
+                session.sessionGeneration != MobsterSession.sessionGeneration.value) throw e
+            // Reacquire eligibility via the normal discovery endpoint; never restore a bearer grant.
+            val query = track.title.trim().take(100)
+            if (query.length < 2) throw e
+            val page = MobsterMusicFeedApi.page(session.feedOwner, null, "search:" + query)
+            if (page.tracks.none { it.url == track.url }) throw e
+            MobsterMusicFeedApi.resolve(track.url, session.feedOwner)
+        }
+    }
+
+    private fun cancelAudioQueue(preserveCheckpoint: Boolean = false) {
         audioStartupStarted = 0L
         audioStartupKey = null
         clearAudioWarmup()
@@ -310,6 +423,9 @@ class MobsterPlaybackService : MediaSessionService() {
         audioLoadJob?.cancel()
         audioLoadJob = null
         audioUiSession.value = null
+        if (!destroying && ::player.isInitialized && mediaSession?.player === musicSessionPlayer)
+            mediaSession?.setPlayer(player)
+        if (!preserveCheckpoint) preferences.edit().remove(KEY_MUSIC_QUEUE).apply()
     }
 
     private fun loadAudio(session: AudioUiSession, retry: Boolean = false,
@@ -328,6 +444,8 @@ class MobsterPlaybackService : MediaSessionService() {
         val generation = audioGeneration
         audioLoadJob?.cancel()
         player.pause()
+        player.repeatMode = Player.REPEAT_MODE_OFF
+        player.shuffleModeEnabled = false
         persistPlaybackPosition()
         restoreJob?.cancel()
         restoreJob = null
@@ -345,8 +463,12 @@ class MobsterPlaybackService : MediaSessionService() {
             }
             clearSavedPlayback()
         }
-        if (restartAtBeginning) preferences.edit().remove(positionKey(session.playbackKey)).apply()
+        if (restartAtBeginning) {
+            preferences.edit().remove(positionKey(session.playbackKey)).apply()
+            if (activePlaybackKey == session.playbackKey) player.seekTo(0L)
+        }
         audioUiSession.value = session.copy(loading = true, error = "")
+        persistMusicQueue(session)
         musicActive.value = true
         ensureMediaSession()
         audioStartupStarted = MobsterFeedMetrics.now()
@@ -364,19 +486,20 @@ class MobsterPlaybackService : MediaSessionService() {
                         session.sessionGeneration != MobsterSession.sessionGeneration.value)) return@launch
                 if ((MobsterMusicFeedApi.contentId(track.url) != null || MobsterCommunityMedia.isReference(track.url)) &&
                     session.feedOwner != MobsterSession.accountId.value) {
-                    audioUiSession.value = session.copy(loading = false, error = "Account changed. Reopen Music.")
+                    audioUiSession.value = audioUiSession.value?.copy(loading = false, error = "Account changed. Reopen Music.")
                     return@launch
                 }
                 if (offlineUri != null) {
-                    localBinder.playLocalMedia(offlineUri, track.title, session.playbackKey, true, managedAudio = true)
-                    audioUiSession.value = session.copy(localUri = offlineUri, loading = false, error = "")
+                    localBinder.playLocalMedia(offlineUri, track.title, session.playbackKey, true, managedAudio = true,
+                        startPlaying = audioUiSession.value?.playRequested == true)
+                    audioUiSession.value = audioUiSession.value?.copy(localUri = offlineUri, loading = false, error = "")
                     android.util.Log.d("MobsterPlaybackMetrics", "surface=music offline_download_hit")
                 } else {
                     // A deleted indexed file must not suppress online playback or downloads.
-                    audioUiSession.value = session.copy(localUri = null, loading = true, error = "")
+                    audioUiSession.value = audioUiSession.value?.copy(localUri = null, loading = true, error = "")
                     val result = if (warmed != null) warmed.payload
                     else if (MobsterMusicFeedApi.contentId(track.url) != null)
-                        MobsterMusicFeedApi.resolve(track.url, session.feedOwner)
+                        resolveRecoveredNative(track, session)
                     else JSONObject(PlaybackStreamResolver.resolve(
                         this@MobsterPlaybackService, track.url, "{}", forceRefresh = retry, audioOnly = true))
                     coroutineContext.ensureActive()
@@ -384,7 +507,7 @@ class MobsterPlaybackService : MediaSessionService() {
                     (MediaPlaybackCache.isAccountScoped(track.url) &&
                         session.sessionGeneration != MobsterSession.sessionGeneration.value)) return@launch
                     if ((MobsterMusicFeedApi.contentId(track.url) != null || MobsterCommunityMedia.isReference(track.url)) && session.feedOwner != MobsterSession.accountId.value) {
-                        audioUiSession.value = session.copy(loading = false, error = "Account changed. Reopen Music.")
+                        audioUiSession.value = audioUiSession.value?.copy(loading = false, error = "Account changed. Reopen Music.")
                         return@launch
                     }
                     if (!result.optBoolean("ok")) {
@@ -399,7 +522,8 @@ class MobsterPlaybackService : MediaSessionService() {
                     // A warmed or just-resolved CDN URL can expire before the
                     // first read. One fresh resolution is allowed for this selection.
                     if (!retry) refreshableAudioGeneration = generation
-                    localBinder.playAudioResolved(result.toString(), session.playbackKey, managedAudio = true)
+                    localBinder.playAudioResolved(result.toString(), session.playbackKey, managedAudio = true,
+                        startPlaying = audioUiSession.value?.playRequested == true)
                 }
                 if (generation == audioGeneration)
                     audioUiSession.value = audioUiSession.value?.copy(loading = false, error = "")
@@ -429,30 +553,37 @@ class MobsterPlaybackService : MediaSessionService() {
         "local-media:" + it.toString().hashCode()
     } ?: track.url
 
-    private fun selectAudioTrack(session: AudioUiSession, index: Int, completed: Boolean = false) {
-        if (index !in session.queue.indices) return
-        val track = session.queue[index]
-        loadAudio(session.copy(playbackKey = audioKey(track), track = track,
-            queue = session.queue.filterIndexed { i, _ -> i != index },
-            history = (session.history + session.track).takeLast(100), localUri = localAudioUri(track)),
-            restartAtBeginning = completed)
+    private fun switchAudio(session: AudioUiSession, timeline: MusicTimeline<PlayerQueueItem>,
+                            forcePlay: Boolean = false) {
+        if (timeline.current.id == session.timeline.current.id) return
+        val track = timeline.current.track
+        loadAudio(session.copy(playbackKey = audioKey(track), timeline = timeline, localUri = localAudioUri(track),
+            recoveryPositionMs = 0L, playRequested = forcePlay ||
+                if (activePlaybackKey == session.playbackKey) player.playWhenReady else session.playRequested),
+            restartAtBeginning = true)
+    }
+
+    private fun updateAudioTimeline(transform: (MusicTimeline<PlayerQueueItem>) -> MusicTimeline<PlayerQueueItem>) {
+        val session = audioUiSession.value ?: return
+        val updated = transform(session.timeline)
+        if (updated == session.timeline) return
+        clearAudioWarmup()
+        attemptedAudioGeneration = -1L
+        val revised = session.copy(timeline = updated)
+        audioUiSession.value = revised
+        persistMusicQueue(revised)
     }
 
     private fun advanceAudio(completed: Boolean) {
         val session = audioUiSession.value ?: return
-        if (completed && (session.loading || session.error.isNotBlank())) return
-        if (completed && (!activeAudioOnly || activePlaybackKey != session.playbackKey)) return
+        if (completed && (session.loading || session.error.isNotBlank() ||
+                !activeAudioOnly || activePlaybackKey != session.playbackKey)) return
         if (completed && (session.repeatMode == 1 ||
                     (session.repeatMode == 2 && session.queue.isEmpty() && session.history.isEmpty()))) {
             player.seekTo(0L)
             player.play()
-        } else if (session.queue.isNotEmpty()) {
-            selectAudioTrack(session, if (session.shuffle) session.queue.indices.random() else 0, completed)
-        } else if (completed && session.repeatMode == 2 && session.history.isNotEmpty()) {
-            val track = session.history.first()
-            loadAudio(session.copy(playbackKey = audioKey(track), track = track,
-                queue = session.history.drop(1) + session.track, history = emptyList(), localUri = localAudioUri(track)),
-                restartAtBeginning = true)
+        } else {
+            switchAudio(session, session.timeline.next())
         }
     }
 
@@ -489,20 +620,29 @@ class MobsterPlaybackService : MediaSessionService() {
             get() = activeAudioOnly
         internal val audioState: StateFlow<AudioUiSession?> get() = audioUiSession
         internal fun startAudio(track: PlayerQueueItem, queue: List<PlayerQueueItem>, local: android.net.Uri?, attach: Boolean) {
+            if (MobsterPlaybackRouter.youtubeVideoId(track.url) != null) return
             val key = if (local != null) "local-media:" + local.toString().hashCode() else track.url
             if (attach && audioUiSession.value != null) {
                 val active = audioUiSession.value ?: return
                 if (MobsterMusicFeedApi.contentId(active.track.url) != null && active.feedOwner != MobsterSession.accountId.value) {
                     stopPlayback()
-                    audioUiSession.value = active.copy(loading = false, error = "Account changed. Reopen Music.", queue = emptyList(), history = emptyList())
+                    audioUiSession.value = active.copy(loading = false, error = "Account changed. Reopen Music.", timeline = MusicTimeline.start(active.track, emptyList()))
                 } else if (active.playbackKey != key) {
                     // An old mini-player click must not replace the live queue.
                     return
                 }
                 return
             }
-            val session = AudioUiSession(key, track,
-                queue.filter { it.url != track.url && (local == null || localAudioUri(it) != null) }.distinctBy { it.url }.take(100),
+            // A repeated selection of the live track attaches to its current queue instead
+            // of tearing down the service or discarding its playhead.
+            val current = audioUiSession.value
+            if (!attach && current?.playbackKey == key && current.feedOwner == MobsterSession.accountId.value &&
+                current.sessionGeneration == MobsterSession.sessionGeneration.value && current.error.isBlank()) {
+                if (!current.loading) resumeAudio()
+                return
+            }
+            val session = AudioUiSession(key, MusicTimeline.start(track,
+                queue.filter { (local == null || localAudioUri(it) != null) && MobsterPlaybackRouter.youtubeVideoId(it.url) == null }),
                 localUri = local, feedOwner = MobsterSession.accountId.value)
             if (attach) {
                 if (activeAudioOnly && activePlaybackKey == key && player.currentMediaItem != null)
@@ -510,27 +650,60 @@ class MobsterPlaybackService : MediaSessionService() {
                 else audioUiSession.value = session.copy(loading = false, error = "The active track changed.")
             } else loadAudio(session)
         }
+        internal fun pauseAudio() {
+            audioUiSession.value = audioUiSession.value?.copy(playRequested = false)
+            player.pause()
+        }
+        internal fun resumeAudio() {
+            val session = audioUiSession.value ?: return
+            val revised = session.copy(playRequested = true)
+            audioUiSession.value = revised
+            if (session.loading) return
+            if (session.error.isNotBlank() || activePlaybackKey != session.playbackKey || player.currentMediaItem == null) {
+                loadAudio(revised, retry = true)
+            } else {
+                if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
+                player.play()
+            }
+        }
+        internal fun toggleAudioPlayback() {
+            val session = audioUiSession.value ?: return
+            if (session.loading) return
+            if (activePlaybackKey == session.playbackKey && player.playWhenReady && player.playbackState != Player.STATE_ENDED)
+                pauseAudio()
+            else resumeAudio()
+        }
         internal fun nextAudio() = advanceAudio(false)
         internal fun previousAudio() {
             val session = audioUiSession.value ?: return
-            val previous = session.history.lastOrNull() ?: return
-            loadAudio(session.copy(playbackKey = audioKey(previous), track = previous,
-                queue = listOf(session.track) + session.queue, history = session.history.dropLast(1), localUri = localAudioUri(previous)))
+            if (activePlaybackKey == session.playbackKey && player.currentPosition > 3_000L) {
+                player.seekTo(0L)
+                return
+            }
+            val previous = session.timeline.previous()
+            if (previous == session.timeline) {
+                if (activePlaybackKey == session.playbackKey) player.seekTo(0L)
+            } else switchAudio(session, previous)
         }
-        internal fun selectAudio(index: Int) {
-            audioUiSession.value?.let { selectAudioTrack(it, index) }
+        internal fun selectAudioOccurrence(id: String) {
+            val session = audioUiSession.value ?: return
+            switchAudio(session, session.timeline.select(id), forcePlay = true)
+        }
+        internal fun moveAudioOccurrence(id: String, target: Int) = updateAudioTimeline { it.move(id, target) }
+        internal fun removeAudioOccurrence(id: String): MusicTimeline.Removed<PlayerQueueItem>? {
+            val session = audioUiSession.value ?: return null
+            val (updated, removed) = session.timeline.remove(id)
+            if (removed != null) updateAudioTimeline { updated }
+            return removed
+        }
+        internal fun undoAudioRemoval(removed: MusicTimeline.Removed<PlayerQueueItem>, expectedSession: String) {
+            val session = audioUiSession.value ?: return
+            if (session.timeline.sessionId != expectedSession) return
+            updateAudioTimeline { it.undo(removed) }
         }
         internal fun retryAudio() { audioUiSession.value?.let { loadAudio(it, retry = true) } }
-        internal fun toggleAudioShuffle() {
-            clearAudioWarmup()
-            attemptedAudioGeneration = -1L
-            audioUiSession.value?.let { audioUiSession.value = it.copy(shuffle = !it.shuffle) }
-        }
-        internal fun cycleAudioRepeat() {
-            clearAudioWarmup()
-            attemptedAudioGeneration = -1L
-            audioUiSession.value?.let { audioUiSession.value = it.copy(repeatMode = (it.repeatMode + 1) % 3) }
-        }
+        internal fun toggleAudioShuffle() = updateAudioTimeline { it.toggleShuffle() }
+        internal fun cycleAudioRepeat() = updateAudioTimeline { it.cycleRepeat() }
 
         // The active source, not its persisted restore descriptor, owns the identity.
         internal fun currentCatalogContext(): CatalogContentContext? = activeCatalogContext
@@ -665,7 +838,8 @@ class MobsterPlaybackService : MediaSessionService() {
             player.prepare()
         }
 
-        fun playAudioResolved(payload: String, playbackKey: String, managedAudio: Boolean = false) {
+        fun playAudioResolved(payload: String, playbackKey: String, managedAudio: Boolean = false,
+                              startPlaying: Boolean = true) {
             val resolved = JSONObject(payload)
             val scopedGeneration = if (MediaPlaybackCache.isAccountScoped(playbackKey))
                 resolved.getLong("native_session_generation") else null
@@ -682,7 +856,7 @@ class MobsterPlaybackService : MediaSessionService() {
                 player.playbackState != Player.STATE_ENDED
             ) {
                 activeAudioOnly = true
-                player.play()
+                player.playWhenReady = startPlaying
                 return
             }
             activeAudioOnly = true
@@ -718,7 +892,7 @@ class MobsterPlaybackService : MediaSessionService() {
             preferences.edit()
                 .putString(KEY_ACTIVE_PLAYBACK_KEY, playbackKey)
                 .remove(KEY_ACTIVE_PLAYBACK_DESCRIPTOR)
-                .putBoolean(KEY_PLAY_WHEN_READY, true)
+                .putBoolean(KEY_PLAY_WHEN_READY, startPlaying)
                 .apply()
             player.setAudioAttributes(
                 AudioAttributes.Builder()
@@ -739,7 +913,7 @@ class MobsterPlaybackService : MediaSessionService() {
             val saved = preferences.getLong(positionKey(playbackKey), 0L)
             if (saved > 0L) player.seekTo(saved)
             player.prepare()
-            player.playWhenReady = true
+            player.playWhenReady = startPlaying
         }
 
         fun preloadResolved(pageUrl: String, title: String, payload: String, index: Int) {
@@ -1048,7 +1222,10 @@ class MobsterPlaybackService : MediaSessionService() {
                 persistPlaybackPosition()
             }
         })
-        restoreLastPlayback()
+        if (!restoreMusicQueue()) restoreLastPlayback()
+        restoreScope.launch {
+            audioUiSession.collect { musicSessionPlayer?.refreshTimeline() }
+        }
         restoreScope.launch {
             MobsterInstantPlaybackEngine.speculativePauseUntil.collect { deadline ->
                 if (deadline <= SystemClock.elapsedRealtime() || destroying) return@collect
@@ -1065,6 +1242,7 @@ class MobsterPlaybackService : MediaSessionService() {
             MobsterSession.sessionGeneration.collect { generation ->
                 if (generation == observedGeneration) return@collect
                 observedGeneration = generation
+                preferences.edit().remove(KEY_MUSIC_QUEUE).apply()
                 val session = audioUiSession.value
                 val hasNativeQueue = session != null &&
                     (MediaPlaybackCache.isAccountScoped(session.track.url) ||
@@ -1541,7 +1719,7 @@ class MobsterPlaybackService : MediaSessionService() {
         restrictedOwner.value = null
         persistPlaybackPosition()
         progressHandler.removeCallbacksAndMessages(null)
-        cancelAudioQueue()
+        cancelAudioQueue(preserveCheckpoint = true)
         restoreScope.cancel()
         isPlaying = false
         if (runningInstance === this) {
@@ -1572,6 +1750,19 @@ class MobsterPlaybackService : MediaSessionService() {
 
         private val musicActive = MutableStateFlow(false)
         internal val musicSessionActive: StateFlow<Boolean> = musicActive
+
+        /** Called only by explicit music-row actions; never enqueues from an implicit feed request. */
+        internal fun enqueueMusic(track: PlayerQueueItem, playNext: Boolean): QueueInsertResult {
+            val service = runningInstance ?: return QueueInsertResult.NO_SESSION
+            val session = service.audioUiSession.value ?: return QueueInsertResult.NO_SESSION
+            if (service.destroying || session.feedOwner != MobsterSession.accountId.value ||
+                session.sessionGeneration != MobsterSession.sessionGeneration.value ||
+                session.queue.size >= 100 || session.queue.size + session.history.size >= 200 ||
+                MobsterPlaybackRouter.youtubeVideoId(track.url) != null ||
+                !MobsterSavedMusic.canStore(track.url)) return QueueInsertResult.REJECTED
+            service.updateAudioTimeline { it.enqueue(track, playNext) }
+            return QueueInsertResult.ADDED
+        }
 
         /** Browsing never stops music; an explicit replacement or close may. */
         fun stopForSurfaceChange() {
@@ -1663,6 +1854,7 @@ class MobsterPlaybackService : MediaSessionService() {
         const val EXTRA_PRELOAD_PAYLOAD = "preload_payload"
         const val EXTRA_PRELOAD_INDEX = "preload_index"
         const val EXTRA_PRELOAD_CURRENT_INDEX = "preload_current_index"
+        private const val KEY_MUSIC_QUEUE = "music_queue_v1"
         private const val KEY_ACTIVE_PLAYBACK_KEY = "active_playback_key"
         private const val KEY_ACTIVE_PLAYBACK_DESCRIPTOR = "active_playback_descriptor"
         private const val KEY_PLAYBACK_DESCRIPTOR_KEY_ALIAS = "mobster_playback_descriptor_v1"

@@ -114,14 +114,14 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
     var playbackError by remember { mutableStateOf("") }
     var volume by remember(service) { mutableFloatStateOf(player.volume) }
     var downloadTrack by remember { mutableStateOf<PlayerQueueItem?>(null) }
-    LaunchedEffect(service, session?.playbackKey, session?.loading) {
+    LaunchedEffect(service, session?.timeline?.current?.id, session?.loading) {
         playbackError = ""
-        position = 0L
+        val current = session
+        position = current?.recoveryPositionMs ?: 0L
         duration = 0L
         playing = false
-        buffering = true
-        val current = session ?: return@LaunchedEffect
-        if (current.loading || current.error.isNotBlank()) return@LaunchedEffect
+        buffering = current?.loading == true
+        if (current == null || current.loading || current.error.isNotBlank()) return@LaunchedEffect
         while (true) {
             if (service.currentPlaybackKey == current.playbackKey && service.isAudioOnlyPlayback) {
                 position = player.currentPosition.coerceAtLeast(0L)
@@ -187,6 +187,7 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
     }
     val error = current?.error.orEmpty().ifBlank { playbackError }
     val ready = current != null && !current.loading && error.isBlank()
+    val attached = current != null && service.currentPlaybackKey == current.playbackKey && service.isAudioOnlyPlayback
     MusicNowPlayingScreen(
         modifier = modifier, onMinimize = onMinimize, headerDrag = headerDrag, title = localMetadata?.title?.takeIf { it.isNotBlank() } ?: track.title,
         artist = localMetadata?.artist?.takeIf { it.isNotBlank() } ?: track.artist.ifBlank { track.uploader.ifBlank { "Mobster Music" } }, artworkUrl = track.thumbnail,
@@ -196,13 +197,17 @@ internal fun MobsterAudioContent(service: MobsterPlaybackService.LocalBinder, in
                 track.uploader.ifBlank { track.artist },allowNative=MobsterMusicFeedApi.contentId(track.url)!=null)
         }) else null,
         positionMs = position, durationMs = duration, isPlaying = ready && playing, isBuffering = current == null || current.loading || (ready && buffering),
-        canGoPrevious = current?.history?.isNotEmpty() == true, canGoNext = current?.queue?.isNotEmpty() == true,
-        onPlayPause = { if (!ready) Unit else if (player.playWhenReady && player.playbackState != Player.STATE_ENDED) player.pause()
-            else { if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L); player.play() } },
+        canGoPrevious = attached || current?.history?.isNotEmpty() == true,
+        canGoNext = current?.queue?.isNotEmpty() == true || (current?.repeatMode == 2 && current.history.isNotEmpty()),
+        onPlayPause = { service.toggleAudioPlayback() },
         onPrevious = { service.previousAudio() }, onNext = { service.nextAudio() },
         shuffleEnabled = current?.shuffle ?: false, repeatMode = current?.repeatMode ?: 0,
         onShuffleToggle = { service.toggleAudioShuffle() }, onRepeatCycle = { service.cycleAudioRepeat() },
-        queueItems = current?.queue.orEmpty(), onQueueItemClick = { service.selectAudio(it) }, onSeek = { if (ready) player.seekTo(it) },
+        queueItems = current?.timeline?.upcoming.orEmpty(), queueCurrentId = current?.timeline?.current?.id.orEmpty(),
+        queueSessionId = current?.timeline?.sessionId.orEmpty(),
+        onQueueItemClick = service::selectAudioOccurrence, onQueueMove = service::moveAudioOccurrence,
+        onQueueRemove = service::removeAudioOccurrence, onQueueUndo = service::undoAudioRemoval,
+        onSeek = { if (ready && attached) player.seekTo(it) },
         volume = volume, onVolumeChange = { volume = it; player.volume = it },
         album = localMetadata?.album?.takeIf { it.isNotBlank() } ?: track.album,
         playbackReady = ready, playbackError = error,

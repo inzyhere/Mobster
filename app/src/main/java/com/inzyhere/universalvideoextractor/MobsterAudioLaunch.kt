@@ -32,7 +32,7 @@ internal fun parseMobsterAudioStart(intent: Intent): MobsterAudioStart? {
     if (local == null && !attach && initial.url.isBlank()) return null
     val initialQueue = if (MobsterMusicFeedApi.contentId(initial.url) != null)
         MobsterMusicFeedApi.parseQueue(intent.getStringExtra(MobsterAudioPlayerActivity.EXTRA_FEED_QUEUE).orEmpty())
-    else if (local == null) parsePlayerQueue(intent.getStringExtra(VideoRequest.EXTRA_PLAYER_QUEUE_JSON).orEmpty())
+    else if (local == null) parseMusicSourceQueue(intent.getStringExtra(VideoRequest.EXTRA_PLAYER_QUEUE_JSON).orEmpty())
         else runCatching {
             val items = org.json.JSONArray(intent.getStringExtra(MobsterAudioPlayerActivity.EXTRA_LOCAL_QUEUE).orEmpty())
             (0 until minOf(items.length(), 100)).mapNotNull { index ->
@@ -101,3 +101,56 @@ internal fun launchMobsterAudioOrActivity(context: Context, intent: Intent) {
         MobsterAudioLaunch.submit(context, intent)) return
     context.startActivity(intent)
 }
+
+/** Queue actions share the same service as normal playback on every discovery surface. */
+internal fun enqueueMusicFromUi(context: Context, track: PlayerQueueItem, owner: String?,
+                                next: Boolean, playWhenEmpty: () -> Unit) {
+    if (MobsterSession.accountId.value != owner) return
+    when (MobsterPlaybackService.enqueueMusic(track, next)) {
+        MobsterPlaybackService.QueueInsertResult.NO_SESSION -> playWhenEmpty()
+        MobsterPlaybackService.QueueInsertResult.ADDED ->
+            android.widget.Toast.makeText(context, if (next) "Playing next" else "Added to queue", android.widget.Toast.LENGTH_SHORT).show()
+        MobsterPlaybackService.QueueInsertResult.REJECTED ->
+            android.widget.Toast.makeText(context, "Queue unavailable or full", android.widget.Toast.LENGTH_SHORT).show()
+    }
+}
+
+private fun validMusicSourceUrl(raw: String): Boolean {
+    if (raw.length !in 1..2048 || MobsterPlaybackRouter.youtubeVideoId(raw) != null) return false
+    val uri = Uri.parse(raw)
+    return uri.scheme in setOf("https", "http") && !uri.host.isNullOrBlank() && uri.userInfo == null &&
+        (uri.port == -1 || uri.port == if (uri.scheme == "https") 443 else 80)
+}
+
+/** Music handoff preserves occurrences; unlike video queue transport, it does not collapse duplicate URLs. */
+internal fun encodeMusicSourceQueue(tracks: List<PlayerQueueItem>): String {
+    val rows = org.json.JSONArray()
+    var size = 2
+    for (track in tracks.take(100)) {
+        if (!validMusicSourceUrl(track.url)) continue
+        val row = org.json.JSONObject().put("url", track.url).put("title", track.title.take(300))
+            .put("thumbnail", track.thumbnail.take(2048)).put("uploader", track.uploader.take(160))
+            .put("platform", track.platform.take(80)).put("artist", track.artist.take(160))
+            .put("album", track.album.take(160)).put("genre", track.genre.take(80))
+            .put("channelId", track.channelId.take(180)).put("channelUrl", track.channelUrl.take(2048))
+        size += row.toString().length + 1
+        if (size > 100_000) break
+        rows.put(row)
+    }
+    return rows.toString()
+}
+
+internal fun parseMusicSourceQueue(raw: String): List<PlayerQueueItem> = runCatching {
+    if (raw.length > 100_000) return emptyList()
+    val rows = org.json.JSONArray(raw)
+    (0 until minOf(rows.length(), 100)).mapNotNull { index ->
+        val row = rows.optJSONObject(index) ?: return@mapNotNull null
+        val url = row.optString("url")
+        if (!validMusicSourceUrl(url)) return@mapNotNull null
+        PlayerQueueItem(url = url, title = row.optString("title").take(300),
+            thumbnail = row.optString("thumbnail").take(2048), uploader = row.optString("uploader").take(160),
+            platform = row.optString("platform").take(80), artist = row.optString("artist").take(160),
+            album = row.optString("album").take(160), genre = row.optString("genre").take(80),
+            channelId = row.optString("channelId").take(180), channelUrl = row.optString("channelUrl").take(2048))
+    }
+}.getOrDefault(emptyList())
