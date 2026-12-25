@@ -55,6 +55,10 @@ jobs:
           PY
       - name: Set up Android command-line tools
         uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3, verified by MetroList build
+        with:
+          packages: platform-tools
+          cmdline-tools-version: '12266719'
+          log-accepted-android-sdk-licenses: false
       - name: Provision Android SDK 37
         run: |
           set -euo pipefail
