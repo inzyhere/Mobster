@@ -1,0 +1,128 @@
+name: Verify default search history modes
+
+on:
+  push:
+    branches: [fix/default-search-history-modes]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobster-music-player-test
+  cancel-in-progress: false
+
+jobs:
+  build-test:
+    if: github.ref == 'refs/heads/fix/default-search-history-modes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.9.3'
+          cache-disabled: true
+      - name: Create isolated local-player debug configuration
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          # Deliberately non-production. Do not reuse or fabricate an actual account credential.
+          package = "com.inzyhere.universalvideoextractor.musictest"
+          gradle = Path("app/build.gradle.kts")
+          source = gradle.read_text()
+          old = 'applicationId = "com.inzyhere.universalvideoextractor"'
+          assert source.count(old) == 1
+          gradle.write_text(source.replace(old, f'applicationId = "{package}"'))
+          manifest = Path("app/src/main/AndroidManifest.xml")
+          xml = manifest.read_text()
+          assert xml.count('android:label="Mobster"') == 1
+          manifest.write_text(xml.replace('android:label="Mobster"', 'android:label="Mobster Music Test"'))
+          config = {
+            "project_info": {
+              "project_number": "123456789012",
+              "project_id": "demo-mobster-music-test",
+              "storage_bucket": "demo-mobster-music-test.appspot.com"
+            },
+            "client": [{
+              "client_info": {
+                "mobilesdk_app_id": "1:123456789012:android:0000000000000000",
+                "android_client_info": {"package_name": package}
+              },
+              "oauth_client": [],
+              "api_key": [{"current_key": "AIza" + "0" * 35}],
+              "services": {}
+            }],
+            "configuration_version": "1"
+          }
+          Path("app/google-services.json").write_text(json.dumps(config))
+          # The demo project has no OAuth client. Keep the legacy ID empty so
+          # MobsterBackend's own guard rejects sign-in instead of contacting Google.
+          values = Path("app/src/debug/res/values")
+          values.mkdir(parents=True, exist_ok=True)
+          (values / "music_test_oauth.xml").write_text('<resources><string name="default_web_client_id" translatable="false"></string></resources>')
+          PY
+      - name: Set up Android command-line tools and SDK licenses
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+          log-accepted-android-sdk-licenses: 'false'
+      - name: Prepare Android SDK
+        run: |
+          set -euo pipefail
+          sdkmanager --list > "$RUNNER_TEMP/sdk-list.txt"
+          platform="$(awk -F '|' '{gsub(/^[ \t]+|[ \t]+$/, "", $1); if ($1 ~ /^platforms;android-37(\.0)?$/) print $1}' "$RUNNER_TEMP/sdk-list.txt" | sort -u | head -n 1)"
+          test -n "$platform" || { echo "Android SDK 37 platform not found"; exit 1; }
+          sdkmanager "$platform"
+      - name: Compile and verify guest search history
+        run: gradle --no-daemon --stacktrace :app:compileDebugKotlin :app:testDebugUnitTest --tests '*MobsterGuestSearchHistoryTest' --tests '*MobsterSearchAccountApiTest' -PMOBSTER_BUILD_PYTHON="$(command -v python)"
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: search-history-android-reports
+          path: app/build/test-results/testDebugUnitTest/
+          retention-days: 7
+          if-no-files-found: warn
+  db-history:
+    if: github.ref == 'refs/heads/fix/default-search-history-modes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: mobster_test
+          POSTGRES_PASSWORD: mobster_test_only
+          POSTGRES_DB: mobster_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mobster_test -d mobster_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install backend test dependencies
+        run: python -m pip install -r backend/requirements.txt
+      - name: Verify account-owned history against disposable DB
+        env:
+          PYTHONPATH: backend
+          MOBSTER_AUTH_TEST_DATABASE_URL: postgresql://mobster_test:mobster_test_only@127.0.0.1:5432/mobster_test
+        run: python -m unittest discover -s backend/tests -p test_video_search_history.py -v

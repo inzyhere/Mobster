@@ -19,7 +19,7 @@ internal suspend fun rankMixedPage(context: Context, items: List<FeedCandidate>,
                                    maxRanked:Int=Int.MAX_VALUE): List<String> =
     withContext(Dispatchers.Default) {
         val hidden = FeedEngagement.hiddenCreators(context)
-        val profile = FeedEngagement.profile(context)
+        val profile = FeedEngagement.profile(context, useLocalGuestHistory = true)
         // Native server-authoritative following flags are scoped to native creators.
         val followed=profile.optJSONArray("followed_creator_ids") ?: JSONArray()
         val ids=(0 until followed.length()).mapTo(linkedSetOf()) { followed.optString(it) }

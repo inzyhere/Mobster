@@ -280,3 +280,7 @@ stale records remain excluded. The strict general view and safety review
 workflow remain intact and independent. Source-page-only links are not
 proof of playback, rights or general-audience suitability. Automatic
 policy-aware origin acquisition remains a separate unfinished task.
+
+## Automatic search-history storage modes (staged)
+
+On the empty search screen, there is one Recent searches list rather than an enable/disable switch. Guest searches are persisted only on the device, bounded to 30 normalized entries for 90 days, and are usable after restart in suggestions and the explicitly local candidate ranker. Guest search events never go through anonymous Firebase/network engagement sync; signing in does not import guest history into an account. Clear/remove deletes the appropriate mode's entries. Signed-in video searches use the existing account-authenticated history endpoint only when the trusted search and account origins match; new account histories default on without a migration or write on GET. Explicit historical opt-out rows remain respected; old clients remain compatible. No typing/prefixes, pagination or retry recording; music-only queries are not newly sent to the video-history endpoint. The single recent list combines that account's local cache and confirmed server entries, supports per-entry remove and clear, and falls back to the correct local history when sync is unavailable. The server delete is verified-account-scoped, existing 30-entry/90-day retention rules remain. No automatic production deployment.
