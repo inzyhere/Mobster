@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.*
@@ -15,7 +16,6 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
-import android.graphics.drawable.BitmapDrawable
 import coil.request.ImageRequest
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
@@ -43,6 +43,9 @@ import androidx.media3.common.Player
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+
+// Layout clearance is shared by the player and its host scroll tails.
+internal val MobsterMusicMiniPlayerHeight = 64.dp
 
 /** Home's visible inline video owns the native surface until it leaves the card. */
 internal object MobsterInlineVideoSurface {
@@ -231,13 +234,13 @@ internal fun MobsterPlaybackMiniPlayer(
                 ImageRequest.Builder(context).data(it).allowHardware(false).crossfade(true).build()
             }
         }
-        var sampled by remember(session.timeline.current.id, localMetadata?.artwork) {
-            mutableStateOf(localMetadata?.artwork?.let(::musicCoverTone))
-        }
         val colors = MaterialTheme.colorScheme
-        val tone = sampled ?: colors.surfaceVariant
-        val miniBackground = lerp(colors.surfaceVariant, tone,
-            if (colors.background.luminance() > .5f) .12f else .35f)
+        val light = colors.background.luminance() > .5f
+        val glassTint = if (light) MobsterPalette.LightGlass else MobsterPalette.DarkGlass
+        val glassForeground = if (light) MobsterPalette.LightGlassForeground else MobsterPalette.DarkGlassForeground
+        // Only the capsule fill is translucent. The host content remains visible
+        // through it, without applying a blur/alpha layer to text or controls.
+        val miniBackground = glassTint.copy(alpha = .82f)
         val motion = rememberMobsterPlayerMotion(local)
         val expanded = motion.progress >= .99f
         DisposableEffect(expanded) {
@@ -246,7 +249,7 @@ internal fun MobsterPlaybackMiniPlayer(
         }
         androidx.activity.compose.BackHandler(enabled = motion.progress > .05f) { motion.settle(false) }
         BoxWithConstraints(modifier.fillMaxWidth()) {
-            val compactHeight = minOf(64.dp, maxHeight)
+            val compactHeight = minOf(MobsterMusicMiniPlayerHeight, maxHeight)
             val fullHeight = maxHeight
             val travel = with(density) { (fullHeight - compactHeight).toPx() }.coerceAtLeast(1f)
             val p = motion.progress
@@ -254,7 +257,11 @@ internal fun MobsterPlaybackMiniPlayer(
             Surface(Modifier.fillMaxWidth().padding(horizontal = 8.dp * (1f - p))
                 .height(height).graphicsLayer { translationY = motion.downwardOverdrag }.clipToBounds(),
                 shape = RoundedCornerShape(32.dp * (1f - p)),
-                color = lerp(miniBackground, colors.background, p)) {
+                color = lerp(miniBackground, colors.background, p),
+                contentColor = glassForeground,
+                border = if (p < 1f) BorderStroke(1.dp, glassForeground.copy(alpha = .12f * (1f - p))) else null,
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp) {
                 Box(Modifier.fillMaxSize().clipToBounds()) {
                     if (p > .01f || (motion.dragging && motion.dragStartedExpanded)) {
                         Box(Modifier.align(Alignment.TopCenter).fillMaxWidth()
@@ -273,9 +280,7 @@ internal fun MobsterPlaybackMiniPlayer(
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Box(Modifier.size(44.dp).clip(CircleShape), contentAlignment = Alignment.Center) {
                         if (miniArtwork != null) AsyncImage(miniArtwork, null, Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop, onSuccess = {
-                                (it.result.drawable as? BitmapDrawable)?.bitmap?.let(::musicCoverTone)?.let { color -> sampled = color }
-                            })
+                            contentScale = ContentScale.Crop)
                         else Icon(Icons.Outlined.MusicNote, null)
                     }
                     val canNext = session.queue.isNotEmpty() || (session.repeatMode == 2 && session.history.isNotEmpty())
@@ -295,7 +300,7 @@ internal fun MobsterPlaybackMiniPlayer(
                         val artist = localMetadata?.artist?.takeIf { it.isNotBlank() }
                             ?: session.track.artist.ifBlank { session.track.uploader }
                         if (artist.isNotBlank()) Text(artist, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                            style = MaterialTheme.typography.bodySmall, color = glassForeground)
                     }
                     FilledTonalIconButton(onClick = { local.previousAudio() }, modifier = Modifier.size(40.dp),
                         enabled = session.history.isNotEmpty() || local.currentPlaybackKey == session.playbackKey) {

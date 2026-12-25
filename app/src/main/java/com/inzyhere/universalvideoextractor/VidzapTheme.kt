@@ -34,6 +34,11 @@ internal object MobsterPalette {
     val LightForeground = Black
     val DarkBackground = Black
     val DarkForeground = White
+    // Dedicated floating glass tint and opaque content from the approved brand kit.
+    val LightGlass = Color(0xFFF1F2F6)
+    val DarkGlass = Color(0xFF2B3036)
+    val LightGlassForeground = Color(0xFF1E1E1E)
+    val DarkGlassForeground = Color(0xFFF5F5F5)
 }
 
 private val MobsterLightColors = lightColorScheme(

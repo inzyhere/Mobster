@@ -616,7 +616,10 @@ private fun ExtractorScreen(
         }
     ) { padding ->
         Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().padding(bottom = if (musicMiniVisible && activeTab != 13) 64.dp else 0.dp)) {
+        // Home and Music lists scroll behind the floating capsule. Other destinations
+        // retain their existing safe layout clearance for fixed or unaudited content.
+        Box(Modifier.fillMaxSize().padding(bottom = if (musicMiniVisible && activeTab !in setOf(0, 12, 13))
+            MobsterMusicMiniPlayerHeight else 0.dp)) {
         CompositionLocalProvider(LocalMobsterFeedNavigation provides feedNavigation) {
         key(feedNavigation) {
         when (activeTab) {
@@ -631,6 +634,7 @@ private fun ExtractorScreen(
                     onOpenMovies = { activeTab = 11 },
                     onOpenMusic = { activeTab = 12 },
                     homeReselectKey = homeReselectKey,
+                    musicTailClearance = if (musicMiniVisible) MobsterMusicMiniPlayerHeight else 0.dp,
                 )
             }
             1 -> Box(Modifier.fillMaxSize().padding(padding)) { WatchHistoryScreen() }

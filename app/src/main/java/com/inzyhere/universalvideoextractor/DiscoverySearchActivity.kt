@@ -1127,9 +1127,10 @@ private fun DiscoverySearchScreen(
     BackHandler { clearVideoPreview(); onBack() }
 
     var musicMiniVisible by remember { mutableStateOf(false) }
+    val musicTailClearance = if (musicMiniVisible && hasSearched) MobsterMusicMiniPlayerHeight else 0.dp
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
     Column(
-        Modifier.fillMaxSize().padding(bottom = if (musicMiniVisible) 64.dp else 0.dp)
+        Modifier.fillMaxSize().padding(bottom = if (musicMiniVisible && !hasSearched) MobsterMusicMiniPlayerHeight else 0.dp)
             .statusBarsPadding().nestedScroll(searchChromeScrollConnection)
     ) {
         AnimatedVisibility(
@@ -1346,6 +1347,7 @@ private fun DiscoverySearchScreen(
                     }
                 }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = webListState,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = musicTailClearance),
                     verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)) {
                     if (directoryResults.isEmpty() && loading) items(3) {
                         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(MaterialTheme.colorScheme.surfaceVariant))
@@ -1387,7 +1389,8 @@ private fun DiscoverySearchScreen(
                     horizontalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
                     verticalArrangement = Arrangement.spacedBy(MobsterSpacing.md),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                        horizontal = MobsterSpacing.md, vertical = MobsterSpacing.sm
+                        start = MobsterSpacing.md, end = MobsterSpacing.md, top = MobsterSpacing.sm,
+                        bottom = MobsterSpacing.sm + musicTailClearance
                     )
                 ) {
                     if (visibleShorts.isEmpty() && loading) {
@@ -1465,7 +1468,10 @@ private fun DiscoverySearchScreen(
                     Modifier.weight(1f).fillMaxWidth(),
                     state = resultListState,
                     verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = if (selectedTab == "Music" || selectedTab == "Playlists") 8.dp else 0.dp, vertical = 8.dp)
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                        start = if (selectedTab == "Music" || selectedTab == "Playlists") 8.dp else 0.dp,
+                        end = if (selectedTab == "Music" || selectedTab == "Playlists") 8.dp else 0.dp,
+                        top = 8.dp, bottom = 8.dp + musicTailClearance)
                 ) {
                     if (selectedTab == "Music" && nativeMusicEnabled &&
                         selectedProvider in setOf("All providers", "Mobster")) {
