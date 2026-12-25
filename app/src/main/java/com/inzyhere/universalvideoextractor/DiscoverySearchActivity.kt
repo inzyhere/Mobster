@@ -1417,6 +1417,22 @@ private fun DiscoverySearchScreen(
                     }
                 }
             } else {
+                // Explicit source hand-off only: never send the query or resolve an audio stream
+                // automatically, and keep official playback outside the native audio queue.
+                if (selectedTab == "Music" && selectedProvider == "All providers") {
+                    MusicSourceDiscovery.youtubeMusicSearchUrl(query)?.let { sourceUrl ->
+                        TextButton(
+                            onClick = {
+                                try {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(sourceUrl)))
+                                } catch (_: android.content.ActivityNotFoundException) {
+                                    Toast.makeText(context, "No app available to open YouTube Music", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            modifier = Modifier.padding(horizontal = MobsterSpacing.sm)
+                        ) { Text("Search on YouTube Music") }
+                    }
+                }
                 val resultListState = key(searchGeneration, selectedTab, nativeMusicOwner) { rememberLazyListState() }
                 MobsterAutomaticTail(resultListState, searchGeneration, MobsterFeedLookahead.MUSIC,
                     candidate = { if (selectedTab == "Music" && hasMore && !loading) page else null }) {

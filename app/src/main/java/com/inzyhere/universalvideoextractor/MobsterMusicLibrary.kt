@@ -669,11 +669,14 @@ internal fun MobsterMusicLibrary(onDownloads: () -> Unit) {
         }
         if (collection == "feed") {
             item(key = "music-featured") {
-                val featured = (recommendations.mapIndexed { index, track -> Triple(track, true, index) } +
-                    externalTracks.mapIndexed { index, track -> Triple(track, false, index) })
-                    .distinctBy { MobsterFeedIdentity.key(it.first.url) }.take(10)
+                val featured = MusicSourceDiscovery.quickPicks(
+                    recommendations.mapIndexed { index, track -> Triple(track, true, index) },
+                    externalTracks.mapIndexed { index, track -> Triple(track, false, index) },
+                    limit = 10,
+                    key = { MobsterFeedIdentity.key(it.first.url) }
+                )
                 if (featured.isNotEmpty()) {
-                    Text("Top picks", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text("Quick picks", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         featured.forEach { (track, native, index) ->
