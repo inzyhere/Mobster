@@ -1,0 +1,89 @@
+name: Mobster isolated music player APK test
+
+on:
+  push:
+    branches: [feature/music-source-discovery]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobster-music-player-test
+  cancel-in-progress: false
+
+jobs:
+  build-test:
+    if: github.ref == 'refs/heads/feature/music-source-discovery'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.9.3'
+          cache-disabled: true
+      - name: Provision existing Firebase client configuration
+        env:
+          MOBSTER_FIREBASE_API_KEY: ${{ secrets.MOBSTER_FIREBASE_API_KEY }}
+        run: python scripts/prepare-firebase-config.py
+      - name: Prepare Android SDK
+        run: |
+          set -euo pipefail
+          sdkmanager --list > "$RUNNER_TEMP/sdk-list.txt"
+          platform="$(awk -F '|' '{gsub(/^[ \t]+|[ \t]+$/, "", $1); if ($1 ~ /^platforms;android-37(\.0)?$/) print $1}' "$RUNNER_TEMP/sdk-list.txt" | sort -u | head -n 1)"
+          test -n "$platform" || { echo "Android SDK 37 platform not found"; exit 1; }
+          sdkmanager "$platform"
+      - name: Restore existing debug signing key
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: mobster-debug-signing-key-v1
+      - name: Bundle existing QuickJS runtime
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/main/jniLibs/arm64-v8a
+          curl --fail --location --retry 3 'https://raw.githubusercontent.com/yausername/youtubedl-android/d725d5c9a18c3a99a13ee0308bf78275dc310760/library/src/main/jniLibs/arm64-v8a/libqjs.so' -o app/src/main/jniLibs/arm64-v8a/libqjs.so
+          readelf -h app/src/main/jniLibs/arm64-v8a/libqjs.so | grep -q AArch64
+      - id: build
+        name: Compile and assemble debug test APK
+        run: gradle --no-daemon --stacktrace :app:assembleDebug -PMOBSTER_BUILD_PYTHON="$(command -v python)"
+      - id: verify
+        name: Verify debug APK and SHA-256
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          test -s "$apk"
+          signer="$(find "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}" -path '*/build-tools/*/apksigner' -type f | sort -V | tail -n 1)"
+          test -x "$signer"
+          "$signer" verify --print-certs "$apk"
+          mkdir -p dist
+          cp "$apk" dist/Mobster-MusicPlayer-test-arm64.apk
+          (cd dist && sha256sum Mobster-MusicPlayer-test-arm64.apk > SHA256SUMS.txt)
+          git rev-parse HEAD > dist/SOURCE_COMMIT.txt
+      - name: Upload test APK only
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mobster-MusicPlayer-test-arm64
+          path: dist/
+          retention-days: 7
+          if-no-files-found: error
+      - name: Run music player regression tests
+        run: gradle --no-daemon --stacktrace :app:testDebugUnitTest --tests '*MobsterMusicTimelineTest' --tests '*MobsterMusicCheckpointTest' --tests '*MusicSourceDiscoveryTest' -PMOBSTER_BUILD_PYTHON="$(command -v python)"
+      - name: Upload unit test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: music-player-test-reports
+          path: app/build/test-results/testDebugUnitTest/
+          retention-days: 7
+          if-no-files-found: warn
