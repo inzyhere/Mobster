@@ -167,6 +167,7 @@ internal fun MusicNowPlayingScreen(
     }
     BoxWithConstraints(modifier.fillMaxSize().background(background)) {
         val compact = maxHeight < 570.dp
+        val narrowActions = maxWidth < 330.dp
         val artworkSize = minOf(maxWidth - 40.dp, if (compact) maxWidth * .76f else maxHeight - 305.dp, 440.dp)
             .coerceAtLeast(80.dp)
         val content = Modifier.widthIn(max = 500.dp).fillMaxSize().align(Alignment.TopCenter)
@@ -293,7 +294,7 @@ internal fun MusicNowPlayingScreen(
                 }
             }
             Spacer(Modifier.height(18.dp))
-            Row(Modifier.fillMaxWidth().then(if (maxWidth < 330.dp) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
+            Row(Modifier.fillMaxWidth().then(if (narrowActions) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
                 horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 MusicCompactAction(Icons.Outlined.QueueMusic, "Playing next", showQueue, buttonBackground) { showQueue = true }
                 MusicCompactAction(Icons.Outlined.Bedtime, "Sleep timer", sleepRemainingMs > 0, buttonBackground) { showSleepTimer = true }
@@ -304,7 +305,7 @@ internal fun MusicNowPlayingScreen(
                 MusicCompactAction(if (repeatMode == 1) Icons.Outlined.RepeatOne else Icons.Outlined.Repeat,
                     when (repeatMode) { 1 -> "Repeat one"; 2 -> "Repeat all"; else -> "Repeat off" },
                     repeatMode != 0, buttonBackground, onRepeatCycle)
-                if (maxWidth >= 330.dp) Spacer(Modifier.weight(1f)) else Spacer(Modifier.width(4.dp))
+                if (!narrowActions) Spacer(Modifier.weight(1f)) else Spacer(Modifier.width(4.dp))
                 Box {
                     MusicCompactAction(Icons.Outlined.MoreVert, "Track actions", false, buttonBackground) { showMenu = true }
                     DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
