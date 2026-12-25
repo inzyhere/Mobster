@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: mobster-music-player-test
+  group: mobster-pr163-session-verification
   cancel-in-progress: false
 
 jobs:
