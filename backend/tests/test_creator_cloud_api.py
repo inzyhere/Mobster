@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 from urllib.parse import urlencode
 
 from mobster.creator_cloud_api import CreatorCloudService, verified_single_account, dispatch, OPTIONS
@@ -66,11 +66,75 @@ class CreatorCloudApiTests(unittest.TestCase):
     def test_disabled_options_do_not_advertise_connect(self):
         api = Mock()
         api._account_id.return_value = self.OWNER
-        with patch.object(CreatorCloudService, "from_environment", return_value=None):
+        with patch.object(CreatorCloudService, "from_environment", return_value=None), patch(
+                "mobster.creator_cloud_api.list_local_connections", return_value=[]):
             dispatch(api, {"PATH_INFO":OPTIONS,"REQUEST_METHOD":"GET"}, Mock(), "request")
         payload = api._response.call_args.args[2]
         self.assertTrue(all(not p["connectAvailable"] for p in payload["options"]))
         self.assertEqual(payload["connections"], [])
+
+    def test_disabled_terabox_lists_and_disconnects_without_provider(self):
+        cid = "00000000-0000-0000-0000-000000000002"
+        connection = {"connectionId": cid, "provider": "terabox", "state": "authorized",
+                      "publicUploadAvailable": False}
+        api = Mock()
+        api._account_id.return_value = self.OWNER
+        api._read_json.return_value = {"connectionId": cid}
+        with patch.object(CreatorCloudService, "from_environment", return_value=None), patch(
+                "mobster.creator_cloud_api.list_local_connections", return_value=[connection]) as listing, patch(
+                "mobster.creator_cloud_api.disconnect_local", return_value={"state": "revoked"}) as disconnect:
+            dispatch(api, {"PATH_INFO":OPTIONS, "REQUEST_METHOD":"GET"}, Mock(), "request")
+            payload = api._response.call_args.args[2]
+            self.assertEqual(payload["connections"], [connection])
+            option = next(p for p in payload["options"] if p["id"] == "terabox")
+            self.assertFalse(option["connectAvailable"])
+            self.assertTrue(option["disconnectAvailable"])
+            self.assertFalse(option["publicUploadAvailable"])
+            listing.assert_called_once_with(api.connection_factory, self.OWNER)
+            for action in ("connect", "preflight", "poll"):
+                dispatch(api, {"PATH_INFO":"/me/storage/terabox/"+action, "REQUEST_METHOD":"POST"}, Mock(), "request")
+                self.assertEqual(api._response.call_args.args[1], "503 Service Unavailable")
+            dispatch(api, {"PATH_INFO":"/me/storage/terabox/disconnect", "REQUEST_METHOD":"POST"}, Mock(), "request")
+            self.assertEqual(api._response.call_args.args[1], "200 OK")
+            disconnect.assert_called_once_with(api.connection_factory, self.OWNER, cid)
+            api._account_id.return_value = None
+            dispatch(api, {"PATH_INFO":"/me/storage/terabox/disconnect", "REQUEST_METHOD":"POST"}, Mock(), "request")
+            self.assertEqual(api._response.call_args.args[1], "401 Unauthorized")
+            self.assertEqual(disconnect.call_count, 1)
+
+    def test_local_metadata_listing_and_disconnect_only_touch_owner_credentials(self):
+        from mobster.terabox import list_local_connections, disconnect_local
+        cid = "00000000-0000-0000-0000-000000000002"
+        connect = MagicMock()
+        db = connect.return_value.__enter__.return_value
+        cur = db.cursor.return_value.__enter__.return_value
+        cur.fetchone.return_value = ("mobster_creator_cloud_connection",)
+        cur.fetchall.return_value = [(cid, "authorized")]
+        self.assertEqual(list_local_connections(connect, self.OWNER), [
+            {"connectionId": cid, "provider": "terabox", "state": "authorized", "publicUploadAvailable": False}])
+        sql, args = cur.execute.call_args.args
+        self.assertIn("owner_account_id=%s", sql)
+        self.assertIn("provider='terabox'", sql)
+        self.assertNotIn("sealed_credentials", sql)
+        self.assertEqual(args, (self.OWNER,))
+        cur.reset_mock()
+        cur.rowcount = 1
+        with patch("mobster.terabox.requests.request") as request:
+            self.assertEqual(disconnect_local(connect, self.OWNER, cid), {"state": "revoked"})
+            request.assert_not_called()
+        pending, deletion, hide = [call.args for call in cur.execute.call_args_list]
+        self.assertIn("DELETE FROM mobster_terabox_device", pending[0])
+        self.assertEqual(pending[1], (self.OWNER,))
+        self.assertIn("sealed_credentials=NULL", deletion[0])
+        self.assertIn("provider='terabox'", deletion[0])
+        self.assertEqual(deletion[1], (self.OWNER, cid))
+        self.assertIn("availability_state='unavailable'", hide[0])
+        self.assertEqual(hide[1], (cid,))
+        cur.reset_mock()
+        cur.rowcount = 0
+        with self.assertRaises(CloudConsentError):
+            disconnect_local(connect, self.OWNER, cid)
+        self.assertEqual(cur.execute.call_count, 2)  # no publication changes on mismatch
 
     def test_configuration_requires_public_versioned_callback(self):
         config = {"MOBSTER_CREATOR_CLOUD_CONSENT_ENABLED":"true",
