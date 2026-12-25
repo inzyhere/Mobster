@@ -96,6 +96,8 @@ class MobsterPlaybackService : MediaSessionService() {
     private var intentCurrentIndex: Int = C.INDEX_UNSET
     private var mediaSession: MediaSession? = null
     private var activePlaybackKey: String? = null
+    // Local-only occurrence progress. Never use a content URI as a playlist resume identity.
+    private var activeOfflineProgressKey: String? = null
     private var activeCatalogContext: CatalogContentContext? = null
     private var activeNativeSessionGeneration: Long? = null
     private val restrictedOwner = MutableStateFlow<Any?>(null)
@@ -472,6 +474,7 @@ class MobsterPlaybackService : MediaSessionService() {
         player.repeatMode = Player.REPEAT_MODE_OFF
         player.shuffleModeEnabled = false
         persistPlaybackPosition()
+        activeOfflineProgressKey = null
         restoreJob?.cancel()
         restoreJob = null
         // A warm handoff can replace the old source directly, without an
@@ -783,6 +786,7 @@ class MobsterPlaybackService : MediaSessionService() {
                 (requestedMediaUri == null || requestedMediaUri == currentMediaUri)
             ) return
             persistPlaybackPosition()
+            activeOfflineProgressKey = null
             activePlaybackKey = playbackKey
             activeCatalogContext = requestedCatalogContext
             activeNativeSessionGeneration = scopedGeneration
@@ -892,6 +896,7 @@ class MobsterPlaybackService : MediaSessionService() {
             restoreJob?.cancel()
             restoreJob = null
             persistPlaybackPosition()
+            activeOfflineProgressKey = null
             MobsterAudioStream.normalize(resolved)
             // Use a separately resolved audio rendition instead of merging and
             // downloading a video track which the user never watches.
@@ -967,7 +972,8 @@ class MobsterPlaybackService : MediaSessionService() {
             audioOnly: Boolean = false,
             managedAudio: Boolean = false,
             startPositionMs: Long? = null,
-            startPlaying: Boolean = true
+            startPlaying: Boolean = true,
+            offlineProgressKey: String? = null
         ) {
             restrictedOwner.value = null
             if (!managedAudio) cancelAudioQueue()
@@ -982,8 +988,10 @@ class MobsterPlaybackService : MediaSessionService() {
             }
             restoreJob?.cancel()
             restoreJob = null
+            require(offlineProgressKey == null ||
+                (!audioOnly && uri.scheme == "content" && offlineProgressKey.matches(Regex("p_[a-f0-9]{64}"))))
             val currentUri = player.currentMediaItem?.localConfiguration?.uri
-            if (wasAudioOnly == audioOnly && activePlaybackKey == playbackKey && currentUri == uri &&
+            if (activeOfflineProgressKey == offlineProgressKey && wasAudioOnly == audioOnly && activePlaybackKey == playbackKey && currentUri == uri &&
                 activeNativeSessionGeneration == scopedGeneration && player.playerError == null && player.playbackState != Player.STATE_IDLE &&
                 player.playbackState != Player.STATE_ENDED
             ) {
@@ -992,6 +1000,7 @@ class MobsterPlaybackService : MediaSessionService() {
             }
 
             persistPlaybackPosition()
+            activeOfflineProgressKey = null
             activeAudioOnly = audioOnly
             musicActive.value = audioOnly
             ensureMediaSession()
@@ -1029,8 +1038,13 @@ class MobsterPlaybackService : MediaSessionService() {
             player.playWhenReady = false
             player.setMediaItem(item)
             releaseActiveWarmAudio()
-            val saved = startPositionMs ?: preferences.getLong(positionKey(playbackKey), 0L)
-            if (saved > 0L || startPositionMs != null) player.seekTo(saved.coerceAtLeast(0L))
+            val saved = startPositionMs ?: if (offlineProgressKey != null)
+                LocalPlaybackProgressStore.get(this@MobsterPlaybackService, offlineProgressKey)?.resumePositionMs() ?: 0L
+            else preferences.getLong(positionKey(playbackKey), 0L)
+            if (saved > 0L || startPositionMs != null || offlineProgressKey != null) player.seekTo(saved.coerceAtLeast(0L))
+            // Install scope only after assigning and seeking the new source. Callback checkpointing
+            // from the old item must not write the outgoing playhead under the incoming occurrence.
+            activeOfflineProgressKey = offlineProgressKey
             player.playWhenReady = startPlaying
             player.prepare()
         }
@@ -1042,6 +1056,7 @@ class MobsterPlaybackService : MediaSessionService() {
             // Capture the live playhead before stop()/clearMediaItems() reset it.
             // This checkpoint is required when Home is genuinely dismissed.
             persistPlaybackPosition()
+            activeOfflineProgressKey = null
             restoreJob?.cancel()
             restoreJob = null
             player.stop()
@@ -1719,6 +1734,14 @@ class MobsterPlaybackService : MediaSessionService() {
     private fun persistPlaybackPosition() {
         if (!::player.isInitialized) return
         val key = activePlaybackKey ?: return
+        activeOfflineProgressKey?.let { progressKey ->
+            if (player.currentMediaItem?.mediaId != key || player.playbackState == Player.STATE_IDLE ||
+                player.isCurrentMediaItemLive) return
+            LocalPlaybackProgressStore.save(this, progressKey, player.currentPosition, player.duration,
+                completed = player.playbackState == Player.STATE_ENDED)
+            preferences.edit().putBoolean(KEY_PLAY_WHEN_READY, player.playWhenReady).apply()
+            return
+        }
         val contentContext = activeCatalogContext
         if (contentContext != null) {
             // A catalogue transition must not checkpoint the outgoing player under

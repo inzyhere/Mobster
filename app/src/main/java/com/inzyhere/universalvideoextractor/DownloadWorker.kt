@@ -341,10 +341,16 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             // or conversion has completed and optional sidecars are being resolved.
             terminalControlResult()?.let { return it }
             // Subtitles are never fetched automatically. Users can add captions later from the player.
+            val offlineGroup = inputData.getString(KEY_OFFLINE_PLAYLIST_ID)
+            val offlinePosition = inputData.getInt(KEY_OFFLINE_PLAYLIST_POSITION, 0)
             val uri = withContext(Dispatchers.IO) { publish(source, controlFile) }
             if (uri == null) throw IllegalStateException("Download completed but could not be saved to the selected folder.")
             if (!playlistMode) withContext(Dispatchers.IO) {
                 runCatching { MobsterOfflineAudioIndex.record(applicationContext, url, uri) }
+                if (offlineGroup != null && offlinePosition > 0) {
+                    runCatching { MobsterOfflinePlaylistIndex.complete(applicationContext, offlineGroup, offlinePosition, uri) }
+                        .onFailure { android.util.Log.w("MobsterDownload", "Could not save offline playlist membership", it) }
+                }
             }
             setProgress(jobProgress(100, "Completed"))
             postCompletionNotification(title, uri)
@@ -468,6 +474,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         .putString(KEY_HEADERS_FILE, inputData.getString(KEY_HEADERS_FILE))
         .putString(KEY_AUDIO_CONVERSION, inputData.getString(KEY_AUDIO_CONVERSION))
         .putString(KEY_THUMBNAIL, inputData.getString(KEY_THUMBNAIL))
+        .putString(KEY_OFFLINE_PLAYLIST_ID, inputData.getString(KEY_OFFLINE_PLAYLIST_ID))
+        .putInt(KEY_OFFLINE_PLAYLIST_POSITION, inputData.getInt(KEY_OFFLINE_PLAYLIST_POSITION, 0))
         .putBoolean(KEY_PLAYLIST_MODE, inputData.getBoolean(KEY_PLAYLIST_MODE, false))
         .putLong(KEY_SCHEDULED_AT, inputData.getLong(KEY_SCHEDULED_AT, 0L))
         .build()
@@ -482,6 +490,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         .putString(KEY_HEADERS_FILE, inputData.getString(KEY_HEADERS_FILE))
         .putString(KEY_AUDIO_CONVERSION, inputData.getString(KEY_AUDIO_CONVERSION))
         .putString(KEY_THUMBNAIL, inputData.getString(KEY_THUMBNAIL))
+        .putString(KEY_OFFLINE_PLAYLIST_ID, inputData.getString(KEY_OFFLINE_PLAYLIST_ID))
+        .putInt(KEY_OFFLINE_PLAYLIST_POSITION, inputData.getInt(KEY_OFFLINE_PLAYLIST_POSITION, 0))
         .putBoolean(KEY_PLAYLIST_MODE, inputData.getBoolean(KEY_PLAYLIST_MODE, false))
         .putLong(KEY_SCHEDULED_AT, inputData.getLong(KEY_SCHEDULED_AT, 0L))
 
@@ -664,7 +674,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val prefs = applicationContext.getSharedPreferences("vidzap_settings", 0)
         val customTree = prefs.getString("download_tree_uri", null)
         val movies = (prefs.getString("download_location", "Downloads/Mobster") ?: "").startsWith("Movies/")
-        val path = if (movies) Environment.DIRECTORY_MOVIES + "/Mobster" else Environment.DIRECTORY_DOWNLOADS + "/Mobster"
+        val basePath = if (movies) Environment.DIRECTORY_MOVIES + "/Mobster" else Environment.DIRECTORY_DOWNLOADS + "/Mobster"
+        val offlineGroup = inputData.getString(KEY_OFFLINE_PLAYLIST_ID)
+        val path = offlineGroup?.let { basePath + "/Playlists/" + MobsterOfflinePlaylistIndex.folderName(applicationContext, it) }
+            ?: basePath
         suspend fun copyWithControl(output: java.io.OutputStream): Long {
             var copied = 0L
             source.inputStream().buffered().use { input ->
@@ -697,11 +710,16 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             "ass", "ssa" -> "text/x-ssa"; "ttml" -> "application/ttml+xml"
             else -> "application/octet-stream"
         }
+        val position = inputData.getInt(KEY_OFFLINE_PLAYLIST_POSITION, 0)
+        val displayName = if (inputData.getString(KEY_OFFLINE_PLAYLIST_ID) != null && position > 0)
+            "%05d - %s".format(java.util.Locale.ROOT, position, source.name) else source.name
         if (!customTree.isNullOrBlank()) {
             val tree = DocumentFile.fromTreeUri(applicationContext, android.net.Uri.parse(customTree))
                 ?: throw IllegalStateException("The selected download folder is no longer available.")
             if (!tree.canWrite()) throw IllegalStateException("Mobster cannot write to the selected folder. Choose it again in Settings.")
-            val target = tree.createFile(mime, source.name)
+            val destination = offlineGroup?.let { MobsterOfflinePlaylistIndex.playlistFolder(applicationContext, tree, it) }
+                ?: tree
+            val target = destination.createFile(mime, displayName)
                 ?: throw IllegalStateException("Could not create the download file in the selected folder.")
             try {
                 val expectedBytes = source.length()
@@ -724,7 +742,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             }
         }
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, source.name)
+            put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
             put(MediaStore.MediaColumns.MIME_TYPE, mime)
             put(MediaStore.MediaColumns.RELATIVE_PATH, path)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
@@ -913,6 +931,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         const val KEY_NATIVE_OWNER = "native_owner"
         const val NATIVE_AUDIO_FORMAT = "native-audio"
         const val NATIVE_ASSET_FORMAT = "native-asset"
+        const val KEY_OFFLINE_PLAYLIST_ID = "offline_playlist_id"
+        const val KEY_OFFLINE_PLAYLIST_POSITION = "offline_playlist_position"
         const val KEY_URL = "url"; const val KEY_FORMAT = "format"; const val KEY_TITLE = "title"; const val KEY_JOB_DIR = "job_dir"; const val KEY_HEADERS_FILE = "headers_file"; const val KEY_AUDIO_CONVERSION = "audio_conversion"; const val KEY_THUMBNAIL = "thumbnail"; const val KEY_PLAYLIST_MODE = "playlist_mode"; const val KEY_SCHEDULED_AT = "scheduled_at"
         const val TAG = "mobster-download"
         private const val completedChannelId = "mobster_downloads_completed"

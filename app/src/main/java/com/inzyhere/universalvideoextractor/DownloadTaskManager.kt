@@ -41,8 +41,11 @@ object DownloadTaskManager {
             DownloadWorker.KEY_TITLE,
             DownloadWorker.KEY_JOB_DIR,
             DownloadWorker.KEY_HEADERS_FILE,
-            DownloadWorker.KEY_AUDIO_CONVERSION, DownloadWorker.KEY_NATIVE_OWNER
+            DownloadWorker.KEY_AUDIO_CONVERSION, DownloadWorker.KEY_NATIVE_OWNER,
+            DownloadWorker.KEY_OFFLINE_PLAYLIST_ID
         ).forEach { key -> data.getString(key)?.let { json.put(key, it) } }
+        data.getInt(DownloadWorker.KEY_OFFLINE_PLAYLIST_POSITION, 0).takeIf { it > 0 }
+            ?.let { json.put(DownloadWorker.KEY_OFFLINE_PLAYLIST_POSITION, it) }
         if (data.getBoolean(DownloadWorker.KEY_PLAYLIST_MODE, false)) {
             json.put(DownloadWorker.KEY_PLAYLIST_MODE, true)
         }
@@ -67,10 +70,12 @@ object DownloadTaskManager {
                 DownloadWorker.KEY_TITLE,
                 DownloadWorker.KEY_JOB_DIR,
                 DownloadWorker.KEY_HEADERS_FILE,
-                DownloadWorker.KEY_AUDIO_CONVERSION, DownloadWorker.KEY_NATIVE_OWNER
+                DownloadWorker.KEY_AUDIO_CONVERSION, DownloadWorker.KEY_NATIVE_OWNER,
+                DownloadWorker.KEY_OFFLINE_PLAYLIST_ID
             ).forEach { key ->
                 if (json.has(key)) putString(key, json.optString(key).takeIf(String::isNotEmpty))
             }
+            putInt(DownloadWorker.KEY_OFFLINE_PLAYLIST_POSITION, json.optInt(DownloadWorker.KEY_OFFLINE_PLAYLIST_POSITION, 0))
             putBoolean(DownloadWorker.KEY_PLAYLIST_MODE, json.optBoolean(DownloadWorker.KEY_PLAYLIST_MODE, false))
             putLong(DownloadWorker.KEY_SCHEDULED_AT, json.optLong(DownloadWorker.KEY_SCHEDULED_AT, 0L))
         }.build()
@@ -204,6 +209,8 @@ object DownloadTaskManager {
             .putString(DownloadWorker.KEY_HEADERS_FILE, headerFile?.path)
             .putString(DownloadWorker.KEY_AUDIO_CONVERSION, data.getString(DownloadWorker.KEY_AUDIO_CONVERSION))
             .putString(DownloadWorker.KEY_THUMBNAIL, data.getString(DownloadWorker.KEY_THUMBNAIL))
+            .putString(DownloadWorker.KEY_OFFLINE_PLAYLIST_ID, data.getString(DownloadWorker.KEY_OFFLINE_PLAYLIST_ID))
+            .putInt(DownloadWorker.KEY_OFFLINE_PLAYLIST_POSITION, data.getInt(DownloadWorker.KEY_OFFLINE_PLAYLIST_POSITION, 0))
             .putBoolean(DownloadWorker.KEY_PLAYLIST_MODE, data.getBoolean(DownloadWorker.KEY_PLAYLIST_MODE, false))
             .putLong(DownloadWorker.KEY_SCHEDULED_AT, data.getLong(DownloadWorker.KEY_SCHEDULED_AT, 0L))
             .build()
@@ -242,6 +249,8 @@ object DownloadTaskManager {
             .putString(DownloadWorker.KEY_HEADERS_FILE, headerFile?.path)
             .putString(DownloadWorker.KEY_AUDIO_CONVERSION, data.getString(DownloadWorker.KEY_AUDIO_CONVERSION))
             .putString(DownloadWorker.KEY_THUMBNAIL, data.getString(DownloadWorker.KEY_THUMBNAIL))
+            .putString(DownloadWorker.KEY_OFFLINE_PLAYLIST_ID, data.getString(DownloadWorker.KEY_OFFLINE_PLAYLIST_ID))
+            .putInt(DownloadWorker.KEY_OFFLINE_PLAYLIST_POSITION, data.getInt(DownloadWorker.KEY_OFFLINE_PLAYLIST_POSITION, 0))
             .putBoolean(DownloadWorker.KEY_PLAYLIST_MODE, data.getBoolean(DownloadWorker.KEY_PLAYLIST_MODE, false))
             .putLong(DownloadWorker.KEY_SCHEDULED_AT, data.getLong(DownloadWorker.KEY_SCHEDULED_AT, 0L))
             .build()

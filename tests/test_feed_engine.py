@@ -1051,6 +1051,42 @@ class ExtractorRegistryMatchingTests(unittest.TestCase):
 
 
 class PlaylistPaginationTests(unittest.TestCase):
+    def test_playlist_keeps_duplicate_occurrences_and_missing_positions(self):
+        class FakeYoutubeDL:
+            def __init__(self, _opts): pass
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+            def extract_info(self, _url, download=False):
+                video = {"id": "same", "url": "https://example.test/watch/same", "title": "Same video"}
+                return {"id": "playlist", "title": "Playlist", "playlist_count": 35,
+                        "entries": [dict(video, playlist_index=31), None,
+                                    dict(video, playlist_index=33),
+                                    {"id": "fourth", "url": "https://example.test/watch/fourth",
+                                     "title": "Fourth"}]}
+
+        with patch.object(ytdlp_bridge, "YoutubeDL", FakeYoutubeDL):
+            result = json.loads(ytdlp_bridge.analyze_playlist("https://example.test/playlist", start=31))
+        self.assertTrue(result["ok"])
+        self.assertEqual([entry["source_index"] for entry in result["entries"]], [31, 33, 34])
+        self.assertEqual(result["entries"][0]["url"], result["entries"][1]["url"])
+        self.assertEqual(result["missing_indices"], [32])
+        self.assertEqual(result["next_start"], 35)
+        self.assertTrue(result["has_more"])
+
+    def test_playlist_rejects_conflicting_source_positions(self):
+        class FakeYoutubeDL:
+            def __init__(self, _opts): pass
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+            def extract_info(self, _url, download=False):
+                return {"id": "playlist", "entries": [
+                    {"url": "https://example.test/watch/one", "playlist_index": 1},
+                    {"url": "https://example.test/watch/two", "playlist_index": 1}]}
+        with patch.object(ytdlp_bridge, "YoutubeDL", FakeYoutubeDL):
+            result = json.loads(ytdlp_bridge.analyze_playlist("https://example.test/playlist"))
+        self.assertFalse(result["ok"])
+        self.assertIn("ambiguous", result["error"])
+
     def test_playlist_analysis_requests_the_requested_page(self):
         captured = {}
 
@@ -2766,13 +2802,14 @@ class VidMateRankerTrainingPipelineTests(unittest.TestCase):
 class SocialAndContentContextRankingTests(unittest.TestCase):
     def test_followed_creator_gets_explicit_bounded_relevance_boost(self):
         items = [
-            {"url": "https://example.test/other", "title": "Daily science", "uploader": "Other Lab", "platform": "Web", "duration": 30},
-            {"url": "https://example.test/followed", "title": "Daily science", "uploader": "Science Lab", "platform": "Web", "duration": 30},
+            {"url": "https://example.test/other", "title": "Daily science", "uploader": "Other Lab", "platform": "Mobster", "creator_id": "other-lab-id", "duration": 30},
+            {"url": "https://example.test/followed", "title": "Daily science", "uploader": "Science Lab", "platform": "Mobster", "creator_id": "science-lab-id", "duration": 30},
         ]
         ranked = recommendation_engine.rank_candidates(
-            items, {"followed_creators": ["science_lab"], "personalization_strength": 1.0}, "shorts"
+            items, {"followed_creator_ids": ["science-lab-id"], "personalization_strength": 1.0}, "shorts"
         )
         self.assertEqual(ranked[0]["uploader"], "Science Lab")
+        self.assertEqual(recommendation_engine._feature_vector(items[1], {"followed_creators": ["science_lab"]}, "shorts")["followed_creator"], 0.0)
 
     def test_social_and_content_metadata_are_bounded_and_neutral_when_missing(self):
         plain = recommendation_engine._feature_vector(
@@ -2802,13 +2839,14 @@ class ShareAndFollowedCreatorKeyTests(unittest.TestCase):
             "title": "A creator clip",
             "uploader": "Unknown Name",
             "platform": "YouTube",
-            "channel_id": "UCcreator",
+            "channel_id": "UC" + "a" * 22,
             "duration": 30,
         }
         features = recommendation_engine._feature_vector(
-            item, {"followed_creator_keys": ["YouTube:UCcreator"]}, "shorts"
+            item, {"external_subscription_keys": ["youtube:UC" + "a" * 22]}, "shorts"
         )
         self.assertEqual(features["followed_creator"], 1.0)
+        self.assertEqual(recommendation_engine._feature_vector(item, {"followed_creator_keys": ["YouTube:UCcreator"]}, "shorts")["followed_creator"], 0.0)
 
     def test_share_is_a_reversible_low_weight_positive_training_signal(self):
         now = int(__import__("time").time() * 1000)

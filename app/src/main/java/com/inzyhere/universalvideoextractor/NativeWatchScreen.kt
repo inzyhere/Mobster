@@ -73,6 +73,7 @@ import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.produceState
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
@@ -138,6 +139,8 @@ internal object VideoRequest {
     const val EXTRA_PLAYER_SURFACE = "com.inzyhere.mobster.PLAYER_SURFACE"
     const val EXTRA_PLAYER_QUEUE_JSON = "com.inzyhere.mobster.PLAYER_QUEUE_JSON"
     const val EXTRA_RETURN_TO_PLAYLIST = "com.inzyhere.mobster.RETURN_TO_PLAYLIST"
+    const val EXTRA_OFFLINE_PLAYLIST_ID = "com.inzyhere.mobster.OFFLINE_PLAYLIST_ID"
+    const val EXTRA_OFFLINE_PLAYLIST_POSITION = "com.inzyhere.mobster.OFFLINE_PLAYLIST_POSITION"
     const val EXTRA_PLAYER_CONTENT_CONTEXT = "com.inzyhere.mobster.PLAYER_CONTENT_CONTEXT"
     const val EXTRA_START_FULLSCREEN = "com.inzyhere.mobster.START_FULLSCREEN"
     const val EXTRA_START_COMPACT = "com.inzyhere.mobster.START_COMPACT"
@@ -168,6 +171,28 @@ internal object VideoRequest {
             ?.trim()?.takeIf { it.isNotEmpty() && it.length <= 2048 }
         val recommendationSurface = intent.getStringExtra(EXTRA_PLAYER_SURFACE)
             ?.takeIf { it in setOf("home", "search", "videos", "shorts", "live", "downloads", "playlist") } ?: "home"
+        val offlineGroupId = intent.getStringExtra(EXTRA_OFFLINE_PLAYLIST_ID)
+        val offlinePosition = intent.getIntExtra(EXTRA_OFFLINE_PLAYLIST_POSITION, 0)
+        val offlinePlanState = androidx.compose.runtime.key(offlineGroupId, offlinePosition, url) {
+            val state by produceState<Pair<Boolean, MobsterOfflinePlaylistIndex.PlaybackPlan?>>(false to null) {
+                value = true to if (offlineGroupId != null && offlinePosition > 0) withContext(Dispatchers.IO) {
+                    MobsterOfflinePlaylistIndex.playbackPlan(context, offlineGroupId, offlinePosition, Uri.parse(url))
+                } else null
+            }
+            state
+        }
+        val offlinePlan = offlinePlanState.second
+        if (offlineGroupId != null && offlinePlan == null) {
+            Column(Modifier.fillMaxSize().padding(MobsterSpacing.md), verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                if (!offlinePlanState.first) androidx.compose.material3.CircularProgressIndicator()
+                else {
+                    Text("This playlist video is unavailable offline.")
+                    TextButton(onClick = close) { Text("Back") }
+                }
+            }
+            return
+        }
         val upNext = parsePlayerQueue(intent.getStringExtra(EXTRA_PLAYER_QUEUE_JSON).orEmpty())
         val startPositionMs = intent.getLongExtra(EXTRA_START_POSITION_MS, 0L).coerceAtLeast(0L)
 
@@ -179,6 +204,7 @@ internal object VideoRequest {
             uploader = intent.getStringExtra(EXTRA_PLAYER_UPLOADER).orEmpty(),
             platform = intent.getStringExtra(EXTRA_PLAYER_PLATFORM).orEmpty().ifBlank { "Video" }
         )
+        androidx.compose.runtime.key(offlineGroupId, offlinePosition) {
         PlayerScreen(
             url = url,
             title = title,
@@ -195,18 +221,22 @@ internal object VideoRequest {
             liveProviderStreamId = mobsterLiveProviderStreamId,
             upNext = upNext,
             startPositionMs = startPositionMs,
-            returnToPlaylist = intent.getBooleanExtra(EXTRA_RETURN_TO_PLAYLIST, false),
+            returnToPlaylist = intent.getBooleanExtra(EXTRA_RETURN_TO_PLAYLIST, false) || offlinePlan != null,
+            offlinePlan = offlinePlan,
             attachActiveVideo = intent.getBooleanExtra(EXTRA_ATTACH_ACTIVE_VIDEO, false),
             startFullscreen = intent.getBooleanExtra(EXTRA_START_FULLSCREEN, false),
             startCompact = intent.getBooleanExtra(EXTRA_START_COMPACT, false),
             onBack = close,
             onPlaybackStarted = {
-                if (!historyRecorded && isValidPlayerUrl(url)) {
-                    WatchHistoryStore.record(context, historyEntry)
+                if (!historyRecorded) {
+                    if (offlinePlan != null)
+                        MobsterOfflinePlaylistIndex.markPlayed(context, offlinePlan.groupId, offlinePlan.current.position)
+                    else if (isValidPlayerUrl(url)) WatchHistoryStore.record(context, historyEntry)
                     historyRecorded = true
                 }
             },
         )
+        }
     }
 }
 
@@ -317,6 +347,7 @@ private fun PlayerScreen(
     upNext: List<PlayerQueueItem>,
     startPositionMs: Long,
     returnToPlaylist: Boolean,
+    offlinePlan: MobsterOfflinePlaylistIndex.PlaybackPlan?,
     attachActiveVideo: Boolean,
     startFullscreen: Boolean,
     startCompact: Boolean,
@@ -384,8 +415,9 @@ private fun PlayerScreen(
     val playerPreferences = remember(context) {
         context.getSharedPreferences("mobster_player", Context.MODE_PRIVATE)
     }
-    var autoplayNext by remember(url) {
-        mutableStateOf(playerPreferences.getBoolean("autoplay_next", false))
+    val autoplayPreference = if (offlinePlan != null) "offline_playlist_autoplay" else "autoplay_next"
+    var autoplayNext by remember(url, autoplayPreference) {
+        mutableStateOf(playerPreferences.getBoolean(autoplayPreference, offlinePlan != null))
     }
     var nextNavigationStarted by remember(url) { mutableStateOf(false) }
     val actionScope = rememberCoroutineScope()
@@ -432,8 +464,32 @@ private fun PlayerScreen(
         }
     }
 
+    fun launchOfflineEntry(entry: MobsterOfflinePlaylistIndex.Entry) {
+        val plan = offlinePlan ?: return
+        val uri = entry.uri ?: return
+        if (nextNavigationStarted || entry.position <= plan.current.position) return
+        nextNavigationStarted = true
+        val intent = Intent(VideoRequest.ACTION)
+            .putExtra(VideoRequest.EXTRA_PLAYER_URL, uri.toString())
+            .putExtra(VideoRequest.EXTRA_PLAYER_TITLE, entry.title)
+            .putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, "downloads")
+            .putExtra(VideoRequest.EXTRA_RETURN_TO_PLAYLIST, true)
+            .putExtra(VideoRequest.EXTRA_OFFLINE_PLAYLIST_ID, plan.groupId)
+            .putExtra(VideoRequest.EXTRA_OFFLINE_PLAYLIST_POSITION, entry.position)
+            .putExtra(VideoRequest.EXTRA_START_FULLSCREEN, fullscreen)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        runCatching { VideoPresentation.open(context, intent) }.onFailure {
+            nextNavigationStarted = false
+            Toast.makeText(context, "Couldn't open the next playlist video.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     fun advanceQueue() {
         if (!autoplayNext) return
+        if (offlinePlan != null) {
+            offlinePlan.upcoming.firstOrNull()?.let(::launchOfflineEntry)
+            return
+        }
         val hidden = FeedEngagement.hiddenCreators(context)
         val eligible = if (returnToPlaylist) recommendationItems else recommendationItems.filterNot {
             isCreatorSuppressed(hidden, it.platform, it.uploader, it.channelId)
@@ -607,7 +663,8 @@ private fun PlayerScreen(
             PlayerQueueItem(url = url, title = title, thumbnail = thumbnail,
                 uploader = uploader, platform = platform, channelId = channelId,
                 channelUrl = channelUrl, contentContext = contentContext),
-            recommendationSurface, recommendationItems, liveStreamId, liveProvider, liveProviderStreamId
+            recommendationSurface, recommendationItems, liveStreamId, liveProvider, liveProviderStreamId,
+            offlinePlan?.groupId, offlinePlan?.current?.position
         )
     }
 
@@ -703,6 +760,7 @@ private fun PlayerScreen(
                     thumbnailUrl = thumbnail,
                     attachActiveVideo = attachActiveVideo,
                     initialPositionMs = startPositionMs,
+                    offlineProgressKey = offlinePlan?.let { MobsterOfflinePlaylistIndex.progressKey(it.groupId, it.current.position) },
                     requestHeadersJson = requestHeadersJson,
                     contentContext = contentContext,
                     modifier = Modifier.fillMaxSize(),
@@ -818,7 +876,32 @@ private fun PlayerScreen(
             }
 
             if (!fullscreen && expansion > .1f && !isValidPlayerUrl(url)) {
-                Text(title, Modifier.padding(16.dp), style = MaterialTheme.typography.titleLarge)
+                if (offlinePlan == null) {
+                    Text(title, Modifier.padding(16.dp), style = MaterialTheme.typography.titleLarge)
+                } else LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth().navigationBarsPadding(),
+                    state = recommendationScrollState, contentPadding = PaddingValues(MobsterSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
+                ) {
+                    item(key = "offline-title") {
+                        Text("${offlinePlan.current.position}. $title", style = MaterialTheme.typography.titleLarge)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Up next in playlist", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                            Text("Autoplay", style = MaterialTheme.typography.labelMedium)
+                            Switch(checked = autoplayNext, enabled = offlinePlan.upcoming.isNotEmpty(), onCheckedChange = {
+                                autoplayNext = it
+                                playerPreferences.edit().putBoolean(autoplayPreference, it).apply()
+                            })
+                        }
+                    }
+                    itemsIndexed(offlinePlan.upcoming, key = { _, entry -> entry.position }) { _, entry ->
+                        Surface(onClick = { launchOfflineEntry(entry) }, modifier = Modifier.fillMaxWidth(),
+                            color = MaterialTheme.colorScheme.background) {
+                            Text("${entry.position}. ${entry.title}", Modifier.padding(vertical = MobsterSpacing.sm),
+                                style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
             }
             if (!fullscreen && expansion > .1f && isValidPlayerUrl(url)) {
                 LazyColumn(
@@ -969,7 +1052,7 @@ private fun PlayerScreen(
                                     checked = autoplayNext,
                                     onCheckedChange = {
                                         autoplayNext = it
-                                        playerPreferences.edit().putBoolean("autoplay_next", it).apply()
+                                        playerPreferences.edit().putBoolean(autoplayPreference, it).apply()
                                     }
                                 )
                             }
@@ -1100,6 +1183,7 @@ internal fun ResolvedMediaPlayer(
     onUserInteraction: () -> Unit = {},
     attachActiveVideo: Boolean = false,
     initialPositionMs: Long = 0L,
+    offlineProgressKey: String? = null,
     presentationMotion: MobsterPlayerMotion? = null,
     onClosePlayer: (() -> Unit)? = null,
     onVideoAspect: (Float) -> Unit = {},
@@ -1114,8 +1198,8 @@ internal fun ResolvedMediaPlayer(
     // issue controls or report duplicate watch evidence while it is active.
     fun surfaceMayControl() = mayControlWatchSurface(isWatchSurface, VideoPresentation.active)
     val inlineSuppressed = !surfaceMayControl()
-    val localProgressKey = remember(pageUrl, contentContext) {
-        LocalPlaybackProgressStore.key(pageUrl, contentContext)
+    val localProgressKey = remember(pageUrl, contentContext, offlineProgressKey) {
+        offlineProgressKey ?: LocalPlaybackProgressStore.key(pageUrl, contentContext)
     }
     var connectedBinder by remember { mutableStateOf<MobsterPlaybackService.LocalBinder?>(null) }
     var playbackBinder by remember { mutableStateOf<MobsterPlaybackService.LocalBinder?>(null) }
@@ -1195,7 +1279,8 @@ internal fun ResolvedMediaPlayer(
     val nativeRecovery = remember(pageUrl, contentContext, resolverSession) { NativeGrantRecovery() }
     var pendingQualitySeekPositionMs by remember(pageUrl, requestHeadersJson, localProgressKey, initialPositionMs, foregroundOnly, resolverSession) {
         val saved = if (foregroundOnly) null else LocalPlaybackProgressStore.get(context, localProgressKey)
-        mutableStateOf(initialPositionMs.takeIf { it > 0L } ?: saved?.resumePositionMs())
+        mutableStateOf(initialPositionMs.takeIf { it > 0L } ?: saved?.resumePositionMs()
+            ?: 0L.takeIf { offlineProgressKey != null })
     }
     var resolvedIsLive by remember(pageUrl, requestHeadersJson, contentContext, resolverSession) { mutableStateOf(false) }
     var retryDelayMs by remember(pageUrl, requestHeadersJson, contentContext, resolverSession) { mutableStateOf(0L) }
@@ -1749,6 +1834,7 @@ internal fun ResolvedMediaPlayer(
                 } else if (Uri.parse(pageUrl).scheme in setOf("file", "content")) {
                     playbackBinder?.playLocalMedia(Uri.parse(pageUrl), mediaTitle, pageUrl,
                         startPositionMs = pendingQualitySeekPositionMs,
+                        offlineProgressKey = offlineProgressKey,
                         startPlaying = (recoveryPlayWhenReady ?: true) && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
                 } else {
                     mediaSourceSubmittedAtMs = SystemClock.elapsedRealtime()

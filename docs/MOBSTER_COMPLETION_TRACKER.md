@@ -1965,3 +1965,7 @@ GitHub commit diffs were inspected for all five source commits. Static inspectio
 - The final APK remains OpenCode-only. No production deployment, Firebase secret provisioning, billing enablement or production resource change occurred.
 
 **Completion state: incomplete.** PeerTube Pulse source support and targeted adapter regression cases are in place, but the exact-host allowlist, full repository validation, OpenCode APK build and device regression remain open.
+
+### 2026-12-26 — Smart Offline Library (#185)
+
+Implemented source occurrence ordering, durable playlist groups, local playback/resume, exact safe transfer reuse and portable manifest export/explicit restore in the combined review source. See [the contract and actual verification record](MOBSTER_OFFLINE_LIBRARY.md). Keep issue #185 open until Android and remaining physical-folder/device requirements are verified. No APK or production deploy.

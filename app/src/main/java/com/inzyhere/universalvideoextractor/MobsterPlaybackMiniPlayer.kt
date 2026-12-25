@@ -174,10 +174,15 @@ internal fun MobsterPlaybackMiniPlayer(
         } else {
             val uri = local.player.currentMediaItem?.localConfiguration?.uri
             if (uri?.scheme in setOf("content", "file")) {
+                val handoff = MobsterVideoHandoff.nativeFor(mediaUrl)
                 launchMobsterAudioOrActivity(context, Intent(VideoRequest.ACTION)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     .putExtra(VideoRequest.EXTRA_PLAYER_URL, uri.toString())
                     .putExtra(VideoRequest.EXTRA_PLAYER_TITLE, title)
+                    .putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, handoff?.surface ?: "downloads")
+                    .putExtra(VideoRequest.EXTRA_RETURN_TO_PLAYLIST, handoff?.offlinePlaylistId != null)
+                    .putExtra(VideoRequest.EXTRA_OFFLINE_PLAYLIST_ID, handoff?.offlinePlaylistId)
+                    .putExtra(VideoRequest.EXTRA_OFFLINE_PLAYLIST_POSITION, handoff?.offlinePlaylistPosition ?: 0)
                     .putExtra(VideoRequest.EXTRA_ATTACH_ACTIVE_VIDEO, true)
                     .putExtra(VideoRequest.EXTRA_START_COMPACT, startCompact))
             } else onOpen(mediaUrl, title.ifBlank { "Now playing" }, artwork, false)

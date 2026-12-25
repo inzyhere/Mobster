@@ -54,6 +54,62 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
     var magnetDraft by remember { mutableStateOf("") }
     var sequentialTorrent by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    var refresh by remember { mutableIntStateOf(0) }
+    var exportingGroupId by remember { mutableStateOf<String?>(null) }
+    var pendingManifest by remember { mutableStateOf<String?>(null) }
+    val exportManifestFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val manifest = pendingManifest
+        pendingManifest = null
+        exportingGroupId = null
+        if (uri != null && manifest != null) scope.launch {
+            val written = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri, "wt")?.use {
+                        it.write(manifest.toByteArray(Charsets.UTF_8))
+                    } != null
+                }.getOrDefault(false)
+            }
+            Toast.makeText(context, if (written) "Playlist manifest saved" else "Could not save playlist manifest.", Toast.LENGTH_LONG).show()
+        }
+    }
+    var pendingImport by remember { mutableStateOf<String?>(null) }
+    var importingPlaylist by remember { mutableStateOf(false) }
+    val importMediaFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { folderUri ->
+        val manifest = pendingImport
+        pendingImport = null
+        if (folderUri == null || manifest == null) importingPlaylist = false
+        else scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(folderUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    MobsterOfflinePlaylistIndex.importManifest(context, manifest, folderUri)
+                }
+            }
+            importingPlaylist = false
+            result.onSuccess {
+                refresh++
+                Toast.makeText(context, "${it.restored} entries restored · ${it.unavailable} unavailable.", Toast.LENGTH_LONG).show()
+            }.onFailure {
+                Toast.makeText(context, it.message ?: "Could not restore playlist.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+    val importManifestFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            importingPlaylist = true
+            val result = withContext(Dispatchers.IO) {
+                runCatching { MobsterOfflinePlaylistIndex.readManifest(context, uri) }
+            }
+            result.onSuccess { manifest ->
+                pendingImport = manifest
+                Toast.makeText(context, "Choose the folder containing the downloaded videos.", Toast.LENGTH_LONG).show()
+                importMediaFolder.launch(null)
+            }.onFailure {
+                importingPlaylist = false
+                Toast.makeText(context, it.message ?: "Could not read playlist manifest.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
     val torrentFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             scope.launch {
@@ -78,7 +134,6 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
             delay(1500)
         }
     }
-    var refresh by remember { mutableIntStateOf(0) }
     var hiddenIds by remember {
         mutableStateOf(
             context.getSharedPreferences("mobster_download_history", Context.MODE_PRIVATE)
@@ -128,11 +183,32 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
         wifiOnlyEnabled && !isWifi -> "Wi-Fi-only is enabled, so downloads are waiting for Wi-Fi. Turn it off to use 5G."
         else -> "Internet is available. Queued downloads are waiting for a free WorkManager worker."
     }
-    val items by produceState(initialValue = emptyList<SavedMediaItem>(), refresh) {
+    // Keep playlist ordering independent of MediaStore DATE_ADDED and WorkManager completion order.
+    val completedIds = jobs.filter {
+        it.state == WorkInfo.State.SUCCEEDED && it.outputData.getString("status") == "completed"
+    }.map { it.id }
+    val offlineLibrary by produceState(initialValue = Pair(emptyList<SavedMediaItem>(), emptyList<MobsterOfflinePlaylistIndex.Group>()),
+        refresh, completedIds) {
         value = withContext(Dispatchers.IO) {
-            loadMobsterSavedMedia(context)
+            MobsterOfflinePlaylistIndex.recoverCompleted(context, jobs)
+            val groups = MobsterOfflinePlaylistIndex.groups(context)
+            val listed = loadMobsterSavedMedia(context)
+            val listedKeys = listed.map { MobsterOfflinePlaylistIndex.mediaKey(it.uri) }.toSet()
+            val explicit = groups.flatMap { it.entries }.mapNotNull { entry ->
+                val uri = entry.uri ?: return@mapNotNull null
+                if (MobsterOfflinePlaylistIndex.mediaKey(uri) in listedKeys ||
+                    !MobsterOfflinePlaylistIndex.readableVideo(context, uri)) return@mapNotNull null
+                SavedMediaItem(uri, entry.title, null, runCatching { context.contentResolver.getType(uri) }.getOrNull())
+            }.distinctBy { MobsterOfflinePlaylistIndex.mediaKey(it.uri) }
+            Pair(listed + explicit, groups)
         }
     }
+    val items = offlineLibrary.first
+    val playlistGroups = offlineLibrary.second
+    val filesByKey = items.associateBy { MobsterOfflinePlaylistIndex.mediaKey(it.uri) }
+    val claimedKeys = playlistGroups.flatMap { group -> group.entries.mapNotNull { it.uri } }
+        .map(MobsterOfflinePlaylistIndex::mediaKey).toSet()
+    val standaloneFiles = items.filterNot { MobsterOfflinePlaylistIndex.mediaKey(it.uri) in claimedKeys }
     val activeCount = visibleJobs.count {
         it.state == WorkInfo.State.RUNNING &&
             it.progress.getString("status") != "Waiting for a download slot"
@@ -164,6 +240,11 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
                 IconButton(onClick = { downloadsMenu = true }) { Icon(Icons.Outlined.MoreVert, "Download options") }
                 DropdownMenu(expanded = downloadsMenu, onDismissRequest = { downloadsMenu = false }) {
                     DropdownMenuItem(text = { Text("Add torrent") }, onClick = { downloadsMenu = false; showAddTorrent = true })
+                    DropdownMenuItem(text = { Text(if (importingPlaylist) "Restoring playlist…" else "Import playlist manifest") },
+                        enabled = !importingPlaylist, onClick = {
+                            downloadsMenu = false
+                            importManifestFile.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+                        })
                 }
             }
         }
@@ -396,8 +477,88 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             TextButton(onClick = { refresh++ }) { Text("Refresh") }
         }
-        if (items.isEmpty()) {
-            Text("Completed downloads will appear here.",
+        if (playlistGroups.isNotEmpty()) {
+            MobsterSectionHeading("Offline playlists")
+            playlistGroups.forEach { group ->
+                var expanded by remember(group.id) { mutableStateOf(false) }
+                val available = group.entries.mapNotNull { entry ->
+                    entry.position.takeIf { entry.uri?.let { uri ->
+                        filesByKey[MobsterOfflinePlaylistIndex.mediaKey(uri)]?.mimeType?.let { mime ->
+                            mime.startsWith("video/", true) || mime == "application/x-matroska"
+                        } == true
+                    } == true }
+                }.toSet()
+                val downloaded = available.size
+                fun openOccurrence(entry: MobsterOfflinePlaylistIndex.Entry) {
+                    val file = entry.uri?.let { filesByKey[MobsterOfflinePlaylistIndex.mediaKey(it)] } ?: return
+                    val intent = Intent(VideoRequest.ACTION)
+                        .putExtra(VideoRequest.EXTRA_PLAYER_URL, file.uri.toString())
+                        .putExtra(VideoRequest.EXTRA_PLAYER_TITLE, entry.title)
+                        .putExtra(VideoRequest.EXTRA_PLAYER_SURFACE, "downloads")
+                        .putExtra(VideoRequest.EXTRA_RETURN_TO_PLAYLIST, true)
+                        .putExtra(VideoRequest.EXTRA_OFFLINE_PLAYLIST_ID, group.id)
+                        .putExtra(VideoRequest.EXTRA_OFFLINE_PLAYLIST_POSITION, entry.position)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    runCatching { launchMobsterAudioOrActivity(context, intent) }
+                        .onFailure { Toast.makeText(context, "Can't open this downloaded file.", Toast.LENGTH_SHORT).show() }
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(group.title, style = MaterialTheme.typography.titleMedium, maxLines = 2)
+                        Text("$downloaded of ${group.expectedCount} saved", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TextButton(enabled = available.isNotEmpty(), onClick = {
+                        MobsterOfflinePlaylistIndex.resumeEntry(context, group, available)?.let(::openOccurrence)
+                    }) { Text("Play / resume") }
+                    TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Hide" else "Open") }
+                }
+                if (expanded) {
+                    TextButton(enabled = available.isNotEmpty() && exportingGroupId == null, onClick = {
+                        exportingGroupId = group.id
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching { MobsterOfflinePlaylistIndex.exportManifest(context, group.id) }
+                            }
+                            result.onSuccess { manifest ->
+                                pendingManifest = manifest
+                                exportManifestFile.launch("mobster-playlist-${group.id.take(8)}.json")
+                            }.onFailure {
+                                exportingGroupId = null
+                                Toast.makeText(context, it.message ?: "Couldn't export playlist.", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }) { Text(if (exportingGroupId == group.id) "Verifying files…" else "Export playlist manifest") }
+                    group.entries.forEach { entry ->
+                        var menu by remember(group.id, entry.position) { mutableStateOf(false) }
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        TextButton(enabled = entry.position in available, modifier = Modifier.weight(1f), onClick = { openOccurrence(entry) }) {
+                            Text("${entry.position}. ${entry.title}" + if (entry.position !in available) " · Not available offline" else "")
+                        }
+                        if (entry.uri != null) Box {
+                            IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "More options") }
+                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                DropdownMenuItem(text = { Text("Remove from playlist (keep file)") }, onClick = {
+                                    menu = false
+                                    scope.launch {
+                                        val removed = withContext(Dispatchers.IO) {
+                                            runCatching { MobsterOfflinePlaylistIndex.remove(context, group.id, entry.position, entry.uri) }
+                                                .getOrDefault(false)
+                                        }
+                                        if (removed) refresh++
+                                        else Toast.makeText(context, "Couldn't remove this playlist entry.", Toast.LENGTH_SHORT).show()
+                                    }
+                                })
+                            }
+                        }
+                        }
+                    }
+                }
+            }
+            MobsterSectionHeading("Standalone downloads")
+        }
+        if (standaloneFiles.isEmpty()) {
+            Text(if (playlistGroups.isNotEmpty()) "No standalone downloads." else "Completed downloads will appear here.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
@@ -405,7 +566,7 @@ fun DownloadsScreen(onBack: (() -> Unit)? = null) {
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(MobsterSpacing.sm)
             ) {
-                items.forEach { item ->
+                standaloneFiles.forEach { item ->
                     var menuExpanded by remember(item.uri) { mutableStateOf(false) }
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
