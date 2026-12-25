@@ -66,6 +66,11 @@ jobs:
             "configuration_version": "1"
           }
           Path("app/google-services.json").write_text(json.dumps(config))
+          # The demo project has no OAuth client. Keep the legacy ID empty so
+          # MobsterBackend's own guard rejects sign-in instead of contacting Google.
+          values = Path("app/src/debug/res/values")
+          values.mkdir(parents=True, exist_ok=True)
+          (values / "music_test_oauth.xml").write_text('<resources><string name="default_web_client_id" translatable="false"></string></resources>')
           PY
       - name: Set up Android command-line tools and SDK licenses
         uses: android-actions/setup-android@v3
