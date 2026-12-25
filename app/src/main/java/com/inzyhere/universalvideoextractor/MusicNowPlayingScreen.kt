@@ -168,7 +168,8 @@ internal fun MusicNowPlayingScreen(
         if (showQueue) showQueue = false else showLyrics = false
     }
     BoxWithConstraints(modifier.fillMaxSize().background(background)) {
-        val compact = maxHeight < 570.dp
+        val availableHeight = maxHeight
+        val compact = availableHeight < 570.dp
         val narrowActions = maxWidth < 330.dp
         val artworkSize = minOf(maxWidth - 40.dp, if (compact) maxWidth * .76f else maxHeight - 305.dp, 440.dp)
             .coerceAtLeast(80.dp)
@@ -325,7 +326,7 @@ internal fun MusicNowPlayingScreen(
         if (showQueue) ModalBottomSheet(onDismissRequest = { showQueue = false },
             containerColor = colors.background.copy(alpha = .97f), contentColor = foreground) {
             MusicQueuePanel(
-                modifier = Modifier.fillMaxWidth().height((maxHeight * .54f).coerceAtLeast(220.dp).coerceAtMost(maxHeight)),
+                modifier = Modifier.fillMaxWidth().height((availableHeight * .54f).coerceAtLeast(220.dp).coerceAtMost(availableHeight)),
                 title = title, artist = artist, artwork = artwork, isPlaying = isPlaying, onPlayPause = onPlayPause,
                 sessionId = queueSessionId, currentId = queueCurrentId, past = queuePast, entries = queueItems,
                 onSelect = onQueueItemClick, onMove = onQueueMove, onRemove = onQueueRemove, onUndo = onQueueUndo,
