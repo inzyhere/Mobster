@@ -93,7 +93,26 @@ jobs:
               out.write(f"\nFocused debug regressions: {totals['tests']} executed, all passed.\n")
           PY
       - name: Release lint gate
+        id: release_lint
         run: gradle --no-daemon --stacktrace :app:lintRelease -PMOBSTER_BUILD_PYTHON="$(command -v python)"
+      - name: Report all release lint findings on failure
+        if: ${{ failure() && steps.release_lint.outcome == 'failure' }}
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          report = Path('app/build/reports/lint-results-release.xml')
+          if not report.is_file():
+              print('Release lint XML unavailable; inspect lint task failure above.')
+              raise SystemExit(0)
+          for issue in ET.parse(report).getroot().findall('issue'):
+              if issue.get('severity') not in {'Error', 'Fatal'}:
+                  continue
+              loc = issue.find('location')
+              path = loc.get('file', '') if loc is not None else ''
+              line = loc.get('line', '') if loc is not None else ''
+              print(f"{issue.get('id', '')} {path}:{line} {issue.get('message', '')}")
+          PY
       - name: Compile and assemble single unsigned APK
         id: assemble
         run: gradle --no-daemon --stacktrace :app:assembleRelease -PMOBSTER_BUILD_PYTHON="$(command -v python)"

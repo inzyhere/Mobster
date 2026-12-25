@@ -566,8 +566,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     .bigText("Download completed. Tap Open video to choose an installed media app.")
             )
         }
-        applicationContext.getSystemService(NotificationManager::class.java)
-            .notify(completedId, completedBuilder.build())
+        postMobsterNotification(applicationContext, completedId, completedBuilder.build())
     }
 
     private fun postFailureNotification(title: String, reason: String) {
@@ -583,8 +582,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             .setOngoing(false)
             .setProgress(0, 0, false)
             .build()
-        applicationContext.getSystemService(NotificationManager::class.java)
-            .notify(failedId, failed)
+        postMobsterNotification(applicationContext, failedId, failed)
     }
 
     private fun notification(title: String, percent: Int, message: String) =
@@ -651,12 +649,11 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel",
                 actionPendingIntent(DownloadActionReceiver.ACTION_CANCEL))
             .build()
-        applicationContext.getSystemService(NotificationManager::class.java).notify(pausedId, notification)
+        postMobsterNotification(applicationContext, pausedId, notification)
     }
 
     private fun updateNotification(title: String, percent: Int, message: String) {
-        applicationContext.getSystemService(NotificationManager::class.java)
-            .notify(notificationId, notification(title, percent, message))
+        postMobsterNotification(applicationContext, notificationId, notification(title, percent, message))
     }
 
     private suspend fun publish(source: File, controlFile: File, nativeOwner: String? = null): android.net.Uri? {

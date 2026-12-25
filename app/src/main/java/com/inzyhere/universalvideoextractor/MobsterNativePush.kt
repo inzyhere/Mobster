@@ -137,7 +137,7 @@ internal object MobsterNativePush {
             .setOnlyAlertOnce(true).setAutoCancel(true).build()
         // Hold the local authorization lock through posting: logout cannot
         // invalidate/cancel then have this old notification appear afterwards.
-        runCatching { manager.notify(envelope.notificationId,1,notification) }
+        postMobsterNotification(context, 1, notification, tag = envelope.notificationId)
     }
 
     fun permitted(context: Context): Boolean =
