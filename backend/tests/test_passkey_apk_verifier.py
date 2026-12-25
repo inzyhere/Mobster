@@ -27,6 +27,7 @@ class PasskeyApkVerifierTests(unittest.TestCase):
 
     def test_actual_certificate_and_package_match(self):
         self.assertEqual(verifier.signer_fingerprints("Signer #1 certificate SHA-256 digest: " + "12" * 32), {self.good})
+        self.assertEqual(verifier.signer_fingerprints("V2 Signer: certificate SHA-256 digest: " + "12" * 32), {self.good})
         self.assertEqual(verifier.package_name("package: name='" + self.package + "' versionCode='1'"), self.package)
         self.assertTrue(verifier.association_matches(self.association, self.package, {self.good}))
 

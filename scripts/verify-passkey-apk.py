@@ -22,7 +22,7 @@ def normalized(value):
 
 
 def signer_fingerprints(output):
-    lines = re.findall(r"^Signer #\d+ certificate SHA-256 digest:\s*([0-9A-Fa-f:]+)\s*$", output, re.M)
+    lines = re.findall(r"^(?:Signer #\d+|V[1-4](?:\.\d+)? Signer(?: #\d+)?):? certificate SHA-256 digest:\s*([0-9A-Fa-f:]+)\s*$", output, re.M)
     if not lines:
         raise ValueError("APK signer certificate SHA-256 was not found")
     return {normalized(value) for value in lines}
