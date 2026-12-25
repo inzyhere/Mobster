@@ -57,6 +57,11 @@ object FeedEngagement {
     }
     private val anonymousEvents = mutableListOf<JSONObject>()
 
+    // Anonymous Firebase identities are guests, not signed-in Mobster accounts.
+    private fun guestSearchMode(): Boolean = MobsterSession.accountId.value == null &&
+        FirebaseAuth.getInstance().currentUser?.isAnonymous != false
+
+
     fun clearAnonymousSessionEvents() {
         synchronized(anonymousEvents) { anonymousEvents.clear() }
         MobsterRankingChanges.invalidate()
@@ -111,6 +116,11 @@ object FeedEngagement {
             .put("surface", surface).put("position", position).put("thumbnail", thumbnail).put("at", eventAt)
         if (mediaType in setOf("image","text","audio","video","live")) event.put("media_type",mediaType)
         val nativeOwner = MobsterSession.accountId.value
+        if (type == "search" && nativeOwner == null && guestSearchMode()) {
+            MobsterGuestSearchHistory.record(context, title, topic, eventAt)
+            MobsterRankingChanges.feedback(event)
+            return
+        }
         if (nativeOwner != null) {
             MobsterNativeEngagement.record(nativeOwner, event)
             return // Never trigger legacy cloud workers for native personalization.
@@ -132,6 +142,7 @@ object FeedEngagement {
     }
 
     fun searchHistory(context: Context): List<String> {
+        if (guestSearchMode()) return MobsterGuestSearchHistory.entries(context).map { it.query }
         val rows = currentEventRows()
         val seen = linkedSetOf<String>()
         for (i in rows.length() - 1 downTo 0) {
@@ -144,6 +155,11 @@ object FeedEngagement {
     }
 
     fun removeSearchHistory(context: Context, term: String): List<String> {
+        if (guestSearchMode()) {
+            MobsterGuestSearchHistory.remove(context, term)
+            MobsterRankingChanges.invalidate()
+            return searchHistory(context)
+        }
         val nativeOwner = MobsterSession.accountId.value
         if (nativeOwner != null) {
             MobsterNativeEngagement.clearSearch(nativeOwner, term)
@@ -157,6 +173,11 @@ object FeedEngagement {
     }
 
     fun clearSearchHistory(context: Context): List<String> {
+        if (guestSearchMode()) {
+            MobsterGuestSearchHistory.clear(context)
+            MobsterRankingChanges.invalidate()
+            return emptyList()
+        }
         val nativeOwner = MobsterSession.accountId.value
         if (nativeOwner != null) {
             MobsterNativeEngagement.clearSearch(nativeOwner)
@@ -209,8 +230,16 @@ object FeedEngagement {
     internal fun creatorFilterKey(platform: String, name: String) =
         platform.trim().lowercase() + ":" + name.trim().lowercase()
 
-    fun profile(context: Context): JSONObject {
-        val rows = currentEventRows()
+    fun profile(context: Context, useLocalGuestHistory: Boolean = false): JSONObject {
+        val snapshot = currentEventRows()
+        val rows = if (guestSearchMode()) {
+            // Never use legacy guest network history. Only local submitted queries
+            // feed the existing on-device ranking profile.
+            val events = (0 until snapshot.length()).mapNotNull { snapshot.optJSONObject(it) }
+                .filterNot { it.optString("type") == "search" } +
+                if (useLocalGuestHistory) MobsterGuestSearchHistory.rankingEvents(context) else emptyList()
+            JSONArray(events.sortedBy { it.optLong("at") })
+        } else snapshot
         val watched = JSONArray()
         val qualified = linkedMapOf<String,JSONObject>()
         val searched = JSONArray()
