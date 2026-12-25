@@ -67,6 +67,11 @@ jobs:
           }
           Path("app/google-services.json").write_text(json.dumps(config))
           PY
+      - name: Set up Android command-line tools and SDK licenses
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+          log-accepted-android-sdk-licenses: 'false'
       - name: Prepare Android SDK
         run: |
           set -euo pipefail
