@@ -6,7 +6,7 @@ The Android account entry point uses Credential Manager. The shared Python API v
 
 Choose a long-lived HTTPS relying-party hostname controlled by the project. A project-owned hosting subdomain works. Passkeys created under a staging domain stay scoped to that relying party. Keep the test signing certificate on the staging domain and the release signing certificate on the production domain.
 
-Configure `MOBSTER_WEBAUTHN_RP_ID` and `MOBSTER_WEBAUTHN_RP_NAME` on the backend. For Android, configure `MOBSTER_ANDROID_CERT_SHA256` with the verified signing certificate fingerprint; the backend derives the matching APK-key-hash origin and serves the same fingerprint in Digital Asset Links. Set `MOBSTER_WEBAUTHN_ORIGINS` when explicit web or separately managed Android origins are required. Origins are an explicit JSON array of HTTPS web origins and Android origins. The Android origin is `android:apk-key-hash:` followed by the unpadded base64url SHA-256 digest of the DER signing certificate. Set the Android build property `MOBSTER_ACCOUNT_API_URL` to the shared API's HTTPS origin. The API and relying party can have different hostnames.
+Configure `MOBSTER_WEBAUTHN_RP_ID` and `MOBSTER_WEBAUTHN_RP_NAME` on the backend. For Android, configure `MOBSTER_ANDROID_CERT_SHA256` with the verified signing certificate fingerprint; the backend derives the matching APK-key-hash origin and serves the same fingerprint in Digital Asset Links. Set `MOBSTER_WEBAUTHN_ORIGINS` only for explicitly trusted HTTPS web origins. Android origins are derived exclusively from the verified signing fingerprints. The Android origin is `android:apk-key-hash:` followed by the unpadded base64url SHA-256 digest of the DER signing certificate. Set the Android build property `MOBSTER_ACCOUNT_API_URL` to the shared API's HTTPS origin. The API and relying party can have different hostnames.
 
 Publish `/.well-known/assetlinks.json` at the relying-party hostname, with a direct HTTP 200 response and an application/json content type. Use the relation `delegate_permission/common.get_login_creds`, Android package `com.inzyhere.universalvideoextractor` and the colon-separated SHA-256 certificate fingerprint. The Python host can serve this file when `MOBSTER_ANDROID_CERT_SHA256` is configured. A separate static host can serve the same JSON. Firebase Hosting provides HTTPS subdomains for this association independently of Firebase Authentication.
 
@@ -108,6 +108,28 @@ Production storage inspection confirmed Neon object storage enabled and existing
 
 
 ### Android passkey troubleshooting
+
+The APK's *signing certificate* SHA-256 is different from its APK file SHA-256.
+An APK built with a newly generated local debug key or different CI signing key
+cannot use a production passkey RP until its exact signing identity is
+authorized. Keep a stable private signing key; never publish or send it,
+authorize arbitrary debug keys, or disable Credential Manager/WebAuthn origin
+validation. Verify the actual package and certificate on a signed APK with:
+
+```bash
+python scripts/verify-passkey-apk.py --apk /path/to/Mobster.apk --apksigner /path/to/apksigner --aapt2 /path/to/aapt2 --rp-id <actual-rp-host>
+```
+
+Account-enabled Termux and release builds now also run this check against their
+compiled RP and fail before copying/publishing an unassociated APK. Intentional
+guest-only builds with both account API and RP blank are exempt. The checker
+requires a direct HTTPS JSON association with the exact APK package, every
+actual signing certificate, and the credential-sharing relation. It does not
+change the server trust list. Configure the verified, owner-controlled signing
+fingerprint(s) in the account API environment; preserve existing trusted
+identities while rotating keys and verify the published association and WebAuthn
+ceremonies before removing a previous key. Do not change the RP hostname to work
+around certificate association: existing credentials are scoped to that RP.
 
 Set Gradle property `MOBSTER_PASSKEY_RP_ID` to the same DNS hostname as server `MOBSTER_WEBAUTHN_RP_ID` when the account API hostname differs. The Android manifest now references a build-generated Digital Asset Links statement. The app checks the actual server-supplied RP's public association on provider failure for certificate mismatch, missing/redirected file, or invalid content type. It does not trust an unmatched certificate or bypass WebAuthn. A 200 response for options or assetlinks does not establish successful biometric credential creation; a successful verify request is required. Logcat tag MobsterPasskey reports only provider exception class and operation, not credential JSON, tokens or raw provider errors.
 

@@ -121,6 +121,11 @@ for key in MOBSTER_ACCOUNT_API_URL MOBSTER_SEARCH_API_BASE_URL; do
     printf '%s: not set in environment (existing Gradle property may apply)\n' "$key"
   fi
 done
+# The reliance hostname may be separate from the account API.
+if [[ -n "${MOBSTER_PASSKEY_RP_ID:-}" ]]; then
+  [[ "$MOBSTER_PASSKEY_RP_ID" =~ ^[A-Za-z0-9.-]+$ ]] || fail "Invalid MOBSTER_PASSKEY_RP_ID."
+  GRADLE_ARGS+=("-PMOBSTER_PASSKEY_RP_ID=$MOBSTER_PASSKEY_RP_ID")
+fi
 if [[ "$MODE" == "--check" ]]; then
   printf 'Local toolchain preflight finished. No project build, dependency download, or APK produced.\n'
   exit 0
@@ -164,6 +169,13 @@ APK="$ROOT/app/build/outputs/apk/debug/app-debug.apk"
 
 printf '\nVerifying APK signature...\n'
 "$APKSIGNER" verify --verbose --print-certs "$APK"
+
+printf '\nVerifying passkey association against the actual signed APK...\n'
+CONFIG="$ROOT/app/build/generated/source/buildConfig/debug/com/inzyhere/universalvideoextractor/BuildConfig.java"
+[[ -s "$CONFIG" ]] || fail "Compiled BuildConfig missing; cannot verify the passkey RP."
+"$PYTHON_BIN" "$ROOT/scripts/verify-passkey-apk.py" --apk "$APK" \
+  --apksigner "$APKSIGNER" --aapt2 "$AAPT2_BIN" --build-config "$CONFIG"
+
 
 printf '\nAPK SHA-256: '
 sha256sum "$APK"

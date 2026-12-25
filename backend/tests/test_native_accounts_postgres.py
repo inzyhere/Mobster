@@ -20,7 +20,8 @@ from backend.mobster.auth_service import InvalidCredentials, PasswordAuthService
 from backend.mobster.creator_profile_service import claim_account_username, username_availability
 from backend.mobster.firebase_identity import resolve_mobster_account_id
 from backend.mobster.migrations import apply_migrations
-from backend.mobster.passkey_service import PasskeyAuthService, PasskeyConflict
+from backend.mobster.passkey_service import InvalidPasskey, PasskeyAuthService, PasskeyConflict
+from backend.mobster.passkey_config import android_origin, assetlinks_payload, configured_passkey_service
 
 
 def b64(raw):
@@ -31,7 +32,8 @@ class TestAuthenticator:
     """Generate normal registration and assertion responses for the test RP."""
     rp = "mobster.example"
 
-    def __init__(self):
+    def __init__(self, origin=None):
+        self.origin = origin or "https://" + self.rp
         self.key = ec.generate_private_key(ec.SECP256R1())
         self.id = secrets.token_bytes(32)
         self.count = 0
@@ -39,7 +41,7 @@ class TestAuthenticator:
     def response(self, options, registration):
         public = options["publicKey"]
         kind = "webauthn.create" if registration else "webauthn.get"
-        client = json.dumps({"type": kind, "origin": "https://" + self.rp, "challenge": public["challenge"]}).encode()
+        client = json.dumps({"type": kind, "origin": self.origin, "challenge": public["challenge"]}).encode()
         self.count += 1
         auth_data = hashlib.sha256(self.rp.encode()).digest() + bytes([69 if registration else 5]) + self.count.to_bytes(4, "big")
         reply = {"clientDataJSON": b64(client)}
@@ -147,3 +149,63 @@ class NativeAccountsTests(unittest.TestCase):
         self.assertEqual(self.sign_in(self.device)["accountId"], old)
         with self.assertRaises(PasskeyConflict):
             self.passkeys.begin_signup(self.connection, old)
+
+    def test_android_association_and_real_webauthn_roundtrip(self):
+        # A signed Android origin is the SHA-256 of the app signing certificate,
+        # not the APK file checksum. Register and authenticate using exactly
+        # the same fingerprint that the RP exposes to Android.
+        fingerprint = ":".join(("12",) * 32)
+        env = {"MOBSTER_WEBAUTHN_RP_ID": TestAuthenticator.rp,
+               "MOBSTER_WEBAUTHN_RP_NAME": "Mobster",
+               "MOBSTER_ANDROID_CERT_SHA256": fingerprint}
+        service = configured_passkey_service(env)
+        self.assertEqual(assetlinks_payload(env)[0]["target"]["sha256_cert_fingerprints"], [fingerprint])
+        self.device = TestAuthenticator(android_origin(fingerprint))
+        signup = service.begin_signup(self.connection)
+        registered = service.complete_registration(
+            self.connection, None, None, signup["challengeId"],
+            self.device.response(signup, True), purpose="signup")
+        options = service.begin_authentication(self.connection, None)
+        signed_in = service.complete_authentication(
+            self.connection, options["challengeId"], self.device.response(options, False))
+        self.assertEqual(registered["accountId"], signed_in["accountId"])
+
+        # Unknown APK signing identity must not be allowed even with valid
+        # cryptographic proof from the otherwise enrolled key.
+        unknown = android_origin(":".join(("34",) * 32))
+        self.device.origin = unknown
+        with self.assertRaises(InvalidPasskey):
+            with self.connection.transaction():
+                options = service.begin_authentication(self.connection, None)
+                service.complete_authentication(
+                    self.connection, options["challengeId"], self.device.response(options, False))
+        with self.assertRaises(InvalidPasskey):
+            with self.connection.transaction():
+                options = service.begin_signup(self.connection)
+                service.complete_registration(
+                    self.connection, None, None, options["challengeId"],
+                    self.device.response(options, True), purpose="signup")
+
+    def test_password_account_can_add_android_passkey_and_sign_in(self):
+        fingerprint = ":".join(("56",) * 32)
+        service = configured_passkey_service({
+            "MOBSTER_WEBAUTHN_RP_ID": TestAuthenticator.rp,
+            "MOBSTER_WEBAUTHN_RP_NAME": "Mobster",
+            "MOBSTER_ANDROID_CERT_SHA256": fingerprint,
+        })
+        username = "member_" + uuid.uuid4().hex[:10]
+        password = "example test password 123"
+        registered = self.passwords.create_password_account(self.connection, username, password)
+        account, token = registered["accountId"], registered["accessToken"]
+        proof = self.passwords.create_username_session(self.connection, username, password)
+        self.passwords.confirm_session(self.connection, account, token, proof["accessToken"])
+        device = TestAuthenticator(android_origin(fingerprint))
+        options = service.begin_registration(self.connection, account, token)
+        self.assertTrue(service.complete_registration(
+            self.connection, account, token, options["challengeId"], device.response(options, True)
+        )["registered"])
+        options = service.begin_authentication(self.connection, username)
+        result = service.complete_authentication(
+            self.connection, options["challengeId"], device.response(options, False))
+        self.assertEqual(result["accountId"], account)
+        self.assertEqual(len(service.list_credentials(self.connection, account)["passkeys"]), 1)
